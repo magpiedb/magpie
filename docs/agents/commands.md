@@ -34,13 +34,24 @@ bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks throug
 (cd bindings/mastra && npm install && npm test && MASTRA_SRC=/tmp/mastra-src npm run test:mastra)   # needs bindings/node built and a Mastra checkout (checked 2026-11-29)
 ```
 
+## The web viewer (web/viewer, D-ui-1)
+
+```sh
+pnpm install --filter magpie-viewer                 # once, at the repo root (pnpm 10; it installs the root project's bench clients too)
+pnpm --dir web/viewer build                         # THE command after any change in web/viewer/: types, Vite build into crates/server/viewer/, and the stamp crates/server/viewer.stamp. Commit all three; `cargo test -p magpie-server` fails on an old build (tests/ui.rs, D-ui-2)
+pnpm --dir web/viewer test                          # Vitest: text only (the whole app against HTML values), the search syntax, the marks, the tree, the timeline, the formats
+pnpm --dir web/viewer typecheck                     # tsc (TypeScript 7)
+pnpm --dir web/viewer check                         # exit 1 when the stamp does not match the sources and the build
+pnpm --dir web/viewer dev                           # Vite on :5173, the API of a server on 127.0.0.1:4318 (vite.config.ts)
+cargo build --release -p magpie-server && node bench/gen.mjs dev && (cd crates/server/e2e && npm ci && npx playwright install chromium && node viewer.mjs [--shots <dir>])   # the viewer in Chromium on the demo data, light, dark and --auth keys; --shots writes the screenshots
+```
+
 ## Bench data
 
 ```sh
 node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
 scripts/demo.sh [--data small | --real wildchat] [--no-open] [--port 4318]   # a demo: build, import, start, open the viewer; Ctrl-C deletes the store
 scripts/send-trace.sh [--url http://127.0.0.1:4318] [--count N] [--fail]    # made-up agent runs over OTLP/HTTP; exit 1 when a run is not accepted
-node --test crates/server/ui/test/view.test.mjs     # the viewer's helpers: HTML stays text, queries, the span tree
 node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra.json for Q12..Q23 (run.sh makes them if missing); base files never change (D28)
 node bench/extra-verify.mjs dev|small|heavy         # brute-force check of truth-extra.json; exit 1 on a difference
 node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md

@@ -13,11 +13,13 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 - Workspace builds have rustls with two crypto providers (ring, and aws-lc-rs from magpie-s3). `tls::load` installs ring as the default; without that, rustls panics at the first handshake. A rustls client refuses a server certificate that is a CA: tests sign a `CA:FALSE` certificate with a test CA (`openssl` command).
 - See `crates/core/AGENTS.md`: threads of an open store.
 
-## The viewer (D230)
+## The viewer (D-ui-1 to D-ui-7; D230 before)
 
-- `ui/` holds the files; `src/ui.rs` puts them into the binary (`FILES`) with the CSP. The headers are a layer over the whole UI router, with its own 404 fallback: a 405 and a 404 have them too (`every_ui_answer_has_the_security_headers`). A header set inside one handler misses the answers the router makes. A new file goes into `FILES`, and `index.html` may name only files in `FILES` (`tests/ui.rs` checks it).
-- Every value from the API goes into the page as text: build nodes with `el` of `ui/view.mjs` only. Never `innerHTML`, `insertAdjacentHTML`, `eval`, an `on...` attribute, a style attribute (the CSP blocks it: set `node.style.x` through `el`'s `style`), or a link that is not a `#` route. `node --test crates/server/ui/test/view.test.mjs` checks it, also by reading the sources.
-- The files are public; the API they call keeps `auth.rs`. The viewer stays read-only: it calls no route that writes.
+- The source is `web/viewer/` (React, Vite, Tailwind, TanStack Router and Query, Motion; a pnpm package of the root workspace). The build is committed in `crates/server/viewer/` with its stamp `crates/server/viewer.stamp`, and `build.rs` puts every file there into `ui::FILES`. After ANY change in `web/viewer/` run `pnpm --dir web/viewer build` and commit the sources, the build and the stamp together: `tests/ui.rs` `the_built_viewer_is_the_build_of_its_sources` fails on an old build or on a built file edited by hand. Never edit `crates/server/viewer/` by hand. The hash rules are in two places, `web/viewer/stamp.mjs` and that test: change both. `build.rs` refuses a file type it has no content type for: add it there.
+- The headers are a layer over the whole UI router, with its own 404 fallback: a 405 and a 404 have them too (`every_ui_answer_has_the_security_headers`). A header set inside one handler misses the answers the router makes. The CSP has Trusted Types: a library that writes a string into an HTML sink throws in Chromium; the e2e run (`e2e/viewer.mjs`) fails on any console error or CSP report.
+- Every value from the API goes into the page as text: React children only. Never `dangerouslySetInnerHTML`, `innerHTML`, `insertAdjacentHTML`, `eval`, `new Function`, a `javascript:` link, a URL of another origin, or a route that writes: `web/viewer/src/security.test.ts` reads the sources for them, `src/test/hostile.test.tsx` runs the whole app against HTML values. A style the code sets goes through React's `style` (the CSSOM, allowed by the CSP), never a `style` attribute in HTML.
+- The pages are in the hash of the URL (`/#/trace/<id>`): the server serves only `/` and `/ui/*`; do not add server routes for pages.
+- The files are public; the API they call keeps `auth.rs`. The viewer stays read-only: it calls no route that writes. A number on a screen comes from the API; what the API cannot answer is left out (D-ui-7), or gets a small read-only route with tests (`POST /v1/traces/stats`, `src/stats.rs`, D-ui-4).
 
 ## Requests from outside (ANU-84, D260 to D264)
 

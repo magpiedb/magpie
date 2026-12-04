@@ -1,6 +1,7 @@
-//! The web viewer (ANU-83, D230): `/` and `/ui/*` are served with a strict Content-Security-Policy and `nosniff`,
-//! they are public while the API they call keeps its keys, `--no-ui` removes them, and `/v1/storage` gives the size
-//! of the store (D231). The pages themselves: `crates/server/ui/test/view.test.mjs` (Node).
+//! The web viewer (D-ui-1 to D-ui-6; before: D230): `/` and `/ui/*` are served with a strict Content-Security-Policy
+//! and `nosniff`, they are public while the API they call keeps its keys, `--no-ui` removes them, `/v1/storage`
+//! gives the size of the store (D231), and the built files in the binary are the build of `web/viewer/` (the
+//! stamp). The pages themselves: `web/viewer/src/**/*.test.ts(x)` (Vitest) and `crates/server/e2e/viewer.mjs`.
 
 mod common;
 
@@ -62,16 +63,30 @@ async fn every_file_has_its_type_and_the_security_headers() {
             assert_eq!(header("x-content-type-options").as_deref(), Some("nosniff"), "{path}");
             assert_eq!(header("x-frame-options").as_deref(), Some("DENY"), "{path}");
             assert_eq!(header("referrer-policy").as_deref(), Some("no-referrer"), "{path}");
-            assert_eq!(header("cache-control").as_deref(), Some("no-cache"), "{path}");
-            assert_eq!(got, if method == "GET" { body.as_bytes() } else { b"" }, "{method} {path}");
+            assert_eq!(header("cache-control").as_deref(), Some(ui::cache_control(path)), "{path}");
+            assert_eq!(got, if method == "GET" { body } else { b"" }, "{method} {path}");
         }
     }
-    // The page loads only files that the server has, all from its own origin.
-    let page = ui::FILES[0].2;
+    // A hashed file may be kept by the browser; the page and the unhashed files are checked every time.
+    assert_eq!(ui::cache_control("/"), "no-cache");
+    assert_eq!(ui::cache_control("/ui/icon.svg"), "no-cache");
+    assert!(ui::FILES.iter().filter(|f| f.0.starts_with(ui::HASHED)).all(|f| ui::cache_control(f.0).contains("immutable")));
+    assert!(ui::FILES.iter().any(|f| f.0.starts_with(ui::HASHED) && f.0.ends_with(".js")), "the script is a hashed file");
+    // The page loads only files that the server has, all from its own origin, and has no inline script or style.
+    let page = std::str::from_utf8(ui::FILES.iter().find(|f| f.0 == "/").unwrap().2).unwrap();
     for part in page.split(['"', '\'']).filter(|p| p.starts_with('/') || p.contains("://")) {
         assert!(ui::FILES.iter().any(|f| f.0 == part), "index.html names {part}, which is not served");
     }
-    for (path, status) in [("/ui/nope.js", StatusCode::NOT_FOUND), ("/ui/", StatusCode::NOT_FOUND), ("/index.html", StatusCode::NOT_FOUND)] {
+    let lower = page.to_ascii_lowercase();
+    assert_eq!(lower.matches("<script").count(), lower.matches("<script type=\"module\" crossorigin src=\"/ui/a/").count(), "only scripts of the server, no inline one: {page}");
+    for bad in [" style=", "<style", " on", "javascript:", "data:"] {
+        assert!(!lower.contains(bad), "index.html has {bad:?}");
+    }
+    // Every file of the build is served, and only files of the build.
+    let mut built = Vec::new();
+    files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("viewer"), &mut built);
+    assert_eq!(built.len(), ui::FILES.len());
+    for (path, status) in [("/ui/nope.js", StatusCode::NOT_FOUND), ("/ui/", StatusCode::NOT_FOUND), ("/ui/a/", StatusCode::NOT_FOUND), ("/index.html", StatusCode::NOT_FOUND), ("/trace/t1", StatusCode::NOT_FOUND)] {
         assert_eq!(get(&app, "GET", path, None).await.0, status, "{path}");
     }
     // /v1/storage: the size of the store, for the viewer's store panel.
@@ -94,8 +109,8 @@ async fn every_ui_answer_has_the_security_headers() {
     let store = store(&dir);
     let app = Server::new(store.clone(), 1 << 20).with_ui().http();
     let mut cases = vec![("GET", "/ui/missing.js", StatusCode::NOT_FOUND), ("HEAD", "/ui/missing.js", StatusCode::NOT_FOUND),
-        ("GET", "/ui", StatusCode::NOT_FOUND), ("GET", "/ui/", StatusCode::NOT_FOUND), ("GET", "/ui/test/view.test.mjs", StatusCode::NOT_FOUND),
-        ("GET", "/index.html", StatusCode::NOT_FOUND), ("GET", "/favicon.ico", StatusCode::NOT_FOUND)];
+        ("GET", "/ui", StatusCode::NOT_FOUND), ("GET", "/ui/", StatusCode::NOT_FOUND), ("GET", "/ui/a/missing.js", StatusCode::NOT_FOUND),
+        ("GET", "/src/main.tsx", StatusCode::NOT_FOUND), ("GET", "/index.html", StatusCode::NOT_FOUND), ("GET", "/favicon.ico", StatusCode::NOT_FOUND)];
     for &(path, _, _) in ui::FILES {
         for method in ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"] {
             cases.push((method, path, StatusCode::METHOD_NOT_ALLOWED));
@@ -109,6 +124,7 @@ async fn every_ui_answer_has_the_security_headers() {
         assert_eq!(header("x-content-type-options").as_deref(), Some("nosniff"), "{method} {path}");
         assert_eq!(header("x-frame-options").as_deref(), Some("DENY"), "{method} {path}");
         assert_eq!(header("referrer-policy").as_deref(), Some("no-referrer"), "{method} {path}");
+        assert_eq!(header("cache-control").as_deref(), Some("no-cache"), "{method} {path}: an error is not kept");
         assert!(body.is_empty(), "{method} {path}: an error has no body");
     }
     // The API is as before.
@@ -145,7 +161,7 @@ async fn the_files_are_public_and_the_api_still_needs_a_key() {
     for &(path, _, _) in ui::FILES {
         assert_eq!(get(&app, "GET", path, None).await.0, StatusCode::OK, "{path}");
     }
-    for (method, path) in [("GET", "/v1/storage"), ("POST", "/v1/traces/find"), ("GET", "/v1/traces/t1/spans"), ("GET", "/v1/traces/t1/spans/s1")] {
+    for (method, path) in [("GET", "/v1/storage"), ("POST", "/v1/traces/find"), ("POST", "/v1/traces/stats"), ("GET", "/v1/traces/t1/spans"), ("GET", "/v1/traces/t1/spans/s1")] {
         let (status, h, _) = get(&app, method, path, None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
         assert_eq!(h.get("www-authenticate").unwrap(), "Bearer");
@@ -240,16 +256,80 @@ fn the_binary_serves_the_viewer_unless_no_ui() {
     let (code, head, body) = http_get(on.1, "/").unwrap();
     assert_eq!(code, 200);
     assert!(head.contains("content-security-policy: default-src 'self'") && head.contains("x-content-type-options: nosniff"), "{head}");
-    assert!(body.contains("/ui/app.mjs"));
-    assert_eq!(http_get(on.1, "/ui/view.mjs").unwrap().0, 200);
+    let script = ui::FILES.iter().find(|f| f.0.starts_with(ui::HASHED) && f.0.ends_with(".js")).unwrap().0;
+    assert!(body.contains(script), "{body}");
+    let (code, head, _) = http_get(on.1, script).unwrap();
+    assert_eq!(code, 200);
+    assert!(head.contains("content-type: text/javascript") && head.contains("immutable") && head.contains("require-trusted-types-for 'script'"), "{head}");
     drop(on);
 
     let (off, line) = start(&dir.join("store"), &["--no-ui"]);
     assert!(line.contains("No viewer (--no-ui)"), "{line}");
-    for path in ["/", "/ui/app.mjs", "/ui/view.mjs", "/ui/app.css"] {
+    for &(path, _, _) in ui::FILES {
         assert_eq!(http_get(off.1, path).unwrap().0, 404, "{path}");
     }
     assert_eq!(http_get(off.1, "/v1/storage").unwrap().0, 200, "the API is still there");
     drop(off);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+// ---- the built files are the build of the sources (D-ui-2) ----
+
+/// Every file under `dir` (names that start with a dot left out), as `web/viewer/stamp.mjs` lists them.
+fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.file_name().unwrap().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if p.is_dir() {
+            files(&p, out);
+        } else {
+            out.push(p);
+        }
+    }
+}
+
+/// The hash of `web/viewer/stamp.mjs` (`treeHash`): SHA-256 over every file, sorted by its relative path (`/`
+/// between parts, byte order), of: the path, a zero byte, the length in decimal, a zero byte, the bytes. For the
+/// sources, the folders `node_modules`, `test`, `e2e`, `coverage` and the files with `.test.` in the name or ending
+/// in `.md` are left out: they are not inputs of the build.
+fn tree_hash(dir: &Path, sources: bool) -> String {
+    fn walk(root: &Path, dir: &Path, sources: bool, out: &mut Vec<(String, PathBuf)>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            if p.is_dir() {
+                if !(sources && ["node_modules", "test", "e2e", "coverage"].contains(&name.as_str())) {
+                    walk(root, &p, sources, out);
+                }
+            } else if !(sources && (name.contains(".test.") || name.ends_with(".md"))) {
+                let rel = p.strip_prefix(root).unwrap().components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+                out.push((rel, p));
+            }
+        }
+    }
+    let mut list = Vec::new();
+    walk(dir, dir, sources, &mut list);
+    list.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    for (rel, p) in list {
+        let bytes = std::fs::read(p).unwrap();
+        ctx.update(format!("{rel}\0{}\0", bytes.len()).as_bytes());
+        ctx.update(&bytes);
+    }
+    ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A change of a source of the viewer without a new build, or a built file edited by hand, fails here. The command
+/// that makes the build and the stamp again: `pnpm --dir web/viewer build` (docs/agents/commands.md).
+#[test]
+fn the_built_viewer_is_the_build_of_its_sources() {
+    let server = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let stamp = std::fs::read_to_string(server.join("viewer.stamp")).expect("crates/server/viewer.stamp: build the viewer with pnpm --dir web/viewer build");
+    let now = format!("sources {}\nbuild {}\n", tree_hash(&server.join("../../web/viewer"), true), tree_hash(&server.join("viewer"), false));
+    assert_eq!(stamp, now, "the built viewer (crates/server/viewer/) is not the build of web/viewer/: run pnpm --dir web/viewer build, and commit both");
 }

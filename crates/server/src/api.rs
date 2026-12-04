@@ -29,6 +29,7 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/search", post(search))
         .route("/v1/count", post(count))
         .route("/v1/traces/find", post(find_traces))
+        .route("/v1/traces/stats", post(trace_stats))
         .route("/v1/aggregate", post(aggregate))
         .route("/v1/traces/{id}", get(get_trace))
         .route("/v1/traces/{id}/scores", get(get_scores))
@@ -183,6 +184,17 @@ async fn find_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) 
     let q: TraceQuery = parse(&body)?;
     check_limit(q.limit)?;
     Ok(Json(srv.query(tenant(&h)?, move |s| s.find_traces(&q)).await??))
+}
+
+/// The numbers of the viewer's summary strip for the traces of a query (`crate::stats`).
+async fn trace_stats(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<crate::stats::Stats> {
+    let crate::stats::StatsIn { query, bars } = parse(&body)?;
+    let bars = bars.unwrap_or(crate::stats::DEFAULT_BARS);
+    if !(1..=crate::stats::MAX_BARS).contains(&bars) {
+        return Err(bad(format!("bars must be from 1 to {}", crate::stats::MAX_BARS)));
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    Ok(Json(srv.query(tenant(&h)?, move |s| crate::stats::compute(s, &query, bars, now)).await??))
 }
 
 async fn find_sessions(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<SessionList> {

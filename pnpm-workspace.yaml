@@ -1,0 +1,4 @@
+# The pnpm workspace of the repo root. The root package.json holds the benchmark's client libraries (bench/);
+# web/viewer is the web viewer that magpie-server serves (its build is committed in crates/server/viewer/).
+packages:
+  - web/viewer

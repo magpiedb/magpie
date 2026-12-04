@@ -2,9 +2,9 @@
   "name": "magpie-server-e2e",
   "private": true,
   "type": "module",
-  "description": "Sends a fake agent run through the standard OpenTelemetry JS SDK to magpie-server, then finds it through the HTTP API.",
+  "description": "Sends a fake agent run through the standard OpenTelemetry JS SDK to magpie-server, then finds it through the HTTP API (run.mjs); drives the web viewer in Chromium against a real server with the demo data (viewer.mjs).",
   "scripts": {
-    "test": "node --test ../ui/test/view.test.mjs && node run.mjs"
+    "test": "node run.mjs && node viewer.mjs"
   },
   "dependencies": {
     "@opentelemetry/api": "1.10.0",
@@ -12,6 +12,7 @@
     "@opentelemetry/exporter-trace-otlp-http": "0.301.2",
     "@opentelemetry/exporter-trace-otlp-proto": "0.301.2",
     "@opentelemetry/resources": "3.1.1",
-    "@opentelemetry/sdk-trace": "3.1.1"
+    "@opentelemetry/sdk-trace": "3.1.1",
+    "playwright": "1.65.2"
   }
 }

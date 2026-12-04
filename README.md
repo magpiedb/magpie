@@ -29,6 +29,11 @@ Your agent needs only `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`. **The
 
 A demo on sample data in one command: `node bench/gen.mjs dev && scripts/demo.sh` (Ctrl-C stops it and deletes its store; needs Node 24). The 10-minute demo script for a company: [docs/DEMO.md](docs/DEMO.md).
 
+The viewer on that demo data: a search, the numbers of the matching traces, and one trace with its span tree and the messages of a model call. Light or dark, as your system ([the guide, "The viewer"](docs/guide/quick-start.md#the-viewer)).
+
+![The Magpie viewer: the trace list with a search for "refund", its summary strip and the first match of each trace marked yellow](docs/img/viewer-list.webp)
+![The Magpie viewer in dark: one trace with a failed tool call, its span tree on a timeline, and the model call with every "refund" marked](docs/img/viewer-trace.webp)
+
 ![Magpie system design: four ways to use one engine, and where its files live](docs/img/overview.svg)
 
 Inside the engine (write path, files on disk, read path): [docs/img/engine.svg](docs/img/engine.svg).

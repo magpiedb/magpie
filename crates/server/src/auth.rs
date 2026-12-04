@@ -37,6 +37,7 @@ const ROUTES: &[(&str, &str, Right)] = &[
     ("POST", "/v1/search", Right::Read),
     ("POST", "/v1/count", Right::Read),
     ("POST", "/v1/traces/find", Right::Read),
+    ("POST", "/v1/traces/stats", Right::Read),
     ("POST", "/v1/aggregate", Right::Read),
     ("GET", "/v1/traces/{id}", Right::Read),
     ("GET", "/v1/traces/{id}/scores", Right::Read),
