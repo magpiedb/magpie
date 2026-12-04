@@ -49,6 +49,7 @@ BUGS = [
     ("the failed store of a tenant is closed for an open that has no room", [(TENANTS, "                Health::Failed(_) => Arc::strong_count(s) == 1 && room(),", "                Health::Failed(_) => Arc::strong_count(s) == 1 || room(),")], ["server"]),
     ("no repair before the read-only open: a store between its two commits is not opened read-only", [(LOCAL, "    let repaired = magpiedb::internals::repair(dir, opts);", "    let repaired: Result<(), magpiedb::Error> = Ok(());\n    let _ = opts;")], ["server"]),
     ("a store that is held read-only is never opened for writing again", [(LOCAL, "        if matches!(self.slot.read().unwrap().as_ref().map(|s| s.health()), Some(Health::ReadOnly)) {\n            return match writer(&self.why) {", "        if matches!(self.slot.read().unwrap().as_ref().map(|s| s.health()), Some(Health::ReadOnly)) {\n            return match None::<Arc<Store>> {")], ["server"]),
+    ("no read-only fall-back after a reopen that failed while the server runs: the store is then not open at all", [(LOCAL, "        *slot = writer.or_else(|| match open_read_only(&self.dir, &self.opts) {", "        *slot = writer.or_else(|| match Err::<Store, magpiedb::Error>(magpiedb::Error::ReadOnly) {")], ["server"]),
 ]
 
 
