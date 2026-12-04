@@ -1,0 +1,6 @@
+{
+  "case": "newer",
+  "format": "v14",
+  "maker": "crates/core/tests/fixtures.rs make_the_fixtures",
+  "what": "clean, with the number 4294967295 in its record and both payloads, and a file in its spool"
+}

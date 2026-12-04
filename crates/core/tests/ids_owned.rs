@@ -3,7 +3,8 @@
 //! `DynamicColumnHandle::open` reads the whole column (tantivy-columnar 0.27 `dynamic_column.rs`), and the dictionary
 //! and the ordinals keep slices of it. That buffer lives as long as the kept column, so it must be reserved before
 //! the open, in the part's lease, and go with it. Here a folder over the local files gives an owned copy for each
-//! read, as S3 does; this file has its own allocator (it follows that one buffer), so it has one test.
+//! read, as S3 does (a `.fast` file is not packed: `Store::open_on` puts its folders under `packed::Packed`, which
+//! passes it to them); this file has its own allocator (it follows that one buffer), so it has one test.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
@@ -164,7 +165,8 @@ fn an_owned_read_of_the_column_of_trace_ids_is_reserved() -> Result<()> {
         st.commit()?;
     }
     let control = &stores[1];
-    let index = tantivy::Index::open_in_dir(&dirs[0])?;
+    // Opened through the store's packed folder (schema 14: never a bare `MmapDirectory`).
+    let index = magpiedb::internals::open_index(&dirs[0])?;
     let searcher = index.reader()?.searcher();
     assert_eq!(searcher.segment_readers().len(), 1, "one segment");
     let handles = searcher.segment_reader(0).fast_fields().dynamic_column_handles("trace_id")?;
