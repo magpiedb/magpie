@@ -1,0 +1,937 @@
+{
+ "refs": {
+  "main": "512b16cea62f2d04579f2e23e1b266d345cd36d0",
+  "G4": "a0d253e1e705c352f548c05faef95a228ec5bde9",
+  "G4c": "c3e9281430eb80f2aadb0cee31a03086e0b21b65",
+  "G5": "733a69851144709f5e2aae4462d948dc3b78d756"
+ },
+ "sites": [
+  {
+   "site": 1,
+   "file": "crates/core/src/query.rs",
+   "call": "`Store::get_trace`",
+   "needs": "L spans",
+   "case": "get_trace",
+   "lines": {
+    "main": [
+     832
+    ],
+    "G4": [
+     832
+    ],
+    "G4c": [
+     832
+    ],
+    "G5": [
+     832
+    ]
+   }
+  },
+  {
+   "site": 2,
+   "file": "crates/core/src/query.rs",
+   "call": "`Store::get_scores`",
+   "needs": "L traces +score",
+   "case": "get_scores",
+   "lines": {
+    "main": [
+     894
+    ],
+    "G4": [
+     894
+    ],
+    "G4c": [
+     894
+    ],
+    "G5": [
+     894
+    ]
+   }
+  },
+  {
+   "site": 3,
+   "file": "crates/core/src/query.rs",
+   "call": "`plan_filter`: `TraceFilter::trace_id`",
+   "needs": "L traces +T",
+   "case": "find_traces_by_id",
+   "lines": {
+    "main": [
+     978
+    ],
+    "G4": [
+     980
+    ],
+    "G4c": [
+     980
+    ],
+    "G5": [
+     980
+    ]
+   }
+  },
+  {
+   "site": 4,
+   "file": "crates/core/src/query.rs",
+   "call": "`in_ids`: the summaries of the traces that a span join found",
+   "needs": "S traces +T",
+   "case": "any_span_join",
+   "lines": {
+    "main": [
+     1167
+    ],
+    "G4": [
+     1169
+    ],
+    "G4c": [
+     1169
+    ],
+    "G5": [
+     1169
+    ]
+   }
+  },
+  {
+   "site": 5,
+   "file": "crates/core/src/query.rs",
+   "call": "`summary_addrs`: the place of the summary of each trace (for `find_sessions`, `session.rs`, and a tool, 34)",
+   "needs": "L traces +T",
+   "case": "session_previews",
+   "lines": {
+    "main": [
+     1255
+    ],
+    "G4": [
+     1257
+    ],
+    "G4c": [
+     1257
+    ],
+    "G5": [
+     1257
+    ]
+   }
+  },
+  {
+   "site": 6,
+   "file": "crates/core/src/query.rs",
+   "call": "`build`: `Filter::trace_id` of a span query (search, count, aggregate); on the gates also a KEY of the fast path",
+   "needs": "L spans (+F as a key)",
+   "case": "search_by_trace",
+   "lines": {
+    "main": [
+     1458
+    ],
+    "G4": [
+     1481
+    ],
+    "G4c": [
+     1481
+    ],
+    "G5": [
+     1481
+    ]
+   }
+  },
+  {
+   "site": 7,
+   "file": "crates/core/src/query.rs",
+   "call": "`find_copies`: the span documents of (trace, span) for a preview and for the commit's read of an old source",
+   "needs": "P spans",
+   "case": "long_preview",
+   "lines": {
+    "main": [
+     1908
+    ],
+    "G4": [
+     1945
+    ],
+    "G4c": [
+     1945
+    ],
+    "G5": [
+     1945
+    ]
+   }
+  },
+  {
+   "site": 8,
+   "file": "crates/core/src/export.rs",
+   "call": "`Store::trace_spans`",
+   "needs": "L spans",
+   "case": "trace_spans",
+   "lines": {
+    "main": [
+     227
+    ],
+    "G4": [
+     227
+    ],
+    "G4c": [
+     227
+    ],
+    "G5": [
+     227
+    ]
+   }
+  },
+  {
+   "site": 9,
+   "file": "crates/core/src/export.rs",
+   "call": "`Store::get_span`",
+   "needs": "P spans",
+   "case": "get_span",
+   "lines": {
+    "main": [
+     260
+    ],
+    "G4": [
+     260
+    ],
+    "G4c": [
+     260
+    ],
+    "G5": [
+     260
+    ]
+   }
+  },
+  {
+   "site": 10,
+   "file": "crates/core/src/score_agg.rs",
+   "call": "sums of scores joined to their traces: the summaries of the scored traces",
+   "needs": "S traces +T",
+   "case": "score_sums_by_trace",
+   "lines": {
+    "main": [
+     660
+    ],
+    "G4": [
+     660
+    ],
+    "G4c": [
+     660
+    ],
+    "G5": [
+     660
+    ]
+   }
+  },
+  {
+   "site": 11,
+   "file": "crates/core/src/score_agg.rs",
+   "call": "sums of scores by an attribute of the root span: the traces",
+   "needs": "S spans (with 12)",
+   "case": "score_sums_by_root",
+   "lines": {
+    "main": [
+     685
+    ],
+    "G4": [
+     685
+    ],
+    "G4c": [
+     685
+    ],
+    "G5": [
+     685
+    ]
+   }
+  },
+  {
+   "site": 12,
+   "file": "crates/core/src/score_agg.rs",
+   "call": "the same: the root span ids (a set of trace ids AND a set of span ids)",
+   "needs": "S spans",
+   "case": "score_sums_by_root",
+   "lines": {
+    "main": [
+     686
+    ],
+    "G4": [
+     686
+    ],
+    "G4c": [
+     686
+    ],
+    "G5": [
+     686
+    ]
+   }
+  },
+  {
+   "site": 13,
+   "file": "crates/core/src/trace.rs",
+   "call": "`committed_facts`: the facts of the stored spans of a trace that gets a write",
+   "needs": "L spans",
+   "case": "write_to_stored_trace",
+   "lines": {
+    "main": [
+     911
+    ],
+    "G4": [
+     911
+    ],
+    "G4c": [
+     796
+    ],
+    "G5": [
+     796
+    ]
+   }
+  },
+  {
+   "site": 14,
+   "file": "crates/core/src/trace.rs",
+   "call": "`trace_nums`: the number of a trace, from its summary (`tr_id`) or its spans (`trace_id`)",
+   "needs": "L traces +T / L spans",
+   "case": "write_to_stored_trace",
+   "lines": {
+    "main": [
+     939
+    ],
+    "G4": [
+     939
+    ],
+    "G4c": [
+     824
+    ],
+    "G5": [
+     824
+    ]
+   }
+  },
+  {
+   "site": 15,
+   "file": "crates/core/src/store.rs",
+   "call": "the caller of 14 with `tr_id`",
+   "needs": "L traces +T",
+   "case": "write_to_stored_trace",
+   "lines": {
+    "main": [
+     1402
+    ],
+    "G4": [
+     1573
+    ],
+    "G4c": [
+     1540
+    ],
+    "G5": [
+     1518
+    ]
+   }
+  },
+  {
+   "site": 16,
+   "file": "crates/core/src/store.rs",
+   "call": "the caller of 14 with `trace_id` (spans with no summary after a crash)",
+   "needs": "L spans",
+   "case": "(crash test)",
+   "lines": {
+    "main": [
+     1406
+    ],
+    "G4": [
+     1577
+    ],
+    "G4c": [
+     1544
+    ],
+    "G5": [
+     1522
+    ]
+   }
+  },
+  {
+   "site": 17,
+   "file": "crates/core/src/store.rs",
+   "call": "`rebuild`: the stored spans of a trace in an hour (pieces)",
+   "needs": "L spans +time",
+   "case": "(pieces tests)",
+   "lines": {
+    "main": [
+     2053
+    ],
+    "G4": [
+     2224
+    ],
+    "G4c": [
+     2156
+    ],
+    "G5": [
+     2134
+    ]
+   }
+  },
+  {
+   "site": 18,
+   "file": "crates/core/src/store.rs",
+   "call": "`row2`: the stored copies of (trace, span) before an upsert with pieces",
+   "needs": "P spans",
+   "case": "(pieces tests)",
+   "lines": {
+    "main": [
+     1961,
+     1962
+    ],
+    "G4": [
+     2132,
+     2133
+    ],
+    "G4c": [
+     2064,
+     2065
+    ],
+    "G5": [
+     2042,
+     2043
+    ]
+   }
+  },
+  {
+   "site": 19,
+   "file": "crates/core/src/store.rs",
+   "call": "`scores_now`: every score of the touched traces",
+   "needs": "S traces +score",
+   "case": "scores_survive_summary",
+   "lines": {
+    "main": [
+     2336
+    ],
+    "G4": [
+     2507
+    ],
+    "G4c": [
+     2439
+    ],
+    "G5": [
+     2417
+    ]
+   }
+  },
+  {
+   "site": 20,
+   "file": "crates/core/src/load.rs",
+   "call": "`each_live`: the load of a trace that is not in the cache (pieces)",
+   "needs": "L spans",
+   "case": "(pieces tests)",
+   "lines": {
+    "main": [
+     160
+    ],
+    "G4": [
+     160
+    ],
+    "G4c": null,
+    "G5": null
+   }
+  },
+  {
+   "site": 21,
+   "file": "crates/core/src/load.rs",
+   "call": "`load`: which segments have the trace",
+   "needs": "E spans",
+   "case": "(pieces tests)",
+   "lines": {
+    "main": [
+     180
+    ],
+    "G4": [
+     180
+    ],
+    "G4c": null,
+    "G5": null
+   }
+  },
+  {
+   "site": 22,
+   "file": "crates/core/src/owners.rs",
+   "call": "the owners of the pieces of a trace in an hour",
+   "needs": "L spans +time",
+   "case": "(pieces tests)",
+   "lines": {
+    "main": [
+     466
+    ],
+    "G4": [
+     466
+    ],
+    "G4c": [
+     466
+    ],
+    "G5": [
+     466
+    ]
+   }
+  },
+  {
+   "site": 23,
+   "file": "crates/core/src/store.rs",
+   "call": "`upsert`: delete the old version of (trace, span)",
+   "needs": "D spans, P",
+   "case": "upsert",
+   "lines": {
+    "main": [
+     1567,
+     1568
+    ],
+    "G4": [
+     1738,
+     1739
+    ],
+    "G4c": [
+     1697,
+     1698
+    ],
+    "G5": [
+     1675,
+     1676
+    ]
+   }
+  },
+  {
+   "site": 24,
+   "file": "crates/core/src/store.rs",
+   "call": "`Prepared::DeleteTrace`: every span of the trace",
+   "needs": "D spans, L",
+   "case": "delete_trace",
+   "lines": {
+    "main": [
+     1735
+    ],
+    "G4": [
+     1906
+    ],
+    "G4c": [
+     1865
+    ],
+    "G5": [
+     1843
+    ]
+   }
+  },
+  {
+   "site": 25,
+   "file": "crates/core/src/store.rs",
+   "call": "`Prepared::DeleteTrace`: the summary AND the scores of the trace",
+   "needs": "D traces, L (all types)",
+   "case": "delete_trace",
+   "lines": {
+    "main": [
+     1736
+    ],
+    "G4": [
+     1907
+    ],
+    "G4c": [
+     1866
+    ],
+    "G5": [
+     1844
+    ]
+   }
+  },
+  {
+   "site": 26,
+   "file": "crates/core/src/store.rs",
+   "call": "`rebuild`: delete the spans of a trace in an hour",
+   "needs": "D spans, L +time",
+   "case": "(pieces tests)",
+   "lines": {
+    "main": [
+     2081
+    ],
+    "G4": [
+     2252
+    ],
+    "G4c": [
+     2184
+    ],
+    "G5": [
+     2162
+    ]
+   }
+  },
+  {
+   "site": 27,
+   "file": "crates/core/src/store.rs",
+   "call": "`drop_inner`: the scores of the traces that a drop takes",
+   "needs": "D traces, S (all types)",
+   "case": "drop_before",
+   "lines": {
+    "main": [
+     2244
+    ],
+    "G4": [
+     2415
+    ],
+    "G4c": [
+     2347
+    ],
+    "G5": [
+     2325
+    ]
+   }
+  },
+  {
+   "site": 28,
+   "file": "crates/core/src/store.rs",
+   "call": "the commit: delete the old summary of a trace. NEVER its scores",
+   "needs": "D traces, L +T",
+   "case": "scores_survive_summary",
+   "lines": {
+    "main": [
+     2395
+    ],
+    "G4": [
+     2566
+    ],
+    "G4c": [
+     2498
+    ],
+    "G5": [
+     2476
+    ]
+   }
+  },
+  {
+   "site": 29,
+   "file": "crates/core/src/store/delete.rs",
+   "call": "`delete_traces(TraceIds)`: the summaries of the listed traces",
+   "needs": "S traces +T",
+   "case": "delete_traces_by_id",
+   "lines": {
+    "main": [
+     247
+    ],
+    "G4": [
+     247
+    ],
+    "G4c": [
+     247
+    ],
+    "G5": [
+     247
+    ]
+   }
+  },
+  {
+   "site": 30,
+   "file": "crates/core/src/store/delete.rs",
+   "call": "the same: the scores of the listed traces, also of a trace with no span",
+   "needs": "D traces, S +score",
+   "case": "delete_traces_by_id",
+   "lines": {
+    "main": [
+     289
+    ],
+    "G4": [
+     289
+    ],
+    "G4c": [
+     289
+    ],
+    "G5": [
+     289
+    ]
+   }
+  },
+  {
+   "site": 31,
+   "file": "crates/core/src/store/delete.rs",
+   "call": "a delete by user, session or filter: the scores of the found traces",
+   "needs": "D traces, S +score",
+   "case": "delete_traces_by_user",
+   "lines": {
+    "main": [
+     325
+    ],
+    "G4": [
+     325
+    ],
+    "G4c": [
+     325
+    ],
+    "G5": [
+     325
+    ]
+   }
+  },
+  {
+   "site": 32,
+   "file": "crates/core/src/store/delete.rs",
+   "call": "`delete_scores`: the query of 30 and 31 (also by `sc_session`: stays native)",
+   "needs": "D traces, S +score",
+   "case": "delete_traces_by_user",
+   "lines": {
+    "main": [
+     374
+    ],
+    "G4": [
+     374
+    ],
+    "G4c": [
+     374
+    ],
+    "G5": [
+     374
+    ]
+   }
+  },
+  {
+   "site": 33,
+   "file": "crates/core/src/disk.rs",
+   "call": "a tool of the bench (`internals`): one span by its ids",
+   "needs": "P spans",
+   "case": "get_span",
+   "lines": {
+    "main": [
+     952
+    ],
+    "G4": [
+     952
+    ],
+    "G4c": [
+     952
+    ],
+    "G5": [
+     952
+    ]
+   }
+  },
+  {
+   "site": 34,
+   "file": "crates/core/src/disk.rs",
+   "call": "a tool of the bench: the summaries of some traces, through 5",
+   "needs": "L traces +T",
+   "case": "session_previews",
+   "lines": {
+    "main": [
+     959
+    ],
+    "G4": [
+     959
+    ],
+    "G4c": [
+     959
+    ],
+    "G5": [
+     959
+    ]
+   }
+  },
+  {
+   "site": 35,
+   "file": "crates/core/src/narrow.rs",
+   "call": "the key start: one LOOK for each key (a trace id is one of the keys)",
+   "needs": "E + F",
+   "case": "(gate tests)",
+   "lines": {
+    "main": null,
+    "G4": [
+     192
+    ],
+    "G4c": [
+     180
+    ],
+    "G5": [
+     171
+    ]
+   }
+  },
+  {
+   "site": 36,
+   "file": "crates/core/src/narrow.rs",
+   "call": "the choice: the key with the shortest list",
+   "needs": "F",
+   "case": "(gate tests)",
+   "lines": {
+    "main": null,
+    "G4": [
+     197
+    ],
+    "G4c": [
+     185
+    ],
+    "G5": [
+     176
+    ]
+   }
+  },
+  {
+   "site": 37,
+   "file": "crates/core/src/narrow.rs",
+   "call": "the candidates: a WALK of the shortest key's list",
+   "needs": "L spans",
+   "case": "(gate tests)",
+   "lines": {
+    "main": null,
+    "G4": [
+     226
+    ],
+    "G4c": [
+     263
+    ],
+    "G5": [
+     204
+    ]
+   }
+  },
+  {
+   "site": 38,
+   "file": "crates/core/src/narrow.rs",
+   "call": "the other keys: a cursor on the list of each key, then a SEEK to each candidate",
+   "needs": "L spans with seek",
+   "case": "(gate tests)",
+   "lines": {
+    "main": null,
+    "G4": [
+     231,
+     236
+    ],
+    "G4c": [
+     308,
+     313
+    ],
+    "G5": [
+     209,
+     214
+    ]
+   }
+  },
+  {
+   "site": 39,
+   "file": "crates/core/src/narrow.rs",
+   "call": "the trace id of a candidate: the text of a trace key, or the column",
+   "needs": "column",
+   "case": "(gate tests)",
+   "lines": {
+    "main": null,
+    "G4": [
+     265
+    ],
+    "G4c": [
+     340
+    ],
+    "G5": [
+     243
+    ]
+   }
+  },
+  {
+   "site": 40,
+   "file": "crates/core/src/narrow.rs",
+   "call": "the trace id column, opened once for a call (D302 on 4c)",
+   "needs": "column (share it)",
+   "case": "(gate tests)",
+   "lines": {
+    "main": null,
+    "G4": [
+     435
+    ],
+    "G4c": [
+     509
+    ],
+    "G5": [
+     396
+    ]
+   }
+  },
+  {
+   "site": 41,
+   "file": "crates/core/src/fast.rs",
+   "call": "the owners of a trace: the documents of the trace in a segment",
+   "needs": "L spans + F (fuel)",
+   "case": "(gate tests)",
+   "lines": {
+    "main": null,
+    "G4": [
+     1547
+    ],
+    "G4c": [
+     1520
+    ],
+    "G5": [
+     1494
+    ]
+   }
+  },
+  {
+   "site": 42,
+   "file": "crates/core/src/fast.rs",
+   "call": "the trace id of a document, from the column",
+   "needs": "column",
+   "case": "(gate tests)",
+   "lines": {
+    "main": null,
+    "G4": [
+     1315
+    ],
+    "G4c": [
+     1301
+    ],
+    "G5": [
+     1275
+    ]
+   }
+  },
+  {
+   "site": 43,
+   "file": "crates/core/src/prim.rs",
+   "call": "the primitive WALK: takes a word list and a term info",
+   "needs": "L (new: a key list)",
+   "case": "(gate tests)",
+   "lines": {
+    "main": null,
+    "G4": [
+     411
+    ],
+    "G4c": [
+     398
+    ],
+    "G5": [
+     389
+    ]
+   }
+  },
+  {
+   "site": 44,
+   "file": "crates/core/src/prim.rs",
+   "call": "the primitive cursor SEEK, for words and for keys: a key of a map needs a kind of its own",
+   "needs": "L with seek",
+   "case": "(gate tests)",
+   "lines": {
+    "main": null,
+    "G4": [
+     382
+    ],
+    "G4c": [
+     378
+    ],
+    "G5": [
+     369
+    ]
+   }
+  },
+  {
+   "site": 45,
+   "file": "crates/core/src/query.rs",
+   "call": "the keys of a fast search: every exact field of the filter, the trace id too",
+   "needs": "E + F",
+   "case": "(gate tests)",
+   "lines": {
+    "main": [],
+    "G4": [
+     1493
+    ],
+    "G4c": [
+     1493
+    ],
+    "G5": [
+     1493
+    ]
+   }
+  }
+ ],
+ "not_in_a_site": []
+}
