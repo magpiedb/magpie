@@ -298,6 +298,17 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// sources, the folders `node_modules`, `test`, `e2e`, `coverage` and the files with `.test.` in the name or ending
 /// in `.md` are left out: they are not inputs of the build.
 fn tree_hash(dir: &Path, sources: bool) -> String {
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    for (rel, p) in hashed(dir, sources) {
+        let bytes = std::fs::read(p).unwrap();
+        ctx.update(format!("{rel}\0{}\0", bytes.len()).as_bytes());
+        ctx.update(&bytes);
+    }
+    ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The files that `tree_hash` reads, by their relative path, in its order.
+fn hashed(dir: &Path, sources: bool) -> Vec<(String, PathBuf)> {
     fn walk(root: &Path, dir: &Path, sources: bool, out: &mut Vec<(String, PathBuf)>) {
         for e in std::fs::read_dir(dir).unwrap() {
             let p = e.unwrap().path();
@@ -318,13 +329,7 @@ fn tree_hash(dir: &Path, sources: bool) -> String {
     let mut list = Vec::new();
     walk(dir, dir, sources, &mut list);
     list.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
-    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
-    for (rel, p) in list {
-        let bytes = std::fs::read(p).unwrap();
-        ctx.update(format!("{rel}\0{}\0", bytes.len()).as_bytes());
-        ctx.update(&bytes);
-    }
-    ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    list
 }
 
 /// A change of a source of the viewer without a new build, or a built file edited by hand, fails here. The command
@@ -441,4 +446,31 @@ async fn the_answer_is_compressed_as_the_request_allows() {
     drop(app);
     Arc::try_unwrap(store).ok().unwrap().close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The dependencies of the viewer are inputs of the stamp (review of 4159e69, item 7): its `package.json` and its own
+/// lockfile are hashed, so a dependency update without a new build fails `the_built_viewer_is_the_build_of_its_sources`.
+/// Before, the lockfile was the workspace root's, outside the hashed folder, and a change of it left the stamp good.
+#[test]
+fn the_stamp_covers_the_dependencies_of_the_viewer() {
+    let viewer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/viewer");
+    let files = hashed(&viewer, true);
+    let names: Vec<&str> = files.iter().map(|(r, _)| r.as_str()).collect();
+    for f in ["package.json", "pnpm-lock.yaml", "vite.config.ts", "tsconfig.json", "index.html", "stamp.mjs", "src/main.tsx"] {
+        assert!(names.contains(&f), "{f} is not an input of the stamp: {names:?}");
+    }
+    // A copy of the hashed files has the same hash; one more line in its lockfile changes it.
+    let copy = temp("lock");
+    for (rel, p) in &files {
+        let to = copy.join(rel);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(p, to).unwrap();
+    }
+    assert_eq!(tree_hash(&copy, true), tree_hash(&viewer, true));
+    let lock = copy.join("pnpm-lock.yaml");
+    let mut text = std::fs::read_to_string(&lock).unwrap();
+    text.push_str("\n# a changed dependency\n");
+    std::fs::write(&lock, text).unwrap();
+    assert_ne!(tree_hash(&copy, true), tree_hash(&viewer, true), "a change of the lockfile must make the build old");
+    std::fs::remove_dir_all(copy).unwrap();
 }
