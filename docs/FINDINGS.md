@@ -5739,6 +5739,7 @@ FILL_SUITES
 - A purge writes segments again and can need more than the reserve: it then fails with its own error and changes nothing.
 - A store that stopped between its two commits, on a volume with not one block free, opens in no way: the server starts with no store, every request is a `503` that says why, and it opens the store when there is room. Not tested with a disk image (the tests leave the volume as the store filled it).
 - The read-only fall-back after a reopen that failed while the server runs (`Local::open_any`) has no test of its own; the same function (`local::open_read_only`) is tested at the start of a server.
+- With tenants the log says the state of all open stores together, from a look once a second: a time with refused writes that is shorter than a look leaves no line there (the one-store server counts the refused writes and says so, also in its last look at the stop). The lines of a tenant's store that failed and was opened again are written at the request that did it.
 - A server with `--s3` as the writer is not opened again by itself. The Node and Python packages have the default reserve and the error `DISK_FULL`; they have no option for the reserve and no `health()` yet.
 - No `statvfs` (Windows), or a volume that reports a size of 0: no reserve.
 - The number of spans that a store takes before a disk is full is not the same in two runs (it depends on when the commits land): no test asserts it.

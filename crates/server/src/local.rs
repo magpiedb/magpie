@@ -177,6 +177,11 @@ impl Local {
     /// One look at the store (the server's task, once a second; it can block for as long as an open takes). Writes
     /// the log line of a change of state, and opens a store that cannot write again when its wait is over.
     pub fn look(&self) {
+        self.step(true)
+    }
+
+    /// `look`. `reopen` false: the log lines only (the last look, in `close`).
+    fn step(&self, reopen: bool) {
         if self.stopping.load(Relaxed) {
             return;
         }
@@ -225,8 +230,8 @@ impl Local {
                 // Not while the volume has less room than an open needs (`open_room`: the bytes of the write log,
                 // which the open applies again, and the reserve). A failed store still answers queries from its
                 // last commit: closing it for a try that has no room would end with a store that is not open.
-                let room = magpiedb::internals::open_room(&self.dir, self.opts.min_free_bytes).is_none_or(|(have, need)| have >= need);
-                if Instant::now() >= state.next && room {
+                let room = || magpiedb::internals::open_room(&self.dir, self.opts.min_free_bytes).is_none_or(|(have, need)| have >= need);
+                if reopen && Instant::now() >= state.next && room() {
                     let opened = self.reopen();
                     if opened {
                         // Said at once: the next look is a second away. (If the volume is under the reserve, that
@@ -311,6 +316,10 @@ impl Local {
     /// At the end of the server: commits and closes the store. A store that a request still holds is committed; it
     /// stops when the request drops it.
     pub fn close(&self) -> Result<(), magpiedb::Error> {
+        // One last look, with no reopen: a change of state in the second since the last look still gets its line
+        // (writes that were refused and pass again, a writer that has just failed). A test of the binary that was
+        // quicker than a look found a log with no line.
+        self.step(false);
         self.stopping.store(true, Relaxed);
         let Some(store) = self.slot.write().unwrap().take() else { return Ok(()) };
         match Arc::try_unwrap(store) {
@@ -370,6 +379,41 @@ mod tests {
         assert_eq!(room.get().unwrap().health(), Health::Ok, "with room the look opens the store again");
         assert_eq!(room.health(), (StatusCode::OK, HEALTHY));
         room.close().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The log lines are written by a look, and `close` looks one last time, with no reopen: after it the state
+    /// that the log knows is the state of the store. (A server that stops within the second after a change of
+    /// state said nothing about it before.)
+    #[test]
+    fn the_close_looks_one_last_time_and_opens_nothing() {
+        // Writes were refused for a moment, and the stop comes before the next look.
+        let (dir, nearly) = local("last-look", 1 << 20);
+        let store = nearly.get().unwrap();
+        testing::free_bytes(&store, Some(1_000));
+        assert!(store.write(vec![Span::new("t2", "s", "model_generation", 4_000_001)]).is_err());
+        testing::free_bytes(&store, None); // room again
+        drop(store);
+        assert_eq!(nearly.state.lock().unwrap().refused, 0, "no look has counted the refused write yet");
+        nearly.close().unwrap();
+        assert_eq!(nearly.state.lock().unwrap().refused, 1, "the close must count the refused write, and say so");
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // A writer that failed, and the stop comes before the next look: the close says so.
+        let (dir, failed) = local("last-look-failed", 0);
+        fail(&failed);
+        assert!(failed.state.lock().unwrap().said == Said::Writes);
+        let _ = failed.close();
+        assert!(failed.state.lock().unwrap().said == Said::Cannot, "the close must say that the writer failed");
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // The last look opens nothing: a store that failed stays as it is.
+        let (dir, failed) = local("last-look-no-open", 0);
+        fail(&failed);
+        failed.step(false);
+        assert!(failed.state.lock().unwrap().said == Said::Cannot);
+        assert!(matches!(failed.get().unwrap().health(), Health::Failed(_)), "the last look must not open the store again");
+        let _ = failed.close();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
