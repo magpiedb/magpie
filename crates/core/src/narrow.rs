@@ -153,6 +153,11 @@ impl NarrowWeight {
                 let (count, what) = match stop {
                     Stop::Fuel => {
                         self.n.ask.out.store(true, Relaxed);
+                        // D302: a stop while the column of trace ids was made: the whole answer makes it (free work)
+                        // for the next call. Never on Direct, which has no whole answer.
+                        if policy != DIRECT {
+                            crate::fast::ids_after_stop(&self.n.ask, self.reader(), seg)?;
+                        }
                         (crate::fast::N_NO_FUEL, "no fuel")
                     }
                     Stop::Room => (crate::fast::N_NO_ROOM, "no room"),
@@ -341,7 +346,7 @@ impl NarrowWeight {
         if trace_key.as_ref().is_some_and(|t| !fw.grow(m, t.len())) {
             return Ok(Err(stop_of(m)));
         }
-        let mut ids = Ids { col: None, blocks: None, known: std::collections::HashMap::new() };
+        let mut ids = Ids { kept: None, col: None, blocks: None, known: std::collections::HashMap::new() };
         // 4. Each part, on the candidates left: a part holds when its input or its output holds.
         for (pi, part) in self.n.parts.iter().enumerate() {
             if cands.is_empty() {
@@ -487,19 +492,39 @@ fn stop_of(m: &Meter) -> Stop {
     }
 }
 
-/// The trace ids of a segment's candidates, by their ordinals in the column (TEXT; KEYS once for the longest).
+/// The trace ids of a segment's candidates, by their ordinals in the column (TEXT by the largest block).
 struct Ids {
-    /// The column `trace_id` of the segment: not kept (D196), opened for this query, its open charged by its bytes.
+    /// The column `trace_id` of the segment, kept in the reader state (gate 4c, D302): its look-up, open and the walk
+    /// of its dictionary's blocks are paid once for the life of the segment, not for each call.
+    kept: Option<Arc<crate::fast::TraceIds>>,
+    /// A layout the preflight of D302 declined: the column opened for this call only, its open charged by its bytes
+    /// (the way of gate 4b).
     col: Option<tantivy::columnar::StrColumn>,
     /// The blocks of its dictionary, from their headers (`prim::dict_blocks`): (the largest once decompressed, their
-    /// count). Read once for the call, before the first text of an ordinal.
+    /// count). From the kept column, or read once for the call before the first text of an ordinal.
     blocks: Option<(u64, u64)>,
     known: std::collections::HashMap<u64, String>,
 }
 
 impl Ids {
     fn of(&mut self, fw: &FastWeight, seg: &SegmentReader, d: DocId, m: &mut Meter) -> tantivy::Result<Go<&str>> {
-        if self.col.is_none() {
+        if self.kept.is_none() && self.col.is_none() {
+            let mut declined = false;
+            match fw.ids_metered(seg, &mut m.tank, &mut declined)? {
+                Some(k) => {
+                    // The buffer that each text decompresses its block into (Tantivy's, one at a time, made in each
+                    // call): reserved once for the call, as when the column was opened for the call.
+                    if !fw.grow(m, k.blocks.0 as usize) {
+                        return Ok(Err(stop_of(m)));
+                    }
+                    self.blocks = Some(k.blocks);
+                    self.kept = Some(k);
+                }
+                None if declined => {}
+                None => return Ok(Err(stop_of(m))),
+            }
+        }
+        if self.kept.is_none() && self.col.is_none() {
             // The column found by its name in the directory (paid before: B3 of the review of 2026-12-03), then
             // opened from that handle (no second look-up), its open paid by its bytes.
             if !m.pay(Prim::Directory, prim::directory(f::TRACE_ID.len())) {
@@ -514,7 +539,11 @@ impl Ids {
             let tantivy::columnar::DynamicColumn::Str(col) = handle.open()? else { return Err(tantivy::TantivyError::InternalError("the column of trace ids is not a string column".into())) };
             self.col = Some(col);
         }
-        let trace = self.col.as_ref().expect("opened");
+        let trace = match (&self.kept, &self.col) {
+            (Some(k), _) => &k.col,
+            (None, Some(c)) => c,
+            (None, None) => unreachable!("opened above"),
+        };
         if !m.pay(Prim::Value, prim::VALUE) {
             return Ok(Err(Stop::Fuel));
         }

@@ -3481,7 +3481,8 @@ fn check_scan(st: &Store, m: &State, q: &Q) -> Result<(), String> {
 /// candidates with a pointer that `holds` tested (2026-12-03, this test alone: 248, 396, 116, 270, 98).
 /// Gate 4c (T1 six ways; 2026-12-04, this test alone: 3321, 2654, 4460, 1689): candidates refused by the word check,
 /// segments started by the word, its candidates, fields skipped by its bits.
-const FAST_FLOORS: [(usize, u64); 15] = [(0, 240), (1, 1000), (2, 400), (11, 40), (12, 30), (13, 50), (15, 120), (19, 200), (20, 55), (21, 130), (22, 45), (31, 1600), (32, 1300), (33, 2200), (34, 800)];
+// Gate 4c, D302 (2026-12-04, `model_cut` alone: 43 kept columns of trace ids made, 1,459 found): 35 and 36.
+const FAST_FLOORS: [(usize, u64); 17] = [(0, 240), (1, 1000), (2, 400), (11, 40), (12, 30), (13, 50), (15, 120), (19, 200), (20, 55), (21, 130), (22, 45), (31, 1600), (32, 1300), (33, 2200), (34, 800), (35, 20), (36, 700)];
 const FLOOR_LONG: usize = 80;
 
 fn print_fast(test: &str) -> [u64; testing::FAST_COUNT] {

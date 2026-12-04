@@ -1068,6 +1068,38 @@ pub mod testing {
     pub fn probe(store: &super::Store, seg: usize, name: &str) -> Probe {
         Probe { reader: store.searcher().segment_readers()[seg].clone(), name: name.to_string(), look: None }
     }
+    /// The column of trace ids of segment `seg` (gate 4c, D302), for a test that measures its preflight alone
+    /// (`look`) and then its open with the walk of its dictionary's blocks (`open`, from the handle the preflight
+    /// kept).
+    pub struct ProbeIds {
+        reader: tantivy::SegmentReader,
+        look: Option<crate::fast::Look>,
+    }
+    impl ProbeIds {
+        /// The preflight: the bytes its estimate gives the open (an error: declined).
+        pub fn look(&mut self) -> crate::Result<usize> {
+            let look = crate::fast::look_ids(self.reader.fast_fields())?.ok_or_else(|| crate::Error::InvalidQuery("declined".into()))?;
+            let bytes = look.bytes;
+            self.look = Some(look);
+            Ok(bytes)
+        }
+        /// The open and the walk: (the largest block of the dictionary once decompressed, its blocks).
+        pub fn open(&self) -> crate::Result<(u64, u64)> {
+            Ok(crate::fast::open_ids(self.look.as_ref().expect("look first"))?)
+        }
+        /// The terms of the dictionary of the column (opened here, outside both measures).
+        pub fn terms(&self) -> crate::Result<usize> {
+            let h = self.reader.fast_fields().dynamic_column_handles(crate::span::f::TRACE_ID)?;
+            let h = h.into_iter().find(|h| h.column_type() == tantivy::columnar::ColumnType::Str).ok_or_else(|| crate::Error::InvalidQuery("no column".into()))?;
+            match h.open()? {
+                tantivy::columnar::DynamicColumn::Str(c) => Ok(c.dictionary().num_terms()),
+                _ => Err(crate::Error::InvalidQuery("not a string column".into())),
+            }
+        }
+    }
+    pub fn probe_ids(store: &super::Store, seg: usize) -> ProbeIds {
+        ProbeIds { reader: store.searcher().segment_readers()[seg].clone(), look: None }
+    }
     /// The reads of Tantivy of the last call with the log on (`log_fuel`), counted at the read: [cursors opened,
     /// positions read]. A read before its charge shows as more reads than charges of OPEN or POSITIONS in its log.
     pub fn fuel_reads(store: &super::Store) -> [u64; 5] {

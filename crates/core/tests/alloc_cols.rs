@@ -2,6 +2,10 @@
 //! column allocates almost nothing (it reads bytes of the file, it never opens the column), and what the open of the
 //! column allocates is at most the estimate of the preflight, for each cardinality and codec. The allocator counts
 //! every byte of the process, so this file has one test only.
+//!
+//! Gate 4c, D302: the same for the column `trace_id` (a dictionary of sstable version 3 and a column of ordinals),
+//! in segments of 1 to 100,000 trace ids: what its open (and the walk of its dictionary's blocks) allocates is at most
+//! the estimate, and the part of it that is not the column of ordinals does not grow with the ids.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::AtomicUsize;
@@ -85,6 +89,15 @@ fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
     // over the constants.
     st.write((0..50_000i64).map(|i| sp(&format!("j{}", i / 100), &format!("s{i}"), 50_000 + i * 1_000 + (i * 7_919) % 997, "few", i % 3 == 0)).collect::<Vec<_>>())?;
     st.commit()?;
+    // D302: segments of 1,000 and of 100,000 trace ids (one span each), long and with no shared prefix: both
+    // dictionaries have an index (more than one block).
+    for n in [1_000u64, 100_000] {
+        st.write((0..n).map(|i| {
+            let h = (i + 1 + n).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            sp(&format!("{h:016x}{:016x}", h.rotate_left(29) ^ 0x5A5A), "s", 60_000_000 + (n + i) as i64, "few", false)
+        }).collect::<Vec<_>>())?;
+        st.commit()?;
+    }
     let looks = testing::preflight(&st)?;
     if std::env::var("T22_PRINT").is_ok() {
         for l in &looks {
@@ -109,6 +122,38 @@ fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
             checked += 1;
         }
     }
+    // D302: the column of trace ids of each segment: (its terms, what its open allocated, its estimate).
+    let mut ids = Vec::new();
+    for seg in 0..segments {
+        let mut probe = testing::probe_ids(&st, seg);
+        let terms = probe.terms()?;
+        let (res, pre) = allocated_by(|| probe.look());
+        let Ok(bytes) = res else { panic!("segment {seg}: the preflight declined the column of trace ids") };
+        assert!(pre <= testing::LOOK_BYTES, "segment {seg} trace_id: the preflight allocated {pre} bytes, over its reservation {}", testing::LOOK_BYTES);
+        // The allocator counts the whole process: a merge thread of the store can add bytes while an open runs (seen
+        // once in three runs: 5,808 bytes for an open that allocates 368). The open of the same handle does the same
+        // work each time (the first of three is the least in the other runs: no one-time setup), so the least of
+        // three is the open's own; a background thread can only add.
+        let mut opens = Vec::new();
+        for _ in 0..3 {
+            let (res, used) = allocated_by(|| probe.open());
+            opens.push((used, res?.1));
+        }
+        let (used, blocks) = *opens.iter().min().expect("three opens");
+        if std::env::var("T22_PRINT").is_ok() {
+            eprintln!("segment {seg} trace_id: {terms} ids, {blocks} blocks: preflight {pre}, open {used} (three opens: {:?}), estimate {bytes}", opens.iter().map(|x| x.0).collect::<Vec<_>>());
+        }
+        assert!(used <= bytes, "segment {seg} trace_id ({terms} ids): the open allocated {used} bytes, over its estimate {bytes}");
+        ids.push((terms, used, bytes, blocks));
+    }
+    assert!(ids.iter().any(|x| x.0 == 1) && ids.iter().any(|x| x.0 >= 100_000), "1 to 100,000 trace ids were checked: {ids:?}");
+    // The dictionary's share of the open does not grow with its ids (only the estimate of the column of ordinals
+    // may): from 1,000 to 100,000 ids, both with an index. (A dictionary of one block has no index, a few bytes less.)
+    let indexed: Vec<_> = ids.iter().filter(|x| x.3 > 1).collect();
+    let fewest = **indexed.iter().min_by_key(|x| x.0).expect("an indexed dictionary");
+    let most = **indexed.iter().max_by_key(|x| x.0).expect("an indexed dictionary");
+    assert!(fewest.0 <= 1_000 && most.0 >= 100_000, "{ids:?}");
+    assert!(most.1 <= fewest.1 + (most.2 - fewest.2), "the open grows with the ids: {fewest:?} {most:?}");
     for (_, _, look) in &looks {
         let (_, _, codec, card) = look.expect("no kept column of this build is declined");
         codecs.insert(codec);
