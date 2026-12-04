@@ -161,11 +161,11 @@ def run(name):
     """-> ([failed tests] or None when the run passed, why)."""
     p = subprocess.Popen(RUNS[name], cwd=repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
     try:
-        text, _ = p.communicate(timeout=1500)
+        text, _ = p.communicate(timeout=10800)  # the wait for a slot counts too
     except subprocess.TimeoutExpired:
         os.killpg(p.pid, signal.SIGKILL)  # the processes of this run only
         p.communicate()
-        return ["(the run did not end in 25 minutes: a test hangs)"], []
+        return ["(the run did not end in 3 hours: a test hangs)"], []
     if "error: could not compile" in text or "error[E" in text:
         return None, text[-3000:]
     failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", text, re.M)))
