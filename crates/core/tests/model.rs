@@ -213,8 +213,14 @@ struct Cfg {
     /// and no cut: after every commit the two hold the same documents (`shared/documents.rs`). Only
     /// `model_rebuild` has it on; it changes no random number of the generator.
     rebuild: bool,
+    /// D322: percent of the `delete_traces` calls that reach the writer and are REFUSED there, at their turn, as the
+    /// word limit of `contains` and `prefix` refuses a filter whose segments changed after the call
+    /// (`testing::refuse_deletes`). The call must give the error, no trace may go, and no crash copy or reopen after
+    /// it may run that delete (a copy has no switch: there the delete would pass). Only `model_refused_deletes` has
+    /// it above 0; with 0 the generator takes the same random numbers as before it was there.
+    refuse_pct: u64,
 }
-const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: false, json: false, rebuild: false };
+const SAFE: Cfg = Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 };
 
 // ---------------------------------------------------------------- reference: text
 
@@ -4363,6 +4369,9 @@ fn print_drops(test: &str) {
 static DELETES: [[AtomicUsize; 7]; 4] = [const { [const { AtomicUsize::new(0) }; 7] }; 4];
 /// The purges: calls, segments written again, deleted documents that left the files.
 static PURGES: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+/// The deletes that the writer refused at its turn (`Cfg::refuse_pct`, D322), by kind: calls, and those of them that
+/// would have removed a trace or a score if they had run.
+static REFUSED_AT_TURN: [[AtomicUsize; 2]; 4] = [const { [const { AtomicUsize::new(0) }; 2] }; 4];
 
 fn print_deletes(test: &str) {
     for (kind, row) in ["user", "session", "id list", "filter"].iter().zip(&DELETES) {
@@ -4416,6 +4425,25 @@ fn apply_delete(g: &mut Gen, st: &Store, ctl: Option<&Store>, cur: &mut State) -
         DeleteTraces::TraceIds(_) => false,
         DeleteTraces::Filter(tf) => !valid_trace(tf) || serde_json::to_value(tf).unwrap() == serde_json::to_value(TraceFilter::default()).unwrap(),
     };
+    // D322 (`Cfg::refuse_pct`): the writer refuses this delete at its turn. Only a delete that reaches the writer:
+    // one that is refused at the call, or done at the call (an empty list of ids), leaves the switch set.
+    let reaches = !refused && !matches!(&what, DeleteTraces::TraceIds(ids) if ids.is_empty());
+    if g.cfg.refuse_pct > 0 && reaches && g.r.chance(g.cfg.refuse_pct) {
+        log!("X refused at its turn");
+        for s in [Some(st), ctl].into_iter().flatten() {
+            assert_eq!(testing::refuse_deletes(s, 1), 0, "a switch was left set");
+            let got = s.delete_traces(&what);
+            assert!(matches!(got, Err(Error::InvalidQuery(_))), "delete_traces({what:?}), refused at its turn, must give the error of the query, got {got:?}");
+            assert_eq!(testing::refuse_deletes(s, 0), 0, "delete_traces({what:?}) did not reach the writer");
+        }
+        // What the delete would take if a later open ran it: the reference keeps every trace.
+        let would = cur.clone().delete_traces(&what);
+        for (i, n) in [(0, 1), (1, usize::from(would.0 > 0 || would.2 > 0))] {
+            REFUSED_AT_TURN[kind][i].fetch_add(n, Ordering::Relaxed);
+        }
+        // The writer committed the writes before the delete, and then past its record.
+        return Applied { between: None, committed: true };
+    }
     let got = st.delete_traces(&what);
     if let (false, Some(c)) = (refused, ctl) {
         c.delete_traces(&what).unwrap_or_else(|e| panic!("delete_traces({what:?}) failed in the control store: {e}"));
@@ -4744,7 +4772,7 @@ fn par(seeds: Vec<u64>, f: impl Fn(u64) + Sync) {
 fn model_small() {
     par(seeds(0..32), |seed| {
         // Two seeds of three have drops, one of two has deletes.
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 }, delete_pct: if seed % 2 == 0 { 0 } else { 6 }, big_traces: false, cut: false, json: false, rebuild: false };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 0 } else { 6 }, delete_pct: if seed % 2 == 0 { 0 } else { 6 }, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 };
         run_case(seed, cfg, 2 + seed as usize % 5, 5 + seed as usize % 5, 40)
     });
     eprintln!("crash_copy copied again {} times (the folder listing skipped a live file)", CRASH_COPY_RETRIES.load(Ordering::Relaxed));
@@ -4794,7 +4822,7 @@ fn model_small() {
 
 #[test]
 fn model_long() {
-    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4, big_traces: false, cut: false, json: false, rebuild: false }, 12, 20, 40));
+    par(seeds(1000..1003), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 4, delete_pct: 4, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 }, 12, 20, 40));
     print_drops("model_long");
     print_moves("model_long");
     print_deletes("model_long");
@@ -4804,7 +4832,7 @@ fn model_long() {
 /// Retention: one operation in five is a `drop_before`.
 #[test]
 fn model_retention() {
-    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3, big_traces: false, cut: false, json: false, rebuild: false }, 3 + seed as usize % 6, 10, 20));
+    par(seeds(2000..2016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 20, delete_pct: 3, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 }, 3 + seed as usize % 6, 10, 20));
     print_drops("model_retention");
     print_moves("model_retention");
     let n = print_session_scores("model_retention");
@@ -4818,7 +4846,7 @@ fn model_retention() {
 fn model_big_traces() {
     // Stores that keep the trace in the cache, with no commit timer, where a trace is a big one from 1 or 6 spans.
     let cached: Vec<u64> = seeds(4000..4060).into_iter().filter(|s| std::env::var_os("MODEL_SEED").is_some() || (s / 2 % 4 >= 2 && s % 5 != 2 && big_from(*s) < 256)).collect();
-    par(cached, |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 2, delete_pct: 2, big_traces: true, cut: false, json: false, rebuild: false }, 1 + seed as usize % 3, 20, 8));
+    par(cached, |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 2, delete_pct: 2, big_traces: true, cut: false, json: false, rebuild: false, refuse_pct: 0 }, 1 + seed as usize % 3, 20, 8));
     let n = print_moves("model_big_traces");
     let largest = LARGEST_TRACE.load(Ordering::Relaxed);
     // This test alone (2026-11-30): see the line it prints.
@@ -4833,7 +4861,7 @@ fn model_big_traces() {
 #[test]
 fn model_cut() {
     par(seeds(5000..5024), |seed| {
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: true, json: false, rebuild: false };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: true, json: false, rebuild: false, refuse_pct: 0 };
         run_case(seed, cfg, 2 + seed as usize % 5, 6 + seed as usize % 5, 30)
     });
     let n: Vec<usize> = CUTS.iter().map(|n| n.load(Ordering::Relaxed)).collect();
@@ -4893,7 +4921,7 @@ fn model_cut() {
 fn model_rebuild() {
     par(seeds(7000..7024), |seed| {
         let i = seed as usize;
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 12][i % 3], delete_pct: [0, 8][i / 2 % 2], big_traces: seed % 8 == 1, cut: seed % 2 == 0, json: seed % 8 >= 6, rebuild: true };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 12][i % 3], delete_pct: [0, 8][i / 2 % 2], big_traces: seed % 8 == 1, cut: seed % 2 == 0, json: seed % 8 >= 6, rebuild: true, refuse_pct: 0 };
         run_case(seed, cfg, 2 + i % 5, 6 + i % 5, 25)
     });
     let n = testing::REBUILD_DONE.each_ref().map(|n| n.load(Ordering::Relaxed));
@@ -4928,7 +4956,7 @@ fn model_rebuild() {
 #[test]
 fn model_json() {
     par(seeds(6000..6016), |seed| {
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 5][seed as usize % 2], delete_pct: [0, 5][seed as usize / 2 % 2], big_traces: false, cut: seed % 2 == 0, json: true, rebuild: false };
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 5][seed as usize % 2], delete_pct: [0, 5][seed as usize / 2 % 2], big_traces: false, cut: seed % 2 == 0, json: true, rebuild: false, refuse_pct: 0 };
         run_case(seed, cfg, 2 + seed as usize % 4, 8, 15)
     });
     let n = [0, 1, 2].map(|i| JSON_MADE[i].load(Ordering::Relaxed));
@@ -4940,11 +4968,39 @@ fn model_json() {
 /// Deletes for privacy: one operation in six is a `delete_traces`, by user, session, id list or filter.
 #[test]
 fn model_deletes() {
-    par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16, big_traces: false, cut: false, json: false, rebuild: false }, 4 + seed as usize % 9, 8, 20));
+    par(seeds(3000..3016), |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 16, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 }, 4 + seed as usize % 9, 8, 20));
     print_deletes("model_deletes");
     print_moves("model_deletes");
     let n = print_session_scores("model_deletes");
     assert!(std::env::var_os("MODEL_SEED").is_some() || (n[1] >= 3 && n[2] >= 3 && n[4] >= 3), "too few scores on a session went with a delete: {n:?}");
+}
+
+/// D322: a delete whose query is refused at its turn. Three operations in ten are a `delete_traces`, and half of
+/// those that reach the writer are refused there (`testing::refuse_deletes`: the word limit needs 16,385
+/// different words in one segment, which no case of this file has). The store must give the error and keep every
+/// trace, and so must every crash copy, torn log and reopen after it: a copy is opened with no switch, so a record
+/// of a refused delete that an open applied again would delete there. Every kind must be refused often, and often
+/// with something to delete.
+#[test]
+fn model_refused_deletes() {
+    par(seeds(3100..3116), |seed| {
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 30, big_traces: false, cut: seed % 4 == 1, json: false, rebuild: seed % 8 == 2, refuse_pct: 50 };
+        run_case(seed, cfg, 4 + seed as usize % 9, 8, 20)
+    });
+    print_deletes("model_refused_deletes");
+    // The floors: each kind 5 times, one of them with something to delete; all kinds together 20 with something to
+    // delete (a refused delete that matches nothing shows no difference when an open runs it). The counts of two
+    // runs differ by a few (stores with a commit timer): a filter of the generator seldom matches (3 of 20).
+    let (mut too_few, mut hits) = (Vec::new(), 0);
+    for (kind, row) in ["user", "session", "id list", "filter"].iter().zip(&REFUSED_AT_TURN) {
+        let [calls, hit] = [0, 1].map(|i| row[i].load(Ordering::Relaxed));
+        eprintln!("model_refused_deletes: delete_traces by {kind} refused at its turn: {calls} calls, {hit} of them would have removed a trace or a score");
+        hits += hit;
+        if calls < 5 || hit < 1 {
+            too_few.push(format!("{kind}: {calls} calls, {hit} with something to delete"));
+        }
+    }
+    assert!(std::env::var_os("MODEL_SEED").is_some() || (too_few.is_empty() && hits >= 20), "too few deletes were refused at their turn: {too_few:?}, {hits} with something to delete");
 }
 
 /// The generator must make every kind of contains and prefix query often. The kinds that are cut from the texts

@@ -1093,6 +1093,19 @@ pub mod testing {
     pub fn dirty(store: &super::Store, how: u64) -> u64 {
         store.force.swap(how, std::sync::atomic::Ordering::Relaxed)
     }
+    /// The writer thread of this store refuses the next `n` deletes of traces (`Store::delete_traces`, every kind)
+    /// at their turn, with an `Error::InvalidQuery`, as the word limit of `contains` and `prefix` refuses a filter
+    /// whose segments changed after the call (D322): the check at the call has passed, the record is written.
+    /// Returns what was left of the last count. Not for a record that an open applies again.
+    pub fn refuse_deletes(store: &super::Store, n: u64) -> u64 {
+        store.front.as_ref().map_or(0, |f| f.shared.refuse_deletes.swap(n, std::sync::atomic::Ordering::Relaxed))
+    }
+    /// For the next `n` deletes of traces of this store, the search for the traces at their turn fails with an
+    /// error that is not of the query (as a read of a file that fails): a failure of the writer (D68), and never a
+    /// refusal. Returns what was left of the last count.
+    pub fn fail_deletes(store: &super::Store, n: u64) -> u64 {
+        store.front.as_ref().map_or(0, |f| f.shared.fail_deletes.swap(n, std::sync::atomic::Ordering::Relaxed))
+    }
     /// How often the mark `wal/DAMAGED` was flushed to the drive in this process: [the file, its folder].
     pub static MARK_FLUSHES: [std::sync::atomic::AtomicUsize; 2] = [const { std::sync::atomic::AtomicUsize::new(0) }; 2];
     /// A place where one thread waits for a test (`HOLD`). For one store or one thread, not for the whole process
@@ -1246,6 +1259,10 @@ struct Shared {
     space: Condvar,
     /// The first error of the writer thread. After it, every write and commit fails with this text.
     failed: Mutex<Option<String>>,
+    /// `testing::refuse_deletes`: the writer thread refuses this many of the next deletes of traces at their turn.
+    refuse_deletes: std::sync::atomic::AtomicU64,
+    /// `testing::fail_deletes`: for this many of the next deletes of traces, the search for the traces fails.
+    fail_deletes: std::sync::atomic::AtomicU64,
 }
 
 /// The writer thread's state. It owns the index writers: no lock is held while it indexes or commits.
@@ -2687,7 +2704,25 @@ impl Writer {
                 Some(Msg::Delete { seq, what, ack }) => {
                     let res = match failed(&shared) {
                         Some(e) => Err(e),
-                        None => self.delete_traces(&what, seq).inspect_err(|e| fail(&shared, e)),
+                        None => {
+                            // `testing::refuse_deletes`, `testing::fail_deletes`: one of the count, if one is set.
+                            let take = |count: &std::sync::atomic::AtomicU64| {
+                                let left = count.load(Relaxed);
+                                left > 0 && count.compare_exchange(left, left - 1, Relaxed, Relaxed).is_ok()
+                            };
+                            let hook = match (take(&shared.refuse_deletes), take(&shared.fail_deletes)) {
+                                (true, _) => delete::Hook::Refuse,
+                                (false, true) => delete::Hook::FailRead,
+                                (false, false) => delete::Hook::None,
+                            };
+                            match self.delete_traces(&what, seq, hook) {
+                                Ok(delete::Deleted::Done(report)) => Ok(report),
+                                // The query of the delete was refused (D322): the answer of this call, and no
+                                // failure of the store. A commit already holds the number of its record.
+                                Ok(delete::Deleted::Refused(why)) => Err(why),
+                                Err(e) => Err(e).inspect_err(|e| fail(&shared, e)),
+                            }
+                        }
                     };
                     deadline = None; // it committed what was waiting
                     let _ = ack.send(res);
@@ -3748,7 +3783,9 @@ impl Store {
                         continue;
                     }
                     Op::Delete(what) => {
-                        w.delete_traces(&what, seq)?;
+                        // Done, or refused (D322): a refused record changed nothing and a commit holds its
+                        // number. Never an error of this open: the replay goes on with the next record.
+                        let (delete::Deleted::Done(_) | delete::Deleted::Refused(_)) = w.delete_traces(&what, seq, delete::Hook::None)?;
                         continue;
                     }
                 };

@@ -12,6 +12,11 @@
 //!   summaries, the span index still has the spans. `repair` finishes the delete: it removes every span whose trace
 //!   has no summary (`finish_delete`). So the commit record holds one flag and no list, however many traces went.
 //!   (To take the delete back, the record would need every deleted summary and score.)
+//! - A query that is refused (D322). A filter runs a query, and a query can be refused while it runs: the word
+//!   limit of `contains` and `prefix` (contains.rs), which depends on the segments of that moment. The filter is
+//!   tried at the call, before its record (`Store::delete_traces`), and the writer tries it again at its turn
+//!   (`Writer::delete_traces`). A refusal at its turn changes no document, is committed past its record, and is the
+//!   error of the call; it never fails the store, and no open applies that record again.
 //! - Memory: one bit per trace number, one entry per saved-sum row that loses a span, the id of each session that
 //!   loses a trace, and 50,000 trace ids at a time if the store has scores. No id string per span.
 //!
@@ -107,12 +112,18 @@ impl Store {
     /// - The traces are found when the delete's turn comes among the writes. A span written after the call stays,
     ///   also when it has the same user or trace id: it starts the trace again. To keep a user out for good,
     ///   refuse their spans before they reach the store.
+    /// - A filter whose query is refused deletes nothing: the call returns that `Error::InvalidQuery` (the one that
+    ///   `find_traces` gives for the filter: a `contains` or `prefix` text of several pieces that matches too many
+    ///   different words in one segment), and the store goes on. The filter is tried at the call and again at the
+    ///   delete's turn, because the segments can differ by then. Either way the error is the answer of this call,
+    ///   and no later open of the store runs that delete.
     /// - The bytes: a deleted span is hidden, but its text stays in its segment file until that segment is
     ///   written again (`DeleteReport::segments_with_deleted`). `purge_deleted` does that now. The write log holds
     ///   a span only until the commit after it, so no log file holds a deleted span when this call returns, unless
     ///   another thread wrote to the same log file during the call (`purge_deleted` ends that too).
     pub fn delete_traces(&self, what: &DeleteTraces) -> Result<DeleteReport> {
-        // An invalid delete is refused here: once it is in the log, the store could not open again.
+        // An invalid delete is refused here, before its record. (A record whose query is refused at its turn no
+        // longer stops an open, D322: but what can be refused now is refused now, with nothing in the log.)
         // The depth rule first, before every other reason to return, the same count as for the filter of a query
         // (`query::check_levels`), on the filter itself and before anything that calls itself for each level (a
         // serializer, the plan, the clone for the writer thread): a filter is a tree, and its JSON is a record of
@@ -133,7 +144,12 @@ impl Store {
                 if serde_json::to_value(tf).ok() == serde_json::to_value(TraceFilter::default()).ok() {
                     return Err(Error::InvalidQuery("delete: the filter has no condition, so it matches every trace".into()));
                 }
-                self.plan_filter(tf, &mut Vec::new())?; // builds every query, runs none
+                // Builds every query, and runs the joins of the filter on the last commit (D322): a query can be
+                // refused while it runs (the word limit of `contains` and `prefix`), and a filter that is refused
+                // now is refused here, with nothing in the log. This is the first door only: the delete finds its
+                // traces at its turn, in other segments, and can be refused there too (`Writer::delete_traces`).
+                let (spans, ts) = self.both();
+                self.joined(&spans, &ts, tf)?;
             }
             _ => {}
         }
@@ -245,38 +261,92 @@ impl Store {
             DeleteTraces::UserId(id) => self.run(&spans, &*term(fs.user_id, id), &DistinctNum, true),
             DeleteTraces::SessionId(id) => self.run(&spans, &*term(fs.session_id, id), &DistinctNum, true),
             DeleteTraces::TraceIds(ids) => self.run(&ts, &TermSetQuery::new(ids.iter().map(|t| Term::from_field_text(fs.tr_id, t))), &DistinctNum, true),
-            DeleteTraces::Filter(tf) => {
-                let mut all = Vec::new();
-                self.plan_filter(tf, &mut all)?;
-                match self.resolve(&spans, &ts, Plan::All(all))? {
-                    Some(q) => self.run(&ts, &*q, &DistinctNum, true),
-                    None => Ok(NumSet::default()),
-                }
-            }
+            DeleteTraces::Filter(tf) => match self.joined(&spans, &ts, tf)? {
+                Some(q) => self.run(&ts, &*q, &DistinctNum, true),
+                None => Ok(NumSet::default()),
+            },
         }
     }
+
+    /// The query on the traces index for the traces of a filter (None: no trace): every query of the filter built,
+    /// and its joins run on these two searchers. A join can be refused while it runs (`Error::InvalidQuery`: the
+    /// word limit, contains.rs); nothing here changes the store.
+    fn joined(&self, spans: &Searcher, ts: &Searcher, tf: &TraceFilter) -> Result<Option<Box<dyn Query>>> {
+        let mut all = Vec::new();
+        self.plan_filter(tf, &mut all)?;
+        self.resolve(spans, ts, Plan::All(all))
+    }
+}
+
+/// The test switches of the search for the traces of a delete (`Writer::find`): none (the product, and every record
+/// that an open applies again), `testing::refuse_deletes`, `testing::fail_deletes`.
+#[derive(Clone, Copy)]
+pub(super) enum Hook {
+    None,
+    Refuse,
+    FailRead,
+}
+
+/// What a delete of traces did on the writer thread (`Writer::delete_traces`).
+pub(super) enum Deleted {
+    Done(DeleteReport),
+    /// Its query was refused (D322): no document changed, and a commit holds the number of its record. The error
+    /// is the answer of the call. It is not a failure of the writer: the store goes on.
+    Refused(Error),
 }
 
 impl Writer {
     /// `Store::delete_traces` on the writer thread. `seq` is the number of the delete's log record. What was
     /// written before it is committed first, so the traces are found in the store as it is at the delete's turn,
     /// and the delete commit holds nothing else (module doc).
-    pub(super) fn delete_traces(&mut self, what: &DeleteTraces, seq: u64) -> Result<DeleteReport> {
+    ///
+    /// Two parts (D322, docs/agent-storage.md "A delete whose query is refused"). Part 1 finds the traces and
+    /// changes nothing (`find`). Its query can be REFUSED (`Error::InvalidQuery`: the word limit of `contains` and
+    /// `prefix`, which depends on the segments of this moment): that is an outcome of the delete, `Deleted::Refused`,
+    /// and never an error of this function. The record of a refused delete must not be applied again by a later
+    /// open, where other segments could let the same filter pass and delete what the caller was told is still
+    /// there: so a commit holds the number of the record BEFORE this returns, and the caller is answered after.
+    /// Part 2 changes both indexes and commits (`delete_inner`). `Err`: a failure of the writer, of either part
+    /// (D68); the next open applies the record again.
+    ///
+    /// `Store::open` calls this too, for a record that it applies again: a refused record changes nothing there,
+    /// and the open goes on. `hook`: a test switch (`Hook`).
+    pub(super) fn delete_traces(&mut self, what: &DeleteTraces, seq: u64, hook: Hook) -> Result<Deleted> {
         if self.dirty {
             self.commit()?;
         }
         (self.applied_seq, self.dirty) = (seq, true); // with nothing to delete, the next commit holds the record
-        let res = self.delete_inner(what);
+        let nums = match self.find(what, hook) {
+            Ok(nums) => nums,
+            Err(why @ Error::InvalidQuery(_)) => {
+                // Nothing changed since the commit above. The number of this commit is the one of the record
+                // (`applied_seq`), and it is higher than the one of the last commit, as `repair` needs it.
+                self.commit()?;
+                return Ok(Deleted::Refused(why));
+            }
+            Err(e) => return Err(e),
+        };
+        let res = self.delete_inner(what, nums);
         if res.is_err() {
             self.forget();
         }
-        res
+        res.map(Deleted::Done)
     }
 
-    fn delete_inner(&mut self, what: &DeleteTraces) -> Result<DeleteReport> {
+    /// Part 1 of a delete: the numbers of its traces, at the last commit. It reads only.
+    fn find(&self, what: &DeleteTraces, hook: Hook) -> Result<NumSet> {
+        match hook {
+            Hook::None => self.view.matching(what),
+            Hook::Refuse => Err(Error::InvalidQuery("testing::refuse_deletes: the delete is refused at its turn".into())),
+            Hook::FailRead => Err(refuse("testing::fail_deletes: a read failed in the search for the traces of a delete".into())),
+        }
+    }
+
+    /// Part 2 of a delete: `nums` go, from both indexes, in a commit of their own.
+    fn delete_inner(&mut self, what: &DeleteTraces, nums: NumSet) -> Result<DeleteReport> {
         let fs = self.fields;
         let (spans, ts) = self.view.both();
-        let nums = Arc::new(self.view.matching(what)?);
+        let nums = Arc::new(nums);
         let mut report = DeleteReport { traces_deleted: nums.len, ..Default::default() };
         let has_scores = ts.search(&TermQuery::new(Term::from_field_u64(fs.doc_type, DOC_SCORE), IndexRecordOption::Basic), &Count)? > 0;
         // Scores of listed traces go by the ids given: a trace with scores and no span has no summary to find.

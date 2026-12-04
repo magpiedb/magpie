@@ -764,6 +764,25 @@ enum Op {
     DeleteTraces(DeleteTraces),
     /// `purge_deleted`: changes no answer.
     Purge,
+    /// `delete_traces` by a filter that the word limit of `contains` refuses (D322): the call gives the error and
+    /// changes nothing. No open after a kill may run it, or stop by it.
+    Refused(DeleteTraces),
+}
+/// D322: a trace of one span whose input has 17,000 different words that end in `x`, then the word `stop`. Every
+/// segment that holds such a span is over the word limit of `too_wide`. Its time is above every drop. No word of
+/// it is `marker` (the model counts that word).
+fn wide_span(k: u64) -> Span {
+    let mut s = Span::new(format!("w{k}"), "s0", "model_generation", 1_700_200_000_000 + k as i64);
+    s.ended_at = Some(s.started_at + 10);
+    s.user_id = Some(format!("wide{}", k % 3));
+    s.input = (0..17_000).map(|i| format!("wide{i}x ")).collect::<String>() + "stop";
+    s.output = "answer alpha beta".into();
+    s
+}
+/// A delete by a filter of two short pieces, a word that ends in `x` and then a word that starts with `stop`: it
+/// names the traces of `wide_span`, and the word limit refuses it while a segment holds one of them.
+fn too_wide() -> DeleteTraces {
+    DeleteTraces::Filter(TraceFilter { any_span: vec![Filter { text: Some(Text::contains("x stop")), ..Default::default() }], ..Default::default() })
 }
 /// Score values. By default exact binary fractions. With `--ugly-scores` values such as 1.1600000000000001, which
 /// the write log gives back changed in the last digit (wal.rs reads them with serde_json without float_roundtrip).
@@ -877,6 +896,14 @@ fn crash_ops(k: u64) -> Vec<Op> {
         let big = TraceFilter { span_count: Some(NumRange { min: Some(7), max: None }), ..Default::default() };
         ops.push(Op::DeleteTraces(DeleteTraces::Filter(TraceFilter { or: Some(vec![failed, one, of_user]), not: Some(Box::new(big)), ..Default::default() })));
     }
+    if k % 9 == 4 {
+        ops.push(Op::Write(vec![wide_span(k)]));
+    }
+    if k % 3 == 2 && k > 4 {
+        // D322: the wide trace of group 4 (or a later one) is in the store, accepted or committed: the delete is
+        // refused, at the call or at its turn.
+        ops.push(Op::Refused(too_wide()));
+    }
     if k % 10 == 9 {
         ops.push(Op::Purge);
     }
@@ -960,6 +987,8 @@ struct Model {
     /// What the deletes did, by kind (user, session, id list, filter): calls, traces, spans.
     deletes: [[u64; 3]; 4],
     purges: u64,
+    /// The deletes that the word limit refused (`Op::Refused`).
+    refused: u64,
 }
 impl Model {
     fn apply_op(&mut self, op: &Op) {
@@ -1059,6 +1088,7 @@ impl Model {
                     self.on_sessions[2] += self.empty_sessions(&had, named.as_deref());
                 }
                 Op::Purge => self.purges += 1,
+                Op::Refused(_) => self.refused += 1, // nothing goes
             }
         }
     }
@@ -1198,6 +1228,8 @@ fn crash(a: &[String]) -> R<()> {
     let mut between = 0u32;
     // Kills while a `delete_traces` call was not yet acknowledged, and those of them between its two commits.
     let (mut in_delete, mut between_in_delete) = (0u32, 0u32);
+    // Kills while a delete that the word limit refuses was not yet acknowledged (D322).
+    let mut in_refused = 0u32;
     let mut model = Model::default();
     // With `--pieces`: the texts of the operations applied to the model that a store cuts, and their pieces.
     let (mut cut_texts, mut cut_pieces, mut cutter) = (0u64, 0u64, internals::Cutter::new(internals::TARGET));
@@ -1299,6 +1331,7 @@ fn crash(a: &[String]) -> R<()> {
             in_delete += 1;
             between_in_delete += apart as u32;
         }
+        in_refused += matches!(crash_ops(ack_pos.0).get(ack_pos.1), Some(Op::Refused(_))) as u32;
         let pre = if apart { None } else { Store::open(&dir, Options { read_only: true, ..base_opts() }).ok() }.map(|ro| {
             let sum: u64 = ro.find_traces(&TraceQuery { limit: ro.trace_count() as usize + 10, ..Default::default() }).map(|l| l.traces.iter().map(|t| t.span_count).sum()).unwrap_or(0);
             (ro.span_count(), sum)
@@ -1437,6 +1470,7 @@ fn crash(a: &[String]) -> R<()> {
         "kills_with_a_delete_in_flight": in_delete, "kills_between_the_two_commits_with_a_delete_in_flight": between_in_delete,
         "drops": {"calls": model.drops[0], "spans_dropped": model.drops[1], "traces_dropped": model.drops[2], "traces_cut": model.drops[3]},
         "deletes": deletes, "purges": model.purges,
+        "deletes_refused_by_the_word_limit": {"calls": model.refused, "kills_with_one_in_flight": in_refused, "wide_traces_in_the_model": model.traces.keys().filter(|id| id.starts_with('w')).count()},
         "scores_on_sessions": {"written": model.on_sessions[0], "final": model.session_scores.values().map(|v| v.len()).sum::<usize>(),
             "removed_by_a_delete_of_their_session": model.on_sessions[1], "removed_by_a_delete_of_the_last_trace_of_their_session": model.on_sessions[2],
             "removed_by_a_drop_of_the_last_trace_of_their_session": model.on_sessions[3]},
@@ -1484,6 +1518,10 @@ fn child_crash(a: &[String]) -> R<()> {
                     st.purge_deleted()?;
                     0
                 }
+                Op::Refused(what) => match st.delete_traces(&what) {
+                    Err(magpiedb::Error::InvalidQuery(_)) => 0,
+                    other => return Err(format!("group {k}: a delete over the word limit must be refused, got {other:?}").into()),
+                },
             };
             // the write call has returned: it is acknowledged
             writeln!(out, "ack {k} {jj} {}", (jj + 1 == len) as u8)?;
