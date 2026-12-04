@@ -1,8 +1,9 @@
 [package]
 name = "magpie-s3"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish = false
 description = "A Magpie store on S3: a writer uploads its commits, a reader reads by range through a local disk cache (docs/S3.md). The library of `magpie-server --s3`, and the commands of the prototype."
 exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md"]  # instruction files for coding agents: not part of the package

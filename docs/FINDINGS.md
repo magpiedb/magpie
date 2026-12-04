@@ -2229,7 +2229,7 @@ MB to unpack when no block is in the cache:
 
 **What it costs on disk** (default settings): `heavy` +0.04% of raw, `real-swe-smith` +0.02%, `small` +1.56%, `real-wildchat` +3.42%. The cost is about 200 to 260 bytes per trace, so data with many short traces (chat) pays most.
 
-**Tests.** The model test checks after every commit that each kept preview and each session row equals the reference, also with 201 characters, and that the first two read 0 stored spans; it counts 12 preview shapes. 18 planted bugs, all caught; the 17 planted bugs of F45 planted again, all caught. Crash test, 20 kills each with `disk` and `os`: 0 accepted writes lost. Two new benchmark checks: Q22 (a page of 50 search results with previews) and Q23 (a page of 50 traces with previews). The shared examples have cases at 199, 200, 201 and 1,000 characters.
+**Tests.** The model test checks after every commit that each kept preview and each session row equals the reference, also with 201 characters, and that the first two read 0 stored spans; it counts 12 preview shapes. 18 planted bugs, all caught; the 17 planted bugs of F45 planted again, all caught (`results/planted-bugs-anu64-after-anu71.jsonl`). Crash test, 20 kills each with `disk` and `os`: 0 accepted writes lost. Two new benchmark checks: Q22 (a page of 50 search results with previews) and Q23 (a page of 50 traces with previews). The shared examples have cases at 199, 200, 201 and 1,000 characters.
 
 **Limits.**
 - **A page of search results with previews is not fixed**: it still reads one stored span per row, 16 to 23 MB to unpack at 1 MB blocks. Reading the rows of one block together is done; what is left needs a choice (for example 256 KB blocks: 5 to 9 MB).
@@ -5468,7 +5468,7 @@ So on `real-swe-smith` two thirds of `holds` are the places of a word in an owne
 | Finding | The test | Before the fix | After |
 |---|---|---|---|
 | MAJOR 1 (B1 not complete): `Lists::new` made two arrays of cursor slots and the places for each different word of a phrase with no reservation, before the reservation of a cursor; and five smaller buffers: the list of keys, the trace-key text, the word tuples of the phrase (made again for each candidate), the anchor's frequencies, a copy of the trace id in `holds` | `tests/alloc_direct.rs`: a counting allocator counts the bytes that the direct path's thread holds (`testing::IN_DIRECT`) against the reservations granted in that call (the `Room` notes); the re-review's store (a seed with pieces off, then a chat that points and a short span of the old trace); phrases of 20 absent words (direct budget 1 KiB) and 3,000 (the default 4 MiB), Adaptive and Direct; a sweep of the direct budget (1 to 60,000 bytes, every 211) over three keyed phrases | 572 cases over the grant: 20 words held 76,414 bytes for 85 granted; 3,000 words held 11,305,054 (the largest allocation 5,616,000) for 85 granted | 0 cases: each buffer is reserved before it is made; slots that do not fit are a stop, and Adaptive answers as pieces off |
-| MAJOR 2 (B3 not complete): the check "a segment has a recipe" on a cold segment found and opened the recipe column before any charge | `tests/cold_reads.rs`: the store opened again for each measure through a Directory that counts reads of the span folder's `.fast` files; fuel 1 on Direct (no fallback); then a fuel sweep (1 to 3,926, every 157, and the default) on Direct (no `.fast` read with no DIRECTORY charge) and on Adaptive (the answer of pieces off) | fuel 1: 2 reads, 1,308 bytes, nothing charged; 53 cases | 0 cases: DIRECTORY is paid first, then only the column's header is read (its count of values); the column is not opened |
+| MAJOR 2 (B3 not complete): the check "a segment has a recipe" on a cold segment found and opened the recipe column before any charge | `tests/cold_reads.rs`: the store opened again for each measure through a Directory that counts reads of the span folder's `.fast` files; fuel 1 on Direct (no fallback); then a fuel sweep (1 to 3,926, every 157, and the default; since the re-check of `a0d253e` also 16,351, 16,352, 40,000 and 100,000, at and above one DIRECTORY charge) on Direct (no `.fast` read with no DIRECTORY charge) and on Adaptive (the answer of pieces off) | fuel 1: 2 reads, 1,308 bytes, nothing charged; 53 cases | 0 cases: DIRECTORY is paid first, then only the column's header is read (its count of values); the column is not opened |
 
 *What these tests do not cover.* The buffers made on a cold segment (Tantivy's readers of a field, the kept columns and positions files in the reader state's budget, the tables of the reader state's cache and of the call's pins) are outside the direct grant: `tests/alloc_direct.rs` warms its queries first. After a stop of the direct path, the whole answer reads `.fast` files with no meter, by design (free work). *A cost of MAJOR 2's fix, found by the suites and fixed:* the check costs 16,352 steps for each field of a segment, and with nothing kept a segment with no recipe paid it on every call: about 30 such segments used the fuel of a call (1,000,000). `model_rebuild` seed 7022 (many small segments) then failed on Direct (no fallback; Adaptive falls back with the right answer); with unlimited fuel it passed. A segment never changes, so the reader state now keeps the answer for each segment and field (bookkeeping, not in the budget: pruned with the parts, emptied at 4,096 entries), and the check is paid once. `tests/cold_reads.rs` `the_check_of_the_recipes_is_paid_once_for_a_segment` (three segments with no recipe, one with): DIRECTORY charges of three calls `[14, 6, 6]` before (`rereview-g4/recipes-once-before.txt`), the later calls 0 after; seed 7022 passes with the default fuel. A store with no pieces fills this memo too (2 entries a segment); it is not a part of the reader state's budget. `tests/admission.rs` changed with MAJOR 1: the first admission of a worker is now its list of keys (room for 16, 768 bytes), so the race is set on it (a limit of 1,000).
 
@@ -5485,7 +5485,11 @@ Tantivy's phrase scorer, which the scan runs for today's query, also makes a lis
 
 *Planted for these two rules* (`plant-rereview-g4.py`, rows `"gate 4c review, the two rules"`, raw `rereview-g4/replant-4c.json`): Q1 (the slots of `Lists` with no room), Q8 and Q9 (the cold check reads before its charge), Q13 (the setup of the slots not paid), Q14 (the matcher's lists with no room), Q17 (the kept answer of the check not used): all caught; V6 and V7 pass. **Q15 and Q16 NOT CAUGHT** (D's tables and its lists of stitches with no room): under the test's search budget of 256 KiB the matcher's lists are refused first, the scan answers, and D never runs; a budget large enough to reach D is also larger than D's single allocations, so a check of the largest allocation cannot see them. Their code is fixed; the missing test is an accounting of the whole answer at each allocation (the live bytes of the fast search against its reservations), as `tests/alloc_direct.rs` does for the direct path: on the list of ANU-81. `tests/fast.rs`: two tests set a search budget of 1,000 bytes for "cells made, then D does not fit"; a cell of 15 words now reserves its lists first (15 x 1,888 bytes), so they set 40,000. `docs/DESIGN-PIECES.md` no longer says that the check of a recipe "opens `r` for that check only ... (an accounted baseline cost)".
 
+*A limit kept (the re-check of `a0d253e`, 2026-12-04; decision B: no code change now).* Not every buffer of the direct path is reserved: the look-up and open of the trace-id column (`narrow.rs` `Ids::of`, for a key that is not the trace id) reserves a FIXED 9,216 bytes (`LOOK_BYTES + READER_BYTES`), and on a large segment whose trace ids are in time order (default options; every store with `cluster_by_trace`) its ordinals use the blockwise-linear codec, whose open makes a record for each 512 values: a measured open peak of 31,568 bytes at 200,002 spans and 78,448 bytes at 500,002 spans (368 bytes with random ids, bit-packed), so the direct path holds more than it reserved there; the answers are right at every budget. Evidence (outside the repo): `~/magpie-work-notes/2026-12-04/recheck-gate4.md` finding 1, its tests and logs in `~/magpie-work-notes/2026-12-04/recheck-g4-evidence/run2/` (`tests/review_trace_column_default.rs`, `job-e-review-tests.log`). `tests/alloc_direct.rs` does not see it: its segment has a few spans, and the open makes 5,866 bytes there. The fix (read the codec and the rows of the ordinals from the header, as `values_cost` does, and reserve by the blocks) goes to gate 6 integration, with the re-check's test as the test that fails first (ANU-81).
+
 *Limits of these tests.* The map reservations are upper bounds (`table`), so a missing reservation smaller than their spare room is not seen; the long trace id makes the buffers of an id's size visible, not every small one. `LOOK_BYTES` (8 KiB) bounds the decoded block of the columnar's directory and its list of ranges for the stores tested; a store with many attribute columns has more names in a block (16 bytes of ranges each): not measured. The cold check of the recipes does its directory look-up (a few KB, freed at once) before the direct path's grant: paid in fuel, not reserved. A test store is local (mmap): a directory that copies a list at its open (S3, a cache) gives a cursor more heap than these tests see.
+
+*Tests after the re-check of `a0d253e`* (the limit above written down, the model test's Direct check with fuel enough, the cold sweep at and above one charge; each run in a slot of `slot.sh`): the focused gate 4 tests 46 passed, 0 failed; the core suite (`--test-threads=4`) 413 passed, 0 failed; the `pieces-default` model test 21 passed, 0 failed; each exit 0 (logs `~/magpie-work-notes/2026-12-04/gate4-final/`). Not run on this head: server, bench dev, Node, Python. Not added (each more than about 30 lines): a test that fails when D's table reservations in the whole answer are removed (ANU-81).
 
 *Suites* on `61dce13` (after the merge of main and the fixes of the re-review and of the gate 4c review; low priority, two test threads): core 413 passed, 0 failed (plain) and 413 passed, 0 failed (`pieces-default`); server 113 passed, 0 failed (S3 tests skipped: no MinIO); `cargo check --workspace --all-targets` exit 0 (one warning, `load.rs:95`, from main). Not run on this head: bench dev, Node, Python.
 
@@ -5845,6 +5849,215 @@ Planted bugs after the re-review (`plant-3d-review.py`, bugs 20 to 22 new, 16 an
 Suites after the re-review (code `30d71c4`, one after another, `nice -n 15`, `CARGO_BUILD_JOBS=4`, `--test-threads=2`): `cargo check --workspace --all-targets` rc 0; `cargo test --release -p magpiedb --no-fail-fast` rc 0, 29 test binaries, 364 passed, 0 failed, 23 ignored (one new test: `copies_on_a_pick_stay_inside_the_count`); the same with `--features pieces-default` rc 0, 364 passed, 0 failed; `cargo test --release -p magpie-server --no-fail-fast` rc 0, 16 binaries, 76 passed, 0 failed; the same with `--features magpiedb/pieces-default` rc 0, 76 passed, 0 failed.
 
 **Known limit (rare, ANU-81).** `Running::add_bound` bounds the picks a span may take by twice its fact. A span id of unusual length (the library takes any length; OpenTelemetry ids are 16 hex characters) on a span that holds the root, user, session, input and output picks is cloned into five of them: the check before that span can count less than it holds. The checks after it then refuse the load, but only after the copies are made. Not fixed here: the inputs that reach it are not sent by a real client.
+
+## F80. Schema 13: no word list for `parent_span_id` and `tr_root_span_id` (no query read them). The store is 0.9% smaller on `small` and on `real-wildchat`; every checked answer is the same
+
+**Status: BUILT, TESTED, MEASURED for bytes** (`results/schema13/`: `run.sh`, `table.py` -> `TABLES.md`, `summary.json`; `ledger.py` -> `query-checks.json`; `plant.py` -> `planted-bugs.jsonl`; `door.sh` -> `door.txt`). **No times**: other builders used this machine. Bytes are file lengths: they do not need a quiet machine, but the merges in the background can give another number of segments (`heavy`, below). Date: 2026-12-04. Ticket ANU-72. Base: `main` at `b001f2a` (schema 12); the branch `t3/remove-unused-id-indexes` was then rebased on `5feeb1e` (gate 3d; no conflict in code). Decision D282. One machine (macOS, Apple silicon, AC power).
+
+**In plain words.** A word list is an index that finds the documents with a given value. Two id fields had one that no query ever used: `parent_span_id` (the parent of a span) and `tr_root_span_id` (the root span of a trace). Schema 13 does not write these two lists. `parent_span_id` is still kept with the span, and `tr_root_span_id` is still kept as a column, so every answer stays the same. The store is 4.6 MB (0.89%) smaller on `small` and 5.5 MB (0.94%) smaller on `real-wildchat`. A store of schema 12 is refused by a schema-13 build, and the other way round. The third free item of F74, `tr_id`, stays: seven places read it.
+
+### 1. No query reads the two word lists
+
+Searched on the rebased tree (`grep -rnE "PARENT_SPAN_ID|TR_ROOT_SPAN_ID|tr_root_span_id|fs\.parent_span_id|f\.parent_span_id|self\.parent_span_id" crates stress bench bindings`, test files left out):
+
+| field | written by | read by | read as |
+|---|---|---|---|
+| `parent_span_id` (span index) | `span.rs` `to_doc` | `span.rs` `from_doc` (the stored document: `get_trace`, `get_span`, `trace_spans`, the export); `disk.rs` `idlists` (a tool, the stored value) | the stored value only |
+| `tr_root_span_id` (traces index) | `trace.rs` (the summary) | `query.rs`: the long preview, the trace list, the `root` join; `score_agg.rs`: sums of scores by the root | the column only (`fast_fields().str`) |
+
+- A root is found by `is_root` (a bool field: the `root` counts and the join in `query.rs`), not by the parent's terms.
+- No code finds a field by a name from outside: `get_field` by name is used only by the schema check of an open (`span.rs`) and for a fixed list of number and flag columns (`store.rs`, the copy of a rebuild).
+- `bindings`, `bench` and `stress` do not use either field. The server maps OTLP `parentSpanId` to the span's value (`genai.rs`). `testdata/query-examples.json` has no parent or root id.
+- `tr_id` is read as a term by seven call sites (D282): it keeps its word list. To drop it is a later schema (OPEN).
+
+### 2. Tests, failing first
+
+- `tests/pieces.rs` `schema13_keeps_no_terms_of_parent_and_root_ids`: first every answer that reads the two fields (`get_trace`, `trace_spans`, the export, `get_span`, the trace list, the `root` join; traces with one root, with two spans with no parent, and with no span with no parent), then the segment files of both indexes: no terms for the two, the stored values and the column are there, `tr_id` still has one term per trace. **On schema 12 it failed**: `parent_span_id: (terms, column, stored)` was `(true, false, true)`. It passes on schema 13.
+- `tests/pieces.rs` `schema12_rejected_per_index_and_open_api` (before: `schema11_...`) and `tests/scores.rs` `old_scores_stay_valid`: a payload of schema 12 in one index is refused by a writer, a read-only store and `open_on`.
+- A mistake of this change, caught by the server suite after the rebase: `crates/server/tests/compat.rs` `newer_fixture` had a copy of the build's number, still 12, and `a_server_refuses_a_store_of_a_later_build_and_changes_nothing` FAILED (the server named 13, the test looked for 12). The test now reads the number from the record of a new store (`this_build`); no copy is left in that file.
+- The door between two real builds (`results/schema13/door.sh` -> `door.txt`): the schema-13 build refuses the store `v12-clean`, and the schema-12 build (`b001f2a`) refuses `v13-clean`, each as a writer and read-only; no byte of either store changed (68 files each).
+
+### 3. Bytes of fresh loads
+
+Each data set loaded with `magpie-bench ingest` (doc store `zstd9-b1048576`), pieces off and on, by the schema-12 build (`b001f2a`) and the schema-13 build; `disk::parts` right after the load. Bytes are the file lengths of the whole store (both indexes and the write log). The rows `-one` are the same loads with the variant `zstd9-b1048576-one`: both indexes merged into one segment after the load, so the two builds have the same segments.
+
+| set | pieces | schema 12 (main b001f2a) | schema 13 | saved | % | parent_span_id terms in 12 | tr_root_span_id terms in 12 | saved minus the two | the two in 13 | segments (spans, traces) | same docs |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| small | off | 517,879,516 | 513,268,817 | 4,610,699 | 0.89% | 2,689,450 | 1,931,124 | -9,875 | 0 | [3, 3] -> [3, 3] | True |
+| small | on | 514,417,132 | 509,786,590 | 4,630,542 | 0.9% | 2,689,450 | 1,931,124 | 9,968 | 0 | [3, 3] -> [3, 3] | True |
+| heavy | off | 1,988,072,010 | 2,031,447,864 | -43,375,854 | -2.182% | 316,928 | 195,594 | -43,888,376 | 0 | [8, 1] -> [15, 1] | True |
+| heavy | on | 1,232,606,430 | 1,202,995,374 | 29,611,056 | 2.402% | 318,729 | 195,562 | 29,096,765 | 0 | [15, 1] -> [8, 1] | True |
+| heavy | off-one | 1,939,046,690 | 1,938,536,421 | 510,269 | 0.026% | 319,953 | 195,562 | -5,246 | 0 | [1, 1] -> [1, 1] | True |
+| heavy | on-one | 1,150,775,555 | 1,150,232,338 | 543,217 | 0.047% | 319,935 | 195,562 | 27,720 | 0 | [1, 1] -> [1, 1] | True |
+| real-wildchat | off | 588,201,266 | 582,684,955 | 5,516,311 | 0.938% | 2,936,278 | 2,576,642 | 3,391 | 0 | [7, 6] -> [7, 6] | True |
+| real-wildchat | on | 578,924,423 | 573,431,902 | 5,492,521 | 0.949% | 2,936,278 | 2,576,770 | -20,527 | 0 | [7, 6] -> [7, 6] | True |
+
+- **The bytes saved are the bytes of the two word lists**: "saved minus the two" is between -20,527 and +27,720 bytes in every row with the same segments in both builds (at most 0.004% of the store). The two fields' bytes in schema 12 are those F74 measured offline (2,689,450 and 1,931,124 on `small`).
+- **`heavy` in plain loads is not a comparison**: the span index had 8 and 15 segments (pieces off) and 15 and 8 (pieces on), because of when the merges in the background ran. The totals then move by -2.2% and +2.4%, with opposite signs, and the moves are in the word lists, span lists and positions of the span index. The traces index had one segment in both builds: it is 196,034 bytes smaller (pieces off), against 195,594 bytes of `tr_root_span_id`. With one segment in each index (`-one`) `heavy` is 510,269 bytes (0.026%) smaller with pieces off and 543,217 bytes (0.047%) with pieces on: the bytes of the two fields, within 28 KB. On `heavy` the two word lists were small (0.5 MB): its ids are few against its long texts.
+- **Against Quickwit on `small`** (F74's way: Quickwit's `du` of 477,106,176 bytes; its own file lengths are not measured, so the gap at file lengths is a floor): with pieces on, Magpie's file lengths are 509,786,590 bytes, 32,680,414 bytes over (37,310,956 before). Still a loss. The next steps (the span id's terms, W; F74) are the work of the disk plan of ANU-72, not of this change.
+
+### 4. Answers
+
+`query-checks.json` (`ledger.py`; ids, counts and hashes only): 12 loads (3 data sets, pieces off and on, two builds), **152 checks, all correct**: Q1 to Q8 on each load, and on `small` the extra load and Q12 to Q23, each query once. The 76 checks of schema 13 give the same counts as the 76 of schema 12. The `-one` loads were not asked (`NOQUERY=1`): the plain loads of the same data were.
+
+### 5. Planted bugs: 7 of 7 caught
+
+`plant.py` -> `planted-bugs.jsonl`: one bug at a time, the runs `door_unit`, `pieces`, `fixtures`, `previews`, `smoke`, `model_small` (the commands are in the file); the code without a bug passed all of them before the first bug and after the last.
+
+| # | bug | caught by |
+|---|---|---|
+| 1 | the writer keeps the word list of `parent_span_id` (schema 12's option) | `pieces` (`schema13_keeps_no_terms_of_parent_and_root_ids`), `fixtures` (`a_later_build_keeps_the_release_fixtures`) |
+| 2 | the writer keeps the word list of `tr_root_span_id` | `pieces` (the same test), `fixtures` |
+| 3 | a query reads the dropped word list: the long preview finds the root span id in the terms of `tr_root_span_id`, not in its column | `pieces` (2 tests), `fixtures` (2), `previews` (7), `model_small` |
+| 4 | the wrong field: `tr_id` loses its word list (it has readers) | `pieces` (6), `fixtures` (2), `previews` (8), `smoke` (11), `model_small` |
+| 5 | the wrong part: `tr_root_span_id` keeps its terms and loses its column | `pieces` (6), `fixtures` (2), `previews` (9), `smoke` (12), `model_small` |
+| 6 | the wrong part: `parent_span_id` keeps its terms and is not stored | `pieces` (2), `fixtures` (2), `smoke`, `model_small` |
+| 7 | the schema changes and the number stays 12 | `door_unit` (`the_numbers_of_tantivy_and_of_the_store_change_together`), `pieces` (2), `fixtures` |
+
+In the plant run `model_small` also failed with bug 1. Bug 1 changes nothing that `model_small` reads, so the same bug was run again with `model_small` alone: it passed (rc 0). That first failure is not a catch; its message was not kept (`plant.py` keeps only the names of failed tests). A failure of `model_small` that comes and goes on a busy machine is OPEN.
+
+### 6. The release fixtures (D255)
+
+A new `SCHEMA_VERSION` makes `a_later_build_keeps_the_release_fixtures` fail on purpose. By D255 (before release 1): `testdata/stores/v12-*` are removed, and `v13-clean`, `v13-damaged`, `v13-newer` are made by `make_the_fixtures` (the ignored test of `crates/core/tests/fixtures.rs`), 204 files with `SHA256SUMS`. No expected file was edited by hand. The expected answers of `clean` and `damaged` (`expected.jsonl`, `expected-traces.jsonl`) are the same bytes as those of `v12-*`; `seed.json` differs only in `"format": "v13"`. File lengths: `v13-clean` 141,343 bytes (`v12-clean` 142,820), `v13-damaged` 137,395 (138,742), `v13-newer` 98,883 (100,140).
+
+**Suites** (on the rebased branch, one after another, `nice -n 15`, `CARGO_BUILD_JOBS=4`, `--test-threads=2`): `cargo test --release -p magpiedb` 365 passed, 0 failed, rc 0; with `--features pieces-default` 365 passed, 0 failed, rc 0 (both on `3a2ebe3`); `cargo test --release -p magpie-server` 113 passed, 0 failed, rc 0 (on the fix, `6908497`; the first run, on `3a2ebe3`, failed as above); Node 281 of 281, rc 0; Python 27 tests OK, rc 0; `bench/magpie/run.sh dev zstd9-b1048576` (a check of answers, `RESULTS` in a temp folder, its times are not results): 22 of 22 checks ok, rc 0.
+
+**Limits.** One machine. One load per data set, build and mode; the loads have no upserts, deletes or big traces (the model test and the suites check those for answers, not for bytes). `real-swe-smith` was not loaded (F74 offline: 0.20% for the two). No time was measured. Quickwit's own file lengths are not measured.
+
+## F82. Disk: Quickwit's real size measured, and a measured path to 5% under it on both data sets (research, not built)
+
+**Status: MEASURED (bytes only), NOT BUILT. No time is claimed** (a shared machine; Quickwit ran with 1 CPU for a disk-only run). Date: 2026-12-04. Base: `main` at `5feeb1e` (component stores from `cef1f2c`). Research by an independent model (Codex, gpt-6-astra) in `/tmp`, with no repository edit; its report and the files that hold its numbers are copied to `results/disk-stage4/` (`report.md`, `summary.json`, `analysis.json`, `baseline-live.json`, `source.json`, `quickwit/*.json`, and the stage 2 probe `stage2-probe.md`). Hashes, counts and sizes only; no text of a data set.
+
+**In plain words.** We never had Quickwit's real size; the old numbers were an emulation. Now we have it. On the live index files we are still bigger: 514 MB against 473 MB on `small`, 579 MB against 492 MB on real chats. On all files in the folder we are already much smaller (Quickwit keeps 268 MB of write log files), but on the bytes the disk really gives out (`du`) we are bigger too. The research found six changes that, measured one by one on real files, bring us to 417 MB and 465 MB: enough for 5% under Quickwit on both, with a thin margin on real chats (1.7 MB). None of the six is built as one product store yet, and query speed with them is not measured.
+
+**The target (Quickwit 0.9.3, image `quickwit/quickwit@sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd`, the harness's `bench/quickwit/index.yaml` and `node.yaml`, measured with `bench/fair-disk.mjs rest`, contract `fair-disk-4`; source `results/disk-stage4/summary.json`, `quickwit/small.json`, `quickwit/real-wildchat.json`):**
+
+| Bytes at rest | Quickwit small | Quickwit real-wildchat | Magpie small (main) | Magpie real-wildchat (main) |
+|---|---:|---:|---:|---:|
+| W, all file lengths | 741,000,989 | 759,982,226 | 514,412,247 | 578,951,388 |
+| A, allocated (`du -sk`) | 487,120,896 | 504,152,064 | 552,792,064 | 613,429,248 |
+| L, live index files | 472,542,441 | 491,523,679 | 514,354,618 | 578,890,902 |
+| 5% under Quickwit L | 448,915,318 | 466,947,495 | | |
+
+- Document counts matched (809,982 / 454,445). Quickwit's W holds two preallocated write logs of 134,217,728 bytes each; they are sparse, so its A is smaller. Magpie's A is about 38 MB / 34 MB over its W: not explained yet (research started 2026-12-04).
+- The old emulation (470,745,646 / 490,762,969) was close for `small` and is now replaced by these numbers.
+
+**The measured path (sums of real, verified component files; `results/disk-stage4/report.md` sections 2, 3, 9; `analysis.json`):**
+
+| Step | small | real-wildchat |
+|---|---:|---:|
+| Main today (W) | 514,404,102 | 578,921,381 |
+| B: stage 2 (`.idx` + `.pos` in 16 KiB zstd 1 blocks) + the three id word lists dropped | 460,543,199 | 520,961,999 |
+| + T: `.term` and `.fast` compressed, read through a cache of whole contiguous ranges | 447,937,853 | 505,350,145 |
+| + I: exact span/trace id lookup through the existing string columns | 433,482,574 | 493,553,956 |
+| + S: one shared word dictionary for `input`, `output`, `w_in`, `w_out` | 431,390,012 | 487,930,057 |
+| + C: index blocks at zstd 19 instead of 1 | 426,359,104 | 483,653,982 |
+| + D: stored documents rewritten at zstd 19 | **416,531,887** | **465,204,553** |
+| Room under the 5% target | 32,383,431 | 1,742,942 |
+
+- Every step kept the bytes it changes: blocks decoded and compared, every key and posting list of the id maps compared with the original index, all 40 rebuilt word dictionaries byte-identical, every stored document rewritten and compared. Q1 to Q8 plus phrase/contains checks gave the same answers on the parts that were tried in queries (66 answer hashes for T; 6 for D).
+- Removing any one of the six families misses the real-chat target (report section 9 table).
+- Rejected: the trace-hour "plain or pointer" choice saves 11,974,330 / 1,782,188 after B, and makes real chats 1,365,807 bytes BIGGER after T. Dropping positions breaks phrase search.
+- B counts all three id word lists as dropped; schema 13 as built keeps `tr_id` (D282), so B is reached only with step I, which serves those lookups another way.
+
+**Limits.** One machine; the steps are a layout calculation from measured files, not one combined store; new manifests and sidecar files are not counted (the 1.7 MB real-chat margin is thin for them); D was an offline rewrite that also repacked short blocks, so the product saving can be lower (being measured now); cold reads of T, the extra work of I and S, and the encode cost of C and D are not measured; no query speed is claimed against main or Quickwit.
+
+**Next (2026-12-04).** Stage 2 is being built; D is being measured on the product path (real bytes and the write cost); A (`du`) is being researched; T, I and S wait for the search gates 4, 4c and 5 to merge, because they touch the same reading code.
+
+## F83. Disk: why Magpie uses 34 to 38 MB more disk than its file lengths on macOS, and a fix that gives it back (research, not built)
+
+**Status: MEASURED (bytes only), NOT BUILT. No time is claimed.** Date: 2026-12-04. Base: `main` at `5feeb1e`. Research by an independent model (Codex, gpt-6-astra) in `/tmp`, with no repository edit; its report, the fair-run snapshots and the probes are copied to `results/disk-alloc/` (`report.md`, `small.ingest.json`, `real-wildchat.ingest.json`, `*-prototype.ingest.json`, `*-prototype-queries.json`, `large-write-probe.json`, `apfs-probe.json`, `copy-probe.json`, `trim-dir.diff`, `privacy-audit.json`). Hashes, counts and sizes only.
+
+**In plain words.** The disk gives a file more room than its length when the file grows by many small writes (APFS, this Mac). Our writer writes index files 8 KB at a time, so the room left over is 38 MB on `small` and 35 MB on real chats. A copy of the store does not have it. Growing a finished file by one byte and shrinking it back, before the store publishes it, gives the room back. This only changes what `du` shows (A); file lengths (W, L) stay the same. Alone it does not make us smaller than Quickwit on `du`.
+
+**Measured with `bench/fair-disk.mjs rest` (contract `fair-disk-4`) on fresh loads from main (`results/disk-alloc/report.md` sections 1 and 6):**
+
+| Store | W (file lengths) | A (`du -sk`) | L (live) | A − W |
+|---|---:|---:|---:|---:|
+| small, main | 514,416,088 | 552,656,896 | 514,358,459 | 38,240,808 |
+| real-wildchat, main | 578,914,710 | 613,695,488 | 578,854,224 | 34,780,778 |
+| small, prototype | 514,415,095 | 514,510,848 | 514,357,466 | 95,753 |
+| real-wildchat, prototype | 578,911,965 | 579,121,152 | 578,851,479 | 209,187 |
+
+- Where: live segment files, mostly `.idx` and `.pos`; the write log adds nothing; no preallocation call exists in Magpie (`dir.rs` `IndexDir::open_write` wraps the file in a default `BufWriter`).
+- Without Magpie or Tantivy: a 67,730,162-byte file written in 8 KiB writes had A 84,172,800; in 64 KiB or 1 MiB writes, 67,731,456 (`large-write-probe.json`). The amount varied between trials.
+- Closing, waiting, reopening and later commits did not give the room back. A same-length truncate gave back 0 bytes. `cp -R` gave back 38,137,856 / 34,566,144 bytes with every file hash equal.
+- The prototype (`trim-dir.diff`): in `FileWriter::terminate_ref`, after the buffer flush and before the flush to disk, `set_len(len + 1)` then `set_len(len)`; macOS only. Both prototype stores passed Q1 to Q8 once.
+- Against Quickwit's A (487,120,896 / 504,152,064, F82): main is 65.5 MB / 109.5 MB bigger; with the room given back, 27.4 MB / 75.0 MB bigger. The other disk steps of F82 are still needed.
+
+**Limits.** One Mac, one APFS volume; Linux and other file systems not measured; the crash between the two length changes, power loss, speed, and other write paths (merges at a later time, S3) not measured. Never grow or shrink a file that is already published.
+
+**Next (2026-12-04).** The stage 2 builder, which owns `dir.rs` now, adds the fix as its own commit with a test that fails first and the crash case.
+
+## F84. Viewer v2: what the build puts into the binary, against v1
+
+**Status: MEASURED (bytes only). No time is claimed: no load time was measured (the machine was not quiet, rule 2).** Date: 2026-12-04. Branch `t3/9e55aab4` (viewer v2, D-ui-1 to D-ui-7). Bytes are file lengths of `crates/server/viewer/` (the files that `build.rs` puts into the binary); the gzip column is `gzip -9 -c <file> | wc -c` and only says what a compressing proxy could send: `magpie-server` sends the files as they are (no `Content-Encoding`).
+
+**In plain words.** The new viewer puts 1.1 MB into the server binary (v1: 47 KB). A browser loads 544 KB of script and 29 KB of style once, plus the fonts of the letters on the page, and keeps them (their names carry their hash, `immutable`). The page itself is checked on every load.
+
+| What | Files | Bytes | gzip -9 |
+|---|---:|---:|---:|
+| Script (React 19.3, TanStack Router and Query, Motion 14, the app) | 1 | 544,109 | 170,833 |
+| Style (Tailwind 4.3) | 1 | 29,122 | 6,285 |
+| Fonts (Inter, Inter Tight, JetBrains Mono, variable; 7, 7 and 6 files, one per group of scripts) | 20 | 527,456 | |
+| of them, the Latin files a page of Latin text loads (one per family) | 3 | 133,532 | |
+| Page, icon, 3 OFL texts | 5 | 14,389 | |
+| **All of viewer v2** | **27** | **1,115,076** | |
+| All of v1 (`crates/server/ui/`: html, css, two mjs, svg; at `40d2831`) | 5 | 47,486 | |
+
+Command: `pnpm --dir web/viewer build`, then `ls -l crates/server/viewer/ui/a` and the `gzip` above; v1: `git show 40d2831:crates/server/ui/<file> | wc -c`.
+
+**Limits.** The size of the server binary before and after was not measured. No load time, no time to the first page, and no browser other than Chromium (Playwright 1.65, headless) were measured. A server behind a slow link sends 544 KB of script on the first visit: OPEN, precompressed files with `Content-Encoding` (gzip gives 31% of the bytes here).
+
+## F85. Viewer: compressed answers and a smaller first script (D-ui-8)
+
+**Status: MEASURED (bytes only). No time is claimed.** Date: 2026-12-04. Branch `t3/viewer-v2-dashboard`. Bytes are the file lengths of `crates/server/viewer/` after `pnpm --dir web/viewer build`; the `.br` (Brotli 11) and `.gz` (gzip 9) copies are made by that build with Node's zlib and are what the server sends (`tests/ui.rs` `the_answer_is_compressed_as_the_request_allows`; `e2e/viewer.mjs` decodes each copy from the real server).
+
+**In plain words.** The first visit of the trace list now fetches about 269 KB instead of 707 KB: the server sends the files compressed, and the first script is 82 KB smaller (Motion's smaller part, and the pages of a trace and of sessions load later, when first opened).
+
+| File | Before (F84) | Now | Brotli | gzip |
+|---|---:|---:|---:|---:|
+| First script (React DOM, TanStack Router and Query, Motion, the trace list) | 544,109 | 462,186 | 129,970 | 148,631 |
+| Trace page (loads when a trace is first opened) | in the first script | 15,502 | 5,151 | 5,632 |
+| Span detail (with the trace page or sessions) | in the first script | 12,258 | 4,243 | 4,711 |
+| Sessions pages | in the first script | 7,269 | 2,261 | 2,501 |
+| Style | 29,122 | 29,767 | 5,553 | 6,403 |
+| Page (`index.html`) | 563 | 563 | 223 | 345 |
+| The 3 Latin font files (no copies: woff2 is compressed) | 133,532 | 133,532 | | |
+| **First visit of the trace list: page, script, style, 3 Latin fonts** | **707,326** | | **269,278** | **288,911** |
+| All files in the binary, copies included | 1,115,076 (27 files) | 1,395,242 (50 files) | | |
+
+How the script got smaller, measured with one chunk per package (a throwaway build): React DOM 210,032, Motion (`framer-motion`) 143,075, TanStack Router 70,524, the app 69,341, TanStack Query 34,856 + 11,151 (bytes, no compression). `LazyMotion` with `domAnimation` instead of the whole `motion` component: 544.6 kB to 492.6 kB (the tab line, the only layout animation, now slides in CSS: the same look); the trace and session pages split off: 492.6 kB to 462.2 kB. React DOM, the router and Query stay.
+
+The "first visit" line is a sum of file lengths, not a transfer measured in a browser; which font files a page loads depends on its text (a page with letters outside Latin loads more). Chromium and Firefox took Brotli from the e2e server on `http://127.0.0.1`, WebKit took gzip (`e2e/viewer.mjs` logs it).
+
+**Limits.** No time measured. The binary is 280,166 bytes bigger for the copies; the binary size itself was not measured.
+
+**The build that ships (added after the re-check of `e934aff`, N6).** The table above is the build of commit `90b27f4`. The review fixes after it changed the build a little; the build of the commit that adds this paragraph (Node 24.11.0, the same command): first script 462,998 (Brotli 130,229, gzip 148,902), trace page 15,502, span detail 12,497, sessions 8,354, style 29,790 (Brotli 5,550, gzip 6,413), page 563 (Brotli 220, gzip 345); first visit of the trace list with the 3 Latin fonts 269,531 with Brotli, 289,192 with gzip; all 50 files 1,398,563.
+
+## F86. Stats windows (D-ui-9): the work, counted, and what is still open
+
+**Status: COUNTED (matches the engine counted, `stats::Work`), NO TIME, NO MEMORY.** Date: 2026-12-04. Branch `t3/viewer-v2-dashboard`. Source: the re-check of `e934aff` (`recheck-viewer.md`, Anurag's notes folder, not in this repo) and `crates/server/tests/stats.rs`.
+
+**In plain words.** The summary strip reads the newest matching traces up to its cap. Its windows went back from the server's clock: for a store whose newest trace is old (an import, `scripts/demo.sh --real`), the first window that reached the data was long, and the engine counted every match in it. Now the windows go back from the newest trace of the store.
+
+Counted matches for a cap of 100, a store of 300 matching traces (one a minute) with and without 3,000 more matches a year older, by the time of the clock after the newest trace (the re-check's test, on the store of `tests/stats.rs` `refund_store`):
+
+| Clock after the newest trace | Windows from the clock (`e934aff`) | Windows from the newest trace |
+|---|---:|---:|
+| 0 | 128 / 128 | 128 / 128 |
+| 1 hour | 196 / 196 | 128 / 128 |
+| 1 day | 300 / 300 | 128 / 128 |
+| 30 days | 300 / 300 | 128 / 128 |
+| 400 days | 300 / 300 | 128 / 128 |
+| 912 days | 300 / **3,300** | 128 / 128 |
+
+The right column is the re-check's trial of the fix that this branch now has; `tests/stats.rs` `the_work_does_not_follow_the_clock` checks the 0, 1 hour, 1 day and 912 days rows (the same work with and without the old matches, and under 300) and failed with the windows from the clock.
+
+**Limits and open points (Linear ANU-81).**
+- Exactly `cap` matches: the reading stops when it has `cap` traces and a window is still to read, so it answers `complete: false`, `count: null` although it read every match (523 of 2,123 such cases in the re-check; every number right). With the real cap: a query with exactly 100,000 matches; the viewer then says "For the newest 100,000 of the 100,000 traces". Not fixed.
+- The span bound makes cheap conditions joins: a span condition with a `from` is never answered from the trace summary (`crates/core/src/query.rs` `summary_fact`), so `model:`, `kind:` and the other summary terms become a span join over each window, and `root: {name}` a root join. One stats call with no time range makes 7 (oldest trace 1 hour old) to 26 (a trace at the epoch) calls of `find_traces`, plus 1. Not timed. The proposal: give the bound only to conditions that are joins already.
+- WebKit's own mouse events are not checked anywhere: on macOS 26 Playwright's WebKit takes no real click, and CI (Linux) does not start at present (GitHub billing). The re-check found no covered target with a hit test before each of 19 clicks.
 
 ## F-4c (number at merge). Pieces, build step 3, gate 4c, first part: the word check before `holds` (D301) and a bounded word start (D300). A phrase next to a user id goes from 4.6 and 5.5 times pieces off to 1.5 on `small`; on `real-swe-smith` one query of 220 answers keeps its kind at 4.3 (a busy machine: a direction)
 

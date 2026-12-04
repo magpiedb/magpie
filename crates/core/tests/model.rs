@@ -3440,6 +3440,10 @@ fn check_scan(st: &Store, m: &State, q: &Q) -> Result<(), String> {
     // each text field keeps its own anchor index (review A1; F77), and Adaptive then gives the whole answer.
     // Gate 4c (T1 six ways): where the Direct pass did direct work (a level with a key and a text), the same query on
     // Direct again, from the key and from the rarest word, forced on every eligible segment (D300).
+    // And fuel enough not to stop on Direct (the fuel has tests of its own: tests/fuel.rs, tests/narrow.rs): the seed
+    // commits on a timer, so the layout of its store, and the fuel a query needs, change with the load of the machine
+    // (the re-check of `a0d253e`: `model_rebuild` seed 7022 stopped for no fuel under load, its answers right on
+    // Adaptive); a forced start may do more work than the choice, and gets that fuel too.
     let mut ways = vec![(testing::Narrow::Direct, testing::Start::Adaptive), (testing::Narrow::Whole, testing::Start::Adaptive)];
     let mut i = 0;
     while i < ways.len() {
@@ -3447,9 +3451,7 @@ fn check_scan(st: &Store, m: &State, q: &Q) -> Result<(), String> {
         let was = testing::narrow(st, policy);
         let was_start = testing::narrow_start(st, start);
         let budget = testing::direct_budget(st, if policy == testing::Narrow::Direct { 64 << 20 } else { 0 });
-        // A forced start may do more work than the choice (the word's union with no T, every word looked up): it asks
-        // for answers, so it gets the fuel to finish (the fuel has tests of its own: tests/narrow.rs, tests/fuel.rs).
-        let fuel = testing::narrow_fuel(st, if start == testing::Start::Adaptive { 0 } else { 1 << 32 });
+        let fuel = testing::narrow_fuel(st, if policy == testing::Narrow::Direct { 1 << 40 } else { 0 });
         let before = testing::fast_counts(st)[15];
         COUNTING.set(false);
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(st, m, q)));

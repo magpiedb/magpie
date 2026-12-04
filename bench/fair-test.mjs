@@ -297,10 +297,11 @@ const restOf = (store, published, rules = []) => {
 }
 
 // ---- The manifest (bench/fair-manifest.mjs): fail-closed, fixed codes, no text. ----
-// The tests below run on this tree and on 6d0b7a3 (the commit the third review read): a CONTROL passes on both; a test
-// marked [red on 6d0b7a3] fails there because of the defect it names, through the same public call, never because a
-// symbol is missing. Tests marked [new API] check a new mechanism and are not claimed as failing-first evidence. Labels
-// [red on 3d3475f] are the second review's: they failed on 3d3475f (that comparison is in the commit that added them).
+// Labels: a test marked [red on 6d0b7a3] failed on 6d0b7a3 (the commit the third review read) because of the defect it
+// names, through the same public call, never because a symbol was missing; a CONTROL passed on both (the comparison is
+// in ae694dc, the commit that added them). The suite now calls this tree's API only: it no longer runs on 6d0b7a3.
+// Tests marked [new API] check a new mechanism and are not claimed as failing-first evidence. Labels [red on 3d3475f]
+// are the second review's: they failed on 3d3475f (that comparison is in the commit that added them).
 const HEAD = 'at-rest';
 const EXTRA = ['Q12', 'Q13', 'Q14', 'Q15', 'Q16a', 'Q16b', 'Q17', 'Q18', 'Q19', 'Q20', 'Q21a', 'Q21b', 'Q22', 'Q23'];
 const LANE = { SERVER_MEM: '6g', SERVER_CPUS: '8' };
@@ -325,10 +326,10 @@ const CLEAN_STOP = { running_before_stop: true, exit_code: 0, oom_killed: false,
 const snapFix = (phase, server) => ({ phase, complete: true, problems: [], folder_file_bytes: { bytes: 10 }, folder_allocated_bytes: { bytes: 12 },
   published_file_bytes: { bytes: 8, exact: true, method: 'named files' },
   ...(phase === HEAD ? { lifecycle: { load_process: 'exited', load_pid: 1, server: server ? 'stopped' : 'none', ...(server ? { container: 'cid1', shutdown: { ...CLEAN_STOP } } : {}) } } : {}) });
-// The versions of the pinned plan (review TM2); 6d0b7a3 has no plannedVersions, so the same object is written here.
-const PINNED = manifest.plannedVersions?.('pinned') ?? { images: { postgres: 'postgres:18.7' } };
-// A COMPLETE valid result of a harness, as this tree's contract asks (6d0b7a3's needs a subset, plus its top-level sizes,
-// which are given equal to the snapshot).
+// The versions of the pinned plan (review TM2).
+const PINNED = manifest.plannedVersions('pinned');
+// A COMPLETE valid result of a harness, as this tree's contract asks: the sizes only in the snapshots, as the harnesses
+// write them (diskFields).
 const valid = (harness = 'sqlite', { run = 'R', config = 'C' } = {}) => {
   const server = SERVER_H.includes(harness);
   return {
@@ -336,7 +337,7 @@ const valid = (harness = 'sqlite', { run = 'R', config = 'C' } = {}) => {
     queries: Object.fromEntries([...fair.QUERY_IDS, ...(harness === 'magpie' ? EXTRA : [])].map(id => [id, { ok: true, status: 'ok', cold_ms: 1, warm_ms: [1, 1, 1, 1, 1, 1, 1] }])),
     ...(harness === 'magpie' ? { runs_per_query: 8, runs_per_query_extra: 8 } : {}),
     ingest_seconds: 1.5, ingest_spans_per_sec: 1, raw_bytes: 100,
-    disk_contract: disk.DISK_CONTRACT, folder_file_bytes: 10, folder_allocated_bytes: 12, published_file_bytes: 8, published_exact: true,
+    disk_contract: disk.DISK_CONTRACT,
     disk_inventory: { contract: disk.DISK_CONTRACT, headline_phase: HEAD, snapshots: [snapFix(HEAD, server), snapFix('after-queries', server)] },
     durability: 'RAM', durability_note: 'the tier and its call', caches_checked: structuredClone(CACHE_FIX[harness]),
     ...(harness === 'lancedb' ? { packages: { '@lancedb/lancedb': PINNED.lancedb } } : {}),
@@ -592,17 +593,16 @@ const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs
   expect(rm('D1') === 0, 'CONTROL TM1: lane_rm on the run\'s daemon, the container gone: OK');
   fs.rmSync(root, { recursive: true, force: true });
   const fn = /^docker_freeze\(\) \{[\s\S]*?^\}$/m.exec(fs.readFileSync(path.join(BENCH, 'run-fair.sh'), 'utf8'))?.[0];
-  if (fn) { // [new API]
-    const freeze = (state, env) => withDocker(state, 'sh', ['-c', `${fn}\ndocker_freeze; echo "$DOCKER_HOST|\${DOCKER_CONTEXT:-}|$FAIR_DOCKER_ID"`], { env });
-    expect(freeze({ daemonId: 'D1' }, { DOCKER_HOST: 'unix:///a', DOCKER_CONTEXT: 'b' }).status === 2, '[new API] TM1: DOCKER_HOST and DOCKER_CONTEXT both set: the run is refused');
-    const f = freeze({ daemonId: 'D1', endpoint: 'unix:///frozen.sock' }, { DOCKER_HOST: '', DOCKER_CONTEXT: 'desktop' });
-    expect(f.status === 0 && f.stdout.trim() === 'unix:///frozen.sock||D1', `[new API] TM1: the context is resolved once into DOCKER_HOST, DOCKER_CONTEXT unset, the daemon id kept (got ${f.stdout.trim()})`);
-    expect(freeze({}, { DOCKER_HOST: '', DOCKER_CONTEXT: '' }).status === 2, '[new API] TM1: no daemon to name: the run is refused');
-  }
+  expect(!!fn, '[new API] TM1: bench/run-fair.sh defines docker_freeze()');
+  const freeze = (state, env) => withDocker(state, 'sh', ['-c', `${fn}\ndocker_freeze; echo "$DOCKER_HOST|\${DOCKER_CONTEXT:-}|$FAIR_DOCKER_ID"`], { env });
+  expect(freeze({ daemonId: 'D1' }, { DOCKER_HOST: 'unix:///a', DOCKER_CONTEXT: 'b' }).status === 2, '[new API] TM1: DOCKER_HOST and DOCKER_CONTEXT both set: the run is refused');
+  const f = freeze({ daemonId: 'D1', endpoint: 'unix:///frozen.sock' }, { DOCKER_HOST: '', DOCKER_CONTEXT: 'desktop' });
+  expect(f.status === 0 && f.stdout.trim() === 'unix:///frozen.sock||D1', `[new API] TM1: the context is resolved once into DOCKER_HOST, DOCKER_CONTEXT unset, the daemon id kept (got ${f.stdout.trim()})`);
+  expect(freeze({}, { DOCKER_HOST: '', DOCKER_CONTEXT: '' }).status === 2, '[new API] TM1: no daemon to name: the run is refused');
 }
 
 // TM2: the plan's versions come from the lane, never from the calling shell.
-if (manifest.plannedVersions) { // [new API]
+{
   const saved = process.env.POSTGRES_IMAGE;
   process.env.POSTGRES_IMAGE = 'postgres:17';
   expect(manifest.plannedVersions('pinned').images.postgres === 'postgres:18.7', '[new API] TM2: the pinned plan is the pin of postgres/run.sh, whatever the shell says');
@@ -731,36 +731,34 @@ if (manifest.plannedVersions) { // [new API]
 
 // TB2: L comes from the STOPPED store's own metadata, read by `rest`, never from a list made before the stop. The
 // "retained A, published B" case: parts A (all_1_1_0, all_2_2_0) were active when the load read its catalog; a merge then
-// published B (all_1_2_1) and kept A on disk (old_parts_lifetime). Each tree's own plan: 6d0b7a3's chDB / ClickHouse plan
-// names A's folders with the catalog's bytes; this tree's names the table folder.
+// published B (all_1_2_1) and kept A on disk (old_parts_lifetime). The chDB / ClickHouse plan names the table folder, and
+// `rest` reads the active parts of the stopped store.
 {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-tb2-'));
   const store = path.join(base, 'store'), table = path.join(store, 'store', 'abc', 'uuid');
   const file = (rel, bytes) => { fs.mkdirSync(path.dirname(path.join(table, rel)), { recursive: true }); fs.writeFileSync(path.join(table, rel), Buffer.alloc(bytes)); };
   file('all_1_1_0/data.bin', 60); file('all_2_2_0/data.bin', 40);
-  const plan = disk.activeParts ? { mergetree: [table], method: 'parts at rest' }
-    : { files_under: [path.join(table, 'all_1_1_0'), path.join(table, 'all_2_2_0')], catalog_bytes: 100, method: 'parts before the stop' };
+  const plan = { mergetree: [table], method: 'parts at rest' };
   file('all_1_2_1/data.bin', 210);
   const L = restOf(store, plan).published_file_bytes;
   expect(L.bytes === 210 && L.exact === true, `[red on 6d0b7a3] TB2: retained A, published B: L is B's files only (L ${L.bytes}, want 210)`);
-  if (disk.activeParts) { // [new API] the rule of MergeTreePartInfo::contains, and what loadDataParts skips
-    file('all_3_3_0/data.bin', 5); file('tmp_merge_all_1_3_2/data.bin', 7); file('detached/all_4_4_0/data.bin', 9); file('format_version.txt', 1);
-    const names = t => disk.activeParts(t).map(p => path.basename(p)).sort().join(' ');
-    expect(names(table) === 'all_1_2_1 all_3_3_0', `[new API] TB2: active = not contained by another part; tmp*, detached and files skipped (got ${names(table)})`);
-    const t2 = path.join(base, 't2');
-    for (const n of ['all_1_2_1', 'all_1_2_1_7', 'all_0_5_2', 'all_0_4_2', 'p2_1_1_0']) fs.mkdirSync(path.join(t2, n), { recursive: true });
-    expect(names(t2) === 'all_0_4_2 all_0_5_2 all_1_2_1_7 p2_1_1_0', `[new API] TB2: a mutation contains its source; equal level with other blocks does not; partitions apart (got ${names(t2)})`);
-    // Quickwit: the Published splits of the stopped metastore.json; a split marked for deletion keeps its file.
-    const qw = path.join(base, 'qw', 'indexes', 'spans');
-    fs.mkdirSync(qw, { recursive: true });
-    fs.writeFileSync(path.join(qw, 'metastore.json'), JSON.stringify({ version: '0.9', splits: [{ split_id: 'a', split_state: 'MarkedForDeletion' }, { split_id: 'b', split_state: 'Published' }, { split_id: 'c', split_state: 'Staged' }] }));
-    for (const [id, n] of [['a', 100], ['b', 210], ['c', 5]]) fs.writeFileSync(path.join(qw, `${id}.split`), Buffer.alloc(n));
-    const q = restOf(path.join(base, 'qw'), { quickwit: { metastore: path.join(qw, 'metastore.json'), split_dir: qw }, method: 'splits at rest' }).published_file_bytes;
-    expect(q.bytes === 210, `[new API] TB2: Quickwit L = the Published splits of the stopped metastore.json (got ${q.bytes})`);
-    fs.unlinkSync(path.join(qw, 'metastore.json'));
-    const gone = restOf(path.join(base, 'qw'), { quickwit: { metastore: path.join(qw, 'metastore.json'), split_dir: qw }, method: 'splits at rest' }).published_file_bytes;
-    expect(gone.bytes === null && !!gone.reason, '[new API] TB2: no metastore at rest: L is null with its reason');
-  }
+  // [new API] the rule of MergeTreePartInfo::contains, and what loadDataParts skips
+  file('all_3_3_0/data.bin', 5); file('tmp_merge_all_1_3_2/data.bin', 7); file('detached/all_4_4_0/data.bin', 9); file('format_version.txt', 1);
+  const names = t => disk.activeParts(t).map(p => path.basename(p)).sort().join(' ');
+  expect(names(table) === 'all_1_2_1 all_3_3_0', `[new API] TB2: active = not contained by another part; tmp*, detached and files skipped (got ${names(table)})`);
+  const t2 = path.join(base, 't2');
+  for (const n of ['all_1_2_1', 'all_1_2_1_7', 'all_0_5_2', 'all_0_4_2', 'p2_1_1_0']) fs.mkdirSync(path.join(t2, n), { recursive: true });
+  expect(names(t2) === 'all_0_4_2 all_0_5_2 all_1_2_1_7 p2_1_1_0', `[new API] TB2: a mutation contains its source; equal level with other blocks does not; partitions apart (got ${names(t2)})`);
+  // Quickwit: the Published splits of the stopped metastore.json; a split marked for deletion keeps its file.
+  const qw = path.join(base, 'qw', 'indexes', 'spans');
+  fs.mkdirSync(qw, { recursive: true });
+  fs.writeFileSync(path.join(qw, 'metastore.json'), JSON.stringify({ version: '0.9', splits: [{ split_id: 'a', split_state: 'MarkedForDeletion' }, { split_id: 'b', split_state: 'Published' }, { split_id: 'c', split_state: 'Staged' }] }));
+  for (const [id, n] of [['a', 100], ['b', 210], ['c', 5]]) fs.writeFileSync(path.join(qw, `${id}.split`), Buffer.alloc(n));
+  const q = restOf(path.join(base, 'qw'), { quickwit: { metastore: path.join(qw, 'metastore.json'), split_dir: qw }, method: 'splits at rest' }).published_file_bytes;
+  expect(q.bytes === 210, `[new API] TB2: Quickwit L = the Published splits of the stopped metastore.json (got ${q.bytes})`);
+  fs.unlinkSync(path.join(qw, 'metastore.json'));
+  const gone = restOf(path.join(base, 'qw'), { quickwit: { metastore: path.join(qw, 'metastore.json'), split_dir: qw }, method: 'splits at rest' }).published_file_bytes;
+  expect(gone.bytes === null && !!gone.reason, '[new API] TB2: no metastore at rest: L is null with its reason');
   fs.rmSync(base, { recursive: true, force: true });
 }
 
@@ -808,15 +806,15 @@ if (manifest.plannedVersions) { // [new API]
 
 // M1, M2, M3 (first round, kept): Quickwit counters, ParadeDB's proxy L, the interrupted supervisor.
 {
-  const qm = await import('./quickwit/metrics.mjs').catch(() => null);
+  const qm = await import('./quickwit/metrics.mjs');
   const line = (c, v) => `quickwit_cache_cache_hits_total{component_name="${c}"} ${v}`;
-  expect(qm?.cacheHits(200, `${line('partial_request', 0)}\n${line('predicate', 0)}\n`).hits === 0, 'CONTROL M1: both counters at 0 are 0 hits');
-  expect(qm?.cacheHits(200, `${line('partial_request', 0)}\n`).hits === 'unknown', 'CONTROL M1: a missing predicate counter is unknown');
-  expect(qm?.cacheHits(500, '').hits === 'unknown', 'CONTROL M1: a failed /metrics answer is unknown');
+  expect(qm.cacheHits(200, `${line('partial_request', 0)}\n${line('predicate', 0)}\n`).hits === 0, 'CONTROL M1: both counters at 0 are 0 hits');
+  expect(qm.cacheHits(200, `${line('partial_request', 0)}\n`).hits === 'unknown', 'CONTROL M1: a missing predicate counter is unknown');
+  expect(qm.cacheHits(500, '').hits === 'unknown', 'CONTROL M1: a failed /metrics answer is unknown');
   const r = valid('quickwit'); r.caches_checked.cache_hits_after_queries = 'unknown';
   expect(codesOf(r, 'quickwit').includes('NO_CACHE_EVIDENCE'), 'CONTROL M1: the manifest refuses unknown Quickwit cache hits');
   const pg = await import('./postgres/disk.mjs');
-  if (pg.paradedbPlan) { // [new API] the ParadeDB plan marks L a proxy
+  { // [new API] the ParadeDB plan marks L a proxy
     const store = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-m2-'));
     fs.mkdirSync(path.join(store, '18', 'docker'), { recursive: true });
     fs.writeFileSync(path.join(store, '18', 'docker', 'PG_VERSION'), '18\n');

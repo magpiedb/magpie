@@ -1,0 +1,44 @@
+[
+  {
+    "W": 67730162,
+    "write_chunk": 8192,
+    "A_closed": 84172800,
+    "A_same_length_truncate": 84172800,
+    "A_grow_shrink": 67731456
+  },
+  {
+    "W": 67730162,
+    "write_chunk": 65536,
+    "A_closed": 67731456,
+    "A_same_length_truncate": 67731456,
+    "A_grow_shrink": 67731456
+  },
+  {
+    "W": 67730162,
+    "write_chunk": 1048576,
+    "A_closed": 67731456,
+    "A_same_length_truncate": 67731456,
+    "A_grow_shrink": 67731456
+  },
+  {
+    "W": 156241897,
+    "write_chunk": 8192,
+    "A_closed": 168599552,
+    "A_same_length_truncate": 168599552,
+    "A_grow_shrink": 156241920
+  },
+  {
+    "W": 156241897,
+    "write_chunk": 65536,
+    "A_closed": 156241920,
+    "A_same_length_truncate": 156241920,
+    "A_grow_shrink": 156241920
+  },
+  {
+    "W": 156241897,
+    "write_chunk": 1048576,
+    "A_closed": 156241920,
+    "A_same_length_truncate": 156241920,
+    "A_grow_shrink": 156241920
+  }
+]

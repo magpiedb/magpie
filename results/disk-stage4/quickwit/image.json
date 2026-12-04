@@ -1,0 +1,33 @@
+{
+  "Id": "sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd",
+  "RepoDigests": [
+    "quickwit/quickwit@sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd"
+  ],
+  "Architecture": "arm64",
+  "Os": "linux",
+  "Created": "2026-10-22T18:37:20.698916061Z",
+  "Config": {
+    "Env": [
+      "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "QW_CONFIG=/quickwit/config/quickwit.yaml",
+      "QW_DATA_DIR=/quickwit/qwdata",
+      "QW_LISTEN_ADDRESS=0.0.0.0"
+    ],
+    "Entrypoint": [
+      "quickwit"
+    ],
+    "WorkingDir": "/quickwit",
+    "Labels": {
+      "maintainer": "Quickwit, Inc. <hello@quickwit.io>",
+      "org.opencontainers.image.created": "2026-10-22T18:25:47.298Z",
+      "org.opencontainers.image.description": "Cloud-native OSS search engine for observability",
+      "org.opencontainers.image.licenses": "Apache-2.0",
+      "org.opencontainers.image.revision": "15e3429ec22454c6fb2ad2090d14033689c45490",
+      "org.opencontainers.image.source": "https://github.com/quickwit-oss/quickwit",
+      "org.opencontainers.image.title": "Quickwit",
+      "org.opencontainers.image.url": "https://github.com/quickwit-oss/quickwit",
+      "org.opencontainers.image.vendor": "Quickwit, Inc.",
+      "org.opencontainers.image.version": "v0.9.3"
+    }
+  }
+}

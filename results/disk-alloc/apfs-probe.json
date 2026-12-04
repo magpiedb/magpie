@@ -1,0 +1,170 @@
+[
+  {
+    "file": "8192",
+    "stage": "written",
+    "bytes": 16777339,
+    "allocated": 17735680,
+    "excess": 958341
+  },
+  {
+    "file": "8192",
+    "stage": "fsync",
+    "bytes": 16777339,
+    "allocated": 17735680,
+    "excess": 958341
+  },
+  {
+    "file": "8192",
+    "stage": "closed",
+    "bytes": 16777339,
+    "allocated": 17735680,
+    "excess": 958341
+  },
+  {
+    "file": "8192",
+    "stage": "reopened",
+    "bytes": 16777339,
+    "allocated": 17735680,
+    "excess": 958341
+  },
+  {
+    "file": "8192",
+    "stage": "same-length-truncate",
+    "bytes": 16777339,
+    "allocated": 17735680,
+    "excess": 958341
+  },
+  {
+    "file": "8192",
+    "stage": "truncated-closed",
+    "bytes": 16777339,
+    "allocated": 17735680,
+    "excess": 958341
+  },
+  {
+    "file": "65536",
+    "stage": "written",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "65536",
+    "stage": "fsync",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "65536",
+    "stage": "closed",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "65536",
+    "stage": "reopened",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "65536",
+    "stage": "same-length-truncate",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "65536",
+    "stage": "truncated-closed",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "1048576",
+    "stage": "written",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "1048576",
+    "stage": "fsync",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "1048576",
+    "stage": "closed",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "1048576",
+    "stage": "reopened",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "1048576",
+    "stage": "same-length-truncate",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "1048576",
+    "stage": "truncated-closed",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "16777216",
+    "stage": "written",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "16777216",
+    "stage": "fsync",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "16777216",
+    "stage": "closed",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "16777216",
+    "stage": "reopened",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "16777216",
+    "stage": "same-length-truncate",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  },
+  {
+    "file": "16777216",
+    "stage": "truncated-closed",
+    "bytes": 16777339,
+    "allocated": 16781312,
+    "excess": 3973
+  }
+]

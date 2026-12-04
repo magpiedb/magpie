@@ -522,7 +522,7 @@ fn each_index_alone_refuses_another_schema() -> Result<()> {
         let old = change_payload(&meta, |p| p["schema_version"] = 9.into());
         for read_only in [false, true] {
             let e = Store::open(&d, Options { read_only, ..manual() }).err().unwrap_or_else(|| panic!("{} with schema 9 opened (read_only {read_only})", meta.display()));
-            assert!(e.to_string().contains("format version 9, and this build of magpiedb reads format version 12"), "{}: {e}", meta.display());
+            assert!(e.to_string().contains("format version 9, and this build of magpiedb reads format version 13"), "{}: {e}", meta.display());
         }
         std::fs::write(&meta, old)?;
     }
@@ -534,28 +534,29 @@ fn each_index_alone_refuses_another_schema() -> Result<()> {
     Ok(())
 }
 
-/// Schema 11, the format before this build's (schema 12, D210), is refused when ONE index has it, whichever it is,
+/// Schema 12, the format before this build's (schema 13, D282), is refused when ONE index has it, whichever it is,
 /// by every way to open a store: a writer, a read-only store, and a store on two folders (`Store::open_on`). Each
-/// names schema 11. (`each_index_alone_refuses_another_schema` does this for schema 9 and has no `open_on`; the
-/// test in `tests/scores.rs` changes both indexes to schema 11 at once.) No store is migrated: Magpie has no
-/// release yet (gate D makes the format official).
+/// names schema 12. (`each_index_alone_refuses_another_schema` does this for schema 9 and has no `open_on`; the
+/// test in `tests/scores.rs` changes both indexes to schema 12 at once; the record `store.json` with schema 12:
+/// `a_refused_open_changes_nothing` in `tests/compat.rs`.) No store is migrated (D211, D255): Magpie has no release
+/// yet.
 #[test]
-fn schema11_rejected_per_index_and_open_api() -> Result<()> {
-    let d = dir("schema-11");
+fn schema12_rejected_per_index_and_open_api() -> Result<()> {
+    let d = dir("schema-12-refused");
     let st = Store::open(&d, manual())?;
     st.write(few("t", 0, 3))?;
     st.close()?;
     let folder = |p: std::path::PathBuf| tantivy::directory::MmapDirectory::open(p).unwrap();
     for meta in [d.join("meta.json"), d.join("traces").join("meta.json")] {
-        let old = change_payload(&meta, |p| p["schema_version"] = 11.into());
+        let old = change_payload(&meta, |p| p["schema_version"] = 12.into());
         let refusals = [
             ("a writer", Store::open(&d, manual()).err()),
             ("a read-only store", Store::open(&d, Options { read_only: true, ..manual() }).err()),
             ("open_on", Store::open_on(folder(d.clone()), folder(d.join("traces"))).err()),
         ];
         for (how, e) in refusals {
-            let e = e.unwrap_or_else(|| panic!("{how} opened a store whose {} says schema 11", meta.display()));
-            assert!(e.to_string().contains("format version 11, and this build of magpiedb reads format version 12"), "{how}, {}: {e}", meta.display());
+            let e = e.unwrap_or_else(|| panic!("{how} opened a store whose {} says schema 12", meta.display()));
+            assert!(e.to_string().contains("format version 12, and this build of magpiedb reads format version 13"), "{how}, {}: {e}", meta.display());
         }
         std::fs::write(&meta, old)?;
     }
@@ -634,6 +635,86 @@ fn schema12_keeps_no_fieldnorms_and_no_terms_of_range_fields() -> Result<()> {
         let used: Vec<&str> = columns.into_iter().filter(|(_, n)| *n > 0).map(|(name, _)| name).collect();
         let want: &[&str] = if folder == d { &["started_at"] } else { &["ru_hour", "sc_value", "ss_started_at", "tr_started_at"] };
         assert_eq!(used, want, "{}", folder.display());
+    }
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// Schema 13 (D282, F80): two id fields keep no word list, because no query reads them as terms. `parent_span_id`
+/// is stored only (the export, `trace_spans`, `get_trace` and `get_span` read the stored value); `tr_root_span_id`
+/// is a column only (the trace list, the `root` join and the sums of scores read the column). Every answer that
+/// reads them is asked first, on traces with one root, with two spans with no parent, and with no span with no
+/// parent; then the segment files of both indexes are read. `tr_id` keeps its terms: seven readers use them (F80).
+#[test]
+fn schema13_keeps_no_terms_of_parent_and_root_ids() -> Result<()> {
+    let d = dir("schema-13");
+    let st = Store::open(&d, manual())?;
+    let with = |trace: &str, id: &str, at: i64, parent: Option<&str>| {
+        let mut s = sp(trace, id, at, "alpha words", "beta words");
+        (s.parent_span_id, s.name) = (parent.map(str::to_string), format!("{trace} {id}"));
+        s
+    };
+    st.write(vec![
+        with("one", "r", 10, None), with("one", "a", 11, Some("r")), with("one", "b", 12, Some("a")),
+        with("two", "r2", 21, None), with("two", "r1", 20, None), with("two", "c", 22, Some("r1")), // two roots: the earliest
+        with("none", "x", 31, Some("gone")), with("none", "y", 30, Some("x")), // no root: the earliest span
+    ])?;
+    st.write_scores(vec![Score::new("one", "q", 0.5, 40), Score::new("two", "q", 0.7, 41), Score::new("none", "q", 0.9, 42)])?;
+    st.commit()?;
+    // parent_span_id, stored: the full spans, the rows of a trace view, the export
+    let parents = |spans: Vec<Span>| spans.into_iter().map(|s| (s.span_id, s.parent_span_id)).collect::<std::collections::BTreeMap<_, _>>();
+    let want = |pairs: &[(&str, Option<&str>)]| pairs.iter().map(|(s, p)| (s.to_string(), p.map(str::to_string))).collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(parents(st.get_trace("one")?), want(&[("r", None), ("a", Some("r")), ("b", Some("a"))]));
+    assert_eq!(parents(st.get_trace("none")?), want(&[("x", Some("gone")), ("y", Some("x"))]));
+    let rows = st.trace_spans(&TraceSpansQuery { trace_id: "two".into(), limit: 10, cursor: None })?;
+    assert_eq!(rows.spans.iter().map(|r| (r.span_id.as_str(), r.parent_span_id.as_deref())).collect::<Vec<_>>(), [("r1", None), ("r2", None), ("c", Some("r1"))]);
+    let text: String = st.export(&ExportQuery::default())?.collect::<Result<_>>()?;
+    let exported = parents(text.lines().map(|l| serde_json::from_str::<Span>(l).unwrap()).collect());
+    assert_eq!(exported.values().filter(|p| p.is_some()).count(), 5, "{exported:?}");
+    assert_eq!(exported.get("c"), Some(&Some("r1".to_string())));
+    assert_eq!(st.get_span("none", "x")?.unwrap().parent_span_id.as_deref(), Some("gone"));
+    // tr_root_span_id, a column: the trace list, a root filter (the join), sums of scores grouped by the root's name
+    let list = st.find_traces(&TraceQuery { limit: 10, ..Default::default() })?;
+    assert_eq!(list.traces.iter().map(|t| (t.trace_id.as_str(), t.root_span_id.as_str())).collect::<Vec<_>>(), [("none", "y"), ("two", "r1"), ("one", "r")]);
+    for (name, want) in [("one r", "one"), ("two r1", "two"), ("none y", "none")] {
+        let q = TraceQuery { root: Some(Filter { name: Some(name.into()), ..Default::default() }), limit: 10, ..Default::default() };
+        assert_eq!(st.find_traces(&q)?.traces.into_iter().map(|t| t.trace_id).collect::<Vec<_>>(), [want], "root {name}");
+    }
+    for name in ["one a", "two r2", "none x"] {
+        let q = TraceQuery { root: Some(Filter { name: Some(name.into()), ..Default::default() }), limit: 10, ..Default::default() };
+        assert_eq!(st.find_traces(&q)?.count, 0, "{name} is not a root");
+    }
+    st.close()?;
+
+    // (index, field, what it must be, the count of documents with a value)
+    let checks = [(".", "parent_span_id", "stored", 5u64), ("traces", "tr_root_span_id", "column", 3), ("traces", "tr_id", "terms", 3)];
+    for (folder, name, what, docs) in checks {
+        let index = tantivy::Index::open_in_dir(d.join(folder)).unwrap();
+        let schema = index.schema();
+        let field = schema.get_field(name).unwrap();
+        let entry = schema.get_field_entry(field);
+        let form = (entry.is_indexed(), entry.is_fast(), entry.is_stored());
+        let want = match what { "stored" => (false, false, true), "column" => (false, true, false), _ => (true, false, false) };
+        assert_eq!(form, want, "{name}: (terms, column, stored)");
+        let searcher = index.reader().unwrap().searcher();
+        let (mut terms, mut values) = (0, 0);
+        for seg in searcher.segment_readers() {
+            terms += seg.inverted_index(field).unwrap().terms().num_terms() as u64;
+            let docs = 0..seg.max_doc();
+            values += match what {
+                "stored" => {
+                    let store = seg.get_store_reader(1).unwrap();
+                    docs.filter(|doc| store.get::<TantivyDocument>(*doc).unwrap().get_first(field).is_some()).count() as u64
+                }
+                "column" => seg.fast_fields().str(name).unwrap().map_or(0, |c| docs.filter(|doc| c.term_ords(*doc).next().is_some()).count() as u64),
+                _ => 0,
+            };
+        }
+        if what == "terms" {
+            assert_eq!(terms, docs, "{name}: one term per trace");
+        } else {
+            assert_eq!((terms, values), (0, docs), "{name}: no terms, and the values are there");
+        }
     }
     std::fs::remove_dir_all(&d)?;
     Ok(())

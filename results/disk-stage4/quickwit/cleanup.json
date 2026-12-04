@@ -1,0 +1,9 @@
+{
+  "containers_by_cidfile_removed": [
+    "22b3f1650ab6ad133020c95a38c4c018c711e7bfbdb503984e27522ebf120174",
+    "c58aeb86fb8fdd43ad38e5ac314bfc3148073efc110d9a658e864f0f4d7be510",
+    "2077ae3f375595b215697a6c73d61ee1f8fa29508577d5ff610f3796df50f592",
+    "9111a91b035873b577ed5761c52dc39c9f96d6af632a0968430c5c332c3ece5b"
+  ],
+  "docker_desktop_stop_requested": true
+}

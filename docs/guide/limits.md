@@ -1,0 +1,85 @@
+# Limits
+
+What Magpie does not do today, and where it is weak. Each line names its source: a file in this repo, a test or a measurement. "Not measured" means nobody measured it yet.
+
+Magpie is not released yet (`docs/LAUNCH.md`). These limits are of the code of `main` on 2026-12-04.
+
+## The store
+
+- **One writer per store.** Only one process may write to a store folder at a time. A second writer is refused; read-only opens are fine. With many app instances, send to one `magpie-server`: it is the one writer. (`crates/core/AGENTS.md`; the server README, "Limits".)
+- **No replication and no failover.** There is no second live copy that takes over. With `--s3`, read-only servers can answer queries from the bucket, but the writer is one process on one disk. If its disk is lost, the writes after its last upload are lost: about 10 s with the defaults. ([`crates/server/README.md`, "What can be lost"](../../crates/server/README.md#what-can-be-lost).)
+- **Not encrypted on disk.** Anyone who can read the folder can read all of its data. Use an encrypted disk or bucket. ([`SECURITY.md`](../../SECURITY.md).)
+- **No upgrade in place before release 1.** A build opens only a store of its own format version (13 today). A store of another version is refused, and nothing is changed. To move it: export with the old build, import with the new one. ([operations.md, "Upgrades"](operations.md#upgrades-and-the-store-version); `crates/core/src/door.rs`; D250, D251 in `docs/PLAN.md`.)
+- **No backup command.** Export and import, or stop the server and copy the folder; both were run for [operations.md, "Backup"](operations.md#backup). A copy of the folder while a writer runs is not tested.
+- **Threads and memory per open store.** 21 threads and about 7 MB before any write, 11 to 25 MB after small writes. On the test Mac the 293rd open store in one process failed (macOS stops a process at 6,144 threads). (`docs/FINDINGS.md` F25, `results/tenants-*.json`.)
+- **New data is searchable after the next commit**: the store commits every 0.5 s by default. On the test machine, with other builds running, a span sent over OTLP was found 1.1 to 1.2 s after its send (two runs while this guide was tested, 2026-12-04; not a benchmark).
+
+## Queries
+
+- **No SQL, and no query language as text.** Every query is JSON ([queries.md](queries.md)). There are no joins between stores, no user-defined functions, and no sub-queries beyond `and`, `or`, `not` and the span conditions of a trace query. (`crates/core/src/query.rs`.)
+- **A filter is at most 32 levels deep; a span at most 64.** Deeper is refused (`400`). (D107 in `docs/PLAN.md`; `testdata/query-examples.json`.)
+- **Some sums visit every matching span.** A sum with a filter on `kind`, `model` and time only, grouped by kind, model or whole hours, reads saved sums per hour. A sum with any other filter (a text, a user, a tag, an attribute), a bucket that is not whole hours, or a percentile visits every matching span. ([`crates/server/README.md`, "Query API"](../../crates/server/README.md#query-api), item "groupBy", "Cost".)
+- **A group by attribute** reads, in each part of the store, the spans of every value of that path: a path with very many values is slow. (The same item.)
+- **Queries have no budget.** A query takes no place in the server's queue and has no limit of work or memory. A very wide query can hold the server's CPU. ([`SECURITY.md`](../../SECURITY.md), "Not bounded yet".)
+- **Exports have no time or size limit**, and each holds one thread of the server while it runs. ([`crates/server/README.md`, "Limits"](../../crates/server/README.md#limits).)
+- **Large numbers in JavaScript.** `costNanos` sums above 2^53 lose precision in JavaScript (JSON numbers). (The same section.)
+
+## Text search
+
+From the rules of the engine; each has a case in [`testdata/query-examples.json`](../../testdata/query-examples.json) (the server, Node and Python tests run them).
+
+- **`contains` and `prefix` cost more with more different words in the store**, not with more text. A piece of one or two letters matches most words, and is slow.
+- **A `contains` or `prefix` text of several pieces is refused** (`400`) when its pieces match more than 16,384 different words in one part of the store. Make the first or the last piece longer.
+- **A word of 256 bytes or more** (a long base64 run, for example) is kept in the stored text, but it is not in the index: no text search finds it. Words up to 255 bytes (hashes, ids) are found. (`crates/core/src/tokenizer.rs`, `MAX_WORD_BYTES`.)
+- **A phrase of 4,096 positions or more is refused** (a position is a word, or a word too long to index between two words). So is a phrase with 64 or more words too long to index in a row between two of its words.
+- **Signs and spaces are not in the index.** So `contains` is not a byte-for-byte `LIKE`: `a-b`, `a b` and `a,b` are the same.
+- **`text` does not look in error messages**, and `errorText` looks only there. **Attribute values have no text search**: an attribute filter is an exact match of a whole value.
+- **Languages with no spaces** (Thai, Lao, Khmer, Burmese, Korean) are found by pairs of characters, so a word of one character is found by `contains` only. Chinese and Japanese are found too. 16 languages have a test sentence (`docs/FINDINGS.md` F30).
+- **No ranking by relevance.** Lists come by time (newest or oldest first), not by a score of how well a text matches. (Schema 12 keeps no field norms: D210 in `docs/PLAN.md`.)
+- **No search by meaning** (embeddings, vectors). Text search is by words.
+
+## Server
+
+- **Not published.** No binary, no image, no crate on crates.io: build from the repo. The Docker, Compose and Kubernetes files are not run. (`docs/LAUNCH.md`, items 14 and 16; [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).)
+- **Speed of the server is not measured.** The numbers in the root `README.md` are of the engine (`bench/`), not of the HTTP or gRPC path. ([`crates/server/README.md`, "Limits"](../../crates/server/README.md#limits).)
+- **No rate limit.** API keys have no expiry date and no limits per key. ([`crates/server/README.md`, "Limits"](../../crates/server/README.md#limits).)
+- **No client certificates (mTLS)**, and a new TLS certificate needs a restart. ([`crates/server/README.md`, "TLS"](../../crates/server/README.md#tls).)
+- **One value for all tenants**: one mask policy, one price table, one retention. (The server README, "Retention", "Masking", "Limits".)
+- **Tenants and S3 do not go together.** `--tenants-dir` with `--s3` is refused. ([`crates/server/README.md`, "Limits of S3"](../../crates/server/README.md#limits-of-s3).)
+- **A delete and a purge do not touch copies** outside the store folder (backups, exports, S3). A span that arrives after a delete is kept. (The server README, "Query API", item "Deletes for privacy".)
+- **Retention gives no fixed time** by which the bytes of a dropped span leave the disk; for that, use a delete and a purge. (The server README, "Retention".)
+- **Masking finds only what a rule matches.** No rule finds names of people. Text with a JSON escape inside a value (`bob@example.com`) is not found. The time a mask costs on the server is not measured. (The server README, "Masking"; with 10 rules a load of the engine took 0 to 10% longer, `docs/FINDINGS.md` F55.)
+- **Not stored from OTLP:** span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. `tags` are never set from OTLP. (The server README, "Limits".)
+- **The GenAI conventions are still in development.** When they change, the mapping gets a new version; spans already stored keep the old one. (The server README, "Mapping".)
+- **The memory count of a write is an estimate**, checked against the real decode for the body shapes in `crates/server/tests/budget_alloc.rs`, not a proof. Not measured on Linux. ([`SECURITY.md`](../../SECURITY.md); `docs/FINDINGS.md` F78.)
+- **The viewer is a first look**, not a dashboard: read-only, no saved views, no edits. Tested in Chromium, Firefox and WebKit (Playwright, headless), not in Safari itself or on a phone. Its summary strip reads the newest 100,000 matching traces and says so when there are more. Its files are sent compressed when the browser takes Brotli or gzip (a first visit of the trace list: about 269 KB, `docs/FINDINGS.md` F85). (The server README, "Viewer".)
+
+## S3
+
+- **Tested only with MinIO on one machine**, not on Amazon S3. Not measured: times, requests per day, cost, memory. ([`docs/S3.md`](../S3.md), section 5; `docs/LAUNCH.md`, item 12.)
+- **The write log is not in the bucket.** Writes after the last upload live on the writer's disk only. ([`crates/server/README.md`, "What can be lost"](../../crates/server/README.md#what-can-be-lost).)
+- **The service must refuse a second create of an object** (`If-None-Match: *`). The server checks it at start. AWS S3 does since August 2024; it was checked on MinIO only. (The same README, "Limits of S3".)
+- **Big files** (above 10 MB, a multipart upload) were not uploaded by any S3 test. ([`docs/S3.md`](../S3.md), section 5.)
+- **An import writes to a local folder only.** To import into a store in a bucket, stop the writer, import into its folder, start it again. (The server README, "Limits of S3".)
+
+## Libraries (Rust, Node, Python)
+
+- **Not published** on crates.io, npm or PyPI yet: build from the repo. (`docs/LAUNCH.md`, item 14.)
+- **Platforms.** CI runs on Linux (Ubuntu) for pushes to `main` and for pull requests, and on macOS only when it is started by hand (`.github/workflows/ci.yml`); every change is tested on a Mac before it is merged (`AGENTS.md`). Windows is not tested.
+- **Python:** no asyncio API (use `asyncio.to_thread`), and no wheel for the free-threaded Python build. ([`bindings/python/README.md`](../../bindings/python/README.md), "Rules and limits".)
+- **The Mastra adapter** (`bindings/mastra`) is private and will not be published. Use OpenTelemetry from Mastra instead ([opentelemetry.md](opentelemetry.md)).
+
+## Sizes and speed: what is measured
+
+All on one laptop (Apple M5, 10 cores, 24 GB), with every answer checked against a known count. Synthetic text unless it says "real".
+
+| what | measured | source |
+|---|---|---|
+| Disk: 809,982 synthetic spans, 1,228,119,427 bytes of JSON lines (`small`) | a store of 513,268,817 bytes (schema 13, pieces off) | `docs/FINDINGS.md` F80, `results/schema13/`; the input size: `results/import-small.json` |
+| Disk: 454,445 real chat spans, 0.90 GB (`real-wildchat`) | a store of 582,684,955 bytes (schema 13, pieces off) | F80, `results/schema13/`; the input: F19 |
+| Load and queries at 98 GB and 93 GB | see the table in the root [`README.md`](../../README.md#numbers-so-far) | F21 |
+| Load of real text, one writer thread | 341,370 coding-agent spans in 9.8 s; 454,445 chat spans in 12.8 s | F19 |
+
+- One machine, one run per number unless the source says more. Runs from two sessions on this laptop differ by 10 to 20% (F21).
+- No race against another engine on the same data and settings has been run yet (`docs/LAUNCH.md`, item 10). So this guide makes no claim that Magpie is faster or smaller than another product. Measured comparisons, with their limits, are in `docs/FINDINGS.md` (for example F71 and F82 against Quickwit).
+- Known weak spots of the engine are listed in F21. With pieces on (off by default), a text search reads every span with a pointer and is slow until the fast search is built (`docs/LAUNCH.md`, items 1 to 5).
