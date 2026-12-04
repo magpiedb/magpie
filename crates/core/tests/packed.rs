@@ -457,6 +457,43 @@ fn a_store_of_schema_13_is_refused_and_not_changed() -> Result<()> {
     Ok(())
 }
 
+/// A crash between the two changes of the length at the end of a segment file (`dir.rs` `release_slack`, D-s2-10)
+/// leaves a file one byte longer that no commit names. A read-only open never reads it (it opens the files that a
+/// `meta.json` names), and the next writer open deletes it (`store::remove_unfinished`); the answers are the answers
+/// of the data. Here every kind of segment file in that state, next to a store.
+#[test]
+fn a_file_left_one_byte_longer_by_a_crash_is_never_read_and_goes() -> Result<()> {
+    let d = dir("one-byte-longer");
+    let st = Store::open(&d, opts())?;
+    st.write((0..300).map(span_of).collect::<Vec<_>>())?;
+    st.commit()?;
+    st.close()?;
+    let mut stray = vec![];
+    for e in std::fs::read_dir(&d)? {
+        let p = e?.path();
+        let ext = p.extension().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+        if ["idx", "pos", "term", "fast", "store", "fieldnorm"].contains(&ext.as_str()) && !stray.iter().any(|s: &PathBuf| s.extension() == p.extension()) {
+            let to = d.join(format!("{}.{ext}", "f".repeat(32)));
+            let mut b = std::fs::read(&p)?;
+            b.push(0);
+            std::fs::write(&to, b)?;
+            stray.push(to);
+        }
+    }
+    assert_eq!(stray.len(), 6, "{stray:?}");
+    let ro = Store::open(&d, Options { read_only: true, ..opts() })?;
+    assert_eq!(answers(&ro, 300)?, want(300), "a read-only open");
+    drop(ro);
+    assert!(stray.iter().all(|p| p.exists()), "a read-only open changed the folder");
+    let st = Store::open(&d, opts())?;
+    assert_eq!(answers(&st, 300)?, want(300), "the writer");
+    st.close()?;
+    let left: Vec<_> = stray.iter().filter(|p| p.exists()).collect();
+    assert!(left.is_empty(), "the writer open left {left:?}");
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
 /// The cache of unpacked blocks of a store holds at most its budget, and a query asked again unpacks nothing new.
 #[test]
 fn the_cache_of_a_store_keeps_its_budget() -> Result<()> {

@@ -18,7 +18,7 @@ The first release. Written from `main` at `40a6e05` (2026-12-04); before the tag
 - Retention (`drop_before`, and the option `retention` for a drop every 10 minutes), deletes for privacy (by user, session, trace ids or filter) and `purge_deleted`.
 - Masking of private data before the write log (built-in and own rules), and cost from a price table at write time.
 - A write log with three durability levels (`none`, `os`, `disk`).
-- Store format 14. The word lists and word places (`.idx`, `.pos`) are packed in blocks of 16 KiB (zstd level 1, a checksum for each block): a store is about 9% smaller, with the same answers; a damaged block is an error, never another answer. Every open reads the compatibility number of the store (`store.json` and the commit payloads) and refuses another number before it changes a byte.
+- Store format 14. The word lists and word places (`.idx`, `.pos`) are packed in blocks of 16 KiB (zstd level 1, a checksum for each block): a store is about 9% smaller, with the same answers; a damaged block is an error, never another answer. On macOS a new segment file gives back the disk blocks that the file system kept past its end (about 35 MB less allocated disk on a store of 500 MB). Every open reads the compatibility number of the store (`store.json` and the commit payloads) and refuses another number before it changes a byte.
 
 ### Node package (`magpiedb` on npm)
 

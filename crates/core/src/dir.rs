@@ -84,10 +84,34 @@ impl Write for FileWriter {
 }
 
 impl TerminatingWrite for FileWriter {
+    /// The end of a new segment file (the buffer in front of it was flushed by its own `terminate`): its space, then
+    /// its data to the disk. No `meta.json` names the file yet.
     fn terminate_ref(&mut self, _: AntiCallToken) -> io::Result<()> {
         self.0.flush()?;
+        release_slack(&self.0)?;
         to_disk(&self.0)
     }
+}
+
+/// Gives back the blocks that the file system holds past the end of a file that grew by small writes (D-s2-10). On
+/// APFS a segment file written in pieces of 8 KiB (the buffer of `open_write`) kept megabytes of blocks past its
+/// length: `du` of a store was 38 MB more than its file lengths on `small` (F83). A
+/// change of the length to one byte more and back gives them back; the bytes of the file stay the same (a change to
+/// the same length gives back nothing). Done before the flush of the file and before any `meta.json` names it: a
+/// crash between the two changes leaves a file one byte longer that no commit names, which no reader opens and the
+/// next writer open deletes (`store::remove_unfinished`). An error of either change fails `terminate`, so Tantivy
+/// does not publish the segment. macOS only: the slack was measured on APFS; other systems are not measured.
+fn release_slack(f: &File) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let len = f.metadata()?.len();
+        let longer = len.checked_add(1).ok_or_else(|| io::Error::other("a segment file of u64::MAX bytes"))?;
+        f.set_len(longer)?;
+        f.set_len(len)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = f;
+    Ok(())
 }
 
 static TMP: AtomicU64 = AtomicU64::new(0);
@@ -245,5 +269,80 @@ impl Directory for Pinned {
 
     fn watch(&self, watch_callback: WatchCallback) -> tantivy::Result<WatchHandle> {
         self.inner.watch(watch_callback)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::packed::{Cache, Packed, CACHE_BYTES};
+
+    /// Blocks past the end of an open file, made on purpose (macOS `F_PREALLOCATE`, from the end of the file on): the
+    /// state that APFS leaves after small writes, but every time. How much APFS leaves by itself varies from run to
+    /// run (a probe of three files that grow together by writes of 1,000 bytes: 4 KiB to 0.96 MB per file; whole
+    /// loads: F-stage2), so a test cannot wait for it.
+    #[cfg(target_os = "macos")]
+    fn hold_blocks_past_the_end(path: &Path, bytes: i64) {
+        use std::os::fd::AsRawFd;
+        let f = OpenOptions::new().write(true).open(path).unwrap();
+        let mut store = libc::fstore_t { fst_flags: libc::F_ALLOCATEALL, fst_posmode: libc::F_PEOFPOSMODE, fst_offset: 0, fst_length: bytes, fst_bytesalloc: 0 };
+        // SAFETY: the descriptor is open for the call, and `store` is a valid `fstore_t`.
+        let r = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_PREALLOCATE, &mut store) };
+        assert_ne!(r, -1, "F_PREALLOCATE: {}", io::Error::last_os_error());
+    }
+
+    #[cfg(target_os = "macos")]
+    fn allocated(path: &Path) -> (u64, u64) {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(path).unwrap();
+        (m.len(), m.blocks() * 512)
+    }
+
+    /// A segment file that holds blocks past its end when Tantivy ends it gives them back (D-s2-10): after its end
+    /// it holds no more than its length in blocks of 4 KiB and 64 KiB more, and its bytes are the bytes written. A plain
+    /// file and a packed `.idx` (its writer ends the plain writer under it), each written as Tantivy writes (the writer
+    /// taken out of the buffer of `open_write`, as `ManagedDirectory` does; pieces of 1,000 bytes), with 8 MiB held past
+    /// its end just before its end. The blocks are checked on macOS only, where the slack was measured; on other
+    /// systems the test writes and reads the files and checks no blocks.
+    #[test]
+    fn an_ended_segment_file_gives_back_its_slack() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("magpie-dir-slack-{}-{nanos}", std::process::id()));
+        std::fs::create_dir(&d).unwrap();
+        let dir = IndexDir::open(&d).unwrap();
+        let packed = Packed::new(dir.clone(), &Cache::new(CACHE_BYTES));
+        for (name, folder) in [("s.term", &dir as &dyn Directory), ("s.idx", &packed as &dyn Directory)] {
+            let mut w = folder.open_write(Path::new(name)).unwrap().into_inner().map_err(|_| ()).unwrap();
+            let mut sum = crc32fast::Hasher::new();
+            // Bytes that zstd does not pack: a packed file stays as long as a plain one.
+            let mut x = 0x9E37_79B9_7F4A_7C15u64;
+            let piece: &mut [u8] = &mut [0; 1000];
+            for _ in 0..(4 << 20) / piece.len() {
+                for b in piece.iter_mut() {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    *b = x as u8;
+                }
+                sum.update(piece);
+                w.write_all(piece).unwrap();
+            }
+            #[cfg(target_os = "macos")]
+            {
+                hold_blocks_past_the_end(&d.join(name), 8 << 20);
+                let (len, held) = allocated(&d.join(name));
+                assert!(held >= len + (7 << 20), "{name}: the test made no slack ({held} bytes allocated for {len})");
+            }
+            w.terminate().unwrap();
+            let h = folder.get_file_handle(Path::new(name)).unwrap();
+            assert_eq!(crc32fast::hash(&h.read_bytes(0..h.len()).unwrap()), sum.finalize(), "{name}: the bytes read are not the bytes written");
+            #[cfg(target_os = "macos")]
+            {
+                let (len, held) = allocated(&d.join(name));
+                let limit = len.div_ceil(4096) * 4096 + (64 << 10);
+                assert!(held <= limit, "{name}: {held} bytes allocated for {len} bytes of file (at most {limit})");
+            }
+        }
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
