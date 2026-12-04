@@ -42,6 +42,8 @@ node bindings/node/scripts/pack.mjs <folder with the 4 built .node files and bin
 (cd <new folder> && npm init -y && npm install <out>/magpiedb-0.1.0.tgz <out>/magpiedb-<platform>-0.1.0.tgz && node <repo>/bindings/node/scripts/smoke.mjs)   # a packed or published package, installed as a user does
 (cd bindings/python && maturin sdist -o <out> && maturin build --release -o <out>) && twine check --strict <out>/*   # the PyPI files (maturin and twine in a temp venv)
 <new venv>/bin/python -I bindings/python/scripts/smoke.py   # an installed wheel, sdist or PyPI package: open, write, search; exit 1 on a wrong answer
+node bindings/node/scripts/publish.mjs <folder with the 5 tarballs> [--dry-run]   # ONLY Anurag, at a release: platform packages first, stop at the first failure, main package only when the registry has all four (tests: bindings/node/test/publish.test.mjs, a stub npm)
+.github/release-ref.sh --self-test   # python-release uploads only from refs/tags/v<version of the package>: the cases
 ```
 
 ## Bench data

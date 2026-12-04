@@ -1,17 +1,30 @@
 name: python-release
 # Wheels of the Python package (bindings/python, PyPI name and import name magpiedb). Manual runs only.
-# By default the wheels are only uploaded as workflow artifacts. With "publish" set, a last job uploads them to PyPI
-# through trusted publishing (no token in the repo): PyPI must first list this repo, this workflow and the
-# environment "pypi" as a trusted publisher of magpiedb.
+# By default (publish=false, a dry run from any branch or tag) the wheels and the sdist are only uploaded as workflow
+# artifacts. With "publish" set, a last job uploads them to PyPI through trusted publishing (no token in the repo).
+# Before that is turned on, read docs/RELEASE.md (step 0): PyPI must list this repo, this workflow and the
+# environment "pypi" as a trusted publisher of magpiedb, and the environment must have a required reviewer and a
+# deployment rule for release tags only.
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Upload to PyPI (needs the trusted publisher on pypi.org)"
+        description: "Upload to PyPI: only from the release tag v<version> (docs/RELEASE.md)"
         type: boolean
         default: false
 jobs:
+  # publish=true only from the release tag refs/tags/v<version>, <version> the one of the package: checked here,
+  # before any build, and again on the files right before the upload (.github/release-ref.sh).
+  release_ref:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - if: inputs.publish
+        run: .github/release-ref.sh "$GITHUB_REF"
+      - if: ${{ !inputs.publish }}
+        run: echo "A dry run of $GITHUB_REF (publish=false), nothing goes to PyPI"
   wheels:
+    needs: release_ref
     strategy:
       fail-fast: false
       matrix:
@@ -47,6 +60,7 @@ jobs:
           if-no-files-found: error
           path: bindings/python/dist/*.whl
   sdist:
+    needs: release_ref
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,15 +83,19 @@ jobs:
           path: bindings/python/dist/*.tar.gz
   publish:
     if: inputs.publish
-    needs: [wheels, sdist]
+    needs: [release_ref, wheels, sdist]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
+      contents: read # the checkout, for .github/release-ref.sh
       id-token: write # trusted publishing: PyPI checks this workflow's identity, no token
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: magpiedb-*
           path: dist
           merge-multiple: true
+      # Again, on what goes up: the run is of the tag v<version>, and every file is of that version.
+      - run: .github/release-ref.sh "$GITHUB_REF" dist
       - uses: pypa/gh-action-pypi-publish@release/v1

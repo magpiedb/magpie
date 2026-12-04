@@ -7,7 +7,7 @@ What is published, and where:
 | package | registry | from | how |
 |---|---|---|---|
 | `magpiedb` (Rust crate, `crates/core`) | crates.io | your machine | `cargo publish` |
-| `magpiedb` (PyPI, `bindings/python`): 4 wheels and the sdist | PyPI | workflow `python-release` | trusted publishing (no token) |
+| `magpiedb` (PyPI, `bindings/python`): 4 wheels and the sdist | PyPI | workflow `python-release`, from the tag only | trusted publishing (no token), only after the approval gate of step 0 |
 | `magpiedb-darwin-arm64`, `magpiedb-darwin-x64`, `magpiedb-linux-x64-gnu`, `magpiedb-linux-arm64-gnu`, then `magpiedb` (npm, `bindings/node`) | npm | the tarballs of workflow `node-release`, from your machine | `npm publish <tarball>` |
 
 Not published: `magpie-server` and `magpie-s3` (`publish = false`; users build the server from source or with the `Dockerfile`), `magpiedb-mastra` (private, never published).
@@ -18,8 +18,30 @@ A version can never be published twice on any of the three registries. A bad rel
 
 - crates.io: sign in with GitHub, verify your email address (crates.io refuses a publish without it), make an API token with the scopes `publish-new` and `publish-update`, then `cargo login`.
 - npm: an account with two-factor auth on, then `npm login`. Check: `npm whoami` prints your name.
-- PyPI: an account with two-factor auth on. Under "Your account" > "Publishing", add a pending publisher: PyPI project `magpiedb`, owner `intojhanurag`, repository `magpie`, workflow `python-release.yml`, environment `pypi`. A pending publisher does not hold the name: publish soon after (the name was free on 2026-12-04).
-- GitHub: repository settings > Environments > New environment `pypi`, with yourself as a required reviewer. Then the publish job of `python-release` waits for your click, after the wheels are built and tested.
+- PyPI: an account with two-factor auth on. Do NOT add the publisher yet: see "PyPI: the approval gate" below.
+
+### PyPI: the approval gate (a prerequisite; until it holds, publishing to PyPI stays off)
+
+Publishing to PyPI is ON only when PyPI lists this workflow as a trusted publisher of `magpiedb`. Without that, PyPI refuses every upload of the workflow. So the publisher is the switch, and it is added LAST, after the gate below is in place and checked.
+
+1. The repository is public. On the GitHub Free, Pro and Team plans, "required reviewers are only available for public repositories" (<https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments>, read 2026-12-04). On 2026-12-04 the repository was private and had no environment (`gh api repos/intojhanurag/magpie --jq .visibility` gave `private`; `gh api repos/intojhanurag/magpie/environments` gave `{"total_count":0,"environments":[]}`). The launch makes it public (`docs/LAUNCH.md`, item 16). While it is private: no PyPI publisher, no `publish=true`.
+2. GitHub, repository Settings > Environments > New environment `pypi`:
+   - Required reviewers: you. "Prevent self-review" OFF: you start the run and you approve it, and with it ON nobody could approve your run.
+   - Deployment branches and tags: "Selected branches and tags", ONE rule, of type tag, with the pattern `v*`. No branch rule. (The labels of the GitHub page can differ a little: the check below is the proof.)
+   A job that names an environment that does not exist creates it with no protection. So this comes before the first run with `publish=true`.
+3. Check, and stop if one line differs:
+
+   ```sh
+   gh api repos/intojhanurag/magpie --jq .visibility    # public
+   gh api repos/intojhanurag/magpie/environments/pypi --jq '{rules: [.protection_rules[] | {type, prevent_self_review, reviewers: [.reviewers[]?.reviewer.login]}], branch_policy: .deployment_branch_policy}'
+   # a rule with reviewers ["intojhanurag"] and prevent_self_review false; branch_policy {"protected_branches":false,"custom_branch_policies":true}. HTTP 404: no environment pypi: stop
+   gh api repos/intojhanurag/magpie/environments/pypi/deployment-branch-policies --jq '[.branch_policies[] | {name, type}]'
+   # exactly [{"name":"v*","type":"tag"}]
+   ```
+
+4. Only now: on PyPI, "Your account" > "Publishing", add a pending publisher: PyPI project `magpiedb`, owner `intojhanurag`, repository `magpie`, workflow `python-release.yml`, environment `pypi`. A pending publisher does not hold the name: publish soon after (the name was free on 2026-12-04).
+
+The workflow has its own check too, whatever the settings: with `publish=true`, the job `release_ref` stops the run before any build unless it is of the tag `refs/tags/v<version>`, `<version>` the one of the package, and the job `publish` checks it again on the files right before the upload (`.github/release-ref.sh`; its cases: `.github/release-ref.sh --self-test`, also in `ci`). A dry run, `publish=false`, may run from any branch.
 
 ## 1. Before the tag
 
@@ -36,6 +58,7 @@ cargo test --release -p magpiedb --test fixtures    # the release fixtures fit t
 
 ```sh
 git tag -a v0.1.0 -m "Magpie 0.1.0"
+git rev-parse 'v0.1.0^{commit}' origin/main     # the same id twice: the tag is the commit whose ci passed
 git push origin v0.1.0
 ```
 
@@ -55,13 +78,15 @@ Check:
 
 ## 3. The Python package `magpiedb`
 
+Only when the approval gate of step 0 is in place and its check passed. Otherwise stop here: the crate and npm do not need it.
+
 ```sh
-gh workflow run python-release.yml --ref v0.1.0 -f publish=true
+gh workflow run python-release.yml --ref v0.1.0 -f publish=true    # the TAG, never a branch: a branch is refused
 gh run list --workflow python-release.yml --limit 1        # the run id
 gh run watch <run id>
 ```
 
-The jobs `wheels` (4) and `sdist` build, check for a test feature (`.github/release-check.sh`), and run the tests on the wheels of macOS arm64 and Linux x64 and on the sdist. Then `publish` waits for you (the environment `pypi`). Before you approve:
+The job `release_ref` checks the tag first. The jobs `wheels` (4) and `sdist` build, check for a test feature (`.github/release-check.sh`), and run the tests on the wheels of macOS arm64 and Linux x64 and on the sdist. Then `publish` waits for your approval (the environment `pypi`). Before you approve:
 
 ```sh
 gh run download <run id> -D /tmp/magpiedb-py
@@ -84,17 +109,25 @@ gh run download <run id> -n magpiedb-npm -D /tmp/magpiedb-npm
 ls /tmp/magpiedb-npm              # 5 tarballs
 ```
 
-The job `build` makes the 4 binaries and tests those of macOS arm64 and Linux x64. The job `pack` makes the 5 tarballs (`bindings/node/scripts/pack.mjs`), installs them in a new folder and runs `bindings/node/scripts/smoke.mjs`. Publish the four platform packages first, the main package last: the main package names the four, and a user who installs it before they exist gets no binary.
+The job `build` makes the 4 binaries and tests those of macOS arm64 and Linux x64. The job `pack` makes the 5 tarballs (`bindings/node/scripts/pack.mjs`), installs them in a new folder and runs `bindings/node/scripts/smoke.mjs`.
+
+The order matters: the main package names the four platform packages, and a user who installs it while one of them is missing gets no binary. So never publish the tarballs by hand: `bindings/node/scripts/publish.mjs` does it. It checks the 5 files first, uploads the four platform packages one after the other and STOPS at the first failed upload, then checks that the registry has all four (`npm view magpiedb-<platform>@0.1.0 version`), and only then uploads `magpiedb`. npm asks for a one-time password at each upload. If it stops, fix the cause and run it again: it skips what is on the registry already. Its tests: `bindings/node/test/publish.test.mjs` (a stub npm, part of `npm test`).
+
+First the dry run, from the root of this repo at the tag (`npm publish --dry-run`: no login, nothing uploaded). Read its output: 5 dry uploads, platform packages first.
+
+```sh
+REPO=$PWD
+node "$REPO/bindings/node/scripts/publish.mjs" /tmp/magpiedb-npm --dry-run
+```
+
+Then the real publish:
 
 ```sh
 cd /tmp/magpiedb-npm
-for p in darwin-arm64 darwin-x64 linux-x64-gnu linux-arm64-gnu; do
-  npm publish "magpiedb-$p-0.1.0.tgz" --access public --otp <code>    # a new code from your app for each
-done
-npm publish magpiedb-0.1.0.tgz --access public --otp <code>
+node "$REPO/bindings/node/scripts/publish.mjs" .
 ```
 
-Never run `npm publish` in `bindings/node`: that folder has no binary, and its `prepublishOnly` stops it.
+It ends with `publish: done: magpiedb@0.1.0 and its four platform packages are on the registry`. Any other end is a stop: read its message. Never run `npm publish` in `bindings/node`: that folder has no binary, and its `prepublishOnly` stops it.
 
 Check after:
 - `npm view magpiedb optionalDependencies` lists the four at 0.1.0.
@@ -139,6 +172,12 @@ Nothing was published, no tag was pushed, no workflow was run on GitHub. The two
 | npm | install the main tarball and the platform tarball in a new folder, `scripts/smoke.mjs` | ok with arm64 (Node 24.11.0, npm 11.21.1); ok with x64 (the official Node 24.11.0 x64 under Rosetta, sha256 checked); the main tarball alone fails to load (no binary), as it must |
 | npm | `pack.mjs` with a binary missing / with the mark of a test feature | exit 1, nothing packed |
 | npm | `npm publish --dry-run` in `bindings/node` | stopped by `prepublishOnly` |
+| npm | `node --test test/publish.test.mjs`: `scripts/publish.mjs` against a stub npm (no registry) | 8 of 8 pass: a failed upload (the first, or the third) stops the run and the main package is never tried; an upload the registry does not show stops the main package; a missing or wrong tarball or no login uploads nothing; a second run uploads only what is missing; the dry mode adds `--dry-run` to every upload. Before the script existed: 7 of 8 failed |
+| npm | the reviewer's stub run of the publish block (fails the first upload; review of `4773274`) | on the old block: 5 uploads, the main package too, exit 0. On the new block: 1 upload, then a stop, exit 1, the main package never tried |
+| npm | `scripts/publish.mjs <folder> --dry-run` with the real npm 11.21.1, on test tarballs (a `package.json` only) | 5 `npm publish --dry-run`, the platform packages first, the main package last; nothing uploaded (`npm view magpiedb` still E404) |
+| PyPI | `.github/release-ref.sh --self-test` | 15 of 15 cases: a branch, a wrong tag, a tag without `v`, a pre-release version and wrong files are refused; the release tag with its files passes |
+| PyPI | a simulation of `python-release` with `publish=true` (the real `release-ref.sh` lines run; every build step taken as passed) | the old workflow reaches the upload from `refs/heads/main` and from `refs/tags/v0.1.1`. The new one stops in `release_ref` for both, and reaches it only from `refs/tags/v0.1.0` |
+| PyPI | the gate check of step 0, read only, 2026-12-04 | `private`; `environments/pypi`: HTTP 404; `deployment-branch-policies`: HTTP 404. So: stop, no PyPI publisher yet |
 | PyPI | `maturin sdist`, `maturin build --release` (maturin 1.16.0), `twine check --strict` (twine 7.0.0) | both PASSED. sdist `magpiedb-0.1.0.tar.gz`: 458,486 bytes, 50 files (the Python package, its tests and smoke script, `crates/core` without its tests, `LICENSE`, `README.md`, a workspace `Cargo.toml` and `Cargo.lock`; no test store, result file or data set). Wheel `magpiedb-0.1.0-cp39-abi3-macosx_11_0_arm64.whl`: 4,037,040 bytes, 9 files (the module of 9,851,056 bytes without symbols, `__init__.py`, `__init__.pyi`, `py.typed`, `LICENSE`, an SBOM); `.github/release-check.sh`: no test feature |
 | PyPI | the wheel in a new venv of Python 3.9.6 | the smoke test (open, write, commit, count, search, find the trace) and the 27 tests of `bindings/python/tests` pass; the error class is `magpiedb.MagpieError` (its module is `magpiedb`; a bad option is caught as it) |
 | PyPI | `pip install` of the sdist in a new venv of Python 3.12.13 (builds with Rust) | builds; the smoke test passes |
