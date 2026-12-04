@@ -875,7 +875,7 @@ pub mod testing {
         false
     }
     pub use crate::scan::{documents, limit_cost, pieces_of, IndexedSpan, SpanPieces, TextPieces};
-    pub use crate::expand::{letters, walk_cap, walks, WALK_COUNT, WALK_NAMES};
+    pub use crate::expand::{letters, walk_cap, walk_room, walks, WALK_COUNT, WALK_NAMES};
     /// The index query that the store makes for a filter on spans, as its searches run it (`Store::build`). A test
     /// runs it on an index that it made by hand, with documents that no writer makes yet (a gap between two runs
     /// of pieces): the schema is `internals::store_schema()`, the analyzer `internals::field_analyzer()`.

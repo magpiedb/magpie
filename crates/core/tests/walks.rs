@@ -88,6 +88,9 @@ fn stores(tag: &str) -> Result<([Store; 2], [std::path::PathBuf; 2])> {
     for c in 0..3 {
         let mut spans = chat(&format!("t{c}"), c * 10_000, 8, 50);
         spans.extend((0..330).map(|i| sp(&format!("p{c}-{}", i / 10), &format!("s{i}"), c * 10_000 + 100 + i as i64, &plain(i), &format!("omega{} delta", i % 5))));
+        // `aha betamax` with `alpha` before it and not followed by `beta`: the group `.*ha` has places of a word read
+        // whole (aha) after those of a cursor (alpha); `mu` alone where `bda \nmu` needs `nmu` AND `mu`.
+        spans.extend((0..20).map(|i| sp(&format!("x{c}"), &format!("x{i}"), c * 10_000 + 600 + i as i64, if i % 2 == 0 { "gamma alpha zeta aha betamax" } else { "lambda mu kappa" }, "")));
         for st in &stores {
             st.write(spans.clone())?;
             st.commit()?;
@@ -176,6 +179,18 @@ fn no_room_for_the_kept_words() -> Result<()> {
         testing::search_budget(&stores[0], was);
     }
     assert_eq!(testing::state_used(&stores[0]), 0, "every reservation went back");
+    // No room in the middle of a list (the budget has room for the matcher): the count drops what it kept, and today's
+    // query answers; never an answer from a part of the words.
+    for n in [1, 3, 9] {
+        let was = testing::walk_room(&stores[0], n);
+        testing::walks(&stores[0]);
+        for (t, _) in finds() {
+            let f = text(t.clone());
+            assert_eq!(answer(&stores[0], &f), answer(&stores[1], &f), "{t:?} with room for {n} kept words");
+        }
+        assert!(testing::walks(&stores[0])[4] > 0, "the reservation failed: room for {n} words");
+        testing::walk_room(&stores[0], was);
+    }
     close(stores, dirs)
 }
 

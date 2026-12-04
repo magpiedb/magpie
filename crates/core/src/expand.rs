@@ -89,7 +89,7 @@ const SPARSE: u32 = 100;
 /// The counts of the walks of a store (`ScanState::walks`, `testing::walks`), and the cap of a walk
 /// (`testing::walk_cap`).
 #[derive(Default)]
-pub(crate) struct Walks(pub [AtomicU64; WALK_COUNT], pub AtomicU64);
+pub(crate) struct Walks(pub [AtomicU64; WALK_COUNT], pub AtomicU64, pub AtomicU64);
 
 /// A list of `n` words has at most `n * WORD_CAP` letters (D324): the analyzers drop a word of
 /// `tokenizer::MAX_WORD_BYTES` (256) bytes or more, and W holds words of the field's analyzer.
@@ -142,6 +142,12 @@ impl Walks {
 /// `testing::walks`: the counts since the last call (they start again at 0), by `WALK_NAMES`.
 pub fn walks(store: &crate::Store) -> [u64; WALK_COUNT] {
     std::array::from_fn(|i| store.scan.walks.0[i].swap(0, Relaxed))
+}
+
+/// `testing::walk_room`: the kept own words of one field have room for `n` words only (0: the budget alone decides),
+/// so the reservation fails in the middle of a list while the budget has room for the rest. Returns the number before.
+pub fn walk_room(store: &crate::Store, n: u64) -> u64 {
+    store.scan.walks.2.swap(n, Relaxed)
 }
 
 /// `testing::walk_cap`: the letters per word of the cap of a walk (0: 256, the bound). Returns the number before.
@@ -343,8 +349,11 @@ pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexRead
                                 false => full = true,
                             }
                         }
+                        // `testing::walk_room`: no room after that many kept own words of the field.
+                        let hook = walks.2.load(Relaxed);
+                        let over = hook > 0 && lists.iter().map(Vec::len).sum::<usize>() as u64 >= hook;
                         if take_own && !full {
-                            match bud.room(lease, &mut lists[g], 1) {
+                            match !over && bud.room(lease, &mut lists[g], 1) {
                                 true => lists[g].push(a.value().clone()),
                                 false => full = true,
                             }
