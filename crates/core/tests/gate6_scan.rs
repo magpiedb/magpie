@@ -368,7 +368,7 @@ fn the_matcher_is_todays_query() {
         let bytes = text.as_bytes();
         for q in needles(&mut rng, &text, 30) {
             let filter = Filter { text: Some(q.clone()), ..Default::default() };
-            let today = match testing::query(&store, &filter) {
+            let today = match stream::reference(&store, &filter) {
                 Ok(today) => searcher.search(&*today, &tantivy::collector::Count),
                 Err(_) => {
                     refused += 1; // no searchable word, or a hole of 64 positions: no query is made
@@ -678,7 +678,7 @@ fn check(case: &Case, seed: u64, tally: &mut Tally, counts: &mut [u64; NAMES.len
                 Text::Contains(t) => ("contains", t.len()),
                 Text::Prefix(t) => ("prefix", t.len()),
             }));
-            match (testing::query(store, &filter), stream::query(store, &filter, &ws)) {
+            match (stream::reference(store, &filter), stream::query(store, &filter, &ws)) {
                 (Ok(today), Ok(streaming)) => {
                     same(store, &*today, &*streaming, Some(Way::Collect), &what, tally);
                     same(store, &*today, &*streaming, None, &what, tally);
@@ -894,7 +894,7 @@ fn measure(k: Kind) -> Measured {
     let (again, warm, ws) = count(BUDGET);
     assert_eq!(found, again);
     let today = k.today.then(|| {
-        let (n, peak) = peak_of(|| st.count(&f).unwrap());
+        let (n, peak) = peak_of(|| stream::count(&st, &*stream::reference(&st, &f).unwrap(), 1).unwrap());
         assert_eq!(n, found, "{}: the count of the scan of today", k.name);
         peak
     });
@@ -1042,7 +1042,7 @@ fn a_refused_reservation_is_a_slower_way_or_an_error() {
     assert!(filters.len() >= 3);
     let (mut runs, mut answers, mut errors, mut by_stream, mut by_walk, mut dropped) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     for filter in &filters {
-        let want = stream::docs(store, &*testing::query(store, filter).unwrap(), Way::Collect).unwrap();
+        let want = stream::docs(store, &*stream::reference(store, filter).unwrap(), Way::Collect).unwrap();
         let ws = Workspace::new(BUDGET);
         let got = stream::docs(store, &*stream::query(store, filter, &ws).unwrap(), Way::Collect).unwrap();
         assert_eq!(got, want);
@@ -1104,12 +1104,13 @@ fn scans_at_once_take_turns() {
     let mut rng = Rng::new(9);
     let filters: Vec<Filter> = filters(&mut rng, &case.texts, 20).into_iter().filter(|f| f.text.is_some()).collect();
     let was = testing::scan_search(store, true);
-    let want: Vec<u64> = filters.iter().map(|f| store.count(f).unwrap_or(u64::MAX)).collect();
+    let today = |f: &Filter| stream::reference(store, f).and_then(|q| stream::count(store, &*q, 1));
+    let want: Vec<u64> = filters.iter().map(|f| today(f).unwrap_or(u64::MAX)).collect();
     let ws = Workspace::new(BUDGET);
     // A waiting scan. The first scan takes the scan lock and is held there; the second one waits for the lock.
     // A filter whose scan of the input alone finds a span.
     let f = filters.iter().zip(&want).filter(|(_, n)| **n > 0 && **n != u64::MAX).map(|(f, _)| f.clone()).find(|f| !stream::docs(store, &*stream::scan_alone(store, f, 0, None).unwrap(), Way::Collect).unwrap().is_empty()).expect("a filter with a span found in its input");
-    let n = store.count(&f).unwrap();
+    let n = today(&f).unwrap();
     let hold = Arc::new(testing::Hold { waiting: false.into(), release: false.into() });
     testing::scan_hold(store, hold.clone());
     let turns = testing::scan_turns(store);
@@ -1182,7 +1183,7 @@ fn a_lost_owner_is_an_error_of_both_scans() {
     // The owner again, whole: the piece 1 has no owner any more.
     store.upsert([owner]).unwrap();
     store.commit().unwrap();
-    let today = store.count(&f).unwrap_err().to_string();
+    let today = stream::count(&store, &*stream::reference(&store, &f).unwrap(), 1).unwrap_err().to_string();
     let streaming = stream::count(&store, &*stream::query(&store, &f, &ws).unwrap(), 1).unwrap_err().to_string();
     assert!(today.contains("the store is damaged") && today.contains("has no live owner"), "{today}");
     assert!(streaming.contains("the store is damaged") && streaming.contains("has no live owner"), "{streaming}");
@@ -1257,7 +1258,7 @@ fn the_real_stores() {
                 (out, peak, std::array::from_fn::<u64, 3, _>(|i| after[i].wrapping_sub(before[i])), cpu_seconds() - cpu)
             };
             let (got, peak_stream, read_stream, cpu_stream) = read(&|| stream::docs(&st, &*stream::query(&st, &f, &ws)?, Way::Collect));
-            let (want, peak_today, read_today, cpu_today) = read(&|| stream::docs(&st, &*testing::query(&st, &f)?, Way::Collect));
+            let (want, peak_today, read_today, cpu_today) = read(&|| stream::docs(&st, &*stream::reference(&st, &f)?, Way::Collect));
             let same = match (&want, &got) {
                 (Ok(w), Ok(g)) => {
                     assert!(g == w, "{name}, {what}: {} documents, the scan of today {}", g.len(), w.len());

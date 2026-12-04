@@ -1184,6 +1184,13 @@ pub mod testing {
         }
     }
 
+    /// The query that the store makes for a filter with the scans of today (scan.rs) in it: the reference of the
+    /// streaming scan. (Until the streaming scan is wired into `Store::build`, that is the query of the store as it
+    /// is; integration changes the body of this function, and no test.)
+    pub fn reference(store: &Store, filter: &Filter) -> Result<Box<dyn Query>> {
+        crate::store::testing::query(store, filter)
+    }
+
     /// The first scan of field `which` (0 the input, 1 the output) of the query of a filter, alone: the scan of today
     /// (`ws` None), or the streaming scan in its place. Then Tantivy asks the weight of the scan itself, not a
     /// weight around it.
@@ -1200,7 +1207,7 @@ pub mod testing {
         }
         let q = match ws {
             Some(ws) => query(store, filter, ws)?,
-            None => crate::store::testing::query(store, filter)?,
+            None => reference(store, filter)?,
         };
         find(&*q, which, ws.is_some()).ok_or_else(mismatch)
     }

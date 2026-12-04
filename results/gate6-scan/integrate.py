@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Gate 6 step 4 (ANU-72): makes the edits of `docs/gate6/scan-integration.patch` in a scratch copy of the checkout
+(`git worktree add --detach <dir> <commit of the branch>`), so the patch is the `git diff` of a tree that was built
+and tested, not a text written by hand. Each edit replaces `code` (in the file once) with `new`.
+
+Usage: integrate.py <scratch repo>
+Then, in the scratch copy: build and run the suites (through `~/magpie-work-notes/slot.sh`), and
+`git diff > docs/gate6/scan-integration.patch` (with the explanation in front of it)."""
+import os, sys
+
+repo = sys.argv[1]
+SCAN = "crates/core/src/scan_stream.rs"
+STORE = "crates/core/src/store.rs"
+QUERY = "crates/core/src/query.rs"
+CONTAINS = "crates/core/src/contains.rs"
+BLOCKS = "crates/core/src/store_stream.rs"
+CARGO = "crates/core/Cargo.toml"
+
+EDITS = [
+    # 1. The rule "no longer word has this word in it" has one copy again.
+    (CONTAINS, "fn closed(word: &str) -> bool {", "pub(crate) fn closed(word: &str) -> bool {"),
+    (SCAN, """/// No longer word has this word in it (`contains::closed`, which is private there; integration makes that one
+/// `pub(crate)` and removes this copy): a Han or kana character is a word of its own, and a pair of characters of a
+/// pair script is never a part of a longer word.
+fn closed(word: &str) -> bool {
+    let mut cs = word.chars();
+    cs.next().is_some_and(|c| crate::tokenizer::is_cjk(c) || crate::tokenizer::is_pair(c) && cs.next().is_some())
+}
+
+""", ""),
+    (SCAN, "use crate::span::{f, Fields};\nuse crate::store::ScanState;", "use crate::contains::closed;\nuse crate::span::{f, Fields};\nuse crate::store::ScanState;"),
+    # 2. The store holds the workspace of its scan, and a test switch for the reference.
+    (STORE, """pub(crate) struct ScanState {
+    pub on: AtomicBool,
+""", """pub(crate) struct ScanState {
+    pub on: AtomicBool,
+    /// The byte lease of the streaming scan of this store (scan_stream.rs; gate 6 step 4, D-g6s-5): 64 MiB.
+    pub stream: Arc<crate::scan_stream::Workspace>,
+    /// `testing::scan_reference`: the scan of scan.rs (whole texts in a small index in memory) answers, as the
+    /// reference of the streaming scan. Never on in a store of the product.
+    pub reference: AtomicBool,
+"""),
+    (STORE, """    /// What the scan search of one store read since the store was opened: [stored spans, the bytes of their""", """    /// Makes the text conditions of one open store use the scan of scan.rs (whole texts in a small index in
+    /// memory): the reference of the streaming scan, with no byte bound. Returns what it was.
+    pub fn scan_reference(store: &super::Store, on: bool) -> bool {
+        store.scan.reference.swap(on, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The byte lease of the streaming scan of one store: its limit, what it holds, its counts.
+    pub fn scan_workspace(store: &super::Store) -> std::sync::Arc<crate::scan_stream::Workspace> {
+        store.scan.stream.clone()
+    }
+    /// What the scan search of one store read since the store was opened: [stored spans, the bytes of their"""),
+    # 3. `Store::build` makes the streaming scan.
+    (QUERY, """                        Some(which) => Box::new(crate::scan::Scan { today: today(*fld)?, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone() }),""",
+     """                        // The streaming scan (scan_stream.rs, gate 6): the same answers with a byte lease. The scan
+                        // of scan.rs only as the reference of a test.
+                        Some(which) if !self.scan.reference.load(std::sync::atomic::Ordering::Relaxed) => {
+                            Box::new(crate::scan_stream::StreamScan::new(today(*fld)?, crate::scan_stream::needs_of(&words, inside), which, *fs, self.scan.clone(), scan, &self.scan.stream)?)
+                        }
+                        Some(which) => Box::new(crate::scan::Scan { today: today(*fld)?, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone() }),"""),
+    # 4. The test hooks: the reference is the query of the store with its switch on; a query of the store has
+    #    streaming scans already, and `query` gives them the workspace of the test.
+    (SCAN, """    pub fn reference(store: &Store, filter: &Filter) -> Result<Box<dyn Query>> {
+        crate::store::testing::query(store, filter)
+    }""", """    pub fn reference(store: &Store, filter: &Filter) -> Result<Box<dyn Query>> {
+        let was = crate::store::testing::scan_reference(store, true);
+        let q = crate::store::testing::query(store, filter);
+        crate::store::testing::scan_reference(store, was);
+        q
+    }"""),
+    (SCAN, """        if let Some(b) = q.downcast_ref::<BooleanQuery>() {
+            let clauses = b.clauses().iter().map(|(occur, sub)| Ok((*occur, change(&**sub, parts, ws)?))).collect::<Result<Vec<_>>>()?;""",
+     """        if let Some(scan) = q.downcast_ref::<StreamScan>() {
+            // A scan of the store itself: the same scan on the workspace of the test.
+            parts.pop_front().ok_or_else(mismatch)?;
+            let mut scan = scan.clone();
+            scan.ws = ws.clone();
+            return Ok(Box::new(scan));
+        }
+        if let Some(b) = q.downcast_ref::<BooleanQuery>() {
+            let clauses = b.clauses().iter().map(|(occur, sub)| Ok((*occur, change(&**sub, parts, ws)?))).collect::<Result<Vec<_>>>()?;"""),
+    # 5. The zstd library has a name in the manifest (D-g6s-11): nothing new in the build.
+    (CARGO, """hashbrown = { version = "0.17", default-features = false }
+""", """hashbrown = { version = "0.17", default-features = false }
+# The zstd library, already in the tree (tantivy's feature `zstd-compression` links it): `store_stream.rs` reads a
+# block of the document store that has no room as a zstd stream, through five C functions that it declares itself
+# (the bindings of this crate have `ZSTD_createDCtx_advanced` only with its feature `experimental`, which is not
+# asked for). No feature: this line adds nothing to the build but the name.
+zstd-sys = { version = "2", default-features = false }
+"""),
+    (BLOCKS, """mod ffi {
+    use std::ffi::c_void;
+""", """mod ffi {
+    use std::ffi::c_void;
+
+    use zstd_sys as _; // the library that has these functions: a dependency by name (crates/core/Cargo.toml)
+"""),
+]
+
+for path, code, new in EDITS:
+    full = os.path.join(repo, path)
+    text = open(full).read()
+    assert text.count(code) == 1, f"{path}: the code of an edit is there {text.count(code)} times:\n{code[:200]}"
+    open(full, "w").write(text.replace(code, new, 1))
+print(f"{len(EDITS)} edits made in {repo}")
