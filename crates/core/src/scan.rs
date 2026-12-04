@@ -21,8 +21,8 @@
 //! words at one position stay two requirements), and Tantivy's own count of the words that the patterns match.
 //!
 //! The word limit of `contains` and `prefix` of several pieces (`contains::MAX_WORDS`) is counted for each segment
-//! and text field on the words of its WHOLE texts: the own word list and the words field W (`contains::expansions`,
-//! gate 5, D320, D321). It is asked first, where Tantivy asks today's query (`answer`), before the fast search,
+//! and text field on the words of its WHOLE texts: the own word list and the words field W (`expand::walk`,
+//! gate 5, D320 to D324). It is asked first, where Tantivy asks today's query (`answer`), before the fast search,
 //! today's query and the scan: a refusal reads no stored text, and a legal count leaves no way for today's query on
 //! the own words or for a small index (it holds texts of the segment only) to be over the limit. So the store
 //! refuses where a store with pieces off and the same segments refuses, and only there.
@@ -327,10 +327,28 @@ impl ScanWeight {
         let mut own = None;
         if let Some(p) = &self.pattern {
             let (inv, w) = (seg.inverted_index(field)?, seg.inverted_index(self.fields.w[self.which])?);
-            match crate::expand::walk(p, &inv, &w, Some(budget), &self.state.walks)? {
+            // A `prefix` of at most 9 positions: the fast search of gate 5 step 2 (pfast.rs, D325) needs the words.
+            let keys = p.prefix && p.len <= crate::pfast::MOST && !self.every;
+            match crate::expand::walk(p, &inv, &w, Some(budget), keys, &self.state.walks)? {
                 crate::expand::Walk::Empty => return Ok(Some(Box::new(EmptyScorer))),
-                crate::expand::Walk::Legal(Some(plan)) => own = crate::expand::own_docs(seg, &inv, p, &plan, budget, &self.state.walks)?,
-                crate::expand::Walk::Legal(None) => {}
+                crate::expand::Walk::Legal(Some(plan)) => {
+                    own = crate::expand::own_docs(seg, &inv, p, &plan, budget, &self.state.walks)?;
+                    if let (true, Some(a), Some(searcher)) = (keys, &own, &self.searcher) {
+                        let ctx = crate::pfast::Ctx { seg, which: self.which, fs: &self.fields, searcher, state: &self.state.reader, ask: &self.ask, walks: &self.state.walks };
+                        if let Some(found) = crate::pfast::answer(&ctx, p, &plan, a)? {
+                            self.state.walks.add(crate::expand::FAST, 1);
+                            return Ok(Some(Box::new(ConstScorer::new(BitSetDocSet::from(found), boost))));
+                        }
+                    }
+                    if keys {
+                        self.state.walks.add(crate::expand::FELL_BACK, 1);
+                    }
+                }
+                crate::expand::Walk::Legal(None) => {
+                    if keys {
+                        self.state.walks.add(crate::expand::FELL_BACK, 1);
+                    }
+                }
             }
         }
         if !self.every {
@@ -426,9 +444,9 @@ impl Weight for ScanWeight {
 }
 
 /// The cost of the word limit of a `contains` or `prefix` of several pieces on a store (gate 5 step 1, F81; for
-/// `tests/limit.rs` `validator_cost`, never for an answer): `contains::expansions` for every segment and text field of
+/// `tests/limit.rs` `validator_cost`, never for an answer): `expand::walk` for every segment and text field of
 /// the store's searcher that has a recipe in the field (where a query that reaches the field asks it). [fields
-/// asked, legal, empty, refused, the nanoseconds of the calls of `expansions` alone].
+/// asked, legal, empty, refused, the nanoseconds of the calls of `walk` alone].
 pub fn limit_cost(store: &Store, text: &crate::Text) -> Result<[u64; 5]> {
     let (t, inside) = match text {
         crate::Text::Contains(t) => (t, true),
@@ -447,7 +465,7 @@ pub fn limit_cost(store: &Store, text: &crate::Text) -> Result<[u64; 5]> {
             }
             let (own, w) = (seg.inverted_index([store.fields.input, store.fields.output][which])?, seg.inverted_index(store.fields.w[which])?);
             let started = std::time::Instant::now();
-            let got = crate::expand::walk(&p, &own, &w, None, &store.scan.walks);
+            let got = crate::expand::walk(&p, &own, &w, None, false, &store.scan.walks);
             out[4] += started.elapsed().as_nanos() as u64;
             out[0] += 1;
             out[match got {

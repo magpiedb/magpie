@@ -556,6 +556,15 @@ fn a_contains_walks_each_word_list_once() -> Result<()> {
     let w = testing::walks(&stores[0]);
     assert_eq!((w[0], w[2], w[4], w[5]), (2, 16, 1, 0), "{w:?}");
     testing::search_budget(&stores[0], was);
+    // The targets deleted: segment 4's input keeps its recipe and has no live text with a pointer (no candidate);
+    // its own text is still answered from the kept words. The owners' segments are gone (all their spans deleted).
+    for st in &stores {
+        st.delete_trace("t")?;
+        st.commit()?;
+    }
+    testing::walks(&stores[0]);
+    assert_eq!(stores[0].count(&text(Text::contains("x stopab")))?, 0);
+    assert_eq!(testing::walks(&stores[0])[..6], [2, 2, 2, 0, 0, 1], "one segment: its input by the count, its output by today's query");
     close(stores, dirs)
 }
 

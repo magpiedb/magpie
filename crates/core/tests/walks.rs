@@ -64,6 +64,10 @@ fn plain(i: usize) -> String {
     if i % 11 == 0 {
         t.push_str("lambda \\nmu ");
     }
+    // `nmu` alone at its position: not a match of `bda \nmu`, which needs `nmu` AND `mu` there
+    if i % 13 == 0 {
+        t.push_str("lambda nmu ");
+    }
     t
 }
 

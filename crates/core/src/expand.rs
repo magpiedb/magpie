@@ -56,11 +56,26 @@ pub const WALK_NAMES: [&str; WALK_COUNT] = [
     "lists as cursors",
     // 8: the steps of the automata of the count: one for each letter of a word list that a walk visits (D324)
     "automaton steps of the count",
+    // 9: a segment and field answered by the fast search of a `prefix` of several pieces (A, B, C: pfast.rs, D325)
+    "prefix fields answered fast",
+    // 10: that search had no room (or no kept words): the scan answered
+    "prefix fields that fell back",
+    // 11: B: spans found through the matches in an owner's own pieces
+    "B spans",
+    // 12: C: spans found in the stitches
+    "C spans",
+    // 13: kept words looked up in another word list (an owner's own text, the stitches)
+    "looks of kept words",
 ];
-pub const WALK_COUNT: usize = 9;
+pub const WALK_COUNT: usize = 14;
 const OWN: usize = 0;
 const W: usize = 1;
 pub(crate) const TODAY: usize = 2;
+pub(crate) const FAST: usize = 9;
+pub(crate) const FELL_BACK: usize = 10;
+pub(crate) const B_SPANS: usize = 11;
+pub(crate) const C_SPANS: usize = 12;
+pub(crate) const LOOKS: usize = 13;
 const AGAIN: usize = 3;
 const NO_ROOM: usize = 4;
 const ANSWERED: usize = 5;
@@ -169,6 +184,10 @@ pub(crate) struct Pattern {
     /// For each requirement: its pattern among the different ones (`groups` of them).
     pub(crate) group: Vec<usize>,
     pub(crate) groups: usize,
+    /// A `prefix` (false: a `contains`).
+    pub(crate) prefix: bool,
+    /// Positions from the first requirement to the last.
+    pub(crate) len: u32,
 }
 
 impl Pattern {
@@ -193,7 +212,8 @@ impl Pattern {
                 }
             })
             .collect();
-        Ok(Pattern { regexes, offsets: reqs.iter().map(|r| r.0).collect(), group, groups: seen.len() })
+        let len = reqs.iter().map(|r| r.0).max().unwrap_or(0) + 1;
+        Ok(Pattern { regexes, offsets: reqs.iter().map(|r| r.0).collect(), group, groups: seen.len(), prefix: !inside, len })
     }
 }
 
@@ -233,6 +253,9 @@ impl Budget<'_> {
 pub(crate) struct Plan {
     /// For each pattern (`Pattern::group`): the term infos of its own words, in the order of the word list.
     pub(crate) own: Vec<Vec<TermInfo>>,
+    /// When asked (`walk`'s `keys`): for each pattern, the bytes of every word it takes (own and W, each once), one
+    /// after the other, and the end of each.
+    pub(crate) keys: Option<Vec<(Vec<u8>, Vec<u32>)>>,
     /// The bytes of the lists, given back when the plan goes.
     _lease: Lease,
 }
@@ -255,16 +278,18 @@ pub(crate) enum Walk {
 ///
 /// `keep`: the own words met are kept (`Plan`), each reserved before it is kept; with no room the count goes on
 /// and gives `Legal(None)`.
-pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexReader, keep: Option<Budget<'_>>, walks: &Walks) -> tantivy::Result<Walk> {
+pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexReader, keep: Option<Budget<'_>>, keys: bool, walks: &Walks) -> tantivy::Result<Walk> {
     let mut sum = 0u64;
     let mut counted: Vec<Option<u64>> = vec![None; p.groups];
-    let mut kept: Option<(Vec<Vec<TermInfo>>, Lease)> = None;
+    type Kept = (Vec<Vec<TermInfo>>, Option<Vec<(Vec<u8>, Vec<u32>)>>, Lease);
+    let mut kept: Option<Kept> = None;
     if let Some(b) = keep {
         let mut lease = b.lease();
-        let mut lists: Vec<Vec<TermInfo>> = Vec::new();
-        if b.room(&mut lease, &mut lists, p.groups) {
+        let (mut lists, mut words): (Vec<Vec<TermInfo>>, Vec<(Vec<u8>, Vec<u32>)>) = (Vec::new(), Vec::new());
+        if b.room(&mut lease, &mut lists, p.groups) && (!keys || b.room(&mut lease, &mut words, p.groups)) {
             lists.resize_with(p.groups, Vec::new);
-            kept = Some((lists, lease));
+            words.resize_with(if keys { p.groups } else { 0 }, Default::default);
+            kept = Some((lists, keys.then_some(words), lease));
         } else {
             walks.add(NO_ROOM, 1);
         }
@@ -304,17 +329,34 @@ pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexRead
                         (true, false) => true,
                         _ => false,
                     };
+                    let mut full = false;
+                    if let Some((lists, words, lease)) = &mut kept {
+                        let bud = keep.expect("kept words have a budget");
+                        if let Some(words) = words {
+                            let key = if take_own { a.key() } else { b.key() };
+                            let (bytes, ends) = &mut words[g];
+                            match bud.room(lease, bytes, key.len()) && bud.room(lease, ends, 1) {
+                                true => {
+                                    bytes.extend_from_slice(key);
+                                    ends.push(bytes.len() as u32);
+                                }
+                                false => full = true,
+                            }
+                        }
+                        if take_own && !full {
+                            match bud.room(lease, &mut lists[g], 1) {
+                                true => lists[g].push(a.value().clone()),
+                                false => full = true,
+                            }
+                        }
+                    }
                     if !take_own {
+                        if full {
+                            kept = None;
+                            walks.add(NO_ROOM, 1);
+                        }
                         more_b = b.advance();
                         continue;
-                    }
-                    let mut full = false;
-                    if let Some((lists, lease)) = &mut kept {
-                        let b = keep.expect("kept words have a budget");
-                        match b.room(lease, &mut lists[g], 1) {
-                            true => lists[g].push(a.value().clone()),
-                            false => full = true,
-                        }
                     }
                     if full {
                         kept = None; // its bytes go back now; the count goes on
@@ -344,7 +386,7 @@ pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexRead
             return Err(tantivy::TantivyError::InvalidArgument(format!("{TANTIVY_LIMIT} {sum}")));
         }
     }
-    Ok(Walk::Legal(kept.map(|(own, lease)| Plan { own, _lease: lease })))
+    Ok(Walk::Legal(kept.map(|(own, keys, lease)| Plan { own, keys, _lease: lease })))
 }
 
 /// The union of the lists of the words of one group in one field of one segment (see the module doc).

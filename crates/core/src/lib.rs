@@ -33,6 +33,7 @@ mod narrow;
 mod owners;
 mod plan;
 mod percentile;
+mod pfast;
 mod prices;
 mod prim;
 mod query;
