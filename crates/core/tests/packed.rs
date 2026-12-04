@@ -443,10 +443,13 @@ fn a_store_of_schema_13_is_refused_and_not_changed() -> Result<()> {
     }
     let before = files(&d);
     let folder = |p: PathBuf| MmapDirectory::open(p).unwrap();
-    let ways: [(&str, Box<dyn Fn() -> Result<Store>>); 3] = [
-        ("a writer", Box::new(|| Store::open(&d, opts()))),
-        ("a read-only open", Box::new(|| Store::open(&d, Options { read_only: true, ..opts() }))),
-        ("open_on", Box::new(|| Store::open_on(folder(d.clone()), folder(d.join("traces"))))),
+    // `internals::open_index` too: the way of the tools of this repo (a merge of the bench) into an index folder.
+    let ways: [(&str, Box<dyn Fn() -> Result<()>>); 5] = [
+        ("a writer", Box::new(|| Store::open(&d, opts()).map(drop))),
+        ("a read-only open", Box::new(|| Store::open(&d, Options { read_only: true, ..opts() }).map(drop))),
+        ("open_on", Box::new(|| Store::open_on(folder(d.clone()), folder(d.join("traces"))).map(drop))),
+        ("open_index of the store folder", Box::new(|| magpiedb::internals::open_index(&d).map(drop))),
+        ("open_index of traces/", Box::new(|| magpiedb::internals::open_index(d.join("traces")).map(drop))),
     ];
     for (how, open) in ways {
         let e = open().err().unwrap_or_else(|| panic!("{how} opened a store of schema 13"));

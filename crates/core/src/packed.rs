@@ -45,9 +45,11 @@
 //! first). A read longer than a quarter of the cache, and every read of a merge (a thread of Tantivy's merge pool),
 //! does not put its blocks into the cache (they would push out every block of the queries); such a thread keeps the
 //! last block it unpacked of each file (up to 64 files), so a merge that reads many small lists of one block of each
-//! of its files unpacks each block about once. A raw block is checked once (one bit per block) and then read from
-//! the folder each time. The budget counts the blocks the cache holds: a slice that Tantivy still holds keeps its
-//! block in memory after the cache let it go (as a slice of an mmap keeps its pages).
+//! of its files unpacks each block about once. A raw block is read from the folder and checked at every read, and
+//! the read gives back the bytes it checked (a change of the file under a running reader is an error, not data; a
+//! zstd block is checked when it is unpacked, and the cache holds those checked bytes). The budget counts the blocks
+//! the cache holds, not all memory: a slice that Tantivy still holds keeps its block in memory after the cache let
+//! it go (as a slice of an mmap keeps its pages), and more (F-stage2, "Limits").
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -251,7 +253,7 @@ pub struct Counts {
     pub evicted: u64,
     /// Unpacked blocks of a read too long for the cache, not put in it.
     pub not_kept: u64,
-    /// Raw blocks checked (once each).
+    /// Raw blocks checked (at every read of one).
     pub raw_checked: u64,
     /// Reads put together from several blocks (a copy).
     pub assembled: u64,
@@ -440,8 +442,6 @@ pub(crate) struct PackedFile {
     level: i32,
     shift: u32,
     entries: Vec<Entry>,
-    /// One bit per block: a raw block whose checksum was right.
-    checked: Vec<AtomicU64>,
     /// The head was read and is right (with the first read of block 0).
     head_checked: AtomicBool,
     cache: Arc<Cache>,
@@ -536,7 +536,6 @@ impl PackedFile {
             logical,
             level,
             shift: bsize.trailing_zeros(),
-            checked: (0..entries.len().div_ceil(64)).map(|_| AtomicU64::new(0)).collect(),
             head_checked: AtomicBool::new(false),
             entries,
             raw,
@@ -544,12 +543,11 @@ impl PackedFile {
         })
     }
 
-    /// The stored bytes of block `i`. The first read of block 0 reads the head with it and checks it: the magic,
-    /// the version and the block size of the tail.
-    fn stored(&self, i: usize) -> io::Result<OwnedBytes> {
-        let e = &self.entries[i];
-        let (from, to) = (e.off as usize, e.off as usize + e.stored as usize);
-        if i > 0 || self.head_checked.load(Relaxed) {
+    /// The stored bytes of blocks `first..=last` (one after another on disk), in one read. The first read of block
+    /// 0 reads the head with it and checks it: the magic, the version and the block size of the tail.
+    fn stored(&self, first: usize, last: usize) -> io::Result<OwnedBytes> {
+        let (from, to) = (self.entries[first].off as usize, self.entries[last].off as usize + self.entries[last].stored as usize);
+        if first > 0 || self.head_checked.load(Relaxed) {
             return self.raw.read_bytes(from..to);
         }
         let b = self.raw.read_bytes(0..to)?;
@@ -561,24 +559,21 @@ impl PackedFile {
         Ok(b.slice(from..to))
     }
 
-    /// Raw block `i` was checked before.
-    fn is_checked(&self, i: usize) -> bool {
-        self.checked[i / 64].load(Relaxed) & (1u64 << (i % 64)) != 0
-    }
-
-    /// The bytes of raw block `i`, checked once.
-    fn raw_block(&self, i: usize) -> io::Result<OwnedBytes> {
-        let e = &self.entries[i];
-        let bytes = self.stored(i)?;
-        let (word, bit) = (&self.checked[i / 64], 1u64 << (i % 64));
-        if word.load(Relaxed) & bit == 0 {
-            if crc32fast::hash(&bytes) != e.crc {
+    /// The bytes of raw blocks `first..=last`, read once and each checked against the table: the bytes that it gives
+    /// back are the bytes that it checked, at every read. A raw block is not kept: the next read reads and checks it
+    /// again, so a change of the file (or of the disk cache of S3) under a running reader is an error, never data.
+    fn raw_blocks(&self, first: usize, last: usize) -> io::Result<OwnedBytes> {
+        let run = self.stored(first, last)?;
+        let base = self.entries[first].off as usize;
+        for i in first..=last {
+            let e = &self.entries[i];
+            let at = e.off as usize - base;
+            if crc32fast::hash(&run[at..at + e.stored as usize]) != e.crc {
                 return Err(damaged(&self.path, format!("block {i} (raw): its checksum is wrong")));
             }
-            word.fetch_or(bit, Relaxed);
             self.cache.raw_checked.fetch_add(1, Relaxed);
         }
-        Ok(bytes)
+        Ok(run)
     }
 
     /// The logical bytes of zstd block `i`: from the cache, or unpacked and checked (and kept when `keep`).
@@ -596,7 +591,7 @@ impl PackedFile {
         }
         let e = &self.entries[i];
         let len = (self.logical - (i << self.shift)).min(1 << self.shift);
-        let src = self.stored(i)?;
+        let src = self.stored(i, i)?;
         let mut out = Vec::with_capacity(len);
         let n = UNZIP.with(|z| -> io::Result<usize> {
             let mut z = z.borrow_mut();
@@ -636,7 +631,7 @@ impl PackedFile {
         if self.entries[i].zstd {
             self.zstd_block(i, keep)
         } else {
-            self.raw_block(i)
+            self.raw_blocks(i, i)
         }
     }
 }
@@ -660,13 +655,10 @@ impl FileHandle for PackedFile {
             return Ok(b.slice(r.start - at(first)..r.end - at(first)));
         }
         if self.entries[first..=last].iter().all(|e| !e.zstd) {
-            // Raw blocks lie one after another on disk: one slice of the folder's bytes. Each block is checked once.
-            for i in (first..=last).filter(|&i| !self.is_checked(i)) {
-                self.raw_block(i)?;
-            }
-            let from = self.entries[first].off as usize + (r.start - at(first));
-            let to = self.entries[last].off as usize + (r.end - at(last));
-            return self.raw.read_bytes(from..to);
+            // Raw blocks lie one after another on disk, and a raw block's stored bytes are its logical bytes: one read
+            // of the run, every block of it checked, and a slice of those same bytes (no copy, no second read).
+            let run = self.raw_blocks(first, last)?;
+            return Ok(run.slice(r.start - at(first)..r.end - at(first)));
         }
         let keep = !merging && self.cache.admits(r.len());
         let mut out = Vec::with_capacity(r.len());
@@ -934,6 +926,67 @@ mod tests {
             assert!(e.to_string().contains("zstd level 99"), "{e}");
         }
         assert!(sizes[1] <= sizes[0], "level 19 is larger: {sizes:?}");
+    }
+
+    /// A raw block that changes on disk after a good read (damage of the disk, or of the S3 disk cache under a
+    /// running reader) is an error at its next read, in a read of that block alone and in a read over several raw
+    /// blocks; the blocks around it still read right. Every byte that a read gives was checked by that read.
+    #[test]
+    fn a_raw_block_changed_after_a_read_is_an_error() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("magpie-packed-raw-{}-{nanos}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let d = Packed::new(tantivy::directory::MmapDirectory::open(&root).unwrap(), &Cache::new(CACHE_BYTES));
+        let data = bytes(3 * BLOCK, false, 7); // raw blocks: the stored bytes are the logical bytes
+        write(&d, "r.idx", &data, 4096);
+        let h = d.get_file_handle(Path::new("r.idx")).unwrap();
+        assert_eq!(&h.read_bytes(0..data.len()).unwrap()[..], &data[..], "the first read");
+        assert_eq!(&h.read_bytes(BLOCK + 31..BLOCK + 32).unwrap()[..], &data[BLOCK + 31..BLOCK + 32]);
+        let flip = |b: u8| {
+            use std::io::{Seek, SeekFrom};
+            let mut f = std::fs::OpenOptions::new().write(true).open(root.join("r.idx")).unwrap();
+            f.seek(SeekFrom::Start((HEAD + BLOCK + 31) as u64)).unwrap();
+            f.write_all(&[b]).unwrap();
+            f.sync_data().unwrap();
+        };
+        flip(data[BLOCK + 31] ^ 1);
+        for (what, r) in [("one block", BLOCK + 31..BLOCK + 32), ("the whole block", BLOCK..2 * BLOCK), ("three blocks", 0..data.len()), ("two blocks", BLOCK - 5..BLOCK + 40)] {
+            match h.read_bytes(r.clone()) {
+                Ok(b) => panic!("{what}: a read after the change gave bytes (the same bytes: {})", &b[..] == &data[r]),
+                Err(e) => assert!(e.to_string().contains("r.idx"), "{what}: the error names the file: {e}"),
+            }
+        }
+        assert_eq!(&h.read_bytes(0..BLOCK).unwrap()[..], &data[..BLOCK], "the block before");
+        assert_eq!(&h.read_bytes(2 * BLOCK..3 * BLOCK).unwrap()[..], &data[2 * BLOCK..], "the block after");
+        flip(data[BLOCK + 31]);
+        assert_eq!(&h.read_bytes(0..data.len()).unwrap()[..], &data[..], "the right byte back: the file reads again");
+        drop((h, d));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A tail that says one logical byte more than the blocks hold (its own checksum made again; the block, its
+    /// checksum and the table unchanged): the read is an error, never a panic and never 1,001 bytes. The block
+    /// checksum alone does not see it (the unpacked bytes are right); the check of the unpacked length does.
+    #[test]
+    fn a_logical_length_longer_than_the_blocks_is_an_error() {
+        let ram = RamDirectory::create();
+        let d = Packed::new(ram.clone(), &Cache::new(CACHE_BYTES));
+        let data = vec![7u8; 1000];
+        write(&d, "len.idx", &data, 4096);
+        let mut b = ram.atomic_read(Path::new("len.idx")).unwrap();
+        let t = b.len() - TAIL;
+        b[t..t + 8].copy_from_slice(&1001u64.to_le_bytes());
+        let crc = crc32fast::hash(&b[t..t + 40]);
+        b[t + 40..t + 44].copy_from_slice(&crc.to_le_bytes());
+        let other = RamDirectory::create();
+        other.atomic_write(Path::new("len.idx"), &b).unwrap();
+        let h = Packed::new(other, &Cache::new(CACHE_BYTES)).get_file_handle(Path::new("len.idx")).unwrap();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| h.read_bytes(0..1001)));
+        match r {
+            Err(_) => panic!("a panic"),
+            Ok(Ok(got)) => panic!("{} bytes read", got.len()),
+            Ok(Err(e)) => assert!(e.to_string().contains("unpacks to 1000 bytes, not 1001"), "{e}"),
+        }
     }
 
     /// Other files are not packed: their bytes on disk are the bytes written.

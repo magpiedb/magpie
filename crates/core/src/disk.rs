@@ -1021,6 +1021,8 @@ fn page() {
 #[ignore]
 fn merge_one() {
     let dir = env("DISK_STORE");
+    // It writes: one writer at a time, as the bench's `merge_to_one` (`internals::open_index` asks the door).
+    let _lock = crate::store::WriterLock::acquire(Path::new(&dir)).unwrap();
     for path in [Path::new(&dir).to_path_buf(), Path::new(&dir).join("traces")] {
         let index = crate::internals::open_index(&path).unwrap();
         let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 64 << 20).unwrap();

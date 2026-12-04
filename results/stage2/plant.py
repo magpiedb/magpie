@@ -34,7 +34,9 @@ BUGS = [
     ("no-crc-zstd", "the checksum of an unpacked zstd block is not checked", PK,
      "        if crc32fast::hash(&out) != e.crc {", "        if false && crc32fast::hash(&out) != e.crc {", 1),
     ("no-crc-raw", "the checksum of a raw block is not checked", PK,
-     "            if crc32fast::hash(&bytes) != e.crc {", "            if false && crc32fast::hash(&bytes) != e.crc {", 1),
+     "            if crc32fast::hash(&run[at..at + e.stored as usize]) != e.crc {", "            if false && crc32fast::hash(&run[at..at + e.stored as usize]) != e.crc {", 1),
+    ("raw-trusted-after-first-checks", "raw blocks are checked by the first reads only, then trusted (the first code: one bit per block)", PK,
+     "            if crc32fast::hash(&run[at..at + e.stored as usize]) != e.crc {", "            if self.cache.raw_checked.load(Relaxed) < 3 && crc32fast::hash(&run[at..at + e.stored as usize]) != e.crc {", 1),
     ("no-tail-crc", "the checksum of the tail is not checked", PK,
      "        if crc32fast::hash(&tail[..40]) != u32_at(tail, 40) {", "        if false && crc32fast::hash(&tail[..40]) != u32_at(tail, 40) {", 1),
     ("no-table-crc", "the checksum of the table is not checked", PK,
@@ -60,7 +62,7 @@ BUGS = [
     ("stale-reopen", "an open of a name gives the file opened before, whatever its length and tail", PK,
      "            if f.stored_len == n && f.tail[..] == tail[..] {", "            if true {", 1),
     ("raw-run-offset", "a read over raw blocks only starts one byte late", PK,
-     "let from = self.entries[first].off as usize + (r.start - at(first));", "let from = self.entries[first].off as usize + (r.start - at(first)) + 1;", 1),
+     "return Ok(run.slice(r.start - at(first)..r.end - at(first)));", "return Ok(run.slice(r.start + 1 - at(first)..r.end + 1 - at(first)));", 1),
     ("positions-not-packed", "the positions files are not packed", PK,
      'Some("idx" | "pos"))', 'Some("idx"))', 1),
     ("writer-bypasses", "the writer opens and makes its indexes without the packed folder (new segments, merges, replay)", ST,
@@ -79,6 +81,10 @@ BUGS = [
      "                l.retain(|(k, _)| k.0 != key.0);", "                l.clear();", 1),
     ("level-not-stored", "the writer stores level 0 in the tail, not its level", PK,
      "        tail.extend_from_slice(&self.level.to_le_bytes());", "        tail.extend_from_slice(&0i32.to_le_bytes());", 1),
+    ("open-index-no-door", "internals::open_index asks no door (the first code)", LIB,
+     "if let crate::door::Look::Empty = crate::door::look(root, false)? {", "if let crate::door::Look::Empty = crate::door::Look::Store {", 1),
+    ("open-index-door-of-traces", "internals::open_index asks the door of the folder it is given, also of traces/ (not of the store folder)", LIB,
+     "Some(up) if dir.file_name().is_some_and(|n| n == crate::store::TRACES_DIR) && up.join(crate::door::RECORD).exists() => up,", "Some(up) if dir.file_name().is_some_and(|n| n == crate::store::TRACES_DIR) && up.join(crate::door::RECORD).exists() => dir,", 1),
     ("schema-not-bumped", "the compatibility number stays 13: the door takes a store of schema 13 (plain files)", "crates/core/src/span.rs",
      "pub(crate) const SCHEMA_VERSION: u32 = 14;", "pub(crate) const SCHEMA_VERSION: u32 = 13;", 1),
     ("unpack-length-unchecked", "the length of an unpacked zstd block is not checked (the block checksum still is)", PK,
@@ -93,10 +99,13 @@ if os.environ.get("PLANT_ONLY"):
 
 ENV = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk", CARGO_BUILD_JOBS="4",
            CARGO_TARGET_DIR=os.path.join(SCRATCH, "target"))
-TESTS = ["nice", "-n", "15", "cargo", "test", "--release", "--no-fail-fast", "-p", "magpiedb", "--lib", "--test", "packed", "--", "--test-threads=2"]
+# Every step through the shared slot wrapper of the laptop (at most a few heavy jobs at once, started under a load limit).
+SLOT = os.path.expanduser("~/magpie-work-notes/slot.sh")
+ENV.update(MAGPIE_SLOTS="5", MAGPIE_LOADMAX="60")
+TESTS = [SLOT, "nice", "-n", "15", "cargo", "test", "--release", "--no-fail-fast", "-p", "magpiedb", "--lib", "--test", "packed", "--test", "fixtures", "--", "--test-threads=2"]
 
 
-LIMIT = 1800  # seconds for one build and run; a planted bug that makes a loop never ends by itself
+LIMIT = 3600  # seconds for one build and run (with the wait for a slot); a planted bug that makes a loop never ends by itself
 
 
 def run():

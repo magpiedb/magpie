@@ -404,10 +404,12 @@ fn every_open_refuses_the_newer_fixture_and_changes_no_byte() -> Result<()> {
     let before = files(&copy);
     assert_eq!(before, files(&fixture("newer")), "the copy is not the fixture");
     let folder = |p: PathBuf| MmapDirectory::open(p).unwrap();
-    let ways: [(&str, Box<dyn Fn() -> Result<Store>>); 3] = [
-        ("a writer", Box::new(|| Store::open(&copy, opts()))),
-        ("a read-only open", Box::new(|| Store::open(&copy, Options { read_only: true, ..opts() }))),
-        ("open_on", Box::new(|| Store::open_on(folder(copy.clone()), folder(copy.join("traces"))))),
+    let ways: [(&str, Box<dyn Fn() -> Result<()>>); 5] = [
+        ("a writer", Box::new(|| Store::open(&copy, opts()).map(drop))),
+        ("a read-only open", Box::new(|| Store::open(&copy, Options { read_only: true, ..opts() }).map(drop))),
+        ("open_on", Box::new(|| Store::open_on(folder(copy.clone()), folder(copy.join("traces"))).map(drop))),
+        ("open_index of the store folder", Box::new(|| magpiedb::internals::open_index(&copy).map(drop))),
+        ("open_index of traces/", Box::new(|| magpiedb::internals::open_index(copy.join("traces")).map(drop))),
     ];
     let mut problems = Vec::new();
     for (how, open) in ways {
