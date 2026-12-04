@@ -1,6 +1,6 @@
 # Disk step I: the plan of the integration
 
-**Status: a plan. Nothing of it is built.** Date: 2026-12-04. Ticket ANU-72 (disk). It follows `docs/disk/i-decisions.md` (part 1: the map file and its builder, built and tested) and the design (`~/magpie-work-notes/2026-12-04/magpie-disk-steps-design.md`, sections 6, 8, 9, 10). Line numbers are of `main` at `11836ff`.
+**Status: a plan. Nothing of it is built. PAUSED on 2026-12-04 (evening):** by `docs/LAUNCH.md` item 15a (`main` `6ae721d`) step I is built before the launch only if the measured store after stage 2 + C + D needs it. Before step 1 of this plan, finish part 1: the three runs that `docs/disk/i-results.md` lists as NOT RUN. Date: 2026-12-04. Ticket ANU-72 (disk). It follows `docs/disk/i-decisions.md` (part 1: the map file and its builder, built and tested) and the design (`~/magpie-work-notes/2026-12-04/magpie-disk-steps-design.md`, sections 6, 8, 9, 10). Line numbers are of `main` at `11836ff`.
 
 ## In plain words
 
@@ -96,8 +96,8 @@ Order of merges (design, section 10): stage 2 and the doc store levels; then T; 
 
 | question | state |
 |---|---|
-| The disk bytes of a fresh load with the word lists gone and the maps there | NOT MEASURED. Part 1 has the bytes of the maps alone (`docs/disk/i-results.md`); F82's estimate of the saving is from files of the research |
+| The disk bytes of a fresh load with the word lists gone and the maps there | NOT MEASURED. The bytes of the maps alone on the real data sets: the run is written and NOT RUN (`docs/disk/i-results.md`); F82's estimate of the saving is from files of the research |
 | The time of a look-up by id through the column's dictionary and the map, cold and warm, against the word list | NOT MEASURED. The dictionary of a column is an SSTable (a block is decoded for each look-up); the word list is an FST |
-| The time and the memory of the build at a commit and at a merge of the product (a 64 MiB budget) | the bytes of the builder: measured (`docs/disk/i-results.md`). Times: NOT MEASURED |
+| The time and the memory of the build at a commit and at a merge of the product (a 64 MiB budget) | NOT MEASURED. The count of the builder's allocations is a test that is written and NOT RUN (`tests/idmap_memory.rs`) |
 | The key start of the gates with a map as the key list | not built |
 | The cost of the SHA-256 of D-I-9 for each segment | NOT MEASURED |

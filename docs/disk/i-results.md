@@ -1,49 +1,75 @@
-# Disk step I, part 1: what was measured
+# Disk step I, part 1: what was run, and what was not
 
-**Status: MEASURED for answers, bytes and counted memory. No time was measured** (other builders used this machine; part 1 has no timed benchmark). Date: 2026-12-04. Ticket ANU-72 (disk). Base: `main` at `11836ff`. One machine (macOS, Apple silicon). The tables are made by `python3 results/disk-i/table.py` from the files of `results/disk-i/`; a number that is not in a file there is not in this doc.
+**Status: the normal test suite of part 1 was RUN (section 1). Three runs are WRITTEN and NOT RUN: the real data sets, the memory count, the planted bugs (sections 2 to 4). No time was measured.** Date: 2026-12-04. Ticket ANU-72 (disk). Base: `main` at `11836ff`. One machine (macOS, Apple silicon), other builders on it.
+
+The work was paused that evening: by `docs/LAUNCH.md` item 15a (`main` `6ae721d`) step I is built before the launch only if the measured store after stage 2 + C + D needs it. The three runs are the first thing to do when the work goes on.
 
 ## In plain words
 
-The map file finds exactly the documents that the old word lists find. That was checked for every id and every document of two real stores, of a store made by a test, and of indexes with deletes and merges. A damaged map is refused. The code that writes the map stays inside its memory limit. The bugs that were put in on purpose were all found by the tests.
+On small data, made by the tests, the map file finds exactly the documents that the old word lists find: every id, every document, with deletes and merges. A damaged map is refused. That is proved by tests that ran.
 
-It does not say yet how many bytes a store saves, or how fast a look-up is: the store still has its word lists, and no query reads a map (`docs/disk/i-integration.md`).
+Not proved yet: the same on the two real stores, that the code which writes the map stays inside its memory limit, and that the tests catch bugs that are put in on purpose. The tests for all three are written; they were not run.
 
-## 1. Equal to the word lists
+It does not say how many bytes a store saves, or how fast a look-up is: the store still has its word lists, and no query reads a map (`docs/disk/i-integration.md`).
 
-**The claim.** For every segment of both indexes of a store: the ids of the column are the ids of the word list of the field, in the same order; the dictionary of the column finds each id by its bytes at its place; the count of the map is the document frequency of the word list; the list of the map is the list of the word list, document by document, deleted documents too. And for the traces index: the documents of each `tr_id` term are the documents of that trace id with `doc_type` 1, and no document of type 1 is missing.
+## 1. What ran: the normal suite of part 1
 
-**How.** `crates/core/tests/idmap_stores.rs`, `maps_of_a_real_store_equal_its_word_lists` loads a data set with the store of this branch (the code of `main`: batches of 1,000 spans, a commit for every 64 MiB of lines, as `magpie-bench ingest`), closes it, and reads both index folders with Tantivy alone. For each segment it builds the map from the segment's column file with two budgets (64 MiB: all in memory; 1 MiB: scratch files), asks that the two give the same bytes, runs the whole check of the map (`IdMap::verify`), and compares with the word lists (`idmap_support::compare`). The comparison reads the word list with `SegmentReader::inverted_index`: it shares no code with the builder. The result files hold counts, sizes and hashes only.
+`cargo test --release -p magpiedb --test idmap --test idmap_stores --test idmap_cases -- --test-threads=2` (through `~/magpie-work-notes/slot.sh`, `nice -n 15`, `CARGO_BUILD_JOBS=4`), on the commit named in the last line of this section.
+
+| test file | tests | what they show |
+|---|---|---|
+| `tests/idmap.rs` | 14 | the builder writes the bytes of a second, plain writer of the format, for 120 random segments with every mode and two budgets (in memory, and through scratch files); every list reads back; a seek reads rows of the table and at most 128 documents; every changed bit of three small maps is refused by the whole check, and no read gives a wrong answer (the open or a read of the page sees it); a cut or longer file is refused; another version or flag is "unknown"; 18 kinds of wrong content with right checksums are refused; scratch files are merged in two levels and removed, also after an error; inside Tantivy (a plugin of the test) the map of every new and merged segment equals the word lists, with ids of many forms, copies, documents with no id, a trace of 1,000 spans, deletes and two merges, and each look-up of alive documents equals a term query of a searcher; the same with the least budget; the plugin set of an index is fixed when it is made; where the column and the word list differ |
+| `tests/idmap_stores.rs` | 1 (and 1 ignored: section 2) | a store made by the test (upserts, copies, scores on traces, spans and sessions, a trace of 700 spans, deletes in the last commit): the map of every segment of both indexes, built with two budgets, equals the word lists of `trace_id` and `span_id`; `tr_id` holds exactly the trace ids of type 1; the alive spans of each trace through the maps are the answer of `get_trace` |
+| `tests/idmap_cases.rs` | 1 (80 checks) | the answers of `testdata/id-lookups/cases.json` on the store of today: the acceptance test of the cutover |
+
+**Result.** One full run, on the working tree before commit `b1e6ba0` (2026-12-04): `tests/idmap.rs` 13 passed, 1 FAILED; `tests/idmap_stores.rs` 1 passed, 1 ignored; `tests/idmap_cases.rs` 1 passed. The failed test was `the_builder_writes_the_bytes_of_the_reference`, at round 3: the same length, other bytes. The cause was read from the test, not seen in a run: the test's own second writer gave a field with NO column a random hash, and the format says all 0 there (D-I-10). The fix is in the test (`parts`), with a message that names the first other byte, the descriptors and the lists (`difference`). **The run after the fix: NOT DONE when this line was written** (the job waited for a free build slot for an hour and was stopped by its time limit). Until that run is green, "the builder writes the bytes of the reference" is proved for the rounds before round 3 only, and by `scratch_files_are_bounded_and_removed` (one field, over a million pairs), which passed.
+
+## 2. NOT RUN: the real data sets
+
+`maps_of_a_real_store_equal_its_word_lists` (`tests/idmap_stores.rs`, ignored without a path) loads a data set with the store of this branch (batches of 1,000 spans, a commit for every 64 MiB of lines, as `magpie-bench ingest`), closes it, reads both index folders with Tantivy alone, builds the map of every segment with two budgets (64 MiB and 1 MiB), runs the whole check and compares every id and every list with the word lists, and `tr_id` with the trace ids of type 1. Its result file holds counts, sizes and hashes only.
+
+```sh
+for set in small real-wildchat; do
+  MAGPIE_IDMAP_DATA=<data>/$set MAGPIE_IDMAP_NAME=$set MAGPIE_IDMAP_OUT=$PWD/results/disk-i/equal-$set.json \
+    cargo test --release -p magpiedb --test idmap_stores maps_of_a_real_store -- --ignored --test-threads=2 --nocapture
+done
+```
 
 <!-- equal:begin -->
+NOT MEASURED: no `results/disk-i/equal-*.json`.
 <!-- equal:end -->
 
-Sources: `results/disk-i/equal-small.json`, `results/disk-i/equal-real-wildchat.json`. The command is at the top of the test file.
+F82 measured 3,367,601 (`small`) and 2,171,040 (`real-wildchat`) bytes for maps of the research layout, with no counts, no tables and no checksums of pages (`results/disk-stage4/report.md`, section 5). The layout of part 1 has all three: its bytes on these data sets are NOT MEASURED.
 
-The bytes of the map files are the bytes of the maps ALONE. They are not a saving: the word lists that they replace are still in these stores. F82 measured 3,367,601 (`small`) and 2,171,040 (`real-wildchat`) bytes for maps of the research layout, with no counts, no tables and no checksums of pages (`results/disk-stage4/report.md`, section 5): the layout here has all three.
+## 3. NOT RUN: the memory of a build
 
-The same comparison runs in the normal test suite on smaller data: a store made by the test with upserts, copies, scores, a long trace and deletes in the last commit (`maps_of_a_generated_store_equal_its_word_lists`), and indexes where a plugin writes the map inside Tantivy's segment writer and merger, with ids of many forms, deletes and two merges (`maps_of_new_and_merged_segments_equal_the_word_lists`, and the same with the least budget).
+`tests/idmap_memory.rs` counts the bytes that the thread of the builder holds, with an allocator of the test (a count of the Rust allocations, not the memory of the process), in seven cases from the least budget (64 KiB) to the default (64 MiB, 24 M pairs), and through the column file of a segment of 600,000 documents. It asserts that the count stays under the budget. The file was compiled; the test was never run, so the assertion and its bounds are untested.
 
-## 2. Memory of a build
-
-`crates/core/tests/idmap_memory.rs` counts the bytes that the thread of the builder holds, with an allocator of the test. It is a count of the Rust allocations, not the memory of the process. The output of the build goes to a counter, so the bytes of the map itself are not in the count (in the product they go to Tantivy's file writer).
+```sh
+MAGPIE_IDMAP_MEMORY_OUT=$PWD/results/disk-i/build-memory.json cargo test --release -p magpiedb --test idmap_memory -- --test-threads=2 --nocapture
+```
 
 <!-- memory:begin -->
+NOT MEASURED: no `results/disk-i/build-memory.json`.
 <!-- memory:end -->
 
-Source: `results/disk-i/build-memory.json` (`MAGPIE_IDMAP_MEMORY_OUT=results/disk-i/build-memory.json cargo test --release -p magpiedb --test idmap_memory -- --nocapture`).
+## 4. NOT RUN: planted bugs
 
-## 3. Planted bugs
+`results/disk-i/plant.py` plants 20 bugs, one at a time, in a scratch checkout, and runs the test files (the four of the brief, each in two or more forms: an off-by-one in the permutation, a list cut short, a deleted document not filtered, a checksum not checked; and of the design: an unchecked document, a document twice, a count that does not fit, a wrong base of a run, a seek that misses an edge, a seek that reads every run, a wrong hash, a budget with no room). The script checked that each pattern is in its file exactly once. No bug was planted: until the run, "the tests catch these bugs" is NOT PROVED.
 
-`results/disk-i/plant.py`, in one scratch checkout: one bug at a time, the three test files, the file put back. A bug counts as caught only when a test FAILS with it (a build that does not compile is not a catch).
+```sh
+git worktree add --detach <scratch> HEAD
+CARGO_TARGET_DIR=$PWD/target python3 results/disk-i/plant.py <scratch> $PWD/results/disk-i/planted-bugs.jsonl
+```
 
 <!-- planted:begin -->
+NOT MEASURED: no `results/disk-i/planted-bugs.jsonl`.
 <!-- planted:end -->
 
-Source: `results/disk-i/planted-bugs.jsonl`.
+After a run of 2, 3 or 4: `python3 results/disk-i/table.py` puts the tables between the marks above.
 
 ## Limits
 
-- One machine, one load of each data set, no deletes or upserts in the real loads (the made store and the plugin tests have them).
+- Section 1 is small data made by tests: at most a few thousand documents in a segment, one process, no crash.
 - No time: not of a build, not of a look-up. The cost of a look-up in the column's dictionary (an SSTable) against the word list (an FST) is the open question of step I (`docs/disk/i-integration.md`).
-- The memory count does not see what Tantivy holds for the open column beyond the allocations of the builder's thread (mapped files are not allocations).
 - The disk saving of step I on a product store: NOT MEASURED.
