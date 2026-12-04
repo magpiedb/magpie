@@ -850,6 +850,8 @@ struct Kind {
     today: bool,
     /// The scan of today is expected over the budget (the reason for this step).
     over: bool,
+    /// With a workspace of 12 MiB a block of the store has no room: a document is read as a stream.
+    stream: bool,
 }
 
 /// `n` texts of about `bytes` bytes each: a pointer to the piece of one owner, then a piece of its own.
@@ -858,7 +860,7 @@ fn kind(name: &'static str, n: usize, bytes: usize, owner: String, own: impl Fn(
     for i in 0..n {
         spans.push(hand_span("t", format!("s{i}"), 1 + i as i64, 10 + i as u64, &[(Some(1), &owner), (None, &own(i, bytes - owner.len()))]));
     }
-    Kind { name, spans, query, finds, today: true, over: false }
+    Kind { name, spans, query, finds, today: true, over: false, stream: false }
 }
 
 /// The kinds of F67 (the bytes of one scan batch by kind of text, `tests/scan_memory.rs`), the two shapes of F69, a
@@ -883,7 +885,7 @@ fn make(i: usize) -> Kind {
         7 => kind("every candidate matches: 20,000 texts of 1.2 kB", 20_000, 1_200, fill(1_000, |k| format!("own{k}x ")), |i, n| fill(n, |k| format!("t{i}k{k} ")), Text::phrase("own3x own4x"), 20_001),
         8 => {
             // A large map: 5,000 owners in the trace and hour, 20 texts of 200 pointers each.
-            let mut large = Kind { name: "a large map: 5,000 owners in one trace and hour, 20 texts of 200 pointers", spans: Vec::new(), query: Text::phrase("piece4949 of the"), finds: any, today: true, over: false };
+            let mut large = Kind { name: "a large map: 5,000 owners in one trace and hour, 20 texts of 200 pointers", spans: Vec::new(), query: Text::phrase("piece4949 of the"), finds: any, today: true, over: false, stream: false };
             let piece = |o: u64| format!("piece{o} of the trace with many owners and a few more words ");
             for i in 0..5_000u64 {
                 large.spans.push(hand_span("t", format!("owner{i}"), i as i64, 1 + i, &[(None, &piece(i))]));
@@ -902,7 +904,7 @@ fn make(i: usize) -> Kind {
             let owner: Vec<(Option<u64>, &str)> = pieces.iter().map(|p| (None, p.as_str())).collect();
             let mut pointer: Vec<(Option<u64>, &str)> = pieces.iter().enumerate().map(|(i, p)| (Some(1 + i as u64), p.as_str())).collect();
             pointer.push((None, "and one piece of its own at the end "));
-            Kind { name: "a span of 30 MB in 30,000 own pieces, and a span that points to all of them", spans: vec![hand_span("t", "owner".into(), 0, 1, &owner), hand_span("t", "pointer".into(), 1, 100_000, &pointer)], query: Text::phrase("p29999w3 p29999w4"), finds: 2, today: false, over: false }
+            Kind { name: "a span of 30 MB in 30,000 own pieces, and a span that points to all of them", spans: vec![hand_span("t", "owner".into(), 0, 1, &owner), hand_span("t", "pointer".into(), 1, 100_000, &pointer)], query: Text::phrase("p29999w3 p29999w4"), finds: 2, today: false, over: false, stream: true }
         }
     }
 }
@@ -921,6 +923,7 @@ struct Measured {
     small: Option<(usize, usize, [u64; NAMES.len()])>,
     today: Option<usize>,
     over: bool,
+    stream: bool,
 }
 
 fn measure(k: Kind) -> Measured {
@@ -975,7 +978,7 @@ fn measure(k: Kind) -> Measured {
         small.map_or(String::new(), |(peak, reserved, counts)| format!("With a workspace of 12 MiB: {peak} bytes, {reserved} reserved, {} documents read as a stream.", counts[8]))
     );
     st.close().unwrap();
-    Measured { name: k.name, text_bytes, finds: found, cold, warm, reserved: ws.peak(), counts: ws.counts(), small, today, over: k.over }
+    Measured { name: k.name, text_bytes, finds: found, cold, warm, reserved: ws.peak(), counts: ws.counts(), small, today, over: k.over, stream: k.stream }
 }
 
 /// What a streaming count may have in use outside its workspace: today's query, the handles that Tantivy opens for
@@ -1000,7 +1003,7 @@ fn the_streaming_scan_holds_the_budget() {
         assert!(m.warm <= m.reserved + OUTSIDE && m.cold <= m.reserved + OUTSIDE, "{}: {} bytes in use at the peak (first count {}), {} reserved: more than {OUTSIDE} outside the workspace", m.name, m.warm, m.cold, m.reserved);
         if let Some((peak, reserved, counts)) = m.small {
             assert!(reserved <= 12 << 20 && peak <= reserved + OUTSIDE, "{}: with a workspace of 12 MiB, {peak} bytes at the peak and {reserved} reserved", m.name);
-            assert!(m.text_bytes < 20_000_000 || counts[8] > 0, "{}: the block of 30 MB was read as a stream", m.name);
+            assert!(!m.stream || counts[8] > 0, "{}: the block of 30 MB was read as a stream", m.name);
         }
         if m.over {
             assert!(m.today.is_some_and(|t| t > BUDGET), "{}: the scan of today took {:?} bytes: the case does not show the bound", m.name, m.today);

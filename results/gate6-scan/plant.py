@@ -5,7 +5,9 @@ more edits: each replaces `code` with `planted` in `file`. The unchanged code mu
 
 The first four are the bugs that the brief of the step names: a piece boundary off by one, a pointer resolved
 twice, a stitch across a seam missed, the lease not charged. The others are one for each rule of the new code that
-a test of `tests/gate6_scan.rs` (or the unit test of store_stream.rs) is there to hold.
+a test of `tests/gate6_scan.rs` (or the unit test of store_stream.rs) is there to hold. The runs of a bug are
+tried in their order, and the first one that fails ends the bug (`caught_by`; `runs_that_passed_before`: the runs
+that did not see it).
 
 Usage: plant.py <repo> <out.jsonl>   (ONLY=1,3 for some of the bugs; CHECK=1: only see that every `code` is in its
 file, once; NO_BASE=1: skip the run of the unchanged code)
@@ -38,7 +40,7 @@ STORE = "crates/core/src/store_stream.rs"
 STORES = ["hand", "written"]
 
 BUGS = [
-    (1, "a piece boundary off by one: a stretch of pieces of one owner is one piece too long (the next number is another owner's, or no piece)", STORES + ["pressure"], [
+    (1, "a piece boundary off by one: a stretch of pieces of one owner is one piece too long (the next number is another owner's, or no piece)", STORES, [
         (OWNER, "                let mut upto = run.end.min(owner.first + owner.count);", "                let mut upto = run.end.min(owner.first + owner.count + 1);")]),
     (2, "a piece boundary off by one: the place of a pointer piece among the values of its owner is one too high", STORES, [
         (OWNER, "                self.owner_values(owner, (u64::from(owner.base) + (n - owner.first)) as usize, (upto - n) as usize, sink)?;",
@@ -58,7 +60,7 @@ BUGS = [
         (STORE, "        mem.ws.give(total);\n        mem.held.fetch_sub(total, Relaxed);", "        mem.held.fetch_sub(total, Relaxed);")]),
     (8, "the lease not charged: the matches that a scorer keeps are not reserved", ["turns"], [
         (SCAN, "            while !self.lease.grow(new * 4) {\n                if !room() {\n                    return Err(no_room(\"the matches of a segment\", new * 4, &self.ws));\n                }\n            }", "            let _ = &room;")]),
-    (9, "the end bytes of a text are left out", STORES + ["budget"], [
+    (9, "the end bytes of a text are left out", STORES, [
         (OWNER, "        own.end(which, sink)\n    }\n}", "        let _ = &own;\n        Ok(())\n    }\n}")]),
     (10, "today's answer is taken for a candidate too (a span whose own text matches is given two times)", STORES, [
         (SCAN, "            if t == c {\n                t = today.advance(); // the scan answers alone for a candidate\n            }", "")]),
@@ -139,19 +141,22 @@ with open(out, "a") as o:
         try:
             for path, code, planted in edits:
                 write(path, read(path).replace(code, planted, 1))
-            caught_by, failed_at, not_built = {}, [], []
+            caught_by, failed_at, not_built, passed = {}, [], [], []
             for name in runs:
                 code, failed, at, built, text = run(name)
                 if not built:
                     not_built.append(name)
+                    break
                 elif code != 0:
                     caught_by[name] = failed
                     failed_at += at
+                    break  # the runs after the first one that catches are not run
+                passed.append(name)
         finally:
             for path, text in before.items():
                 write(path, text)
         row = {"step": "gate 6 step 4: the streaming scan", "n": n, "bug": what, "edits": [{"file": p, "code": c, "planted": q} for p, c, q in edits], "runs": runs,
-               "caught": bool(caught_by) and not not_built, "caught_by": caught_by, "failed_at": failed_at[:3], "not_built": not_built, "code_at": head}
+               "caught": bool(caught_by) and not not_built, "caught_by": caught_by, "runs_that_passed_before": passed, "failed_at": failed_at[:3], "not_built": not_built, "code_at": head}
         o.write(json.dumps(row) + "\n")
         o.flush()
         print(f"bug {n}: {'CAUGHT by ' + ', '.join(caught_by) if row['caught'] else 'NOT CAUGHT' if not not_built else 'DID NOT BUILD in ' + ', '.join(not_built)}: {what}", flush=True)
