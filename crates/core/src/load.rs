@@ -186,6 +186,7 @@ fn each_live(s: &Searcher, fs: &Fields, ord: u32, trace_id: &str, mut f: impl Fn
 
 /// Loads the trace `trace_id` from the searcher of the last commit, under an account of `lim.bytes` of its own (the
 /// unit tests, `probe::reload`). Err: an error of a read (the caller refuses the load as a doubt). Ok(Err): refused.
+#[cfg(test)]
 pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: &Limits, work: &mut Work) -> tantivy::Result<Result<Loaded, Refused>> {
     let room = Account::new("reload", usize::try_from(lim.bytes).unwrap_or(usize::MAX));
     load_in(s, fs, hasher, trace_id, lim, &room, work)

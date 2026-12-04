@@ -372,6 +372,38 @@ fn the_writer_loads_inside_their_reservation() -> Result<()> {
     Ok(())
 }
 
+/// The publication handoff (D-g6l-3): after the writer's loads, the reload sublimit holds nothing (each published
+/// lease left it for W, the account of the cache), W holds the published loads while the cache holds them, and gives
+/// them back when the cache forgets the traces (a delete).
+#[test]
+fn a_published_load_leaves_the_sublimit_for_w() -> Result<()> {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let d = dir("handoff");
+    let opts = Options { pieces: true, commit_interval: None, durability: Durability::None, ..Default::default() };
+    let st = Store::open(&d, opts.clone())?;
+    for t in 0..3 {
+        st.write(chat(&format!("t{t}"), t * 10_000, 10, 120))?;
+    }
+    st.commit()?;
+    st.close()?;
+    let st = Store::open(&d, opts)?;
+    assert_eq!(testing::reload_accounts(&st), [0; 4], "nothing reserved at open");
+    st.upsert((0..3).map(|t| sp(&format!("t{t}"), "new", t * 10_000 + 500, &words(&format!("t{t}n"), 50), "")).collect::<Vec<_>>())?;
+    st.commit()?;
+    let [w, w_peak, reload, reload_peak] = testing::reload_accounts(&st);
+    let c = testing::piece_counts(&st);
+    eprintln!("3 loads (loaded {}): W holds {w} (peak {w_peak}), the reload sublimit {reload} (peak {reload_peak})", c[24]);
+    assert_eq!(c[24], 3, "three loads: {c:?}");
+    assert_eq!(reload, 0, "every published lease left the reload sublimit");
+    assert!(w > 0 && reload_peak >= w / 3, "W holds the published loads ({w}); each was reserved in the sublimit first ({reload_peak})");
+    st.delete_traces(&DeleteTraces::TraceIds((0..3).map(|t| format!("t{t}")).collect()))?;
+    st.commit()?;
+    assert_eq!(testing::reload_accounts(&st)[0], 0, "the cache forgot the deleted traces: their leases went with them");
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
 /// A string of a column of facts over `MAX_TERM` (a tag of 64 KiB: a rare input, D-g6l-7): the load is refused (in
 /// its first pass, before any document is read). It reads that string before it can see its length: what it held over
 /// its reservation then is printed, not asserted (the known limit).
@@ -505,7 +537,7 @@ fn real_data_reopen_and_second_import() -> Result<()> {
             st.commit()?;
             if pass == 1 {
                 let s = rec::seen();
-                let (c, acc) = (testing::piece_counts(&st), [0usize; 4]);
+                let (c, acc) = (testing::piece_counts(&st), testing::reload_accounts(&st));
                 eprintln!(
                     "pieces {pieces}, second import: {} loads seen; loaded {}, refused {} (limit) {} (doubt); documents read {}; rebuilt hours {}; held at most {} bytes, reserved at most {}, over {} (phase {}); W used {} peak {}, reload used {} peak {}",
                     s.loads, c[24], c[25], c[26], c[27], testing::rebuild_counts(&st)[1], s.peak, s.reserved, s.over.max(0), phase_name(s.over_phase), acc[0], acc[1], acc[2], acc[3]
