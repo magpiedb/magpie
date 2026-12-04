@@ -15,7 +15,7 @@ Rule 1 holds for the launch too: the landing page, the README and the comparison
 | 5 | Gate 6: memory budgets, timed pieces on vs off, then the default of `pieces` | design running (Codex) | design, then builders |
 | 6 | Disk stage 2 (compressed `.idx`/`.pos`) and the allocation fix (F83) | being built | builder, then a review |
 | 7 | Stored documents at a higher zstd level | being measured | builder, then a review |
-| 8 | Viewer v2 in the server; v1 deleted; the landing page shows the real viewer | being built | builder, then a review |
+| 8 | Viewer v2 in the server; v1 deleted; the landing page shows the real viewer | built on branch `t3/viewer-v2-dashboard` (D-ui-1 to D-ui-7, F84); the landing page in its own repo; waits for a review | builder, then a review |
 | 9 | Stale and dead code deleted | round 1 merged (`67bb968`); round 2 (engine, bindings, bench programs) after items 1 to 3 merge | audit (Codex), then a builder |
 | 10 | The fair race: Magpie against the other engines on the same data, quiet machine, every answer checked (`bench/run-fair.sh`) | the harness is on main; the race is not run | main session, on a quiet machine |
 | 11 | The comparison table on the landing page and in the README, from item 10 | not started | main session |
