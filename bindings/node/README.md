@@ -100,6 +100,7 @@ Names are the camelCase names of the `magpiedb` fields (`traceId`, `startedAt`, 
 Rules:
 
 - A field the package does not know is an error, not ignored: a typo like `inputToken` must not lose data or widen a filter. `null` means "not set". So does `NaN`, because JSON turns it into `null`.
+- A string with half of a UTF-16 surrogate pair (`text.slice(0, n)` that cuts an emoji) is stored with U+FFFD for the half, as `TextEncoder` makes it; the rest of the call is stored as it is.
 - Times are Unix milliseconds. A sum, a percentile or a whole-number group key above 2^53 is an error, because a JavaScript number cannot hold it exactly.
 - One writer per folder. Other processes can open it with `{ readOnly: true }`.
 - Call `close()`. It commits what is left and frees the folder.

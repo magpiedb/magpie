@@ -36,7 +36,7 @@ uv venv .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2"
 
 ## API
 
-Every call blocks until the engine is done, and releases the GIL while the engine works: other Python threads run, and calls from many threads run at the same time. For asyncio, use `await asyncio.to_thread(store.search, query)`. Types for every call and every key are in `python/magpie/__init__.pyi`.
+Every call blocks until the engine is done, and releases the GIL while the engine works: other Python threads run, and calls from many threads run at the same time. For asyncio, use `await asyncio.to_thread(store.search, query)`. Types for every call and every key are in `python/magpiedb/__init__.pyi`.
 
 | call | returns | benchmark query (bench/SPEC.md) |
 |---|---|---|
@@ -126,7 +126,8 @@ Options are keyword arguments of `Store.open`, in snake_case:
 ## Rules and limits
 
 - A key the package does not know is an error, not ignored: a typo like `inputToken` must not lose data or widen a filter. The error names the key: ``span 0: unknown field `inputToken` ``. `None` means "not set".
-- Errors from the engine are `magpie.MagpieError` (a subclass of `Exception`), with the engine's message. That includes bad input: the engine finds it when it reads the call. A value that JSON cannot hold is Python's own error, raised before the engine sees the call: `ValueError` for NaN and infinity, `TypeError` for an object such as a `datetime` (send times as int milliseconds).
+- A `str` with half of a UTF-16 surrogate pair (`"\ud83d"`, from a JS client or `surrogatepass`) is stored with U+FFFD for the half; the rest of the call is stored as it is.
+- Errors from the engine are `magpiedb.MagpieError` (a subclass of `Exception`), with the engine's message. That includes bad input: the engine finds it when it reads the call. A value that JSON cannot hold is Python's own error, raised before the engine sees the call: `ValueError` for NaN and infinity, `TypeError` for an object such as a `datetime` (send times as int milliseconds).
 - Times are Unix milliseconds (int). Integers are exact at every size the engine stores (u64 for tokens and sums, i64 for times): Python ints have no limit, so sums above 2^53 stay exact. Larger numbers are an error.
 - One writer per folder. Other processes can open it with `read_only=True`.
 - Retention: `drop_before(cutoff_ms)` removes every span with `startedAt` before the cutoff. The cutoff is rounded DOWN to a whole hour (the answer's `cutoff` is the time used), so the sums per hour stay exact. A trace with no span left goes with its summary and its scores (`tracesDropped`). A trace with spans on both sides keeps the later ones, and its summary is made again from them, so its start, its root and its sums can change (`tracesCut`). Session rows and sums are exact after it. The call commits what was written before it, then the drop, and returns when the drop is durable. Old data goes as whole files (`segmentsRemoved`); the one file that crosses the cutoff keeps its old spans on disk, not in any answer, until all of it is old (if that is more than 7 days away, the file is written again without them when a third of it is old). With `retention_ms` a span is gone at most 1 hour and 10 minutes after it got too old, plus the time of the drop, while the store is open. A store that is not open drops nothing.

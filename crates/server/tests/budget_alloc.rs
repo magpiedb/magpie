@@ -2,7 +2,8 @@
 //! any body here (D272, D275, D276; the reviews of ANU-84). The array form of a struct is refused before the decode,
 //! and an ordinary batch near the body limit fits the default budget. A counting allocator measures the peak of the
 //! real decode (the sizes the program asks for; the allocator's rounding is not in it): OTLP/JSON with
-//! `magpiedb::internals::read_json` (as `POST /v1/traces` and the import read it), the same request as protobuf with
+//! `magpie_server::otlp_json::read` (as `POST /v1/traces` and the import read it; with a lone UTF-16 surrogate it
+//! makes a copy of the body first, D-ur-1), the same request as protobuf with
 //! prost (as HTTP and gRPC read it), and a score body with `magpiedb::internals::plain_json` (scores are read into a
 //! `serde_json::Value` first). Its own test binary: the allocator counts every allocation of the process, so it has
 //! one test.
@@ -95,6 +96,10 @@ fn genai_span(n: usize) -> String {
     let prompt = "You are a helpful assistant. ".repeat(60);
     span_with(n, &[kv_s("gen_ai.system", "openai"), kv_s("gen_ai.request.model", "gpt-4o"), kv_i("gen_ai.usage.input_tokens", 1200), kv_i("gen_ai.usage.output_tokens", 300), kv_s("gen_ai.prompt", &prompt), kv_s("gen_ai.completion", &prompt[..600])], "")
 }
+fn genai_cut_span(n: usize) -> String {
+    let prompt = "You are a helpful assistant. ".repeat(60);
+    span_with(n, &[kv_s("gen_ai.request.model", "gpt-4o"), kv_s("gen_ai.prompt", &prompt), kv_s("gen_ai.completion", r"Your parcel is on its way now \ud83d")], "")
+}
 /// An attribute whose value is an array of `n` ints, and one of strings.
 fn kv_ints(k: &str, n: usize) -> String {
     format!(r#"{{"key":"{k}","value":{{"arrayValue":{{"values":[{}]}}}}}}"#, (0..n).map(|v| format!(r#"{{"intValue":"{v}"}}"#)).collect::<Vec<_>>().join(","))
@@ -159,6 +164,13 @@ fn the_json_count_is_not_below_the_decode() {
     let refs = format!(r#"{{"resourceSpans":[{{"resource":{{"entityRefs":[{}]}},"scopeSpans":[]}}]}}"#, rep(r#"{"schemaUrl":"","type":"t","idKeys":[""],"descriptionKeys":[""]}"#, 10_000));
     cases.push(("lists of one: 10,000 entity refs of 1 id key and 1 description key".into(), refs));
 
+    // Spans that the reader refuses one by one (D-ur-2): each keeps its reason, not a span. A wrong id in each, and a
+    // wrong value of the resource for all of them.
+    let refused = |span: &str, resource: &str| format!(r#"{{"resourceSpans":[{{"resource":{{"attributes":[{resource}]}},"scopeSpans":[{{"spans":[{}]}}]}}]}}"#, rep(span, 100_000));
+    cases.push(("100,000 spans with an id that is not hex".into(), refused(r#"{"traceId":"zz"}"#, "")));
+    cases.push(("100,000 empty spans of a resource with a wrong value".into(), refused("{}", r#"{"key":"k","value":{"doubleValue":"x"}}"#)));
+    cases.push(("100,000 spans with 100 null attributes".into(), refused(&format!(r#"{{"attributes":[{}]}}"#, rep("null", 100)), "")));
+
     // The array form of a struct (serde takes a struct also as a JSON array of its fields; the third review of
     // 0cd08d6, item 1): a KeyValue as ["k", value], an ArrayValue as [[values]], a span as [].
     let payload = format!(r#"{{"zz":{}}}"#, zeros(100));
@@ -183,6 +195,8 @@ fn the_json_count_is_not_below_the_decode() {
         ("40 small int attributes, 4 MiB", dense_span, 4 << 20),
         ("DB spans, 3 attributes, 5 events, 4 MiB", db_span, 4 << 20),
         ("GenAI spans, prompts of 1.7 KB, 4 MiB", genai_span, 4 << 20),
+        // A text cut inside an emoji in every span: the reader copies the body to write U+FFFD (D-ur-1).
+        ("GenAI spans, a cut emoji in each, 15 MiB", genai_cut_span, 15 << 20),
         ("40 small int attributes, 15 MiB", dense_span, 15 << 20),
         // Arrays in attributes: each item is in two AnyValues, so it counts 3 times (the re-check of dfc6731, later
         // item 2). These need not fit the budget (F78 limits).
@@ -197,8 +211,9 @@ fn the_json_count_is_not_below_the_decode() {
     let mut measured = Vec::new();
     for (name, body) in &cases {
         let cost = magpie_server::budget::otlp_json(body.as_bytes());
-        let (used, r) = peak(|| magpiedb::internals::read_json::<ExportTraceServiceRequest>(body.as_bytes()).map(drop));
-        assert!(r.is_ok(), "{name}: {r:?}");
+        let (used, r) = peak(|| magpie_server::otlp_json::read(body.as_bytes()).map(drop));
+        // The array form of a span is no object: the reader refuses the request too (it is refused before it).
+        assert!(r.is_ok() || name.starts_with("array form"), "{name}: {r:?}");
         let x = |n: u64| n as f64 / body.len() as f64;
         match &cost {
             Ok(c) => eprintln!("OTLP/JSON {name}: body {} bytes, counted {} (x{:.1}{}), decode peak {used} (x{:.1})", body.len(), c.bytes, x(c.bytes), if c.bytes > magpie_server::INGEST_MEMORY { ", over the default budget" } else { "" }, x(used as u64)),
@@ -224,7 +239,10 @@ fn the_json_count_is_not_below_the_decode() {
     // The same requests as OTLP/protobuf: `budget::protobuf` against prost's decode.
     let mut measured = Vec::new();
     for (name, body) in &cases {
-        let bytes = magpiedb::internals::read_json::<ExportTraceServiceRequest>(body.as_bytes()).unwrap().encode_to_vec();
+        // The serde form of `opentelemetry-proto` makes the protobuf body. A value that only JSON can hold wrong (an
+        // id that is not hex) has no protobuf form: skipped.
+        let Ok(req) = magpiedb::internals::read_json::<ExportTraceServiceRequest>(body.as_bytes()) else { continue };
+        let bytes = req.encode_to_vec();
         let cost = magpie_server::budget::protobuf(&bytes).unwrap();
         let (used, r) = peak(|| ExportTraceServiceRequest::decode(&bytes[..]).map(drop));
         assert!(r.is_ok(), "{name}: {r:?}");

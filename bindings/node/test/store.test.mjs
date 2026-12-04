@@ -60,6 +60,27 @@ test('open, write, commit, counts, getTrace returns every field', async () => {
   await s.close()
 })
 
+// User review F1: an app keeps the first N characters of an answer, and the cut falls inside an emoji. Before, the
+// whole call was refused ("expected an array of span objects: unexpected end of hex escape"). Now the half is U+FFFD,
+// as a protobuf encoder makes it, and every span of the call is stored.
+test('a text cut inside an emoji (half of a UTF-16 surrogate pair) is stored as U+FFFD, with the other spans', async () => {
+  const s = await Store.open(newDir(), quiet)
+  const cut = 'Your parcel is on its way now \{1F600} thanks'.slice(0, 31)
+  assert.equal(cut.at(-1), '\ud83d')
+  const many = Array.from({ length: 21 }, (_, i) => ({
+    traceId: 'cut', spanId: `s${i}`, kind: 'model_generation', startedAt: i, input: i === 7 ? cut : `ok ${i}`,
+    ...(i === 8 && { attributes: { note: 'bad \ud800 text', 'k\udc00': '\ud83d\ude00' } }),
+  }))
+  assert.equal(await s.write(many), 21)
+  await s.commit()
+  const got = await s.getTrace('cut')
+  assert.equal(got.length, 21)
+  assert.equal(got.find((x) => x.spanId === 's7').input, 'Your parcel is on its way now \ufffd')
+  assert.deepEqual(got.find((x) => x.spanId === 's8').attributes, { note: 'bad \ufffd text', 'k\ufffd': '\u{1F600}' })
+  assert.equal(await s.count({ text: { words: 'parcel' } }), 1)
+  await s.close()
+})
+
 test('write appends, upsert replaces', async () => {
   const s = await Store.open(newDir(), quiet)
   const start = { traceId: 't', spanId: 'a', kind: 'agent_run', startedAt: 10 }

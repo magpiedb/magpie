@@ -8,6 +8,7 @@ pub mod budget;
 mod redact;
 pub mod serve;
 pub mod genai;
+pub mod otlp_json;
 pub mod import;
 pub mod tenants;
 pub mod tls;
@@ -439,14 +440,29 @@ fn grpc_type(h: &HeaderMap) -> bool {
 
 /// Maps and writes one export request. Returns the number of refused spans and why. A request over `caps` is a 413
 /// before it is mapped (gRPC RESOURCE_EXHAUSTED; OTLP clients do not send it again).
-fn ingest(store: &Store, req: ExportTraceServiceRequest, caps: genai::Caps) -> Result<(i64, String), Failure> {
+fn ingest(store: &Store, read: otlp_json::Read, caps: genai::Caps) -> Result<(i64, String), Failure> {
+    let otlp_json::Read { req, refused: refused_before, replaced } = read;
     genai::check(&req, caps).map_err(|m| (StatusCode::PAYLOAD_TOO_LARGE, m))?;
-    let (spans, reasons) = genai::spans(req);
+    let (spans, reasons) = genai::spans_with(req, &refused_before);
     // OTLP exporters retry, so the same batch can arrive twice: upsert replaces instead of storing a copy.
     store.upsert(spans).map_err(write_failure)?;
     let refused = reasons.len() as i64;
-    let message = if refused > 0 { format!("{refused} span(s) refused. {}", reasons[..reasons.len().min(MAX_REASONS)].join("; ")) } else { String::new() };
+    let mut message = if refused > 0 { format!("{refused} span(s) refused. {}", reasons[..reasons.len().min(MAX_REASONS)].join("; ")) } else { String::new() };
+    if replaced > 0 {
+        // A warning with every span accepted: the OTLP spec lets `partial_success` carry one (rejected 0, a message).
+        let warning = replaced_warning(replaced);
+        message = if message.is_empty() { warning } else { format!("{message}; {warning}") };
+    }
     Ok((refused, message))
+}
+
+/// The warning of a request with lone halves of UTF-16 surrogate pairs (D-ur-1): they are stored as U+FFFD.
+pub fn replaced_warning(n: u64) -> String {
+    format!(
+        "{n} character{} that {} not Unicode (half of a UTF-16 surrogate pair: a text cut inside an emoji) stored as U+FFFD",
+        if n == 1 { "" } else { "s" },
+        if n == 1 { "was" } else { "were" }
+    )
 }
 
 pub(crate) type Failure = (StatusCode, String);
@@ -523,19 +539,21 @@ async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Re
     let res = srv
         .blocking(tenant, true, move |store| {
             let _place = place;
-            let req = if json {
-                magpiedb::internals::read_json(&body).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {}", redact::json(&e))))?
+            let read = if json {
+                // A value that is wrong for its field refuses its span only (D-ur-2, `otlp_json`).
+                otlp_json::read(&body).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {}", redact::json(&e))))?
             } else {
-                ExportTraceServiceRequest::decode(&body[..]).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {e}")))?
+                let req = ExportTraceServiceRequest::decode(&body[..]).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {e}")))?;
+                otlp_json::Read { req, ..Default::default() }
             };
-            ingest(store, req, caps)
+            ingest(store, read, caps)
         })
         .await
         .and_then(|r| r);
     match res {
         Err(f) => otlp_error(json, f),
         Ok((refused, message)) => {
-            let partial = (refused > 0).then_some(ExportTracePartialSuccess { rejected_spans: refused, error_message: message });
+            let partial = (refused > 0 || !message.is_empty()).then_some(ExportTracePartialSuccess { rejected_spans: refused, error_message: message });
             let body = match (json, partial) {
                 (false, partial) => ExportTraceServiceResponse { partial_success: partial }.encode_to_vec(),
                 (true, None) => b"{}".to_vec(),
@@ -773,12 +791,12 @@ impl TraceService for Server {
         let (refused, message) = self
             .blocking(tenant, true, move |store| {
                 let _place = place;
-                ingest(store, req, caps)
+                ingest(store, otlp_json::Read { req, ..Default::default() }, caps)
             })
             .await
             .and_then(|r| r)
             .map_err(status)?;
-        let partial_success = (refused > 0).then_some(ExportTracePartialSuccess { rejected_spans: refused, error_message: message });
+        let partial_success = (refused > 0 || !message.is_empty()).then_some(ExportTracePartialSuccess { rejected_spans: refused, error_message: message });
         Ok(tonic::Response::new(ExportTraceServiceResponse { partial_success }))
     }
 }

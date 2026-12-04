@@ -92,6 +92,13 @@ pub mod internals {
         crate::json::read(text)
     }
 
+    /// `read_json`, and the count of lone halves of UTF-16 surrogate pairs (a text cut inside an emoji: `"\ud83d"`)
+    /// that were read as U+FFFD. Every reader here (`read_json`, `plain_json`, `items`) reads them so (D-ur-1); the
+    /// server tells an OTLP client the count.
+    pub fn read_json_counted<T: serde::de::DeserializeOwned + Send>(text: &[u8]) -> serde_json::Result<(T, u64)> {
+        crate::json::read_counted(text)
+    }
+
     /// The same reader for a field of a struct of this repo that must hold JSON of a client as a `Value`:
     /// `#[serde(deserialize_with = "magpiedb::internals::plain_value")]`, or called from a function of that kind.
     pub fn plain_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<serde_json::Value, D::Error> {
@@ -118,6 +125,10 @@ pub mod internals {
         }
         Err(err)
     }
+
+    /// The format number of the stores that this build reads and writes (`store.json` `compat`, the door): for a
+    /// `--version` of a tool, and for a test that must not hold a copy of the number.
+    pub const SCHEMA_VERSION: u32 = crate::span::SCHEMA_VERSION;
 
     /// The name of the file that marks a folder as a download that did not finish: `Store::open` refuses it.
     pub use crate::store::UNFINISHED_DOWNLOAD;

@@ -227,6 +227,14 @@ pub(crate) async fn http(State(srv): State<Server>, mut req: Request, next: Next
     let path = req.extensions().get::<MatchedPath>().map_or("", MatchedPath::as_str);
     let otlp = path == "/v1/traces";
     let res = match ROUTES.iter().find(|(m, p, _)| *m == method && *p == path) {
+        // A known path with another method: the 405 of a server without keys (user review F5: it was a 500 that
+        // named this file). No handler runs, and nothing about the key is told.
+        None if ROUTES.iter().any(|(_, p, _)| *p == path) => {
+            let allow: Vec<&str> = ROUTES.iter().filter(|(_, p, _)| *p == path).map(|(m, _, _)| *m).flat_map(|m| if m == "GET" { vec!["GET", "HEAD"] } else { vec![m] }).collect();
+            let mut resp = StatusCode::METHOD_NOT_ALLOWED.into_response();
+            resp.headers_mut().insert(header::ALLOW, HeaderValue::from_str(&allow.join(",")).expect("method names are ASCII"));
+            return resp;
+        }
         None => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("server bug: {method} {path} has no right in auth.rs ROUTES"))),
         Some((_, _, right)) => {
             let h = req.headers();

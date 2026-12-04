@@ -105,17 +105,64 @@ pub(crate) fn text_depth(text: &[u8]) -> (usize, Option<(usize, usize)>) {
 /// `not` of a trace filter needed more than 2 MiB in a debug build: a tokio thread of `magpie-server` and of the
 /// Node package has 2 MiB, and a stack overflow ends the process (F65). So the levels are counted first, with a
 /// loop: a text that the reader would stop in is the error of the reader at once, and a text deeper than
-/// `INLINE_DEPTH` is read on a thread of its own with `TEXT_STACK`.
+/// `INLINE_DEPTH` is read on a thread of its own with `TEXT_STACK`. A lone half of a UTF-16 surrogate pair is read
+/// as U+FFFD (`lone_surrogates`).
 pub(crate) fn read<T: serde::de::DeserializeOwned + Send>(text: &[u8]) -> serde_json::Result<T> {
+    read_counted(text).map(|(v, _)| v)
+}
+
+/// `read`, and the count of lone halves of UTF-16 surrogate pairs that were read as U+FFFD.
+pub(crate) fn read_counted<T: serde::de::DeserializeOwned + Send>(text: &[u8]) -> serde_json::Result<(T, u64)> {
     use serde::de::Error;
-    match text_depth(text) {
+    let (text, replaced) = lone_surrogates(text);
+    let text: &[u8] = &text;
+    let value = match text_depth(text) {
         (_, Some((line, column))) => Err(serde_json::Error::custom(format!("recursion limit exceeded at line {line} column {column}"))),
         (depth, None) if depth <= INLINE_DEPTH => serde_json::from_slice(text),
         _ => std::thread::scope(|s| match std::thread::Builder::new().name("magpie-json".into()).stack_size(TEXT_STACK).spawn_scoped(s, || serde_json::from_slice(text)) {
             Ok(reader) => reader.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
             Err(e) => Err(serde_json::Error::custom(format!("cannot start a thread to read a JSON text: {e}"))),
         }),
+    };
+    value.map(|v| (v, replaced))
+}
+
+/// A JSON text with each lone half of a UTF-16 surrogate pair in its strings written as `\uFFFD`, and their count
+/// (D-ur-1, user review F1). JSON allows any `\uXXXX` escape (RFC 8259 section 7), and `JSON.stringify` and Python's
+/// `json.dumps` write a text cut inside an emoji (`"...\ud83d"`) so. Rust has no `String` for it, so the reader of
+/// `serde_json` refuses the WHOLE text ("unexpected end of hex escape"): one cut prompt lost a batch of 21 spans of
+/// the OpenTelemetry JS SDK. U+FFFD is what an encoder to UTF-8 makes of such a half (`TextEncoder`, so the JS SDK's
+/// protobuf exporter sends it), and what `String::from_utf16_lossy` gives. A pair (a high half and then a low
+/// half) stays as it is. The escape and `\uFFFD` have the same length: a line and a column of a later error do not
+/// move. A text with no lone half is not copied.
+pub(crate) fn lone_surrogates(text: &[u8]) -> (std::borrow::Cow<'_, [u8]>, u64) {
+    let unit = |at: usize| -> Option<u16> {
+        let h = text.get(at..at + 4)?;
+        h.iter().all(u8::is_ascii_hexdigit).then(|| h.iter().fold(0u16, |n, d| n << 4 | (*d as char).to_digit(16).unwrap_or(0) as u16))
+    };
+    let escape = |at: usize| (text.get(at) == Some(&b'\\') && text.get(at + 1) == Some(&b'u')).then(|| unit(at + 2)).flatten();
+    let (mut out, mut replaced, mut in_text, mut i): (Option<Vec<u8>>, u64, bool, usize) = (None, 0, false, 0);
+    while i < text.len() {
+        match text[i] {
+            b'"' => in_text = !in_text,
+            b'\\' if in_text => {
+                match escape(i) {
+                    // A high half with a low half right after it: one character.
+                    Some(0xD800..=0xDBFF) if matches!(escape(i + 6), Some(0xDC00..=0xDFFF)) => i += 6,
+                    Some(0xD800..=0xDFFF) => {
+                        out.get_or_insert_with(|| text.to_vec())[i + 2..i + 6].copy_from_slice(b"FFFD");
+                        replaced += 1;
+                    }
+                    _ => {}
+                }
+                // Past the escape: `\u` and 4 digits, or `\` and the one character it escapes.
+                i += if escape(i).is_some() { 5 } else { 1 };
+            }
+            _ => {}
+        }
+        i += 1;
     }
+    (out.map_or(std::borrow::Cow::Borrowed(text), std::borrow::Cow::Owned), replaced)
 }
 
 /// Lets a JSON value go level by level, with a work list. The value's own drop calls itself for each level, so the
@@ -213,9 +260,11 @@ pub(crate) fn optional<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>,
     d.deserialize_option(Opt)
 }
 
-/// A JSON text as a `Value`: the whole text must be one value.
+/// A JSON text as a `Value`: the whole text must be one value. A lone half of a UTF-16 surrogate pair is U+FFFD
+/// (`lone_surrogates`).
 pub(crate) fn from_str(text: &str) -> serde_json::Result<Value> {
-    let mut de = serde_json::Deserializer::from_str(text);
+    let (text, _) = lone_surrogates(text.as_bytes());
+    let mut de = serde_json::Deserializer::from_slice(&text);
     let value = Plain.deserialize(&mut de)?;
     de.end()?;
     Ok(value)
@@ -352,6 +401,32 @@ mod tests {
         assert!(e(r#"[{"traceId":"t","spanId":"x","kind":"k","startedAt":1,"kind":"k2"}]"#).contains("duplicate field `kind`"));
         let score = items::<crate::Score>(r#"[{"traceId":"t","name":"q","value":{"$serde_json::private::RawValue":"0.5"},"at":1}]"#, "score").unwrap_err();
         assert!(score.starts_with("score 0: invalid type: map"), "{score}");
+    }
+
+    /// A text cut inside an emoji (user review F1): `JSON.stringify` and Python's `json.dumps` write the half of a
+    /// UTF-16 surrogate pair that is left as an escape (`"\ud83d"`). Such a text is JSON (RFC 8259 section 7 allows
+    /// any `\uXXXX`), but it has no Rust `String`: the reader of `serde_json` refused the WHOLE text, so one cut
+    /// prompt lost a batch of spans. Each lone half is read as U+FFFD, the character that a protobuf encoder of
+    /// the same text sends (the JS SDK's `TextEncoder` does that). A pair stays one character.
+    #[test]
+    fn a_lone_surrogate_is_read_as_the_replacement_character() {
+        let one = |text: &str| read::<String>(text.as_bytes()).unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_eq!(one(r#""cut \ud83d""#), "cut \u{FFFD}");
+        assert_eq!(one(r#""\ude00 low first""#), "\u{FFFD} low first");
+        assert_eq!(one(r#""\ud83d\ud83d\ude00""#), "\u{FFFD}\u{1F600}", "a high half, then a whole pair");
+        assert_eq!(one(r#""\ud83dA\uD83D\u0041""#), "\u{FFFD}A\u{FFFD}A", "a high half before a character that is no low half");
+        assert_eq!(one(r#""\ud83d\ude00 \uD83D\uDE00""#), "\u{1F600} \u{1F600}", "pairs are kept");
+        assert_eq!(one(r#""\\ud83d""#), "\\ud83d", "an escaped backslash: the text after it is no escape");
+        assert_eq!(one(r#""\"\ud800""#), "\"\u{FFFD}");
+        // In a key, in a list, in a span of a package call, in the plain reader.
+        let m = read::<std::collections::BTreeMap<String, Vec<String>>>(br#"{"k\udbff": ["\udfff", "ok"]}"#).unwrap();
+        assert_eq!(m["k\u{FFFD}"], ["\u{FFFD}", "ok"]);
+        let spans = crate::internals::items::<crate::Span>(r#"[{"traceId":"t","spanId":"s","kind":"k","startedAt":1,"input":"bad \ud800 text"}]"#, "span").unwrap();
+        assert_eq!(spans[0].input, "bad \u{FFFD} text");
+        assert_eq!(from_str(r#"{"content": "cut \ud83d"}"#).unwrap()["content"], "cut \u{FFFD}");
+        // The rest of the JSON rules stay: a bad escape is still an error, with its place.
+        assert!(read::<String>(br#""\uZZZZ""#).unwrap_err().to_string().contains("column"));
+        assert!(read::<String>(br#""\ud83d"#).is_err(), "a text with no end");
     }
 
     /// The tests of this crate run in a build where `serde_json` reads the key in its own way (the feature

@@ -193,12 +193,27 @@ pub fn too_many_spans(spans: u64, max: u64) -> String {
 /// request, from 0, and the reason; never its name: D262). The one way from an OTLP request to spans: live ingest (`lib.rs`) and the import of OTLP files
 /// (`import.rs`) both call it, so a span from a file equals the span that live ingest makes from the same request.
 pub fn spans(req: ExportTraceServiceRequest) -> (Vec<Span>, Vec<String>) {
+    spans_with(req, &BTreeMap::new())
+}
+
+/// `spans`, with the spans that the reader of OTLP/JSON refused already (`otlp_json::Read::refused`: their number
+/// in the request and why). They are not in `req`; their reasons take their places among the others, so every
+/// span keeps its number.
+pub fn spans_with(req: ExportTraceServiceRequest, refused_before: &BTreeMap<usize, String>) -> (Vec<Span>, Vec<String>) {
     let (mut spans, mut refused) = (Vec::new(), Vec::new());
+    let mut before = refused_before.iter().peekable();
+    // The refused spans whose number comes now.
+    let mut flush = |spans: &Vec<Span>, refused: &mut Vec<String>| {
+        while let Some((n, why)) = before.next_if(|(n, _)| **n == spans.len() + refused.len()) {
+            refused.push(format!("span {n}: {why}"));
+        }
+    };
     for rs in req.resource_spans {
         let origin = Origin::new(rs.resource);
         for ss in rs.scope_spans {
             let origin = origin.with_scope(ss.scope.as_ref());
             for s in ss.spans {
+                flush(&spans, &mut refused);
                 let n = spans.len() + refused.len();
                 match map(s, &origin) {
                     Ok(s) => spans.push(s),
@@ -207,6 +222,9 @@ pub fn spans(req: ExportTraceServiceRequest) -> (Vec<Span>, Vec<String>) {
             }
         }
     }
+    flush(&spans, &mut refused);
+    drop(flush);
+    refused.extend(before.map(|(n, why)| format!("span {n}: {why}"))); // none: every number is below the count
     (spans, refused)
 }
 
