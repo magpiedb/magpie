@@ -89,8 +89,10 @@ fn stores(tag: &str) -> Result<([Store; 2], [std::path::PathBuf; 2])> {
         let mut spans = chat(&format!("t{c}"), c * 10_000, 8, 50);
         spans.extend((0..330).map(|i| sp(&format!("p{c}-{}", i / 10), &format!("s{i}"), c * 10_000 + 100 + i as i64, &plain(i), &format!("omega{} delta", i % 5))));
         // `aha betamax` with `alpha` before it and not followed by `beta`: the group `.*ha` has places of a word read
-        // whole (aha) after those of a cursor (alpha); `mu` alone where `bda \nmu` needs `nmu` AND `mu`.
-        spans.extend((0..20).map(|i| sp(&format!("x{c}"), &format!("x{i}"), c * 10_000 + 600 + i as i64, if i % 2 == 0 { "gamma alpha zeta aha betamax" } else { "lambda mu kappa" }, "")));
+        // whole (aha) after those of a cursor (alpha). `nmu` and `mu` in one text but not at one position, where
+        // `bda \nmu` needs both at the position after `lambda` (a text without one of them is no candidate at all).
+        let x = ["gamma alpha zeta aha betamax", "lambda nmu kappa mu", "gamma alpha zeta aha betamax", "lambda mu kappa nmu"];
+        spans.extend((0..20).map(|i| sp(&format!("x{c}"), &format!("x{i}"), c * 10_000 + 600 + i as i64, x[i % 4], "")));
         for st in &stores {
             st.write(spans.clone())?;
             st.commit()?;
