@@ -60,6 +60,9 @@ pub enum Compression {
     Zstd(i32),
 }
 
+/// The zstd level of the stored spans with the default options (D-ds-1, F-docstore).
+const SPANS_ZSTD_LEVEL: i32 = 19;
+
 /// What a write that returned survives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Durability {
@@ -90,12 +93,19 @@ pub struct Options {
     pub writer_heap_bytes: usize,
     /// Threads that build the index. More threads write faster on many-core machines.
     pub indexing_threads: usize,
+    /// The compression of the stored spans. Default: zstd level 19 (D-ds-1, F-docstore: on `small` and
+    /// `real-wildchat` the span doc store is 5.4% and 7.8% smaller than at level 9; a whole load did 3.4 and 2.9 times
+    /// the CPU work; a read unpacks the same blocks, and their decompression did 5% and 19% more instructions). A
+    /// writer uses it for the blocks it writes: when a segment is made, and when a merge reads a segment again (one
+    /// with deleted documents or fewer than 6 blocks). A merge copies the blocks of every other segment as they are
+    /// (Tantivy 0.27 `store/plugin.rs`), so a store opened with another level keeps its old blocks until a merge reads
+    /// their segment again. Every build reads every level: a zstd frame does not hold its level.
     pub compression: Compression,
     /// Stored spans are compressed in blocks of about this many bytes (before compression). A bigger block makes
     /// the store smaller, because one block holds more text that repeats. The cost: to read one span, its whole
     /// block is decompressed. Like `compression`, a writer uses it for the files it writes; old files stay as
-    /// they are. The default is 1,048,576 with zstd level 9 (FINDINGS F50: 9 to 42% less disk than 16,384 with zstd 3,
-    /// the same write speed; a read of one span costs about 0.3 ms more). 16,384 is Tantivy's default. This value and the level of `compression` are for the stored spans
+    /// they are. The default is 1,048,576 (FINDINGS F50, measured at zstd level 9: 9 to 42% less disk than 16,384 with
+    /// zstd 3, the same write speed; a read of one span costs about 0.3 ms more). 16,384 is Tantivy's default. This value and the level of `compression` are for the stored spans
     /// only: the traces index (summaries with the previews of their traces, scores, session rows) always has its
     /// own small blocks and level (`TRACES_DOC_STORE`), so a list with previews never unpacks a big block.
     pub docstore_block_bytes: usize,
@@ -146,9 +156,9 @@ impl Default for Options {
             max_queued_bytes: 256 << 20,
             writer_heap_bytes: 256 << 20,
             indexing_threads: 1,
-            // zstd: 17 to 29% less disk than LZ4 on the benchmark, same query times (FINDINGS F15). Level 9 with
-            // blocks of 1 MB: 9 to 42% less disk than level 3 with 16 KB blocks, the same write speed (F46, F50).
-            compression: Compression::Zstd(9),
+            // zstd: 17 to 29% less disk than LZ4 on the benchmark, same query times (FINDINGS F15). Blocks of 1 MB:
+            // 9 to 42% less disk than level 3 with 16 KB blocks (F46, F50). Level 19, not 9 (D-ds-1, F-docstore).
+            compression: Compression::Zstd(SPANS_ZSTD_LEVEL),
             docstore_block_bytes: 1 << 20,
             cluster_by_trace: false,
             final_segment_bytes: 1 << 30,
@@ -2980,13 +2990,16 @@ fn reader(index: &Index) -> Result<IndexReader> {
     Ok(index.reader_builder().reload_policy(ReloadPolicy::Manual).doc_store_cache_num_blocks(blocks).try_into()?)
 }
 
-/// The doc store of the traces index: blocks of 16,384 bytes and zstd level 3, whatever
+/// The doc store of the traces index: blocks of 16,384 bytes and zstd level 19, whatever
 /// `Options::docstore_block_bytes` and the level in `Options::compression` say. Its documents are read one at a time
-/// for lists (a summary holds the previews of its trace): a read must unpack little. Big blocks and a high level
-/// pay for the stored spans, where the text is; here they would save a few bytes per trace, make every list slower
-/// (FINDINGS F46: 17 to 25 times, for spans) and make every commit pack its summaries harder. Only the kind of
-/// compression follows the options: a store opened with LZ4 has LZ4 in both indexes.
-const TRACES_DOC_STORE: (i32, usize) = (3, 16_384);
+/// for lists (a summary holds the previews of its trace): a read must unpack little, so the blocks stay small. Big
+/// blocks would make every list slower (FINDINGS F46: 17 to 25 times, for spans). Level 19, not 3 (D-ds-1,
+/// F-docstore): the summaries of `real-wildchat` take 8.8% less disk (3.0 MB) for 7.5% more CPU work of the whole
+/// load (instructions, against the same load with level 3 here), and 15.8% more in the live scenario of `small`
+/// (812 commits): every commit and every merge of summaries packs harder. A read unpacks the same block; its decompression did 7% (`small`) and 59% (`real-wildchat`) more
+/// instructions, 0.23 to 0.36 million a block. Only the kind of compression follows the options: a store opened
+/// with LZ4 has LZ4 in both indexes.
+const TRACES_DOC_STORE: (i32, usize) = (19, 16_384);
 
 /// Tantivy's doc store settings of one index for these options (`i`: 0 spans, 1 traces).
 fn doc_store(opts: &Options, i: usize) -> (Compressor, usize) {

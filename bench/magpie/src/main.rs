@@ -103,7 +103,9 @@ fn to_span_v(i: &In, full: bool) -> Span {
 /// The doc store settings of a variant: the compression and the block bytes. `zstd<level>-b<bytes>` names both.
 fn doc_store(variant: &str) -> (Compression, usize) {
     // `lz4` and `zstd` keep the settings of the result files made with these names (zstd 3 and 16 KB blocks were
-    // the default of the core until F50). The default of the core now is the variant `zstd9-b1048576`.
+    // the default of the core until F50). The default of the core now is the variant `zstd19-b1048576` (D-ds-1; it was
+    // `zstd9-b1048576` from F50 to F-docstore). A variant sets the stored spans only: the traces index has its own
+    // fixed level and blocks (`TRACES_DOC_STORE` in the core: zstd 19 and 16 KB blocks since D-ds-1, zstd 3 before).
     match one_segment(variant).0 {
         "lz4" => (Compression::Lz4, 16_384),
         "zstd" | "zstd-cluster" | "zstd-t4" => (Compression::Zstd(3), 16_384),
@@ -838,9 +840,9 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
             ing["writer_heap_bytes"],
             match doc_store(variant) {
                 (Compression::Lz4, _) => "LZ4, 16 KB blocks".to_string(),
-                (Compression::Zstd(3), 16_384) => "zstd level 3, 16 KB blocks".to_string(),
-                (Compression::Zstd(9), 1_048_576) => "zstd level 9, 1 MB blocks (default)".to_string(),
-                (Compression::Zstd(level), bytes) => format!("zstd level {level}, blocks of {bytes} bytes"),
+                (Compression::Zstd(3), 16_384) => "zstd level 3, 16 KB blocks; traces index zstd 19, 16 KB blocks".to_string(),
+                (Compression::Zstd(19), 1_048_576) => "zstd level 19, 1 MB blocks (default); traces index zstd 19, 16 KB blocks".to_string(),
+                (Compression::Zstd(level), bytes) => format!("zstd level {level}, blocks of {bytes} bytes; traces index zstd 19, 16 KB blocks"),
             },
             open_ms, ing["peak_rss_bytes"]),
         "ingest_seconds": ing["ingest_seconds"], "ingest_spans_per_sec": ing["ingest_spans_per_sec"],

@@ -71,7 +71,7 @@ SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 [ -z "${SDKROOT:-}" ] && [ -d "$SDK26" ] && export SDKROOT="$SDK26"
 
 # The plan: every step is "<harness>:<variant>" (bench/<harness>/run.sh <profile> <variant>), one at a time, in this order.
-NATIVE="magpie:zstd9-b1048576
+NATIVE="magpie:zstd19-b1048576
 sqlite:fts5-disk sqlite:fts5-os sqlite:fts5c0-disk sqlite:fts5c0-os
 duckdb:fts-art-full duckdb:fts-art duckdb:fts duckdb:scan-art duckdb:scan duckdb:mastratext
 tantivy:fair-lz4 tantivy:fair-zstd tantivy:default tantivy:merged1 tantivy:shuffled tantivy:ordered

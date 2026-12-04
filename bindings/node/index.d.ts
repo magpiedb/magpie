@@ -698,7 +698,7 @@ export interface Options {
   writerHeapBytes?: number
   /** Threads that build the index. Default 1. */
   indexingThreads?: number
-  /** Default { zstd: 9 }. */
+  /** Default { zstd: 19 }. */
   compression?: Compression
   /**
    * Stored spans are compressed in blocks of about this many bytes. A bigger block makes the store smaller; a read

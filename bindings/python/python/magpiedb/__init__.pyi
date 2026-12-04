@@ -734,7 +734,7 @@ class Options(TypedDict, total=False):
     writer_heap_bytes: int
     #: Threads that build the index. Default 1.
     indexing_threads: int
-    #: Default {'zstd': 9}.
+    #: Default {'zstd': 19}.
     compression: Compression
     #: Stored spans are compressed in blocks of about this many bytes. A bigger block makes the store smaller; a read
     #: of one span decompresses its whole block. Like `compression`, for the files this writer writes. Default 1048576.

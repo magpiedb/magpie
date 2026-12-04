@@ -51,3 +51,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 magpiedb = { path = ".", features = ["test-pieces-by-hand"] }
 # SHA-256 of the fixture stores (`tests/fixtures.rs`, `testdata/stores/SHA256SUMS`). Already in the tree: the server uses it.
 ring = "0.17"
+# `tests/doc_store.rs`: the zstd frames of the doc store, at the version Tantivy uses (the same C library in the build).
+zstd = "0.14"
+# A test folder with a random name, removed with its handle (`tests/doc_store.rs`). Already in the tree: the bench uses it.
+tempfile = "3"

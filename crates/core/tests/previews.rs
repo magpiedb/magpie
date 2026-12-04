@@ -578,7 +578,7 @@ fn the_writer_reads_a_stored_span_only_when_it_must() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
-/// The traces index has its own doc store settings: blocks of 16,384 bytes and zstd level 3, whatever the options
+/// The traces index has its own doc store settings: blocks of 16,384 bytes and zstd level 19 (D-ds-1; 3 before), whatever the options
 /// say for the stored spans. So a read of one summary never unpacks a big block. Read from the two `meta.json`.
 #[test]
 fn the_traces_index_keeps_small_blocks() {
@@ -593,7 +593,7 @@ fn the_traces_index_keeps_small_blocks() {
     st.close().unwrap();
     let [spans, traces] = settings(&d);
     assert_eq!((spans["docstore_blocksize"].as_u64(), spans["docstore_compression"].as_str()), (Some(1 << 20), Some("zstd(compression_level=9)")), "{spans}");
-    assert_eq!((traces["docstore_blocksize"].as_u64(), traces["docstore_compression"].as_str()), (Some(16_384), Some("zstd(compression_level=3)")), "{traces}");
+    assert_eq!((traces["docstore_blocksize"].as_u64(), traces["docstore_compression"].as_str()), (Some(16_384), Some("zstd(compression_level=19)")), "{traces}");
     // A store made with the defaults and opened with big blocks: the same.
     let d2 = dir("blocks-later");
     Store::open(&d2, manual()).unwrap().close().unwrap();
