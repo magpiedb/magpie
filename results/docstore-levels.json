@@ -1,0 +1,1503 @@
+{
+ "what": "F-docstore: the doc stores of both indexes at other zstd levels, on the product path (bench ingest / live with pieces on, normal merges), the codec alone on the real blocks, the doc store reads of Q4, and the answers. Bytes, counts, CPU seconds and instructions retired of the load process (/usr/bin/time -l); wall time is NOT a result (a shared machine). No text of a data set: answers as SHA-256.",
+ "machine": "Mac arm64 (Darwin 25.5.0), shared with other agents and with this branch's test suites during some loads; AC power. Every load and tool under nice -n 15.",
+ "data": {
+  "small": {
+   "spans_ndjson_bytes": 1132541551,
+   "spans_ndjson_sha256": "52685f776eded145a9ceef9c7269927b6b57158027bd4cecaa2f7a538abaf2d9",
+   "truth_sha256": "1faf6c103e7785a365831e7639ce90b4af93688d99cb321aa748a0c8bcd15af7"
+  },
+  "real-wildchat": {
+   "spans_ndjson_bytes": 899301207,
+   "spans_ndjson_sha256": "42b092e6de04ba1cce1ee79a1c8e5841a79cdfa3f62ee7086a7df9ba9d020bb3",
+   "truth_sha256": "20d69d8d3e28cf4b543d9ee4f8ebe67b9e1685304dfc3c1f5471a8560847f07a"
+  }
+ },
+ "base": "5feeb1e (schema 12)",
+ "scratch_line": "crates/core/src/store.rs doc_store(): (_, Compression::Zstd(_)) => (Compression::Zstd(std::env::var(\"MAGPIE_SCRATCH_TRACES_LEVEL\").ok().and_then(|v| v.parse().ok()).unwrap_or(TRACES_DOC_STORE.0)), TRACES_DOC_STORE.1) with TRACES_DOC_STORE = (3, 16_384) as on main; not committed",
+ "tools": {
+  "store_blocks": "crates/core/tests/doc_store.rs (ignored test), DISK_REPACK=<spans level>:<traces level>",
+  "q4_block_reads": "crates/core/tests/doc_store.rs (ignored test)",
+  "codec_cpu": "crates/core/tests/doc_store.rs (ignored test)",
+  "rest": "node bench/fair-disk.mjs rest <store>.ingest.json",
+  "answers": "magpie-bench query with MAGPIE_BENCH_RUNS=1 MAGPIE_BENCH_PIECES=1"
+ },
+ "arms": [
+  {
+   "arm": "small-main",
+   "profile": "small",
+   "load": "ingest",
+   "variant": "zstd9-b1048576",
+   "spans_zstd_level": 9,
+   "traces_zstd_level": 3,
+   "binary": "main binary at 5feeb1e (sha256 a34b4696ad8e31e52a0672ae2db08d1a7b2dbeaf752f601e02d4436aeff5bd4d)",
+   "load_process": {
+    "spans": 809982,
+    "commits": 17,
+    "upserts": null,
+    "span_segments": 3,
+    "pieces": true,
+    "user_cpu_s": 81.34,
+    "sys_cpu_s": 9.32,
+    "cpu_s": 90.66,
+    "instructions_retired": 618506969941,
+    "max_rss_bytes": 1441464320,
+    "wall_s_not_a_result": 259.61
+   },
+   "disk_at_rest": {
+    "W_folder_file_bytes": 514416660,
+    "A_allocated_bytes": 551739392,
+    "L_published_file_bytes": 514359031,
+    "L_exact": true,
+    "contract": "bench/fair-disk.mjs rest"
+   },
+   "doc_store": {
+    "spans": {
+     "block_bytes_decoded": 893774171,
+     "block_bytes_on_disk": 166007344,
+     "block_target": 1048576,
+     "blocks": 860,
+     "deleted_docs": 0,
+     "docs": 809982,
+     "docstore_compression": "zstd(compression_level=9)",
+     "repacked": {
+      "block_target": 1048576,
+      "level": 9,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 165972886
+     },
+     "segments": 3,
+     "short_block_bytes_on_disk": 0,
+     "short_blocks": 0,
+     "store_file_bytes": 166013350
+    },
+    "traces": {
+     "block_bytes_decoded": 40220271,
+     "block_bytes_on_disk": 20132193,
+     "block_target": 16384,
+     "blocks": 2396,
+     "deleted_docs": 7888,
+     "docs": 102209,
+     "docstore_compression": "zstd(compression_level=3)",
+     "repacked": {
+      "block_target": 16384,
+      "level": 3,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 19904813
+     },
+     "segments": 3,
+     "short_block_bytes_on_disk": 3600,
+     "short_blocks": 1,
+     "store_file_bytes": 20143280
+    }
+   },
+   "q4_doc_store_reads": {
+    "traces": 20,
+    "spans": 157,
+    "answers_sha256": "0a29d1150797579e89d99cc3667fcf93704c97e965b27bfbf3b1d38825cce0b7",
+    "block_reads": {
+     "spans": 20
+    },
+    "encoded_bytes": 3884836,
+    "decoded_bytes": 20910600,
+    "other_reads_of_store_files": 0
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   },
+   "query_process": {
+    "user_cpu_s": 45.6,
+    "sys_cpu_s": 1.0,
+    "cpu_s": 46.6,
+    "instructions_retired": 579495990736,
+    "max_rss_bytes": 282591232,
+    "wall_s_not_a_result": 50.02
+   }
+  },
+  {
+   "arm": "small-z15",
+   "profile": "small",
+   "load": "ingest",
+   "variant": "zstd15-b1048576",
+   "spans_zstd_level": 15,
+   "traces_zstd_level": 15,
+   "binary": "scratch build of this branch, traces level from MAGPIE_SCRATCH_TRACES_LEVEL (sha256 082911193625369a78f62f4fb5470c0b1b4be19dbd25d45d2edd9f4d6ef6742c)",
+   "load_process": {
+    "spans": 809982,
+    "commits": 17,
+    "upserts": null,
+    "span_segments": 3,
+    "pieces": true,
+    "user_cpu_s": 128.54,
+    "sys_cpu_s": 9.8,
+    "cpu_s": 138.34,
+    "instructions_retired": 887507679184,
+    "max_rss_bytes": 1402404864,
+    "wall_s_not_a_result": 278.02
+   },
+   "disk_at_rest": {
+    "W_folder_file_bytes": 511397562,
+    "A_allocated_bytes": 548077568,
+    "L_published_file_bytes": 511339931,
+    "L_exact": true,
+    "contract": "bench/fair-disk.mjs rest"
+   },
+   "doc_store": {
+    "spans": {
+     "block_bytes_decoded": 893774171,
+     "block_bytes_on_disk": 163587953,
+     "block_target": 1048576,
+     "blocks": 860,
+     "deleted_docs": 0,
+     "docs": 809982,
+     "docstore_compression": "zstd(compression_level=15)",
+     "repacked": {
+      "block_target": 1048576,
+      "level": 15,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 163547521
+     },
+     "segments": 3,
+     "short_block_bytes_on_disk": 0,
+     "short_blocks": 0,
+     "store_file_bytes": 163593960
+    },
+    "traces": {
+     "block_bytes_decoded": 40220271,
+     "block_bytes_on_disk": 19530800,
+     "block_target": 16384,
+     "blocks": 2396,
+     "deleted_docs": 7888,
+     "docs": 102209,
+     "docstore_compression": "zstd(compression_level=15)",
+     "repacked": {
+      "block_target": 16384,
+      "level": 15,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 19318585
+     },
+     "segments": 3,
+     "short_block_bytes_on_disk": 2669,
+     "short_blocks": 1,
+     "store_file_bytes": 19541886
+    }
+   },
+   "q4_doc_store_reads": {
+    "traces": 20,
+    "spans": 157,
+    "answers_sha256": "0a29d1150797579e89d99cc3667fcf93704c97e965b27bfbf3b1d38825cce0b7",
+    "block_reads": {
+     "spans": 20
+    },
+    "encoded_bytes": 3827903,
+    "decoded_bytes": 20910600,
+    "other_reads_of_store_files": 0
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   },
+   "query_process": {
+    "user_cpu_s": 45.0,
+    "sys_cpu_s": 1.56,
+    "cpu_s": 46.56,
+    "instructions_retired": 578362856441,
+    "max_rss_bytes": 290947072,
+    "wall_s_not_a_result": 57.55
+   }
+  },
+  {
+   "arm": "small-s18t19",
+   "profile": "small",
+   "load": "ingest",
+   "variant": "zstd18-b1048576",
+   "spans_zstd_level": 18,
+   "traces_zstd_level": 19,
+   "binary": "scratch build of this branch, traces level from MAGPIE_SCRATCH_TRACES_LEVEL (sha256 082911193625369a78f62f4fb5470c0b1b4be19dbd25d45d2edd9f4d6ef6742c)",
+   "load_process": {
+    "spans": 809982,
+    "commits": 17,
+    "upserts": null,
+    "span_segments": 3,
+    "pieces": true,
+    "user_cpu_s": 183.69,
+    "sys_cpu_s": 18.92,
+    "cpu_s": 202.61,
+    "instructions_retired": 1357966069706,
+    "max_rss_bytes": 1266679808,
+    "wall_s_not_a_result": 437.75
+   },
+   "disk_at_rest": {
+    "W_folder_file_bytes": 505047178,
+    "A_allocated_bytes": 544333824,
+    "L_published_file_bytes": 504989547,
+    "L_exact": true,
+    "contract": "bench/fair-disk.mjs rest"
+   },
+   "doc_store": {
+    "spans": {
+     "block_bytes_decoded": 893774171,
+     "block_bytes_on_disk": 157479598,
+     "block_target": 1048576,
+     "blocks": 860,
+     "deleted_docs": 0,
+     "docs": 809982,
+     "docstore_compression": "zstd(compression_level=18)",
+     "repacked": {
+      "block_target": 1048576,
+      "level": 18,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 157430992
+     },
+     "segments": 3,
+     "short_block_bytes_on_disk": 0,
+     "short_blocks": 0,
+     "store_file_bytes": 157485606
+    },
+    "traces": {
+     "block_bytes_decoded": 40220267,
+     "block_bytes_on_disk": 19292132,
+     "block_target": 16384,
+     "blocks": 2395,
+     "deleted_docs": 7888,
+     "docs": 102209,
+     "docstore_compression": "zstd(compression_level=19)",
+     "repacked": {
+      "block_target": 16384,
+      "level": 19,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 19091472
+     },
+     "segments": 3,
+     "short_block_bytes_on_disk": 7763,
+     "short_blocks": 2,
+     "store_file_bytes": 19303204
+    }
+   },
+   "q4_doc_store_reads": {
+    "traces": 20,
+    "spans": 157,
+    "answers_sha256": "0a29d1150797579e89d99cc3667fcf93704c97e965b27bfbf3b1d38825cce0b7",
+    "block_reads": {
+     "spans": 20
+    },
+    "encoded_bytes": 3685498,
+    "decoded_bytes": 20910600,
+    "other_reads_of_store_files": 0
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   },
+   "query_process": {
+    "user_cpu_s": 42.7,
+    "sys_cpu_s": 0.94,
+    "cpu_s": 43.64,
+    "instructions_retired": 584576746888,
+    "max_rss_bytes": 283885568,
+    "wall_s_not_a_result": 45.02
+   }
+  },
+  {
+   "arm": "small-s19t3",
+   "profile": "small",
+   "load": "ingest",
+   "variant": "zstd19-b1048576",
+   "spans_zstd_level": 19,
+   "traces_zstd_level": 3,
+   "binary": "scratch build of this branch, traces level from MAGPIE_SCRATCH_TRACES_LEVEL (sha256 082911193625369a78f62f4fb5470c0b1b4be19dbd25d45d2edd9f4d6ef6742c)",
+   "load_process": {
+    "spans": 809982,
+    "commits": 17,
+    "upserts": null,
+    "span_segments": 3,
+    "pieces": true,
+    "user_cpu_s": 295.17,
+    "sys_cpu_s": 10.21,
+    "cpu_s": 305.38,
+    "instructions_retired": 1980831812377,
+    "max_rss_bytes": 1217921024,
+    "wall_s_not_a_result": 602.78
+   },
+   "disk_at_rest": {
+    "W_folder_file_bytes": 505465315,
+    "A_allocated_bytes": 542498816,
+    "L_published_file_bytes": 505407685,
+    "L_exact": true,
+    "contract": "bench/fair-disk.mjs rest"
+   },
+   "doc_store": {
+    "spans": {
+     "block_bytes_decoded": 893774171,
+     "block_bytes_on_disk": 157062211,
+     "block_target": 1048576,
+     "blocks": 860,
+     "deleted_docs": 0,
+     "docs": 809982,
+     "docstore_compression": "zstd(compression_level=19)",
+     "repacked": {
+      "block_target": 1048576,
+      "level": 19,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 157010546
+     },
+     "segments": 3,
+     "short_block_bytes_on_disk": 0,
+     "short_blocks": 0,
+     "store_file_bytes": 157068217
+    },
+    "traces": {
+     "block_bytes_decoded": 40220271,
+     "block_bytes_on_disk": 20126775,
+     "block_target": 16384,
+     "blocks": 2396,
+     "deleted_docs": 7888,
+     "docs": 102209,
+     "docstore_compression": "zstd(compression_level=3)",
+     "repacked": {
+      "block_target": 16384,
+      "level": 3,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 19902604
+     },
+     "segments": 3,
+     "short_block_bytes_on_disk": 2255,
+     "short_blocks": 2,
+     "store_file_bytes": 20137863
+    }
+   },
+   "q4_doc_store_reads": {
+    "traces": 20,
+    "spans": 157,
+    "answers_sha256": "0a29d1150797579e89d99cc3667fcf93704c97e965b27bfbf3b1d38825cce0b7",
+    "block_reads": {
+     "spans": 20
+    },
+    "encoded_bytes": 3675461,
+    "decoded_bytes": 20910600,
+    "other_reads_of_store_files": 0
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   },
+   "query_process": {
+    "user_cpu_s": 64.93,
+    "sys_cpu_s": 1.17,
+    "cpu_s": 66.1,
+    "instructions_retired": 585812795703,
+    "max_rss_bytes": 270630912,
+    "wall_s_not_a_result": 153.78
+   }
+  },
+  {
+   "arm": "small-z19",
+   "profile": "small",
+   "load": "ingest",
+   "variant": "zstd19-b1048576",
+   "spans_zstd_level": 19,
+   "traces_zstd_level": 19,
+   "binary": "scratch build of this branch, traces level from MAGPIE_SCRATCH_TRACES_LEVEL (sha256 082911193625369a78f62f4fb5470c0b1b4be19dbd25d45d2edd9f4d6ef6742c)",
+   "load_process": {
+    "spans": 809982,
+    "commits": 17,
+    "upserts": null,
+    "span_segments": 3,
+    "pieces": true,
+    "user_cpu_s": 238.97,
+    "sys_cpu_s": 9.79,
+    "cpu_s": 248.76,
+    "instructions_retired": 2077728619491,
+    "max_rss_bytes": 1448525824,
+    "wall_s_not_a_result": 348.91
+   },
+   "disk_at_rest": {
+    "W_folder_file_bytes": 504626440,
+    "A_allocated_bytes": 542240768,
+    "L_published_file_bytes": 504568809,
+    "L_exact": true,
+    "contract": "bench/fair-disk.mjs rest"
+   },
+   "doc_store": {
+    "spans": {
+     "block_bytes_decoded": 893774171,
+     "block_bytes_on_disk": 157062211,
+     "block_target": 1048576,
+     "blocks": 860,
+     "deleted_docs": 0,
+     "docs": 809982,
+     "docstore_compression": "zstd(compression_level=19)",
+     "repacked": {
+      "block_target": 1048576,
+      "level": 19,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 157010546
+     },
+     "segments": 3,
+     "short_block_bytes_on_disk": 0,
+     "short_blocks": 0,
+     "store_file_bytes": 157068217
+    },
+    "traces": {
+     "block_bytes_decoded": 40220267,
+     "block_bytes_on_disk": 19286944,
+     "block_target": 16384,
+     "blocks": 2395,
+     "deleted_docs": 7888,
+     "docs": 102209,
+     "docstore_compression": "zstd(compression_level=19)",
+     "repacked": {
+      "block_target": 16384,
+      "level": 19,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 19090118
+     },
+     "segments": 3,
+     "short_block_bytes_on_disk": 2561,
+     "short_blocks": 1,
+     "store_file_bytes": 19298018
+    }
+   },
+   "q4_doc_store_reads": {
+    "traces": 20,
+    "spans": 157,
+    "answers_sha256": "0a29d1150797579e89d99cc3667fcf93704c97e965b27bfbf3b1d38825cce0b7",
+    "block_reads": {
+     "spans": 20
+    },
+    "encoded_bytes": 3675461,
+    "decoded_bytes": 20910600,
+    "other_reads_of_store_files": 0
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   },
+   "query_process": {
+    "user_cpu_s": 48.0,
+    "sys_cpu_s": 1.47,
+    "cpu_s": 49.47,
+    "instructions_retired": 586055251594,
+    "max_rss_bytes": 282181632,
+    "wall_s_not_a_result": 58.9
+   }
+  },
+  {
+   "arm": "real-wildchat-main",
+   "profile": "real-wildchat",
+   "load": "ingest",
+   "variant": "zstd9-b1048576",
+   "spans_zstd_level": 9,
+   "traces_zstd_level": 3,
+   "binary": "main binary at 5feeb1e (sha256 a34b4696ad8e31e52a0672ae2db08d1a7b2dbeaf752f601e02d4436aeff5bd4d)",
+   "load_process": {
+    "spans": 454445,
+    "commits": 14,
+    "upserts": null,
+    "span_segments": 7,
+    "pieces": true,
+    "user_cpu_s": 58.34,
+    "sys_cpu_s": 7.22,
+    "cpu_s": 65.56,
+    "instructions_retired": 541480571558,
+    "max_rss_bytes": 1439350784,
+    "wall_s_not_a_result": 156.88
+   },
+   "disk_at_rest": {
+    "W_folder_file_bytes": 578925632,
+    "A_allocated_bytes": 613580800,
+    "L_published_file_bytes": 578865146,
+    "L_exact": true,
+    "contract": "bench/fair-disk.mjs rest"
+   },
+   "doc_store": {
+    "spans": {
+     "block_bytes_decoded": 753143686,
+     "block_bytes_on_disk": 196209497,
+     "block_target": 1048576,
+     "blocks": 726,
+     "deleted_docs": 0,
+     "docs": 454445,
+     "docstore_compression": "zstd(compression_level=9)",
+     "repacked": {
+      "block_target": 1048576,
+      "level": 9,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 196091008
+     },
+     "segments": 7,
+     "short_block_bytes_on_disk": 783177,
+     "short_blocks": 8,
+     "store_file_bytes": 196215054
+    },
+    "traces": {
+     "block_bytes_decoded": 56238217,
+     "block_bytes_on_disk": 34110982,
+     "block_target": 16384,
+     "blocks": 3344,
+     "deleted_docs": 297,
+     "docs": 123102,
+     "docstore_compression": "zstd(compression_level=3)",
+     "repacked": {
+      "block_target": 16384,
+      "level": 3,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 33598799
+     },
+     "segments": 6,
+     "short_block_bytes_on_disk": 501,
+     "short_blocks": 1,
+     "store_file_bytes": 34126548
+    }
+   },
+   "q4_doc_store_reads": {
+    "traces": 20,
+    "spans": 62,
+    "answers_sha256": "3490f27cfa09c201153f558c2a359e4406ef384d0e9b167fc1046424ab1ddaf9",
+    "block_reads": {
+     "spans": 20
+    },
+    "encoded_bytes": 5520235,
+    "decoded_bytes": 20971834,
+    "other_reads_of_store_files": 0
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   },
+   "query_process": {
+    "user_cpu_s": 30.25,
+    "sys_cpu_s": 0.67,
+    "cpu_s": 30.92,
+    "instructions_retired": 314282374484,
+    "max_rss_bytes": 348127232,
+    "wall_s_not_a_result": 54.16
+   }
+  },
+  {
+   "arm": "real-wildchat-z15",
+   "profile": "real-wildchat",
+   "load": "ingest",
+   "variant": "zstd15-b1048576",
+   "spans_zstd_level": 15,
+   "traces_zstd_level": 15,
+   "binary": "scratch build of this branch, traces level from MAGPIE_SCRATCH_TRACES_LEVEL (sha256 082911193625369a78f62f4fb5470c0b1b4be19dbd25d45d2edd9f4d6ef6742c)",
+   "load_process": {
+    "spans": 454445,
+    "commits": 14,
+    "upserts": null,
+    "span_segments": 7,
+    "pieces": true,
+    "user_cpu_s": 114.11,
+    "sys_cpu_s": 3.58,
+    "cpu_s": 117.69,
+    "instructions_retired": 713855935790,
+    "max_rss_bytes": 1353793536,
+    "wall_s_not_a_result": 150.17
+   },
+   "disk_at_rest": {
+    "W_folder_file_bytes": 573445245,
+    "A_allocated_bytes": 607408128,
+    "L_published_file_bytes": 573384757,
+    "L_exact": true,
+    "contract": "bench/fair-disk.mjs rest"
+   },
+   "doc_store": {
+    "spans": {
+     "block_bytes_decoded": 753143686,
+     "block_bytes_on_disk": 193504031,
+     "block_target": 1048576,
+     "blocks": 726,
+     "deleted_docs": 0,
+     "docs": 454445,
+     "docstore_compression": "zstd(compression_level=15)",
+     "repacked": {
+      "block_target": 1048576,
+      "level": 15,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 193386662
+     },
+     "segments": 7,
+     "short_block_bytes_on_disk": 774121,
+     "short_blocks": 8,
+     "store_file_bytes": 193509582
+    },
+    "traces": {
+     "block_bytes_decoded": 56238213,
+     "block_bytes_on_disk": 31337152,
+     "block_target": 16384,
+     "blocks": 3343,
+     "deleted_docs": 297,
+     "docs": 123102,
+     "docstore_compression": "zstd(compression_level=15)",
+     "repacked": {
+      "block_target": 16384,
+      "level": 15,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 30825027
+     },
+     "segments": 6,
+     "short_block_bytes_on_disk": 521,
+     "short_blocks": 1,
+     "store_file_bytes": 31352711
+    }
+   },
+   "q4_doc_store_reads": {
+    "traces": 20,
+    "spans": 62,
+    "answers_sha256": "3490f27cfa09c201153f558c2a359e4406ef384d0e9b167fc1046424ab1ddaf9",
+    "block_reads": {
+     "spans": 20
+    },
+    "encoded_bytes": 5445010,
+    "decoded_bytes": 20971834,
+    "other_reads_of_store_files": 0
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   },
+   "query_process": {
+    "user_cpu_s": 32.41,
+    "sys_cpu_s": 0.62,
+    "cpu_s": 33.03,
+    "instructions_retired": 312819812669,
+    "max_rss_bytes": 354680832,
+    "wall_s_not_a_result": 54.4
+   }
+  },
+  {
+   "arm": "real-wildchat-s18t19",
+   "profile": "real-wildchat",
+   "load": "ingest",
+   "variant": "zstd18-b1048576",
+   "spans_zstd_level": 18,
+   "traces_zstd_level": 19,
+   "binary": "scratch build of this branch, traces level from MAGPIE_SCRATCH_TRACES_LEVEL (sha256 082911193625369a78f62f4fb5470c0b1b4be19dbd25d45d2edd9f4d6ef6742c)",
+   "load_process": {
+    "spans": 454445,
+    "commits": 14,
+    "upserts": null,
+    "span_segments": 7,
+    "pieces": true,
+    "user_cpu_s": 178.64,
+    "sys_cpu_s": 4.51,
+    "cpu_s": 183.15,
+    "instructions_retired": 1224061732830,
+    "max_rss_bytes": 1086078976,
+    "wall_s_not_a_result": 281.12
+   },
+   "disk_at_rest": {
+    "W_folder_file_bytes": 560873574,
+    "A_allocated_bytes": 596299776,
+    "L_published_file_bytes": 560813086,
+    "L_exact": true,
+    "contract": "bench/fair-disk.mjs rest"
+   },
+   "doc_store": {
+    "spans": {
+     "block_bytes_decoded": 753143686,
+     "block_bytes_on_disk": 181187947,
+     "block_target": 1048576,
+     "blocks": 726,
+     "deleted_docs": 0,
+     "docs": 454445,
+     "docstore_compression": "zstd(compression_level=18)",
+     "repacked": {
+      "block_target": 1048576,
+      "level": 18,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 181075429
+     },
+     "segments": 7,
+     "short_block_bytes_on_disk": 728393,
+     "short_blocks": 8,
+     "store_file_bytes": 181193494
+    },
+    "traces": {
+     "block_bytes_decoded": 56238213,
+     "block_bytes_on_disk": 31081070,
+     "block_target": 16384,
+     "blocks": 3343,
+     "deleted_docs": 297,
+     "docs": 123102,
+     "docstore_compression": "zstd(compression_level=19)",
+     "repacked": {
+      "block_target": 16384,
+      "level": 19,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 30617511
+     },
+     "segments": 6,
+     "short_block_bytes_on_disk": 517,
+     "short_blocks": 1,
+     "store_file_bytes": 31096626
+    }
+   },
+   "q4_doc_store_reads": {
+    "traces": 20,
+    "spans": 62,
+    "answers_sha256": "3490f27cfa09c201153f558c2a359e4406ef384d0e9b167fc1046424ab1ddaf9",
+    "block_reads": {
+     "spans": 20
+    },
+    "encoded_bytes": 5083930,
+    "decoded_bytes": 20971834,
+    "other_reads_of_store_files": 0
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   },
+   "query_process": {
+    "user_cpu_s": 22.64,
+    "sys_cpu_s": 0.72,
+    "cpu_s": 23.36,
+    "instructions_retired": 330975007277,
+    "max_rss_bytes": 342654976,
+    "wall_s_not_a_result": 25.52
+   }
+  },
+  {
+   "arm": "real-wildchat-s19t3",
+   "profile": "real-wildchat",
+   "load": "ingest",
+   "variant": "zstd19-b1048576",
+   "spans_zstd_level": 19,
+   "traces_zstd_level": 3,
+   "binary": "scratch build of this branch, traces level from MAGPIE_SCRATCH_TRACES_LEVEL (sha256 082911193625369a78f62f4fb5470c0b1b4be19dbd25d45d2edd9f4d6ef6742c)",
+   "load_process": {
+    "spans": 454445,
+    "commits": 14,
+    "upserts": null,
+    "span_segments": 7,
+    "pieces": true,
+    "user_cpu_s": 205.0,
+    "sys_cpu_s": 8.77,
+    "cpu_s": 213.77,
+    "instructions_retired": 1482167958640,
+    "max_rss_bytes": 1261010944,
+    "wall_s_not_a_result": 363.56
+   },
+   "disk_at_rest": {
+    "W_folder_file_bytes": 563632851,
+    "A_allocated_bytes": 597725184,
+    "L_published_file_bytes": 563572364,
+    "L_exact": true,
+    "contract": "bench/fair-disk.mjs rest"
+   },
+   "doc_store": {
+    "spans": {
+     "block_bytes_decoded": 753143686,
+     "block_bytes_on_disk": 180904761,
+     "block_target": 1048576,
+     "blocks": 726,
+     "deleted_docs": 0,
+     "docs": 454445,
+     "docstore_compression": "zstd(compression_level=19)",
+     "repacked": {
+      "block_target": 1048576,
+      "level": 19,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 180789011
+     },
+     "segments": 7,
+     "short_block_bytes_on_disk": 727068,
+     "short_blocks": 8,
+     "store_file_bytes": 180910310
+    },
+    "traces": {
+     "block_bytes_decoded": 56238209,
+     "block_bytes_on_disk": 34123248,
+     "block_target": 16384,
+     "blocks": 3342,
+     "deleted_docs": 297,
+     "docs": 123102,
+     "docstore_compression": "zstd(compression_level=3)",
+     "repacked": {
+      "block_target": 16384,
+      "level": 3,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 33608482
+     },
+     "segments": 6,
+     "short_block_bytes_on_disk": 109,
+     "short_blocks": 1,
+     "store_file_bytes": 34138811
+    }
+   },
+   "q4_doc_store_reads": {
+    "traces": 20,
+    "spans": 62,
+    "answers_sha256": "3490f27cfa09c201153f558c2a359e4406ef384d0e9b167fc1046424ab1ddaf9",
+    "block_reads": {
+     "spans": 20
+    },
+    "encoded_bytes": 5076440,
+    "decoded_bytes": 20971834,
+    "other_reads_of_store_files": 0
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   },
+   "query_process": {
+    "user_cpu_s": 31.66,
+    "sys_cpu_s": 0.64,
+    "cpu_s": 32.3,
+    "instructions_retired": 331632015571,
+    "max_rss_bytes": 322256896,
+    "wall_s_not_a_result": 78.32
+   }
+  },
+  {
+   "arm": "real-wildchat-z19",
+   "profile": "real-wildchat",
+   "load": "ingest",
+   "variant": "zstd19-b1048576",
+   "spans_zstd_level": 19,
+   "traces_zstd_level": 19,
+   "binary": "scratch build of this branch, traces level from MAGPIE_SCRATCH_TRACES_LEVEL (sha256 082911193625369a78f62f4fb5470c0b1b4be19dbd25d45d2edd9f4d6ef6742c)",
+   "load_process": {
+    "spans": 454445,
+    "commits": 14,
+    "upserts": null,
+    "span_segments": 7,
+    "pieces": true,
+    "user_cpu_s": 201.33,
+    "sys_cpu_s": 10.68,
+    "cpu_s": 212.01,
+    "instructions_retired": 1592735188180,
+    "max_rss_bytes": 1102036992,
+    "wall_s_not_a_result": 321.82
+   },
+   "disk_at_rest": {
+    "W_folder_file_bytes": 560613791,
+    "A_allocated_bytes": 595636224,
+    "L_published_file_bytes": 560553303,
+    "L_exact": true,
+    "contract": "bench/fair-disk.mjs rest"
+   },
+   "doc_store": {
+    "spans": {
+     "block_bytes_decoded": 753143686,
+     "block_bytes_on_disk": 180904761,
+     "block_target": 1048576,
+     "blocks": 726,
+     "deleted_docs": 0,
+     "docs": 454445,
+     "docstore_compression": "zstd(compression_level=19)",
+     "repacked": {
+      "block_target": 1048576,
+      "level": 19,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 180789011
+     },
+     "segments": 7,
+     "short_block_bytes_on_disk": 727068,
+     "short_blocks": 8,
+     "store_file_bytes": 180910310
+    },
+    "traces": {
+     "block_bytes_decoded": 56238213,
+     "block_bytes_on_disk": 31104520,
+     "block_target": 16384,
+     "blocks": 3343,
+     "deleted_docs": 297,
+     "docs": 123102,
+     "docstore_compression": "zstd(compression_level=19)",
+     "repacked": {
+      "block_target": 16384,
+      "level": 19,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 30626627
+     },
+     "segments": 6,
+     "short_block_bytes_on_disk": 365,
+     "short_blocks": 2,
+     "store_file_bytes": 31120077
+    }
+   },
+   "q4_doc_store_reads": {
+    "traces": 20,
+    "spans": 62,
+    "answers_sha256": "3490f27cfa09c201153f558c2a359e4406ef384d0e9b167fc1046424ab1ddaf9",
+    "block_reads": {
+     "spans": 20
+    },
+    "encoded_bytes": 5076440,
+    "decoded_bytes": 20971834,
+    "other_reads_of_store_files": 0
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   },
+   "query_process": {
+    "user_cpu_s": 32.07,
+    "sys_cpu_s": 0.56,
+    "cpu_s": 32.63,
+    "instructions_retired": 331288921357,
+    "max_rss_bytes": 342097920,
+    "wall_s_not_a_result": 57.54
+   }
+  },
+  {
+   "arm": "live-small-t3",
+   "profile": "small",
+   "load": "live",
+   "variant": "zstd19-b1048576",
+   "spans_zstd_level": 19,
+   "traces_zstd_level": 3,
+   "binary": "scratch build of this branch, traces level from MAGPIE_SCRATCH_TRACES_LEVEL (sha256 082911193625369a78f62f4fb5470c0b1b4be19dbd25d45d2edd9f4d6ef6742c)",
+   "load_process": {
+    "spans": 809982,
+    "commits": 812,
+    "upserts": 1619964,
+    "span_segments": 12,
+    "pieces": true,
+    "user_cpu_s": 1874.33,
+    "sys_cpu_s": 53.25,
+    "cpu_s": 1927.58,
+    "instructions_retired": 12206789484859,
+    "max_rss_bytes": 2063450112,
+    "wall_s_not_a_result": 1122.23
+   },
+   "disk_at_rest": {
+    "W_folder_file_bytes": 608915410,
+    "A_allocated_bytes": 649707520,
+    "L_published_file_bytes": 608848064,
+    "L_exact": true,
+    "contract": "bench/fair-disk.mjs rest"
+   },
+   "doc_store": {
+    "spans": {
+     "block_bytes_decoded": 898785349,
+     "block_bytes_on_disk": 230312674,
+     "block_target": 1048576,
+     "blocks": 870,
+     "deleted_docs": 6531,
+     "docs": 816513,
+     "docstore_compression": "zstd(compression_level=19)",
+     "repacked": {
+      "block_target": 1048576,
+      "level": 19,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 229218337
+     },
+     "segments": 12,
+     "short_block_bytes_on_disk": 1272324,
+     "short_blocks": 12,
+     "store_file_bytes": 230319846
+    },
+    "traces": {
+     "block_bytes_decoded": 43364337,
+     "block_bytes_on_disk": 21081769,
+     "block_target": 16384,
+     "blocks": 2544,
+     "deleted_docs": 23584,
+     "docs": 126905,
+     "docstore_compression": "zstd(compression_level=3)",
+     "repacked": {
+      "block_target": 16384,
+      "level": 3,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 20164827
+     },
+     "segments": 14,
+     "short_block_bytes_on_disk": 6023,
+     "short_blocks": 3,
+     "store_file_bytes": 21094928
+    }
+   },
+   "q4_doc_store_reads": {
+    "traces": 20,
+    "spans": 157,
+    "answers_sha256": "0a29d1150797579e89d99cc3667fcf93704c97e965b27bfbf3b1d38825cce0b7",
+    "block_reads": {
+     "spans": 51
+    },
+    "encoded_bytes": 13774295,
+    "decoded_bytes": 53320094,
+    "other_reads_of_store_files": 0
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   },
+   "query_process": {
+    "user_cpu_s": 251.2,
+    "sys_cpu_s": 4.22,
+    "cpu_s": 255.42,
+    "instructions_retired": 3438951709059,
+    "max_rss_bytes": 542834688,
+    "wall_s_not_a_result": 330.54
+   }
+  },
+  {
+   "arm": "live-small-t19",
+   "profile": "small",
+   "load": "live",
+   "variant": "zstd19-b1048576",
+   "spans_zstd_level": 19,
+   "traces_zstd_level": 19,
+   "binary": "scratch build of this branch, traces level from MAGPIE_SCRATCH_TRACES_LEVEL (sha256 082911193625369a78f62f4fb5470c0b1b4be19dbd25d45d2edd9f4d6ef6742c)",
+   "load_process": {
+    "spans": 809982,
+    "commits": 812,
+    "upserts": 1619964,
+    "span_segments": 12,
+    "pieces": true,
+    "user_cpu_s": 1819.15,
+    "sys_cpu_s": 100.84,
+    "cpu_s": 1919.99,
+    "instructions_retired": 14132086921810,
+    "max_rss_bytes": 1516847104,
+    "wall_s_not_a_result": 1524.09
+   },
+   "disk_at_rest": {
+    "W_folder_file_bytes": 609967663,
+    "A_allocated_bytes": 633425920,
+    "L_published_file_bytes": 609900423,
+    "L_exact": true,
+    "contract": "bench/fair-disk.mjs rest"
+   },
+   "doc_store": {
+    "spans": {
+     "block_bytes_decoded": 899931249,
+     "block_bytes_on_disk": 229369368,
+     "block_target": 1048576,
+     "blocks": 868,
+     "deleted_docs": 8078,
+     "docs": 818060,
+     "docstore_compression": "zstd(compression_level=19)",
+     "repacked": {
+      "block_target": 1048576,
+      "level": 19,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 227962156
+     },
+     "segments": 12,
+     "short_block_bytes_on_disk": 830645,
+     "short_blocks": 8,
+     "store_file_bytes": 229376530
+    },
+    "traces": {
+     "block_bytes_decoded": 43364333,
+     "block_bytes_on_disk": 20136410,
+     "block_target": 16384,
+     "blocks": 2543,
+     "deleted_docs": 23584,
+     "docs": 126905,
+     "docstore_compression": "zstd(compression_level=19)",
+     "repacked": {
+      "block_target": 16384,
+      "level": 19,
+      "note": "every live document of each live segment written again in one pass (StoreWriter): what a merge that always compresses again would give; the file footers of the managed directory are not counted",
+      "store_bytes": 19320961
+     },
+     "segments": 14,
+     "short_block_bytes_on_disk": 8422,
+     "short_blocks": 4,
+     "store_file_bytes": 20149563
+    }
+   },
+   "q4_doc_store_reads": {
+    "traces": 20,
+    "spans": 157,
+    "answers_sha256": "0a29d1150797579e89d99cc3667fcf93704c97e965b27bfbf3b1d38825cce0b7",
+    "block_reads": {
+     "spans": 50
+    },
+    "encoded_bytes": 13476362,
+    "decoded_bytes": 52287210,
+    "other_reads_of_store_files": 0
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   },
+   "query_process": {
+    "user_cpu_s": 222.84,
+    "sys_cpu_s": 8.32,
+    "cpu_s": 231.16,
+    "instructions_retired": 3371969993492,
+    "max_rss_bytes": 540803072,
+    "wall_s_not_a_result": 269.43
+   }
+  }
+ ],
+ "codec_cpu_on_main_blocks": {
+  "small": {
+   "spans": {
+    "blocks": 860,
+    "decoded_bytes": 893774171,
+    "levels": [
+     {
+      "block_bytes": 166007344,
+      "compress_cpu_s": 8.728965375,
+      "compress_instructions": 93684959935,
+      "compress_mb_per_cpu_s": 102.39176495759672,
+      "decompress_cpu_s": 0.45276400000000017,
+      "decompress_instructions": 5656185177,
+      "decompress_mb_per_cpu_s": 1974.0398331139395,
+      "level": 9
+     },
+     {
+      "block_bytes": 163587953,
+      "compress_cpu_s": 73.824484375,
+      "compress_instructions": 321961753502,
+      "compress_mb_per_cpu_s": 12.106744511210819,
+      "decompress_cpu_s": 0.46223854100000494,
+      "decompress_instructions": 5496666234,
+      "decompress_mb_per_cpu_s": 1933.5777779724137,
+      "level": 15
+     },
+     {
+      "block_bytes": 157939303,
+      "compress_cpu_s": 113.83195325,
+      "compress_instructions": 455533145160,
+      "compress_mb_per_cpu_s": 7.851698450935612,
+      "decompress_cpu_s": 0.5128400420000219,
+      "decompress_instructions": 5718761319,
+      "decompress_mb_per_cpu_s": 1742.7932645711037,
+      "level": 16
+     },
+     {
+      "block_bytes": 158062678,
+      "compress_cpu_s": 153.75697125,
+      "compress_instructions": 539899641969,
+      "compress_mb_per_cpu_s": 5.8129017743642635,
+      "decompress_cpu_s": 0.4697521670000242,
+      "decompress_instructions": 5826504726,
+      "decompress_mb_per_cpu_s": 1902.6504480179524,
+      "level": 17
+     },
+     {
+      "block_bytes": 157479598,
+      "compress_cpu_s": 154.699569666,
+      "compress_instructions": 723105461052,
+      "compress_mb_per_cpu_s": 5.777483240125874,
+      "decompress_cpu_s": 0.5470021250000059,
+      "decompress_instructions": 6004911289,
+      "decompress_mb_per_cpu_s": 1633.9500893163631,
+      "level": 18
+     },
+     {
+      "block_bytes": 157062211,
+      "compress_cpu_s": 216.18467499999997,
+      "compress_instructions": 1459453141514,
+      "compress_mb_per_cpu_s": 4.134308646068461,
+      "decompress_cpu_s": 0.5131842919998917,
+      "decompress_instructions": 5936678102,
+      "decompress_mb_per_cpu_s": 1741.6241785518032,
+      "level": 19
+     }
+    ]
+   },
+   "traces": {
+    "blocks": 2396,
+    "decoded_bytes": 40220271,
+    "levels": [
+     {
+      "block_bytes": 20132193,
+      "compress_cpu_s": 0.22907408399998985,
+      "compress_instructions": 2089107331,
+      "compress_mb_per_cpu_s": 175.57756991839278,
+      "decompress_cpu_s": 0.05673670900000616,
+      "decompress_instructions": 627389499,
+      "decompress_mb_per_cpu_s": 708.8932669675224,
+      "level": 3
+     },
+     {
+      "block_bytes": 19574636,
+      "compress_cpu_s": 0.9520386250000001,
+      "compress_instructions": 8437827280,
+      "compress_mb_per_cpu_s": 42.2464697795218,
+      "decompress_cpu_s": 0.05909137499997996,
+      "decompress_instructions": 700643295,
+      "decompress_mb_per_cpu_s": 680.6453733732484,
+      "level": 9
+     },
+     {
+      "block_bytes": 19529303,
+      "compress_cpu_s": 2.5213200419999566,
+      "compress_instructions": 22491228875,
+      "compress_mb_per_cpu_s": 15.952068888524185,
+      "decompress_cpu_s": 0.053776792000007845,
+      "decompress_instructions": 623635685,
+      "decompress_mb_per_cpu_s": 747.9113108865648,
+      "level": 15
+     },
+     {
+      "block_bytes": 19285485,
+      "compress_cpu_s": 5.250436624999907,
+      "compress_instructions": 49009879053,
+      "compress_mb_per_cpu_s": 7.660366912818553,
+      "decompress_cpu_s": 0.053697000000056505,
+      "decompress_instructions": 672379578,
+      "decompress_mb_per_cpu_s": 749.0226828306548,
+      "level": 19
+     }
+    ]
+   }
+  },
+  "real-wildchat": {
+   "spans": {
+    "blocks": 726,
+    "decoded_bytes": 753143686,
+    "levels": [
+     {
+      "block_bytes": 196209497,
+      "compress_cpu_s": 10.493516167,
+      "compress_instructions": 98546393810,
+      "compress_mb_per_cpu_s": 71.77229005168788,
+      "decompress_cpu_s": 0.6281020420000001,
+      "decompress_instructions": 6905862761,
+      "decompress_mb_per_cpu_s": 1199.0785503607706,
+      "level": 9
+     },
+     {
+      "block_bytes": 193504031,
+      "compress_cpu_s": 62.368633042,
+      "compress_instructions": 235358041352,
+      "compress_mb_per_cpu_s": 12.075680502614535,
+      "decompress_cpu_s": 0.6148687090000067,
+      "decompress_instructions": 6856089560,
+      "decompress_mb_per_cpu_s": 1224.8853697968746,
+      "level": 15
+     },
+     {
+      "block_bytes": 186831958,
+      "compress_cpu_s": 88.841718542,
+      "compress_instructions": 390288137363,
+      "compress_mb_per_cpu_s": 8.477365120351097,
+      "decompress_cpu_s": 0.6732092500000135,
+      "decompress_instructions": 7211843614,
+      "decompress_mb_per_cpu_s": 1118.7363899114353,
+      "level": 16
+     },
+     {
+      "block_bytes": 183934229,
+      "compress_cpu_s": 104.59674420900001,
+      "compress_instructions": 444624063745,
+      "compress_mb_per_cpu_s": 7.2004505656037034,
+      "decompress_cpu_s": 0.6571457919999943,
+      "decompress_instructions": 7673101910,
+      "decompress_mb_per_cpu_s": 1146.0830993193158,
+      "level": 17
+     },
+     {
+      "block_bytes": 181187947,
+      "compress_cpu_s": 102.46831262500001,
+      "compress_instructions": 680867943760,
+      "compress_mb_per_cpu_s": 7.350015499486712,
+      "decompress_cpu_s": 0.5379644579999763,
+      "decompress_instructions": 8186997422,
+      "decompress_mb_per_cpu_s": 1399.987814808452,
+      "level": 18
+     },
+     {
+      "block_bytes": 180904761,
+      "compress_cpu_s": 90.402047875,
+      "compress_instructions": 1036480311719,
+      "compress_mb_per_cpu_s": 8.331046737363526,
+      "decompress_cpu_s": 0.4562317499999722,
+      "decompress_instructions": 8210715735,
+      "decompress_mb_per_cpu_s": 1650.7919188001404,
+      "level": 19
+     }
+    ]
+   },
+   "traces": {
+    "blocks": 3344,
+    "decoded_bytes": 56238217,
+    "levels": [
+     {
+      "block_bytes": 34110982,
+      "compress_cpu_s": 0.15710229199999048,
+      "compress_instructions": 2776036658,
+      "compress_mb_per_cpu_s": 357.9719702625561,
+      "decompress_cpu_s": 0.049415040999974735,
+      "decompress_instructions": 753565644,
+      "decompress_mb_per_cpu_s": 1138.078930259893,
+      "level": 3
+     },
+     {
+      "block_bytes": 32723683,
+      "compress_cpu_s": 0.6334982089999812,
+      "compress_instructions": 10222888103,
+      "compress_mb_per_cpu_s": 88.77407418211291,
+      "decompress_cpu_s": 0.052237250000018776,
+      "decompress_instructions": 864015858,
+      "decompress_mb_per_cpu_s": 1076.592221067912,
+      "level": 9
+     },
+     {
+      "block_bytes": 31337658,
+      "compress_cpu_s": 1.6629113750000215,
+      "compress_instructions": 26997426953,
+      "compress_mb_per_cpu_s": 33.819130619633455,
+      "decompress_cpu_s": 0.0645711249999863,
+      "decompress_instructions": 1142676978,
+      "decompress_mb_per_cpu_s": 870.9499331165739,
+      "level": 15
+     },
+     {
+      "block_bytes": 31191695,
+      "compress_cpu_s": 2.3173780839999836,
+      "compress_instructions": 39656509018,
+      "compress_mb_per_cpu_s": 24.26803696310455,
+      "decompress_cpu_s": 0.06694479200001524,
+      "decompress_instructions": 1169920329,
+      "decompress_mb_per_cpu_s": 840.0685896520105,
+      "level": 16
+     },
+     {
+      "block_bytes": 31089147,
+      "compress_cpu_s": 3.7726811669999734,
+      "compress_instructions": 62563269432,
+      "compress_mb_per_cpu_s": 14.906697521094921,
+      "decompress_cpu_s": 0.07621266699999296,
+      "decompress_instructions": 1200382540,
+      "decompress_mb_per_cpu_s": 737.9116781204519,
+      "level": 19
+     }
+    ]
+   }
+  }
+ },
+ "cross_build": {
+  "what": "dev profile, pieces off. cross-old-by-new: a store made by main binary (spans 9, traces 3), read by this build, loaded further by this build (extra) and read again; cross-new-by-old: a store made by this build (19/19) read by main binary.",
+  "answers": {
+   "cross-old-by-new": {
+    "Q1": "ok",
+    "Q12": "ok",
+    "Q13": "ok",
+    "Q14": "ok",
+    "Q15": "ok",
+    "Q16a": "ok",
+    "Q16b": "ok",
+    "Q17": "ok",
+    "Q18": "ok",
+    "Q19": "ok",
+    "Q2": "ok",
+    "Q20": "ok",
+    "Q21a": "ok",
+    "Q21b": "ok",
+    "Q22": "ok",
+    "Q23": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   },
+   "cross-new-by-old": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   }
+  }
+ },
+ "tantivy_merge_rule": {
+  "source": "tantivy-0.27.0",
+  "store/plugin.rs 75-93": "trivial doc id mapping: a segment with no deletes, at least 6 blocks (block_checkpoints().take(7).count() >= 6) and the same Decompressor is stacked (StoreWriter::stack, store/writer.rs 126-131: the open block is flushed, then the compressed blocks are copied); every other segment is read with iter_raw and stored again at the writer level",
+  "store/plugin.rs 47-74": "non-trivial doc id mapping (sort_by_field, Options::cluster_by_trace): every document stored again",
+  "store/decompressors.rs 17-28": "Decompressor::Zstd has no level; From<Compressor> maps every Zstd(_) to it",
+  "store/footer.rs 23": "the footer stores the decompressor id only (4 for zstd)",
+  "indexer/segment_updater.rs 115-116, indexer/merger.rs 535": "a merge takes the index settings of the writer (index.settings(), set at each open by open_index)"
+ },
+ "tests": {
+  "each_index_writes_its_blocks_at_its_level on main (5feeb1e with the new test only)": "FAILED: spans: of 4 blocks, these are not at level 19 (level found: blocks): {\"Some(9)\": 4}; traces: of 31 blocks, these are not at level 19 (level found: blocks): {\"Some(3)\": 31}",
+  "each_index_writes_its_blocks_at_its_level with the change": "ok",
+  "a_merge_copies_the_blocks_of_a_full_segment_and_packs_the_rest_again": "ok on main and with the change (Tantivy behaviour, levels set in the test)",
+  "a_merge_packs_again_a_segment_with_deletes": "ok on main and with the change"
+ },
+ "dev_answer_checks_this_branch": {
+  "bench/magpie/run.sh dev zstd9-b1048576": 0,
+  "bench/magpie/run.sh dev zstd9-b1048576 live": 0,
+  "bench/magpie/run.sh dev zstd19-b1048576": 0,
+  "PIECES=1 bench/magpie/run.sh dev zstd9-b1048576": 0,
+  "PIECES=1 bench/magpie/run.sh dev zstd9-b1048576 live": 0
+ }
+}

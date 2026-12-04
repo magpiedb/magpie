@@ -5517,3 +5517,108 @@ A new `SCHEMA_VERSION` makes `a_later_build_keeps_the_release_fixtures` fail on 
 **Limits.** One Mac, one APFS volume; Linux and other file systems not measured; the crash between the two length changes, power loss, speed, and other write paths (merges at a later time, S3) not measured. Never grow or shrink a file that is already published.
 
 **Next (2026-12-04).** The stage 2 builder, which owns `dir.rs` now, adds the fix as its own commit with a test that fails first and the crash case.
+
+## F-docstore (number at merge). The stored documents of both indexes at zstd 19: on the product path L is 9,790,222 bytes smaller on `small` and 18,311,843 on `real-wildchat` (99.6% and 99.3% of the offline rewrite of F82), every checked answer is the same, and a load does 3.4 and 2.9 times the CPU work
+
+Decisions D-ds-1 to D-ds-4. Raw numbers: `results/docstore-levels.json` (counts, bytes, instructions and hashes; no text of a data set). Code base of the runs: `5feeb1e` (schema 12) with the change of this section; the bytes of the `.store` files do not depend on the word lists that schema 13 took away (D282), but the runs were not made again on schema 13 (see "Limits").
+
+**What a merge does with the blocks of a doc store** (Tantivy 0.27 source, and `crates/core/tests/doc_store.rs`). A block on disk is a u32 (its bytes before compression) and one zstd frame (`store/compression_zstd_block.rs`). The footer of a `.store` file names the kind of compressor only (`store/footer.rs` 23; `Decompressor::Zstd` has no level, `store/decompressors.rs` 17-28). A merge (`store/plugin.rs` 75-93) STACKS a segment that has no deletes, at least 6 blocks and the same kind of compressor: its compressed blocks are copied byte for byte (`StoreWriter::stack`, `store/writer.rs` 126-131; the open block is flushed short before). Every other segment (deletes, fewer than 6 blocks; and every segment of a store sorted by trace, lines 47-74) is read document by document and compressed again with the writer's level and block size. The tests: a segment of level 9 with 6 blocks or more is in the merged file byte for byte, a segment of level 9 with fewer than 6 blocks comes out at level 19, a segment with one deleted span comes out all at level 19, and every span reads back from the mixed file. A level change therefore applies to new segments and to the segments that a merge reads again; old blocks keep their level. No setting of 0.27 makes a merge compress every block again (`StorePlugin` is built in): that needs a fork (D-ds-3).
+
+**The level of a block can be proved.** `each_index_writes_its_blocks_at_its_level` decompresses every block of both indexes of a new store and compresses it again with `zstd::bulk` (Tantivy's call, the same C library): one level gives the frame byte for byte. On `main` it failed: `spans: of 4 blocks, these are not at level 19 (level found: blocks): {"Some(9)": 4}; traces: of 31 blocks, these are not at level 19 (level found: blocks): {"Some(3)": 31}`. With the change it passes.
+
+### Bytes on the product path
+
+Loads with `MAGPIE_BENCH_PIECES=1`, the bench `ingest` (one commit per 64 MiB of input, normal merges, `Store::close`), one load per row, then `bench/fair-disk.mjs rest` (W, A, L at rest) and `store_blocks` (the live `.store` files of each index). `main`: main's binary (spans zstd 9, traces zstd 3). The other rows: one scratch build of this branch whose traces level comes from a variable (the scratch line is in the result file), spans level by the variant.
+
+| `small` | spans `.store` | traces `.store` | L | W | change of L |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| main: spans 9, traces 3 | 166,013,350 | 20,143,280 | 514,359,031 | 514,416,660 | |
+| spans 15, traces 15 | 163,593,960 | 19,541,886 | 511,339,931 | 511,397,562 | −3,019,100 |
+| spans 19, traces 3 | 157,068,217 | 20,137,863 | 505,407,685 | 505,465,315 | −8,951,346 |
+| spans 19, traces 19 | 157,068,217 | 19,298,018 | 504,568,809 | 504,626,440 | **−9,790,222** |
+| spans 18, traces 19 | 157,485,606 | 19,303,204 | 504,989,547 | 505,047,178 | −9,369,484 |
+
+| `real-wildchat` | spans `.store` | traces `.store` | L | W | change of L |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| main: spans 9, traces 3 | 196,215,054 | 34,126,548 | 578,865,146 | 578,925,632 | |
+| spans 15, traces 15 | 193,509,582 | 31,352,711 | 573,384,757 | 573,445,245 | −5,480,389 |
+| spans 19, traces 3 | 180,910,310 | 34,138,811 | 563,572,364 | 563,632,851 | −15,292,782 |
+| spans 19, traces 19 | 180,910,310 | 31,120,077 | 560,553,303 | 560,613,791 | **−18,311,843** |
+| spans 18, traces 19 | 181,193,494 | 31,096,626 | 560,813,086 | 560,873,574 | −18,052,060 |
+
+- The span `.store` files at level 19 have the same length to the byte in both loads with spans 19: a load of these data sets makes the same segments each time. L and W move by the same bytes to within 2 (the level in `meta.json`); the other files do not change.
+- Against the offline rewrite of the research (F82, D: 9,827,217 / 18,449,429): the product saves 99.6% and 99.3% of it. The difference is the rewrite's repack, measured here as "a rewrite of every live segment in one pass" (`store_blocks` with `DISK_REPACK`): at level 19 it would make the span `.store` files 57,671 and 121,299 bytes smaller (0.04% / 0.07%; 0 short blocks on `small`, 8 of 726 on `real-wildchat`) and the traces `.store` files 207,900 and 493,450 bytes (1.1% / 1.6%, with the deleted summaries dropped). The file footers of the directory (a few dozen bytes a file) are not in those counts.
+- In F82's arithmetic for `real-wildchat` (room 1,742,942 bytes under the 5% target with D in full), the product's D at 19/19 leaves 1,605,356 bytes of room, and spans 18 / traces 19 leaves 1,345,573. Level 15 leaves none: it saves 30% (`real-wildchat`) and 31% (`small`) of level 19. Spans 18 saves 98.6% and 95.7% of it.
+- Allocated bytes A (`du`): `small` 551,739,392 → 542,240,768, `real-wildchat` 613,580,800 → 595,636,224 (F83 has why A is over L on this Mac).
+
+### Write cost
+
+CPU of the load process (`/usr/bin/time -l`: user + sys seconds, and instructions retired, which do not depend on the kind of core or its clock). The machine was shared (other agents, and this branch's own test suites during some loads): the CPU seconds moved by up to a third between loads of the same work (`small`, spans 19: 248.8 s with traces 19 and 305.4 s with traces 3, which is less work); the instructions are the number to read.
+
+| load | `small` CPU s | `small` instructions | `real-wildchat` CPU s | `real-wildchat` instructions |
+| --- | ---: | ---: | ---: | ---: |
+| main: spans 9, traces 3 | 90.7 | 618.5 G | 65.6 | 541.5 G |
+| spans 15, traces 15 | 138.3 | 887.5 G (1.43×) | 117.7 | 713.9 G (1.32×) |
+| spans 19, traces 3 | 305.4 | 1,980.8 G (3.20×) | 213.8 | 1,482.2 G (2.74×) |
+| spans 19, traces 19 | 248.8 | 2,077.7 G (3.36×) | 212.0 | 1,592.7 G (2.94×) |
+| spans 18, traces 19 | 202.6 | 1,358.0 G (2.20×) | 183.2 | 1,224.1 G (2.26×) |
+
+- Traces at 19 instead of 3 adds 96.9 G (+4.9%) and 110.6 G (+7.5%) instructions to a bulk load. In the LIVE scenario (`magpie-bench live` on `small`, pieces on, spans 19: every span upserted twice, 812 commits) it adds 1,925 G (+15.8%: 12,206.8 G → 14,132.1 G instructions; the CPU seconds were 1,927.6 and 1,920.0, inside their noise). There the traces `.store` files were 945,365 bytes smaller (21,094,928 → 20,149,563, −4.5%); L of the two live stores is not comparable (merges in the live scenario follow the clock: 6,531 and 8,078 deleted spans were left in the files). Q1..Q8 right in both.
+- The codec alone, on the real blocks of the `main` stores (`codec_cpu`: every block decoded once, then compressed on one thread per level; instructions of the process while the other threads wait):
+
+| spans blocks | `small` bytes | `small` instructions | `real-wildchat` bytes | `real-wildchat` instructions |
+| --- | ---: | ---: | ---: | ---: |
+| decoded | 893,774,171 | | 753,143,686 | |
+| level 9 | 166,007,344 | 93.7 G | 196,209,497 | 98.5 G |
+| level 15 | 163,587,953 | 322.0 G | 193,504,031 | 235.4 G |
+| level 16 | 157,939,303 | 455.5 G | 186,831,958 | 390.3 G |
+| level 17 | 158,062,678 | 539.9 G | 183,934,229 | 444.6 G |
+| level 18 | 157,479,598 | 723.1 G | 181,187,947 | 680.9 G |
+| level 19 | 157,062,211 | 1,459.5 G | 180,904,761 | 1,036.5 G |
+
+| traces blocks | `small` bytes | `small` instructions | `real-wildchat` bytes | `real-wildchat` instructions |
+| --- | ---: | ---: | ---: | ---: |
+| decoded | 40,220,271 | | 56,238,217 | |
+| level 3 | 20,132,193 | 2.1 G | 34,110,982 | 2.8 G |
+| level 9 | 19,574,636 | 8.4 G | 32,723,683 | 10.2 G |
+| level 15 | 19,529,303 | 22.5 G | 31,337,658 | 27.0 G |
+| level 16 | | | 31,191,695 | 39.7 G |
+| level 19 | 19,285,485 | 49.0 G | 31,089,147 | 62.6 G |
+
+- Levels 16 and up search the text in another way (zstd's optimal parsers): level 15 is not a middle point of the bytes, 16 is the first level with most of them. Level 18 gives 95% (`small`) and 98% (`real-wildchat`) of level 19's saving of the spans for half and two thirds of its instructions.
+- A bulk load compresses the spans about once: spans at 19 (traces at 3) added 1,362.3 G and 940.7 G instructions to the load, and the codec alone 1,365.8 G and 938.0 G on the same blocks. A merge compresses again only a small segment or one with deletes.
+- One writer has one thread that compresses the blocks of the segment it writes (Tantivy's dedicated thread): at level 19 it did 4.1 and 8.3 MB of span text per CPU second in `codec_cpu` (level 9: 102 and 72). This is a direction only, not a measured limit of a load: no timed run was made (rule 2).
+
+### Read side
+
+`q4_block_reads` opens each store read-only through a folder that logs the reads of the `.store` files, then runs Q4 (`get_trace` of the 20 traces of `truth.q4_traces`) once:
+
+| | `small` main | `small` 19/19 | `real-wildchat` main | `real-wildchat` 19/19 |
+| --- | ---: | ---: | ---: | ---: |
+| block reads | 20 | 20 | 20 | 20 |
+| bytes on disk | 3,884,836 | 3,675,461 | 5,520,235 | 5,076,440 |
+| bytes decompressed | 20,910,600 | 20,910,600 | 20,971,834 | 20,971,834 |
+| SHA-256 of the answers | `0a29d115…` | `0a29d115…` | `3490f27c…` | `3490f27c…` |
+
+The bytes to decompress do not change (the same blocks); the work to decompress them does a little: in `codec_cpu` the span blocks of level 19 took 5.0% (`small`) and 18.9% (`real-wildchat`) more instructions to decompress than those of level 9 (about 11.3 million instead of 9.5 million for a block of 1 MiB of `real-wildchat`), and the summary blocks 7.2% and 59.3% more than those of level 3 (0.36 million instead of 0.23 million a block). No time was measured.
+
+### Same answers, and old stores
+
+- Q1..Q8 (one run each, `MAGPIE_BENCH_RUNS=1`) right on every load of the tables, both live stores too.
+- `bench/magpie/run.sh dev zstd9-b1048576`, `... live`, `dev zstd19-b1048576`, `PIECES=1 ... dev zstd9-b1048576` and `PIECES=1 ... dev zstd9-b1048576 live`: exit 0.
+- A `dev` store made by main's binary was read by this build (Q1..Q8 right), then loaded further by this build (`extra`: a writer open of the old store; blocks of level 19 next to the old ones) and read again (Q12..Q23 right). A store made by this build was read by main's binary (Q1..Q8 right).
+- The release fixtures (`testdata/stores/v12-*` before the rebase, `v13-*` after it; both made at levels 9 and 3) give every expected answer (`a_later_build_keeps_the_release_fixtures`).
+- No compatibility number (D-ds-2): the door reads `SCHEMA_VERSION` only, and the level is in no place a build checks.
+- A second copy of the old rule was in `tests/previews.rs` (`the_traces_index_keeps_small_blocks` had level 3): it failed in the first core suite and has the new level now.
+- Suites: SUITES
+
+### The level
+
+Level 19 in both indexes, as built (D-ds-1). The measured option with less write work is spans 18 / traces 19: 98.6% (`real-wildchat`) and 95.7% (`small`) of the saving of L for 77% and 65% of the instructions of a load at 19 / 19; one constant changes it (`SPANS_ZSTD_LEVEL` in `store.rs`). Level 19 stays while the room under the target is a sum of parts that are not built yet (F82, its manifest and metadata bytes not counted): 1,605,356 bytes with 19, 1,345,573 with 18. The traces level stays at 19 in both: 3.0 MB of `real-wildchat`, more than the whole room, for 7.5% of a bulk load and 15.8% of a live load.
+
+### Limits
+
+- One machine (Mac, arm64), shared with other work: CPU seconds are noisy (see above); instructions were read for the whole load process. No timed run: no wall time of a load or a query is a result here.
+- Two data sets (`small`: made-up text; `real-wildchat`: real chats). Loads with pieces on, bulk import order of the bench (not time order).
+- The runs were made on `5feeb1e` (schema 12). Schema 13 (D282) took away two word lists, no stored field.
+- The scratch build differs from this branch in one line (the traces level from a variable); the `main` rows are main's own binary.
