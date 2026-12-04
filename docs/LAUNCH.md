@@ -16,13 +16,13 @@ Rule 1 holds for the launch too: the landing page, the README and the comparison
 | 6 | Disk stage 2 (compressed `.idx`/`.pos`) and the allocation fix (F83) | being built | builder, then a review |
 | 7 | Stored documents at a higher zstd level | being measured | builder, then a review |
 | 8 | Viewer v2 in the server; v1 deleted; the landing page shows the real viewer | being built | builder, then a review |
-| 9 | Stale and dead code deleted | audit running; deletes after items 1 to 3 merge | audit (Codex), then a builder |
+| 9 | Stale and dead code deleted | round 1 merged (`67bb968`); round 2 (engine, bindings, bench programs) after items 1 to 3 merge | audit (Codex), then a builder |
 | 10 | The fair race: Magpie against the other engines on the same data, quiet machine, every answer checked (`bench/run-fair.sh`) | the harness is on main; the race is not run | main session, on a quiet machine |
 | 11 | The comparison table on the landing page and in the README, from item 10 | not started | main session |
 | 12 | Real Amazon S3 run (ANU-24) | BLOCKED: needs an AWS (or other S3) account; none is available today | main session, when an account exists |
 | 13 | A review "as a user" of what breaks, security included (server, bindings, inputs) | running | Claude Fable (security wording: Codex refuses it) |
 | 14 | Release dry runs: crate `magpiedb`, npm `magpiedb` + platform packages, PyPI `magpiedb`; CI green | running | builder |
-| 15 | Docs: quick start, the API, OpenTelemetry setup, S3, limits | being written (`docs/guide/`) | builder |
+| 15 | Docs: quick start, the API, OpenTelemetry setup, S3, limits | merged (`docs/guide/`, every example run); update when items 1 to 8 land | builder |
 | 15a | Disk steps T, I, S, C of F82 (the disk win on both data sets) | design running (Codex); builds start as the gates merge | design, then builders |
 | 16 | Publish, repo public, landing page live | waits for "go, publish" from Anurag | Anurag |
 

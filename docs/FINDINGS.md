@@ -2229,7 +2229,7 @@ MB to unpack when no block is in the cache:
 
 **What it costs on disk** (default settings): `heavy` +0.04% of raw, `real-swe-smith` +0.02%, `small` +1.56%, `real-wildchat` +3.42%. The cost is about 200 to 260 bytes per trace, so data with many short traces (chat) pays most.
 
-**Tests.** The model test checks after every commit that each kept preview and each session row equals the reference, also with 201 characters, and that the first two read 0 stored spans; it counts 12 preview shapes. 18 planted bugs, all caught; the 17 planted bugs of F45 planted again, all caught. Crash test, 20 kills each with `disk` and `os`: 0 accepted writes lost. Two new benchmark checks: Q22 (a page of 50 search results with previews) and Q23 (a page of 50 traces with previews). The shared examples have cases at 199, 200, 201 and 1,000 characters.
+**Tests.** The model test checks after every commit that each kept preview and each session row equals the reference, also with 201 characters, and that the first two read 0 stored spans; it counts 12 preview shapes. 18 planted bugs, all caught; the 17 planted bugs of F45 planted again, all caught (`results/planted-bugs-anu64-after-anu71.jsonl`). Crash test, 20 kills each with `disk` and `os`: 0 accepted writes lost. Two new benchmark checks: Q22 (a page of 50 search results with previews) and Q23 (a page of 50 traces with previews). The shared examples have cases at 199, 200, 201 and 1,000 characters.
 
 **Limits.**
 - **A page of search results with previews is not fixed**: it still reads one stored span per row, 16 to 23 MB to unpack at 1 MB blocks. Reading the rows of one block together is done; what is left needs a choice (for example 256 KB blocks: 5 to 9 MB).
