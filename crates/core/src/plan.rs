@@ -24,6 +24,7 @@ use std::collections::{BTreeSet, HashMap};
 use tantivy::tokenizer::{PreTokenizedString, Token};
 
 use crate::cut::{PieceId, SLOT_POSITIONS};
+use crate::load::table_bytes;
 use crate::trace::KEPT_PREVIEW_CHARS;
 use crate::tokenizer;
 
@@ -79,6 +80,16 @@ pub(crate) struct Table {
 pub(crate) enum Hour {
     Table(Table),
     Plain,
+}
+
+/// The bytes of the table of an hour made by `Tables::reserve(_, entries, texts)`, an upper bound (D249).
+pub(crate) fn hour_bytes(entries: usize, texts: usize) -> usize {
+    table_bytes(entries, size_of::<(PieceId, u64)>()) + table_bytes(entries, size_of::<(u64, Entry)>()) + table_bytes(texts, size_of::<(u64, u128)>())
+}
+
+/// The bytes of the map of the hours of `Tables::with_hours(_, hours)`, an upper bound (D249).
+pub(crate) fn hours_bytes(hours: usize) -> usize {
+    table_bytes(hours, size_of::<(i64, Hour)>())
 }
 
 /// The tables of a trace that shares (3.4).
@@ -143,6 +154,75 @@ impl Tables {
         }
         t.texts.remove(&first);
         true
+    }
+
+    /// Gate 3d (D247, load.rs): an hour that has a live document gets a table (empty when its texts are whole). Never
+    /// PLAIN: the load does not make an hour PLAIN (D280).
+    pub fn hour(&mut self, hour: i64) {
+        self.hours.entry(hour).or_insert_with(|| Hour::Table(Table::default()));
+    }
+
+    /// Gate 3d: the tables of a load, with room for `hours` hours (`reserve` each).
+    pub fn with_hours(limit: usize, hours: usize) -> Tables {
+        Tables { hours: HashMap::with_capacity(hours), entries: 0, stop: None, limit }
+    }
+
+    /// Gate 3d: the table of `hour`, with room for `entries` entries and `texts` texts: the load knows them before it
+    /// learns, so no table grows while it does (`hour_bytes`). Every hour with a live document gets one (D280).
+    pub fn reserve(&mut self, hour: i64, entries: usize, texts: usize) {
+        let t = Table { by_id: HashMap::with_capacity(entries), entries: HashMap::with_capacity(entries), texts: HashMap::with_capacity(texts) };
+        self.hours.insert(hour, Hour::Table(t));
+    }
+
+    /// The bytes it holds, an upper bound by capacity (`load::table_bytes`; D249).
+    pub fn bytes(&self) -> usize {
+        let hour = |h: &Hour| match h {
+            Hour::Table(t) => {
+                table_bytes(t.by_id.capacity(), size_of::<(PieceId, u64)>())
+                    + table_bytes(t.entries.capacity(), size_of::<(u64, Entry)>())
+                    + table_bytes(t.texts.capacity(), size_of::<(u64, u128)>())
+            }
+            Hour::Plain => 0,
+        };
+        hours_bytes(self.hours.capacity()) + self.hours.values().map(hour).sum::<usize>()
+    }
+
+    /// Gate 3d: the entry of an own piece of a committed document, learned from the index (`at` none: the hash is
+    /// trusted, 3.3). `by_id` keeps the lowest live own number of an identity. False: the number has an entry already
+    /// (two live owners: a doubt).
+    pub fn learn(&mut self, hour: i64, number: u64, id: PieceId, glued: bool) -> bool {
+        self.hour(hour);
+        let Some(Hour::Table(t)) = self.hours.get_mut(&hour) else { unreachable!("made above") };
+        if t.entries.contains_key(&number) {
+            return false;
+        }
+        t.entries.insert(number, Entry { id, pointed: false, glued, at: None });
+        t.by_id.entry(id).and_modify(|n| *n = (*n).min(number)).or_insert(number);
+        self.entries += 1;
+        true
+    }
+
+    /// Gate 3d: the identity of the entry `number` of `hour`, when it has one.
+    pub fn id(&self, hour: i64, number: u64) -> Option<PieceId> {
+        match self.hours.get(&hour) {
+            Some(Hour::Table(t)) => t.entries.get(&number).map(|e| e.id),
+            _ => None,
+        }
+    }
+
+    /// Gate 3d: another document points to the entry `number` of `hour` (POINTED). False: no such entry.
+    pub fn point(&mut self, hour: i64, number: u64) -> bool {
+        match self.hours.get_mut(&hour) {
+            Some(Hour::Table(t)) => t.entries.get_mut(&number).map(|e| e.pointed = true).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Gate 3d: the hash of a text with own pieces (3.6), by its first own number.
+    pub fn learn_text(&mut self, hour: i64, first: u64, hash: u128) {
+        if let Some(Hour::Table(t)) = self.hours.get_mut(&hour) {
+            t.texts.insert(first, hash);
+        }
     }
 
     /// The hash of the text whose own run starts at `first` in `hour`, when the table learned it whole (3.6).
@@ -603,6 +683,19 @@ fn finish(table: &mut Table, cut: &CutText, here: &Here, is: &[Is], number: &[u6
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    /// D249 quotes these sizes. A load counts its tables by `size_of` (`hour_bytes`, `Tables::bytes`), so a change of
+    /// them is counted; this keeps the numbers of the doc true, and `table_bytes` an upper bound of a table that
+    /// `reserve` makes (the counting allocator of `store::tests` checks it on whole loads).
+    #[test]
+    fn the_layout_of_a_table() {
+        let sizes = [size_of::<PieceId>(), size_of::<Entry>(), size_of::<(u64, Entry)>(), size_of::<(PieceId, u64)>(), size_of::<(u64, u128)>()];
+        assert_eq!(sizes, [32, 80, 96, 48, 32], "PieceId, Entry, the pairs of entries, by_id, texts: update D249");
+        for n in [0, 1, 3, 7, 8, 14, 15, 16, 28, 29, 1_000, 65_536] {
+            let m: HashMap<u64, Entry> = HashMap::with_capacity(n);
+            assert!(m.capacity() >= n && table_bytes(m.capacity(), size_of::<(u64, Entry)>()) == table_bytes(n, size_of::<(u64, Entry)>()), "{n}: room {}", m.capacity());
+        }
+    }
 
     /// The plan as change 3b-2 wrote it (before the profile of D167, F69): a set of words in a `BTreeSet` with a
     /// `String` for each word of the text, the stitches by a filter of every word for each seam, the first own

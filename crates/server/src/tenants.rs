@@ -57,7 +57,8 @@ impl Tenants {
     /// The tenant's store, opened if needed. `create`: make the store if the tenant has none (writes). Without it, a
     /// tenant with no store is a 404, and no folder is made (reads).
     pub(crate) fn get(&self, id: &str, create: bool) -> Result<Arc<Store>, Failure> {
-        check_id(id).map_err(|m| (StatusCode::BAD_REQUEST, m))?;
+        // Never the id: it can be a header of a client (`--auth trusted-header`; D267).
+        check_id(id).map_err(|_| (StatusCode::BAD_REQUEST, format!("{TENANT_HEADER} is not a tenant id: 1 to {MAX_ID} characters of a-z, 0-9, _ and -")))?;
         let mut open = self.open.lock().unwrap();
         if let Some((s, used)) = open.get_mut(id) {
             *used = Instant::now();
@@ -65,7 +66,7 @@ impl Tenants {
         }
         let dir = self.root.join(id);
         if !create && !dir.exists() {
-            return Err((StatusCode::NOT_FOUND, format!("tenant {id:?} has no data")));
+            return Err((StatusCode::NOT_FOUND, "this tenant has no data".to_string()));
         }
         if open.len() >= self.max_open {
             // Under the lock no request can take a new handle: a count of 1 means no request holds the store.

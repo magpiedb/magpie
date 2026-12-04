@@ -23,7 +23,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 data_dir = os.path.join(ROOT, 'data', profile)
 ndjson = os.path.join(data_dir, 'spans.ndjson')
-store = os.path.join(HERE, '.data', f'{profile}-{variant}')
+# The chDB path: <run root>/store, the run root made by run.sh (bench/lane.sh fair_root_start); the state file is next
+# to the store, in the run root.
+root, store = os.environ.get('FAIR_RUN_ROOT'), os.environ.get('FAIR_STORE')
+if not root or store != os.path.join(root, 'store') or os.path.realpath(os.path.dirname(root)) != os.path.realpath(os.path.join(HERE, '.data')):
+    sys.exit('FAIR_RUN_ROOT / FAIR_STORE are not a run root of bench/chdb: run bench/chdb/run.sh')
 ingest_file = store + '.ingest.json'
 truth = json.load(open(os.path.join(data_dir, 'truth.json')))
 RARE, COMMON, PHRASE = truth['needles']['RARE'], truth['needles']['COMMON'], truth['needles']['PHRASE']
@@ -34,14 +38,6 @@ def result_file(name):
     d = os.environ.get('RESULTS') or os.path.join(ROOT, 'results')
     os.makedirs(d, exist_ok=True)
     return os.path.join(d, name)
-
-
-def path_bytes(p):  # file lengths, as pathBytes in bench/fair.mjs, but a symlink counts 0: chDB links data/<db> to store/<uuid>
-    if os.path.islink(p) or not os.path.exists(p):
-        return 0
-    if not os.path.isdir(p):
-        return os.path.getsize(p)
-    return sum(path_bytes(os.path.join(p, f)) for f in os.listdir(p))
 
 
 # Q4 strong check, value by value: bench/fair.py (the rule of checkQ4Trace in bench/fair.mjs).
@@ -104,34 +100,47 @@ SETTINGS = ' '.join([
 ])
 
 if mode == 'ingest':
-    import shutil
-    shutil.rmtree(store, ignore_errors=True)
-    os.makedirs(os.path.dirname(store), exist_ok=True)
-    s = session.Session(store)
+    s = session.Session(store)  # the run root's own, empty store
     s.query('CREATE DATABASE b')
     s.query(DDL)
+
+    def merges():
+        return int(s.query("SELECT count() FROM system.merges WHERE database = 'b' AND table = 'spans'", 'CSV').bytes())
     t0 = time.perf_counter()
     s.query(INSERT)
     if FROZEN:
         s.query('OPTIMIZE TABLE b.spans FINAL')
+    # Readiness (review RB4): the background merges the load started end inside the load time, so the store that is
+    # measured and queried is the one the load leaves. At most 30 min, then the step fails.
+    while merges():
+        if time.perf_counter() - t0 > 1800:
+            sys.exit('merges still running 30 min after the load')
+        time.sleep(0.2)
     seconds = time.perf_counter() - t0
     rows = int(s.query('SELECT count() FROM b.spans', 'CSV').bytes())
     if rows != truth['spans']:
         sys.exit(f'row count {rows} != {truth["spans"]}')
-    parts = s.query("SELECT count(), sum(bytes_on_disk), sum(rows) FROM system.parts WHERE active AND database = 'b' AND table = 'spans'", 'ArrowTable').to_pylist()[0]
     syncs = int(s.query("SELECT value FROM system.events WHERE event = 'FileSync'", 'CSV').bytes() or 0)
+
+    parts = s.query("SELECT count() n, sum(bytes_on_disk) b FROM system.parts WHERE active AND database = 'b' AND table = 'spans'", 'ArrowTable').to_pylist()[0]
+    # L (bench/fair.py mergetree_published): the table folder from the catalog (it does not move); `rest` reads the active
+    # parts from it once this process (and the engine in it) has closed and exited, in the same walk as W and A.
+    [table_dir] = s.query("SELECT data_paths FROM system.tables WHERE database = 'b' AND name = 'spans'", 'ArrowTable').to_pylist()[0]['data_paths']
+    if not os.path.isdir(table_dir):
+        sys.exit('system.tables.data_paths of b.spans is not a folder of the store')
+    pub = fair.mergetree_published([table_dir])
     s.close()
-    out = {'seconds': seconds, 'live': int(parts['sum(bytes_on_disk)']), 'store': path_bytes(store), 'parts': int(parts['count()']), 'file_syncs': syncs}
+    out = {'seconds': seconds, 'live': int(parts['b']), 'parts': int(parts['n']), 'file_syncs': syncs,
+           'rest': {'engine': 'chdb', 'roots': [store], 'published': pub}, 'load_pid': os.getpid(), 'ingest_peak_rss_bytes': fair.peak_rss_bytes()}
     json.dump(out, open(ingest_file, 'w'))
-    print(json.dumps({'variant': variant, 'profile': profile, **out}))
+    print(json.dumps({'variant': variant, 'profile': profile, 'seconds': seconds, 'parts': out['parts'], 'live': out['live']}))
     sys.exit(0)
 
 s = session.Session(store)
 s.query('SET use_query_cache = 0')
 s.query('SET use_query_condition_cache = 0')
-eff = s.query("SELECT getSetting('use_query_cache') qc, getSetting('use_query_condition_cache') qcc", 'ArrowTable').to_pylist()[0]
-if eff['qc'] or eff['qcc']:
-    sys.exit(f'caches still on: {eff}')
+eff = s.query("SELECT toUInt8(getSetting('use_query_cache')) use_query_cache, toUInt8(getSetting('use_query_condition_cache')) use_query_condition_cache", 'ArrowTable').to_pylist()[0]
+CACHES_CHECKED = fair.check_settings({'use_query_cache': 0, 'use_query_condition_cache': 0}, eff, 'chdb query session')
 VERSION = s.query('SELECT version() v', 'ArrowTable').to_pylist()[0]['v']
 
 
@@ -208,6 +217,7 @@ def q8():
 queries = fair.run_queries({'Q1': q1, 'Q2': q2, 'Q3': q3, 'Q4': q4, 'Q5': q5, 'Q6': q6, 'Q7': q7, 'Q8': q8},
                            extra={q: {'note': 'cold = 1st run in a new process, OS cache may be warm'} for q in fair.QUERY_IDS})
 wrong = any(not v['ok'] and v['status'] != 'unsupported' for v in queries.values())
+after = fair.disk_snapshot('chdb', 'after-queries', {'bytes': None, 'reason': 'not measured after the queries'}, [store])
 s.close()
 
 ing = json.load(open(ingest_file))
@@ -215,7 +225,7 @@ out = result_file(f'chdb-{variant}-{profile}.json')
 json.dump({
     'engine': 'chdb', 'variant': variant, 'profile': profile, 'version': VERSION, 'settings': SETTINGS,
     'ingest_seconds': ing['seconds'], 'ingest_spans_per_sec': round(truth['spans'] / ing['seconds']),
-    'disk_bytes': ing['live'], 'raw_bytes': truth['bytes'],
+    'raw_bytes': truth['bytes'],
     'durability': 'disk-synced' if FSYNC else 'OS-buffered',
     'durability_note': (
         f'fsync_after_insert=1 and fsync_part_directory=1 [{DOC_MT}]: the insert returns after the part files and the part directory are synced '
@@ -228,10 +238,10 @@ json.dump({
     'caches_off': 'SET use_query_cache=0 (https://clickhouse.com/docs/concepts/features/performance/caches/query-cache) and use_query_condition_cache=0 '
                   '(https://clickhouse.com/docs/reference/settings/session-settings#use_query_condition_cache), both checked with getSetting() in the session. '
                   'Mark, primary-index and text-index header/tokens/postings caches stay on (warm runs, like page caches).',
-    'disk_live_bytes': ing['live'], 'disk_store_bytes': ing['store'],
-    'disk_note': 'live = sum(bytes_on_disk) of the active parts of b.spans in system.parts after the load (columns, marks, primary index, both text indexes). '
-                 'store = file lengths of the whole chDB path (plus inactive parts not yet removed, metadata, system logs), after the load and the close of the session. '
-                 'disk_bytes = live (as bench/clickhouse).',
+    'caches_checked': CACHES_CHECKED,
+    **fair.disk_fields([ing['snap'], after], ing['live'], 'sum(bytes_on_disk) of the active parts of b.spans in system.parts after the load (as bench/clickhouse)'),
+    **fair.runtime_fields(ing['ingest_peak_rss_bytes'], {'chdb': WRAPPER, 'chdb-core': CORE}),
+    **fair.run_fields(),
     'parts': ing['parts'], 'queries': queries,
 }, open(out, 'w'), indent=1)
 print('wrote', out)

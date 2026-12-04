@@ -2,10 +2,12 @@
 //! they are public while the API they call keeps its keys, `--no-ui` removes them, and `/v1/storage` gives the size
 //! of the store (D231). The pages themselves: `crates/server/ui/test/view.test.mjs` (Node).
 
+mod common;
+
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -200,10 +202,6 @@ async fn storage_of_a_tenant() {
 
 // ---- the real binary: on by default, off with --no-ui ----
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").expect("a free port").local_addr().expect("address").port()
-}
-
 /// One HTTP/1.1 GET on a new connection: the status, the head and the body.
 fn http_get(port: u16, path: &str) -> std::io::Result<(u16, String, String)> {
     let mut s = TcpStream::connect(("127.0.0.1", port))?;
@@ -227,30 +225,11 @@ impl Drop for Srv {
 }
 
 fn start(dir: &Path, extra: &[&str]) -> (Srv, String) {
-    let (port, grpc) = (free_port(), free_port());
-    let mut child = Command::new(env!("CARGO_BIN_EXE_magpie-server"))
-        .args(["--dir", dir.to_str().unwrap(), "--durability", "none"])
-        .args(["--http-addr", &format!("127.0.0.1:{port}"), "--grpc-addr", &format!("127.0.0.1:{grpc}")])
-        .args(extra)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let end = Instant::now() + Duration::from_secs(60);
-    while !http_get(port, "/healthz").is_ok_and(|r| r.0 == 200) {
-        assert!(child.try_wait().unwrap().is_none(), "the server ended");
-        assert!(Instant::now() < end, "the server did not start in 60 s");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    // The first line on stderr is the start line: it names the viewer.
-    let mut first = Vec::new();
-    let mut err = child.stderr.take().unwrap();
-    let mut b = [0u8; 1];
-    while err.read(&mut b).unwrap() == 1 && b[0] != b'\n' {
-        first.push(b[0]);
-    }
-    std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
-    (Srv(child, port), String::from_utf8_lossy(&first).into_owned())
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-server"));
+    cmd.args(["--dir", dir.to_str().unwrap(), "--durability", "none"]).args(extra);
+    // The start line names the viewer.
+    let common::Started { child, http, line, .. } = common::start(cmd);
+    (Srv(child, http), line)
 }
 
 #[test]

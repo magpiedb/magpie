@@ -52,15 +52,16 @@ fn two_workers_never_pass_the_direct_count() -> Result<()> {
     let f = Filter { session_id: Some("session".into()), text: Some(Text::phrase("t1q1w5 t1q1w6 t1q1w7")), ..Default::default() };
     let want = off.count(&f)?;
     assert_eq!(testing::count_on_threads(on, &f, 2)?, want, "warm");
-    // The first admission of each worker to the direct count is its candidates: 16 numbers, 64 bytes. Each fits
-    // in 100 bytes alone; both together do not.
-    testing::direct_budget(on, 100);
+    // The first admission of each worker to the direct count is its list of keys (reserved before it is made, B1
+    // of the re-review of 2026-12-03): room for 16 keys, 768 bytes. Each fits in 1,000 bytes alone; both together
+    // do not.
+    testing::direct_budget(on, 1_000);
     let probe = testing::admission(on, 0, 2);
     let got = testing::count_on_threads(on, &f, 2)?;
     testing::admission_off(on);
     testing::direct_budget(on, 0);
     assert!(probe.met(), "the two workers did not admit at the same moment: the test proves nothing");
-    assert!(probe.peak() <= 100, "the direct count of the call reached {} bytes, over its limit of 100", probe.peak());
+    assert!(probe.peak() <= 1_000, "the direct count of the call reached {} bytes, over its limit of 1,000", probe.peak());
     assert_eq!(got, want, "the answer");
     let [a, b] = stores;
     a.close()?;

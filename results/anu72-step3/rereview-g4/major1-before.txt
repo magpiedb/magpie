@@ -1,0 +1,15 @@
+---- every_buffer_of_the_direct_path_is_reserved_before_it_is_made stdout ----
+
+thread 'every_buffer_of_the_direct_path_is_reserved_before_it_is_made' (85695703) panicked at crates/core/tests/alloc_direct.rs:171:5:
+572 cases over their grant, the first:
+20 absent words, budget 1024, Adaptive: the direct path held 76414 bytes, it was granted 85 (the largest allocation 37440; counts [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1535, 0, 1, 0])
+20 absent words, budget 1024, Direct: the direct path held 76414 bytes, it was granted 85 (the largest allocation 37440; counts [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1535, 0, 1, 0])
+3000 absent words, budget 0, Adaptive: the direct path held 11305054 bytes, it was granted 85 (the largest allocation 5616000; counts [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1535, 0, 1, 0])
+3000 absent words, budget 0, Direct: the direct path held 11305054 bytes, it was granted 85 (the largest allocation 5616000; counts [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1535, 0, 1, 0])
+Filter { text: Some(Phrase("alpha beta")), error_text: None, trace_id: Some("plain"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }, budget 1: the direct path held 176 bytes, it was granted 0 (largest 64)
+Filter { text: Some(Phrase("alpha beta")), error_text: None, trace_id: Some("plain"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }, budget 212: the direct path held 8339 bytes, it was granted 85 (largest 3744)
+Filter { text: Some(Phrase("alpha beta")), error_text: None, trace_id: Some("plain"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }, budget 423: the direct path held 8339 bytes, it was granted 85 (largest 3744)
+Filter { text: Some(Phrase("alpha beta")), error_text: None, trace_id: Some("plain"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }, budget 634: the direct path held 8339 bytes, it was granted 85 (largest 3744)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.12s
+error: test failed, to rerun pass `-p magpiedb --test alloc_direct`

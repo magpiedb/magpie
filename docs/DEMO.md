@@ -67,8 +67,8 @@ The viewer shows the same `diskBytes` at the top right. Measured sizes against o
 The data of one person goes in one call (for a GDPR request), then off the disk:
 
 ```sh
-curl -s localhost:4318/v1/traces/delete -d '{"userId": "user-demo"}'   # {"tracesDeleted": .., "spansDeleted": .., ...}
-curl -s -X POST localhost:4318/v1/purge                                 # writes the files again without the deleted data
+curl -s localhost:4318/v1/traces/delete -H 'content-type: application/json' -d '{"userId": "user-demo"}'   # {"tracesDeleted": .., "spansDeleted": .., ...}
+curl -s -X POST localhost:4318/v1/purge -H 'content-type: application/json'                                # writes the files again without the deleted data
 ```
 
 Search for `user-demo` in the user filter of the viewer: nothing. `"segmentsWithDeleted": 0` in the answer of the purge: no file of the store still holds deleted data.

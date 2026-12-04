@@ -168,7 +168,7 @@ pub fn letters(store: &crate::Store) -> crate::Result<Vec<[u64; 5]>> {
     for (i, seg) in store.searcher().segment_readers().iter().enumerate() {
         for which in 0..2 {
             let (own, w) = (seg.inverted_index([store.fields.input, store.fields.output][which])?, seg.inverted_index(store.fields.w[which])?);
-            let recipe = crate::fast::has_recipe(&store.scan.reader, seg, which)?;
+            let recipe = crate::fast::has_recipe(&store.scan.reader, seg, which, &mut crate::prim::Tank::free())?.unwrap_or(true);
             out.push([i as u64, which as u64, count(&own)?, count(&w)?, u64::from(recipe)]);
         }
     }

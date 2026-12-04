@@ -3,7 +3,6 @@
 //! not one byte of its folder. (The S3 writer and reader: `tests/s3.rs`.)
 
 use std::collections::BTreeMap;
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -102,10 +101,6 @@ fn next_number(d: &Path) -> (u64, u64) {
     (r + 1, r)
 }
 
-fn port() -> String {
-    format!("127.0.0.1:{}", TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port())
-}
-
 /// Runs the server binary; it must end by itself within 60 s. Its status and its standard error.
 fn run(args: &[&str]) -> (bool, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_magpie-server")).args(args).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
@@ -136,9 +131,8 @@ fn refused_by_the_server(case: &str, make: fn(&Path) -> (u64, u64)) {
     let spans = d.with_extension("jsonl");
     std::fs::write(&spans, r#"{"traceId":"t2","spanId":"s","kind":"k","startedAt":5}"#).unwrap();
     let ds = d.to_string_lossy().into_owned();
-    let (http, grpc) = (port(), port());
     for (what, args) in [
-        ("--dir", vec!["--dir", &ds, "--http-addr", &http, "--grpc-addr", &grpc]),
+        ("--dir", vec!["--dir", &ds, "--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"]),
         ("import", vec!["import", "--format", "magpie", "--dir", &ds, spans.to_str().unwrap()]),
     ] {
         let (ok, err) = run(&args);

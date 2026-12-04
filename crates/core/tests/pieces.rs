@@ -292,8 +292,10 @@ fn next_piece_survives_a_reopen() -> Result<()> {
     let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     st.write(few("u2", 30, 1))?;
     st.commit()?;
-    let all = a + b + numbers(&few("u2", 30, 1));
-    st.write(few("u", 31, 1))?; // an old trace after a reopen: whole, no number
+    // an old trace after a reopen loads its table (gate 3d; it has no piece: its texts were written with pieces off)
+    // and shares: its new text takes numbers too
+    let all = a + b + numbers(&few("u2", 30, 1)) + numbers(&few("u", 31, 1));
+    st.write(few("u", 31, 1))?;
     st.commit()?;
     assert_eq!(next_piece(&d), [all, all]);
     // the commits that are not a commit of writes keep it: a delete of a trace, a drop by time, scores alone

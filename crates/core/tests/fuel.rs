@@ -169,3 +169,55 @@ fn no_read_before_its_charge() -> Result<()> {
     std::fs::remove_dir_all(&d)?;
     Ok(())
 }
+
+/// The gate 4c review (2026-12-04, finding 1): the slots that `Lists` makes for each different word of a phrase (a
+/// cursor slot in the text field and in W, and its places) are reserved AND their setup is paid before they are
+/// made: a GROW of at least one step a slot. A phrase of 3,000 absent words next to a key, with room enough (64
+/// MiB): between the key's LOOK and the LOOK of the phrase's first word, the GROW charges cover 3 x 3,000 slots.
+#[test]
+fn the_setup_of_the_slots_of_a_phrase_is_paid() -> Result<()> {
+    let dirs = [dir("slots-on"), dir("slots-off")];
+    let opts = Options { commit_interval: None, durability: Durability::None, ..Default::default() };
+    let mut stores = Vec::new();
+    for (d, pieces) in dirs.iter().zip([true, false]) {
+        let st = Store::open(d, Options { pieces: false, ..opts.clone() })?;
+        st.write(vec![Span::new("plain", "seed", "gen", 0)])?;
+        st.commit()?;
+        st.close()?;
+        let st = Store::open(d, Options { pieces, ..opts.clone() })?;
+        let history = words("h", 600);
+        let mut a = Span::new("chat", "c0", "gen", 1_000);
+        a.input = history.clone();
+        let mut b = Span::new("chat", "c1", "gen", 1_001);
+        b.input = format!("{history}new words");
+        let mut c = Span::new("plain", "long", "gen", 1_002);
+        c.input = "alpha beta".into();
+        st.write(vec![a, b, c])?;
+        st.commit()?;
+        stores.push(st);
+    }
+    let (on, off) = (&stores[0], &stores[1]);
+    assert!(testing::pieces_of(on)?.iter().any(|p| p.span_id == "c1" && p.texts[0].has_recipe), "the chat points");
+    let f = Filter { trace_id: Some("plain".into()), text: Some(Text::phrase(&words("missing", 3_000))), ..Default::default() };
+    let want = off.count(&f)?;
+    testing::narrow(on, testing::Narrow::Direct);
+    testing::direct_budget(on, 64 << 20);
+    testing::log_fuel(on, true);
+    let got = on.count(&f);
+    let log = testing::fuel_log(on);
+    testing::log_fuel(on, false);
+    testing::direct_budget(on, 0);
+    testing::narrow(on, testing::Narrow::Adaptive);
+    assert_eq!(got?, want, "the answer on Direct");
+    let looks: Vec<usize> = log.iter().enumerate().filter(|(_, (p, _))| p == "Look").map(|(i, _)| i).collect();
+    assert!(looks.len() >= 2, "the key's LOOK and a word's: {log:?}");
+    let grow: u64 = log[looks[0]..looks[1]].iter().filter(|(p, _)| p == "Grow").map(|(_, n)| n).sum();
+    assert!(grow >= 3 * 3_000, "the setup of 3 x 3,000 slots was paid {grow} steps of GROW before the first word's LOOK");
+    for st in stores {
+        st.close()?;
+    }
+    for d in dirs {
+        std::fs::remove_dir_all(d)?;
+    }
+    Ok(())
+}

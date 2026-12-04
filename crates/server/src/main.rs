@@ -8,7 +8,7 @@ use magpiedb::{Durability, Options, Store};
 use magpie_server::auth::{self, Keys, DEFAULT_TENANT};
 use magpie_server::tenants::Tenants;
 use magpie_server::tls::{self, TlsListener};
-use magpie_server::{genai, import, Server};
+use magpie_server::{genai, import, serve, Server};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -32,6 +32,25 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--pieces]                     keep a repeated piece of a long text once (a pointer), in every store; default
                                  off. A store opens with either value
   [--max-body-bytes 16777216]    largest request body, before and after gzip decoding
+  [--header-timeout 30s]         HTTP: the headers of a request must arrive in this time; an idle keep-alive
+                                 connection is closed after it (ms, s, m, h or d)
+  [--body-timeout 60s]           a request body must arrive in this time after its headers (HTTP: 408; gRPC: the
+                                 whole export, CANCELLED)
+  [--max-connections 1024]       connections at a time, on each port; the next one waits until one closes
+  [--grpc-max-connection-age 10m]  a gRPC connection is asked to close (GOAWAY) after this time; the requests in
+                                 progress end, clients open a new one (a gRPC connection must send its first
+                                 request within --header-timeout)
+  [--allowed-host <name>]        answer requests sent to this host name too (Host, gRPC :authority); again for
+                                 more. With no keys on a loopback address the server answers only to localhost
+                                 and loopback addresses; this flag turns that check on for any address (README:
+                                 Host names)
+  [--ingest-memory-mb 512]       what the decodes of the writes in flight may take at once; a request that
+                                 alone would take more: 413 / RESOURCE_EXHAUSTED (README: Limits)
+  [--max-list-items 10000]       most items of one list of a request (OTLP attributes, events, links, values; a
+                                 JSON array of the query API); more: 413 / RESOURCE_EXHAUSTED before the decode
+  [--max-spans-per-request 100000]  OTLP: most spans in one request (more: 413 / RESOURCE_EXHAUSTED)
+  [--max-mapped-bytes <4 x --max-body-bytes>]  OTLP: most bytes of one request's spans with the copies of their
+                                 resource and scope (README: Limits); more: 413 / RESOURCE_EXHAUSTED
   [--s3 s3://bucket/prefix]      with --dir: the store is also kept in a bucket (README: S3). Each commit is
                                  uploaded; an empty --dir starts from the bucket. Keys and region: the usual
                                  AWS_ variables. Not with --tenants-dir
@@ -56,6 +75,7 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
                                  server must not run on the same store. `-` is the standard input; a `.gz` file is
                                  read as gzip. Safe to run again: a span replaces the stored span with its ids
          [--memory-mb 1024]      memory limit of the import (at least 64)
+         [--max-list-items 10000]  most items of one list of an OTLP line (as the server's)
          [--temp-dir <dir>]      where the temporary files go (about the size of the input; default: next to the
                                  store directory)
          [--strict]              stop at the first bad line (default: skip it and report it at the end)
@@ -97,6 +117,20 @@ struct Args {
     /// `Options::pieces`, for every store.
     pieces: bool,
     max_body: usize,
+    /// `--max-spans-per-request` and `--max-mapped-bytes` (None: `MAPPED_PER_BODY` times `max_body`).
+    max_spans: u64,
+    max_mapped: Option<u64>,
+    /// `--allowed-host`: more host names; also turns the host check on for any address (D266).
+    allowed_hosts: Vec<String>,
+    /// `--max-list-items` (D271).
+    max_list: u64,
+    /// `--ingest-memory-mb` in bytes (D269).
+    ingest_memory: u64,
+    /// Slow and idle clients (D264, `serve.rs`).
+    header_timeout: Duration,
+    body_timeout: Duration,
+    max_connections: usize,
+    grpc_max_age: Duration,
     auth: AuthMode,
     keys_file: Option<PathBuf>,
     tls: Option<(PathBuf, PathBuf)>,
@@ -180,12 +214,15 @@ struct ImportArgs {
     prices: Option<PathBuf>,
     mask: Option<PathBuf>,
     pieces: bool,
+    /// `--max-list-items` (D271).
+    max_list: u64,
     files: Vec<String>,
 }
 
 fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String> {
     let mut it = args;
     let (mut dir, mut tenants_dir, mut tenant, mut format, mut temp, mut prices, mut mask) = (None, None, None, None, None, None, None);
+    let mut max_list = magpie_server::MAX_LIST_ITEMS;
     let (mut memory_mb, mut strict, mut pieces, mut dur, mut files) = (1024usize, false, false, Durability::None, Vec::new());
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
@@ -218,6 +255,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
             "--tenant" => tenant = Some(value),
             "--format" => format = Some(value.parse::<import::Format>().map_err(|e| bad(&e))?),
             "--memory-mb" => memory_mb = value.parse().ok().filter(|m| *m >= 64).ok_or_else(|| bad(&"a whole number, at least 64"))?,
+            "--max-list-items" => max_list = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
             "--temp-dir" => temp = Some(PathBuf::from(&value)),
             "--durability" => dur = durability(&value)?,
             "--prices" => prices = Some(PathBuf::from(&value)),
@@ -250,6 +288,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
         prices,
         mask,
         pieces,
+        max_list,
         files,
     })
 }
@@ -314,7 +353,7 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
     };
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut opts = import::Options::new(a.format, a.memory, &a.temp);
-    (opts.strict, opts.stop) = (a.strict, Some(stop.clone()));
+    (opts.strict, opts.stop, opts.max_list_items) = (a.strict, Some(stop.clone()), a.max_list);
     if let Some(n) = std::env::var("MAGPIE_IMPORT_ABORT_AFTER_SPANS").ok().and_then(|v| v.parse().ok()) {
         import::testing::ABORT_AFTER_SPANS.store(n, std::sync::atomic::Ordering::Relaxed); // for the restart test
     }
@@ -391,6 +430,15 @@ fn parse_args() -> Result<Args, String> {
         mask: None,
         pieces: false,
         max_body: 16 << 20,
+        max_spans: magpie_server::MAX_SPANS,
+        max_mapped: None,
+        allowed_hosts: Vec::new(),
+        ingest_memory: magpie_server::INGEST_MEMORY,
+        max_list: magpie_server::MAX_LIST_ITEMS,
+        header_timeout: magpie_server::serve::HEADER_TIMEOUT,
+        body_timeout: magpie_server::serve::BODY_TIMEOUT,
+        max_connections: magpie_server::serve::MAX_CONNECTIONS,
+        grpc_max_age: magpie_server::serve::GRPC_MAX_AGE,
         auth: AuthMode::None,
         keys_file: None,
         tls: None,
@@ -418,6 +466,15 @@ fn parse_args() -> Result<Args, String> {
             "--http-addr" => a.http = value.parse().map_err(|e| bad(&e))?,
             "--grpc-addr" => a.grpc = value.parse().map_err(|e| bad(&e))?,
             "--max-body-bytes" => a.max_body = value.parse().map_err(|e| bad(&e))?,
+            "--max-spans-per-request" => a.max_spans = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
+            "--max-list-items" => a.max_list = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
+            "--ingest-memory-mb" => a.ingest_memory = value.parse::<u64>().ok().filter(|m| *m > 0).ok_or_else(|| bad(&"a whole number above 0"))? << 20,
+            "--allowed-host" => a.allowed_hosts.push(value.trim().trim_end_matches('.').to_ascii_lowercase()),
+            "--header-timeout" => a.header_timeout = span(&value).map_err(|e| bad(&e))?,
+            "--body-timeout" => a.body_timeout = span(&value).map_err(|e| bad(&e))?,
+            "--max-connections" => a.max_connections = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
+            "--grpc-max-connection-age" => a.grpc_max_age = span(&value).map_err(|e| bad(&e))?,
+            "--max-mapped-bytes" => a.max_mapped = Some(value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?),
             "--durability" => a.durability = durability(&value)?,
             "--retention" => a.retention = Some(magpie_server::duration(&value).map_err(|e| bad(&e))?),
             "--prices" => a.prices = Some(PathBuf::from(&value)),
@@ -647,11 +704,18 @@ async fn main() -> ExitCode {
             }
         }
     };
+    let mapped = a.max_mapped.unwrap_or((a.max_body as u64).saturating_mul(magpie_server::MAPPED_PER_BODY));
+    let srv = srv.with_request_caps(a.max_spans, mapped).with_body_timeout(a.body_timeout).with_ingest_memory(a.ingest_memory).with_list_cap(a.max_list);
     let srv = match &keys {
         Some(k) => srv.with_keys(k.clone()),
         None => srv,
     };
     let srv = if a.ui { srv.with_ui() } else { srv };
+    // DNS rebinding (D266, D274): with no keys, on a loopback address or with --allowed-host, only localhost, IP
+    // addresses and the names of --allowed-host. With keys, no check: a rebound page has no key.
+    let checked = |addr: SocketAddr| keys.is_none() && (addr.ip().is_loopback() || !a.allowed_hosts.is_empty());
+    let for_port = |addr| if checked(addr) { srv.clone().with_host_check(a.allowed_hosts.clone()) } else { srv.clone() };
+    let (http_srv, grpc_srv) = (for_port(a.http), for_port(a.grpc));
     if let Some(k) = &keys {
         // Read the key file again now and then: a new key works, and a removed key stops working, without a restart.
         let k = k.clone();
@@ -745,10 +809,17 @@ async fn main() -> ExitCode {
         None => (None, None),
     };
     let http_run = async {
+        // Deadlines and a cap on connections (D264, `serve.rs`).
         let r = match http_tls {
-            None => axum::serve(http, srv.http()).with_graceful_shutdown(stopped()).await,
-            Some(config) => match TlsListener::new(http, config) {
-                Ok(l) => axum::serve(l, srv.http()).with_graceful_shutdown(stopped()).await,
+            None => {
+                serve::http(serve::Capped::new(http, a.max_connections), http_srv.http(), a.header_timeout, stopped()).await;
+                Ok(())
+            }
+            Some(config) => match TlsListener::capped(http, config, a.max_connections) {
+                Ok(l) => {
+                    serve::http(l, http_srv.http(), a.header_timeout, stopped()).await;
+                    Ok(())
+                }
                 Err(e) => Err(e),
             },
         };
@@ -756,20 +827,21 @@ async fn main() -> ExitCode {
         r.map_err(|e| format!("HTTP server: {e}"))
     };
     let grpc_run = async {
-        let mut builder = tonic::transport::Server::builder();
-        if let Some(config) = grpc_tls {
-            builder = match builder.tls_config(config) {
-                Ok(b) => b,
-                Err(e) => {
-                    tx.send_replace(true);
-                    return Err(format!("gRPC server: TLS: {e}"));
+        // Our own HTTP/2 connections (D270, `serve::grpc`): a graceful age, and a deadline for the first request.
+        let router = tonic::service::Routes::new(grpc_srv.grpc()).prepare().into_axum_router();
+        let r = match grpc_tls {
+            None => {
+                serve::grpc(serve::Capped::new(grpc, a.max_connections), router, a.header_timeout, a.grpc_max_age, stopped()).await;
+                Ok(())
+            }
+            Some(config) => match TlsListener::capped(grpc, config, a.max_connections) {
+                Ok(l) => {
+                    serve::grpc(l, router, a.header_timeout, a.grpc_max_age, stopped()).await;
+                    Ok(())
                 }
-            };
-        }
-        let r = builder
-            .add_service(srv.grpc())
-            .serve_with_incoming_shutdown(tonic::transport::server::TcpIncoming::from(grpc), stopped())
-            .await;
+                Err(e) => Err(e),
+            },
+        };
         tx.send_replace(true);
         r.map_err(|e| format!("gRPC server: {e}"))
     };
@@ -781,7 +853,7 @@ async fn main() -> ExitCode {
         tx.send_replace(true);
     };
     let (h, g, ()) = tokio::join!(http_run, grpc_run, signal);
-    drop(srv);
+    drop((srv, http_srv, grpc_srv));
     if let Some(r) = refresher {
         r.abort();
         let _ = r.await; // it holds the store

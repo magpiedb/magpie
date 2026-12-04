@@ -294,9 +294,10 @@ impl ScanWeight {
     }
 
     /// A span of the segment has a recipe in the field: a text with a pointer (or, with the test switch, the scan
-    /// looks for every cut text). With none, today's query answers the segment and nothing else is made.
+    /// looks for every cut text). With none, today's query answers the segment and nothing else is made. The whole
+    /// answer is free work (a free tank: the check is always known; `true`, the safe side, if it ever is not).
     fn recipes(&self, seg: &SegmentReader) -> tantivy::Result<bool> {
-        Ok(self.every || crate::fast::has_recipe(&self.state.reader, seg, self.which)?)
+        Ok(self.every || crate::fast::has_recipe(&self.state.reader, seg, self.which, &mut crate::prim::Tank::free())?.unwrap_or(true))
     }
 
     /// Today's query, for a segment it answers. A `contains` or `prefix` of several pieces walks the own word list
@@ -460,7 +461,7 @@ pub fn limit_cost(store: &Store, text: &crate::Text) -> Result<[u64; 5]> {
     let mut out = [0u64; 5];
     for seg in store.searcher().segment_readers() {
         for which in 0..2 {
-            if !crate::fast::has_recipe(&store.scan.reader, seg, which)? {
+            if !crate::fast::has_recipe(&store.scan.reader, seg, which, &mut crate::prim::Tank::free())?.unwrap_or(true) {
                 continue;
             }
             let (own, w) = (seg.inverted_index([store.fields.input, store.fields.output][which])?, seg.inverted_index(store.fields.w[which])?);
