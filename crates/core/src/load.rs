@@ -706,11 +706,12 @@ pub mod probe {
         pub phase: u64,
     }
 
-    /// A load of `trace_id` (with the byte budget `budget`, the other limits open) on THIS thread, against the last
-    /// commit that `store` reads. The store should be read-only: a writer could change what it reads. The loaded
-    /// tables are dropped (nothing is published).
+    /// A load of `trace_id` in an account of `budget` bytes on THIS thread, against the last commit that `store` reads.
+    /// The account is the only limit: the limits of D248 are open (also its byte limit, so that a refusal is the
+    /// account's). The store should be read-only: a writer could change what it reads. The loaded tables are dropped
+    /// (nothing is published).
     pub fn reload(store: &crate::Store, trace_id: &str, budget: usize) -> Report {
-        let lim = super::Limits { cache: usize::MAX, table: crate::plan::TABLE_LIMIT, recipe: u64::MAX, bytes: budget as u64, text: u64::MAX, fail_after: 0 };
+        let lim = super::Limits { cache: usize::MAX, table: crate::plan::TABLE_LIMIT, recipe: u64::MAX, bytes: u64::MAX, text: u64::MAX, fail_after: 0 };
         let mut work = super::Work::default();
         let room = super::Account::new("reload", budget);
         let got = super::load_in(&store.searcher(), &store.fields, &crate::cut::PieceHasher::default(), trace_id, &lim, &room, &mut work);
