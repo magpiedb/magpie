@@ -5,7 +5,8 @@ the tests that the bug names, puts the files back. A bug is one or more edits: e
 policy Direct (no fallback: the model test asks each text query with it, from the choice, from the key and from the
 word: T1 six ways). Rows F1 to F3 are the rules taken out (the code of gate 4 for that path): the new tests must FAIL
 on them (the failing-first record). V6 to V9 must PASS the semantic runs (the model test, tests/narrow.rs,
-tests/anchors.rs). N39 has no code; N44 to N52 are of D302 to D305, which are not built.
+tests/anchors.rs). N39 has no code; N44 to N52 are of D302 to D305 (as first numbered, not built). Part 2 (D302): F4,
+F5 (the rules taken out), N60 to N64, N65 and N66 (no code a test can reach), V10 (the answers without the keep).
 
 A bug stops at the first run that fails (the runs are in the order of their cost); a variant runs all its runs.
 
@@ -27,8 +28,12 @@ RUNS = {
     "fuel": BASE + ["--test", "fuel"] + T2,
     "budget": BASE + ["--test", "budget"] + T2,
     "model": BASE + ["--test", "model", "--", "model_cut", "--test-threads=2"],
+    # Part 2 (D302).
+    "ids": BASE + ["--test", "ids"] + T2,
+    "alloc": BASE + ["--test", "alloc_cols"] + T2,
 }
 ALL = ["prim", "start", "narrow", "anchors", "fuel", "budget", "model"]
+ALL2 = ["ids", "fuel", "alloc", "start", "budget", "model"]
 SEMANTIC = ["narrow", "anchors", "model"]
 NARROW = "crates/core/src/narrow.rs"
 PRIM = "crates/core/src/prim.rs"
@@ -38,6 +43,11 @@ LOOKS = "        if forced == START_WORD || (forced != START_KEY && (4 * words a
 FUEL = "pub(crate) const FUEL: u64 = 1_000_000;"
 FUEL_BIG = "pub(crate) const FUEL: u64 = 1 << 32;"
 MODEL = "crates/core/tests/model.rs"
+FAST = "crates/core/src/fast.rs"
+KEEP = """    let got = state.part(id, IDS, |st| {
+        made = true;
+        make_ids(st, seg, tank, declined)
+    })?;"""
 BUGS = [
     ("F1", "THE RULE OFF (gate 4's code): the start is always the key (T23, T24 must fail)", ["start"], [(NARROW, LOOKS, "        if false {")]),
     ("F2", "THE RULE OFF (gate 4's code): no word check before holds (T25 must fail)", ["start"], [(NARROW, CHECK, "                            match tantivy::Result::<Go<bool>>::Ok(Ok(true))? {")]),
@@ -69,6 +79,18 @@ BUGS = [
     ("V7b", "MUST PASS: the start always the word, with F = 2^32 (answers only: the pin of the choice not run)", ["anchors", "model"], [(NARROW, LOOKS, "        if forced != START_KEY {"), (NARROW, "            Some(w) if forced == START_WORD || w.2 < k => Some(w),", "            Some(w) => Some(w),"), (NARROW, FUEL, FUEL_BIG)]),
     ("V8b", "MUST PASS: the word check off, with no floor on the count of its refusals", SEMANTIC, [(NARROW, CHECK, "                            match tantivy::Result::<Go<bool>>::Ok(Ok(true))? {"), (MODEL, "(31, 1600)", "(31, 0)")]),
     ("V9b", "MUST PASS: the word check asks every word of the part, with F = 2^32", SEMANTIC, [(NARROW, "pub(crate) const CHECK_WORDS: usize = 4;", "pub(crate) const CHECK_WORDS: usize = usize::MAX;"), (NARROW, FUEL, FUEL_BIG)]),
+    # Part 2, D302: the column of trace ids kept for the life of a segment (tests/ids.rs T29 to T31, tests/fuel.rs,
+    # T22 in tests/alloc_cols.rs). F4, F5: the rules taken out (the new tests must FAIL).
+    ("F4", "THE RULE OFF (c3e9281's code): the column of trace ids made again in each call, never kept (T29 must fail)", ["ids"], [(FAST, KEEP, "    made = true;\n    let got = make_ids(state, seg, tank, declined)?.map(Arc::new);")]),
+    ("F5", "THE RULE OFF: no making of the column after a stop for no fuel (T30 must fail)", ["ids"], [(FAST, "    if !lock(&ask.ids_wanted).contains(&id) {", "    if true {")]),
+    ("N60", "one column of trace ids for every segment of a call (the call's pin found by any segment)", ALL2, [(FAST, "    if let Some(c) = lock(&ask.ids).get(&id) {", "    if let Some(c) = lock(&ask.ids).values().next() {")]),
+    ("N61", "the kept column not reserved by its estimate", ALL2, [(FAST, "    if !tank.pay(Prim::ColumnOpen, look.work) || !st.grow(&mut lease, look.bytes) {", "    if !tank.pay(Prim::ColumnOpen, look.work) {")]),
+    ("N62", "the walk of the dictionary's blocks not paid when the column is made", ALL2, [(FAST, "    if !tank.pay(Prim::Blocks, blocks(tantivy::HasLen::len(&dict.sstable_slice) as u64)) {", "    if false {")]),
+    ("N63", "the buffer a text decompresses into not reserved in a call that uses the kept column", ALL2, [(NARROW, "                    if !fw.grow(m, k.blocks.0 as usize) {", "                    if false {")]),
+    ("N64", "TEXT charged with no block (the largest block of the kept column taken as 0)", ALL2, [(FAST, "    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes, col, blocks: b }))", "    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes, col, blocks: (0, b.1) }))")]),
+    ("N65", "the preflight accepts a dictionary of another sstable version", ALL2, None, "no code a test can reach: every dictionary that Tantivy 0.27 writes is version 3, and a store of another format is refused by the door (D250) before any search"),
+    ("N66", "a layout the preflight declines taken as a stop (no open for the call)", ALL2, None, "no code a test can reach: no store that this build writes has a layout the preflight declines (T22 checks every kept column and the column of trace ids of each segment shape)"),
+    ("V10", "MUST PASS: the column of trace ids made again in each call (the answers the same; no floor on the count of columns found)", ["ids", "model"][1:], [(FAST, KEEP, "    made = true;\n    let got = make_ids(state, seg, tank, declined)?.map(Arc::new);"), (MODEL, "(35, 20), (36, 700)", "(35, 20), (36, 0)")]),
 ]
 
 

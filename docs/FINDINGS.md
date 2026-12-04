@@ -5545,7 +5545,7 @@ Four calls at once are still slower with pieces on (1.91 and 2.83 times); B2 mad
 
 **In plain words.** A filter with a phrase and a user id tested every span of the user's list in a segment (up to 1,024), and sent each span with a pointer to the most expensive test (`holds`). Now: (1) before `holds`, a span must have each of the 4 rarest words of the phrase in its own word list or its W list (D301); most spans fail here, cheaply. (2) When the rarest word has fewer spans in a segment than the key, the search starts from that word's lists, not from the key (D300). (3) A word that is in no list of a segment ends the search there, with no walk. On `small`, a phrase next to a user id goes from 4.59 and 5.53 times pieces off to 1.51 and 1.48, and the direct path spends 3.9 times fewer steps. Every answer stays the answer of pieces off (798 queries, 0 differ). On `real-swe-smith`, one query of the 12 (2 common words, 220 answers, a user with a long list) still stops for no fuel and takes the whole answer: 14.2 ms against 2.8 ms pieces off. It keeps its kind at 4.30 (1.94 without it).
 
-**What was built** (commits `4675629`, `e368fc3`; the files: `crates/core/docs/agent-pieces.md`, "The start and the word check").
+**What was built** (commits `4675629`, `e368fc3`; the files: `crates/core/docs/agent-pieces.md`, "The start, the word check and the kept trace ids").
 
 | Part | Where | What it does |
 |---|---|---|
@@ -5603,3 +5603,79 @@ The query of 220 spans on `real-swe-smith`: 2 common words, a user with a long l
 **Limits.** One machine, busy; 3 data sets of F77's 7 (`heavy`, `real-wildchat`, `real-lmcache-new`, `real-swe-smith` full history not run); 12 queries a kind; D302 to D305 not built; no timed run.
 
 **OPEN.** (1) The phrase next to a long user list where the word is common too (D307, "both lists long"): the next step is to split the fuel of that query by primitive (`testing::fuel_log`) and see what the 25 stops pay for, then D302 (the trace id column kept) or D303 (one memo for a call) by what it shows. (2) A long phrase next to a trace id over 1.5 on `real-swe-smith` and `real-lmcache`: the same split first. (3) The timed run of this table on a quiet machine, with the four other data sets. (4) The kinds with no key over 3 (D307: their own design).
+
+## F-4c2 (number at merge). Pieces, build step 3, gate 4c, part 2: the fuel of one call split by primitive picks D302 (the column of trace ids, 56 to 65% of a user phrase's steps); built, it takes the stops for no fuel of `small` from 270 to 1. A phrase next to a long user list on `real-swe-smith` and a long phrase next to a trace id stay over their targets: the first by the size of the fuel, the second by cursors that `places` opens again
+
+**Status: BUILT, TESTED, COUNTED. Not timed** (rough clocks of a very busy machine, load 10 to 18, the planted-bug campaign at the same time: a direction only). Date: 2026-12-04. Branch `t3/gate-4c` (commit `2856dc4`), on gate 4's branch at `66a4ba7`, not rebased on `main` (as asked: after gate 4 is final). D302: BUILT. D303 to D305: PROPOSED, not built. One machine (macOS, Apple silicon, AC power).
+
+**In plain words.** A phrase next to a user (not a trace) needs the trace id of each span it tests closely. Each call opened the column of trace ids of the segment again and walked its whole dictionary: on `small` that walk alone was charged 5.6 million steps, more than the 1 million a call may spend, so the fast path always gave up there. Now the column is kept from call to call, like the other kept columns. On `small` the fast path no longer gives up; on `real-swe-smith` it gives up less often (182 → 70 stops in the measure). Every answer stays the answer of pieces off. Two things are left. (1) One query on `real-swe-smith` (2 common words, a user with a long list, 220 answers) needs 3.3 million charged steps for one count; the fast path would answer it in 0.65 ms (pieces off 3.4 ms), but the limit of 1 million stops it and the slow path takes 22 ms. (2) A long phrase next to a trace id spends its time in `places`, which opens a word's cursor again each time the next owner span is behind it.
+
+**Step 1: where the fuel of ONE call goes** (`tests/real_search.rs` `split`: each filter counted once to warm, then ONE count with the fuel log on, bracketed alone, the charges summed by primitive, three ways: the code's fuel, 2^32, the policy Whole; `results/anu72-step3/gate4c/split-c3e9281-<set>.json`). The 12 filters of each kind are the measure's (`SEARCH_SEED=1`, written to `/tmp` only). Shares of the charged steps with the code's fuel, on `c3e9281`'s engine:
+
+| Set, kind | stops (of 12 counts) | the column of trace ids (DIRECTORY, COLUMN OPEN, BLOCKS, TEXT) | the pointer test (OFFSETS, VALUES) | SEEK | OPEN | POSITIONS | `holds` (STEP, RUN, MATCH, SORT, GROW, VALUE) |
+|---|---|---|---|---|---|---|---|
+| `small`, phrase of 2 to 6 words, user id | 8 | 56% | 12% | 19% | 2% | 2% | 2% |
+| `small`, phrase of 10 to 20 words, user id | 10 | 55% | 2% | 22% | 5% | 5% | 2% |
+| `real-swe-smith`, 2 to 6 words, user id | 5 | 65% | 19% | 7% | 4% | 2% | 2% |
+| `real-swe-smith`, 10 to 20 words, user id | 6 | 59% | 21% | 8% | 5% | 3% | 2% |
+| `real-lmcache`, 2 to 6 words, user id | 1 | 19% | 39% | 22% | 7% | 3% | 7% |
+| `real-lmcache`, 10 to 20 words, user id | 1 | 10% | 40% | 26% | 9% | 4% | 7% |
+| the kinds with a trace id, three sets | 0 | 0% | 17 to 43% | 24 to 30% | 10 to 26% | 5 to 21% | 3 to 10% |
+
+With a fuel of 2^32 the column is 98% of a user phrase's steps on `small` (COLUMN OPEN 980,681 and BLOCKS 5,561,440 for its large segment). The query of 220 spans on `real-swe-smith`, one count: 3,823,282 steps with no limit (SEEK 924,928; OPEN 545,379; VALUES 536,984 and OFFSETS 534,272; POSITIONS 421,817; the column 713,642), 0.90 ms; with the code's fuel it stops and the whole answer takes 30.2 ms (pieces off 6.1 ms; the policy Whole alone 43.8 ms). **The numbers pick D302**: D303's work (the maps, anchor indexes and places of `holds`) is under 10% everywhere.
+
+**What was built** (D302; `crates/core/docs/agent-pieces.md`, "The start, the word check and the kept trace ids").
+
+| Part | Where | What it does |
+|---|---|---|
+| The part `IDS` of a segment | `fast.rs` `TraceIds`, `make_ids`, `ids_of` | The column `trace_id` and the blocks of its dictionary (the largest once decompressed, their count), kept by segment id; made by ONE builder; pinned for the call |
+| Its preflight | `fast.rs` `look_ids`, `layout` | Bytes of the file only: the u32 length of the dictionary, its 20-byte footer (version 3 only), the column of ordinals by D196's rules. Declined: the column is opened for the call only, as before |
+| Its charges and room | `make_ids`; `narrow.rs` `Ids::of` | DIRECTORY, COLUMN OPEN (the ordinals' work) and BLOCKS (by the dictionary's bytes) once for the life of the segment, reserved by its estimate in the 64 MiB; TEXT for each call and new ordinal by the largest block; the buffer a text decompresses into reserved in each call |
+| After a stop | `ids_after_stop`, `narrow::answer` | A stop for no fuel while the part is made marks the segment; the whole answer makes the part after the stop (free work, reserved, as `COLS`); never on Direct |
+| Counts | `FAST_NAMES` 35 to 37 | Made, found, made after a stop |
+
+**Failed before, passes now.**
+
+| Test | Failed on | Passes with |
+|---|---|---|
+| T29 `the_trace_id_column_is_kept` (`tests/ids.rs`) | `c3e9281`'s code: a warm call paid DIRECTORY 32,768, COLUMN OPEN 578 and BLOCKS 3,488 again (`results/anu72-step3/gate4c/t29-before-d302.txt`); and F4 (the rule taken out: the column made again in each call) | the kept part |
+| T30 `a_stop_at_the_trace_ids_makes_them_after` | F5 (no making after a stop): every call stops | the making after a stop |
+| `the_dictionary_of_trace_ids_is_charged_its_work` (`tests/fuel.rs`, gate 4b's) | the first code of D302: after BLOCKS, no reservation of the buffer a text decompresses into (it was reserved only when the part was made; Tantivy makes the buffer in every call) | that reservation in each call (`Ids::of`) |
+
+**Tests.** `tests/ids.rs`: T29 (two segments with other ids in each: the cold call pays the making, a warm call pays no DIRECTORY, COLUMN OPEN or BLOCKS, and each TEXT is at least 3 × the largest block), T30 (5,000 ids of 66 bytes in each segment; a fuel of the warm work + 4,096: the calls are exactly [stop, made after] [found, stop, made after] [found, found, no stop]), T31 (the lease of each part is at least its estimate; `purge_deleted` writes a segment again and the next call makes its own part; the answers are the control's). T22's dictionary case (`tests/alloc_cols.rs`, `results/anu72-step3/gate4c/t22-trace-ids.txt`): the preflight allocates at most 3,940 bytes (its reservation 8,192); the open with the walk allocates 368 bytes for 1,000 ids and for 100,000 ids (estimate 2,048), 288 for 1 id; the least of three opens is taken, because a merge thread of the store once added bytes to one measure (5,808). `model_cut` alone: 43 parts made, 1,459 found; floors 20 and 700.
+
+**Planted bugs** (`results/anu72-step3/plant-gate4c.py`, one scratch copy at `2856dc4`; `results/anu72-step3/gate4c/plant-4c-3.json`; rows in `results/planted-bugs-anu72-step3.jsonl`). F4 and F5 fail the new tests (above). **5 planted, 5 caught**: N60 (one column for every segment of a call: T29, T30, T31), N61 (the part not reserved: T31), N62 (BLOCKS not paid at the making: T29, T30), N63 (the buffer of a text not reserved: `tests/fuel.rs`), N64 (TEXT charged with no block: T29). Not planted, no code a test can reach: N65 (another sstable version: every dictionary Tantivy 0.27 writes is version 3, and the door refuses another format), N66 (a declined layout: no store this build writes has one). V10 (the column made again in each call, no floor on the count found) passes `model_cut`: the keep changes no answer.
+
+**One call after D302** (`split-d302-<set>.json`). Stops of 12 warm counts, phrase of 2 to 6 / of 10 to 20 words next to a user id: `small` 8 → 0 and 10 → 0; `real-swe-smith` 5 → 3 and 6 → 1; `real-lmcache` 1 → 1 and 1 → 1. On `real-swe-smith` the pointer test is now 54 to 57% of the steps. The query of 220 spans: 3,259,887 steps with no limit (the pointer test 1,071,256), 0.65 ms; with the code's fuel it still stops (pieces off 3.4 ms, the whole answer 22.0 ms in this run). The time of one charged step, over the 114 counts of more than 100,000 steps: median 0.46 ns, at most 3.2 ns (the whole count's time over its steps, so an over-estimate).
+
+**The measure** (the harness of F-4c, `SEARCH_SEED=1`, 12 queries a kind; `c3e9281`'s engine (the binary "after" of part 1) and `2856dc4`'s, back to back on each set, the same stores; `results/anu72-step3/gate4c/search-<part1|d302>-<set>.json`, `table-part2.md`). 266 queries a set: **0 answers differ** with either binary, no step over its charge, no stop for room. The counts are TOTALS over the exercise of a query (about 25 public calls, finding 3 of the review). Count on / off, part 1 → D302 [stops for no fuel over the exercises]:
+
+| Kind | `small` | `real-swe-smith` | `real-lmcache` |
+|---|---|---|---|
+| phrase of 2 to 6 words, user id | 1.75 → **1.04** [120 → 1] | 4.85 → **4.44** [90 → 55] | 1.02 → **1.14** [19 → 16] |
+| phrase of 10 to 20 words, user id | 2.00 → **0.98** [150 → 0] | 4.46 → **2.88** [92 → 15] | 1.41 → **0.84** [29 → 26] |
+| phrase of 2 to 6 words, trace id | 0.97 → 0.40 [0] | 1.18 → 1.19 [0] | 0.31 → 0.16 [0] |
+| phrase of 10 to 20 words, trace id | 1.16 → 0.76 [0] | 2.19 → **2.52** [0] | 2.73 → **2.26** [0] |
+| word, user id | 2.19 → 2.55 [0] | 0.90 → 0.93 [0] | 0.40 → 0.53 [0] |
+
+All stops for no fuel of a set: `small` 270 → 1, `real-swe-smith` 182 → 70, `real-lmcache` 48 → 42. THE MACHINE: the kinds with no direct work run the same code in both binaries and moved by a factor of 0.64 to 2.32 (`small`), 0.78 to 1.70, 0.75 to 1.93; a long phrase next to a trace id runs the same code in both too (2.19 and 2.52, 2.73 and 2.26), and part 1's run gave it 2.02 and 1.56. Only the stops and the steps are results here; the ratios are a direction.
+
+**A long phrase next to a trace id: `places` opens its cursors again.** No stop: its time is the work. The profile (`results/anu72-step3/gate4c/profile-summary.txt`, `real-swe-smith`): `holds` 61% of the direct path, `places` 65% of `holds` (the OPEN of a cursor 25%, hashing and the inserts of its maps about 24%, the LOOK of the word 9%, SEEK 10%, POSITIONS 8%). Its work in ONE count (`results/anu72-step3/gate4c/places-counts.txt`, a scratch build with counts, not committed):
+
+| Set, kind | `places` asked | from its memo | cursors opened new | opened AGAIN (the next owner behind the cursor) |
+|---|---|---|---|---|
+| `real-swe-smith`, 10 to 20 words, trace id | 163 | 49 | 13 | 43 |
+| `real-swe-smith`, 2 to 6 words, trace id | 103 | 7 | 5 | 42 |
+| `real-lmcache`, 10 to 20 words, trace id | 742 | 624 | 16 | 67 |
+| `real-lmcache`, 2 to 6 words, trace id | 277 | 174 | 5 | 74 |
+| `real-swe-smith`, 10 to 20 words, NO key (gate 4's D) | 1,110 | 43 | 16 | 680 |
+
+A cursor of a word cannot go back (`prim::Cursor`), and `holds` asks owners in the order of the recipe and of the anchor's hits, not in document order: most cursor opens are second opens, each with a LOOK and an OPEN with positions. D302 does not touch this; D303 (one memo for a call) does not either, as these calls answer one segment by the direct path; D304 (places kept across queries) would flatter a measure that asks each query several times.
+
+**The kinds with no key** (a long phrase over a cut: 5.29 on `real-swe-smith` in F-4c). The design gives them to GATE 4's whole answer, not to 4c: D193 names "a long phrase over a cut on the full history" out of 4b, with its remedy "designed on paper from that profile before gate 5 is built" (`docs/DESIGN-PIECES.md` gate 4b, point 9); gate 4c says 4c cannot pass them and "their remedy is its own design" (D306, D307). What it would take, from the profile (`profile-summary.txt`): D's `long` is 75% of the answer and the cells of B 20%; `holds` is 74% of `long` and `places` 68% of `holds`, with 680 second opens of a cursor in one count. So the same remedy of `places` serves both, then the cells of B; a design on paper first, then its tests, planted bugs and the measure. Not built here.
+
+**Against the stop rule of D306** (a direction). Met on these runs: every phrase next to a user id on `small` and `real-lmcache` (at most 1.14), a phrase of 10 to 20 words next to a user id on `real-swe-smith` (2.88), a short phrase next to a trace id everywhere. Hit: a phrase of 2 to 6 words next to a user id on `real-swe-smith` (4.44: the query of 220 spans and 2 others that still stop); a long phrase next to a trace id on `real-swe-smith` and `real-lmcache` (over 1.5 in every run); the kinds with no key (gate 4).
+
+**Limits.** One machine, very busy; 3 data sets of F77's 7; 12 queries a kind; ratios from rough clocks; the counts of `places` from a scratch build; D303 to D305 not built; no timed run.
+
+**OPEN.** (1) The fuel of a call (D190: 1,000,000 steps) is smaller than the charges of a query with a common word and a long user list (3.3 million for 0.65 ms of work): a larger or an adaptive fuel is a decision on D190's worst case (at most F steps of direct work wasted before the whole answer). (2) Cursors of `places` that are not opened again (targets of one `holds` call read in document order, or a cursor's term info and positions blocks kept for its next open): a design for gate 4's `places`, which serves the long phrase next to a trace id and the kinds with no key. (3) The timed run on a quiet machine, with the four other data sets.
