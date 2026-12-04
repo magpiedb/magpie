@@ -629,8 +629,8 @@ Not the bench's `Inside` as it is: that one has `.*letters.*` for every query (`
 Not in the bench. The design: the phrase search with a pattern at each (offset, word).
 - For a field of a segment, a pattern is opened to the words of that field's word list that match it. Then the match with positions is the one of A, with a union of lists at a place. A, B, C and D take (span, start positions) from it. C opens the patterns on the word lists of `x_in` / `x_out`; D on the words fields too.
 - **The limit, as Tantivy counts it** (0.27, `regex_phrase_weight.rs`, `phrase_scorer`): the patterns are opened in their order; the words of ALL patterns of one field query are summed, a pattern that comes twice counts twice; over `MAX_WORDS` (16,384): `InvalidQuery` with today's text; a pattern with no word ends the field with no answer before a later pattern is counted. The store counts the same way for each field it opens the patterns on.
-- With pieces a word list of a segment can be shorter than today's, so the limit can stop a query less often than today, never more often. `inside_a_word_limit` must still pass.
-- Until gate 5: the scan search.
+- ~~With pieces a word list of a segment can be shorter than today's, so the limit can stop a query less often than today, never more often.~~ Replaced by D320 (2026-12-03): the limit of a segment and text field is counted on its own word list AND its words field W (each word once): the words of its whole texts. A store with pieces refuses where a store with pieces off and the SAME segments refuses, and only there; across other segments nothing is promised (F38). Built in gate 5 step 1 (D321, F81): `contains::expansions`, asked in `ScanWeight::answer` before every path. `inside_a_word_limit` must still pass.
+- Until gate 5 is built further: the scan search, after that check.
 
 ### 6.6 The scan search: exact, slow, the reference
 
@@ -1317,7 +1317,7 @@ The measure (the counts on any machine; the times by the main session on a quiet
 
 ### Gate 5. `contains` and `prefix` with several words
 
-- **Built**: 6.5. The scan search stays the way for these queries until this gate is proved, and stays as the reference after it.
+- **Built**: 6.5. The scan search stays the way for these queries until this gate is proved, and stays as the reference after it. Step 1 (D320, D321, F81): the word limit on own words and W, first, in `ScanWeight::answer`; `tests/limit.rs`. Steps 2 to 5 (the fast matcher, the direct path): the order of the gate 5 research (2026-12-03, section 9), after gate 4c.
 - **Tests**: `INSIDE_KINDS` with pointers against the scan search; `inside_a_word_limit`; `the_limit_counts_all_patterns`; a prefix that must not match; escape variants at one position.
 - **Planted bugs**: the patterns are not opened on the stitch fields; the limit is counted for each pattern alone; a pattern that comes twice counts once.
 - **Measured (timed)**: the kinds against today's `RegexPhraseQuery` on the seven data sets.
