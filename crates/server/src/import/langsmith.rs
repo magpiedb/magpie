@@ -74,8 +74,8 @@ pub(super) fn map(run: &Value) -> Result<(Span, Vec<Score>), String> {
     let trace_id = text(run.get("trace_id")).or_else(|| parent.is_none().then(|| id.clone())).ok_or("no trace_id")?;
     let time = |key: &str| match run.get(key) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => super::parse_time(s).map(Some).ok_or_else(|| format!("{key} {s:?} is not a time")),
-        Some(other) => Err(format!("{key} {other} is not a time")),
+        Some(Value::String(s)) => super::parse_time(s).map(Some).ok_or_else(|| format!("{key} is not a time")),
+        Some(_) => Err(format!("{key} is not a time")), // never the value (D267)
     };
     let started_at = time("start_time")?.ok_or("no start_time")?;
     let ended_at = time("end_time")?;

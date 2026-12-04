@@ -52,16 +52,17 @@ fn two_workers_never_pass_the_direct_count() -> Result<()> {
     let f = Filter { session_id: Some("session".into()), text: Some(Text::phrase("t1q1w5 t1q1w6 t1q1w7")), ..Default::default() };
     let want = off.count(&f)?;
     assert_eq!(testing::count_on_threads(on, &f, 2)?, want, "warm");
-    // The first admission of each worker to the direct count is the table of the term infos of its segment (gate
-    // 4c): room for 16 parts, 16 x 24 bytes = 384 (before gate 4c: its candidates, 64 bytes, and a limit of 100).
-    // Each fits in 700 bytes alone; both together do not.
-    testing::direct_budget(on, 700);
+    // The first admission of each worker to the direct count is its list of keys (reserved before it is made, B1
+    // of the re-review of 2026-12-03): room for 16 keys, 768 bytes. Each fits in 1,000 bytes alone; both together
+    // do not. (The table of term infos of gate 4c, 384 bytes, comes after it: a worker then stops for room, and the
+    // whole answer answers.)
+    testing::direct_budget(on, 1_000);
     let probe = testing::admission(on, 0, 2);
     let got = testing::count_on_threads(on, &f, 2)?;
     testing::admission_off(on);
     testing::direct_budget(on, 0);
     assert!(probe.met(), "the two workers did not admit at the same moment: the test proves nothing");
-    assert!(probe.peak() <= 700, "the direct count of the call reached {} bytes, over its limit of 700", probe.peak());
+    assert!(probe.peak() <= 1_000, "the direct count of the call reached {} bytes, over its limit of 1,000", probe.peak());
     assert_eq!(got, want, "the answer");
     let [a, b] = stores;
     a.close()?;

@@ -1,5 +1,5 @@
-//! TLS on both ports (ANU-52): rustls with the ring crypto provider. gRPC uses tonic's own TLS; HTTP uses
-//! `TlsListener`, which does the TLS handshakes and hands the connections to `axum::serve`.
+//! TLS on both ports (ANU-52): rustls with the ring crypto provider. Both ports use `TlsListener`, which does the
+//! TLS handshakes (10 s at most) and hands the connections to `serve::http` (ALPN `http/1.1`) or `serve::grpc` (`h2`).
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -7,13 +7,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::server::TlsStream;
 use tokio_rustls::TlsAcceptor;
-use tonic::transport::{Identity, ServerTlsConfig};
+use crate::serve::Held;
 
 /// A client that has not finished its TLS handshake in this time is dropped.
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -21,7 +21,8 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 /// The TLS settings of both ports, from one certificate chain and its private key (PEM files).
 pub struct Tls {
     pub http: Arc<ServerConfig>,
-    pub grpc: ServerTlsConfig,
+    /// The gRPC port: the same certificate, ALPN `h2` (served by `serve::grpc` through a `TlsListener`).
+    pub grpc: Arc<ServerConfig>,
 }
 
 /// Reads the certificate chain (`cert`: the server's certificate first) and the private key, both PEM.
@@ -36,39 +37,35 @@ pub fn load(cert: &Path, key: &Path) -> Result<Tls, String> {
     }
     let private = PrivateKeyDer::from_pem_slice(&key_pem).map_err(|e| format!("{}: no private key: {e}", key.display()))?;
     let mut http = ServerConfig::builder().with_no_client_auth().with_single_cert(chain, private).map_err(|e| format!("TLS: {e}"))?;
+    let mut grpc = http.clone();
     http.alpn_protocols = vec![b"http/1.1".to_vec()];
-    let grpc = ServerTlsConfig::new().identity(Identity::from_pem(cert_pem, key_pem)).timeout(HANDSHAKE);
-    tonic::transport::Server::builder().tls_config(grpc.clone()).map_err(|e| format!("TLS for gRPC: {e}"))?; // fails now, not at serve
-    Ok(Tls { http: Arc::new(http), grpc })
+    grpc.alpn_protocols = vec![b"h2".to_vec()];
+    Ok(Tls { http: Arc::new(http), grpc: Arc::new(grpc) })
 }
 
 /// A TCP listener whose connections are TLS. Handshakes run in their own tasks, so a slow client does not hold up
-/// the others.
+/// the others. A connection holds its place among `--max-connections` from its first byte, its handshake too (D264).
 pub struct TlsListener {
-    ready: mpsc::Receiver<(TlsStream<TcpStream>, SocketAddr)>,
+    ready: mpsc::Receiver<(TlsStream<Held<TcpStream>>, SocketAddr)>,
     addr: SocketAddr,
 }
 
 impl TlsListener {
+    /// With no cap on connections.
     pub fn new(tcp: TcpListener, config: Arc<ServerConfig>) -> std::io::Result<TlsListener> {
+        TlsListener::capped(tcp, config, Semaphore::MAX_PERMITS)
+    }
+
+    /// At most `max` connections at a time, handshakes included.
+    pub fn capped(tcp: TcpListener, config: Arc<ServerConfig>, max: usize) -> std::io::Result<TlsListener> {
         let addr = tcp.local_addr()?;
         let (tx, ready) = mpsc::channel(64);
         let acceptor = TlsAcceptor::from(config);
+        let places = Arc::new(Semaphore::new(max));
         tokio::spawn(async move {
             loop {
                 let (conn, peer) = tokio::select! {
-                    r = tcp.accept() => match r {
-                        Ok(c) => c,
-                        Err(e) => {
-                            // as axum's own listener: errors of one connection go on at once, others (out of file
-                            // handles) wait a little
-                            use std::io::ErrorKind::*;
-                            if !matches!(e.kind(), ConnectionRefused | ConnectionAborted | ConnectionReset) {
-                                tokio::time::sleep(Duration::from_secs(1)).await;
-                            }
-                            continue;
-                        }
-                    },
+                    c = crate::serve::accept(&tcp, &places) => c,
                     _ = tx.closed() => return, // the server stopped
                 };
                 let (acceptor, tx) = (acceptor.clone(), tx.clone());
@@ -84,7 +81,7 @@ impl TlsListener {
 }
 
 impl axum::serve::Listener for TlsListener {
-    type Io = TlsStream<TcpStream>;
+    type Io = TlsStream<Held<TcpStream>>;
     type Addr = SocketAddr;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {

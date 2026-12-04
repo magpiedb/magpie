@@ -52,10 +52,13 @@ fn every_buffer_of_the_direct_path_and_the_matcher_is_reserved() -> Result<()> {
     }
     let stores = [Store::open(&dirs[0], Options { pieces: true, ..opts.clone() })?, Store::open(&dirs[1], Options { pieces: false, ..opts })?];
     let history = words("chat", 600);
+    // `alpha beta` 10,000 times, each time with a word of its own: no piece repeats, so the text stays whole (since
+    // gate 3d an old trace learns its pieces again, and a text of one repeated phrase points to its own pieces).
+    let long: String = (0..10_000).map(|i| format!("alpha beta x{i} ")).collect();
     let batch = vec![
         sp("chat", "c0", 2_000, &history, "an answer"),
         sp("chat", "c1", 2_001, &format!("{history}more words"), "another answer"),
-        sp("plain", "long", 2_002, &"alpha beta ".repeat(10_000), ""),
+        sp("plain", "long", 2_002, &long, ""),
     ];
     for st in &stores {
         st.write(batch.clone())?;

@@ -4,15 +4,15 @@
 import pg from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, pathBytes, exitOnWrong } from '../fair.mjs';
+import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong } from '../fair.mjs';
+import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'fulltext'] = process.argv.slice(2);
 if (!['fulltext', 'fulltext-sync'].includes(variant)) throw new Error(`unknown variant ${variant}`);
-const MEM = process.env.MEM || '4g';
 const root = path.resolve(import.meta.dirname, '../..');
 const dataDir = path.join(root, 'data', profile);
-const dataRoot = path.join(import.meta.dirname, '.data'); // bind mount of /greptimedb_data (run.sh)
-const stateFile = path.join(dataRoot, `${profile}-${variant}.ingest.json`); // written after the disk size is taken
+// The store of this variant = the bind mount of /greptimedb_data, storage.data_home (run.sh). The state file is outside it.
+const { store: dataRoot, state: stateFile } = variantPaths(import.meta.dirname);
 const truth = JSON.parse(fs.readFileSync(path.join(dataDir, 'truth.json'), 'utf8'));
 useQ4Ref(dataDir); // the reference of the Q4 value check (bench/q4-ref.mjs)
 const { RARE, COMMON, PHRASE } = truth.needles;
@@ -30,6 +30,20 @@ const diskBytes = d => fs.readdirSync(d, { withFileTypes: true }).reduce((n, e) 
   const p = path.join(d, e.name);
   return n + (e.isDirectory() ? diskBytes(p) : e.isFile() ? fs.statSync(p).size : 0);
 }, 0);
+
+// ---- Disk (bench/fair-disk.mjs) ----
+// W by kind, paths relative to data_home (standalone.example.toml at v1.3.1: [wal] dir, [logging] dir, aux_path
+// index_intermediate, region data and manifests under data/).
+const RULES = [[/^logs\//, 'logs'], [/^wal\//, 'wal'], [/^metadata\//, 'metadata'], [/^data\/.*\/manifest\//, 'metadata'],
+  [/^index_intermediate\//, 'temp'], [/cache/, 'cache'], [/^data\//, 'data']];
+const BOUNDARY = 'one root: the store of this variant = storage.data_home /greptimedb_data (region data and manifests, WAL, metadata store, the log files in logs/). ' +
+  'Outside on purpose: the read-only data set mount /data (copy_root, the input), standalone.toml, the image.';
+// L: null, with the reason (review TB2). The live files of a GreptimeDB table are the ones its region manifest names
+// (data/<catalog>/<schema>/<table>/<region>/manifest: delta and checkpoint files), and that is not read from the stopped
+// store yet; a list read from the running server (information_schema.ssts_manifest) can be stale after the stop, when a
+// compaction publishes new files and the old ones wait for the purger. Plan: FAIR-RUN.md "Later steps".
+const loadPlan = () => restPlan({ roots: [dataRoot], rules: RULES, boundary: BOUNDARY, published: { bytes: null, // measured by `rest`, the container stopped
+  reason: 'not measured: the live files of a stopped GreptimeDB (its region manifest) are not read yet; a list read before the stop can be stale (review TB2)' } });
 
 if (mode === 'ingest') {
   await c.query('drop table if exists spans');
@@ -49,24 +63,16 @@ if (mode === 'ingest') {
   const seconds = ms(t0) / 1000;
   const [{ n }] = await rows('select count(*) n from spans');
   if (Number(n) !== truth.spans) throw new Error(`loaded ${n} spans, truth says ${truth.spans}`);
-  const disk = diskBytes(dataRoot); // as before: every file under .data, logs included
-  const store = pathBytes(dataRoot) - pathBytes(path.join(dataRoot, 'logs')); // the state file is written below, after this
-  // live: the SST files + index files of the table's regions (information_schema.region_statistics, sst_size and index_size;
-  // src/catalog/src/system_schema/information_schema/region_statistics.rs at v1.3.1).
-  let st = null, live = null; // not measured (null) when the statistics table cannot be read: the load itself is fine
-  try {
-    [st] = await rows(`select sum(sst_size) sst, sum(index_size) idx, sum(manifest_size) man, sum(disk_size) dsk
-      from information_schema.region_statistics
-      where table_id = (select table_id from information_schema.tables where table_name = 'spans' and table_schema = 'public')`);
-    live = st && st.sst != null ? Number(st.sst) + Number(st.idx) : null;
-  } catch (e) { st = { error: errorNote(e, 'STATS_ERROR') }; }
-  fs.mkdirSync(dataRoot, { recursive: true });
-  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, store, live, region: st ?? null }));
-  console.log(JSON.stringify({ engine: 'greptimedb', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3), live, region: st }));
+  const disk = diskBytes(dataRoot); // the legacy disk_bytes, as before: every file under the data home, logs included
+  // L after flush + compact; W and A at rest, by `rest` (run.sh stops the container first).
+  const rest = await loadPlan();
+  fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, rest, load_pid: process.pid }, null, 1));
+  console.log(JSON.stringify({ engine: 'greptimedb', variant, profile, ingest_seconds: +seconds.toFixed(2), disk_GB: +(disk / 1e9).toFixed(3) }));
   await c.end();
   process.exit(0);
 }
 
+if (!process.env.LANE_FILE) throw new Error('LANE_FILE is not set: run bench/greptimedb/run.sh (bench/lane.sh)');
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // Text search through the Tantivy full-text index. In v1.3.1 only matches() uses it; matches_term scans
 // ("tantivy: matches() queries. matches_term does not use the Tantivy index", https://docs.greptime.com/user-guide/manage-data/data-index/;
@@ -105,15 +111,16 @@ const Q = {
     let bytes = 0;
     for (const t of truth.q4_traces) {
       const t0 = process.hrtime.bigint();
-      const r = await rows(`select * from spans where "traceId" = ${q(t.traceId)}`);
-      for (const x of r) bytes += x.input.length + x.output.length;
+      // The answer is built inside the timer: each row as the 14 fields (a missing value as null).
+      const spans = (await rows(`select * from spans where "traceId" = ${q(t.traceId)}`)).map(x => Object.fromEntries(FIELDS.map(f => [f, x[f] ?? null])));
+      for (const x of spans) bytes += x.input.length + x.output.length;
       times.push(ms(t0));
-      got.push([r, t]);
+      got.push([spans, t]);
     }
     times.sort((a, b) => a - b);
     return { ms: times[times.length >> 1], check: () => {
-      // outside the timed part: all 14 fields back, equal to the source (bench/fair.mjs)
-      const bad = got.map(([r, t]) => checkQ4Trace(r.map(x => Object.fromEntries(FIELDS.map(f => [f, x[f] ?? null]))), t)).find(([ok]) => !ok);
+      // outside the timed part: only the compare of all 14 fields with the source (bench/fair.mjs)
+      const bad = got.map(([spans, t]) => checkQ4Trace(spans, t)).find(([ok]) => !ok);
       return [!bad, bad ? bad[1] : `payload_chars=${bytes}`];
     } };
   },
@@ -142,24 +149,48 @@ const Q = {
   },
 };
 
+// The effective config of the running server, read BEFORE the first timed query (a mismatch throws: no time is taken). GET /config
+// is the TOML of the merged options (toml::to_string of the StandaloneOptions: src/frontend/src/server.rs,
+// src/servers/src/http/handler.rs at v1.3.1). Read as flat 'section.key' = value. A ReadableSize of 0 is written "0KiB"
+// (src/common/base/src/readable_size.rs at v1.3.1); any written form of zero reads as 0, anything else stays as it is.
+const tomlFlat = text => {
+  const out = {};
+  let sec = '';
+  for (const line of text.split('\n')) {
+    const h = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*$/.exec(line);
+    if (h) { sec = `${h[1]}.`; continue; }
+    const kv = /^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (kv) out[sec + kv[1]] = kv[2].replace(/^"(.*)"$/, '$1');
+  }
+  return out;
+};
+const zero = v => (/^\s*0+(\.0+)?\s*([KMGTP]i?)?B?\s*$/i.test(String(v)) ? 0 : v);
+const cfgRes = await fetch('http://localhost:14000/config');
+if (!cfgRes.ok) throw new Error(`GET /config: ${cfgRes.status}`);
+const cfg = tomlFlat(await cfgRes.text());
+const CACHE_KEYS = ['region_engine.mito.selector_result_cache_size', 'region_engine.mito.range_result_cache_size',
+  'region_engine.mito.prefilter_result_cache_size', 'region_engine.mito.index.result_cache_size'];
+const caches_checked = checkSettings(Object.fromEntries(CACHE_KEYS.map(k => [k, 0])), Object.fromEntries(CACHE_KEYS.map(k => [k, zero(cfg[k])])), 'greptimedb GET /config');
+// The variant's durability is a setting too: the server must run with the sync_write of the variant.
+const syncWrite = variant === 'fulltext-sync';
+checkSettings({ 'wal.sync_write': syncWrite }, cfg, 'greptimedb GET /config [wal]');
+const effective = ['wal.sync_write', 'wal.sync_period', 'region_engine.mito.scan_memory_limit', ...CACHE_KEYS].map(k => `${k}=${cfg[k]}`).join('; ');
+
 const queries = await runQueries(Q);
 const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+const after_queries = snapshot({ phase: 'after-queries', roots: [dataRoot], rules: RULES,
+  published: { bytes: null, reason: 'not measured after the queries' }, boundary: BOUNDARY });
 const [{ version }] = await rows('select version()');
-// The effective config of the running server (GET /config, src/servers/src/http.rs): proof that the caches are 0 and of sync_write.
-let effective = 'GET /config failed';
-try {
-  const cfg = await (await fetch('http://localhost:14000/config')).text();
-  effective = cfg.split('\n').filter(l => /^\s*(sync_write|sync_period|selector_result_cache_size|range_result_cache_size|prefilter_result_cache_size|result_cache_size|scan_memory_limit)\s*=/.test(l)).map(l => l.trim()).join('; ');
-} catch (e) { effective += `: ${errorNote(e, 'CONFIG_ERROR')}`; }
-const syncWrite = variant === 'fulltext-sync';
 const file = resultFile(`greptimedb-${variant}-${profile}.json`);
 fs.writeFileSync(file, JSON.stringify({
   engine: 'greptimedb', variant, profile, version,
-  settings: `Docker greptime/greptimedb:v1.3.1, standalone, fresh container per run, --memory ${MEM}, data bind-mounted from bench/greptimedb/.data (Docker Desktop virtiofs), emptied before each run, local fs storage (no object store). ` +
-    "storage.copy_root=/data (env GREPTIMEDB_STANDALONE__STORAGE__COPY_ROOT): v1.2+ only allows server-side COPY from local paths below this root, so the read-only dataset mount is the root. region_engine.mito.scan_memory_limit=75% (bench/greptimedb/standalone.toml): the default 25% (1 GiB in a 4 GB container) made every query on heavy data fail with \"Exceeded memory limit\". " +
+  settings: `Docker ${process.env.IMAGE} (GREPTIMEDB_IMAGE overrides; the doc and source links are for the pin v1.3.1), standalone, fresh container per run, server lane SERVER_MEM=${process.env.SERVER_MEM} SERVER_CPUS=${process.env.SERVER_CPUS} ` +
+    '(bench/lane.sh: --memory = --memory-swap, --cpus; what Docker applied is in runtime.container; before ANU-70: --memory 4g), ' +
+    'storage.data_home bind-mounted from a fresh run root bench/greptimedb/.data/run-XXXXXXXX/store (bench/lane.sh) (Docker Desktop virtiofs), local fs storage (no object store). ' +
+    "storage.copy_root=/data (env GREPTIMEDB_STANDALONE__STORAGE__COPY_ROOT): v1.2+ only allows server-side COPY from local paths below this root, so the read-only dataset mount is the root. region_engine.mito.scan_memory_limit=75% (bench/greptimedb/standalone.toml, a share of the container memory): the default 25% (1 GiB in the old 4 GB container) made every query on heavy data fail with \"Exceeded memory limit\". " +
     `[wal] sync_write=${syncWrite} (env GREPTIMEDB_STANDALONE__WAL__SYNC_WRITE; ${syncWrite ? 'non-default: the disk-synced variant' : 'the default'}). ` +
     'Result caches 0 (standalone.toml): selector_result_cache_size, range_result_cache_size, prefilter_result_cache_size, [region_engine.mito.index] result_cache_size. ' +
-    `Effective config read from GET /config after the queries: ${effective}. ` +
+    `Effective config read from GET /config before the queries (the four caches and wal.sync_write checked, a mismatch stops the run): ${effective}. ` +
     "Table: append_mode='true' (no de-dup; a time index + primary key would otherwise merge rows with equal key); startedAt is the TIME INDEX timestamp(3); PRIMARY KEY (traceId) sorts rows by trace for Q4/Q7 " +
     "(not spanId: every row is unique so it would only add index size); inverted index on userId, spanType, model; FULLTEXT INDEX (analyzer English, case_sensitive false, backend tantivy) on input and output. " +
     "Word = matches(col, w) AND matches_term(col, w) per field: matches() is the function the Tantivy index serves in 1.3 (https://docs.greptime.com/user-guide/manage-data/data-index/), its row filter is a substring LIKE, so matches_term is the exact whole-word recheck. " +
@@ -176,14 +207,13 @@ fs.writeFileSync(file, JSON.stringify({
       'In Docker the sync is the one of the Linux VM of Docker Desktop on a virtiofs bind mount: whether it reaches the Mac disk as F_FULLFSYNC was not checked.',
     caches_off: 'region_engine.mito selector_result_cache_size=0, range_result_cache_size=0, prefilter_result_cache_size=0 ("Setting it to 0 to disable the cache", standalone.example.toml v1.3.1); ' +
       '[region_engine.mito.index] result_cache_size=0 (0 disables it: src/mito2/src/cache.rs v1.3.1, `(index_result_cache_size != 0).then(..)`). No SQL-level answer cache found in [query]. ' +
-      `Page, SST-meta, vector and index content/metadata caches stay on (data caches). Effective values: ${effective}.`,
-    disk_live_bytes: ing.live ?? null,
-    disk_store_bytes: ing.store ?? null,
-    disk_note: `live = sst_size + index_size of the table's regions in information_schema.region_statistics after flush + compact (${JSON.stringify(ing.region)}). ` +
-      'store = file lengths of everything under the data home (.data = /greptimedb_data: SSTs, index files, manifests, WAL, metadata kv) minus the logs directory, measured on the host side of the bind mount. ' +
-      'disk_bytes = as before: every file under .data, logs included.',
+      'Page, SST-meta, vector and index content/metadata caches stay on (data caches).',
+    caches_checked,
+    disk: diskFields([ing.snap, after_queries], { bytes: ing.disk,
+      note: 'file lengths of every file under the data home after flush + compact, logs included (WAL, manifests, metadata and old files too)' }),
   }),
-  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), disk_bytes: ing.disk, raw_bytes: truth.bytes, queries,
+  ...runtimeFields({ laneFile: process.env.LANE_FILE }),
+  ingest_seconds: ing.seconds, ingest_spans_per_sec: Math.round(truth.spans / ing.seconds), raw_bytes: truth.bytes, queries,
 }, null, 1));
 console.log('wrote', file);
 await c.end();

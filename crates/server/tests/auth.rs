@@ -286,18 +286,25 @@ async fn the_key_file_is_read_again() {
     e.finish();
 }
 
-/// Serves `srv` over gRPC on a free port, with `tls` if given. Returns the address and a stop handle.
-async fn serve_grpc(srv: &Server, tls: Option<tonic::transport::ServerTlsConfig>) -> (std::net::SocketAddr, tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<Result<(), tonic::transport::Error>>) {
+/// Serves `srv` over gRPC on a free port as the binary does (`serve::grpc`), with `tls` if given. Returns the address
+/// and a stop handle.
+async fn serve_grpc(srv: &Server, tls: Option<Arc<tokio_rustls::rustls::ServerConfig>>) -> (std::net::SocketAddr, tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<Result<(), ()>>) {
+    use magpie_server::serve;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let mut builder = tonic::transport::Server::builder();
-    if let Some(t) = tls {
-        builder = builder.tls_config(t).unwrap();
-    }
-    let server = tokio::spawn(builder.add_service(srv.grpc()).serve_with_incoming_shutdown(tonic::transport::server::TcpIncoming::from(listener), async {
+    let router = tonic::service::Routes::new(srv.grpc()).prepare().into_axum_router();
+    let (first, age) = (std::time::Duration::from_secs(30), std::time::Duration::from_secs(600));
+    let stopped = async {
         let _ = stopped.await;
-    }));
+    };
+    let server = tokio::spawn(async move {
+        match tls {
+            None => serve::grpc(serve::Capped::new(listener, 64), router, first, age, stopped).await,
+            Some(t) => serve::grpc(magpie_server::tls::TlsListener::new(listener, t).unwrap(), router, first, age, stopped).await,
+        }
+        Ok(())
+    });
     (addr, stop, server)
 }
 

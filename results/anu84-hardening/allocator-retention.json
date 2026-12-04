@@ -1,0 +1,64 @@
+{
+ "commit": "625b4ec",
+ "date": "2026-12-03T08:45:04Z",
+ "machine": "arm64, macOS 26.5.2",
+ "one_span_1000000_empty_attributes": {
+  "body_bytes": 2000061,
+  "after_requests": {
+   "0": {
+    "footprint": "16.8M",
+    "freed_large_kept_dirty": "6528K"
+   },
+   "10": {
+    "footprint": "635.3M",
+    "freed_large_kept_dirty": "612.8M"
+   },
+   "20": {
+    "footprint": "1.2G",
+    "freed_large_kept_dirty": "1.2G"
+   },
+   "30": {
+    "footprint": "1.8G",
+    "freed_large_kept_dirty": "1.8G"
+   }
+  }
+ },
+ "batch_8192_spans_10_attributes": {
+  "body_bytes": 2465528,
+  "after_requests": {
+   "0": {
+    "footprint": "16.9M",
+    "freed_large_kept_dirty": "6528K"
+   },
+   "10": {
+    "footprint": "356.1M",
+    "freed_large_kept_dirty": "31.3M"
+   },
+   "20": {
+    "footprint": "624.6M",
+    "freed_large_kept_dirty": "40.3M"
+   },
+   "30": {
+    "footprint": "547.8M",
+    "freed_large_kept_dirty": "35.4M"
+   }
+  }
+ },
+ "one_span_3500000_empty_attributes_one_after_another": {
+  "body_bytes": 7000064,
+  "after_requests": {
+   "0": {
+    "footprint": "16.8M",
+    "freed_large_kept_dirty": "6528K"
+   },
+   "10": {
+    "footprint": "2.1G",
+    "freed_large_kept_dirty": "1.3G"
+   },
+   "16": {
+    "footprint": "3.4G",
+    "freed_large_kept_dirty": "2.0G"
+   }
+  }
+ }
+}

@@ -8,11 +8,13 @@
 //! and with a protobuf body, OTLP/gRPC, and `magpie-server import` in its three formats. Run this file in a release
 //! AND in a debug build: a debug build needs several times the stack for the same text (F62).
 
+mod common;
+
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Child, Command};
+use std::time::Duration;
 
 use prost::bytes::{Buf, BufMut};
 use serde_json::Value;
@@ -28,10 +30,6 @@ fn work(name: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").expect("a free port").local_addr().expect("address").port()
 }
 
 /// One HTTP/1.1 request on a new connection: the status and the body as text.
@@ -66,22 +64,10 @@ impl Drop for Srv {
 
 impl Srv {
     fn start(dir: &Path) -> Srv {
-        let (port, grpc) = (free_port(), free_port());
-        let child = server()
-            .args(["--dir", dir.to_str().unwrap(), "--durability", "none"])
-            .args(["--http-addr", &format!("127.0.0.1:{port}"), "--grpc-addr", &format!("127.0.0.1:{grpc}")])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let mut srv = Srv { child, port, grpc, dir: dir.to_path_buf(), stopped: Vec::new() };
-        let end = Instant::now() + Duration::from_secs(60);
-        while !http(port, "GET", "/healthz", "text/plain", b"").is_ok_and(|r| r.0 == 200) {
-            assert!(srv.child.try_wait().unwrap().is_none(), "the server ended");
-            assert!(Instant::now() < end, "the server did not start in 60 s");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        srv
+        let mut cmd = server();
+        cmd.args(["--dir", dir.to_str().unwrap(), "--durability", "none"]);
+        let common::Started { child, http: port, grpc, .. } = common::start(cmd);
+        Srv { child, port, grpc, dir: dir.to_path_buf(), stopped: Vec::new() }
     }
 
     /// Does the server still run and answer? If not, the request before (`after`) is written down, and a new

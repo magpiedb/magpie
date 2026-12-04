@@ -1,0 +1,10 @@
+{
+  "name": "magpie-bench-lane-latest",
+  "private": true,
+  "description": "The latest stable lane of bench/run-fair.sh (bench/lanes/latest.env): LanceDB only; configured, not run yet.",
+  "type": "module",
+  "dependencies": {
+    "@lancedb/lancedb": "0.42.1",
+    "apache-arrow": "21.2.0"
+  }
+}

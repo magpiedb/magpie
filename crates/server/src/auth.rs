@@ -151,8 +151,8 @@ impl Keys {
             return Err((StatusCode::FORBIDDEN, format!("this API key may not {}", if write { "write" } else { "read" })));
         }
         if let Some(t) = tenant.filter(|t| *t != k.tenant.as_bytes()) {
-            let t = String::from_utf8_lossy(t);
-            return Err((StatusCode::FORBIDDEN, format!("{TENANT_HEADER} {t:?} is not the tenant of this API key ({:?})", k.tenant)));
+            let _ = t; // never quoted (D262)
+            return Err((StatusCode::FORBIDDEN, format!("{TENANT_HEADER} is not the tenant of this API key")));
         }
         Ok(k.tenant.clone())
     }
@@ -207,7 +207,7 @@ pub fn new_key(tenant: &str, rights: &str) -> Result<(String, String), String> {
     Ok((key, line))
 }
 
-fn sha256_hex(key: &str) -> String {
+pub(crate) fn sha256_hex(key: &str) -> String {
     hex(digest(&SHA256, key.as_bytes()).as_ref())
 }
 

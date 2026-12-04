@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { DISK_CONTRACT, atRest } from './fair-disk.mjs';
 
 const home = path.resolve(import.meta.dirname, '../results');
 const dir = process.env.RESULTS ?? home; // RESULTS: another folder, for checks
@@ -44,13 +45,26 @@ for (const profile of [...new Set(all.map(r => r.profile))].sort()) {
   if (only && profile !== only) continue;
   const rs = all.filter(r => r.profile === profile).sort((a, b) => `${a.engine}${a.variant}`.localeCompare(`${b.engine}${b.variant}`));
   console.log(`\n### ${profile} (warm median ms; FAIL = wrong answer; n/a = cannot answer)\n`);
-  // disk / raw: the old single number. live and store / raw: the two numbers of the fair re-run (bench/fair.mjs), '-' if the file has none.
+  // Disk columns, each / raw bytes, '-' when a file has no such number:
+  //   legacy disk: the old single number (disk_bytes); what it counts differs by engine: never compare it between engines.
+  //   old live, old store: the two numbers of the first fair harness (before bench/fair-disk.mjs); shown only for files that have them.
+  //   files, alloc, published: the three sizes of the disk contract (bench/fair-disk.mjs, bench/FAIR-RUN.md "Disk"):
+  //   folder_file_bytes, folder_allocated_bytes, published_file_bytes ('~' = an API figure, not exact file lengths).
+  //   Read from the first snapshot only (one source, review RB3), and only for a file of the current contract whose first
+  //   snapshot is at rest (load process exited, server stopped, review RB5): another state shows '-', never a number here.
   const ratio = (n, r) => (n == null ? '-' : (n / r.raw_bytes).toFixed(2));
-  console.log(`| engine | ingest s | spans/s | disk / raw | live / raw | store / raw | ack | ${QS.join(' | ')} |`);
-  console.log(`|---|---|---|---|---|---|---|${QS.map(() => '---').join('|')}|`);
+  const oldPair = rs.some(r => r.disk_live_bytes != null || r.disk_store_bytes != null);
+  const head = r => (r.disk_contract === DISK_CONTRACT && atRest(r.disk_inventory?.snapshots?.[0]) ? r.disk_inventory.snapshots[0] : null);
+  const contract = rs.some(r => r.disk_contract);
+  const sized = (k, r) => (head(r) ? ratio(head(r)[k].bytes, r) : '-');
+  const heads = ['legacy disk / raw', ...(oldPair ? ['old live / raw', 'old store / raw'] : []), ...(contract ? ['files / raw', 'alloc / raw', 'published / raw'] : [])];
+  console.log(`| engine | ingest s | spans/s | ${heads.join(' | ')} | ack | ${QS.join(' | ')} |`);
+  console.log(`|---|---|---|${heads.map(() => '---').join('|')}|---|${QS.map(() => '---').join('|')}|`);
   for (const r of rs) {
     const cells = QS.map(q => cell(r, q, 'n/a'));
-    console.log(`| ${r.engine}/${r.variant} | ${fmt(r.ingest_seconds)} | ${Math.round(r.ingest_spans_per_sec).toLocaleString('en-US')} | ${(r.disk_bytes / r.raw_bytes).toFixed(2)} | ${ratio(r.disk_live_bytes, r)} | ${ratio(r.disk_store_bytes, r)} | ${r.durability ?? '-'} | ${cells.join(' | ')} |`);
+    const disk = [ratio(r.disk_bytes, r), ...(oldPair ? [ratio(r.disk_live_bytes, r), ratio(r.disk_store_bytes, r)] : []),
+      ...(contract ? [sized('folder_file_bytes', r), sized('folder_allocated_bytes', r), sized('published_file_bytes', r) + (head(r)?.published_file_bytes.exact === false ? '~' : '')] : [])];
+    console.log(`| ${r.engine}/${r.variant} | ${fmt(r.ingest_seconds)} | ${Math.round(r.ingest_spans_per_sec).toLocaleString('en-US')} | ${disk.join(' | ')} | ${r.durability ?? '-'} | ${cells.join(' | ')} |`);
   }
   const rx = rs.filter(r => QX.some(q => r.queries?.[q])); // engines that ran the checks Q12..Q23
   if (!rx.length) continue;

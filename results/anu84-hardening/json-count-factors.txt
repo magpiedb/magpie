@@ -1,0 +1,42 @@
+# ANU-84, the re-check of 0cd08d6 (D275): the JSON count against the peak of the real decode (a counting allocator),
+# per body of crates/server/tests/budget_alloc.rs. Made-up bytes, no text. One machine (arm64, 24 GiB), 2026-12-03.
+#   cargo test --release -p magpie-server --test budget_alloc -- --nocapture
+# (xN: the count, or the decode, divided by the bytes of the body)
+
+## Before: the count of 0cd08d6 (every object priced as a span, no array form refusal), the same bodies,
+## run in this branch before the fix (the test of 8951c41 against the count of 0cd08d6)
+OTLP/JSON ordinary, 2,000 spans: body 540129 bytes, counted 11074992 (x20.5), decode peak 1201871 (x2.2)
+OTLP/JSON array form: a KeyValue ["k", value], unknown key: body 2000364 bytes, counted 68011347 (x34.0), decode peak 52433180 (x26.2)
+OTLP/JSON array form: 1 nested arrayValues [[..]]: body 2000383 bytes, counted 68012179 (x34.0), decode peak 84437190 (x42.2)
+OTLP/JSON array form: 10 nested arrayValues [[..]]: body 2000554 bytes, counted 68019667 (x34.0), decode peak 372479207 (x186.2)
+OTLP/JSON array form: 30 nested arrayValues [[..]]: body 2000934 bytes, counted 68036307 (x34.0), decode peak 1012609327 (x506.1)
+OTLP/JSON array form: 10 nested kvlistValues: body 2000624 bytes, counted 68021107 (x34.0), decode peak 372483707 (x186.2)
+OTLP/JSON array form: 1,000,000 spans []: body 3000048 bytes, counted 70002284 (x23.3), decode peak 276824992 (x92.3)
+OTLP/JSON HTTP server spans, 10 attributes, 4 MiB: body 4195417 bytes, counted 97530862 (x23.2), decode peak 8184334 (x2.0)
+OTLP/JSON 40 small int attributes, 4 MiB: body 4195149 bytes, counted 170651966 (x40.7), decode peak 10703818 (x2.6)
+OTLP/JSON DB spans, 3 attributes, 5 events, 4 MiB: body 4195143 bytes, counted 113730318 (x27.1), decode peak 8811628 (x2.1)
+OTLP/JSON GenAI spans, prompts of 1.7 KB, 4 MiB: body 4195641 bytes, counted 33704942 (x8.0), decode peak 4819274 (x1.1)
+OTLP/JSON 40 small int attributes, 15 MiB: body 15730189 bytes, counted 639896896 (x40.7), decode peak 40405105 (x2.6)
+
+## After: 8951c41
+OTLP/JSON ordinary, 2,000 spans: body 540129 bytes, counted 7360944 (x13.6), decode peak 1201871 (x2.2)
+OTLP/JSON unknown key in an AnyValue, 100 lists of 10,000 zeros: body 2000978 bytes, counted 132096913 (x66.0), decode peak 52458780 (x26.2)
+OTLP/JSON 1 nested arrayValues, 100 lists of 10,000 zeros: body 2001006 bytes, counted 196117263 (x98.0), decode peak 84469318 (x42.2)
+OTLP/JSON 10 nested arrayValues, 100 lists of 10,000 zeros: body 2001258 bytes, counted 772315533 (x385.9), decode peak 372571527 (x186.2)
+OTLP/JSON 30 nested arrayValues, 100 lists of 10,000 zeros: body 2001818 bytes, counted 2052853573 (x1025.5), decode peak 1012844687 (x506.0)
+OTLP/JSON an escaped key "value", unknown key, 100 lists: body 2000983 bytes, counted 132097456 (x66.0), decode peak 52458788 (x26.2)
+OTLP/JSON 100 entity refs of 10,000 empty id keys: body 3006065 bytes, counted 70093847 (x23.3), decode peak 39334404 (x13.1)
+OTLP/JSON array form: a KeyValue ["k", value], unknown key: body 2000364 bytes, refused before the decode (an array directly in an array (OTLP/JSON has none)); decode peak 52433180 (x26.2)
+OTLP/JSON array form: 1 nested arrayValues [[..]]: body 2000383 bytes, refused before the decode (an array directly in an array (OTLP/JSON has none)); decode peak 84437190 (x42.2)
+OTLP/JSON array form: 10 nested arrayValues [[..]]: body 2000554 bytes, refused before the decode (an array directly in an array (OTLP/JSON has none)); decode peak 372479207 (x186.2)
+OTLP/JSON array form: 30 nested arrayValues [[..]]: body 2000934 bytes, refused before the decode (an array directly in an array (OTLP/JSON has none)); decode peak 1012609327 (x506.1)
+OTLP/JSON array form: 10 nested kvlistValues: body 2000624 bytes, refused before the decode (an array directly in an array (OTLP/JSON has none)); decode peak 372483707 (x186.2)
+OTLP/JSON array form: 1,000,000 spans []: body 3000048 bytes, refused before the decode (an array directly in an array (OTLP/JSON has none)); decode peak 276824992 (x92.3)
+OTLP/JSON HTTP server spans, 10 attributes, 4 MiB: body 4195417 bytes, counted 54799070 (x13.1), decode peak 8184334 (x2.0)
+OTLP/JSON 40 small int attributes, 4 MiB: body 4195149 bytes, counted 85559342 (x20.4), decode peak 10703818 (x2.6)
+OTLP/JSON DB spans, 3 attributes, 5 events, 4 MiB: body 4195143 bytes, counted 63263038 (x15.1), decode peak 8811628 (x2.1)
+OTLP/JSON GenAI spans, prompts of 1.7 KB, 4 MiB: body 4195641 bytes, counted 25089246 (x6.0), decode peak 4819274 (x1.1)
+OTLP/JSON 40 small int attributes, 15 MiB: body 15730189 bytes, counted 320821952 (x20.4), decode peak 40405105 (x2.6)
+scores: body 2000255 bytes, counted 68009751, decode peak 52434313
+scores: body 2000246 bytes, counted 68008639, decode peak 52433803
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s

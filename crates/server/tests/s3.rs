@@ -14,9 +14,11 @@
 //!
 //! MinIO on localhost says nothing about real S3: these tests check the rules of the code, not a real bucket.
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -44,8 +46,11 @@ macro_rules! ensure {
 
 // ---------- processes ----------
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").expect("a free port").local_addr().expect("address").port()
+/// The port in MinIO's line "API: http://127.0.0.1:PORT" (MinIO RELEASE.2025-10-15 with `--address 127.0.0.1:0`
+/// names the port it bound there).
+fn minio_port(line: &str) -> Option<u16> {
+    let url = line.split_once("API: ")?.1.split_whitespace().next()?;
+    url.strip_prefix("http://")?.parse::<std::net::SocketAddr>().ok().map(|a| a.port()).filter(|&p| p != 0)
 }
 
 fn wait_for(what: &str, secs: u64, mut ok: impl FnMut() -> Res<bool>) -> Res<()> {
@@ -89,17 +94,31 @@ impl Env {
         let _ = std::fs::remove_dir_all(&work);
         // A folder in the data folder is a bucket: no request needed to make one.
         std::fs::create_dir_all(work.join("minio").join(BUCKET)).map_err(|e| e.to_string())?;
-        let port = free_port();
         let log = std::fs::File::create(work.join("minio.log")).map_err(|e| e.to_string())?;
+        // MinIO chooses its port and names it in its log: no port chosen here can be taken first (`common`).
         let child = Command::new(minio)
-            .args(["server", "--address", &format!("127.0.0.1:{port}")])
+            .args(["server", "--address", "127.0.0.1:0"])
             .arg(work.join("minio"))
             .envs([("MINIO_ROOT_USER", USER), ("MINIO_ROOT_PASSWORD", PASS), ("MINIO_BROWSER", "off")])
             .stdout(log.try_clone().map_err(|e| e.to_string())?)
             .stderr(log)
             .spawn()
             .map_err(|e| format!("cannot start {}: {e}", minio.display()))?;
-        let env = Env { endpoint: format!("http://127.0.0.1:{port}"), work, minio: child, planted };
+        let mut env = Env { endpoint: String::new(), work, minio: child, planted };
+        let mut port = 0;
+        wait_for("MinIO to name its port", 30, || {
+            let log = std::fs::read_to_string(env.work.join("minio.log")).unwrap_or_default();
+            if let Some(p) = log.lines().find_map(minio_port) {
+                port = p;
+                return Ok(true);
+            }
+            match env.minio.try_wait() {
+                Ok(Some(status)) => Err(format!("MinIO ended ({status}): {log}")),
+                _ => Ok(false),
+            }
+        })
+        .map_err(|e| format!("{e}: {}", std::fs::read_to_string(env.work.join("minio.log")).unwrap_or_default()))?;
+        env.endpoint = format!("http://127.0.0.1:{port}");
         wait_for("MinIO to be ready", 30, || Ok(http(port, "GET", "/minio/health/ready", None).is_ok_and(|r| r.0 == 200)))?;
         // The health check can say ready before requests work: wait for a real one.
         let probe = env.bucket("probe")?;
@@ -139,11 +158,11 @@ impl Drop for Srv {
 impl Srv {
     /// Starts a server with `--s3 <prefix>` and `args`, and waits until it serves. Err: it ended; its output.
     fn start(env: &Env, name: &str, prefix: &str, args: &[&str]) -> Res<Srv> {
-        let (port, grpc, log) = (free_port(), free_port(), env.dir(&format!("{name}.log")));
+        let log = env.dir(&format!("{name}.log"));
         let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
         let child = Command::new(env!("CARGO_BIN_EXE_magpie-server"))
             .args(["--s3", &env.url(prefix), "--s3-endpoint", &env.endpoint])
-            .args(["--http-addr", &format!("127.0.0.1:{port}"), "--grpc-addr", &format!("127.0.0.1:{grpc}")])
+            .args(["--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"]) // its own ports: `common`
             .args(args)
             .envs([("AWS_ACCESS_KEY_ID", USER), ("AWS_SECRET_ACCESS_KEY", PASS), ("AWS_REGION", "us-east-1")])
             .envs(env.planted.as_ref().map(|bug| ("MAGPIE_S3_PLANT", bug)))
@@ -151,10 +170,12 @@ impl Srv {
             .stderr(out)
             .spawn()
             .map_err(|e| e.to_string())?;
-        let mut srv = Srv { child, port, log };
+        let mut srv = Srv { child, port: 0, log };
         let end = Instant::now() + Duration::from_secs(60);
         loop {
-            if http(port, "GET", "/healthz", None).is_ok_and(|r| r.0 == 200) {
+            // The start line names the ports the server bound.
+            if let Some((port, _)) = srv.output().lines().find_map(common::ports) {
+                srv.port = port;
                 return Ok(srv);
             }
             if let Some(status) = srv.child.try_wait().map_err(|e| e.to_string())? {

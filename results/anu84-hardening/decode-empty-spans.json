@@ -1,0 +1,4 @@
+{"test": "one OTLP/protobuf body of only empty spans, POST /v1/traces", "commit": "7c5a96c", "date": "2026-12-03T06:29:56Z",
+ "machine": "arm64, 24 GiB, 26.5.2",
+ "body_bytes": 16777194, "spans": 8388592, "http_status": 413, "answer_code": "TOO_MANY_SPANS",
+ "peak_footprint_bytes": 2267285520, "max_rss_bytes": 2277195776, "idle_peak_footprint_bytes": 17760736, "idle_max_rss_bytes": 28409856}

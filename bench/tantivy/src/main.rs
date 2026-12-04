@@ -10,7 +10,8 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::ops::Bound;
 use std::os::unix::fs::FileExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Instant;
 
 use serde::Deserialize;
@@ -25,6 +26,7 @@ use tantivy::schema::{
     Field, IndexRecordOption, NumericOptions, Schema, TextFieldIndexing, TextOptions, Value as _, FAST,
     INDEXED, STORED, TEXT,
 };
+use tantivy::index::SegmentComponent;
 use tantivy::store::{Compressor, ZstdCompressor};
 use tantivy::tokenizer::{LowerCaser, RemoveLongFilter, SimpleTokenizer, TextAnalyzer};
 use tantivy::{
@@ -147,8 +149,39 @@ fn dir_bytes(dir: &Path) -> u64 {
     fs::read_dir(dir).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum()
 }
 
+/// The peak resident set of this process (getrusage ru_maxrss, bytes on macOS): the engine runs in it. It counts mapped
+/// file pages too (the index is mmap'ed), so it is not the engine's own heap (docs/agents/lessons.md).
+fn peak_rss_bytes() -> u64 {
+    let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) };
+    let m = ru.ru_maxrss as u64;
+    if cfg!(target_os = "macos") { m } else { m * 1024 }
+}
+
+/// L of the disk contract: the files that meta.json names for its segments (IndexMeta::list_segment_files, tantivy
+/// 0.27.0 src/index/index_meta.rs), less the delete file of a segment with no deletes (it is listed but never written),
+/// as absolute paths. bench/fair-disk.mjs measures them at rest, each inode once; a missing one gives null. Not by the
+/// prefix of a file name: a file of a merged-away segment has a segment id too.
+fn named_files(index: &Index, dir: &Path) -> tantivy::Result<Vec<PathBuf>> {
+    let metas = index.load_metas()?;
+    let none: HashSet<PathBuf> = metas.segments.iter().filter(|s| !s.has_deletes()).map(|s| s.relative_path(SegmentComponent::Delete)).collect();
+    Ok(metas.list_segment_files().into_iter().filter(|f| !none.contains(f)).map(|f| dir.join(f)).collect())
+}
+
+/// One implementation of the disk walk for every harness: node bench/fair-disk.mjs (snapshot | fields), JSON out.
+fn disk_cli(args: &[&str]) -> Value {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fair-disk.mjs");
+    let out = Command::new("node").arg(&script).args(args).output().expect("node bench/fair-disk.mjs");
+    assert!(out.status.success(), "bench/fair-disk.mjs {:?} failed: {}", args.first(), String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
 fn ingest(data: &Path, dir: &Path, variant: &str) -> tantivy::Result<()> {
-    let _ = fs::remove_dir_all(dir);
+    // A load makes its folder and never deletes one (review RB1): a folder that exists is refused. bench/tantivy/run.sh
+    // gives a path in its own fresh run root.
+    if dir.exists() {
+        return Err(tantivy::TantivyError::InvalidArgument(format!("{} exists: refused (a load never deletes a folder; run bench/tantivy/run.sh)", dir.display())));
+    }
     fs::create_dir_all(dir)?;
     let fv = fair(variant);
     let sc = schema(fv.is_some());
@@ -259,11 +292,16 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> tantivy::Result<()> {
         w.wait_merging_threads()?;
     }
     let secs = t0.elapsed().as_secs_f64();
+    // The disk is measured at rest by `rest` (bench/fair-disk.mjs), once this process has exited (the writer is closed
+    // already: wait_merging_threads consumed it). W and A of the whole index folder; L = the segment files meta.json names.
+    let rest = json!({ "engine": "tantivy", "roots": [dir], "published": { "named_files": named_files(&index, dir)?,
+        "method": "st_size of the segment files meta.json names (IndexMeta::list_segment_files; the delete file only for a segment with deletes), each inode once" } });
 
     let stats = json!({
         "ingest_seconds": secs, "ingest_spans_per_sec": spans as f64 / secs, "spans": spans,
         "disk_bytes": dir_bytes(dir), "raw_bytes": raw_bytes, "segments": index.searchable_segment_metas()?.len(),
         "threads": threads, "writer_heap_bytes": WRITER_HEAP, "commits": commits, "shuffle_offset_scan_seconds": scan_seconds,
+        "ingest_peak_rss_bytes": peak_rss_bytes(), "rest": rest, "load_pid": std::process::id(),
     });
     println!("ingest {stats}");
     fs::write(dir.with_extension("ingest.json"), stats.to_string())?;
@@ -454,19 +492,9 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
     let open_ms = ms(t_open);
     let sc = index.schema();
     let span_fields = SpanFields::new(&sc, data);
-    // Disk, measured now (after the ingest process ended; opening a reader writes nothing). The directory is flat.
-    // live = the files of the segments that meta.json lists; store = every file of the index directory (meta.json,
-    // .managed.json, lock files, and any file the garbage collector has not removed yet).
-    let live_ids: Vec<String> = index.searchable_segment_metas()?.iter().map(|m| m.id().uuid_string()).collect();
-    let (mut disk_live, mut disk_store) = (0u64, 0u64);
-    for e in fs::read_dir(dir)? {
-        let e = e?;
-        let len = e.metadata()?.len();
-        disk_store += len;
-        if live_ids.iter().any(|id| e.file_name().to_string_lossy().starts_with(id.as_str())) {
-            disk_live += len;
-        }
-    }
+    let dir_s = dir.to_str().unwrap();
+    let snap_load = ing["snap"].clone(); // the at-rest snapshot of `rest`, run by run.sh between the load and this process
+    assert!(snap_load.is_object(), "no at-rest snapshot: run through bench/tantivy/run.sh");
     let f = |n: &str| sc.get_field(n).unwrap();
     let (input, output, trace_id, span_type, user_id, model, started) =
         (f("input"), f("output"), f("traceId"), f("spanType"), f("userId"), f("model"), f("startedAt"));
@@ -541,19 +569,14 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
         (median(&t), t[0], t.iter().cloned().fold(0.0, f64::max), total, err)
     };
     let runs: Vec<_> = (0..RUNS).map(|_| q4_run(&reader)).collect();
-    // same again with a doc store cache of 1 block per segment: spans that share a block still decompress it once,
-    // but nothing is left over from earlier runs. This is what a fetch of a trace not seen before costs.
-    let nocache: IndexReader =
-        index.reader_builder().reload_policy(ReloadPolicy::Manual).doc_store_cache_num_blocks(1).try_into()?;
-    let nc: Vec<f64> = (0..RUNS).map(|_| q4_run(&nocache).0).collect();
     let err = runs.iter().find_map(|r| r.4.clone());
     q.insert(
         "Q4".into(),
         json!({
             "ok": err.is_none(), "cold_ms": runs[0].0, "warm_ms": runs[1..].iter().map(|r| r.0).collect::<Vec<_>>(),
             "note": err.unwrap_or(format!(
-                "each value = median ms per trace over {} traces; every trace checked outside the timer: span count, traceId of each span, all 14 fields as JSON = truth bytes; input+output bytes read over all traces = {}; run 1: first trace {:.3} ms, slowest trace {:.3} ms; warm runs hit tantivy's doc store block cache (default 100 blocks per segment); with that cache set to 1 block per segment: median per trace {:.3} ms (median of runs 2-8)",
-                q4_traces.len(), runs[0].3, runs[0].1, runs[0].2, median(&nc[1..]))),
+                "each value = median ms per trace over {} traces; every trace checked outside the timer: span count, traceId of each span, all 14 fields as JSON = truth bytes; input+output bytes read over all traces = {}; run 1: first trace {:.3} ms, slowest trace {:.3} ms; warm runs hit tantivy's doc store block cache (default 100 blocks per segment); the time with that cache at 1 block is in q4_doc_cache_1_block (measured after Q8, outside the query sequence)",
+                q4_traces.len(), runs[0].3, runs[0].1, runs[0].2)),
         }),
     );
 
@@ -625,6 +648,18 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
         }),
     );
 
+    // A diagnostic, AFTER every query so it cannot change the warmth of a later one: Q4 again with a doc store cache of
+    // 1 block per segment (spans that share a block still decompress it once, nothing is left from earlier runs). This
+    // is what a fetch of a trace not seen before costs. Not a cache-off run of the table.
+    let nocache: IndexReader =
+        index.reader_builder().reload_policy(ReloadPolicy::Manual).doc_store_cache_num_blocks(1).try_into()?;
+    let nc: Vec<f64> = (0..RUNS).map(|_| q4_run(&nocache).0).collect();
+    let snap_queries = disk_cli(&["snapshot", "tantivy", "after-queries", r#"{"bytes":null,"reason":"not measured after the queries"}"#, dir_s]);
+    let disk = disk_cli(&["fields", &json!({
+        "snapshots": [snap_load, snap_queries],
+        "legacy": { "bytes": ing["disk_bytes"], "note": "lengths of every file of the index folder at the end of the ingest process" },
+    }).to_string()]);
+
     let doc_store = match &fv {
         None => "Doc store: LZ4, 16 KB blocks (tantivy default); all 14 span fields stored. input/output: default tokenizer (SimpleTokenizer + RemoveLongFilter 40 bytes + LowerCaser) with freqs, positions and field norms; startedAt indexed with field norms (INDEXED).".to_string(),
         Some(fv) => format!("Fair settings (ANU-70, sources in bench/tantivy/src/main.rs): doc store {} via IndexSettings (https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/index/index_meta.rs); all 14 span fields stored. input/output: explicit tokenizer SimpleTokenizer + RemoveLongFilter 256 bytes (the word length rule of Magpie; tantivy's default drops words of 40+ bytes) + LowerCaser, no stemmer or stop words; WithFreqsAndPositions; field norms off on input, output and startedAt (no query scores; https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/schema/text_options.rs).", fv.label),
@@ -649,17 +684,25 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> t
             },
             open_ms),
         "ingest_seconds": ing["ingest_seconds"], "ingest_spans_per_sec": ing["ingest_spans_per_sec"],
-        "disk_bytes": ing["disk_bytes"], "raw_bytes": ing["raw_bytes"], "segments": ing["segments"],
+        "raw_bytes": ing["raw_bytes"], "segments": ing["segments"],
         "spans": ing["spans"], "open_ms": open_ms,
+        "q4_doc_cache_1_block": { "median_ms_per_trace_runs_2_8": median(&nc[1..]), "note": "diagnostic after Q8: Q4 with a doc store cache of 1 block per segment; not in any query time" },
         // bench/fair.mjs fairFields: same keys and meanings
         "durability": "disk-synced",
         "durability_note": "Load acknowledged by IndexWriter::commit (one per 64 MiB of input + a final one). tantivy 0.27.0 MmapDirectory: every segment file is closed with File::sync_data (SafeFileWriter::terminate_ref), save_metas syncs the directory, then meta.json is written by atomic_write: temp file + sync_data + rename (https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/directory/mmap_directory/mod.rs, src/indexer/segment_updater.rs save_metas). On macOS Rust's sync_data is fcntl(F_FULLFSYNC) (https://github.com/rust-lang/rust/blob/1.99.1/library/std/src/sys/fs/unix.rs os_datasync; rustc 1.99.1 built this). Limit: the directory is not synced again after the rename of meta.json, so a machine crash right after the ack can come back at the commit before (no torn index; the files of the last commit are synced).",
-        "caches_off": [],
-        "caches_note": "tantivy 0.27.0 has no answer cache or query result cache (searcher and collectors compute each search; https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/collector/mod.rs). Data caches stay on: the doc store block cache (100 blocks per segment, default; Q4 note also gives the time with 1 block) and the OS page cache of the mmap files.",
-        "disk_live_bytes": disk_live, "disk_store_bytes": disk_store,
-        "disk_note": "measured by the query process before the queries. disk_live_bytes: the files of the segments listed in meta.json (postings, positions, terms, doc store, fast fields, field norms). disk_store_bytes: every file of the index directory (adds meta.json, .managed.json, lock files and files of merged-away segments not yet deleted). disk_bytes: the old key, all files of the directory at the end of the ingest process. File lengths, not allocated blocks.",
+        "caches_off": "nothing to turn off: tantivy 0.27.0 has no answer cache or query result cache (searcher and collectors compute each search; https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/collector/mod.rs). Data caches stay on: the doc store block cache (100 blocks per segment, default; q4_doc_cache_1_block gives the time with 1 block) and the OS page cache of the mmap files.",
+        "caches_checked": "nothing to read back: no answer cache exists in tantivy 0.27.0 (the harness builds every search itself)",
+        "runtime": { "host": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+            "memory": { "ingest_peak_rss_bytes": ing["ingest_peak_rss_bytes"], "query_peak_rss_bytes": peak_rss_bytes(),
+                "method": "getrusage ru_maxrss of the harness process, the engine runs in it; counts mapped file pages, not the engine heap; no memory cap is set (macOS has none per process)" } },
         "queries": q,
+        // the run this result belongs to (bench/fair-manifest.mjs checks it: review B4)
+        "fair_run": { "run_id": std::env::var("FAIR_RUN_ID").ok(), "config_sha256": std::env::var("FAIR_CONFIG_SHA256").ok() },
     });
+    let mut result = result;
+    for (k, v) in disk.as_object().unwrap() {
+        result[k] = v.clone();
+    }
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     for (k, v) in result["queries"].as_object().unwrap() {
         let warm: Vec<f64> = v["warm_ms"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
@@ -680,5 +723,76 @@ fn main() -> tantivy::Result<()> {
         Some("ingest") => ingest(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("query") => query(Path::new(&a[2]), Path::new(&a[3]), &a[4], &a[5], Path::new(&a[6])),
         _ => panic!("usage: ingest <data> <index> <variant> | query <data> <index> <variant> <profile> <out.json>"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The test's own folder (review FB1): made at once with a random name (tempfile: mkdir that fails when the name
+    /// exists), and only that folder is removed, when it drops, also after a panic. A folder that exists is never
+    /// reused or deleted.
+    fn own_dir(case: &str) -> tempfile::TempDir {
+        tempfile::Builder::new().prefix(&format!("tantivy-bench-{case}-")).tempdir().unwrap()
+    }
+
+    /// Review RB5: the load measures nothing itself: it leaves a rest plan (the named files, its pid), and
+    /// bench/fair-disk.mjs `rest` measures the index only after this process has exited.
+    #[test]
+    fn the_load_leaves_a_rest_plan_and_measures_nothing_itself() {
+        let own = own_dir("rest");
+        let base = own.path();
+        let data = base.join("data");
+        fs::create_dir_all(&data).unwrap();
+        let lines: Vec<String> = (0..3).map(|i| json!({
+            "traceId": "t1", "userId": "u1", "spanId": format!("s{i}"), "parentSpanId": if i == 0 { Value::Null } else { json!("s0") },
+            "name": "n", "spanType": if i == 0 { "agent_run" } else { "tool_call" }, "model": Value::Null,
+            "startedAt": 1_700_000_000_000i64 + i, "endedAt": 1_700_000_000_100i64 + i, "inputTokens": 1, "outputTokens": 1,
+            "error": Value::Null, "input": "hello world", "output": "bye" }).to_string()).collect();
+        fs::write(data.join("spans.ndjson"), lines.join("\n") + "\n").unwrap();
+        let dir = base.join("store");
+        ingest(&data, &dir, "fair-lz4").unwrap();
+        let ing: Value = serde_json::from_slice(&fs::read(dir.with_extension("ingest.json")).unwrap()).unwrap();
+        assert!(ing.get("disk_snapshot").is_none() && ing.get("snap").is_none(), "the load measured its own index while it held it");
+        assert_eq!(ing["load_pid"], json!(std::process::id()));
+        let named = ing["rest"]["published"]["named_files"].as_array().expect("a rest plan with the named files");
+        assert!(!named.is_empty() && named.iter().all(|f| Path::new(f.as_str().unwrap()).is_file()));
+    }
+
+    /// Review RB1: a load never deletes a folder it did not make: a folder that exists is refused and its files stay.
+    #[test]
+    fn a_load_never_deletes_a_folder_it_did_not_make() {
+        let own = own_dir("fresh");
+        let base = own.path();
+        let dir = base.join("store");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("sentinel"), "not yours").unwrap();
+        assert!(ingest(&base.join("no-data"), &dir, "fair-lz4").is_err(), "ingest must refuse a folder that exists");
+        assert!(dir.join("sentinel").is_file(), "ingest deleted a folder it did not make");
+    }
+
+    /// Review FB1: a test never deletes a folder it did not make. Folders at the names an earlier test run could have
+    /// left (the old `tantivy-bench-<case>-<pid>`, here with this process's pid) are made by this control, with a
+    /// marker; the two tests run, and every marker is still there after their own cleanup. The control removes only
+    /// what it made.
+    #[test]
+    fn the_tests_never_delete_a_folder_they_did_not_make() {
+        struct Planted(Vec<PathBuf>);
+        impl Drop for Planted {
+            fn drop(&mut self) { for p in &self.0 { let _ = fs::remove_dir_all(p); } }
+        }
+        let mut planted = Planted(Vec::new());
+        for case in ["rest", "fresh"] {
+            let p = std::env::temp_dir().join(format!("tantivy-bench-{case}-{}", std::process::id()));
+            fs::create_dir(&p).expect("the control makes its own folder; a folder of that name exists already: remove it by hand");
+            planted.0.push(p.clone());
+            fs::write(p.join("FOREIGN"), "left by an earlier run").unwrap();
+        }
+        the_load_leaves_a_rest_plan_and_measures_nothing_itself();
+        a_load_never_deletes_a_folder_it_did_not_make();
+        for p in &planted.0 {
+            assert!(p.join("FOREIGN").is_file(), "a test deleted {}, a folder it did not make", p.display());
+        }
     }
 }
