@@ -31,6 +31,7 @@ mod merge;
 mod owners;
 mod plan;
 mod percentile;
+#[doc(hidden)] pub mod piece_memory;
 mod prices;
 mod query;
 mod rollup;
