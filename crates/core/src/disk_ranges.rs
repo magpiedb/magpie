@@ -358,6 +358,16 @@ impl Slot {
     }
 }
 
+/// When an eviction stops: when a charge of this many bytes fits, or when the kept bytes are at most this.
+#[derive(Clone, Copy)]
+enum Until {
+    Room(usize),
+    Kept(usize),
+}
+
+/// The ranges one scan of an eviction picks.
+const PICK: usize = 32;
+
 struct Pending {
     start: usize,
     end: usize,
@@ -553,7 +563,7 @@ impl RangeCache {
             if let Some(c) = self.budget.try_charge(n) {
                 return Ok(c);
             }
-            if self.evict_one(st) {
+            if self.evict(st, Until::Room(n)) {
                 continue;
             }
             if self.budget.sweep() > 0 {
@@ -579,28 +589,54 @@ impl RangeCache {
         )
     }
 
-    /// Evicts the kept range that no reader holds and that was used least recently. False: there is none.
-    fn evict_one(&self, st: &mut State) -> bool {
-        let mut best: Option<(u64, FileId, usize)> = None;
-        for (f, r) in &st.files {
-            for (&s, slot) in &r.done {
-                if !slot.held() && best.is_none_or(|b| slot.tick < b.0) {
-                    best = Some((slot.tick, *f, s));
+    /// Evicts kept ranges that no reader holds, least recently used first, until `until` holds. One scan of the
+    /// slots picks the `PICK` oldest (in an array on the stack: no allocation); scans again while more are needed.
+    /// False: no range could be evicted.
+    fn evict(&self, st: &mut State, until: Until) -> bool {
+        let done = |st: &State| match until {
+            Until::Room(n) => self.budget.cap - self.budget.charged().min(self.budget.cap) >= n,
+            Until::Kept(k) => st.kept <= k,
+        };
+        let mut any = false;
+        while !done(st) {
+            // The oldest unheld slots, oldest first: (tick, file, start).
+            let mut pick = [(u64::MAX, FileId(0), 0usize); PICK];
+            let mut n = 0;
+            for (f, r) in &st.files {
+                for (&s, slot) in &r.done {
+                    if slot.held() || (n == PICK && slot.tick >= pick[PICK - 1].0) {
+                        continue;
+                    }
+                    let mut k = n.min(PICK - 1);
+                    while k > 0 && pick[k - 1].0 > slot.tick {
+                        pick[k] = pick[k - 1];
+                        k -= 1;
+                    }
+                    pick[k] = (slot.tick, *f, s);
+                    n = (n + 1).min(PICK);
+                }
+            }
+            if n == 0 {
+                return any;
+            }
+            for &(_, f, s) in &pick[..n] {
+                let slot = st.files.get_mut(&f).and_then(|r| r.done.remove(&s)).expect("picked above");
+                st.kept -= slot.charge.n;
+                add(&self.c.evicted, 1);
+                any = true;
+                // Nobody holds it (checked under the lock; no clone can be made without it): memory and charge go now.
+                drop(slot);
+                if done(st) {
+                    break;
                 }
             }
         }
-        let Some((_, f, s)) = best else { return false };
-        let slot = st.files.get_mut(&f).and_then(|r| r.done.remove(&s)).expect("found above");
-        st.kept -= slot.charge.n;
-        add(&self.c.evicted, 1);
-        // Nobody holds it (checked under the lock; no clone can be made without it): memory and charge go now.
-        drop(slot);
-        true
+        any
     }
 
     /// Evicts ranges no reader holds while the kept bytes are above `keep` (rule 6).
     fn trim(&self, st: &mut State) {
-        while st.kept > self.keep && self.evict_one(st) {}
+        self.evict(st, Until::Kept(self.keep));
     }
 
     /// Puts a built range into its file's index (rule 3).

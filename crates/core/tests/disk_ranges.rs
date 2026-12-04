@@ -491,6 +491,33 @@ fn pressure_evicts_only_ranges_that_no_reader_holds() {
     same(&held, 6, 0..len);
 }
 
+/// One large read among many small unheld ranges evicts as many as it needs, the oldest first, in batches; the
+/// newer ones stay findable.
+#[test]
+fn a_large_read_evicts_many_small_ranges_oldest_first() {
+    let _g = serial();
+    let small = 1000;
+    let budget = Budget::new(1000 * (small + ENTRY_COST) + FILE_COST);
+    let cache = RangeCache::new(&budget, budget.cap());
+    let (f, runs) = (FileId::new(), AtomicU64::new(0));
+    for i in 0..1000 {
+        drop(cache.read(f, i * 2 * small..i * 2 * small + small, plain(14, &runs)).unwrap());
+    }
+    assert_eq!(cache.counts().entries, 1000);
+    let big = 300 * (small + ENTRY_COST);
+    let b = cache.read(f, 10_000_000..10_000_000 + big, plain(14, &runs)).unwrap();
+    same(&b, 14, 10_000_000..10_000_000 + big);
+    let c = cache.counts();
+    assert_eq!(c.evicted, 301, "{c:?}"); // 300 for the bytes, one more for the entry cost of the big range
+    let before = runs.load(Ordering::Relaxed);
+    for i in 301..1000 {
+        drop(cache.read(f, i * 2 * small..i * 2 * small + small, plain(14, &runs)).unwrap());
+    }
+    assert_eq!(runs.load(Ordering::Relaxed), before, "the newer ranges stay");
+    drop(cache.read(f, 300 * 2 * small..300 * 2 * small + small, plain(14, &runs)).unwrap());
+    assert_eq!(runs.load(Ordering::Relaxed), before + 1, "range 300 was among the oldest: evicted");
+}
+
 /// A lease outlives every way out of the index: the file closed, the index cleared, the cache dropped. Its charge
 /// stays until the last slice goes, and a new read of the same range is a new copy, charged too.
 #[test]
@@ -1019,7 +1046,7 @@ mod real {
 
     /// Q1 to Q8 of the bench (bench/magpie/src/main.rs `query`, the same calls): for each, a hash of its answer (or
     /// of its error). The truth checks of the counts and lists run on the plain open.
-    pub fn queries(store: &Store, truth: &serde_json::Value) -> Vec<(String, String)> {
+    pub fn queries(store: &Store, truth: &serde_json::Value, tick: &mut dyn FnMut(&str)) -> Vec<(String, String)> {
         let needle = |k: &str| truth["needles"][k].as_str().unwrap().to_string();
         let (rare, common, phrase) = (needle("RARE"), needle("COMMON"), needle("PHRASE"));
         let agg_from = truth["params"]["AGG_FROM"].as_i64().unwrap();
@@ -1031,7 +1058,8 @@ mod real {
             out.push((id.to_string(), match a {
                 Ok(s) => sha(&s),
                 Err(e) => format!("error: {}", if e.to_string().contains("range cache") { "range cache refused" } else { "other" }),
-            }))
+            }));
+            tick(id);
         };
         put("Q1", store.count(&text(Text::words(&rare))).map(|n| n.to_string()));
         put("Q2", store.search(&text(Text::words(&common)), Sort::Newest, 50).map(|h| format!("{:?}", h.into_iter().map(|h| h.span_id).collect::<Vec<_>>())));
@@ -1087,7 +1115,7 @@ mod real {
         let truth: serde_json::Value = serde_json::from_slice(&std::fs::read(data.join("truth.json")).unwrap()).unwrap();
         let plain = Store::open_on(MmapDirectory::open(store_dir).unwrap(), MmapDirectory::open(store_dir.join("traces")).unwrap()).unwrap();
         check_truth(&plain, &truth);
-        let want = queries(&plain, &truth);
+        let want = queries(&plain, &truth, &mut |_| {});
         drop(plain);
         let mut report = serde_json::Map::new();
         report.insert("answers_plain_sha256".into(), sha(&format!("{want:?}")).into());
@@ -1109,12 +1137,41 @@ mod real {
             PEAK.store(base, Ordering::Relaxed);
             let store = Store::open_on(CachedDir::new(store_dir, &cache, l.clone(), &stats), CachedDir::new(&store_dir.join("traces"), &cache, l, &stats)).unwrap();
             let mut answers: Vec<Vec<(String, String)>> = vec![];
+            // Per query and repetition (one thread only): the reads of `.term`/`.fast`, the fills and the hits.
+            let per_query: Mutex<Vec<serde_json::Value>> = Mutex::default();
+            let at_open = {
+                let c = cache.counts();
+                (stats.reads.load(Ordering::Relaxed), c.fills, c.fill_bytes, c.hits_exact + c.hits_inside)
+            };
+            let last = Mutex::new(at_open);
             thread::scope(|s| {
-                let hs: Vec<_> = (0..threads).map(|_| s.spawn(|| (0..reps).map(|_| queries(&store, &truth)).collect::<Vec<_>>())).collect();
+                let hs: Vec<_> = (0..threads)
+                    .map(|_| {
+                        s.spawn(|| {
+                            (0..reps)
+                                .map(|rep| {
+                                    queries(&store, &truth, &mut |id| {
+                                        if threads > 1 {
+                                            return;
+                                        }
+                                        let c = cache.counts();
+                                        let now = (stats.reads.load(Ordering::Relaxed), c.fills, c.fill_bytes, c.hits_exact + c.hits_inside);
+                                        let mut l = last.lock().unwrap();
+                                        per_query.lock().unwrap().push(serde_json::json!({
+                                            "q": id, "rep": rep, "reads": now.0 - l.0, "fills": now.1 - l.1, "fill_bytes": now.2 - l.2, "hits": now.3 - l.3,
+                                        }));
+                                        *l = now;
+                                    })
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
                 for h in hs {
                     answers.extend(h.join().unwrap());
                 }
             });
+            let per_query = per_query.into_inner().unwrap();
             let peak_alloc = PEAK.load(Ordering::Relaxed) - base;
             let c = cache.counts();
             drop(store);
@@ -1149,6 +1206,8 @@ mod real {
                 "bytes_asked_in_reads": l(&stats.asked), "bytes_allowed_in_reads": l(&stats.allowed),
                 "process_alloc_peak_above_start": peak_alloc,
                 "seconds_not_a_timing": t0.elapsed().as_secs_f64(),
+                "reads_fills_fillbytes_hits_at_open": [at_open.0, at_open.1, at_open.2, at_open.3],
+                "per_query": per_query,
             });
             eprintln!("{name}: {row}");
             report.insert(name.into(), row);
