@@ -100,8 +100,11 @@ struct Bin {
 
 impl Drop for Bin {
     fn drop(&mut self) {
-        let _ = Command::new("kill").args(["-INT", &self.child.id().to_string()]).status();
-        let _ = self.child.wait();
+        // Only a server that still runs gets the signal: the number of one that ended can be another process now.
+        if let Ok(None) = self.child.try_wait() {
+            let _ = Command::new("kill").args(["-INT", &self.child.id().to_string()]).status();
+            let _ = self.child.wait();
+        }
     }
 }
 
@@ -116,6 +119,13 @@ impl Bin {
     /// Ends the server and gives its whole log.
     fn stop(mut self) -> String {
         let _ = Command::new("kill").args(["-INT", &self.child.id().to_string()]).status();
+        let _ = self.child.wait();
+        self.err.take().expect("the log").join().unwrap()
+    }
+
+    /// Ends the server at once (SIGKILL: no commit, no close) and gives its whole log.
+    fn kill(mut self) -> String {
+        let _ = self.child.kill();
         let _ = self.child.wait();
         self.err.take().expect("the log").join().unwrap()
     }
@@ -390,6 +400,69 @@ fn a_server_whose_store_cannot_open_for_writing_starts_read_only_and_recovers() 
     .is_some(), "{accepted} spans were accepted before the disk was full and 1 after: the store has {got}");
     let log = bin.stop();
     assert!(log.contains("The server starts read-only") && log.contains("writes are taken again"), "{log}");
+}
+
+/// A kill at the bad moment, with the reserve (the default): the server is killed (SIGKILL: no commit, no close)
+/// while its disk is nearly full and it refuses writes. The accepted spans that no commit held are in its log. The
+/// next start, on the disk as the kill left it, must be a start for writing with EVERY span that was answered `200`:
+/// the reserve is the room in which the open applies the log again and commits.
+#[test]
+fn a_server_killed_while_its_disk_is_nearly_full_starts_with_every_accepted_span() {
+    let disk = Disk::new("kill", 40);
+    let filler = disk.filler("filler", 14 << 20);
+    let store = disk.mnt.join("store");
+    let bin = Bin::start(&store, &[]);
+    let (refused, status, body) = write_until_refused(bin.http, 1);
+    let accepted = u64::from(refused - 1);
+    assert!(status == 503 && body.contains("DISK_FULL"), "the first refused write: {status} {body}");
+    drop(bin.kill());
+    let free = disk.free();
+    let bin = try_start(&store, &[]).unwrap_or_else(|log| panic!("the server did not start after the kill ({free} bytes free): {log}"));
+    assert_eq!(counted(bin.http), accepted, "the spans that were answered 200 before the kill ({free} bytes free at the start)");
+    std::fs::remove_file(&filler).unwrap();
+    let mut last = (0, String::new());
+    let back = within(90, || {
+        last = http(bin.http, "POST", "/v1/traces", &export(100_000, 2_000));
+        last.0 == 200
+    });
+    assert!(back.is_some(), "{} bytes are free again, and after 90 s a small write is still refused: {} {}", disk.free(), last.0, last.1);
+    assert!(within(30, || counted(bin.http) == accepted + 1).is_some(), "{accepted} spans before the kill and 1 after");
+    drop(bin.stop());
+}
+
+/// Two kills at bad moments in the hard case (no reserve). The first: right after the writer failed on the full
+/// disk, when a part of a record can be in the log and files of a commit that did not end are on the disk. The
+/// server must start on the full disk and answer queries. The second: at some moment in the 2.5 s after there is
+/// room again, while the server opens the store for writing by itself (before, in or after that open: the moment
+/// is another one in each run, and what must hold is the same). The start after it has EVERY span that was
+/// answered `200`: a recovery writes nothing of its own to the disk, so a kill in it is a kill of a server that
+/// starts.
+#[test]
+fn a_server_killed_after_its_writer_failed_and_killed_again_while_it_recovers_loses_no_accepted_span() {
+    let disk = Disk::new("kill-hard", 96);
+    let filler = disk.filler("filler", 70 << 20);
+    let store = disk.mnt.join("store");
+    let bin = Bin::start(&store, &["--min-free-mb", "0"]);
+    let (refused, status, body) = write_until_refused(bin.http, 1);
+    let accepted = u64::from(refused - 1);
+    assert!(status == 503 && !body.contains("DISK_FULL"), "with no reserve the disk itself refuses: {status} {body}");
+    drop(bin.kill());
+    let free = disk.free();
+    let bin = try_start(&store, &["--min-free-mb", "0"]).unwrap_or_else(|log| panic!("the server did not start on the full disk after the kill ({free} bytes free): {log}"));
+    let on_disk = counted(bin.http);
+    assert!(on_disk <= accepted, "the store has {on_disk} spans, {accepted} were accepted");
+    // Room again, and a kill while the server recovers.
+    std::fs::remove_file(&filler).unwrap();
+    let wait = u64::from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos() % 2_500);
+    std::thread::sleep(Duration::from_millis(wait));
+    let log = bin.kill();
+    println!("{accepted} accepted; {free} bytes free at the start on the full disk, {on_disk} spans in it; the second kill {wait} ms after there was room; the log until then:\n{log}");
+    let bin = try_start(&store, &["--min-free-mb", "0"]).unwrap_or_else(|log| panic!("the server did not start after the second kill: {log}"));
+    assert_eq!(counted(bin.http), accepted, "the spans that were answered 200 before the first kill");
+    assert_eq!(http(bin.http, "POST", "/v1/traces", &export(100_000, 2_000)).0, 200, "a write after the start with room");
+    assert!(within(30, || counted(bin.http) == accepted + 1).is_some(), "{accepted} spans before the kills and 1 after");
+    assert_eq!(http(bin.http, "GET", "/healthz", "").0, 200);
+    drop(bin.stop());
 }
 
 /// What makes room on a full disk works on a full disk: with the reserve (the default), a server whose disk is full

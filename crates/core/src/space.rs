@@ -51,7 +51,8 @@ const FRESH_MS: u64 = 50;
 const REAL: u64 = u64::MAX;
 
 /// (free, total) bytes of the volume that holds `dir`. Free: the blocks that a process with no special right can
-/// take (`f_bavail`).
+/// take (`f_bavail`). A volume that reports a size of 0 gives no numbers (some network and FUSE file systems, and
+/// the automount folders of macOS): an error, so its free space is "not known", never "none".
 #[cfg(unix)]
 pub(crate) fn volume(dir: &Path) -> std::io::Result<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
@@ -60,6 +61,9 @@ pub(crate) fn volume(dir: &Path) -> std::io::Result<(u64, u64)> {
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
         return Err(std::io::Error::last_os_error());
+    }
+    if st.f_blocks == 0 {
+        return Err(std::io::Error::other("the volume reports no size"));
     }
     // The block counts are 32 bits on macOS and 64 on Linux: `as u64` for both.
     let block = st.f_frsize as u64;
@@ -180,6 +184,20 @@ const OPEN_NEEDS: u64 = 1 << 20;
 /// None: the folder or its volume cannot be read.
 pub(crate) fn open_room(dir: &Path, min_free: Option<u64>) -> Option<(u64, u64)> {
     let (free, total) = volume(dir).ok()?;
+    let (log, unfinished) = log_and_unfinished(dir);
+    Some(open_sum(free, total, Space::new(dir, min_free, None).min(), log, unfinished))
+}
+
+/// `open_room` from its numbers: the free and all bytes of the volume, the reserve, the bytes of the write log, and
+/// the bytes of the segment files that no commit names.
+fn open_sum(free: u64, total: u64, min: u64, log: u64, unfinished: u64) -> (u64, u64) {
+    let reserve = min.max(total / SHARE).max(OPEN_NEEDS);
+    (free.saturating_add(unfinished), log.saturating_mul(OPEN_ROOM).saturating_add(reserve))
+}
+
+/// Of a store folder: (the bytes of its write log, the bytes of the segment files of both indexes that no commit
+/// names).
+fn log_and_unfinished(dir: &Path) -> (u64, u64) {
     let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
     let files = |d: &Path| std::fs::read_dir(d).map(|list| list.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
     let log: u64 = files(&dir.join("wal")).iter().filter(|p| p.extension().is_some_and(|x| x == "log")).map(|p| size(p)).sum();
@@ -194,9 +212,7 @@ pub(crate) fn open_room(dir: &Path, min_free: Option<u64>) -> Option<(u64, u64)>
         let segment = |p: &Path| p.file_name().and_then(|n| n.to_str()).and_then(|n| n.split('.').next()).filter(|stem| stem.len() == 32 && stem.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_string);
         files(index).iter().filter(|p| p.is_file() && segment(p).is_some_and(|stem| !living.contains(&stem))).map(|p| size(p)).sum()
     };
-    let have = free.saturating_add(unfinished(dir)).saturating_add(unfinished(&dir.join("traces")));
-    let reserve = Space::new(dir, min_free, None).min().max(total / SHARE).max(OPEN_NEEDS);
-    Some((have, log.saturating_mul(OPEN_ROOM).saturating_add(reserve)))
+    (log, unfinished(dir).saturating_add(unfinished(&dir.join("traces"))))
 }
 
 /// Has the volume of a store folder too little room to open the store for writing: under its reserve
@@ -276,5 +292,72 @@ mod tests {
         assert!(disk_full(&Error::Io(std::io::Error::from_raw_os_error(28))));
         assert!(disk_full(&Error::Io(std::io::Error::other("an append to x failed (No space left on device (os error 28)); a part of the record can be in the file"))));
         assert!(!disk_full(&Error::Io(std::io::Error::other("another writer has this store open"))) && !disk_full(&Error::ReadOnly));
+    }
+
+    /// A volume that reports a size of 0 has no numbers: its free space is not known, a store on it has no reserve
+    /// by default, and a reserve that was asked for refuses nothing (it cannot be measured). Without this rule a
+    /// store on such a volume refused every write. (macOS has one such volume at a fixed place: the automount
+    /// folder `/System/Volumes/Data/home`.)
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_volume_that_reports_no_size_has_no_reserve() {
+        let dir = Path::new("/System/Volumes/Data/home");
+        if !dir.is_dir() {
+            return; // not on this Mac
+        }
+        assert!(volume(dir).is_err(), "{:?}", volume(dir));
+        let by_default = Space::new(dir, None, None);
+        assert_eq!((by_default.min(), by_default.low(0)), (0, None));
+        by_default.room(0, 1 << 40).unwrap();
+        let asked = Space::new(dir, Some(1 << 30), None);
+        asked.room(1 << 30, 1 << 40).unwrap();
+        assert_eq!((asked.low(0), asked.refused(), asked.merge_room(0, 1 << 40)), (None, 0, true));
+        assert_eq!((open_room(dir, None), low_space(dir, None)), (None, None));
+    }
+
+    /// The room of an open for writing (`open_room`). It needs two times the bytes of the write log and the
+    /// reserve, which is at least 5% of the volume and 1 MiB. It has the free bytes and the bytes of the segment
+    /// files that no commit names, in both indexes. Other files do not count: a file of the log folder that is no
+    /// log file, the files of a segment of the last commit, a file that is no segment file.
+    #[test]
+    fn the_room_of_an_open() {
+        let dir = std::env::temp_dir().join(format!("magpie-space-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["wal", "traces"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let put = |name: &str, bytes: usize| std::fs::write(dir.join(name), vec![b'x'; bytes]).unwrap();
+        put("wal/00000001.log", 1_000);
+        put("wal/00000002.log", 500);
+        put("wal/00000003.tmp", 70);
+        let (living, other, third) = ("0".repeat(30) + "aa", "0".repeat(30) + "bb", "0".repeat(30) + "cc");
+        std::fs::write(dir.join("meta.json"), r#"{"segments":[{"segment_id":"00000000-0000-0000-0000-0000000000aa","max_doc":1}],"opstamp":1}"#).unwrap();
+        put(&format!("{living}.store"), 2_000);
+        put(&format!("{other}.store"), 3_000);
+        put(&format!("{other}.7.del"), 100);
+        put(".managed.json", 10);
+        put("store.json", 40);
+        std::fs::write(dir.join("traces/meta.json"), r#"{"segments":[],"opstamp":1}"#).unwrap();
+        put(&format!("traces/{third}.term"), 400);
+        assert_eq!(log_and_unfinished(&dir), (1_500, 3_500));
+        // A store folder with no index yet, and a folder that is not there.
+        assert_eq!((log_and_unfinished(&dir.join("wal")), log_and_unfinished(&dir.join("none"))), ((0, 0), (0, 0)));
+
+        const MIB: u64 = 1 << 20;
+        // (free, all, the reserve, the log, the files of no commit) -> (it has, it needs)
+        assert_eq!(open_sum(10 * MIB, 1_000 * MIB, 0, 1_500, 3_500), (10 * MIB + 3_500, 3_000 + 50 * MIB), "5% of the volume");
+        assert_eq!(open_sum(10 * MIB, 1_000 * MIB, 64 * MIB, 1_500, 0), (10 * MIB, 3_000 + 64 * MIB), "a reserve above 5%");
+        assert_eq!(open_sum(0, 10 * MIB, 0, 0, 0), (0, MIB), "at least 1 MiB");
+        assert_eq!(open_sum(u64::MAX, u64::MAX, u64::MAX, u64::MAX, u64::MAX), (u64::MAX, u64::MAX), "no overflow");
+        // The call reads the folder and its volume.
+        // (A system with no `statvfs` knows no volume: `open_room` is None there.)
+        if let Ok((_, total)) = volume(&dir) {
+            let (have, need) = open_room(&dir, Some(0)).unwrap();
+            assert_eq!(need, 3_000 + (total / SHARE).max(MIB));
+            assert!(have >= 3_500);
+            assert_eq!(open_room(&dir, Some(total)).unwrap().1, 3_000 + total, "the reserve of the store");
+        }
+        assert_eq!(open_room(&dir.join("none"), Some(0)), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

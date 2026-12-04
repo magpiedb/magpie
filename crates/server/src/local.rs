@@ -319,3 +319,57 @@ impl Local {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use magpiedb::{testing, DeleteTraces, Span};
+
+    use super::*;
+
+    /// A store folder of its own with one span of the user `ann`, and a `Local` on it with the reserve `min_free`.
+    fn local(tag: &str, min_free: u64) -> (std::path::PathBuf, Local) {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
+        let dir = std::env::temp_dir().join(format!("magpie-local-{tag}-{}-{nanos}", std::process::id()));
+        let st = Store::open(&dir, Options { min_free_bytes: Some(0), ..Default::default() }).unwrap();
+        let mut span = Span::new("t", "s", "model_generation", 4_000_000);
+        span.user_id = Some("ann".into());
+        st.write(vec![span]).unwrap();
+        st.close().unwrap();
+        let local = Local::open(&dir, Options { min_free_bytes: Some(min_free), ..Default::default() }).unwrap();
+        (dir, local)
+    }
+
+    /// Fails the writer of the store in use (the search of a delete fails: `testing::fail_deletes`).
+    fn fail(local: &Local) {
+        let store = local.get().unwrap();
+        testing::fail_deletes(&store, 1);
+        assert!(store.delete_traces(&DeleteTraces::UserId("ann".into())).is_err());
+        assert!(matches!(store.health(), Health::Failed(_)), "{:?}", store.health());
+    }
+
+    /// A store that cannot write is closed and opened again only when the volume has the room of an open
+    /// (`internals::open_room`: two times its write log and the reserve). With no room it stays as it is: a failed
+    /// store still answers queries from its last commit. Here "no room" is a reserve that no volume has; with no
+    /// reserve the same look opens the store again.
+    #[test]
+    fn a_store_that_cannot_write_is_not_closed_for_an_open_that_has_no_room() {
+        let (dir, no_room) = local("no-room", u64::MAX / 4);
+        fail(&no_room);
+        no_room.look();
+        let store = no_room.get().unwrap();
+        assert!(matches!(store.health(), Health::Failed(_)), "the failed store was closed for an open that has no room: {:?}", store.health());
+        assert_eq!(store.span_count(), 1, "it still answers queries");
+        assert_eq!(no_room.health(), (StatusCode::SERVICE_UNAVAILABLE, CANNOT_WRITE));
+        drop(store);
+        let _ = no_room.close();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let (dir, room) = local("room", 0);
+        fail(&room);
+        room.look();
+        assert_eq!(room.get().unwrap().health(), Health::Ok, "with room the look opens the store again");
+        assert_eq!(room.health(), (StatusCode::OK, HEALTHY));
+        room.close().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

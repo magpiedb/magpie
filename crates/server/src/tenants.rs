@@ -234,3 +234,40 @@ fn close(id: &str, s: Arc<Store>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use magpiedb::{testing, DeleteTraces, Span};
+
+    use super::*;
+
+    /// The store of a tenant whose writer failed is closed and opened again only when the volume has the room of an
+    /// open (`internals::open_room`). With no room (here: a reserve that no volume has) the next request gets the
+    /// failed store, which still answers queries; with no reserve it gets a new writer.
+    #[test]
+    fn a_failed_store_of_a_tenant_is_not_closed_for_an_open_that_has_no_room() {
+        for (min_free, opens_again) in [(u64::MAX / 4, false), (0, true)] {
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
+            let root = std::env::temp_dir().join(format!("magpie-tenants-room-{}-{nanos}", std::process::id()));
+            let st = Store::open(root.join("acme"), Options { min_free_bytes: Some(0), ..Default::default() }).unwrap();
+            let mut span = Span::new("t", "s", "model_generation", 4_000_000);
+            span.user_id = Some("ann".into());
+            st.write(vec![span]).unwrap();
+            st.close().unwrap();
+            let tenants = Tenants::new(&root, Options { min_free_bytes: Some(min_free), ..Default::default() }, 4).unwrap();
+            let store = tenants.get("acme", false).unwrap();
+            testing::fail_deletes(&store, 1);
+            assert!(store.delete_traces(&DeleteTraces::UserId("ann".into())).is_err());
+            assert!(matches!(store.health(), Health::Failed(_)), "{:?}", store.health());
+            drop(store); // no request holds it
+            let store = tenants.get("acme", false).unwrap();
+            assert_eq!(!matches!(store.health(), Health::Failed(_)), opens_again, "reserve {min_free}: {:?}", store.health());
+            if !opens_again {
+                assert_eq!(store.span_count(), 1, "the failed store still answers queries");
+            }
+            drop(store);
+            drop(tenants);
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
+}

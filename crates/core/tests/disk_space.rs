@@ -152,10 +152,57 @@ fn an_accepted_write_keeps_room_for_its_commit() -> Result<()> {
     assert_eq!(st.write(vec![sp("a", "s", 1, "ann", &text)])?, 1);
     let second = st.write(vec![sp("b", "s", 2, "bob", &text)]);
     assert!(full(&second), "512 KiB wait for their commit: 3.5 MiB are not room for 512 KiB more, got {second:?}");
+    // Also when the writer thread has taken the first span out of its queue and handed it to the index.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while testing::pending_bytes(&st)[0] != 0 {
+        assert!(std::time::Instant::now() < until, "the writer thread did not take the span: {:?}", testing::pending_bytes(&st));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(testing::pending_bytes(&st)[1] >= 512 << 10, "{:?}", testing::pending_bytes(&st));
+    let second = st.write(vec![sp("b", "s", 2, "bob", &text)]);
+    assert!(full(&second), "512 KiB are in the index and in no commit: 3.5 MiB are not room for 512 KiB more, got {second:?}");
     assert_eq!(st.health(), Health::LowSpace { free: 3 * MIB + MIB / 2, min: MIB }, "a write of that size would still be refused");
     st.commit()?;
     assert_eq!(st.health(), Health::Ok, "after the commit nothing waits");
     assert_eq!(st.write(vec![sp("b", "s", 2, "bob", &text)])?, 1);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// Merges wait for room (D-FULL-h). A merge writes its whole new segment before the old ones go, so a merge that
+/// starts under the reserve can fill the disk and take the room of the commits. With the reserve and not one byte
+/// more, thirteen commits of one span each leave thirteen segments (with room the rule joins eight neighbours).
+/// With room again the merges start by themselves at the next commit.
+#[test]
+fn under_the_reserve_no_merge_starts() -> Result<()> {
+    let d = dir("merges");
+    let st = Store::open(&d, opts(Durability::Os))?;
+    let segments = |st: &Store| st.segments().unwrap().iter().filter(|s| s.index == "spans").count();
+    let one_more = |n: i64, free_at_the_commit: Option<u64>| -> Result<()> {
+        testing::free_bytes(&st, Some(64 * MIB)); // room for the write
+        st.write(vec![sp(&format!("t{n}"), "s", 4_000_000 + n, "ann", "hello")])?;
+        testing::free_bytes(&st, free_at_the_commit); // the rule looks for merges in the commit
+        st.commit().map(drop)
+    };
+    for n in 0..12 {
+        one_more(n, Some(MIB))?;
+    }
+    // A merge of eight segments of one span each, had one started, has ended by now. The next commit shows the
+    // segments as they are (a store looks at its segments again in a commit).
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    one_more(12, Some(MIB))?;
+    assert_eq!((segments(&st), &testing::pending_bytes(&st)[2..]), (13, &[0, 0][..]), "a merge started with no room for it");
+    // The real volume: it has room.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut commits = 13;
+    while segments(&st) >= commits as usize {
+        assert!(std::time::Instant::now() < until, "with room again no merge ran: {} segments after {commits} commits", segments(&st));
+        one_more(commits, None)?;
+        commits += 1;
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(ids(&st).len(), commits as usize);
     st.close()?;
     std::fs::remove_dir_all(&d)?;
     Ok(())

@@ -11,20 +11,22 @@ repo, out = sys.argv[1], sys.argv[2]
 env = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk", CARGO_BUILD_JOBS="4")
 NICE = ["nice", "-n", "15"]
 RUNS = {
-    "core": ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "--test", "disk_space", "--", "--test-threads=2", "space::", "under_the", "a_store_opens", "an_accepted", "the_reserve", "a_write_on"],
-    "server": ["cargo", "test", "--release", "-p", "magpie-server", "--test", "disk_full", "--", "--test-threads=1"],
+    "core": ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "--test", "disk_space", "--", "--test-threads=2", "space::", "a_merge_with_no_room", "under_the", "a_store_opens", "an_accepted", "the_reserve", "a_write_on"],
+    "server": ["cargo", "test", "--release", "-p", "magpie-server", "--lib", "--test", "disk_full", "--", "--test-threads=1"],
 }
-STORE, SPACE, DELETE = "crates/core/src/store.rs", "crates/core/src/space.rs", "crates/core/src/store/delete.rs"
+STORE, SPACE, DELETE, MERGE = "crates/core/src/store.rs", "crates/core/src/space.rs", "crates/core/src/store/delete.rs", "crates/core/src/merge.rs"
 LIB, LOCAL, TENANTS = "crates/server/src/lib.rs", "crates/server/src/local.rs", "crates/server/src/tenants.rs"
 ROOM = "        self.room(bytes)?;\n        self.submit(bytes, record, op)?;"
 FALLBACK = "        if !(e.disk_full() || low.is_some()) {"
+OWN = "            Some(f) => f.space.room(f.pending(), (bytes as u64).saturating_mul(1 + COMMIT_ROOM)),"
+WAITING = "    let waiting = (*shared.queued.lock().unwrap() as u64).saturating_add(shared.indexed.load(Relaxed));"
 # (the bug, its edits, the runs)
 BUGS = [
     ("no reserve for spans: `write` and `upsert` do not ask for room", [(STORE, ROOM, "        self.submit(bytes, record, op)?;")], ["core", "server"]),
     ("no reserve for scores", [(STORE, "            self.room(SCORE_BYTES * n)?; // the reserve, as for spans\n", "")], ["core"]),
     ("a refused write is in the write log: the room is asked after the record is appended", [(STORE, ROOM, "        self.submit(bytes, record, op)?;\n        self.room(bytes)?;")], ["core"]),
-    ("the bytes that wait for their commit are not counted", [(STORE, "            Some(f) => f.space.room(f.pending(), bytes as u64),", "            Some(f) => f.space.room(0, bytes as u64),")], ["core", "server"]),
-    ("the bytes of the write itself are not counted", [(SPACE, "let (free, own) = (self.free(), bytes.saturating_mul(2));", "let (free, own) = (self.free(), bytes.saturating_mul(0));")], ["core"]),
+    ("the bytes that wait for their commit are not counted", [(STORE, OWN, OWN.replace("f.pending()", "0"))], ["core", "server"]),
+    ("the bytes of the write itself are not counted", [(STORE, OWN, OWN.replace("(bytes as u64).saturating_mul(1 + COMMIT_ROOM)", "0"))], ["core"]),
     ("a delete is refused under the reserve too", [(DELETE, "        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;\n        match what {", "        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;\n        self.room(1)?;\n        match what {")], ["core", "server"]),
     ("`health` does not see a writer that failed", [(STORE, "        if let Some(why) = f.shared.failed.lock().unwrap().clone() {\n            return Health::Failed(why);\n        }\n", "")], ["core", "server"]),
     ("`health` forgets the last refused write: a store that refuses writes says Ok", [(SPACE, ".saturating_add(self.margin.load(Relaxed))", "")], ["core"]),
@@ -37,14 +39,27 @@ BUGS = [
     ("the log has no line when the store cannot write", [(LOCAL, "                if state.said != Said::Cannot {", "                if false {")], ["server"]),
     ("the log has no line when the disk is nearly full", [(LOCAL, "                if state.said != Said::NearlyFull {", "                if false {")], ["server"]),
     ("the store of a tenant whose writer failed is not opened again", [(TENANTS, "                Health::Failed(_) => Arc::strong_count(s) == 1 && room(),", "                Health::Failed(_) => false,")], ["server"]),
+    ("the bytes that the writer thread has handed to the index, and that are in no commit, are not counted", [(STORE, WAITING, "    let waiting = *shared.queued.lock().unwrap() as u64;")], ["core"]),
+    ("a merge starts under the reserve: the store does not ask for its room", [(STORE, "        wanted == 0 || space.merge_room(pending(&shared), wanted.saturating_mul(MERGE_ROOM))", "        let _ = (&space, wanted);\n        true")], ["core"]),
+    ("the merge rule does not look at the room on the disk", [(MERGE, "                let start = room(running, wanted);", "                let start = room(running, wanted) || true;")], ["core"]),
+    ("an open on a full disk does not remove the files of no commit first", [(STORE, "        remove_unfinished(&tindex, &tpath, false)?;\n        remove_unfinished(&index, &path, false)?;\n", "")], ["server"]),
+    ("the room of an open does not count the write log", [(SPACE, "    (free.saturating_add(unfinished), log.saturating_mul(OPEN_ROOM).saturating_add(reserve))", "    (free.saturating_add(unfinished), log.saturating_mul(0).saturating_add(reserve))")], ["core"]),
+    ("the room of an open does not count the segment files that the open removes", [(SPACE, "    (free.saturating_add(unfinished), log.saturating_mul(OPEN_ROOM).saturating_add(reserve))", "    (free, log.saturating_mul(OPEN_ROOM).saturating_add(reserve))")], ["core"]),
+    ("the server closes a failed store for an open that has no room", [(LOCAL, "                if Instant::now() >= state.next && room {", "                if Instant::now() >= state.next || !room {")], ["server"]),
+    ("the failed store of a tenant is closed for an open that has no room", [(TENANTS, "                Health::Failed(_) => Arc::strong_count(s) == 1 && room(),", "                Health::Failed(_) => Arc::strong_count(s) == 1 || room(),")], ["server"]),
+    ("no repair before the read-only open: a store between its two commits is not opened read-only", [(LOCAL, "    let repaired = magpiedb::internals::repair(dir, opts);", "    let repaired: Result<(), magpiedb::Error> = Ok(());\n    let _ = opts;")], ["server"]),
+    ("a store that is held read-only is never opened for writing again", [(LOCAL, "        if matches!(self.slot.read().unwrap().as_ref().map(|s| s.health()), Some(Health::ReadOnly)) {\n            return match writer(&self.why) {", "        if matches!(self.slot.read().unwrap().as_ref().map(|s| s.health()), Some(Health::ReadOnly)) {\n            return match None::<Arc<Store>> {")], ["server"]),
 ]
 
 
-def run(names, keep=None):
+def run(names, keep=None, first=False):
     """-> ({run name: [failed tests] or None when the run passed}, compile error). `keep`: the output of a run that
-    failed goes to the file `<out>.<keep>.<run name>.txt` (a failure of the unchanged code must be read)."""
+    failed goes to the file `<out>.<keep>.<run name>.txt` (a failure of the unchanged code must be read). `first`:
+    stop after the first run that has a failed test (a planted bug is caught then; its other runs are not run)."""
     res = {}
     for name in names:
+        if first and any(res.values()):
+            break
         try:
             r = subprocess.run(NICE + RUNS[name], cwd=repo, env=env, capture_output=True, text=True, timeout=3000)
         except subprocess.TimeoutExpired:
@@ -65,7 +80,7 @@ only = [int(x) for x in os.environ.get("ONLY", "").split(",") if x]
 base, err = run(list(RUNS), "before")
 assert base is not None and not any(base.values()), f"the unchanged code does not pass: {base} {err}"
 rows = [{"what": "Bugs planted one at a time in the fix of the full disk (F-FULL) by results/disk-full/plant.py: it replaces `code` with `planted` in `file`, runs the runs of the bug, and puts the file back. The runs: "
-         + "; ".join(f"`{n}` ({' '.join(c)})" for n, c in RUNS.items()) + ". The unchanged code passed both before the first bug and after the last."}]
+         + "; ".join(f"`{n}` ({' '.join(c)})" for n, c in RUNS.items()) + ". The unchanged code passed both before the first bug and after the last. A bug is caught by the first of its runs that has a failed test; its other runs are then not run (`runs_not_run`)."}]
 for n, (bug, edits, names) in enumerate(BUGS, 1):
     if only and n not in only:
         continue
@@ -77,14 +92,14 @@ for n, (bug, edits, names) in enumerate(BUGS, 1):
     try:
         for file, src in after.items():
             open(os.path.join(repo, file), "w").write(src)
-        res, err = run(names)
+        res, err = run(names, first=True)
     finally:
         for file, src in before.items():
             open(os.path.join(repo, file), "w").write(src)
     assert res is not None, f"bug {n} does not compile:\n{err}"
     caught_by = {name: failed for name, failed in res.items() if failed}
     rows.append({"step": "full disk", "n": n, "bug": bug, "edits": [{"file": f, "code": c, "planted": p} for f, c, p in edits], "caught": bool(caught_by), "caught_by": caught_by,
-                 "runs_that_passed": [name for name, failed in res.items() if not failed]})
+                 "runs_that_passed": [name for name, failed in res.items() if not failed], "runs_not_run": [name for name in names if name not in res]})
     print(n, bug, "caught by " + ", ".join(f"{k} {v}" for k, v in caught_by.items()) if caught_by else "NOT CAUGHT", flush=True)
     with open(out, "w") as f:
         f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in rows)

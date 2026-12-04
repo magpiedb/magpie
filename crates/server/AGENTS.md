@@ -30,6 +30,10 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 - tonic 0.14.9 (read in its source): with `max_connection_age_grace` it closes at age + grace with no GOAWAY (an export in progress gets UNKNOWN); without it, it asks hyper to close gracefully, and hyper never ends a connection that sent half of its HTTP/2 preface. tokio `TcpStream::readable()` can be ready with no byte: use `peek`.
 - The macOS allocator keeps a freed very long `Vec` and does not use it again (F78): a memory measure of repeated requests can grow for that reason alone. Look at `vmmap --summary` (`MALLOC_LARGE (empty)`) before you blame the code.
 
+## A full disk (F-FULL)
+
+- The one local store of the binary is a `local::Local` (`Server::local`): the task of `main.rs` calls `look` once a second (the first look at once). A new owner of a store must do what it does, in this order: ask `internals::open_room` before it closes a store that cannot write (a failed store still answers queries); after an open for writing that failed, `local::open_read_only` (the repair alone, then read-only); log a change of state once, never per request. `/healthz` is `Server::health`: fixed texts only (the route is public). The design and the eight things that real disk images changed in it: `crates/core/docs/agent-storage.md`, "A full disk". Tests: `tests/disk_full.rs` (macOS, `hdiutil`).
+
 ## Routes and answers
 
 - A local read-only store answers writes with 503 (`store_that_cannot_write_gets_503`). Do not change how `Error::ReadOnly` maps. A read-only server on a bucket answers 405.
