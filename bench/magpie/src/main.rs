@@ -32,6 +32,7 @@ use magpiedb::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod gate6;
 mod pieces;
 mod repeats;
 
@@ -150,8 +151,14 @@ fn merge_to_one(dir: &Path, variant: &str) -> magpiedb::Result<Option<Value>> {
 
 /// MAGPIE_BENCH_PIECES=1 (`PIECES=1 bench/magpie/run.sh` sets it; only this binary reads it): the stores of this
 /// process open with `Options::pieces`, so a repeated piece of a long text is kept once, as a pointer (ANU-72).
+/// Strict (gate 6): unset or "0" is off, "1" is on, any other value stops the process, so a typo can never run a
+/// "pieces on" side with the option off.
 fn pieces() -> bool {
-    std::env::var_os("MAGPIE_BENCH_PIECES").is_some_and(|v| v == "1")
+    match std::env::var("MAGPIE_BENCH_PIECES").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("0") => false,
+        Ok("1") => true,
+        v => panic!("MAGPIE_BENCH_PIECES must be 0 or 1, not {v:?}"),
+    }
 }
 
 /// MAGPIE_MASK=<file>: the mask policy of the loads (`bench/magpie/run.sh` sets it from `MASK`). Not set: no mask.
@@ -320,8 +327,12 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let o = opts(variant, false);
     let heap = o.writer_heap_bytes;
     let durability = match o.durability { magpiedb::Durability::Os => "os", magpiedb::Durability::Disk => "disk", _ => "none" };
+    // A restart in the middle of a bulk load (gate 6, row F): MAGPIE_BENCH_REOPEN_AT=<n> commits, closes and opens the
+    // store again after the batch that brings the n-th span. The writer's counts before it are kept apart.
+    let reopen_at: Option<u64> = std::env::var("MAGPIE_BENCH_REOPEN_AT").ok().map(|v| v.parse().expect("MAGPIE_BENCH_REOPEN_AT: a number"));
+    let mut before_reopen: Option<Value> = None;
     let t0 = Instant::now();
-    let store = Store::open(dir, o)?;
+    let mut store = Store::open(dir, o)?;
     let mut r = BufReader::with_capacity(8 << 20, File::open(data.join("spans.ndjson"))?);
     let (mut spans, mut commits, mut uncommitted) = (0u64, 0u64, 0u64);
     let (mut batch, mut line) = (Vec::with_capacity(BATCH), String::new());
@@ -334,6 +345,13 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
             if uncommitted >= COMMIT_EVERY_BYTES {
                 store.commit()?;
                 (commits, uncommitted) = (commits + 1, 0);
+            }
+            if before_reopen.is_none() && reopen_at.is_some_and(|n| spans >= n) {
+                store.commit()?;
+                (commits, uncommitted) = (commits + 1, 0);
+                before_reopen = Some(json!({"at_spans": spans, "writer_counts": writer_counts(&store)}));
+                store.close()?;
+                store = Store::open(dir, opts(variant, false))?;
             }
         }
     }
@@ -354,6 +372,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
         "commits": commits, "writer_heap_bytes": heap, "peak_rss_bytes": rss, "mask": masked, "pieces": pieces(),
         "writer_counts": counts, "one_segment": one, "durability": durability, "rest": rest, "load_pid": std::process::id(),
+        "reopened": before_reopen, "pieces_default_build": magpiedb::testing::PIECES_DEFAULT,
     });
     println!("ingest {stats}");
     fs::write(dir.with_extension("ingest.json"), stats.to_string())?;
@@ -509,6 +528,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
         "commits": commit_ms.len(), "writer_heap_bytes": heap, "peak_rss_bytes": rss,
         "window": window, "commit_every": commit_every, "scores": finals, "mask": masked, "pieces": pieces(),
         "writer_counts": counts, "one_segment": one, "reopened_at_upserts": reopen_at, "writer_counts_before_the_reopen": before_reopen,
+        "pieces_default_build": magpiedb::testing::PIECES_DEFAULT,
         "commit_ms": { "first_quarter_avg": avg(&commit_ms[..q.max(1)]), "last_quarter_avg": avg(&commit_ms[commit_ms.len() - q.max(1)..]),
                        "max": commit_ms.iter().cloned().fold(0.0, f64::max), "all": commit_ms },
     });
@@ -694,6 +714,10 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     let q5_user = truth["params"]["Q5_USER"].as_str().unwrap().to_string();
     let q7_model = truth["params"]["Q7_MODEL"].as_str().unwrap().to_string();
 
+    // Gate 6: a query process that was told a side (MAGPIE_BENCH_PIECES set) must run on a store loaded with it.
+    if std::env::var_os("MAGPIE_BENCH_PIECES").is_some() && ing["pieces"] != json!(pieces()) {
+        panic!("MAGPIE_BENCH_PIECES={} but the store was loaded with pieces={}", pieces() as u8, ing["pieces"]);
+    }
     let q4_ref = Q4Ref::load(data); // read before any timer starts
     let t_open = Instant::now();
     let store = Store::open(dir, opts(variant, true))?;
@@ -1204,6 +1228,8 @@ fn main() -> magpiedb::Result<()> {
             Ok(())
         }
         Some("query-extra") => query_extra(Path::new(&a[2]), Path::new(&a[3]), &a[4], Path::new(&a[6])),
+        // Gate 6 (bench/gate6): the kinds, reads, upserts and reader states, each checked against an oracle.
+        Some(c) if c.starts_with("g6-") => gate6::main(&a[1..], |v, ro| opts(v, ro)),
         _ => panic!("usage: ingest <data> <store> <variant> | live <data> <store> <variant> | query <data> <store> <variant> <profile> <out.json> | extra <data> <store> <variant> | query-extra <data> <store> <variant> <profile> <out.json>"),
     }
 }

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "magpie-gate6-manifest/1",
+  "title": "Gate 6 run manifest (written once by bench/gate6/run.py prepare; read-only; its sha256 is beside it)",
+  "type": "object",
+  "required": ["schema", "run_id", "created_at", "work", "dry", "git", "host", "tools", "runner", "rules", "config", "binaries", "inputs", "cases", "need_bytes", "groups", "blocked", "order"],
+  "properties": {
+    "schema": {"const": "magpie-gate6-manifest/1"},
+    "run_id": {"type": "string", "description": "also in <work>/.gate6-owned and in the token of every folder the runner made"},
+    "created_at": {"type": "string"},
+    "work": {"type": "string", "description": "absolute; outside the checkout; every path the runner deletes is below it"},
+    "dry": {"type": "boolean", "description": "true: tiny settings, pre-flight not enforced, no number is a result"},
+    "git": {"type": "object", "required": ["commit", "dirty"]},
+    "host": {"type": "object", "required": ["os", "cpus", "memsize", "power"]},
+    "tools": {"type": "object", "required": ["rustc", "cargo", "node", "python", "sdkroot", "cargo_lock_sha256"]},
+    "runner": {"type": "object", "required": ["run_py_sha256", "bench_sha256"], "description": "a stage refuses when run.py is not this file"},
+    "rules": {"type": "object", "required": ["sha256", "frozen"], "description": "bench/gate6/rules.json as frozen before the first trial"},
+    "config": {
+      "type": "object",
+      "required": ["bin_dir", "data_root", "variant", "profiles", "load_rounds", "query_rounds", "query_repeats", "seed", "spans", "scale_spans",
+                   "scale_min_free_gb", "stress_secs", "bigtrace_args", "upserts_args", "per_kind", "max_load", "step_cap_seconds", "dry"]
+    },
+    "binaries": {
+      "type": "object",
+      "required": ["magpie-bench", "magpie-scale", "magpie-stress", "magpie-server"],
+      "additionalProperties": {"type": "object", "required": ["path", "sha256", "bytes"]}
+    },
+    "inputs": {
+      "type": "object",
+      "description": "per data set: spans.ndjson, truth.json, q4-ref.ndjson (+ extra.ndjson, truth-extra.json for small/heavy)",
+      "additionalProperties": {"type": "object", "additionalProperties": {"type": "object", "required": ["path", "sha256", "bytes", "lines", "mtime"]}}
+    },
+    "cases": {
+      "type": "object",
+      "description": "PRIVATE files under <work>/private (words and ids of the data); only their path, sha256 and counts per kind here",
+      "additionalProperties": {"type": "object", "required": ["path", "sha256", "per_kind"]}
+    },
+    "need_bytes": {"type": "integer"},
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["group", "pairs", "cleanup"],
+        "properties": {
+          "pairs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["pair_id", "stage", "row", "profile", "round", "order", "kind", "trials"],
+              "properties": {
+                "order": {"type": "array", "minItems": 2, "maxItems": 2},
+                "trials": {
+                  "type": "object",
+                  "required": ["off", "on"],
+                  "additionalProperties": {
+                    "type": "object",
+                    "required": ["dir", "steps", "expect"],
+                    "properties": {"steps": {"type": "array", "items": {"type": "object", "required": ["id", "argv", "env", "timed"]}}}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "blocked": {"type": "array", "items": {"type": "object", "required": ["row", "stage", "blocker"]}},
+    "order": {"type": "string"}
+  }
+}
