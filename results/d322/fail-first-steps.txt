@@ -1,0 +1,5 @@
+1. the tests on the engine of 40d2831: exit 101 (101: tests failed)
+2a. the build of 40d2831 made the store: exit 0
+2b. the build of 40d2831 opens its own store: exit 101 (101: it does not open)
+2c. the build of this branch opens the store of 40d2831: exit 0 (0: it opens)
+script exit 0

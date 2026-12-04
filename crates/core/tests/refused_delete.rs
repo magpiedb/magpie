@@ -3,8 +3,9 @@
 //! open applies a delete that a caller was told is refused (docs/agent-storage.md, "A delete whose query is refused").
 //!
 //! The first test is the reproduction, ported from `tests/limit.rs` of the branch `t3/gate-5` (there ignored). It and
-//! the other tests above the line "the test switch" use the real word limit and the public calls only: each of them
-//! but the last failed on `main` at `40d2831` (docs/FINDINGS.md, F-D322).
+//! the other tests above the line "the test switch" use the real word limit and the public calls only. Five of them
+//! failed on `main` at `40d2831` (`results/d322/on-main-the-tests.txt`, by `results/d322/fail-first.sh`);
+//! `no_value_of_a_filter_fails_the_writer` passes on both, as a control (docs/FINDINGS.md, F-D322).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
