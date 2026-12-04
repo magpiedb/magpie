@@ -1,0 +1,90 @@
+[
+  {
+    "answer": "Ok(20283)",
+    "count_off_ms": 145.543584,
+    "count_on_ms": 6202.761917,
+    "empty": 0,
+    "fields_asked": 8,
+    "legal": 8,
+    "limit_ms": 44.012625,
+    "query": "Contains(\"ion of\")",
+    "refused": 0
+  },
+  {
+    "answer": "Ok(35601)",
+    "count_off_ms": 339.421958,
+    "count_on_ms": 6984.523417,
+    "empty": 0,
+    "fields_asked": 8,
+    "legal": 8,
+    "limit_ms": 49.689999,
+    "query": "Contains(\"ing to\")",
+    "refused": 0
+  },
+  {
+    "answer": "Ok(6265)",
+    "count_off_ms": 227.583958,
+    "count_on_ms": 7742.793208,
+    "empty": 0,
+    "fields_asked": 8,
+    "legal": 8,
+    "limit_ms": 47.997876,
+    "query": "Contains(\"tion of the\")",
+    "refused": 0
+  },
+  {
+    "answer": "Err(\"invalid query: text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. Make the first or the last piece longer, or search one piece alone\")",
+    "count_off_ms": 41.897749999999995,
+    "count_on_ms": 29.945249999999998,
+    "empty": 0,
+    "fields_asked": 8,
+    "legal": 6,
+    "limit_ms": 64.511834,
+    "query": "Contains(\"e a\")",
+    "refused": 2
+  },
+  {
+    "answer": "Ok(9429)",
+    "count_off_ms": 151.27475,
+    "count_on_ms": 12209.843208,
+    "empty": 0,
+    "fields_asked": 8,
+    "legal": 8,
+    "limit_ms": 96.710042,
+    "query": "Contains(\"rror: no\")",
+    "refused": 0
+  },
+  {
+    "answer": "Ok(95117)",
+    "count_off_ms": 510.622333,
+    "count_on_ms": 14442.75325,
+    "empty": 0,
+    "fields_asked": 8,
+    "legal": 8,
+    "limit_ms": 7.413459,
+    "query": "Prefix(\"the s\")",
+    "refused": 0
+  },
+  {
+    "answer": "Ok(12344)",
+    "count_off_ms": 231.37254199999998,
+    "count_on_ms": 7680.306041,
+    "empty": 0,
+    "fields_asked": 8,
+    "legal": 8,
+    "limit_ms": 4.887251,
+    "query": "Prefix(\"in the c\")",
+    "refused": 0
+  },
+  {
+    "answer": "Ok(27551)",
+    "count_off_ms": 27.441750000000003,
+    "count_on_ms": 7261.585292000001,
+    "empty": 0,
+    "fields_asked": 8,
+    "legal": 8,
+    "limit_ms": 0.290916,
+    "query": "Prefix(\"def get_\")",
+    "refused": 0
+  }
+]
