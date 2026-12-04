@@ -70,7 +70,8 @@ export interface Bucket {
 }
 
 export interface TraceStats {
-  count: number;
+  /** Every matching trace, when all were read (`complete`); null when the server stopped at its cap. */
+  count: number | null;
   scanned: number;
   complete: boolean;
   failed: number;

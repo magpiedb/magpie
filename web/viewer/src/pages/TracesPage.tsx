@@ -78,7 +78,7 @@ export function TracesPage() {
   const listCount = list.data?.pages[0]?.count;
   const stats = useQuery({
     queryKey: ['stats', search, listCount],
-    queryFn: ({ signal }) => api<TraceStats>('/v1/traces/stats', { query: traceQuery(search, Date.now()), bars: 48 }, signal),
+    queryFn: ({ signal }) => api<TraceStats>('/v1/traces/stats', { query: traceQuery(search, Date.now()), bars: 49 }, signal),
     enabled: listCount !== undefined,
     placeholderData: keepPreviousData,
     refetchInterval: refetchInterval ? 60_000 : false,
@@ -115,8 +115,9 @@ export function TracesPage() {
   const st = stats.data;
   const summaryTitle = !st
     ? ''
-    : !st.complete
-      ? `For the newest ${int(st.scanned)} of the ${int(st.count)} ${narrowed ? 'matching ' : ''}traces`
+    : !st.complete || st.count === null
+      ? // The server read the newest traces up to its cap and did not count the rest (D-ui-9): the count of the list.
+        `For the newest ${int(st.scanned)} of the ${int(count ?? st.scanned)} ${narrowed ? 'matching ' : ''}traces`
       : narrowed
         ? `For the ${int(st.count)} matching trace${st.count === 1 ? '' : 's'}`
         : `For ${st.count === 1 ? 'the' : `all ${int(st.count)}`} trace${st.count === 1 ? '' : 's'}${rangeWords(search)}`;
@@ -139,7 +140,7 @@ export function TracesPage() {
         <div className="pt-6">
           <Problem error={stats.error} />
         </div>
-      ) : st && st.count > 0 ? (
+      ) : st && st.scanned > 0 ? (
         <Summary stats={st} title={summaryTitle} endsNow={!!search.range && search.range !== 'all' && search.range !== 'custom'} />
       ) : (
         <div className="h-9" />

@@ -190,8 +190,8 @@ async fn find_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) 
 async fn trace_stats(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<crate::stats::Stats> {
     let crate::stats::StatsIn { query, bars } = parse(&body)?;
     let bars = bars.unwrap_or(crate::stats::DEFAULT_BARS);
-    if !(1..=crate::stats::MAX_BARS).contains(&bars) {
-        return Err(bad(format!("bars must be from 1 to {}", crate::stats::MAX_BARS)));
+    if !(crate::stats::MIN_BARS..=crate::stats::MAX_BARS).contains(&bars) {
+        return Err(bad(format!("bars must be from {} to {}", crate::stats::MIN_BARS, crate::stats::MAX_BARS)));
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     Ok(Json(srv.query(tenant(&h)?, move |s| crate::stats::compute(s, &query, bars, now)).await??))

@@ -194,7 +194,7 @@ async function demoChecks(base, scheme) {
 
   // The list: the counts and the numbers of the summary are those of the API.
   const all = await api(base, '/v1/traces/find', { limit: 0 });
-  const stats = await api(base, '/v1/traces/stats', { query: { filter: {} }, bars: 48 });
+  const stats = await api(base, '/v1/traces/stats', { query: { filter: {} }, bars: 49 });
   await page.getByTestId('trace-row').first().waitFor();
   check((await text(page, 'list-subtitle')) === `${all.count.toLocaleString('en-US')} traces`, `subtitle ${await text(page, 'list-subtitle')} for ${all.count}`);
   check((await text(page, 'stat-failed')).startsWith(String(stats.failed)), `failed: ${await text(page, 'stat-failed')} vs ${stats.failed}`);

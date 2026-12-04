@@ -145,7 +145,7 @@ fn over_the_cap_the_newest_traces_count() {
     let dir = temp("cap");
     let store = store(&dir);
     let s = stats::compute_with(&store, &TraceQuery::default(), 48, 0, 15).unwrap();
-    assert_eq!((s.count, s.scanned, s.complete), (40, 15, false));
+    assert_eq!((s.count, s.scanned, s.complete), (None, 15, false), "no count when the reading stopped at the cap");
     // The newest 15 are traces 25 to 39: 25, 30 and 35 failed; 39 has no end.
     assert_eq!((s.failed, s.ended), (3, 14));
     assert_eq!(s.from, Some(T0 + 25 * 7 * MIN));
@@ -155,7 +155,10 @@ fn over_the_cap_the_newest_traces_count() {
     let s = stats::compute_with(&store, &TraceQuery::default(), 48, 0, 39).unwrap();
     assert_eq!((s.scanned, s.complete), (39, false));
     let s = stats::compute_with(&store, &TraceQuery::default(), 48, 0, 1000).unwrap();
-    assert_eq!((s.scanned, s.complete), (40, true));
+    assert_eq!((s.count, s.scanned, s.complete), (Some(40), 40, true));
+    // Exactly the cap, and nothing older: complete.
+    let s = stats::compute_with(&store, &TraceQuery::default(), 48, 0, 40).unwrap();
+    assert_eq!((s.count, s.scanned, s.complete), (Some(40), 40, true));
     Arc::try_unwrap(store).ok().unwrap().close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -171,7 +174,7 @@ fn a_window_with_a_start_ends_now() {
     assert_eq!((s.from, s.to, s.bucket_ms, s.buckets.len()), (Some(T0), Some(now), Some(30 * MIN), 48));
     // A start after now: no window.
     let s = stats::compute_with(&store, &q, 48, T0 - 1, stats::MAX_TRACES).unwrap();
-    assert_eq!((s.bucket_ms, s.buckets.len(), s.count), (None, 0, 40));
+    assert_eq!((s.bucket_ms, s.buckets.len(), s.count), (None, 0, Some(40)));
     Arc::try_unwrap(store).ok().unwrap().close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -183,7 +186,7 @@ async fn bad_requests_and_keys() {
     let dir = temp("bad");
     let store = store(&dir);
     let app = Server::new(store.clone(), 1 << 20).http();
-    for body in [r#"{"bars": 0}"#, r#"{"bars": 201}"#, r#"{"secretvalue42": 1}"#, r#"{"query": {"secretvalue42": 1}}"#, r#"{"query": {"filter": {"from": "secretvalue42"}}}"#, "[1, 2"] {
+    for body in [r#"{"bars": 0}"#, r#"{"bars": 1}"#, r#"{"bars": 201}"#, r#"{"secretvalue42": 1}"#, r#"{"query": {"secretvalue42": 1}}"#, r#"{"query": {"filter": {"from": "secretvalue42"}}}"#, "[1, 2"] {
         let (status, v) = post(&app, "/v1/traces/stats", body, None).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {v}");
         assert!(!v.to_string().contains("secretvalue42"), "{body}: {v}");
@@ -200,6 +203,106 @@ async fn bad_requests_and_keys() {
     assert_eq!(post(&app, "/v1/traces/stats", "{}", Some("mgp_wrong")).await.0, StatusCode::UNAUTHORIZED);
     let (status, v) = post(&app, "/v1/traces/stats", "{}", Some(&key)).await;
     assert_eq!((status, v["count"].as_u64()), (StatusCode::OK, Some(40)));
+    drop(app);
+    Arc::try_unwrap(store).ok().unwrap().close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A store of `recent` matching traces (one a minute, ending at `end`) and `old` more matching traces a year before.
+fn refund_store(dir: &PathBuf, recent: i64, old: i64, end: i64) -> Arc<Store> {
+    let store = Store::open(dir.join("store"), Options { durability: Durability::None, commit_interval: None, ..Options::default() }).unwrap();
+    let mut spans = Vec::new();
+    let mut add = |id: String, start: i64| {
+        spans.push(json!({"traceId": id, "spanId": "root", "kind": "agent_run", "startedAt": start, "endedAt": start + 1000, "input": "q"}));
+        spans.push(json!({"traceId": id, "spanId": "child", "parentSpanId": "root", "kind": "model_generation", "startedAt": start + 10,
+            "endedAt": start + 500, "input": "where is my refund", "inputTokens": 3}));
+    };
+    for i in 0..recent {
+        add(format!("r{i:05}"), end - (i + 1) * MIN);
+    }
+    for i in 0..old {
+        add(format!("o{i:05}"), end - 365 * 24 * 60 * MIN - i * MIN);
+    }
+    store.write(spans.into_iter().map(|v| serde_json::from_value::<Span>(v).unwrap())).unwrap();
+    store.commit().unwrap();
+    Arc::new(store)
+}
+
+/// The cap bounds the work, not only the answer (review of 4159e69, item 1): a store with 3,000 more matching traces
+/// (a year older) costs the engine exactly as much as one without them, and the counted matches stay near the cap.
+/// Before the fix, the first call counted every match (300 against 3,300).
+#[test]
+fn a_store_with_more_matches_does_no_more_work() {
+    let end = T0 + 30 * 24 * 60 * MIN;
+    let q: TraceQuery = serde_json::from_value(json!({"anySpan": [{"text": {"words": "refund"}}]})).unwrap();
+    let mut seen = Vec::new();
+    for (name, old) in [("work-a", 0), ("work-b", 3000)] {
+        let dir = temp(name);
+        let store = refund_store(&dir, 300, old, end);
+        let (s, work) = stats::compute_counted(&store, &q, 48, end, 100).unwrap();
+        assert_eq!((s.scanned, s.complete, s.count), (100, false, None), "{name}");
+        // The newest 100: from 100 minutes before the end.
+        assert_eq!(s.from, Some(end - 100 * MIN), "{name}");
+        seen.push((work, s.input_tokens, s.failed));
+        Arc::try_unwrap(store).ok().unwrap().close().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    assert_eq!(seen[0], seen[1], "the same work and the same numbers with 3,000 more old matches");
+    assert!(seen[0].0.counted < 300, "counted {:?}: the work stops near the cap", seen[0].0);
+    // And with no cap in the way, every match is read and counted once per window.
+    let dir = temp("work-c");
+    let store = refund_store(&dir, 300, 3000, end);
+    let (s, work) = stats::compute_counted(&store, &q, 48, end, 100_000).unwrap();
+    assert_eq!((s.scanned, s.complete, s.count), (3300, true, Some(3300)));
+    assert!(work.counted >= 3300, "{work:?}");
+    Arc::try_unwrap(store).ok().unwrap().close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The bound that the windows put on span conditions changes no answer: for queries with span conditions at every
+/// place (top, root, `and`, `or`, `not`), the read traces are those of `/v1/traces/find`.
+#[test]
+fn the_windows_give_the_answer_of_find() {
+    let dir = temp("windows");
+    let store = store(&dir);
+    let now = T0 + 300 * MIN;
+    for q in [
+        json!({"anySpan": [{"text": {"words": "refund"}}]}),
+        json!({"root": {"kind": "agent_run"}, "anySpan": [{"kind": "model_generation", "hasError": true}]}),
+        json!({"filter": {"or": [{"anySpan": [{"text": {"words": "refund"}}]}, {"hasError": true}]}}),
+        json!({"filter": {"not": {"anySpan": [{"text": {"words": "refund"}}]}}}),
+        json!({"filter": {"and": [{"anySpan": [{"text": {"words": "hello"}}]}], "from": T0 + 50 * MIN, "to": T0 + 200 * MIN}}),
+    ] {
+        let q: TraceQuery = serde_json::from_value(q).unwrap();
+        let (n, failed, p50, p95, input, output, cost, mut starts) = expected(&store, &q);
+        let (s, _) = stats::compute_counted(&store, &q, 48, now, 100_000).unwrap();
+        assert_eq!((s.count, s.scanned, s.failed, s.duration_p50_ms, s.duration_p95_ms), (Some(n), n, failed, p50, p95), "{q:?}");
+        assert_eq!((s.input_tokens, s.output_tokens, s.cost_nanos), (input, output, cost), "{q:?}");
+        starts.sort();
+        assert_eq!(s.buckets.iter().map(|b| b.count).sum::<u64>(), starts.len() as u64, "{q:?}");
+    }
+    Arc::try_unwrap(store).ok().unwrap().close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Never more bars than asked (review of 4159e69, item 5): a window that is not on the grid of its width got one more
+/// bucket (49 for 48: the review's request).
+#[tokio::test]
+async fn never_more_bars_than_asked() {
+    let dir = temp("bars");
+    let store = store(&dir);
+    let app = Server::new(store.clone(), 1 << 20).http();
+    for (from, to, bars) in [(1i64, 86_400_001i64, 48u32), (T0 + 1, T0 + 86_400_001, 48), (T0 + 7, T0 + 3_600_007, 12), (0, 1, 2), (-1, 1, 2), (T0 - 5, T0 + 7 * 24 * 60 * MIN, 48), (T0 + 1, T0 + 86_400_001, 49)] {
+        let (status, v) = post(&app, "/v1/traces/stats", &json!({"query": {"filter": {"from": from, "to": to}}, "bars": bars}).to_string(), None).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        let n = v["buckets"].as_array().unwrap().len() as u32;
+        let w = v["bucketMs"].as_i64().unwrap();
+        assert!(n <= bars && n >= 1, "{from}..{to} with {bars} bars: {n} buckets of {w}");
+        let first = v["buckets"][0]["at"].as_i64().unwrap();
+        assert!(first <= from && first + n as i64 * w >= to, "the buckets cover the window");
+    }
+    let (_, v) = post(&app, "/v1/traces/stats", &json!({"query": {"filter": {"from": T0 + 1, "to": T0 + 86_400_001}}, "bars": 49}).to_string(), None).await;
+    assert_eq!((v["bucketMs"].as_i64(), v["buckets"].as_array().map(Vec::len)), (Some(30 * MIN), Some(49)), "a rolling day in 30 minutes: 49 bars");
     drop(app);
     Arc::try_unwrap(store).ok().unwrap().close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
