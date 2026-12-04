@@ -1,0 +1,21 @@
+free at the start: 26546176
+first refusal at request 52 status 503 {"code":14,"message":"io: an append to <mnt>/store/wal/00000000000000000001.log failed (No space left on device (os error 28)); a part of the record can be in the file"}
+accepted: 51 in 1.1 s; free: 856064
+count: (200, '{"count":0}')
+healthz: (200, 'ok\n')
+-- the filler is gone; free: 15523840
+  a small write: ('503', '{"code":14,"message":"io: the store\'s writer failed earlier: io: an append to <mnt>/store/wal/00000000000000000001.log failed (No s')
+  a small write: ('503', '{"code":14,"message":"io: the store\'s writer failed earlier: io: an append to <mnt>/store/wal/00000000000000000001.log failed (No s')
+  a small write: ('503', '{"code":14,"message":"io: the store\'s writer failed earlier: io: an append to <mnt>/store/wal/00000000000000000001.log failed (No s')
+  delete: ('503', '{"error":"io: the store\'s writer failed earlier: io: an append to <mnt>/store/wal/00000000000000000001.log failed (No space left on')
+count: (200, '{"count":0}') healthz: (200, 'ok\n')
+-- before the stop; free: 15523840 files by kind: {'wal/log': 13395498, 'term': 4302070, 'store': 3725481, 'pos': 1924980, 'idx': 1138687, 'traces/json': 27694, 'json': 27606, 'traces/fast': 4949}
+-- stop
+  log: magpie-server: stopping
+  log: magpie-server: closing the store failed: io: the store's writer failed earlier: io: an append to <mnt>/store/wal/00000000000000000001.log failed (No space left on device (os error 28)); a part of the record can be in the file
+-- after the stop; free: 15544320 files by kind: {'wal/log': 13395498, 'term': 4302070, 'store': 3725481, 'pos': 1924980, 'idx': 1138687, 'traces/json': 27694, 'json': 27606, 'traces/fast': 4949}
+-- another program fills the disk; then a start
+  the disk is full already: no file can be made: [Errno 28] No space left on device
+free: 1302528
+  log: magpie-server: cannot open store <mnt>/store: io: No space left on device (os error 28)
+  the server ended at its start: 1
