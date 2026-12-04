@@ -5518,7 +5518,7 @@ A new `SCHEMA_VERSION` makes `a_later_build_keeps_the_release_fixtures` fail on 
 
 **Next (2026-12-04).** The stage 2 builder, which owns `dir.rs` now, adds the fix as its own commit with a test that fails first and the crash case.
 
-## F-docstore (number at merge). The stored documents of both indexes at zstd 19: on the product path L is 9,790,222 bytes smaller on `small` and 18,311,843 on `real-wildchat` (99.6% and 99.3% of the offline rewrite of F82), every checked answer is the same, and a load does about three times the CPU work (busy machine, to re-run in the quiet window)
+## F-docstore (number at merge). The stored documents of both indexes at zstd 19: on the product path L is 9,790,222 bytes smaller on `small` and 18,311,843 on `real-wildchat` (99.6% and 99.3% of the offline rewrite of F82), every checked answer is the same, and a load does about three times the CPU work (busy machine, to re-run in the quiet window); the level waits for a quiet-window A/B of the load wall time
 
 Decisions D-ds-1 to D-ds-4. Raw numbers: `results/docstore-levels.json` (counts, bytes, instructions and hashes; no text of a data set). Code base of the runs: `5feeb1e` (schema 12) with the change of this section; the bytes of the `.store` files do not depend on the word lists that schema 13 took away (D282), but the runs were not made again on schema 13 (see "Limits").
 
@@ -5614,9 +5614,24 @@ The bytes to decompress do not change (the same blocks); the work to decompress 
 - A second copy of the old rule was in `tests/previews.rs` (`the_traces_index_keeps_small_blocks` had level 3): it failed in the first core suite and has the new level now.
 - Suites. On `5feeb1e` with the change: core 367 passed (26 ignored), core with `--features pieces-default` 367 passed, server 113 passed, all exit 0 (the core suites after the fix of `tests/previews.rs`), the five `dev` checks above exit 0, `python3 docs/agents/check-split.py` exit 0 (five rule lines reworded on purpose are in its `ALLOW`). After the rebase on `bd153b3` (schema 13): `cargo check --workspace --all-targets` exit 0, core 368 passed, 0 failed. NOT RUN on the pushed base `512b16c` (release packaging; no change to the engine code): the shared slot queue gave no slot in 2 hours.
 
-### The level
+### The level: not decided
 
-Level 19 in both indexes, as built (D-ds-1). The measured option with less write work is spans 18 / traces 19: 98.6% (`real-wildchat`) and 95.7% (`small`) of the saving of L for 77% and 65% of the instructions of a load at 19 / 19 (busy machine, to re-run in the quiet window); one constant changes it (`SPANS_ZSTD_LEVEL` in `store.rs`). Level 19 stays while the room under the target is a sum of parts that are not built yet (F82, its manifest and metadata bytes not counted): 1,605,356 bytes with 19, 1,345,573 with 18. The traces level stays at 19 in both: 3.0 MB of `real-wildchat`, more than the whole room, for 7.5% of a bulk load and 15.8% of a live load.
+The decision waits for a quiet-window A/B of the bulk-load WALL time (Anurag, 2026-12-04). Three times the instructions is not three times the wall time: a writer compresses its blocks on a thread of its own (Tantivy's dedicated thread), next to the indexing. The rule: the highest pair whose bulk-load wall time on `small` and on `real-wildchat` stays within about +10% of 9/3 (the levels before D-ds-1). The candidates: 9/3, 15/15, 18/19, 19/19; their bytes are in the tables above. Until then this build has 19/19, as ONE pair of constants in `store.rs`: `SPANS_ZSTD_LEVEL` (the default of `Options::compression`) and the level of `TRACES_DOC_STORE`.
+
+**The A/B, ready for the quiet window** (`bench/magpie/docstore-ab.sh`; rule 2: AC power, no build, no test, no other agent, no slot job):
+
+```sh
+# Needs `sudo -n purge` with no password (the file cache of macOS is emptied before each load), or PURGE=0.
+bench/magpie/docstore-ab.sh /tmp/docstore-ab-<date> 3      # 3 rounds; about an hour a round
+# Optional: PAIRS="9/3 15/15 18/19 19/19" PROFILES="small real-wildchat" PIECES=1 PURGE=1 DATA=<data folder>
+```
+
+- Build: one copy of the committed tree (`git archive HEAD`) and one `magpie-bench` for each traces level of `PAIRS` (`TRACES_DOC_STORE` set in the copy and checked; its own target folder), all before the first load. The spans level is the variant `zstd<spans>-b1048576`. The checkout is not changed.
+- Load: `magpie-bench ingest` with `MAGPIE_BENCH_PIECES=1` under `/usr/bin/time -l`; the wall time is `ingest_seconds` (open, writes, commits, close with its merges), as in the loads above. Before each load: the power check (it stops when not on AC), `sudo -n purge`, and a log line with the 1-minute load and the count of compiler processes.
+- After each load (not timed): `bench/fair-disk.mjs rest` (W, A, L), Q1..Q8 once (`MAGPIE_BENCH_RUNS=1`; a time counts only with right answers), then the store is deleted by its path.
+- Rounds: the order of the pairs turns by one place each round; `small` then `real-wildchat` in each round.
+- Read: `<out>/summary.json` and the table it prints: per data set and pair the median and the best `ingest_seconds`, the ratio of the medians to 9/3, L, and whether every answer of every round was right. `<out>/run.log` has the load line of every step: a step with a high load or compilers is not quiet.
+- A smoke run of the script (`PROFILES=dev PAIRS="9/3 19/19" PURGE=0`, 1 round, on the busy machine through the slot wrapper; its times are not results): OPEN, it waits for a slot.
 
 ### Limits
 
