@@ -1161,7 +1161,7 @@ class Report:
               f"Rules: sha256 {m['rules']['sha256'][:16]}..., {'unchanged since prepare' if rules_now else 'CHANGED AFTER PREPARE: no PASS'}. Statistic: {m['rules']['frozen']['statistic']}", '',
               'Binaries: ' + ', '.join(f"{b} {r['sha256'][:12]}" for b, r in m['binaries'].items()), '',
               '## Rules', '', '| rule | scope | line | verdict | ratio per round | median ratio | off | on |', '|---|---|---|---|---|---|---|---|']
-        f = lambda x: '-' if x is None else (f'{x:.3f}' if isinstance(x, float) else str(x))
+        f = lambda x: '-' if x is None else ((f'{x:.0f}' if abs(x) >= 1000 else f'{x:.3f}') if isinstance(x, float) else str(x))
         for r in self.rules:
             L.append(f"| {r['rule']} | {r['scope']} | {r.get('line', '-')} | {r['verdict']} | {' '.join(f(x) for x in r.get('rounds', []))} | {f(r.get('median_ratio'))} | {f(r.get('off_median'))} | {f(r.get('on_median'))} |" + (f" {r['note']}" if r.get('note') else ''))
         L += ['', '## Other rows (no line, or reported for the record)', '', '| row | ratio per round | median ratio | off | on | unit | rule |', '|---|---|---|---|---|---|---|']

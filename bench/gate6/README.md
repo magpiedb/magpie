@@ -55,7 +55,7 @@ $G6_RUN/logs/                       pre-flight records, run.log
 ## 4. A dry run of the harness (untimed, tiny, allowed on a busy machine)
 
 ```sh
-bench/gate6/dry-run.sh "$CARGO_TARGET_DIR/release"   # every row on copies of `dev`, 2 rounds; the report says DRY and NOT PASS
+~/magpie-work-notes/slot.sh bench/gate6/dry-run.sh "$CARGO_TARGET_DIR/release"   # one heavy job; every row on copies of `dev`, 2 rounds; the report says DRY and NOT PASS
 ```
 
 ## 5. Harness switches this runner uses

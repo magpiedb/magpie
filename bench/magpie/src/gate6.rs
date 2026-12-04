@@ -551,7 +551,9 @@ fn readers(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], 
         for (id, kind, f) in &pick {
             let (times, ans, same) = timed2(1 + if name == "warm" { repeats } else { 0 }, || st.count(f), |r| r.map_or_else(err_answer, |n| json!({"count": n})));
             let o = if check { &oracle } else { &None };
-            let mut r = record(format!("{name}/{id}/count"), kind, times, ans, same, o);
+            // the oracle's key is the call's (`<case>/count`, as g6-kinds writes it); the state goes in front after
+            let mut r = record(format!("{id}/count"), kind, times, ans, same, o);
+            r["key"] = format!("{name}/{id}/count").into();
             r["state"] = name.into();
             results.push(r);
         }
