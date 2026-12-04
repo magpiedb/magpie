@@ -115,9 +115,11 @@ fn a_certificate_that_ends_soon_is_a_warning() {
         let mut cmd = server();
         cmd.args(["--dir", dir.join(format!("store-{name}")).to_str().unwrap(), "--tls-cert", pem.to_str().unwrap(), "--tls-key", key.to_str().unwrap(), "--durability", "none"]);
         let started = common::start(cmd);
-        assert!(Command::new("kill").args(["-TERM", &started.child.id().to_string()]).status().unwrap().success());
+        // The lines come before the start line. A SIGTERM this early can come before the server's signal handler
+        // is in place (it ends by the signal then): not what this test is about, so the server is killed.
         let mut child = started.child;
-        assert!(child.wait().unwrap().success());
+        child.kill().unwrap();
+        child.wait().unwrap();
         let err = started.err.join().unwrap();
         assert!(err.contains(&format!("valid until {}", iso(until * 1000))), "{name}: {err}");
         assert_eq!(err.contains("WARNING: the TLS certificate ends at"), warned, "{name}: {err}");

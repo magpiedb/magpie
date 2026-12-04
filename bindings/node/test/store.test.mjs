@@ -65,7 +65,7 @@ test('open, write, commit, counts, getTrace returns every field', async () => {
 // as a protobuf encoder makes it, and every span of the call is stored.
 test('a text cut inside an emoji (half of a UTF-16 surrogate pair) is stored as U+FFFD, with the other spans', async () => {
   const s = await Store.open(newDir(), quiet)
-  const cut = 'Your parcel is on its way now \{1F600} thanks'.slice(0, 31)
+  const cut = 'Your parcel is on its way now \u{1F600} thanks'.slice(0, 31)
   assert.equal(cut.at(-1), '\ud83d')
   const many = Array.from({ length: 21 }, (_, i) => ({
     traceId: 'cut', spanId: `s${i}`, kind: 'model_generation', startedAt: i, input: i === 7 ? cut : `ok ${i}`,

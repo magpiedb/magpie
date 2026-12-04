@@ -5517,3 +5517,48 @@ A new `SCHEMA_VERSION` makes `a_later_build_keeps_the_release_fixtures` fail on 
 **Limits.** One Mac, one APFS volume; Linux and other file systems not measured; the crash between the two length changes, power loss, speed, and other write paths (merges at a later time, S3) not measured. Never grow or shrink a file that is already published.
 
 **Next (2026-12-04).** The stage 2 builder, which owns `dir.rs` now, adds the fix as its own commit with a test that fails first and the crash case.
+
+## F-user-review (number at merge). The fixes of the user review: one odd OTLP/JSON value touches only its span; TLS dates and failed handshakes are told; the minors of the command line
+
+**Status: BUILT, TESTED.** Date: 2026-12-04. Base: `main` at `bd153b3`. The review: Claude Fable, "review as a user" (item 13 of `docs/LAUNCH.md`), `~/magpie-work-notes/2026-12-04/magpie-review-user.md` (not in the repo). Decisions: D-ur-1 to D-ur-6 (`docs/PLAN.md`). Out of scope here: F2/F3 (a full disk; another builder owns the writer's failure path), the token sum near 2^63 (ANU-81), the viewer.
+
+**In plain words.** Before, one odd value in an OTLP/JSON batch (a text cut inside an emoji, a `"NaN"` number, an id that is not hex, a time above 2^64) made the server refuse the WHOLE batch, and the client threw all of it away. Now the odd text is kept with `�` in place of the half character, `NaN` is kept, and only a span with a really wrong value is refused; the answer says which span and which field. A server with an expired TLS certificate now refuses to start and says why, warns 30 days before the end, and logs failed handshakes. Small fixes: `405` instead of a `500`, `--version`, short flag errors, true `--help` texts.
+
+### 1. One odd value in OTLP/JSON (review F1): failing first, then fixed
+
+Each was seen to fail on the build of `main` (`bd153b3`), then to pass:
+
+| case | before (main) | after | proof |
+|---|---|---|---|
+| real OpenTelemetry JS SDK (`@opentelemetry/sdk-trace` 3.1.1, exporters 0.301.2, from the registry), 20 spans and one with `'...\u{1F600} thanks'.slice(0, 31)`, per exporter | `json`: 0 of 21 stored (`400 ... unexpected end of hex escape`); `proto`, `grpc`: 21 of 21 | 21 of 21 from each of the three; the cut half is U+FFFD in all three (the same stored text) | `crates/server/e2e/run.mjs` |
+| `"doubleValue": "NaN"`, `"Infinity"`, an id `zzzz...`, `startTimeUnixNano` `"32503680000000000000"`, each in a request of 21 spans | `400` for the whole request; 0 of 84 spans stored | NaN and Infinity stored as over protobuf (the same attribute values); the bad id and the big time refuse their one span, 20 stored | `crates/server/tests/server.rs` `one_odd_value_in_otlp_json_touches_only_its_span` |
+| 13 more wrong values (a base64 id, a parent id that is not hex, a negative or a float time, an end time `"soon"`, an event time above 2^64, a bad `intValue`, `bytesValue`, `boolValue`, `doubleValue`, a wrong value in an `arrayValue`) | `400` for the whole request (the first case run on main) | each refuses its one span, named `span 7: <path>`, the value never in the answer; 20 of 21 stored | the same test |
+| a wrong value of a resource | `400` | the 2 spans of that resource refused, the span of the other resource stored | the same test |
+| `import --format otlp` of a line with a cut text, a NaN and a bad id | the line skipped: 0 spans | 2 spans, 1 refused, `replacedCharacters: 1` | `tests/import.rs` `an_odd_value_in_an_otlp_line_touches_only_its_span` |
+| `write` of the Node and Python packages with a lone surrogate | the whole call refused (`expected an array of span objects: unexpected end of hex escape`), as the review saw | 21 of 21 stored, U+FFFD in place of each half | `bindings/node/test/store.test.mjs`, `bindings/python/tests/test_store.py`, and the core test of the one function both call (`internals::items`) |
+
+The memory of the new reader (`tests/budget_alloc.rs`, a counting allocator; the numbers print with `--nocapture`, `results/user-review/budget-alloc.txt`): the read stays under the count of `budget::otlp_json` in every shape of the test, among them three new shapes of spans that are refused one by one and 15 MiB of GenAI spans with a cut emoji in each (the only shape where the text is copied before the read). A refused span keeps its reason only, not a `Span`: a first version kept an empty `Span` per refused span, which can go above the count for a body of many empty spans; it was changed before any commit. Changed by this: `"spans"` items that are not objects (`null` too) and `null` items of `resourceSpans` and `scopeSpans` are still an error of the whole request (as before), since the count prices only objects there; `"schemaUrl": 5` is no error any more (not read), so `hardening.rs` `json_spans_are_counted_before_the_decode` now sees `200` with 100,000 spans refused at the cap, where it saw `400`.
+
+### 2. TLS (review F4)
+
+On main, a server with a certificate that had expired (or was not valid yet) started, served, and logged nothing; 20 handshakes refused by clients left no line (`crates/server/tests/tls.rs`, run on the main binary: 3 of 4 tests FAILED, the start test ran 30 s and was stopped). Now: exit 1 with both dates; a line with the end date; a warning under 30 days (or a third of a short certificate); one log line for 20 failed handshakes in a minute (`received fatal alert: UnknownCA`), no line for 5 TCP health checks.
+
+### 3. The minors (review F5, F7, F8)
+
+| item | before | after | proof |
+|---|---|---|---|
+| `--auth keys`, `GET /v1/count` with no key | `500 server bug: ... auth.rs ROUTES` | `405` with `Allow`, as with no keys (8 method/path pairs, with and without a key) | `tests/auth.rs` `a_wrong_method_is_405_with_keys_too` |
+| `--version` | `--version needs a value` and 90 lines of usage | `magpie-server 0.1.0 (store format 13, GenAI mapping v2)` | `tests/cli.rs` |
+| a wrong flag | the reason, then 90 lines of usage | the reason and one line that points to `--help` | `tests/cli.rs`, `tests/import.rs` `the_command` |
+| `--help` `--body-timeout`, `--allowed-host` | `408; gRPC ... CANCELLED`; "only to localhost and loopback addresses" | `503` with `Retry-After` for OTLP, `408` other routes, `DEADLINE_EXCEEDED`; "localhost and IP addresses" (as the README and the code) | `tests/cli.rs` |
+| `import` into a store of a later build | `... Nothing was changed.. (A server on the same store must be stopped for an import.)` | one dot; the hint only when a writer holds the store | `tests/cli.rs` |
+
+### 4. When a new span is found (review F9)
+
+The README said "about 0.5 s after they arrive". The code: the writer commits 0.5 s after the first write that waits for a commit (`Options::commit_interval`), then the commit takes its own time (with `--durability disk`, a full flush of the disk), then a query sees the span. The README and `docs/guide/limits.md` now say that rule, with no number for the machine. `tests/searchable.rs` (ignored: a timed run) counts it: 40 sends, each after 1 s with no write, with the binary's defaults; it checks the lower bound (no span is found before the timer) and prints the counts per bucket. MEASUREMENT.
+
+### 5. Suites
+
+SUITES.
+
+**Limits.** One Mac. The real JS SDK was run; the Python SDK has no OTLP/JSON exporter (its protobuf and gRPC exporters were fine in the review); a Collector binary was not run: its `"NaN"` form is the proto3 JSON mapping, sent by hand. The TLS end-date check reads the certificate's DER with a reader of its own (RFC 5280 4.1), tested with certificates made by OpenSSL 4.0.3 (UTCTime and GeneralizedTime); a date it cannot read gives a warning and the server starts. The log of failed handshakes was tested within one minute only (the count after a minute: a unit test).
