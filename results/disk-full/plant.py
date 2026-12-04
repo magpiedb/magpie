@@ -3,30 +3,36 @@
 worktree of the branch, runs the tests of the bug, puts the files back. A bug is one or more edits: each replaces
 `code` with `planted` in `file`. The unchanged code must pass first, and again at the end.
 Usage: plant.py <scratch worktree> <out.jsonl>   (ONLY=3,5 for some of the bugs)
-Start it through the slot wrapper (it is one heavy job). Nothing else may build in that worktree while it runs.
-The tests make their disk images and stores in folders of their own in the temporary folder and remove them."""
-import json, os, re, subprocess, sys
+Each cargo step runs through the slot wrapper of this Mac (~/magpie-work-notes/slot.sh: one heavy job at a time for
+each helper); do NOT start the script itself through the wrapper. Nothing else may build in that worktree while it
+runs. The tests make their disk images and stores in folders of their own in the temporary folder and remove them."""
+import json, os, re, signal, subprocess, sys, tempfile, time
 
 repo, out = sys.argv[1], sys.argv[2]
 env = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk", CARGO_BUILD_JOBS="4")
+env.setdefault("MAGPIE_SLOTS", "5")
+env.setdefault("MAGPIE_LOADMAX", "40")
+SLOT, SLOTS = os.path.expanduser("~/magpie-work-notes/slot.sh"), os.path.expanduser("~/magpie-work-notes/slots")
 NICE = ["nice", "-n", "15"]
 RUNS = {
-    "core-unit": ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "--", "--test-threads=2", "space::", "a_merge_with_no_room"],
+    "core-unit": ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "--", "--test-threads=2", "space::", "a_merge_with_no_room", "a_merge_that_has_ended"],
     "core": ["cargo", "test", "--release", "-p", "magpiedb", "--test", "disk_space", "--", "--test-threads=2"],
     "server-unit": ["cargo", "test", "--release", "-p", "magpie-server", "--lib", "--", "--test-threads=2"],
     "server": ["cargo", "test", "--release", "-p", "magpie-server", "--test", "disk_full", "--", "--test-threads=2"],
 }
 STORE, SPACE, DELETE, MERGE = "crates/core/src/store.rs", "crates/core/src/space.rs", "crates/core/src/store/delete.rs", "crates/core/src/merge.rs"
 LIB, LOCAL, TENANTS = "crates/server/src/lib.rs", "crates/server/src/local.rs", "crates/server/src/tenants.rs"
-ROOM = "        self.room(bytes)?;\n        self.submit(bytes, record, op)?;"
+ROOM = "        self.room(bytes.max(record.as_ref().map_or(0, |r| r.bytes.len())))?;\n        self.submit(bytes, record, op)?;"
+SCORES = "            self.room(bytes)?;\n            self.submit(bytes, record, Prepared::Scores(docs, bytes))?;"
+OPEN = "    Some(open_sum(free, Space::new(dir, min_free, None).min(), log, unfinished))"
 FALLBACK = "        if !(e.disk_full() || low.is_some()) {"
 OWN = "            Some(f) => f.space.room(f.pending(), (bytes as u64).saturating_mul(1 + COMMIT_ROOM)),"
 WAITING = "    let waiting = (*shared.queued.lock().unwrap() as u64).saturating_add(shared.indexed.load(Relaxed));"
 # (the bug, its edits, its runs: the one that is expected to catch it first; the others only if it does not)
 BUGS = [
     ("no reserve for spans: `write` and `upsert` do not ask for room", [(STORE, ROOM, "        self.submit(bytes, record, op)?;")], ["core", "server"]),
-    ("no reserve for scores", [(STORE, "            self.room(SCORE_BYTES * n)?; // the reserve, as for spans\n", "")], ["core"]),
-    ("a refused write is in the write log: the room is asked after the record is appended", [(STORE, ROOM, "        self.submit(bytes, record, op)?;\n        self.room(bytes)?;")], ["core"]),
+    ("no reserve for scores", [(STORE, SCORES, "            self.submit(bytes, record, Prepared::Scores(docs, bytes))?;")], ["core"]),
+    ("a refused write is in the write log: the room is asked after the record is appended", [(STORE, ROOM, "        let size = bytes.max(record.as_ref().map_or(0, |r| r.bytes.len()));\n        self.submit(bytes, record, op)?;\n        self.room(size)?;")], ["core"]),
     ("the bytes that wait for their commit are not counted", [(STORE, OWN, OWN.replace("f.pending()", "0"))], ["core", "server"]),
     ("the bytes of the write itself are not counted", [(STORE, OWN, OWN.replace("(bytes as u64).saturating_mul(1 + COMMIT_ROOM)", "0"))], ["core"]),
     ("a delete is refused under the reserve too", [(DELETE, "        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;\n        match what {", "        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;\n        self.room(1)?;\n        match what {")], ["core", "server"]),
@@ -53,7 +59,35 @@ BUGS = [
     ("a store that is held read-only is never opened for writing again", [(LOCAL, "        if matches!(self.slot.read().unwrap().as_ref().map(|s| s.health()), Some(Health::ReadOnly)) {\n            return match writer(&self.why) {", "        if matches!(self.slot.read().unwrap().as_ref().map(|s| s.health()), Some(Health::ReadOnly)) {\n            return match None::<Arc<Store>> {")], ["server-unit", "server"]),
     ("the close does not look one last time: a change of state in the last second has no log line", [(LOCAL, "        self.step(false);\n        self.stopping.store(true, Relaxed);", "        self.stopping.store(true, Relaxed);")], ["server-unit", "server"]),
     ("no read-only fall-back after a reopen that failed while the server runs: the store is then not open at all", [(LOCAL, "        *slot = writer.or_else(|| match open_read_only(&self.dir, &self.opts) {", "        *slot = writer.or_else(|| match Err::<Store, magpiedb::Error>(magpiedb::Error::ReadOnly) {")], ["server-unit", "server"]),
+    # The review of 99dd8a2 (M1, M2, M3), and what was found with them.
+    ("M1: a merge that has ended keeps its room when Tantivy gives the rule no list (one segment is left, or none)", [(MERGE, "                in_merge.retain(|id, _| named.contains(id));\n", "")], ["core", "core-unit"]),
+    ("a merge that the rule starts is not counted while it runs", [(MERGE, "                        in_merge.extend(c.0.iter().map(|id| (*id, size.get(id).copied().unwrap_or(0))));\n", "")], ["core-unit"]),
+    ("M2: a score counts as 256 bytes for the reserve, whatever its texts hold", [(STORE, SCORES, SCORES.replace("self.room(bytes)?;", "self.room(SCORE_BYTES * n)?;"))], ["core"]),
+    ("M2: an accepted score counts as nothing until its commit", [(STORE, SCORES, SCORES.replace("self.submit(bytes, record, Prepared::Scores(docs, bytes))?;", "self.submit(0, record, Prepared::Scores(docs, 0))?;"))], ["core"]),
+    ("M2: a score that the writer thread has handed to the index counts as nothing until its commit", [(STORE, "                // Until the commit: the index holds them, and their commit still needs room (`Shared::indexed`).\n                self.uncommitted_bytes += bytes;\n", "                let _ = bytes;\n")], ["core"]),
+    ("the room of a write of spans is not its record: a span with large attributes counts as 4 KB", [(STORE, ROOM, "        self.room(bytes)?;\n        self.submit(bytes, record, op)?;")], ["core"]),
+    ("M3: the reserve of an open is 5% of the volume, with no upper limit", [(SPACE, OPEN, OPEN.replace(".min(), log", ".min().max(volume(dir).map_or(0, |v| v.1 / SHARE)), log"))], ["core", "core-unit"]),
 ]
+
+
+def step(cmd):
+    """One cargo step, through the slot wrapper. -> (exit code, output). The 50 minutes of a step start when it has
+    its slot: the wait for a slot has no limit. A step that does not end is stopped, and the script ends: the
+    tests of that step can have left a disk image mounted (`hdiutil info`), and a person must look."""
+    with tempfile.TemporaryFile("w+") as log:
+        p = subprocess.Popen([SLOT] + NICE + cmd, cwd=repo, env=env, stdout=log, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        held = None
+        while p.poll() is None:
+            if held is None and any(open(os.path.join(SLOTS, d, "pid")).read().strip() == str(p.pid) for d in os.listdir(SLOTS) if os.path.exists(os.path.join(SLOTS, d, "pid"))):
+                held = time.time()
+            if held is not None and time.time() - held > 3000:
+                os.killpg(p.pid, signal.SIGTERM)
+                p.wait()
+                log.seek(0)
+                sys.exit(f"a step did not end in 50 minutes ({' '.join(cmd)}): stopped. Look for mounted test images (hdiutil info). Its output ends:\n{log.read()[-3000:]}")
+            time.sleep(2)
+        log.seek(0)
+        return p.returncode, log.read()
 
 
 def run(names, keep=None, first=False):
@@ -64,18 +98,13 @@ def run(names, keep=None, first=False):
     for name in names:
         if first and any(res.values()):
             break
-        try:
-            r = subprocess.run(NICE + RUNS[name], cwd=repo, env=env, capture_output=True, text=True, timeout=3000)
-        except subprocess.TimeoutExpired:
-            res[name] = ["(the run did not end in 50 minutes: a test hangs)"]
-            continue
-        text = r.stdout + r.stderr
+        code, text = step(RUNS[name])
         if "error: could not compile" in text or "error[E" in text:
             return None, text[-3000:]
         failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", text, re.M)))
-        if keep and r.returncode != 0:
+        if keep and code != 0:
             open(f"{out}.{keep}.{name}.txt", "w").write(text)
-        assert (r.returncode == 0) == (not failed), f"{name}: exit {r.returncode} with failed tests {failed}:\n{text[-2000:]}"
+        assert (code == 0) == (not failed), f"{name}: exit {code} with failed tests {failed}:\n{text[-2000:]}"
         res[name] = failed or None
     return res, ""
 
@@ -87,7 +116,7 @@ assert not dirty, f"the scratch worktree is not clean:\n{dirty}"
 base, err = run(list(RUNS), "before")
 assert base is not None and not any(base.values()), f"the unchanged code does not pass: {base} {err}"
 rows = [{"what": "Bugs planted one at a time in the fix of the full disk (F-FULL) by results/disk-full/plant.py: it replaces `code` with `planted` in `file`, runs the runs of the bug, and puts the file back. The runs: "
-         + "; ".join(f"`{n}` ({' '.join(c)})" for n, c in RUNS.items()) + ". The unchanged code passed every run before the first bug and after the last. A bug is caught by the first of its runs that has a failed test; its other runs are then not run (`runs_not_run`)."}]
+         + "; ".join(f"`{n}` ({' '.join(c)})" for n, c in RUNS.items()) + ". Each run goes through the slot wrapper of the machine, with `nice -n 15`. The unchanged code passed every run before the first bug and after the last. A bug is caught by the first of its runs that has a failed test; its other runs are then not run (`runs_not_run`)."}]
 for n, (bug, edits, names) in enumerate(BUGS, 1):
     if only and n not in only:
         continue

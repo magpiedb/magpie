@@ -177,21 +177,24 @@ const OPEN_NEEDS: u64 = 1 << 20;
 
 /// The room of an open for writing of a store folder that is there: (the bytes it has, the bytes it needs).
 /// It needs: two times the bytes of its write log (the open applies them again and commits them: `OPEN_ROOM`), and
-/// on top the reserve (`min_free`), at least 5% of the volume and at least 1 MiB (a volume keeps some free space
-/// of its own). It has: the free bytes of the volume, and the bytes of the segment files that no commit
-/// names (an open removes them first: `remove_unfinished`). The owner of a store that cannot write asks this before
-/// it closes the store to open it again: a try with no room would end with a store that is not open at all.
-/// None: the folder or its volume cannot be read.
+/// on top the reserve of the store, at least 1 MiB. That is the reserve that its writes keep (`Space::new` with
+/// `min_free`: the bytes that were asked for, or by default 5% of the volume and at most 1 GiB), and the one that
+/// a start of the server asks for (`low_space`). It was 5% of the volume with no upper limit: on a volume of
+/// 1 TiB a server waited for 51 GiB free before it opened its store again, and a start of the same server did not
+/// (the review of 99dd8a2, M3). It has: the free bytes of the volume, and the bytes of the segment files that no
+/// commit names (an open removes them first: `remove_unfinished`). The owner of a store that cannot write asks
+/// this before it closes the store to open it again: a try with no room would end with a store that is not open
+/// at all. None: the folder or its volume cannot be read.
 pub(crate) fn open_room(dir: &Path, min_free: Option<u64>) -> Option<(u64, u64)> {
-    let (free, total) = volume(dir).ok()?;
+    let (free, _) = volume(dir).ok()?;
     let (log, unfinished) = log_and_unfinished(dir);
-    Some(open_sum(free, total, Space::new(dir, min_free, None).min(), log, unfinished))
+    Some(open_sum(free, Space::new(dir, min_free, None).min(), log, unfinished))
 }
 
-/// `open_room` from its numbers: the free and all bytes of the volume, the reserve, the bytes of the write log, and
-/// the bytes of the segment files that no commit names.
-fn open_sum(free: u64, total: u64, min: u64, log: u64, unfinished: u64) -> (u64, u64) {
-    let reserve = min.max(total / SHARE).max(OPEN_NEEDS);
+/// `open_room` from its numbers: the free bytes of the volume, the reserve of the store, the bytes of the write
+/// log, and the bytes of the segment files that no commit names.
+fn open_sum(free: u64, min: u64, log: u64, unfinished: u64) -> (u64, u64) {
+    let reserve = min.max(OPEN_NEEDS);
     (free.saturating_add(unfinished), log.saturating_mul(OPEN_ROOM).saturating_add(reserve))
 }
 
@@ -316,9 +319,10 @@ mod tests {
     }
 
     /// The room of an open for writing (`open_room`). It needs two times the bytes of the write log and the
-    /// reserve, which is at least 5% of the volume and 1 MiB. It has the free bytes and the bytes of the segment
-    /// files that no commit names, in both indexes. Other files do not count: a file of the log folder that is no
-    /// log file, the files of a segment of the last commit, a file that is no segment file.
+    /// reserve of the store (the one of its writes: never 5% of a large volume), at least 1 MiB. It has the free
+    /// bytes and the bytes of the segment files that no commit names, in both indexes. Other files do not count: a
+    /// file of the log folder that is no log file, the files of a segment of the last commit, a file that is no
+    /// segment file.
     #[test]
     fn the_room_of_an_open() {
         let dir = std::env::temp_dir().join(format!("magpie-space-open-{}", std::process::id()));
@@ -344,18 +348,20 @@ mod tests {
         assert_eq!((log_and_unfinished(&dir.join("wal")), log_and_unfinished(&dir.join("none"))), ((0, 0), (0, 0)));
 
         const MIB: u64 = 1 << 20;
-        // (free, all, the reserve, the log, the files of no commit) -> (it has, it needs)
-        assert_eq!(open_sum(10 * MIB, 1_000 * MIB, 0, 1_500, 3_500), (10 * MIB + 3_500, 3_000 + 50 * MIB), "5% of the volume");
-        assert_eq!(open_sum(10 * MIB, 1_000 * MIB, 64 * MIB, 1_500, 0), (10 * MIB, 3_000 + 64 * MIB), "a reserve above 5%");
-        assert_eq!(open_sum(0, 10 * MIB, 0, 0, 0), (0, MIB), "at least 1 MiB");
-        assert_eq!(open_sum(u64::MAX, u64::MAX, u64::MAX, u64::MAX, u64::MAX), (u64::MAX, u64::MAX), "no overflow");
-        // The call reads the folder and its volume.
+        // (free, the reserve, the log, the files of no commit) -> (it has, it needs)
+        assert_eq!(open_sum(10 * MIB, 0, 1_500, 3_500), (10 * MIB + 3_500, 3_000 + MIB), "with no reserve: 1 MiB");
+        assert_eq!(open_sum(10 * MIB, 64 * MIB, 1_500, 0), (10 * MIB, 3_000 + 64 * MIB), "the reserve of the store");
+        assert_eq!(open_sum(0, 1 << 30, 0, 0), (0, 1 << 30), "the largest default reserve, on a volume of any size");
+        assert_eq!(open_sum(u64::MAX, u64::MAX, u64::MAX, u64::MAX), (u64::MAX, u64::MAX), "no overflow");
+        // The call reads the folder and its volume: the reserve is the one of a store there (`Space::new`).
         // (A system with no `statvfs` knows no volume: `open_room` is None there.)
         if let Ok((_, total)) = volume(&dir) {
             let (have, need) = open_room(&dir, Some(0)).unwrap();
-            assert_eq!(need, 3_000 + (total / SHARE).max(MIB));
+            assert_eq!(need, 3_000 + MIB);
             assert!(have >= 3_500);
-            assert_eq!(open_room(&dir, Some(total)).unwrap().1, 3_000 + total, "the reserve of the store");
+            assert_eq!(open_room(&dir, Some(total)).unwrap().1, 3_000 + total, "a reserve that was asked for");
+            assert_eq!(open_room(&dir, None).unwrap().1, 3_000 + (total / SHARE).clamp(LEAST, MOST), "the default reserve");
+            assert_eq!(open_room(&dir, None).unwrap().1, 3_000 + Space::new(&dir, None, None).min());
         }
         assert_eq!(open_room(&dir.join("none"), Some(0)), None);
         std::fs::remove_dir_all(&dir).unwrap();

@@ -84,7 +84,8 @@ pub struct Options {
     /// text plus 4 KB). Also, a commit is made when this many bytes are handed to the index but not yet
     /// committed (a span counts its text, `FACT_BYTES`, and the first `KEPT_PREVIEW_CHARS` characters of its input
     /// and of its output, which the writer holds until the commit). Together they bound the memory of the write path to
-    /// about 2 to 3 times this value plus `writer_heap_bytes`.
+    /// about 2 to 3 times this value plus `writer_heap_bytes`. A score counts in both, with its texts plus 256
+    /// bytes: `write_scores` waits as `write` does.
     pub max_queued_bytes: usize,
     /// Memory the writer may use before it flushes a segment. Not a hard cap on process memory (F9).
     pub writer_heap_bytes: usize,
@@ -555,8 +556,19 @@ const SIZE_WINDOW_SPANS: u64 = 1 << 20;
 /// The 4 KB a queued span counts also covers its document, which the index takes over when the span is applied.
 /// Counting those 4 KB here too made bulk loads of 1 KB spans commit five times too often (FINDINGS F21).
 const FACT_BYTES: usize = 512;
-/// What one score counts for the reserve of free space (`Store::room`): about the bytes of its record and its document.
+/// What one score counts besides its texts (`score_bytes`): its numbers, and the names of the fields in its record
+/// and in its document.
 const SCORE_BYTES: usize = 256;
+
+/// The bytes of one score: its texts and `SCORE_BYTES`. A score counts them (or the bytes of its record in the
+/// write log, when those are more) for the reserve of free space (`Store::room`), in the queue to the writer thread,
+/// and in the index until its commit (`Writer::uncommitted_bytes`), as a span counts its bytes. (A score counted as
+/// 256 bytes for the reserve, whatever its comment held, and as nothing once it was accepted: a batch of scores
+/// with long comments could take the room of its own record and commit. The review of 99dd8a2, M2.)
+fn score_bytes(s: &Score) -> usize {
+    let texts = [&s.span_id, &s.session_id, &s.label, &s.source, &s.comment, &s.author_id, &s.eval_id];
+    SCORE_BYTES + s.trace_id.len() + s.name.len() + texts.iter().map(|t| t.as_ref().map_or(0, String::len)).sum::<usize>()
+}
 /// What the reference of a pending span holds until the commit (`SpanFact::at`): 24 bytes, in a block of its own.
 /// Only for a store that keeps references (docs/DESIGN-PIECES.md 3.10).
 const REF_BYTES: usize = 32;
@@ -1277,7 +1289,8 @@ enum Prepared {
     /// `places`: where the JSON of each span is in the log record of the batch, in the order of `items` (empty: the
     /// store keeps no references).
     Spans { replace: bool, items: Vec<Item>, places: Vec<Place> },
-    Scores(Vec<(Term, TantivyDocument)>),
+    /// The key and the document of each score, and the bytes that the scores count until their commit (`score_bytes`).
+    Scores(Vec<(Term, TantivyDocument)>, usize),
     DeleteTrace(String),
 }
 
@@ -1303,7 +1316,7 @@ enum Msg {
 /// Shared by the callers and the writer thread.
 #[derive(Default)]
 struct Shared {
-    /// Bytes of spans accepted but not yet indexed.
+    /// Bytes of spans and scores accepted but not yet indexed.
     queued: Mutex<usize>,
     space: Condvar,
     /// The first error of the writer thread. After it, every write and commit fails with this text.
@@ -1312,7 +1325,7 @@ struct Shared {
     refuse_deletes: std::sync::atomic::AtomicU64,
     /// `testing::fail_deletes`: for this many of the next deletes of traces, the search for the traces fails.
     fail_deletes: std::sync::atomic::AtomicU64,
-    /// Bytes of spans that the writer thread has handed to the index and that no commit holds yet
+    /// Bytes of spans and scores that the writer thread has handed to the index and that no commit holds yet
     /// (`Writer::uncommitted_bytes`, written here after each message): for the reserve (`pending`).
     indexed: std::sync::atomic::AtomicU64,
     /// The room that the merges which run now still need: of the span index, of the traces index. Written by the
@@ -1818,12 +1831,14 @@ impl Writer {
                 self.batch_texts.clear();
                 self.batch_words = Default::default();
             }
-            Prepared::Scores(docs) => {
+            Prepared::Scores(docs, bytes) => {
                 for (key, doc) in docs {
                     self.score_keys.push(key.value().as_str().unwrap_or_default().to_string());
                     self.traces.delete_term(key);
                     self.traces.add_document(doc)?;
                 }
+                // Until the commit: the index holds them, and their commit still needs room (`Shared::indexed`).
+                self.uncommitted_bytes += bytes;
             }
             Prepared::DeleteTrace(trace_id) => {
                 // spans in one index; summary and scores in the other
@@ -3915,7 +3930,10 @@ impl Store {
                 }
                 let op = match op {
                     Op::Spans { replace, spans } => prepare_spans(&fields, spans, replace, hasher.as_deref(), places, check)?.1,
-                    Op::Scores(scores) => Prepared::Scores(scores.into_iter().map(|s| fields.score_to_doc(s)).collect::<Result<_>>()?),
+                    Op::Scores(scores) => {
+                        let bytes = scores.iter().map(score_bytes).sum();
+                        Prepared::Scores(scores.into_iter().map(|s| fields.score_to_doc(s)).collect::<Result<_>>()?, bytes)
+                    }
                     Op::DeleteTrace(id) => Prepared::DeleteTrace(id),
                     Op::DropBefore(cutoff) => {
                         w.drop_old(cutoff, seq)?;
@@ -4201,8 +4219,10 @@ impl Store {
         let mut record = self.record(&OpRef::Spans { replace, spans: &spans })?;
         let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
         let (bytes, op) = prepare_spans(&self.fields, spans, replace, self.hasher.as_deref(), places, self.keep)?;
-        // The reserve: new data is refused here, before its record, while the volume has no room for it.
-        self.room(bytes)?;
+        // The reserve: new data is refused here, before its record, while the volume has no room for it. The room
+        // of the write is never less than its record in the write log: the count of a span has its input, its
+        // output and its error, and its record has its attributes and its events too.
+        self.room(bytes.max(record.as_ref().map_or(0, |r| r.bytes.len())))?;
         self.submit(bytes, record, op)?;
         // Counted when the write is accepted: a batch that was refused masked nothing in the store.
         if let Some((m, tally)) = masked {
@@ -4234,8 +4254,13 @@ impl Store {
         let docs = scores.iter().cloned().map(|s| self.fields.score_to_doc(s)).collect::<Result<Vec<_>>>()?;
         let n = docs.len();
         if n > 0 {
-            self.room(SCORE_BYTES * n)?; // the reserve, as for spans
-            self.submit(0, self.record(&OpRef::Scores(&scores))?, Prepared::Scores(docs))?;
+            let record = self.record(&OpRef::Scores(&scores))?;
+            // What the scores count (`score_bytes`), or the bytes of their record when those are more (JSON makes
+            // some characters longer). The reserve, as for spans: new data is refused here, before its record is
+            // in the log, and what is accepted counts in the queue and in the index until its commit.
+            let bytes = scores.iter().map(score_bytes).sum::<usize>().max(record.as_ref().map_or(0, |r| r.bytes.len()));
+            self.room(bytes)?;
+            self.submit(bytes, record, Prepared::Scores(docs, bytes))?;
         }
         if let Some((m, tally)) = masked {
             m.count(&tally);

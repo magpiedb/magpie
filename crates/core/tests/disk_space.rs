@@ -208,6 +208,144 @@ fn under_the_reserve_no_merge_starts() -> Result<()> {
     Ok(())
 }
 
+/// The number of segments that the last commit of an index names (its `meta.json`). A merge that has ended is
+/// there at once. `Store::segments` shows it only after the next commit of the store.
+fn committed_segments(index: &Path) -> usize {
+    let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(index.join("meta.json")).unwrap()).unwrap();
+    meta["segments"].as_array().unwrap().len()
+}
+
+/// A merge that has ended gives its room back (the review of 99dd8a2, M1). Eight commits of one span each: the rule
+/// joins the eight segments into one. Tantivy then asks the rule with an EMPTY list (it does not give a rule one
+/// segment that has no deleted document: segment_updater.rs `consider_merge_options`). The rule kept the bytes of
+/// the merge that it knew last, so the store counted twice the bytes of segments that were gone, for as long as
+/// no commit came: a write with room above the reserve was refused (`DISK_FULL`), and the health said `LowSpace`.
+#[test]
+fn a_finished_merge_must_give_back_its_room() -> Result<()> {
+    let d = dir("merge-ends");
+    let st = Store::open(&d, opts(Durability::Os))?;
+    for n in 0..8 {
+        let words: String = (0..400).map(|i| format!("word{n}x{i} ")).collect();
+        st.write(vec![sp(&format!("t{n}"), "s", 4_000_000 + n, "ann", &words)])?;
+        st.commit()?;
+    }
+    // The merge of the span index has ended: its commit names one segment.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while committed_segments(&d) != 1 {
+        assert!(std::time::Instant::now() < until, "the merge did not end: {} span segments", committed_segments(&d));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // Tantivy asks the rule right after it has written that commit. (The traces index can merge too: wait for both.)
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while testing::pending_bytes(&st)[2..] != [0, 0] && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let pending = testing::pending_bytes(&st);
+    println!("after the merge: {} span segments, {} traces segments, pending {pending:?}", committed_segments(&d), committed_segments(&d.join("traces")));
+    assert_eq!(&pending[2..], &[0, 0], "a merge that has ended still holds room: {pending:?}");
+    // The reserve and 32 KiB more: room for a small write when nothing waits.
+    testing::free_bytes(&st, Some(MIB + (32 << 10)));
+    assert_eq!(st.health(), Health::Ok);
+    assert_eq!(st.write(vec![sp("after", "s", 4_000_100, "ann", "hello")])?, 1);
+    st.commit()?;
+    assert_eq!(ids(&st).len(), 9);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// Scores count as what they are (the review of 99dd8a2, M2). A score counted as 256 bytes, whatever its comment
+/// held, and as nothing once it was accepted. (1) Its text: 8 KiB above the reserve are no room for a score with a
+/// comment of more than 1 MiB, and they are room for a small one. (2) Its commit: as for a span
+/// (`an_accepted_write_keeps_room_for_its_commit`), a score of 512 KiB that waits for its commit counts against the
+/// next write, of scores and of spans, until the commit. With a write log (the bytes of its record) and with none.
+#[test]
+fn scores_must_count_their_text_and_pending_commit() -> Result<()> {
+    for durability in [Durability::Os, Durability::None] {
+        let ctx = format!("{durability:?}");
+        let d = dir("scores");
+        let st = Store::open(&d, opts(durability))?;
+        let score = |trace: &str, bytes: usize| {
+            let mut s = Score::new(trace, "quality", 1.0, 4_000_000);
+            s.comment = Some("synthetic comment ".repeat(bytes / 18));
+            s
+        };
+        testing::free_bytes(&st, Some(MIB + (8 << 10)));
+        let before = log(&d);
+        let big = st.write_scores(vec![score("t", 18 * 65_536)]);
+        assert!(full(&big), "{ctx}: a score of 1.1 MiB with 8 KiB above the reserve must give DISK_FULL, got {big:?}");
+        assert!(log(&d) == before, "{ctx}: a refused score changed the write log");
+        assert_eq!((st.write_scores(vec![Score::new("t", "quality", 1.0, 4_000_001)])?, st.health()), (1, Health::Ok), "{ctx}: a small score has room");
+        st.commit()?;
+        // (2) 3.5 MiB free, a reserve of 1 MiB: the first score of 512 KiB passes (four times its bytes: 2 MiB).
+        testing::free_bytes(&st, Some(3 * MIB + MIB / 2));
+        assert_eq!(st.write_scores(vec![score("a", 512 << 10)])?, 1, "{ctx}");
+        let pending = testing::pending_bytes(&st);
+        assert!(pending[0] + pending[1] >= 512 << 10, "{ctx}: an accepted score of 512 KiB counts as {pending:?}");
+        let second = st.write_scores(vec![score("b", 512 << 10)]);
+        assert!(full(&second), "{ctx}: 512 KiB of scores wait for their commit: 3.5 MiB are not room for 512 KiB more, got {second:?}");
+        // Also when the writer thread has taken the score out of its queue and handed it to the index.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while testing::pending_bytes(&st)[0] != 0 {
+            assert!(std::time::Instant::now() < until, "{ctx}: the writer thread did not take the score: {:?}", testing::pending_bytes(&st));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(testing::pending_bytes(&st)[1] >= 512 << 10, "{ctx}: a score of 512 KiB in the index and in no commit counts as {:?}", testing::pending_bytes(&st));
+        let second = st.write_scores(vec![score("b", 512 << 10)]);
+        assert!(full(&second), "{ctx}: 512 KiB of scores are in the index and in no commit: 3.5 MiB are not room for 512 KiB more, got {second:?}");
+        let span = st.write(vec![sp("b", "s", 2, "bob", &"word ".repeat((512 << 10) / 5))]);
+        assert!(full(&span), "{ctx}: nor for a span of 512 KiB, got {span:?}");
+        assert!(matches!(st.health(), Health::LowSpace { .. }), "{ctx}: {:?}", st.health());
+        st.commit()?;
+        assert_eq!(st.health(), Health::Ok, "{ctx}: after the commit nothing waits");
+        assert_eq!(st.write_scores(vec![score("b", 512 << 10)])?, 1, "{ctx}");
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
+    }
+    Ok(())
+}
+
+/// The room of a write is never less than its record in the write log (found with M2 of the review of 99dd8a2: the
+/// same hole, for spans). A span counts its input, its output and its error; its record has its attributes and its
+/// events too. A span with 1 MiB of attributes counted as 4 KB: with 64 KiB above the reserve it was taken, and
+/// its record of 1 MiB went into the log.
+#[test]
+fn the_room_of_a_write_is_never_less_than_its_record() -> Result<()> {
+    let d = dir("record");
+    let st = Store::open(&d, opts(Durability::Os))?;
+    testing::free_bytes(&st, Some(MIB + (64 << 10)));
+    let mut big = sp("a", "s", 4_000_000, "ann", "hello");
+    big.attributes = Some(serde_json::json!({ "blob": "synthetic value ".repeat(65_536) }));
+    let before = log(&d);
+    let got = st.write(vec![big]);
+    assert!(full(&got), "a span with a record of 1 MiB and 64 KiB above the reserve must give DISK_FULL, got {got:?}");
+    assert!(log(&d) == before, "a refused span changed the write log");
+    assert_eq!(st.write(vec![sp("b", "s", 4_000_001, "bob", "hello")])?, 1, "a small span has room");
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// The room of an open has the reserve of the store, not 5% of the volume (the review of 99dd8a2, M3). The owner
+/// of a store that cannot write asks `open_room` before it opens the store again. It asked for 5% of the whole
+/// volume with no upper limit: on a volume of 1 TiB a server waited for 51 GiB free, while a start of the same
+/// server needs the reserve only (at most 1 GiB by default). A folder with no write log needs the reserve and
+/// nothing more: the default one (5% of the volume, at least 16 MiB, at most 1 GiB), the one that was asked for,
+/// and 1 MiB when it is off.
+#[test]
+fn the_reopen_reserve_must_keep_the_default_cap() -> Result<()> {
+    let d = dir("reopen-cap");
+    let (_, total) = testing::volume(&d).unwrap();
+    let need = |min_free: Option<u64>| internals::open_room(&d, min_free).unwrap().1;
+    println!("a volume of {total} bytes: by default the open needs {}, with a reserve of 1 MiB {}, with none {}", need(None), need(Some(MIB)), need(Some(0)));
+    assert_eq!(need(None), (total / 20).clamp(16 << 20, 1 << 30), "the default reserve, with its upper limit (a volume of {total} bytes)");
+    assert_eq!(need(Some(MIB)), MIB, "a reserve that was asked for is taken as it is (a volume of {total} bytes)");
+    assert_eq!(need(Some(64 * MIB)), 64 * MIB);
+    assert_eq!(need(Some(0)), MIB, "with no reserve: 1 MiB");
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
 /// The reserve of a store: off with 0 (also with no byte free), a given number of bytes, and by default 5% of the
 /// volume and at most 1 GiB. And the other answers of `health`: a writer that failed, a read-only store.
 #[test]

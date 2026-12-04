@@ -33,7 +33,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use tantivy::index::SegmentId;
@@ -111,8 +111,9 @@ pub(crate) struct CappedMerges {
     free: Arc<Mutex<HashSet<SegmentId>>>,
     /// The room on the disk for a merge (`with_room`). None: every merge of the rule starts.
     room: Option<(BytesOf, Room)>,
-    /// The bytes of the segments that the running merges hold, as last known (`compute_merge_candidates`).
-    running: Arc<AtomicU64>,
+    /// The committed segments that a running merge holds, each with its bytes (`compute_merge_candidates`): what
+    /// the store keeps room for. A segment leaves it when its merge has ended.
+    in_merge: Arc<Mutex<HashMap<SegmentId, u64>>>,
 }
 
 /// Is there room on the volume for one more merge (space.rs, docs/agent-storage.md "A full disk")? A merge writes
@@ -183,7 +184,7 @@ impl Seg {
 
 impl CappedMerges {
     pub fn new(cap: Cap, times: TimesOf, committed: Committed, retire_before: Arc<AtomicI64>) -> CappedMerges {
-        CappedMerges { cap, times, committed, retire_before, free: Arc::default(), room: None, running: Arc::default() }
+        CappedMerges { cap, times, committed, retire_before, free: Arc::default(), room: None, in_merge: Arc::default() }
     }
 
     /// The same rule, with a look at the room on the disk before each merge (`Room`).
@@ -351,22 +352,41 @@ impl MergePolicy for CappedMerges {
         // The room on the disk: a merge that has none does not start now. What runs, and what starts here, counts
         // for the next one, and the store counts it for its writes (`Shared::merging`).
         if let Some((bytes_of, room)) = &self.room {
-            // What the running merges hold is known in the call for the committed segments: the committed ones
-            // that the rule was not given. In the other call (the segments of no commit yet: there the committed
-            // ones are only walls), and when every committed segment is in a merge, the last known value stays.
-            let mut running = match !segments.is_empty() && held.len() + segments.len() == committed.len() {
-                true => held.iter().map(|s| bytes_of(s)).sum(),
-                false => self.running.load(Relaxed),
-            };
+            let mut in_merge = self.in_merge.lock().unwrap();
+            let named: HashSet<SegmentId> = committed.iter().map(|s| s.id()).collect();
+            if !segments.is_empty() && held.len() + segments.len() == committed.len() {
+                // The call for the committed segments, with a list: the committed ones that the rule was not
+                // given are those that the running merges hold.
+                *in_merge = held.iter().map(|s| (s.id(), bytes_of(s))).collect();
+            } else {
+                // The other call (the segments of no commit yet), or an EMPTY list: Tantivy gives no list when the
+                // index has no segment, when every segment is in a merge, and when one segment with no deleted
+                // document is left (segment_updater.rs `consider_merge_options`), which is the state right after
+                // a merge of all segments. A merge that the rule knows has ended when the commit no longer names
+                // its segments (its new segment took their place: Tantivy writes that commit before it asks the
+                // rule). The others still run. A merge that failed: Tantivy gives its segments again, with a
+                // list, in the call above. (The last known number stayed here: a merge that had ended kept its
+                // room until the next commit of the store, and the writes that it refused could not make that
+                // commit. The review of 99dd8a2, M1.)
+                in_merge.retain(|id, _| named.contains(id));
+            }
             let size: HashMap<SegmentId, u64> = segments.iter().map(|s| (s.id(), bytes_of(s))).collect();
+            let mut running: u64 = in_merge.values().sum();
             out.retain(|c| {
                 let wanted: u64 = c.0.iter().map(|id| size.get(id).copied().unwrap_or(0)).sum();
                 let start = room(running, wanted);
-                running += if start { wanted } else { 0 };
+                if start {
+                    running += wanted;
+                    // A merge of segments of no commit yet is not kept: the store keeps the room of their commit
+                    // (store.rs `pending`), and the call for the committed segments finds them when a commit
+                    // names them while the merge still runs.
+                    if c.0.iter().all(|id| named.contains(id)) {
+                        in_merge.extend(c.0.iter().map(|id| (*id, size.get(id).copied().unwrap_or(0))));
+                    }
+                }
                 start
             });
-            self.running.store(running, Relaxed);
-            room(running, 0);
+            room(in_merge.values().sum(), 0);
         }
         // Tantivy asks twice: for the segments not yet committed, and for the committed ones. This is the second
         // (every segment given is a committed one): what no merge holds after it is free for `purge_plan`.
@@ -438,7 +458,7 @@ mod tests {
     /// without the look. A merge with no room does not start, and the others do. The look is told the bytes that
     /// the running merges hold (here: one byte for each document): those of the committed segments that the rule
     /// was not given, and those of the merges it started before in the same answer. In the call for the segments
-    /// of no commit yet, the committed segments are not "running merges": the last known value stays.
+    /// of no commit yet, the committed segments are not "running merges": what the rule knows stays.
     #[test]
     fn a_merge_with_no_room_does_not_start() {
         let docs: BytesOf = Arc::new(|m| u64::from(m.max_doc()));
@@ -470,8 +490,8 @@ mod tests {
         }
         expect.push((running, 0)); // the last call: what runs after this answer
         assert_eq!(*asked.lock().unwrap(), expect);
-        // The call for the segments of no commit yet (none here): what runs is the last known value, not "every
-        // committed segment".
+        // The call for the segments of no commit yet (none here): what runs is what the rule knows (its merges are
+        // still in the commit), not "every committed segment".
         asked.lock().unwrap().clear();
         assert!(always.compute_merge_candidates(&[]).is_empty());
         assert_eq!(*asked.lock().unwrap(), vec![(running, 0)]);
@@ -499,6 +519,87 @@ mod tests {
         assert_eq!(told.lock().unwrap().first().map(|t| t.0), Some(60_000));
         // `with_cap` keeps the look.
         assert!(never_room.with_cap(Cap::Docs(100_000)).compute_merge_candidates(&m).is_empty());
+    }
+
+    /// A merge that has ended gives its room back (the review of 99dd8a2, M1). The rule is told the committed
+    /// segments by a list that the test changes, as a commit and the end of a merge do, and it is asked as Tantivy
+    /// asks (segment_updater.rs `consider_merge_options`): with the segments that no merge holds, and with an EMPTY
+    /// list when that is one segment with no deleted document, or none. The last word of each look (`(bytes, 0)`)
+    /// is what the store counts.
+    #[test]
+    fn a_merge_that_has_ended_gives_its_room_back() {
+        let docs: BytesOf = Arc::new(|m| u64::from(m.max_doc()));
+        let (index, eight) = metas(&[30; 8]);
+        let named: Arc<Mutex<Vec<SegmentMeta>>> = Arc::new(Mutex::new(eight.clone()));
+        let committed: Committed = {
+            let named = named.clone();
+            Arc::new(move || named.lock().unwrap().clone())
+        };
+        let told: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
+        let room = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (seen, has_room) = (told.clone(), room.clone());
+        // The times that the test gives to segments (the others count as the newest, in the order of their ids).
+        let times: Arc<Mutex<HashMap<SegmentId, i64>>> = Arc::default();
+        let times_of: TimesOf = {
+            let times = times.clone();
+            Arc::new(move |m| times.lock().unwrap().get(&m.id()).map(|t| (*t, *t)))
+        };
+        let rule = CappedMerges::new(Cap::Docs(100_000), times_of, committed, never()).with_room(
+            docs,
+            Arc::new(move |running, wanted| {
+                seen.lock().unwrap().push((running, wanted));
+                has_room.load(Relaxed)
+            }),
+        );
+        let counted = |rule: &CappedMerges, given: &[SegmentMeta]| {
+            let started = rule.compute_merge_candidates(given);
+            (started.len(), told.lock().unwrap().last().copied().unwrap())
+        };
+        let one = |docs: u32| index.new_segment_meta(SegmentId::generate_random(), docs);
+        // Eight committed segments: one merge of all of them starts, and its 240 bytes are counted.
+        assert_eq!(counted(&rule, &eight), (1, (240, 0)));
+        // While it runs. Both calls of a look have an empty list (no segment is free, none is new): it is counted.
+        assert_eq!((counted(&rule, &[]), counted(&rule, &[])), ((0, (240, 0)), (0, (240, 0))));
+        // A commit while it runs: one new segment with no deleted document. Tantivy gives the rule no list for it.
+        let ninth = one(30);
+        named.lock().unwrap().push(ninth.clone());
+        assert_eq!(counted(&rule, &[]), (0, (240, 0)), "the merge still runs");
+        // The merge ends: the commit names its new segment and the ninth. Both are given: nothing is counted.
+        let merged = one(240);
+        *named.lock().unwrap() = vec![merged.clone(), ninth.clone()];
+        assert_eq!(counted(&rule, &[merged, ninth]), (0, (0, 0)));
+
+        // The case of the review: the merge of ALL segments ends, so ONE segment with no deleted document is left,
+        // and Tantivy gives an empty list.
+        let (_i, eight) = metas(&[30; 8]);
+        *named.lock().unwrap() = eight.clone();
+        assert_eq!(counted(&rule, &eight), (1, (240, 0)));
+        *named.lock().unwrap() = vec![one(240)];
+        assert_eq!(counted(&rule, &[]), (0, (0, 0)), "a merge that has ended is still counted");
+        // The same when a drop took every segment while the merge ran: the index is empty.
+        let (_i, eight) = metas(&[30; 8]);
+        *named.lock().unwrap() = eight.clone();
+        assert_eq!(counted(&rule, &eight), (1, (240, 0)));
+        named.lock().unwrap().clear();
+        assert_eq!(counted(&rule, &[]), (0, (0, 0)), "an empty index has no merge");
+        // A merge that failed: Tantivy gives its segments again. (No room now, so the rule does not start it again.)
+        let (_i, eight) = metas(&[30; 8]);
+        *named.lock().unwrap() = eight.clone();
+        assert_eq!(counted(&rule, &eight), (1, (240, 0)));
+        room.store(false, Relaxed);
+        assert_eq!(counted(&rule, &eight), (0, (0, 0)), "a merge that failed is still counted");
+        room.store(true, Relaxed);
+        // A merge of segments of no commit yet is not counted (the store keeps the room of their commit), and it
+        // changes nothing in what is counted: here the merge of the eight committed ones.
+        assert_eq!(counted(&rule, &eight), (1, (240, 0)));
+        let (_i, young) = metas(&[30; 8]);
+        times.lock().unwrap().extend(young.iter().enumerate().map(|(i, m)| (m.id(), i as i64))); // older than the others
+        assert_eq!(counted(&rule, &young), (1, (240, 0)));
+        // `with_cap` keeps what runs: a rule with a new cap counts the same merges, and sees them end.
+        assert_eq!(counted(&rule.with_cap(Cap::Docs(100_000)), &[]), (0, (240, 0)));
+        *named.lock().unwrap() = vec![one(240)];
+        assert_eq!(counted(&rule.with_cap(Cap::Docs(100_000)), &[]), (0, (0, 0)));
+        assert_eq!(counted(&rule, &[]), (0, (0, 0)));
     }
 
     #[test]
