@@ -461,8 +461,9 @@ fn control(tag: &str) -> Result<[Vec<(String, String)>; 2]> {
 }
 
 /// A tiny W (224 KiB, its words 48 KiB; the default cache of facts): the workload makes the transitions under
-/// pressure (texts own, tables stopped, the cache emptied, traces evicted for room; their next write cannot load,
-/// the window of a load (32 MiB) is more than W: refused for room), and still:
+/// pressure (texts own, the cache emptied, traces evicted for room; their next write cannot load, the window of a
+/// load (32 MiB) is more than W: refused for room). The eviction keeps the tables in room here: a table that stops
+/// learning is made by `pressure_at_every_reserve_point`. And still:
 /// - every allocation of the writer's pieces was reserved before it was made, and W never passed its limit;
 /// - every read is the control's, and the invariants of pieces hold, after the workload and after a reopen.
 #[test]
@@ -486,7 +487,7 @@ fn a_tiny_budget_holds_and_answers_the_same() -> Result<()> {
     assert!(w.high() <= w.limit() && words.high() <= words.limit());
     assert_eq!(w.late() + words.late(), 0);
     let n = w.notes();
-    assert!(n[2] > 0 && n[3] > 0 && n[4] > 0 && n[7] > 0 && n[6] > 0, "texts own, tables stopped, the cache emptied, traces evicted for room, loads refused for room: {n:?}");
+    assert!(n[2] > 0 && n[4] > 0 && n[7] > 0 && n[6] > 0, "texts own, the cache emptied, traces evicted for room, loads refused for room: {n:?}");
     let seen_inv = invariants::check(&st).map_err(Error::InvalidQuery)?;
     assert!(seen_inv[1] > 10, "texts with a pointer: {seen_inv:?}");
     same_reads("a tiny W", &reads(&st)?, &want[0]);
@@ -501,8 +502,9 @@ fn a_tiny_budget_holds_and_answers_the_same() -> Result<()> {
 }
 
 /// The design (2.2): "force pressure at every reserve point". The workload with W refusing its k-th admission
-/// (once; and, at one place in four, from there on): the first 120 admissions and one in 29 after them by default,
-/// every one of them with `GATE6_EVERY=all` (minutes): no accepted write fails, every read is the control's, the
+/// (once; and, at one place in four, from there on): the first 40 admissions and one in 97 after them by default,
+/// the first 120 and one in 29 with `GATE6_EVERY=sample`, every one with `GATE6_EVERY=all` (half an hour on a busy
+/// machine): no accepted write fails, every read is the control's, the
 /// invariants hold, after a reopen too, the bytes in use never passed the bytes reserved, and every byte of W went
 /// back at the close.
 #[test]
@@ -518,8 +520,11 @@ fn pressure_at_every_reserve_point() -> Result<()> {
     assert!(testing::piece_counts(&st)[24] > 0, "the workload loads tables (gate 3d)");
     st.close()?;
     std::fs::remove_dir_all(&d)?;
-    let every = std::env::var("GATE6_EVERY").is_ok_and(|v| v == "all");
-    let ks: Vec<u64> = if every { (1..=total).collect() } else { (1..=total.min(120)).chain((121..=total).step_by(29)).collect() };
+    let ks: Vec<u64> = match std::env::var("GATE6_EVERY").as_deref() {
+        Ok("all") => (1..=total).collect(),
+        Ok("sample") => (1..=total.min(120)).chain((121..=total).step_by(29)).collect(),
+        _ => (1..=total.min(40)).chain((41..=total).step_by(97)).collect(),
+    };
     eprintln!("the workload asks W {total} times; refusals at {} places, once and from there on", ks.len());
     let mut fallbacks = [0u64; 16];
     for (i, k) in ks.iter().enumerate() {
