@@ -1430,7 +1430,7 @@ impl Writer {
                 // The batch in work: the cut texts of its spans stay in memory until it is done (3.3).
                 self.batch += 1;
                 self.batch_texts.clear();
-                self.batch_words = Default::default();
+                self.batch_words.empty();
                 for (k, item) in items.into_iter().enumerate() {
                     let Item { trace_id, mut fact, text, doc, mut cuts, kept, at_least } = item;
                     self.batch_texts.push([None, None]); // the cut texts of item `k`, once it is planned
@@ -1467,7 +1467,7 @@ impl Writer {
                     let load = {
                         let p = self.pending.get_mut(&trace_id).expect("numbered above");
                         if !std::mem::replace(&mut p.decided, true) && self.pieces {
-                            p.tables = if p.new || p.reset { Some(Tables::new(self.table_limit)) } else { self.cache.traces.get_mut(&trace_id).and_then(|c| c.facts.tables.take()) };
+                            p.tables = if p.new || p.reset { Some(Tables::new(self.table_limit, self.batch_words.budget().w())) } else { self.cache.traces.get_mut(&trace_id).and_then(|c| c.facts.tables.take()) };
                             // Gate 3d (D246): a trace with no table, not new, not deleted in this commit and not
                             // marked by `repair`, loads from the last commit: then it shares. Not in a replay.
                             p.tables.is_none() && !p.new && !p.reset && !p.stale && on && self.next_piece > 0 && !self.replaying
@@ -1609,7 +1609,7 @@ impl Writer {
                         let mut failed = Vec::new();
                         for w in 0..2 {
                             if let (Some((old_hour, o)), Some(c)) = (old[w], cuts[w].as_deref()) {
-                                trials[w] = trial(tables, old_hour, c, &Here { batch: self.batch, item: k as u32, which: w as u8, texts: &self.batch_texts }, o);
+                                trials[w] = trial(tables, old_hour, c, &Here { batch: self.batch, item: k as u32, which: w as u8, texts: &self.batch_texts }, o, &mut self.batch_words);
                                 failed.extend(trials[w].is_none().then_some(w));
                             }
                         }
@@ -1665,7 +1665,7 @@ impl Writer {
                                     let here = Here { batch: self.batch, item: k as u32, which: which as u8, texts: &self.batch_texts };
                                     (counts[20], counts[21]) = (counts[20] + 1, counts[21] + len);
                                     let (t, old_hour) = kept.expect("a trial");
-                                    Some(keep(tables, old_hour, &c, &here, t, &mut self.batch_words))
+                                    Some(keep(tables, old_hour, &c, &here, t))
                                 }
                                 (Some(tables), true) => {
                                     let here = Here { batch: self.batch, item: k as u32, which: which as u8, texts: &self.batch_texts };
@@ -1692,8 +1692,6 @@ impl Writer {
                                 for (i, n) in [(2, c.new), (3, c.pointers), (4, c.copies), (5, c.other_bytes), (6, c.seams), (7, c.stitches), (8, pl.preview.is_some() as u64), (9, c.not_learned)] {
                                     counts[i] += n;
                                 }
-                                // The table: about 40 bytes for each entry, until the commit.
-                                self.uncommitted_bytes += 40 * (c.new + c.copies + c.other_bytes) as usize;
                             }
                             plans[which] = planned;
                             self.batch_texts[k][which] = Some(c.text);
@@ -1721,7 +1719,7 @@ impl Writer {
                     }
                 }
                 self.batch_texts.clear();
-                self.batch_words = Default::default();
+                self.batch_words.empty();
             }
             Prepared::Scores(docs) => {
                 for (key, doc) in docs {
@@ -1925,16 +1923,28 @@ impl Writer {
     /// and the trace does not share in this commit (whole texts, row 2).
     fn load(&mut self, trace_id: &str) {
         let Some(hasher) = self.hasher.clone() else { return };
+        // Gate 6 (D-g6w-5): the window of the load in W first; no room, the load is refused (whole texts, row 2).
+        let Ok(window) = self.batch_words.budget().w().lease(crate::plan::budget::RELOAD_BYTES, crate::piece_memory::Why::Load) else {
+            self.batch_words.budget().count(6, 1);
+            return self.count_piece(25, 1);
+        };
         let mut work = crate::load::Work::default();
-        let got = crate::load::load(&self.view.searcher(), &self.fields, &hasher, trace_id, &self.load_limits, &mut work);
+        let got = {
+            let _in = crate::piece_memory::enter(crate::piece_memory::Phase::Load);
+            crate::load::load(&self.view.searcher(), &self.fields, &hasher, trace_id, &self.load_limits, &mut work)
+        };
         for (i, n) in [(27, work.docs), (28, work.hashed), (29, work.recipe), (30, work.learned)] {
             self.count_piece(i, n);
         }
         match got {
             Ok(Ok(l)) => {
+                let (facts, mut tables, bytes) = publish(l, self.big_from);
+                if tables.attach(window).is_err() {
+                    self.batch_words.budget().count(6, 1);
+                    return self.count_piece(25, 1);
+                }
                 self.count_piece(24, 1);
                 let p = self.pending.get_mut(trace_id).expect("numbered before the load");
-                let (facts, tables, bytes) = publish(l, self.big_from);
                 p.tables = Some(tables);
                 let num = p.num;
                 self.cache.put(trace_id.to_string(), facts, num);
@@ -1943,6 +1953,20 @@ impl Writer {
             Ok(Err(crate::load::Refused::Limit)) => self.count_piece(25, 1),
             Ok(Err(crate::load::Refused::Doubt)) | Err(_) => self.count_piece(26, 1),
         }
+    }
+
+    /// Gate 6 (D-g6w-6): the cached traces with tables that no pending write holds, least recently used first, go
+    /// (facts and tables as one unit) until W is down to half (`budget::evict_below`: no list of every trace).
+    fn evict_for_room(&mut self) {
+        let budget = self.batch_words.budget().clone();
+        let (free, before, pending) = (budget.over_half(), budget.w().reserved(), &self.pending);
+        let may = |id: &String, c: &Cached| c.facts.tables.is_some() && !pending.contains_key(id);
+        let below = crate::plan::budget::evict_below(self.cache.traces.iter().filter(|(id, c)| may(id, c)).map(|(_, c)| (c.used, c.facts.tables.as_ref().map_or(0, Tables::charged))), free);
+        let len = self.cache.traces.len();
+        self.cache.traces.retain(|id, c| !(may(id, c) && c.used < below));
+        self.cache.spans = self.cache.traces.values().map(|c| c.weight).sum();
+        budget.count(7, (len - self.cache.traces.len()) as u64);
+        budget.count(8, before.saturating_sub(budget.w().reserved()) as u64);
     }
 
     fn count_piece(&self, i: usize, n: u64) {
@@ -2641,6 +2665,9 @@ impl Writer {
                 Some(Msg::Op { at, bytes, op }) => {
                     if shared.failed.lock().unwrap().is_none() {
                         if let Err(e) = self.apply(op, at, bytes > self.opts.max_queued_bytes) {
+                            // Gate 6 (F69): the caches of the batch go with the error, not with the store.
+                            self.batch_words.empty();
+                            self.batch_texts.clear();
                             fail(&shared, &e);
                         }
                         self.applied_seq = at.seq;
@@ -2655,7 +2682,16 @@ impl Writer {
                     // the index queues documents by count, not by bytes, and only a commit drains it. While
                     // the commit runs, the queue fills and `write` waits. That is the memory bound.
                     let due = deadline.is_some_and(|d| Instant::now() >= d);
-                    if (due || self.uncommitted_bytes >= self.opts.max_queued_bytes) && shared.failed.lock().unwrap().is_none() {
+                    // Gate 6 (D-g6w-6): W holds three quarters or more: committed tables go first, and when the
+                    // pending ones hold it, a commit (between two operations, never inside one).
+                    let room = self.batch_words.budget().pressed() && {
+                        self.evict_for_room();
+                        self.batch_words.budget().pressed() && self.dirty
+                    };
+                    if room {
+                        self.batch_words.budget().count(9, 1);
+                    }
+                    if (due || room || self.uncommitted_bytes >= self.opts.max_queued_bytes) && shared.failed.lock().unwrap().is_none() {
                         if let Err(e) = self.commit() {
                             fail(&shared, &e);
                         }
@@ -3704,7 +3740,7 @@ impl Store {
                 pieces: opts.pieces,
                 batch: 0,
                 batch_texts: Vec::new(),
-                batch_words: Default::default(),
+                batch_words: crate::plan::BatchWords::new(crate::plan::Budget::new()),
                 table_limit: match testing::TABLE_LIMIT.get() {
                     0 => TABLE_LIMIT,
                     n => n,
