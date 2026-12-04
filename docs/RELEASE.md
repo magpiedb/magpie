@@ -124,20 +124,23 @@ The root `README.md` still says "Nothing is published yet" and builds the packag
 
 ## What was checked (2026-12-04, macOS arm64, branch of launch item 14)
 
+On the branch rebased onto `main` at `bd153b3`, after a restart: the crate dry run, the Python files and their tests, the npm tarballs (byte-equal to those of the first run: same sha256) with the arm64 install, the server suite. From the first run (`32b8f74`, the same package files): the core suite, `npm test`, the x64 install under Rosetta.
+
 Nothing was published, no tag was pushed, no workflow was run on GitHub. The two release workflows have never run there (`gh run list --workflow node-release.yml` and `--workflow python-release.yml` are empty): run each once before the release day (`node-release` never publishes; `python-release` with `publish=false` does not).
 
 | package | check | result |
 |---|---|---|
 | names | `npm view`, the PyPI and crates.io APIs | `magpiedb` free on npm, PyPI and crates.io; the 4 `magpiedb-<platform>` names free on npm |
-| crate `magpiedb` | `cargo publish --dry-run -p magpiedb` | passes: "Packaged 34 files, 1.2MiB (356.6KiB compressed)" (`.crate` 365,196 bytes): `src/` (28 files), `LICENSE`, `README.md`, and what cargo adds (`Cargo.toml`, `Cargo.toml.orig`, `Cargo.lock`, `.cargo_vcs_info.json`); no test, test store, result file or data set. The verify build of the unpacked package passes; "aborting upload due to dry run". The core suite on the branch: 365 passed, 0 failed, 23 ignored |
+| crate `magpiedb` | `cargo publish --dry-run -p magpiedb` | passes: "Packaged 34 files, 1.2MiB (356.6KiB compressed)" (`.crate` 365,206 bytes at `1c69cf8`; the size moves by a few bytes per commit: the package holds the commit id): `src/` (28 files), `LICENSE`, `README.md`, and what cargo adds (`Cargo.toml`, `Cargo.toml.orig`, `Cargo.lock`, `.cargo_vcs_info.json`); no test, test store, result file or data set. The verify build of the unpacked package passes; "aborting upload due to dry run". The core suite on the branch: 365 passed, 0 failed, 23 ignored |
 | crate `magpiedb` | the example of `crates/core/README.md` in a new project on the unpacked `.crate` (dependencies resolved fresh from crates.io) | prints `1 spans with the phrase, 0 traces with a failed tool call` |
+| server | `cargo test --release -p magpie-server -- --test-threads=2` (for the new `Cargo.lock`) | 113 passed, 0 failed, 14 ignored; the S3 tests say SKIPPED (no MinIO binary on this Mac) |
 | npm | `npm test` on the release build (`napi build --release --strip`, aarch64-apple-darwin) | 281 of 281 pass |
 | npm | `scripts/pack.mjs` with the real macOS arm64 and x64 binaries (cross-built here) and stand-in files for the 2 Linux ones | 5 tarballs. `magpiedb`: 33,742 bytes, 6 files (`LICENSE`, `README.md`, `binding.js`, `index.d.ts`, `index.js`, `package.json` with the 4 platform packages at 0.1.0 as optionalDependencies). `magpiedb-darwin-arm64`: 4,110,156 bytes; `magpiedb-darwin-x64`: 4,388,549 bytes; 4 files each (`LICENSE`, `README.md`, `package.json`, the binary of 10,198,416 and 10,928,472 bytes) |
 | npm | install the main tarball and the platform tarball in a new folder, `scripts/smoke.mjs` | ok with arm64 (Node 24.11.0, npm 11.21.1); ok with x64 (the official Node 24.11.0 x64 under Rosetta, sha256 checked); the main tarball alone fails to load (no binary), as it must |
 | npm | `pack.mjs` with a binary missing / with the mark of a test feature | exit 1, nothing packed |
 | npm | `npm publish --dry-run` in `bindings/node` | stopped by `prepublishOnly` |
-| PyPI | `maturin sdist`, `maturin build --release` (maturin 1.16.0), `twine check --strict` (twine 7.0.0) | PY_RESULT |
-| PyPI | the wheel in a new venv of Python 3.9.6 | the smoke test (open, write, commit, count, search, find the trace) and the 27 tests of `bindings/python/tests` pass |
+| PyPI | `maturin sdist`, `maturin build --release` (maturin 1.16.0), `twine check --strict` (twine 7.0.0) | both PASSED. sdist `magpiedb-0.1.0.tar.gz`: 458,486 bytes, 50 files (the Python package, its tests and smoke script, `crates/core` without its tests, `LICENSE`, `README.md`, a workspace `Cargo.toml` and `Cargo.lock`; no test store, result file or data set). Wheel `magpiedb-0.1.0-cp39-abi3-macosx_11_0_arm64.whl`: 4,037,040 bytes, 9 files (the module of 9,851,056 bytes without symbols, `__init__.py`, `__init__.pyi`, `py.typed`, `LICENSE`, an SBOM); `.github/release-check.sh`: no test feature |
+| PyPI | the wheel in a new venv of Python 3.9.6 | the smoke test (open, write, commit, count, search, find the trace) and the 27 tests of `bindings/python/tests` pass; the error class is `magpiedb.MagpieError` (its module is `magpiedb`; a bad option is caught as it) |
 | PyPI | `pip install` of the sdist in a new venv of Python 3.12.13 (builds with Rust) | builds; the smoke test passes |
 | PyPI | the classifiers against `trove-classifiers` 2026.9.21.13 | all 9 valid |
 
