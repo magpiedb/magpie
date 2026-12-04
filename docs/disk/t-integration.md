@@ -63,7 +63,7 @@ machine; commands run there with `CARGO_TARGET_DIR` shared):
 | `cargo check -p magpiedb --all-targets` | compiles (zstd's `decompress_to_buffer` takes the `&mut [u8]` of `Sink::put_with`); 4 dead-code warnings of helpers only tests call, fixed on the branch with `#[allow(dead_code)]` |
 | `cargo test --release -p magpiedb --lib packed -- --test-threads=2` | 11 passed, the 3 new T tests among them (a column range unpacked once and shared, a damaged column block refused every time, a range over the budget refused) |
 | `cargo test --release -p magpiedb --test packed -- --test-threads=2` | 7 passed: real stores with packed `.term`/`.fast` read through the range cache (merges, replay, damage, the refusal of older stores) |
-| `cargo test --release -p magpiedb --no-fail-fast -- --test-threads=2` | SUITE_RESULT |
+| `cargo test --release -p magpiedb --no-fail-fast -- --test-threads=2` | 30 test binaries: 383 passed, 1 failed, 23 ignored (`results/disk-t/integration-core-suite.txt`). The model test passed. The one failure: `a_later_build_keeps_the_release_fixtures` (below) |
 
 The fixture failure is the expected one, and the reason for companion step 1: the stage-2 release fixture
 (`testdata/stores/v14-*`) has plain `.term` files, and the patched reader refuses it with an error that names the
