@@ -25,9 +25,14 @@
 
 use std::collections::HashMap;
 
-use tantivy::columnar::{Column, ColumnValues};
-use tantivy::schema::{IndexRecordOption, Value};
-use tantivy::{DocAddress, DocId, DocSet, Searcher, TantivyDocument, TERMINATED};
+use tantivy::columnar::{Column, ColumnType, ColumnValues};
+use tantivy::schema::IndexRecordOption;
+use tantivy::{DocId, DocSet, Searcher, TERMINATED};
+
+mod bytes;
+mod preflight;
+
+pub(crate) use bytes::{Account, Lease};
 
 use crate::cut::{run_of, PieceHasher};
 use crate::plan::{hour_bytes, hours_bytes, Tables};
@@ -87,12 +92,19 @@ pub(crate) struct Loaded {
     pub sum: Running,
     pub tables: Tables,
     /// The most that any check of the load asked for (D249): what it held at once, and will hold when the summary
-    /// of the last commit is made from `sum` (`store::publish`). A limit of this many bytes admits it again.
+    /// of the last commit is made from `sum` (`store::publish`); since gate 6 also the most its lease reserved (what
+    /// the reader allocates too: D-g6l-1). A limit of this many bytes admits it again.
     pub peak: usize,
     /// The count of the step of publication: what the load holds when it returns, and what its summary takes while
     /// it is made. Publication must hold no more (the tests compare with this, not with `peak`: a check of the second
     /// pass asks for room for a moment that publication does not use).
     pub publish: usize,
+    /// The bytes reserved for it (gate 6): at least `publish` when `load_in` returns it. Publication keeps it while it
+    /// makes the summary, then gives back what is over what the facts and tables hold, and moves the rest to them
+    /// (`store::publish`).
+    pub lease: Option<Lease>,
+    /// The number of the load (`probe`): its publication is marked as its last phase.
+    pub gen: u64,
 }
 
 /// What loads did: [stored documents read, own text bytes hashed, recipe numbers visited, own pieces learned], and
@@ -172,22 +184,173 @@ fn each_live(s: &Searcher, fs: &Fields, ord: u32, trace_id: &str, mut f: impl Fn
     Ok(None)
 }
 
-/// Loads the trace `trace_id` from the searcher of the last commit. Err: an error of a read (the caller refuses the
-/// load as a doubt). Ok(Err): refused.
+/// Loads the trace `trace_id` from the searcher of the last commit, under an account of `lim.bytes` of its own (the
+/// unit tests, `probe::reload`). Err: an error of a read (the caller refuses the load as a doubt). Ok(Err): refused.
 pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: &Limits, work: &mut Work) -> tantivy::Result<Result<Loaded, Refused>> {
-    let _in = probe::Loading::start(lim.bytes as usize);
-    load_in(s, fs, hasher, trace_id, lim, work)
+    let room = Account::new("reload", usize::try_from(lim.bytes).unwrap_or(usize::MAX));
+    load_in(s, fs, hasher, trace_id, lim, &room, work)
 }
 
-fn load_in(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: &Limits, work: &mut Work) -> tantivy::Result<Result<Loaded, Refused>> {
-    let mut segs = Vec::new();
-    for (ord, seg) in s.segment_readers().iter().enumerate() {
-        if seg.inverted_index(fs.trace_id)?.terms().get(trace_id.as_bytes())?.is_some() {
-            let ff = seg.fast_fields();
-            let col = |i: usize| ff.u64(f::PIECE_COLUMNS[i]);
-            segs.push(Seg { ord: ord as u32, facts: FactColumns::open(seg)?, p: [col(0)?, col(1)?], o: [col(2)?, col(3)?], r: [col(4)?, col(5)?] });
+/// `load` with the bytes reserved in `room` (gate 6, D-g6l-1: the writer's reload sublimit inside W). Every
+/// allocation of the load is reserved in `room` BEFORE it is made, also what the reader allocates of its own: the
+/// columns it opens (a bound from their headers, `preflight::column`), the strings it looks up, the block of the doc
+/// store it unpacks (its size from the block's prefix, `preflight::DocStore::block`) and the document it walks (no
+/// allocation: `preflight::walk_doc`). When `room` has no room for the next step, the load is refused there
+/// (`Refused::Limit`) and gives everything back. A published load returns its lease (`Loaded::lease`, at least
+/// `Loaded::publish` bytes): the caller moves it to what holds the facts and tables (`store::publish`).
+pub(crate) fn load_in(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: &Limits, room: &Account, work: &mut Work) -> tantivy::Result<Result<Loaded, Refused>> {
+    let lease = room.reserve(0).expect("nothing always fits");
+    let mut st = Stage { lease, top: 0, held: 0, readers: 0, marks: probe::Loading::start(0) };
+    let got = phases(s, fs, hasher, trace_id, lim, &mut st, work);
+    // Here every buffer of the load is gone but what it returns (the facts, the running summary, the tables).
+    Ok(got?.map(|mut l| {
+        st.lease.shrink_to(l.publish + st.readers);
+        probe::set_reserved(st.lease.bytes());
+        l.lease = Some(std::mem::replace(&mut st.lease, room.reserve(0).expect("nothing always fits")));
+        l
+    }))
+}
+
+/// The accounts of a writer (gate 6, D-g6l-1): W, and the reload sublimit of `reload` bytes inside it (the 32 MiB of
+/// D248 by default). W has NO limit in this step (D-g6l-4): it is the account of the writer's cache, and the cache is
+/// not yet charged or evicted by bytes (gate 6 step 2). With a limit of 128 MiB and no eviction by bytes, the leases
+/// of published loads that the cache holds would fill it during a second import, and later loads would be refused
+/// (whole texts). W counts them (`used`, `peak`) for step 2; the reload sublimit is enforced.
+pub(crate) fn writer_accounts(reload: u64) -> (Account, Account) {
+    let w = Account::new("W", usize::MAX);
+    let r = w.sub("W.reload", usize::try_from(reload).unwrap_or(usize::MAX));
+    (w, r)
+}
+
+/// The publication handoff (gate 6, D-g6l-3): after `store::publish` made the facts and their summary (inside the
+/// lease, which holds `Loaded::publish`), the lease gives back what is over what the facts and tables hold (`held`),
+/// and those bytes leave the reload sublimit for W itself, with no moment where they are free. The caller keeps the
+/// returned lease with the facts (`store::Facts::lease`): it goes when they go.
+pub(crate) fn handoff(mut lease: Lease, held: usize) -> Lease {
+    lease.shrink_to(held);
+    lease.leave_sub()
+}
+
+/// The lease of a load and what it holds for the whole load (`held`: the list of segments, their columns, the
+/// cold word lists of the readers). `room(more)` grows the lease to `held + more` before a step allocates; `fit`
+/// gives back a transient.
+struct Stage {
+    lease: Lease,
+    /// The most the lease held.
+    top: usize,
+    held: usize,
+    /// Of `held`: the word lists of `trace_id` that the readers opened cold. The readers keep them; the lease keeps
+    /// them until the publication hands it over (they are the reader's then, not the cache's).
+    readers: usize,
+    marks: probe::Loading,
+}
+
+impl Stage {
+    #[must_use]
+    fn room(&mut self, more: usize) -> bool {
+        let ok = self.lease.grow_to(self.held.saturating_add(more));
+        self.top = self.top.max(self.lease.bytes());
+        probe::set_reserved(self.lease.bytes());
+        ok
+    }
+
+    #[must_use]
+    fn hold(&mut self, n: usize) -> bool {
+        let ok = self.lease.grow_to(self.held.saturating_add(n));
+        if ok {
+            self.held += n;
+        }
+        self.top = self.top.max(self.lease.bytes());
+        probe::set_reserved(self.lease.bytes());
+        ok
+    }
+
+    fn fit(&mut self, more: usize) {
+        self.lease.shrink_to(self.held.saturating_add(more));
+        probe::set_reserved(self.lease.bytes());
+    }
+}
+
+/// What the first call of `SegmentReader::inverted_index` for a field allocates and the reader keeps (tantivy
+/// `core/segment_reader.rs` 276-287: an `Arc<InvertedIndexReader>` of 176 bytes, an `Arc` of the FST map of 80, a
+/// slot in the reader's map, which can grow), rounded up.
+const INVERTED: usize = 1 << 10;
+
+/// The columns of `FactColumns::open` (trace.rs), by type: the preflight bounds what opening them allocates. A
+/// change of `FactColumns::open` changes this list (the allocator test of gate 6 then fails: `tests/gate6_load.rs`).
+fn fact_columns() -> impl Iterator<Item = (&'static str, ColumnType)> {
+    let str_ = [f::SPAN_ID, f::KIND, f::NAME, f::MODEL, f::USER_ID, f::SESSION_ID, f::SERVICE, f::ENVIRONMENT, f::TAGS].map(|n| (n, ColumnType::Str));
+    let bool_ = [f::IS_ROOT, f::HAS_ERROR, f::HAS_INPUT, f::HAS_OUTPUT].map(|n| (n, ColumnType::Bool));
+    let i64_ = [f::STARTED_AT, f::ENDED_AT].map(|n| (n, ColumnType::I64));
+    let u64_ = [f::INPUT_TOKENS, f::OUTPUT_TOKENS, f::COST_NANOS, f::FIRST_TOKEN_MS].into_iter().chain(crate::trace::MORE).map(|n| (n, ColumnType::U64));
+    str_.into_iter().chain(bool_).chain(i64_).chain(u64_).chain(f::PIECE_COLUMNS.map(|n| (n, ColumnType::U64)))
+}
+
+/// The bytes that opening the columns of a load in `seg` allocates (`preflight::column`), and the most one look-up
+/// of a column by name takes for a moment. `None`: a column whose layout the preflight does not know.
+fn columns_bound(seg: &tantivy::SegmentReader, dict: usize) -> tantivy::Result<Option<(usize, usize)>> {
+    let ff = seg.fast_fields();
+    let (mut held, mut lookup) = (0usize, 0usize);
+    for (name, ty) in fact_columns() {
+        lookup = lookup.max(preflight::lookup(name.len(), dict));
+        if let Some(h) = ff.dynamic_column_handle(name, ty)? {
+            match preflight::column(&h) {
+                Some(n) => held += n,
+                None => return Ok(None),
+            }
         }
     }
+    Ok(Some((held, lookup)))
+}
+
+/// A load's doc store reader for one segment (phase B): Tantivy's `StoreReader` with a cache of one block, and the
+/// layout of its file (`preflight::DocStore`) to know each block's size before it is unpacked.
+struct Reader {
+    seg: u32,
+    store: tantivy::store::StoreReader,
+    layout: preflight::DocStore,
+    /// What it holds besides the cached block, and the cached block (its start and bytes).
+    held: usize,
+    cached: Option<(usize, usize)>,
+}
+
+fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: &Limits, st: &mut Stage, work: &mut Work) -> tantivy::Result<Result<Loaded, Refused>> {
+    // The segments that hold the trace, and their columns. First the count (the word list of `trace_id` of each
+    // reader: opened cold here and kept by the reader), then the list with room for exactly them.
+    let readers = s.segment_readers();
+    if !st.hold(readers.len() * INVERTED) {
+        return Ok(Err(Refused::Limit));
+    }
+    st.readers = readers.len() * INVERTED;
+    let mut count = 0usize;
+    for seg in readers {
+        count += usize::from(seg.inverted_index(fs.trace_id)?.terms().get(trace_id.as_bytes())?.is_some());
+    }
+    let Some(dict) = preflight::columns_dictionary(s.schema()) else { return Ok(Err(Refused::Limit)) };
+    if !st.hold(count * size_of::<Seg>()) {
+        return Ok(Err(Refused::Limit));
+    }
+    let mut segs = Vec::with_capacity(count);
+    for (ord, seg) in readers.iter().enumerate() {
+        if seg.inverted_index(fs.trace_id)?.terms().get(trace_id.as_bytes())?.is_none() {
+            continue;
+        }
+        // The look-ups of the preflight take a moment of room; then the bound of the columns is held, and the open
+        // looks each column up again.
+        if !st.room(preflight::lookup(32, dict)) {
+            return Ok(Err(Refused::Limit));
+        }
+        let Some((bound, lookup)) = columns_bound(seg, dict)? else { return Ok(Err(Refused::Limit)) };
+        if !st.hold(bound) || !st.room(lookup) {
+            return Ok(Err(Refused::Limit));
+        }
+        let ff = seg.fast_fields();
+        let col = |i: usize| ff.u64(f::PIECE_COLUMNS[i]);
+        segs.push(Seg { ord: ord as u32, facts: FactColumns::open(seg)?, p: [col(0)?, col(1)?], o: [col(2)?, col(3)?], r: [col(4)?, col(5)?] });
+        st.fit(0);
+    }
+    // A string looked up in a column's dictionary takes a moment of room (passes 1 and 2).
+    let look = preflight::STR_LOOKUP;
     probe::set_phase(2);
     // A, the first pass: counts, and nothing kept but the counts of each hour. `need`: the bytes of the facts (the
     // list and each fact), of the lists of phases B and C, of the tables, and of the places of a big trace.
@@ -196,6 +359,9 @@ fn load_in(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim:
     let mut most = 0usize;
     let mut hours: HashMap<i64, (usize, usize)> = HashMap::new();
     let mut buf = String::new();
+    if !st.room(look) {
+        return Ok(Err(Refused::Limit));
+    }
     for sg in &segs {
         let refused = each_live(s, fs, sg.ord, trace_id, |doc| {
             work.visited += 1;
@@ -210,6 +376,10 @@ fn load_in(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim:
                 }
             }
             let fact = sg.facts.fact_bytes(doc, &mut buf)? + size_of::<[(u64, u32); 2]>();
+            // A string over `MAX_TERM` (a rare input, ANU-81): its look-up took more than `look` allowed.
+            if buf.capacity() > 2 * preflight::MAX_TERM {
+                return Ok(Some(Refused::Limit));
+            }
             let hour = sg.facts.started_at(doc).div_euclid(HOUR_MS);
             let texts = o.iter().filter(|(_, c)| *c > 0).count();
             let with_end = (0..2).filter(|w| o[*w].1 > 0 && with_recipe[*w]).count();
@@ -231,7 +401,9 @@ fn load_in(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim:
             let grow = if had.is_none() && hours.len() == hours.capacity() { table_bytes(2 * hours.capacity() + 1, COUNT_ITEM) } else { 0 };
             let counts = table_bytes(hours.capacity(), COUNT_ITEM) + grow;
             most = most.max(need + counts);
-            if spans + (own / 8) as usize > lim.cache || own > lim.table as u64 || recipe > lim.recipe || (need + counts) as u64 > lim.bytes {
+            // Gate 6: the projection is reserved as it grows (D-g6l-2): a load whose facts and tables will not fit
+            // is refused here, before the second pass makes them.
+            if spans + (own / 8) as usize > lim.cache || own > lim.table as u64 || recipe > lim.recipe || (need + counts) as u64 > lim.bytes || !st.room(need + counts + look) {
                 return Ok(Some(Refused::Limit));
             }
             hours.insert(hour, (e + n, t + texts));
@@ -241,9 +413,13 @@ fn load_in(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim:
             return Ok(Err(r));
         }
     }
+    drop(buf);
     probe::set_phase(3);
     // A, the second pass: the facts and their running summary.
     let fixed = need + table_bytes(hours.capacity(), COUNT_ITEM);
+    if !st.room(fixed + look) {
+        return Ok(Err(Refused::Limit));
+    }
     let mut slots: Vec<Option<SpanFact>> = Vec::with_capacity(spans);
     let mut list: Vec<Doc> = Vec::with_capacity(docs);
     let (mut sum, mut made) = (Running::default(), 0usize);
@@ -256,9 +432,14 @@ fn load_in(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim:
             let mut fact = sg.facts.fact(doc)?;
             fact.pieces = Some(Box::new(o));
             made += fact.heap_bytes();
+            // More bytes than the first pass counted for the facts so far: the room reserved for them is not
+            // theirs (`fact_bytes` and `fact` disagree). A doubt, before the summary takes more.
+            if made > heap {
+                return Ok(Some(Refused::Doubt));
+            }
             let at_most = fixed + sum.heap_bytes() + sum.add_bound(&fact);
             most = most.max(at_most);
-            if at_most as u64 > lim.bytes {
+            if at_most as u64 > lim.bytes || !st.room(at_most + look) {
                 return Ok(Some(Refused::Limit));
             }
             sum.add(&fact);
@@ -289,48 +470,107 @@ fn load_in(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim:
     }
     drop(hours);
     probe::set_phase(4);
-    // B. Identities.
+    // B. Identities: each stored document with own pieces, through a reader of the doc store of its segment with a
+    // cache of one block (the list is in the order of the segments and of the index: each block is unpacked once).
+    // Before each read: the room for the block it unpacks (when it is not the one in the cache), zstd's context, and
+    // the identities of the document's texts. The document is walked in place: nothing of it is copied but the end
+    // bytes of a text with a recipe (counted, as before).
     let kept = fixed + sum.heap_bytes();
+    if !st.room(kept) {
+        return Ok(Err(Refused::Limit));
+    }
     let mut with_ends: Vec<End> = Vec::with_capacity(ends);
     let (mut text, mut end_bytes, fields) = (0u64, 0usize, [fs.input, fs.output]);
+    let mut reader: Option<Reader> = None;
     for (k, d) in list.iter().enumerate() {
         if d.own.iter().all(|(_, n)| *n == 0) {
             continue;
         }
         let sg = &segs[d.seg as usize];
-        let doc: TantivyDocument = s.doc(DocAddress::new(sg.ord, d.doc))?;
+        if reader.as_ref().is_none_or(|r| r.seg != d.seg) {
+            drop(reader.take());
+            st.fit(kept + end_bytes);
+            if !st.room(kept + end_bytes + preflight::DOC_STORE_OPEN) {
+                return Ok(Err(Refused::Limit));
+            }
+            let seg = s.segment_reader(sg.ord);
+            let Some(layout) = preflight::DocStore::open(s, seg) else { return Ok(Err(Refused::Limit)) };
+            let held = layout.held() + preflight::store_reader(layout.layers());
+            if !st.room(kept + end_bytes + preflight::DOC_STORE_OPEN + held) {
+                return Ok(Err(Refused::Limit));
+            }
+            reader = Some(Reader { seg: d.seg, store: seg.get_store_reader(1)?, layout, held, cached: None });
+        }
+        let r = reader.as_mut().expect("opened above");
+        let Some(block) = r.layout.block(d.doc) else { return Ok(Err(Refused::Limit)) };
+        let cached = r.cached.map_or(0, |(_, n)| n);
+        let unpack = if r.cached.is_some_and(|(start, _)| start == block.start) { 0 } else { block.unpacked + if block.zstd { preflight::DCTX } else { 0 } };
+        let ids_room = (d.own[0].1 as usize + d.own[1].1 as usize) * size_of::<crate::cut::PieceId>();
+        let ext = preflight::DOC_STORE_OPEN + r.held;
+        if !st.room(kept + end_bytes + ext + cached + unpack + preflight::doc_read(r.layout.layers()) + ids_room) {
+            return Ok(Err(Refused::Limit));
+        }
+        let bytes = r.store.get_document_bytes(d.doc)?;
+        r.cached = Some((block.start, block.unpacked));
         work.docs += 1;
+        // Both texts in one walk: each own value of the field in order (empty values are the gaps of a recipe and
+        // are not own pieces), its identity with the hour of THIS document, GLUED from the gap bit of `o_*`
+        // (position << 1 | gap): the next own piece follows with no gap. More values than the columns say: a doubt,
+        // and nothing more is learned (the tables have room for exactly the counted entries).
+        let mut ids: [Vec<crate::cut::PieceId>; 2] = [0, 1].map(|w| Vec::with_capacity(d.own[w].1 as usize));
+        let mut gaps = [0, 1].map(|w| sg.o[w].values_for_doc(d.doc));
+        let mut ends_of: [Option<&[u8]>; 2] = [None, None];
+        let mut bad = false;
+        let walked = preflight::walk_doc(bytes.as_slice(), |field, v| {
+            for w in 0..2 {
+                if field == fields[w].field_id() && !v.is_empty() && d.own[w].1 > 0 {
+                    let (first, n) = d.own[w];
+                    let i = ids[w].len();
+                    let Some(gap) = gaps[w].next() else {
+                        bad = true;
+                        return;
+                    };
+                    if i >= n as usize {
+                        bad = true;
+                        return;
+                    }
+                    text += v.len() as u64;
+                    work.hashed += v.len() as u64;
+                    let id = hasher.piece(d.hour, v);
+                    if !tables.learn(d.hour, first + i as u64, id, i + 1 < n as usize && gap & 1 == 0) {
+                        bad = true;
+                        return;
+                    }
+                    ids[w].push(id);
+                } else if field == fs.r_end[w].field_id() && ends_of[w].is_none() {
+                    ends_of[w] = Some(v);
+                }
+            }
+        });
+        if walked.is_none() {
+            return Ok(Err(Refused::Doubt));
+        }
         for w in (0..2).filter(|w| d.own[*w].1 > 0) {
             let (first, n) = d.own[w];
-            let values: Vec<&str> = doc.get_all(fields[w]).filter_map(|v| v.as_str()).filter(|v| !v.is_empty()).collect();
-            let gaps: Vec<u64> = sg.o[w].values_for_doc(d.doc).collect();
-            if values.len() != n as usize || gaps.len() != n as usize {
+            if bad || ids[w].len() != n as usize || gaps[w].next().is_some() {
                 return Ok(Err(Refused::Doubt));
             }
-            let mut ids = Vec::with_capacity(values.len());
-            for (i, v) in values.iter().enumerate() {
-                text += str::len(v) as u64;
-                let id = hasher.piece(d.hour, str::as_bytes(v));
-                // Glued: the next own piece follows with no gap (`o_*`: position << 1 | gap).
-                if !tables.learn(d.hour, first + i as u64, id, i + 1 < values.len() && gaps[i] & 1 == 0) {
-                    return Ok(Err(Refused::Doubt));
-                }
-                ids.push(id);
-            }
-            work.hashed += values.iter().map(|v| str::len(v) as u64).sum::<u64>();
             work.learned += n as u64;
-            let end = doc.get_first(fs.r_end[w]).and_then(|v| v.as_str()).unwrap_or("");
+            let Ok(end) = std::str::from_utf8(ends_of[w].unwrap_or(b"")) else { return Ok(Err(Refused::Doubt)) };
             if !d.recipe[w] {
-                tables.learn_text(d.hour, first, hasher.text(&ids, end.as_bytes()));
+                tables.learn_text(d.hour, first, hasher.text(&ids[w], end.as_bytes()));
             } else {
                 end_bytes += end.len();
                 most = most.max(kept + end_bytes);
-                if (kept + end_bytes) as u64 > lim.bytes {
+                if (kept + end_bytes) as u64 > lim.bytes || !st.room(kept + end_bytes + ext + cached.max(block.unpacked) + ids_room) {
                     return Ok(Err(Refused::Limit));
                 }
                 with_ends.push(End { doc: k as u32, w: w as u8, end: end.into() });
             }
         }
+        drop(ids);
+        drop(bytes);
+        st.fit(kept + end_bytes + ext + block.unpacked);
         if text > lim.text {
             return Ok(Err(Refused::Limit));
         }
@@ -338,8 +578,10 @@ fn load_in(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim:
             return Ok(Err(Refused::Doubt)); // the test hook: a refusal after entries were made
         }
     }
+    drop(reader);
+    st.fit(kept + end_bytes);
     probe::set_phase(5);
-    // C. Recipes: POINTED, then the hashes of the texts with a recipe and own pieces.
+    // C. Recipes: POINTED, then the hashes of the texts with a recipe and own pieces. Nothing is allocated.
     for d in &list {
         let sg = &segs[d.seg as usize];
         let mine = |n: u64| d.own.iter().any(|&(first, c)| n >= first && n < first + c as u64);
@@ -365,12 +607,14 @@ fn load_in(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim:
         tables.learn_text(d.hour, d.own[e.w as usize].0, hasher.text_of(n as usize, ids, e.end.as_bytes()));
     }
     // D. What the summary of the last commit takes while it is made (`store::publish`), after the end bytes went.
+    // Reserved now, while the columns are still held: publication has the room before anything of the load is
+    // given back (D-g6l-3).
     let publish = fixed + sum.heap_bytes() + sum.summary_bound();
-    if publish as u64 > lim.bytes {
+    if publish as u64 > lim.bytes || !st.room(publish) {
         return Ok(Err(Refused::Limit));
     }
-    let peak = most.max(publish);
-    Ok(Ok(Loaded { slots, sum, tables, peak, publish }))
+    let peak = most.max(publish).max(st.top);
+    Ok(Ok(Loaded { slots, sum, tables, peak, publish, lease: None, gen: st.marks.gen() }))
 }
 
 /// Gate 6 step 3: what a test binary with an allocator of its own (`tests/gate6_load.rs`) needs to see of a load. Not
@@ -391,6 +635,8 @@ pub mod probe {
         static NOW: Cell<u64> = const { Cell::new(0) };
         /// The bytes the load of this thread has reserved now.
         static RESERVED: Cell<usize> = const { Cell::new(0) };
+        /// The phase in which the last load of this thread ended.
+        static LAST: Cell<u64> = const { Cell::new(0) };
     }
 
     /// The load this thread runs (its number << 8 | its phase), or 0. Allocates nothing (an allocator calls it).
@@ -412,20 +658,32 @@ pub mod probe {
     }
 
     /// The marks of one load on this thread: set at its start, cleared when dropped (any return).
-    pub(crate) struct Loading(());
+    pub(crate) struct Loading(u64);
 
     impl Loading {
         pub(crate) fn start(reserved: usize) -> Loading {
             let n = LOADS.fetch_add(1, Relaxed);
             let _ = NOW.try_with(|c| c.set(n << 8 | 1));
             set_reserved(reserved);
-            Loading(())
+            Loading(n)
         }
+
+        /// The number of the load.
+        pub(crate) fn gen(&self) -> u64 {
+            self.0
+        }
+    }
+
+    /// The publication of the load `gen` (`store::publish`): its marks again, as phase 6, with `reserved` bytes.
+    pub(crate) fn publishing(gen: u64, reserved: usize) -> Loading {
+        let _ = NOW.try_with(|c| c.set(gen << 8 | 6));
+        set_reserved(reserved);
+        Loading(gen)
     }
 
     impl Drop for Loading {
         fn drop(&mut self) {
-            let _ = NOW.try_with(|c| c.set(0));
+            let _ = NOW.try_with(|c| LAST.with(|l| l.set(c.replace(0) & 0xff)));
             set_reserved(0);
         }
     }
@@ -441,6 +699,8 @@ pub mod probe {
         /// The budget it was given, and the most it reserved.
         pub budget: usize,
         pub reserved_peak: usize,
+        /// The phase in which it ended (`load.rs`: 1 open, 2 first pass, 3 second pass, 4 identities, 5 recipes).
+        pub phase: u64,
     }
 
     /// A load of `trace_id` (with the byte budget `budget`, the other limits open) on THIS thread, against the last
@@ -449,7 +709,8 @@ pub mod probe {
     pub fn reload(store: &crate::Store, trace_id: &str, budget: usize) -> Report {
         let lim = super::Limits { cache: usize::MAX, table: crate::plan::TABLE_LIMIT, recipe: u64::MAX, bytes: budget as u64, text: u64::MAX, fail_after: 0 };
         let mut work = super::Work::default();
-        let got = super::load(&store.searcher(), &store.fields, &crate::cut::PieceHasher::default(), trace_id, &lim, &mut work);
+        let room = super::Account::new("reload", budget);
+        let got = super::load_in(&store.searcher(), &store.fields, &crate::cut::PieceHasher::default(), trace_id, &lim, &room, &mut work);
         let outcome = match &got {
             Ok(Ok(_)) => "loaded",
             Ok(Err(super::Refused::Limit)) => "limit",
@@ -457,7 +718,8 @@ pub mod probe {
             Err(_) => "error",
         };
         drop(got);
-        Report { outcome, docs: work.docs, visited: work.visited, budget, reserved_peak: budget }
+        assert_eq!(room.used(), 0, "a load gives back all it reserved once its tables are dropped");
+        Report { outcome, docs: work.docs, visited: work.visited, budget, reserved_peak: room.peak(), phase: LAST.with(Cell::get) }
     }
 }
 

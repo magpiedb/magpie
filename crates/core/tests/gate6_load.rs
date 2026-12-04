@@ -190,9 +190,8 @@ struct Shape {
 fn shapes() -> Vec<Shape> {
     // A chat of 40 calls of 300 words each: its history makes stored documents of up to ~300 KB, blocks of 1 MiB.
     let chat40 = chat("t", 1_000, 40, 300);
-    // One span with a text of 4 MB that compresses to almost nothing (the same 80 words again and again: each
-    // word is new to the cut, so the text is own pieces), and a span that points to it: a block small on disk and
-    // large when unpacked.
+    // One span with a text of 4 MB that compresses to almost nothing (the same 80 words again and again), and a
+    // span that points to it: blocks of the doc store small on disk and large when unpacked.
     let unit = words("big", 80);
     let big = unit.repeat(4_000_000 / unit.len());
     let one_big = vec![vec![sp("t", "big", 1_000, &big, ""), sp("t", "p", 1_100, &format!("{big}{}", words("p", 20)), "")]];
@@ -249,7 +248,7 @@ fn a_load_never_holds_more_than_it_reserved() -> Result<()> {
                 seen.peak,
                 seen.reserved,
                 seen.over.max(0),
-                phase_name(seen.over_phase)
+                if seen.over > 0 { phase_name(seen.over_phase) } else { "-" }
             );
             assert!(r.outcome == "loaded" || r.outcome == "limit", "{}: {r:?}", shape.name);
             if seen.over > 0 || seen.reserved > budget {
@@ -262,18 +261,40 @@ fn a_load_never_holds_more_than_it_reserved() -> Result<()> {
     Ok(())
 }
 
-/// A budget under what the first pass counts: refused, no stored document read, and nothing held over the
-/// reservation (the columns of every segment are opened cold).
+/// Every budget from 192 KiB up, in steps of 2 KiB, until a load is admitted, then the budget it reserved, one byte
+/// less, and one byte more: a load is refused at the step that would pass its budget (the open, the first pass, the
+/// second pass, the identities), in that order as the budget grows; a refusal before the identities reads no
+/// document; some budget is refused in the first pass; the budget a load reserved admits it again, one byte less
+/// does not. Never over what it reserved. Cold readers.
 #[test]
-fn a_load_under_its_first_pass_reads_no_document() -> Result<()> {
+fn each_budget_is_refused_at_its_step_or_admitted() -> Result<()> {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let shape = &shapes()[2];
-    let d = make("first-pass", shape)?;
-    let (r, seen, segments) = measured(&d, 4 << 10)?;
-    eprintln!("{segments} segments: {r:?}, {seen:?}");
-    assert_eq!((r.outcome, r.docs), ("limit", 0), "refused before a document was read");
-    assert!(seen.over <= 0, "held {} bytes over its reservation (phase {})", seen.over, phase_name(seen.over_phase));
-    std::fs::remove_dir_all(&d)?;
+    for (k, shape) in shapes().iter().enumerate() {
+        let d = make(&format!("sweep-{k}"), shape)?;
+        let (mut last_phase, mut first_pass, mut admitted) = (0u64, false, None);
+        for budget in (192usize << 10..8 << 20).step_by(2 << 10) {
+            let (r, seen, _) = measured(&d, budget)?;
+            assert!(seen.over <= 0 && r.reserved_peak <= budget, "{} under {budget}: {r:?} {seen:?}", shape.name);
+            if r.outcome == "loaded" {
+                admitted = Some(r.reserved_peak);
+                break;
+            }
+            assert_eq!(r.outcome, "limit", "{} under {budget}", shape.name);
+            assert!(r.phase >= last_phase, "{} under {budget}: refused in phase {}, a smaller budget got to phase {last_phase}", shape.name, r.phase);
+            assert!(r.phase >= 4 || r.docs == 0, "{} under {budget}: a refusal before the identities read {} documents", shape.name, r.docs);
+            first_pass |= r.phase == 2;
+            last_phase = r.phase;
+        }
+        let reserved = admitted.unwrap_or_else(|| panic!("{}: no budget under 8 MiB admits it", shape.name));
+        for (budget, want) in [(reserved - 1, "limit"), (reserved, "loaded"), (reserved + 1, "loaded")] {
+            let (r, seen, _) = measured(&d, budget)?;
+            assert_eq!(r.outcome, want, "{} under {budget} (it reserved {reserved})", shape.name);
+            assert!(seen.over <= 0, "{} under {budget}: over by {}", shape.name, seen.over);
+        }
+        eprintln!("{}: refused up to phase {last_phase}, admitted at {reserved} bytes", shape.name);
+        assert!(first_pass, "{}: no budget was refused in the first pass", shape.name);
+        std::fs::remove_dir_all(&d)?;
+    }
     Ok(())
 }
 
@@ -311,8 +332,7 @@ fn same(when: &str, got: &[(String, String)], want: &[(String, String)]) {
 
 /// The writer's loads (gate 3d: the first write of a commit to a trace after a reopen), under the default byte limit
 /// and under 512 KiB (`testing::LOAD_LIMITS`): every load holds no more than it reserved, through its publication. Two
-/// traces: one with a text of 4 MB that compresses to almost nothing (its block of the doc store is 4 MB unpacked),
-/// one chat. A store with pieces off gets the same calls: every answer is the same.
+/// traces: one with a text of 4 MB that compresses to almost nothing, one chat. A store with pieces off gets the same calls: every answer is the same.
 #[test]
 fn the_writer_loads_inside_their_reservation() -> Result<()> {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -349,5 +369,163 @@ fn the_writer_loads_inside_their_reservation() -> Result<()> {
             std::fs::remove_dir_all(d)?;
         }
     }
+    Ok(())
+}
+
+/// A string of a column of facts over `MAX_TERM` (a tag of 64 KiB: a rare input, D-g6l-7): the load is refused (in
+/// its first pass, before any document is read). It reads that string before it can see its length: what it held over
+/// its reservation then is printed, not asserted (the known limit).
+#[test]
+fn a_string_over_its_limit_refuses_the_load() -> Result<()> {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut spans = chat("t", 1_000, 6, 120);
+    spans[3].tags = vec!["x".repeat(64 << 10)];
+    let d = make("long-tag", &Shape { name: "a long tag", commits: vec![spans] })?;
+    let (r, seen, _) = measured(&d, 32 << 20)?;
+    eprintln!("a tag of 64 KiB: {r:?}; held {} over its reservation", seen.over.max(0));
+    assert_eq!((r.outcome, r.docs, r.phase), ("limit", 0, 2), "refused in the first pass");
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// A span line of the bench's data sets (`bench/magpie/src/main.rs` `In`, `to_span`: the complete version).
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct In {
+    trace_id: String,
+    user_id: String,
+    span_id: String,
+    parent_span_id: Option<String>,
+    name: String,
+    span_type: String,
+    model: Option<String>,
+    started_at: i64,
+    ended_at: i64,
+    input_tokens: u64,
+    output_tokens: u64,
+    error: Option<String>,
+    input: String,
+    output: String,
+}
+
+fn to_span(i: In) -> Span {
+    let mut s = Span::new(i.trace_id, i.span_id, i.span_type, i.started_at);
+    (s.parent_span_id, s.name, s.model, s.user_id, s.input) = (i.parent_span_id, i.name, i.model, Some(i.user_id), i.input);
+    (s.ended_at, s.input_tokens, s.output_tokens, s.error, s.output) = (Some(i.ended_at), i.input_tokens, i.output_tokens, i.error, i.output);
+    s
+}
+
+/// The lines of `spans.ndjson` in time order (`magpie-bench reimport`: D53, the calls of `magpie-server import`):
+/// (start, offset, length) of each line, sorted by start; the lines are read again by offset (the data set is not
+/// held in memory).
+fn time_order(file: &std::path::Path) -> Result<Vec<(i64, u64, u32)>> {
+    use std::io::BufRead;
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct At {
+        started_at: i64,
+    }
+    let mut r = std::io::BufReader::with_capacity(8 << 20, std::fs::File::open(file)?);
+    let (mut out, mut at, mut line) = (Vec::new(), 0u64, String::new());
+    loop {
+        line.clear();
+        let n = r.read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
+        let a: At = serde_json::from_str(&line).expect("a span line");
+        out.push((a.started_at, at, n as u32));
+        at += n as u64;
+    }
+    out.sort_by_key(|x| x.0);
+    Ok(out)
+}
+
+/// A hash of an export that does not depend on the order of its lines: the count, and the sum and the xor of the
+/// SHA-256 (first 16 bytes) of each line.
+fn export_hash(st: &Store) -> Result<(u64, u128, u128)> {
+    let (mut n, mut sum, mut xor) = (0u64, 0u128, 0u128);
+    for chunk in st.export(&ExportQuery::default())? {
+        for line in chunk?.lines() {
+            let d = ring::digest::digest(&ring::digest::SHA256, line.as_bytes());
+            let h = u128::from_le_bytes(d.as_ref()[..16].try_into().unwrap());
+            (n, sum, xor) = (n + 1, sum.wrapping_add(h), xor ^ h);
+        }
+    }
+    Ok((n, sum, xor))
+}
+
+/// REAL DATA, the gate 3d scenarios of F79 (`magpie-bench reimport`): every span of the data set upserted in time
+/// order in batches of 1,000 (pieces on), the store closed and opened again, and every span again: a second import,
+/// where every trace loads. With the allocator of this file: EVERY load of the second import holds no more than it
+/// reserved, through its publication. A store with pieces off gets the same calls: the same export (a hash of its
+/// lines), the same counts for words taken from the data at run time (not printed). Prints counts only.
+///
+/// `MAGPIE_G6_DATA=<data/small or data/real-lmcache> cargo test --release -p magpiedb --test gate6_load real_data -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn real_data_reopen_and_second_import() -> Result<()> {
+    use std::os::unix::fs::FileExt;
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let data = std::path::PathBuf::from(std::env::var("MAGPIE_G6_DATA").expect("MAGPIE_G6_DATA: a data folder with spans.ndjson"));
+    let file = data.join("spans.ndjson");
+    let order = time_order(&file)?;
+    let f = std::fs::File::open(&file)?;
+    let batch = |from: usize| -> Result<Vec<Span>> {
+        order[from..(from + 1_000).min(order.len())]
+            .iter()
+            .map(|&(_, at, n)| {
+                let mut b = vec![0u8; n as usize];
+                f.read_exact_at(&mut b, at)?;
+                Ok(to_span(serde_json::from_slice(&b).expect("a span line")))
+            })
+            .collect()
+    };
+    // Words to count, taken from the data at run time (never printed): the 3rd word of the input of every
+    // 50,000th span in time order.
+    let mut finds = Vec::new();
+    for k in (0..order.len()).step_by(50_000) {
+        if let Some(w) = batch(k)?[0].input.split_whitespace().nth(2).filter(|w| w.chars().all(char::is_alphanumeric)) {
+            finds.push(Text::words(w));
+        }
+    }
+    let mut results = Vec::new();
+    for pieces in [true, false] {
+        let d = dir(&format!("real-{}", if pieces { "on" } else { "off" }));
+        let opts = Options { pieces, commit_interval: None, durability: Durability::None, ..Default::default() };
+        let mut seen = None;
+        for pass in 0..2 {
+            let st = Store::open(&d, opts.clone())?;
+            if pass == 1 {
+                rec::reset();
+            }
+            for from in (0..order.len()).step_by(1_000) {
+                st.upsert(batch(from)?)?;
+            }
+            st.commit()?;
+            if pass == 1 {
+                let s = rec::seen();
+                let (c, acc) = (testing::piece_counts(&st), [0usize; 4]);
+                eprintln!(
+                    "pieces {pieces}, second import: {} loads seen; loaded {}, refused {} (limit) {} (doubt); documents read {}; rebuilt hours {}; held at most {} bytes, reserved at most {}, over {} (phase {}); W used {} peak {}, reload used {} peak {}",
+                    s.loads, c[24], c[25], c[26], c[27], testing::rebuild_counts(&st)[1], s.peak, s.reserved, s.over.max(0), phase_name(s.over_phase), acc[0], acc[1], acc[2], acc[3]
+                );
+                seen = Some((s, c, acc));
+            }
+            st.close()?;
+        }
+        let ro = Store::open(&d, Options { read_only: true, ..Default::default() })?;
+        let counts: Vec<u64> = finds.iter().map(|t| ro.count(&Filter { text: Some(t.clone()), ..Default::default() })).collect::<Result<_>>()?;
+        let hash = export_hash(&ro)?;
+        eprintln!("pieces {pieces}: {} spans exported, {} word counts", hash.0, counts.len());
+        results.push((hash, counts, seen));
+        drop(ro);
+        std::fs::remove_dir_all(&d)?;
+    }
+    let (s, c, _) = results[0].2.expect("the second import with pieces on");
+    assert!(c[24] > 0 && s.loads >= c[24], "the second import loaded traces: {c:?}");
+    assert!(s.over <= 0, "a load held {} bytes over its reservation (phase {})", s.over, phase_name(s.over_phase));
+    assert_eq!(results[0].0, results[1].0, "the export with pieces on is the export with pieces off");
+    assert_eq!(results[0].1, results[1].1, "the word counts with pieces on are those with pieces off");
     Ok(())
 }
