@@ -12,13 +12,14 @@ that did not see it).
 Usage: plant.py <repo> <out.jsonl>   (ONLY=1,3 for some of the bugs; CHECK=1: only see that every `code` is in its
 file, once; NO_BASE=1: skip the run of the unchanged code)
 Run it in ONE scratch copy of the checkout (`git worktree add --detach <dir> <commit>`): it edits the source.
-Every cargo run goes through the shared slot wrapper of this Mac (`~/magpie-work-notes/slot.sh`), with
-`CARGO_TARGET_DIR` as the caller set it."""
+Every cargo run goes through the shared slot wrapper of this Mac (`~/magpie-work-notes/slot.sh`), or the whole
+run holds one slot (NO_SLOT=1), with `CARGO_TARGET_DIR` as the caller set it."""
 import json, os, re, subprocess, sys
 
 repo, out = sys.argv[1], sys.argv[2]
 env = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk", CARGO_BUILD_JOBS="4")
-SLOT = [os.path.expanduser("~/magpie-work-notes/slot.sh"), "nice", "-n", "15"]
+# NO_SLOT=1: the caller holds one slot of the wrapper for the whole run (`slot.sh <script that calls this>`).
+SLOT = ([] if os.environ.get("NO_SLOT") else [os.path.expanduser("~/magpie-work-notes/slot.sh")]) + ["nice", "-n", "15"]
 TEST = SLOT + ["cargo", "test", "--release", "-p", "magpiedb"]
 G6 = TEST + ["--test", "gate6_scan", "--"]
 RUNS = {
