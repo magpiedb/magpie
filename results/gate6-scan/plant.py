@@ -23,8 +23,9 @@ RUNS = {
     "unit": (TEST + ["--lib", "store_stream", "--", "--test-threads=2"], {}),
     "words": (G6 + ["the_words_of_a_text_in_parts"], {}),
     "matcher": (G6 + ["the_matcher_is_todays_query"], {}),
-    "written": (G6 + ["on_written_stores"], {}),
-    "hand": (G6 + ["on_stores_by_hand"], {}),
+    # the first seeds only: a planted bug must show in a few stores (the whole run is 24 and 40 seeds)
+    "written": (G6 + ["on_written_stores"], {"GATE6_SEEDS": "9"}),
+    "hand": (G6 + ["on_stores_by_hand"], {"GATE6_SEEDS": "12"}),
     # the text of 6 MB (kind 4) and the segment where every candidate matches (kind 7)
     "budget": (G6 + ["the_streaming_scan_holds_the_budget"], {"GATE6_KINDS": "4,7"}),
     "pressure": (G6 + ["a_refused_reservation_is_a_slower_way_or_an_error"], {}),
