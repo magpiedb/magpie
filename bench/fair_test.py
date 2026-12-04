@@ -113,9 +113,8 @@ with tempfile.TemporaryDirectory() as d:
 
 # The chDB adapter, through the calls bench/chdb/run.py makes: its L plan, then `rest` (bench/fair-disk.mjs) once the
 # load process has exited. TB2, "retained A, published B": parts A (all_1_1_0, all_2_2_0) are active when the load reads
-# its catalog; a merge then publishes B (all_1_2_1) and keeps A on disk (old_parts_lifetime). Each tree's own plan:
-# 6d0b7a3 names A's folders from the catalog (active_parts_published); this tree names the table folder
-# (mergetree_published), and `rest` reads the active parts from the stopped store.
+# its catalog; a merge then publishes B (all_1_2_1) and keeps A on disk (old_parts_lifetime). The plan names the table
+# folder (mergetree_published), and `rest` reads the active parts from the stopped store.
 with tempfile.TemporaryDirectory() as d:
     root = os.path.join(d, 'store')
     table = os.path.join(root, 'store', 'abc', 'uuid')
@@ -132,9 +131,7 @@ with tempfile.TemporaryDirectory() as d:
         return json.load(open(state))['snap']['published_file_bytes']['bytes']
     part('all_1_1_0', 3000)
     part('all_2_2_0', 2000)
-    A = [{'path': os.path.join(table, 'all_1_1_0'), 'bytes_on_disk': 3000}, {'path': os.path.join(table, 'all_2_2_0'), 'bytes_on_disk': 2000}]
-    new = getattr(fair, 'mergetree_published', None)
-    plan = new([table]) if new else fair.active_parts_published(lambda: {'parts': A, 'merges': 0})
+    plan = fair.mergetree_published([table])
     expect(L(plan) == 5000, 'CONTROL B7: settled active parts give their exact file bytes')
     part('all_1_2_1', 4800)
     got = L(plan)
@@ -146,7 +143,7 @@ with tempfile.TemporaryDirectory() as d:
 
 # B4: a Python harness writes the run it belongs to.
 os.environ['FAIR_RUN_ID'], os.environ['FAIR_CONFIG_SHA256'] = 'R', 'C'
-rf = getattr(fair, 'run_fields', lambda: {})()
+rf = fair.run_fields()
 expect(rf.get('fair_run') == {'run_id': 'R', 'config_sha256': 'C'}, 'B4: run_fields gives the run id and config hash')
 
 print(f'{failed} FAILED' if failed else 'all passed')
