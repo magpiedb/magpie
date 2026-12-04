@@ -51,13 +51,22 @@ jobs:
       - run: cargo test --release -p magpiedb -- --test-threads=4
       # magpie-server: the GenAI mapping, OTLP over HTTP (protobuf, JSON, gzip) and gRPC, the query API.
       - run: cargo test --release -p magpie-server
-      # A standard OpenTelemetry SDK (from npm) sends a fake agent run; the run is found through the HTTP API.
-      - run: cargo build --release -p magpie-server && cd crates/server/e2e && npm ci --no-audit --no-fund && npm test
+      # The web viewer (web/viewer, D-ui-1; its own pnpm package and lockfile): its types and its tests (Vitest).
+      # `cargo test -p magpie-server` above already failed if the committed build is not the build of these sources
+      # (the stamp, D-ui-2).
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 10.33.0
+      - run: pnpm --dir web/viewer install --frozen-lockfile && pnpm --dir web/viewer typecheck && pnpm --dir web/viewer test
       # bench/gen.mjs takes its words from the system word list, which a plain Linux runner does not have.
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y wamerican
       # The 8 benchmark checks on the small dev data set (D12): a wrong answer fails the build.
       - run: node bench/gen.mjs dev && bench/magpie/run.sh dev lz4
+      # A standard OpenTelemetry SDK (from npm) sends a fake agent run; the run is found through the HTTP API
+      # (run.mjs). Then the viewer in Chromium, Firefox and WebKit against a server with the demo data: the dev data
+      # set and live runs (viewer.mjs).
+      - run: cargo build --release -p magpie-server && cd crates/server/e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium firefox webkit && npm test
       # The Node package: build, its tests, and the same 8 checks through it.
       - run: npm ci && npm run build && npm test
         working-directory: bindings/node

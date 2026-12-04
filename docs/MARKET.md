@@ -170,7 +170,7 @@ These are store features that most products have, or that the strongest complain
 
 ### Not ours (the screen and the app on top)
 
-- Every screen: trace tree, timeline, dashboards, playground, saved views, shared links, compare view. (`magpie-server` has a small read-only viewer for a first look and for demos, D230: search, the trace list, one trace, sessions. It stays that: no dashboards, no edits.)
+- Every screen: trace tree, timeline, dashboards, playground, saved views, shared links, compare view. (`magpie-server` has a small read-only viewer for a first look and for demos, D-ui-1 (before: D230): search, a summary strip of the matching traces, the trace list, one trace with its span tree, timeline and messages, sessions. It stays that: no dashboards, no saved views, no edits.)
 - Prompt management (the store part exists: a prompt name and version as attributes, with a filter).
 - Judges, evaluator libraries, guardrails, a model gateway.
 - Annotation queues and assignments.

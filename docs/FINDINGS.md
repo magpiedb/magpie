@@ -5988,3 +5988,73 @@ A new `SCHEMA_VERSION` makes `a_later_build_keeps_the_release_fixtures` fail on 
 **Limits.** One Mac, one APFS volume; Linux and other file systems not measured; the crash between the two length changes, power loss, speed, and other write paths (merges at a later time, S3) not measured. Never grow or shrink a file that is already published.
 
 **Next (2026-12-04).** The stage 2 builder, which owns `dir.rs` now, adds the fix as its own commit with a test that fails first and the crash case.
+
+## F84. Viewer v2: what the build puts into the binary, against v1
+
+**Status: MEASURED (bytes only). No time is claimed: no load time was measured (the machine was not quiet, rule 2).** Date: 2026-12-04. Branch `t3/9e55aab4` (viewer v2, D-ui-1 to D-ui-7). Bytes are file lengths of `crates/server/viewer/` (the files that `build.rs` puts into the binary); the gzip column is `gzip -9 -c <file> | wc -c` and only says what a compressing proxy could send: `magpie-server` sends the files as they are (no `Content-Encoding`).
+
+**In plain words.** The new viewer puts 1.1 MB into the server binary (v1: 47 KB). A browser loads 544 KB of script and 29 KB of style once, plus the fonts of the letters on the page, and keeps them (their names carry their hash, `immutable`). The page itself is checked on every load.
+
+| What | Files | Bytes | gzip -9 |
+|---|---:|---:|---:|
+| Script (React 19.3, TanStack Router and Query, Motion 14, the app) | 1 | 544,109 | 170,833 |
+| Style (Tailwind 4.3) | 1 | 29,122 | 6,285 |
+| Fonts (Inter, Inter Tight, JetBrains Mono, variable; 7, 7 and 6 files, one per group of scripts) | 20 | 527,456 | |
+| of them, the Latin files a page of Latin text loads (one per family) | 3 | 133,532 | |
+| Page, icon, 3 OFL texts | 5 | 14,389 | |
+| **All of viewer v2** | **27** | **1,115,076** | |
+| All of v1 (`crates/server/ui/`: html, css, two mjs, svg; at `40d2831`) | 5 | 47,486 | |
+
+Command: `pnpm --dir web/viewer build`, then `ls -l crates/server/viewer/ui/a` and the `gzip` above; v1: `git show 40d2831:crates/server/ui/<file> | wc -c`.
+
+**Limits.** The size of the server binary before and after was not measured. No load time, no time to the first page, and no browser other than Chromium (Playwright 1.65, headless) were measured. A server behind a slow link sends 544 KB of script on the first visit: OPEN, precompressed files with `Content-Encoding` (gzip gives 31% of the bytes here).
+
+## F85. Viewer: compressed answers and a smaller first script (D-ui-8)
+
+**Status: MEASURED (bytes only). No time is claimed.** Date: 2026-12-04. Branch `t3/viewer-v2-dashboard`. Bytes are the file lengths of `crates/server/viewer/` after `pnpm --dir web/viewer build`; the `.br` (Brotli 11) and `.gz` (gzip 9) copies are made by that build with Node's zlib and are what the server sends (`tests/ui.rs` `the_answer_is_compressed_as_the_request_allows`; `e2e/viewer.mjs` decodes each copy from the real server).
+
+**In plain words.** The first visit of the trace list now fetches about 269 KB instead of 707 KB: the server sends the files compressed, and the first script is 82 KB smaller (Motion's smaller part, and the pages of a trace and of sessions load later, when first opened).
+
+| File | Before (F84) | Now | Brotli | gzip |
+|---|---:|---:|---:|---:|
+| First script (React DOM, TanStack Router and Query, Motion, the trace list) | 544,109 | 462,186 | 129,970 | 148,631 |
+| Trace page (loads when a trace is first opened) | in the first script | 15,502 | 5,151 | 5,632 |
+| Span detail (with the trace page or sessions) | in the first script | 12,258 | 4,243 | 4,711 |
+| Sessions pages | in the first script | 7,269 | 2,261 | 2,501 |
+| Style | 29,122 | 29,767 | 5,553 | 6,403 |
+| Page (`index.html`) | 563 | 563 | 223 | 345 |
+| The 3 Latin font files (no copies: woff2 is compressed) | 133,532 | 133,532 | | |
+| **First visit of the trace list: page, script, style, 3 Latin fonts** | **707,326** | | **269,278** | **288,911** |
+| All files in the binary, copies included | 1,115,076 (27 files) | 1,395,242 (50 files) | | |
+
+How the script got smaller, measured with one chunk per package (a throwaway build): React DOM 210,032, Motion (`framer-motion`) 143,075, TanStack Router 70,524, the app 69,341, TanStack Query 34,856 + 11,151 (bytes, no compression). `LazyMotion` with `domAnimation` instead of the whole `motion` component: 544.6 kB to 492.6 kB (the tab line, the only layout animation, now slides in CSS: the same look); the trace and session pages split off: 492.6 kB to 462.2 kB. React DOM, the router and Query stay.
+
+The "first visit" line is a sum of file lengths, not a transfer measured in a browser; which font files a page loads depends on its text (a page with letters outside Latin loads more). Chromium and Firefox took Brotli from the e2e server on `http://127.0.0.1`, WebKit took gzip (`e2e/viewer.mjs` logs it).
+
+**Limits.** No time measured. The binary is 280,166 bytes bigger for the copies; the binary size itself was not measured.
+
+**The build that ships (added after the re-check of `e934aff`, N6).** The table above is the build of commit `90b27f4`. The review fixes after it changed the build a little; the build of the commit that adds this paragraph (Node 24.11.0, the same command): first script 462,998 (Brotli 130,229, gzip 148,902), trace page 15,502, span detail 12,497, sessions 8,354, style 29,790 (Brotli 5,550, gzip 6,413), page 563 (Brotli 220, gzip 345); first visit of the trace list with the 3 Latin fonts 269,531 with Brotli, 289,192 with gzip; all 50 files 1,398,563.
+
+## F86. Stats windows (D-ui-9): the work, counted, and what is still open
+
+**Status: COUNTED (matches the engine counted, `stats::Work`), NO TIME, NO MEMORY.** Date: 2026-12-04. Branch `t3/viewer-v2-dashboard`. Source: the re-check of `e934aff` (`recheck-viewer.md`, Anurag's notes folder, not in this repo) and `crates/server/tests/stats.rs`.
+
+**In plain words.** The summary strip reads the newest matching traces up to its cap. Its windows went back from the server's clock: for a store whose newest trace is old (an import, `scripts/demo.sh --real`), the first window that reached the data was long, and the engine counted every match in it. Now the windows go back from the newest trace of the store.
+
+Counted matches for a cap of 100, a store of 300 matching traces (one a minute) with and without 3,000 more matches a year older, by the time of the clock after the newest trace (the re-check's test, on the store of `tests/stats.rs` `refund_store`):
+
+| Clock after the newest trace | Windows from the clock (`e934aff`) | Windows from the newest trace |
+|---|---:|---:|
+| 0 | 128 / 128 | 128 / 128 |
+| 1 hour | 196 / 196 | 128 / 128 |
+| 1 day | 300 / 300 | 128 / 128 |
+| 30 days | 300 / 300 | 128 / 128 |
+| 400 days | 300 / 300 | 128 / 128 |
+| 912 days | 300 / **3,300** | 128 / 128 |
+
+The right column is the re-check's trial of the fix that this branch now has; `tests/stats.rs` `the_work_does_not_follow_the_clock` checks the 0, 1 hour, 1 day and 912 days rows (the same work with and without the old matches, and under 300) and failed with the windows from the clock.
+
+**Limits and open points (Linear ANU-81).**
+- Exactly `cap` matches: the reading stops when it has `cap` traces and a window is still to read, so it answers `complete: false`, `count: null` although it read every match (523 of 2,123 such cases in the re-check; every number right). With the real cap: a query with exactly 100,000 matches; the viewer then says "For the newest 100,000 of the 100,000 traces". Not fixed.
+- The span bound makes cheap conditions joins: a span condition with a `from` is never answered from the trace summary (`crates/core/src/query.rs` `summary_fact`), so `model:`, `kind:` and the other summary terms become a span join over each window, and `root: {name}` a root join. One stats call with no time range makes 7 (oldest trace 1 hour old) to 26 (a trace at the epoch) calls of `find_traces`, plus 1. Not timed. The proposal: give the bound only to conditions that are joins already.
+- WebKit's own mouse events are not checked anywhere: on macOS 26 Playwright's WebKit takes no real click, and CI (Linux) does not start at present (GitHub billing). The re-check found no covered target with a hit test before each of 19 clicks.
