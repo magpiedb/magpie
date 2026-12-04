@@ -150,14 +150,17 @@ fn a_cold_recipe_check_reads_nothing_before_its_charge() -> Result<()> {
     // 2. A sweep of the fuel on cold opens. Direct: when no charge of the directory was paid, no `.fast` file was
     // read (after a stop of the direct path, Adaptive's whole answer reads columns with no meter, by design: it is
     // not measured here). Adaptive: the answer of pieces off at every fuel.
-    let (mut charged, mut stopped) = (0, 0);
+    // Also fuels at and above one DIRECTORY charge (16,352 steps for `r_in`): one step too few, exactly one, enough
+    // for two, and more (the re-check of `a0d253e`: every fuel of the sweep was below one charge).
+    let (mut charged, mut stopped, mut paid_then_stopped) = (0, 0, 0);
     for f in &queries {
         let want = off.count(f)?;
-        for fuel in (1..4_000).step_by(157).chain([0]) {
+        for fuel in (1..4_000).step_by(157).chain([16_351, 16_352, 40_000, 100_000, 0]) {
             let (got, reads, bytes, log) = measured(&dirs[0], f, Narrow::Direct, fuel)?;
             stopped += usize::from(got.is_err());
             let looks = log.iter().filter(|(p, _)| p == "Directory").count();
             charged += looks;
+            paid_then_stopped += usize::from(looks > 0 && got.is_err());
             if looks == 0 && reads > 0 {
                 bad.push(format!("{f:?}, fuel {fuel}, Direct: {reads} reads of .fast files ({bytes} bytes) and no charge of the directory: {log:?}"));
             }
@@ -169,6 +172,7 @@ fn a_cold_recipe_check_reads_nothing_before_its_charge() -> Result<()> {
         }
     }
     assert!(charged > 0 && stopped > 0, "the sweep paid for the directory at some fuel ({charged}) and stopped at some ({stopped})");
+    assert!(paid_then_stopped > 0, "some fuel paid a check and then stopped: the reads of a paid check, not of the next");
     assert!(bad.is_empty(), "{} cases, the first:\n{}", bad.len(), bad.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
     off.close()?;
     for d in dirs {

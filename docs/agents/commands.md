@@ -34,13 +34,37 @@ bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks throug
 (cd bindings/mastra && npm install && npm test && MASTRA_SRC=/tmp/mastra-src npm run test:mastra)   # needs bindings/node built and a Mastra checkout (checked 2026-11-29)
 ```
 
+## The web viewer (web/viewer, D-ui-1)
+
+```sh
+pnpm --dir web/viewer install                       # once (pnpm 10): its own package and lockfile (web/viewer/pnpm-lock.yaml); the root package.json is the benchmark's and is not installed
+PATH=$HOME/.nvm/versions/node/v24.11.0/bin:$PATH pnpm --dir web/viewer build   # with Node 24 (CI's; package.json engines): the .gz copies come from Node's own zlib, whose bytes change between Node versions (25 gave other bytes)
+pnpm --dir web/viewer build                         # THE command after any change in web/viewer/: types, Vite build into crates/server/viewer/, and the stamp crates/server/viewer.stamp. Commit all three; `cargo test -p magpie-server` fails on an old build (tests/ui.rs, D-ui-2)
+pnpm --dir web/viewer test                          # Vitest: text only (the whole app against HTML values), the search syntax, the marks, the tree, the timeline, the formats
+pnpm --dir web/viewer typecheck                     # tsc (TypeScript 7)
+pnpm --dir web/viewer check                         # exit 1 when the stamp does not match the sources and the build
+pnpm --dir web/viewer dev                           # Vite on :5173, the API of a server on 127.0.0.1:4318 (vite.config.ts)
+cargo build --release -p magpie-server && node bench/gen.mjs dev && (cd crates/server/e2e && npm ci && npx playwright install chromium firefox webkit && node viewer.mjs [--browsers chromium,firefox,webkit] [--shots <dir>])   # the viewer in Chromium, Firefox and WebKit on the demo data, light, dark and --auth keys, and every compressed copy; --shots writes the screenshots (Chromium). On macOS 26 Playwright's WebKit gets DOM clicks: its mouse input is broken there (viewer.mjs `click`)
+```
+
+## Release (docs/RELEASE.md; never publish: only Anurag does)
+
+```sh
+cargo publish --dry-run -p magpiedb   # the crate as crates.io gets it: builds from its own package, stops before the upload
+node bindings/node/scripts/pack.mjs <folder with the 4 built .node files and binding.js> <out>   # the 5 npm tarballs; exit 1 when a binary is missing or has a test feature
+(cd <new folder> && npm init -y && npm install <out>/magpiedb-0.1.0.tgz <out>/magpiedb-<platform>-0.1.0.tgz && node <repo>/bindings/node/scripts/smoke.mjs)   # a packed or published package, installed as a user does
+(cd bindings/python && maturin sdist -o <out> && maturin build --release -o <out>) && twine check --strict <out>/*   # the PyPI files (maturin and twine in a temp venv)
+<new venv>/bin/python -I bindings/python/scripts/smoke.py   # an installed wheel, sdist or PyPI package: open, write, search; exit 1 on a wrong answer
+node bindings/node/scripts/publish.mjs <folder with the 5 tarballs> [--dry-run]   # ONLY Anurag, at a release: platform packages first, stop at the first failure, main package only when the registry has all four (tests: bindings/node/test/publish.test.mjs, a stub npm)
+.github/release-ref.sh --self-test   # python-release uploads only from refs/tags/v<version of the package>: the cases
+```
+
 ## Bench data
 
 ```sh
 node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
 scripts/demo.sh [--data small | --real wildchat] [--no-open] [--port 4318]   # a demo: build, import, start, open the viewer; Ctrl-C deletes the store
 scripts/send-trace.sh [--url http://127.0.0.1:4318] [--count N] [--fail]    # made-up agent runs over OTLP/HTTP; exit 1 when a run is not accepted
-node --test crates/server/ui/test/view.test.mjs     # the viewer's helpers: HTML stays text, queries, the span tree
 node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra.json for Q12..Q23 (run.sh makes them if missing); base files never change (D28)
 node bench/extra-verify.mjs dev|small|heavy         # brute-force check of truth-extra.json; exit 1 on a difference
 node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md

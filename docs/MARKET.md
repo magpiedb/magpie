@@ -170,7 +170,7 @@ These are store features that most products have, or that the strongest complain
 
 ### Not ours (the screen and the app on top)
 
-- Every screen: trace tree, timeline, dashboards, playground, saved views, shared links, compare view. (`magpie-server` has a small read-only viewer for a first look and for demos, D230: search, the trace list, one trace, sessions. It stays that: no dashboards, no edits.)
+- Every screen: trace tree, timeline, dashboards, playground, saved views, shared links, compare view. (`magpie-server` has a small read-only viewer for a first look and for demos, D-ui-1 (before: D230): search, a summary strip of the matching traces, the trace list, one trace with its span tree, timeline and messages, sessions. It stays that: no dashboards, no saved views, no edits.)
 - Prompt management (the store part exists: a prompt name and version as attributes, with a filter).
 - Judges, evaluator libraries, guardrails, a model gateway.
 - Annotation queues and assignments.
@@ -263,7 +263,7 @@ Selected public reports (issue lists, forums; 10 each for ClickHouse, Elasticsea
 ### Ideas for our own page (from theirs)
 
 - One short promise and one way to start at the top (SQLite, DuckDB).
-- A small install and one real trace question with its answer (chDB, Quail). We have it in `docs/QUICKSTART.md`.
+- A small install and one real trace question with its answer (chDB, Quail). We have it in `docs/guide/quick-start.md`.
 - One picture: "6 parts to run" against "1 program".
 - Numbers next to their data, machine and limits, each with a link to its result file (the SmithDB and Brainstore posts show numbers; we add the proof).
 - A plain table of what is built and what is not: SQL, copies, S3 (IMBH names its limits on its first page).

@@ -1,0 +1,306 @@
+{
+  "small": {
+    "sequence": [
+      {
+        "change": "stage2_schema13",
+        "folder_bytes": 460543199,
+        "incremental_saved": 0
+      },
+      {
+        "change": "termfast_cache",
+        "folder_bytes": 447937853,
+        "incremental_saved": 12605346
+      },
+      {
+        "change": "compact_ids",
+        "folder_bytes": 433482574,
+        "incremental_saved": 14455279
+      },
+      {
+        "change": "four_field_dictionary",
+        "folder_bytes": 431390012,
+        "incremental_saved": 2092562
+      },
+      {
+        "change": "level19_index_envelopes",
+        "folder_bytes": 426359104,
+        "incremental_saved": 5030908
+      },
+      {
+        "change": "level19_docstores",
+        "folder_bytes": 416531887,
+        "incremental_saved": 9827217
+      }
+    ],
+    "ablations": [
+      {
+        "variant": "winning",
+        "folder_bytes": 416531887,
+        "live_bytes": 416474258,
+        "live_target_headroom": 32441060
+      },
+      {
+        "variant": "term_plain_only",
+        "folder_bytes": 418049958,
+        "live_bytes": 417992329,
+        "live_target_headroom": 30922989
+      },
+      {
+        "variant": "positions_level1_only",
+        "folder_bytes": 418781377,
+        "live_bytes": 418723748,
+        "live_target_headroom": 30191570
+      },
+      {
+        "variant": "termfast_plain_shared_compressed",
+        "folder_bytes": 423202814,
+        "live_bytes": 423145185,
+        "live_target_headroom": 25770133
+      },
+      {
+        "variant": "omit_docstores",
+        "folder_bytes": 426359104,
+        "live_bytes": 426301475,
+        "live_target_headroom": 22613843
+      },
+      {
+        "variant": "index_envelopes_level1",
+        "folder_bytes": 421562795,
+        "live_bytes": 421505166,
+        "live_target_headroom": 27410152
+      },
+      {
+        "variant": "no_shared_dictionary",
+        "folder_bytes": 418542891,
+        "live_bytes": 418485262,
+        "live_target_headroom": 30430056
+      },
+      {
+        "variant": "two_field_dictionary_only",
+        "folder_bytes": 417777467,
+        "live_bytes": 417719838,
+        "live_target_headroom": 31195480
+      },
+      {
+        "variant": "no_compact_ids",
+        "folder_bytes": 430248462,
+        "live_bytes": 430190833,
+        "live_target_headroom": 18724485
+      },
+      {
+        "variant": "only_span_compact_ids",
+        "folder_bytes": 420082661,
+        "live_bytes": 420025032,
+        "live_target_headroom": 28890286
+      },
+      {
+        "variant": "termfast_shared_uncompressed",
+        "folder_bytes": 423686031,
+        "live_bytes": 423628402,
+        "live_target_headroom": 25286916
+      }
+    ],
+    "ranges": {
+      "16777216": {
+        "recorded_calls": 21446544,
+        "peak_payload_metadata": 24053033,
+        "repeat_assembly_bytes": 13142875,
+        "repeat_decoded_bytes": 1703936
+      },
+      "67108864": {
+        "recorded_calls": 21446544,
+        "peak_payload_metadata": 24422312,
+        "repeat_assembly_bytes": 0,
+        "repeat_decoded_bytes": 0
+      }
+    },
+    "id_reads": {
+      "column": {
+        "lookups": 144,
+        "read_calls": 0,
+        "logical_bytes": 0,
+        "setup_bytes_min": 142686,
+        "setup_bytes_max": 7053422
+      },
+      "fst": {
+        "lookups": 144,
+        "read_calls": 0,
+        "logical_bytes": 0,
+        "setup_bytes_min": 198725,
+        "setup_bytes_max": 13005632
+      }
+    },
+    "standalone_id_saving_after_base": 20460266,
+    "adaptive_groups": {
+      "dataset": "small",
+      "docs": 809982,
+      "groups": 90524,
+      "partial_limit": null,
+      "plain_bytes": 1114674715,
+      "pointer_bytes": 1283384332,
+      "scope": "isolated text-only trace-hour indexes; NOT additive to segment layout",
+      "selected_bytes": 1114674626
+    },
+    "adaptive_chosen_plain": 90486,
+    "adaptive_full_store_savings": {
+      "raw": -3471728,
+      "stage2_schema13": 11974330,
+      "stage2_schema13_termfast": 9129428
+    },
+    "baseline_folder_percent_smaller": 30.579835973741186,
+    "candidate_live_percent_smaller": 11.865216356301843,
+    "emulation_reference_live_headroom": 30734105
+  },
+  "real-wildchat": {
+    "sequence": [
+      {
+        "change": "stage2_schema13",
+        "folder_bytes": 520961999,
+        "incremental_saved": 0
+      },
+      {
+        "change": "termfast_cache",
+        "folder_bytes": 505350145,
+        "incremental_saved": 15611854
+      },
+      {
+        "change": "compact_ids",
+        "folder_bytes": 493553956,
+        "incremental_saved": 11796189
+      },
+      {
+        "change": "four_field_dictionary",
+        "folder_bytes": 487930057,
+        "incremental_saved": 5623899
+      },
+      {
+        "change": "level19_index_envelopes",
+        "folder_bytes": 483653982,
+        "incremental_saved": 4276075
+      },
+      {
+        "change": "level19_docstores",
+        "folder_bytes": 465204553,
+        "incremental_saved": 18449429
+      }
+    ],
+    "ablations": [
+      {
+        "variant": "winning",
+        "folder_bytes": 465204553,
+        "live_bytes": 465144067,
+        "live_target_headroom": 1803428
+      },
+      {
+        "variant": "term_plain_only",
+        "folder_bytes": 466246140,
+        "live_bytes": 466185654,
+        "live_target_headroom": 761841
+      },
+      {
+        "variant": "positions_level1_only",
+        "folder_bytes": 466492754,
+        "live_bytes": 466432268,
+        "live_target_headroom": 515227
+      },
+      {
+        "variant": "termfast_plain_shared_compressed",
+        "folder_bytes": 468671414,
+        "live_bytes": 468610928,
+        "live_target_headroom": -1663433
+      },
+      {
+        "variant": "omit_docstores",
+        "folder_bytes": 483653982,
+        "live_bytes": 483593496,
+        "live_target_headroom": -16646001
+      },
+      {
+        "variant": "index_envelopes_level1",
+        "folder_bytes": 469480628,
+        "live_bytes": 469420142,
+        "live_target_headroom": -2472647
+      },
+      {
+        "variant": "no_shared_dictionary",
+        "folder_bytes": 470543296,
+        "live_bytes": 470482810,
+        "live_target_headroom": -3535315
+      },
+      {
+        "variant": "two_field_dictionary_only",
+        "folder_bytes": 468170725,
+        "live_bytes": 468110239,
+        "live_target_headroom": -1162744
+      },
+      {
+        "variant": "no_compact_ids",
+        "folder_bytes": 476419908,
+        "live_bytes": 476359422,
+        "live_target_headroom": -9411927
+      },
+      {
+        "variant": "only_span_compact_ids",
+        "folder_bytes": 470417552,
+        "live_bytes": 470357066,
+        "live_target_headroom": -3409571
+      },
+      {
+        "variant": "termfast_shared_uncompressed",
+        "folder_bytes": 474274643,
+        "live_bytes": 474214157,
+        "live_target_headroom": -7266662
+      }
+    ],
+    "ranges": {
+      "16777216": {
+        "recorded_calls": 20643967,
+        "peak_payload_metadata": 35256087,
+        "repeat_assembly_bytes": 0,
+        "repeat_decoded_bytes": 0
+      },
+      "67108864": {
+        "recorded_calls": 20643967,
+        "peak_payload_metadata": 35256087,
+        "repeat_assembly_bytes": 0,
+        "repeat_decoded_bytes": 0
+      }
+    },
+    "id_reads": {
+      "column": {
+        "lookups": 320,
+        "read_calls": 0,
+        "logical_bytes": 0,
+        "setup_bytes_min": 107430,
+        "setup_bytes_max": 2684533
+      },
+      "fst": {
+        "lookups": 320,
+        "read_calls": 0,
+        "logical_bytes": 0,
+        "setup_bytes_min": 137752,
+        "setup_bytes_max": 5039943
+      }
+    },
+    "standalone_id_saving_after_base": 16702534,
+    "adaptive_groups": {
+      "dataset": "real-wildchat",
+      "docs": 454445,
+      "groups": 146177,
+      "partial_limit": null,
+      "plain_bytes": 1068838015,
+      "pointer_bytes": 1150030224,
+      "scope": "isolated text-only trace-hour indexes; NOT additive to segment layout",
+      "selected_bytes": 1068836665
+    },
+    "adaptive_chosen_plain": 145819,
+    "adaptive_full_store_savings": {
+      "raw": -9252962,
+      "stage2_schema13": 1782188,
+      "stage2_schema13_termfast": -1365807
+    },
+    "baseline_folder_percent_smaller": 23.824352571108687,
+    "candidate_live_percent_smaller": 5.366905629789609,
+    "emulation_reference_live_headroom": 1080753
+  }
+}

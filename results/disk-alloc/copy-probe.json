@@ -1,0 +1,20 @@
+[
+  {
+    "file": "original",
+    "W": 67108987,
+    "A": 67166208,
+    "sha256": "df6ee9000ddb51d74cb26a88e2fe59a8aa73bc5c32b4df973423eed7bf48aa79"
+  },
+  {
+    "file": "copy",
+    "W": 67108987,
+    "A": 67112960,
+    "sha256": "df6ee9000ddb51d74cb26a88e2fe59a8aa73bc5c32b4df973423eed7bf48aa79"
+  },
+  {
+    "file": "clone",
+    "W": 67108987,
+    "A": 67112960,
+    "sha256": "df6ee9000ddb51d74cb26a88e2fe59a8aa73bc5c32b4df973423eed7bf48aa79"
+  }
+]

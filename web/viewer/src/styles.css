@@ -1,0 +1,143 @@
+@import "tailwindcss";
+
+/* Colors of the Paper file "Magpie" (artboards "Viewer — Trace list / Trace detail", light and dark). The system
+   setting picks light or dark; the toggle in the top bar sets data-theme on <html> and wins over it. */
+:root {
+  color-scheme: light;
+  --ground: #ffffff;
+  --ink: #0e0e0e;
+  --muted: #5a5a5a;
+  --line: #e7e7e3;
+  --line-2: #e7e7e3;
+  --line-strong: #c9c9c4;
+  --edge: #0e0e0e;
+  --rule: #0e0e0e;
+  --bar: #d9d9d4;
+  --bar-mid: #8e8e88;
+  --bar-root: #c9c9c4;
+  --track: #f1f1ee;
+  --fail: #d92d20;
+  --hit: #ffee32;
+  --hit-ink: #0e0e0e;
+  --chip: #0e0e0e;
+  --chip-ink: #ffffff;
+  --chip-label: #bdbdbd;
+  --select: #f3f3f0;
+  --code: #f6f6f4;
+  --press: #f3f3f0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ground: #0c0c0c;
+    --ink: #ededea;
+    --muted: #a3a39d;
+    --line: #232321;
+    --line-2: #33332f;
+    --line-strong: #4a4a46;
+    --edge: #d6d6d1;
+    --rule: #4a4a46;
+    --bar: #34342f;
+    --bar-mid: #7a7a73;
+    --bar-root: #3a3a36;
+    --track: #1f1f1d;
+    --fail: #ff5a4a;
+    --chip: #ededea;
+    --chip-ink: #0c0c0c;
+    --chip-label: #5c5c57;
+    --select: #1c1c1a;
+    --code: #161615;
+    --press: #262624;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0c0c0c;
+  --ink: #ededea;
+  --muted: #a3a39d;
+  --line: #232321;
+  --line-2: #33332f;
+  --line-strong: #4a4a46;
+  --edge: #d6d6d1;
+  --rule: #4a4a46;
+  --bar: #34342f;
+  --bar-mid: #7a7a73;
+  --bar-root: #3a3a36;
+  --track: #1f1f1d;
+  --fail: #ff5a4a;
+  --chip: #ededea;
+  --chip-ink: #0c0c0c;
+  --chip-label: #5c5c57;
+  --select: #1c1c1a;
+  --code: #161615;
+  --press: #262624;
+}
+
+@theme inline {
+  --color-ground: var(--ground);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-line-strong: var(--line-strong);
+  --color-edge: var(--edge);
+  --color-rule: var(--rule);
+  --color-bar: var(--bar);
+  --color-bar-mid: var(--bar-mid);
+  --color-bar-root: var(--bar-root);
+  --color-track: var(--track);
+  --color-fail: var(--fail);
+  --color-hit: var(--hit);
+  --color-hit-ink: var(--hit-ink);
+  --color-chip: var(--chip);
+  --color-chip-ink: var(--chip-ink);
+  --color-chip-label: var(--chip-label);
+  --color-select: var(--select);
+  --color-code: var(--code);
+  --color-press: var(--press);
+
+  /* OFL fonts, served by the server itself (no font from another origin). */
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-display: "Inter Tight Variable", "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background: var(--ground);
+    color: var(--ink);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 16px;
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* A hit of a search: the yellow of the design, the same in both themes. */
+  mark {
+    background: var(--hit);
+    color: var(--hit-ink);
+    border-radius: 2px;
+    padding: 0 2px;
+  }
+  mark[data-current] {
+    outline: 1.5px solid var(--ink);
+    outline-offset: 0;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.45);
+  }
+}

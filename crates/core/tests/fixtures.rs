@@ -1,12 +1,12 @@
 //! Gate F of the upgrade design (docs/DESIGN-UPGRADE.md A4, Linear ANU-82): stores of the release format, checked
 //! into `testdata/stores/`, and the tests that every later build must pass on them. Made-up data only.
 //!
-//! - `v12-clean`: closed clean.
-//! - `v12-damaged`: the same writes, but the process stopped between the two commits of its last commit
+//! - `v13-clean`: closed clean.
+//! - `v13-damaged`: the same writes, but the process stopped between the two commits of its last commit
 //!   (`testing::ABORT_BETWEEN_COMMITS`): the traces index is a commit ahead, the write log holds records that no
 //!   commit of the span index holds (spans, scores, a delete by filter that matched nothing), and its last log file
 //!   ends in a cut record, as a power cut leaves it.
-//! - `v12-newer`: `v12-clean` as a later build would leave it: its record and both commit payloads say 4294967295 (a
+//! - `v13-newer`: `v13-clean` as a later build would leave it: its record and both commit payloads say 4294967295 (a
 //!   number that no build reaches), and its spool holds a file. Every open path must refuse it and change no byte.
 //!
 //! Next to `clean` and `damaged`: `expected.jsonl` (every live span and score, as `export` and `export_scores` write
@@ -37,7 +37,7 @@ mod folder;
 use folder::{changes, copy_dir, files};
 
 /// The fixtures of this release format: `testdata/stores/<RELEASE>-<case>`.
-const RELEASE: &str = "v12";
+const RELEASE: &str = "v13";
 /// The number in the record and the payloads of `newer`.
 const LATER: u64 = u32::MAX as u64;
 const T0: i64 = 1_764_000_000_000;

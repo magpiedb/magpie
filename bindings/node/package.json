@@ -1,12 +1,21 @@
 {
   "name": "magpiedb",
   "version": "0.1.0",
-  "private": true,
   "description": "Magpie: an embedded trace store for AI agents. Full-text search, whole-trace queries and sums in one engine.",
   "license": "Apache-2.0",
+  "keywords": ["tracing", "observability", "llm", "agents", "opentelemetry", "full-text-search", "trace-store"],
+  "homepage": "https://github.com/intojhanurag/magpie/tree/main/bindings/node#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/intojhanurag/magpie.git",
+    "directory": "bindings/node"
+  },
+  "bugs": {
+    "url": "https://github.com/intojhanurag/magpie/issues"
+  },
   "main": "index.js",
   "types": "index.d.ts",
-  "files": ["index.js", "index.d.ts", "binding.js", "*.node"],
+  "files": ["index.js", "index.d.ts", "binding.js"],
   "napi": {
     "binaryName": "magpiedb",
     "targets": ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
@@ -15,7 +24,8 @@
   "scripts": {
     "build": "napi build --platform --release --js binding.js --dts binding.d.ts",
     "build:debug": "napi build --platform --js binding.js --dts binding.d.ts",
-    "test": "node --test \"test/*.test.mjs\""
+    "test": "node --test \"test/*.test.mjs\"",
+    "prepublishOnly": "node -e \"if (!require('./package.json').optionalDependencies) { console.error('magpiedb: publish the tarballs of scripts/pack.mjs (docs/RELEASE.md), not this folder: it has no binary'); process.exit(1) }\""
   },
   "devDependencies": {
     "@napi-rs/cli": "3.11.1"

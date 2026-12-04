@@ -110,7 +110,7 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 - A mask check may only refuse matches of a bounded length (the search goes on one character after a refused match). A rule with a check and an unbounded match makes the search quadratic on text made for it.
 - All mask rules match on the ORIGINAL text (`Mask::masked`): never run one rule on the output of another. After a change there, plant the bugs of `results/planted-bugs-anu46.jsonl` again.
 - The mask counts go up only after `submit` took the write (`Mask::count`): a refused batch counts nothing. They are in memory only and start at 0 at each open (in the server: also when a tenant's store was closed and opened again).
-- The id word lists (F74): `parent_span_id` and `tr_root_span_id` are indexed but no query uses them as terms (2.7 and 1.9 MB of `small`); `tr_id` is a copy of `trace_id` on summaries (3.4 MB); every `span_id` term look-up goes with a `trace_id` term. A 64-bit number as a term costs about as much in Tantivy's word list as a 16-character text term: the data of each word, not the word, is most of the bytes.
+- The id word lists (F74): `parent_span_id` and `tr_root_span_id` had terms that no query read (2.7 and 1.9 MB of `small`): gone in schema 13 (D282, F80); `tr_id` is a copy of `trace_id` on summaries (3.4 MB), read as a term by seven call sites (D282); every `span_id` term look-up goes with a `trace_id` term. A 64-bit number as a term costs about as much in Tantivy's word list as a 16-character text term: the data of each word, not the word, is most of the bytes.
 
 ## JSON depth and stack
 

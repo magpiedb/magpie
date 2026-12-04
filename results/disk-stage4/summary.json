@@ -1,0 +1,321 @@
+{
+  "git_head": "5feeb1e04a988484ce6503715573cd25fadb9f6b",
+  "datasets": {
+    "small": {
+      "quickwit": {
+        "folder_file_bytes": 741000989,
+        "folder_allocated_bytes": 487120896,
+        "published_file_bytes": 472542441
+      },
+      "target_live": 448915318,
+      "target_folder": 703950939,
+      "baseline_folder": 514404102,
+      "baseline_live": 514346473,
+      "baseline_nonlive": 57629,
+      "stage2_schema13_folder": 460543199,
+      "stage2_schema13_live": 460485570,
+      "z19_docstore_saved": 9827217,
+      "best_component_folder": 416531887,
+      "best_component_live": 416474258,
+      "headroom_live": 32441060,
+      "conservative_folder_under_live_headroom": 32383431,
+      "fresh_stores": {
+        "control": {
+          "snapshot": {
+            "phase": "at-rest",
+            "at": "2026-12-04T04:51:59.880Z",
+            "roots": [
+              "../../../../../../tmp/magpie-disk-stage4/rebuild/small-control"
+            ],
+            "boundary": "",
+            "host": "Darwin 25.5.0 arm64",
+            "filesystem": {
+              "statfs_type": 26,
+              "block_size": 4096
+            },
+            "complete": true,
+            "problems": [],
+            "attempts": 1,
+            "lifecycle": {
+              "load_process": "exited",
+              "load_pid": 25379,
+              "server": "none"
+            },
+            "folder_file_bytes": {
+              "bytes": 514412247,
+              "files": 49,
+              "dirs": 4,
+              "symlinks": 0,
+              "hard_links_counted_once": 0,
+              "special_files": 0,
+              "by_kind": {
+                "metadata": {
+                  "bytes": 57629,
+                  "files": 10
+                },
+                "data": {
+                  "bytes": 514354618,
+                  "files": 38
+                },
+                "wal": {
+                  "bytes": 0,
+                  "files": 1
+                }
+              },
+              "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+            },
+            "folder_allocated_bytes": {
+              "bytes": 552792064,
+              "method": "du -sk over all roots in one run (darwin du; 1024-byte units; hard links once per run; symlinks not followed)"
+            },
+            "published_file_bytes": {
+              "bytes": 514354618,
+              "exact": true,
+              "method": "st_size of the segment files that meta.json and traces/meta.json name (CommitPoint::files: the delete file only for a segment with deletes), each inode once",
+              "files": 38
+            }
+          },
+          "spans": 809982,
+          "commits": 17,
+          "span_segments": 3,
+          "pieces": true
+        },
+        "adaptive": {
+          "snapshot": {
+            "phase": "at-rest",
+            "at": "2026-12-04T04:55:28.088Z",
+            "roots": [
+              "../../../../../../tmp/magpie-disk-stage4/rebuild/small-adaptive"
+            ],
+            "boundary": "",
+            "host": "Darwin 25.5.0 arm64",
+            "filesystem": {
+              "statfs_type": 26,
+              "block_size": 4096
+            },
+            "complete": true,
+            "problems": [],
+            "attempts": 1,
+            "lifecycle": {
+              "load_process": "exited",
+              "load_pid": 25377,
+              "server": "none"
+            },
+            "folder_file_bytes": {
+              "bytes": 517883975,
+              "files": 49,
+              "dirs": 4,
+              "symlinks": 0,
+              "hard_links_counted_once": 0,
+              "special_files": 0,
+              "by_kind": {
+                "metadata": {
+                  "bytes": 57619,
+                  "files": 10
+                },
+                "data": {
+                  "bytes": 517826356,
+                  "files": 38
+                },
+                "wal": {
+                  "bytes": 0,
+                  "files": 1
+                }
+              },
+              "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+            },
+            "folder_allocated_bytes": {
+              "bytes": 544641024,
+              "method": "du -sk over all roots in one run (darwin du; 1024-byte units; hard links once per run; symlinks not followed)"
+            },
+            "published_file_bytes": {
+              "bytes": 517826356,
+              "exact": true,
+              "method": "st_size of the segment files that meta.json and traces/meta.json name (CommitPoint::files: the delete file only for a segment with deletes), each inode once",
+              "files": 38
+            }
+          },
+          "spans": 809982,
+          "commits": 17,
+          "span_segments": 3,
+          "pieces": true
+        }
+      },
+      "checks": {
+        "adaptive": {
+          "executions": 11,
+          "truth_passes": 8,
+          "all_hashes_equal_stage2_baseline": true
+        },
+        "integrated": {
+          "executions": 33,
+          "truth_passes": 24,
+          "all_hashes_equal_stage2_baseline": true
+        },
+        "repacked": {
+          "executions": 3,
+          "truth_passes": 3,
+          "all_hashes_equal_stage2_baseline": true
+        }
+      }
+    },
+    "real-wildchat": {
+      "quickwit": {
+        "folder_file_bytes": 759982226,
+        "folder_allocated_bytes": 504152064,
+        "published_file_bytes": 491523679
+      },
+      "target_live": 466947495,
+      "target_folder": 721983114,
+      "baseline_folder": 578921381,
+      "baseline_live": 578860895,
+      "baseline_nonlive": 60486,
+      "stage2_schema13_folder": 520961999,
+      "stage2_schema13_live": 520901513,
+      "z19_docstore_saved": 18449429,
+      "best_component_folder": 465204553,
+      "best_component_live": 465144067,
+      "headroom_live": 1803428,
+      "conservative_folder_under_live_headroom": 1742942,
+      "fresh_stores": {
+        "control": {
+          "snapshot": {
+            "phase": "at-rest",
+            "at": "2026-12-04T04:55:28.171Z",
+            "roots": [
+              "../../../../../../tmp/magpie-disk-stage4/rebuild/real-wildchat-control"
+            ],
+            "boundary": "",
+            "host": "Darwin 25.5.0 arm64",
+            "filesystem": {
+              "statfs_type": 26,
+              "block_size": 4096
+            },
+            "complete": true,
+            "problems": [],
+            "attempts": 1,
+            "lifecycle": {
+              "load_process": "exited",
+              "load_pid": 30535,
+              "server": "none"
+            },
+            "folder_file_bytes": {
+              "bytes": 578951388,
+              "files": 94,
+              "dirs": 4,
+              "symlinks": 0,
+              "hard_links_counted_once": 0,
+              "special_files": 0,
+              "by_kind": {
+                "metadata": {
+                  "bytes": 60486,
+                  "files": 10
+                },
+                "data": {
+                  "bytes": 578890902,
+                  "files": 83
+                },
+                "wal": {
+                  "bytes": 0,
+                  "files": 1
+                }
+              },
+              "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+            },
+            "folder_allocated_bytes": {
+              "bytes": 613429248,
+              "method": "du -sk over all roots in one run (darwin du; 1024-byte units; hard links once per run; symlinks not followed)"
+            },
+            "published_file_bytes": {
+              "bytes": 578890902,
+              "exact": true,
+              "method": "st_size of the segment files that meta.json and traces/meta.json name (CommitPoint::files: the delete file only for a segment with deletes), each inode once",
+              "files": 83
+            }
+          },
+          "spans": 454445,
+          "commits": 14,
+          "span_segments": 7,
+          "pieces": true
+        },
+        "adaptive": {
+          "snapshot": {
+            "phase": "at-rest",
+            "at": "2026-12-04T04:58:49.212Z",
+            "roots": [
+              "../../../../../../tmp/magpie-disk-stage4/rebuild/real-wildchat-adaptive"
+            ],
+            "boundary": "",
+            "host": "Darwin 25.5.0 arm64",
+            "filesystem": {
+              "statfs_type": 26,
+              "block_size": 4096
+            },
+            "complete": true,
+            "problems": [],
+            "attempts": 1,
+            "lifecycle": {
+              "load_process": "exited",
+              "load_pid": 33793,
+              "server": "none"
+            },
+            "folder_file_bytes": {
+              "bytes": 588204350,
+              "files": 94,
+              "dirs": 4,
+              "symlinks": 0,
+              "hard_links_counted_once": 0,
+              "special_files": 0,
+              "by_kind": {
+                "metadata": {
+                  "bytes": 60480,
+                  "files": 10
+                },
+                "data": {
+                  "bytes": 588143870,
+                  "files": 83
+                },
+                "wal": {
+                  "bytes": 0,
+                  "files": 1
+                }
+              },
+              "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+            },
+            "folder_allocated_bytes": {
+              "bytes": 624349184,
+              "method": "du -sk over all roots in one run (darwin du; 1024-byte units; hard links once per run; symlinks not followed)"
+            },
+            "published_file_bytes": {
+              "bytes": 588143870,
+              "exact": true,
+              "method": "st_size of the segment files that meta.json and traces/meta.json name (CommitPoint::files: the delete file only for a segment with deletes), each inode once",
+              "files": 83
+            }
+          },
+          "spans": 454445,
+          "commits": 14,
+          "span_segments": 7,
+          "pieces": true
+        }
+      },
+      "checks": {
+        "adaptive": {
+          "executions": 11,
+          "truth_passes": 8,
+          "all_hashes_equal_stage2_baseline": true
+        },
+        "integrated": {
+          "executions": 33,
+          "truth_passes": 24,
+          "all_hashes_equal_stage2_baseline": true
+        },
+        "repacked": {
+          "executions": 3,
+          "truth_passes": 3,
+          "all_hashes_equal_stage2_baseline": true
+        }
+      }
+    }
+  }
+}

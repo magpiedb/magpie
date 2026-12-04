@@ -1,0 +1,867 @@
+{
+  "method": "literal checks against real-wildchat truth needles longer than six bytes; no needles retained",
+  "needle_count": 4,
+  "rows": [
+    {
+      "file": "apfs-matrix.json",
+      "bytes": 5904,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "apfs-matrix.log",
+      "bytes": 5904,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "apfs-probe.json",
+      "bytes": 3071,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "attempt1-loads.json",
+      "bytes": 355,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "attempt1-small.load.log",
+      "bytes": 631,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "audit.json",
+      "bytes": 47098,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "buffer-build.json",
+      "bytes": 2719,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "build-provenance.json",
+      "bytes": 9466,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "copy-probe.json",
+      "bytes": 452,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "copy-probe2.json",
+      "bytes": 756,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "environment.json",
+      "bytes": 1552,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "large-write-probe.json",
+      "bytes": 917,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "libmagpiedb_alloc.rlib.build.log",
+      "bytes": 340,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "libmagpiedb_buffer64.rlib.build.log",
+      "bytes": 345,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "libmagpiedb_trim.rlib.build.log",
+      "bytes": 341,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "lifecycle-ledger.json",
+      "bytes": 22137,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "lifecycle.build.log",
+      "bytes": 0,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "loader-buffer64.build.log",
+      "bytes": 0,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "loader-trim.build.log",
+      "bytes": 0,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "loader.build.log",
+      "bytes": 0,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "loads.json",
+      "bytes": 728,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "privacy-audit.json",
+      "bytes": 20242,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "prototype-loads.json",
+      "bytes": 757,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "query-build.json",
+      "bytes": 1161,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "query-build.log",
+      "bytes": 0,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-after-append-branch-removed.fair.json",
+      "bytes": 8024,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-after-append-branch-removed.json",
+      "bytes": 43735,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-after-close.json",
+      "bytes": 43718,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-append-branch-after-append.fair.json",
+      "bytes": 10459,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-append-branch-after-append.json",
+      "bytes": 49202,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-append-branch-before-append.fair.json",
+      "bytes": 9214,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-append-branch-before-append.json",
+      "bytes": 43748,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-at-rest.json",
+      "bytes": 43715,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-before-close.json",
+      "bytes": 35823,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-before-trim.json",
+      "bytes": 43637,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-clone-copied.fair.json",
+      "bytes": 8534,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-clone-copied.json",
+      "bytes": 43592,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-copies.json",
+      "bytes": 480,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-cp-copied.fair.json",
+      "bytes": 8279,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-cp-copied.json",
+      "bytes": 43586,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-grow-shrink-trim.fair.json",
+      "bytes": 8024,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-grow-shrink-trim.json",
+      "bytes": 43590,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-later-empty-commit-open.json",
+      "bytes": 43730,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-later-empty-commit.fair.json",
+      "bytes": 8022,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-later-empty-commit.json",
+      "bytes": 43726,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-lifecycle-ledger.json",
+      "bytes": 72059,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-lifecycle.log",
+      "bytes": 3037,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-passive-early.json",
+      "bytes": 43720,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-passive.json",
+      "bytes": 43714,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-prototype-after-close.json",
+      "bytes": 43596,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-prototype-at-rest.json",
+      "bytes": 43593,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-prototype-before-close.json",
+      "bytes": 35700,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-prototype-queries.json",
+      "bytes": 556,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-prototype-queries.log",
+      "bytes": 0,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-prototype.ingest.json",
+      "bytes": 12097,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-prototype.load.log",
+      "bytes": 11263,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-read-reopen-open.json",
+      "bytes": 43723,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-read-reopen.fair.json",
+      "bytes": 8022,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-read-reopen.json",
+      "bytes": 43719,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-same-length-truncate.fair.json",
+      "bytes": 8024,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-same-length-truncate.json",
+      "bytes": 43646,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-source-after-clone.fair.json",
+      "bytes": 8024,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-source-after-clone.json",
+      "bytes": 43644,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-source-after-cp.fair.json",
+      "bytes": 8024,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-source-after-cp.json",
+      "bytes": 43722,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-source-after-stream64.fair.json",
+      "bytes": 8024,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-source-after-stream64.json",
+      "bytes": 43647,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-stream64-copied.fair.json",
+      "bytes": 8789,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-stream64-copied.json",
+      "bytes": 43597,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-trim.json",
+      "bytes": 3336,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-trimmed-queries.json",
+      "bytes": 556,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-trimmed-queries.log",
+      "bytes": 0,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-trimmed-read-reopen.fair.json",
+      "bytes": 8022,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-trimmed-read-reopen.json",
+      "bytes": 43592,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-writer-reopen-open.json",
+      "bytes": 43725,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-writer-reopen.fair.json",
+      "bytes": 8022,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat-writer-reopen.json",
+      "bytes": 43721,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat.ingest.json",
+      "bytes": 11248,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "real-wildchat.load.log",
+      "bytes": 10522,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "repeat-loads.json",
+      "bytes": 359,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "report.md",
+      "bytes": 27241,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "reproduce.md",
+      "bytes": 6268,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-after-close.json",
+      "bytes": 24277,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-at-rest.json",
+      "bytes": 24273,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-before-close.json",
+      "bytes": 372,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-before-trim.json",
+      "bytes": 24222,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-clone-copied.fair.json",
+      "bytes": 4287,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-clone-copied.json",
+      "bytes": 24193,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-copies.json",
+      "bytes": 381,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-cp-copied.fair.json",
+      "bytes": 4167,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-cp-copied.json",
+      "bytes": 24187,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-grow-shrink-trim.fair.json",
+      "bytes": 4047,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-grow-shrink-trim.json",
+      "bytes": 24190,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-later-empty-commit-open.json",
+      "bytes": 24234,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-later-empty-commit.fair.json",
+      "bytes": 4047,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-later-empty-commit.json",
+      "bytes": 24229,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-lifecycle.log",
+      "bytes": 1847,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-passive.json",
+      "bytes": 24273,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-prototype-after-close.json",
+      "bytes": 24200,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-prototype-at-rest.json",
+      "bytes": 24196,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-prototype-before-close.json",
+      "bytes": 1167,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-prototype-queries.json",
+      "bytes": 556,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-prototype-queries.log",
+      "bytes": 0,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-prototype.ingest.json",
+      "bytes": 7676,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-prototype.load.log",
+      "bytes": 6745,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-read-reopen-open.json",
+      "bytes": 24227,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-read-reopen.fair.json",
+      "bytes": 4047,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-read-reopen.json",
+      "bytes": 24222,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-after-append-branch-removed.fair.json",
+      "bytes": 4325,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-after-append-branch-removed.json",
+      "bytes": 24302,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-after-close.json",
+      "bytes": 24286,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-append-branch-after-append.fair.json",
+      "bytes": 6120,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-append-branch-after-append.json",
+      "bytes": 29767,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-append-branch-before-append.fair.json",
+      "bytes": 4885,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-append-branch-before-append.json",
+      "bytes": 24316,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-at-rest.json",
+      "bytes": 24282,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-before-close.json",
+      "bytes": 1392,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-before-trim.json",
+      "bytes": 24253,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-clone-copied.fair.json",
+      "bytes": 4565,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-clone-copied.json",
+      "bytes": 24213,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-copies.json",
+      "bytes": 480,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-cp-copied.fair.json",
+      "bytes": 4445,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-cp-copied.json",
+      "bytes": 24207,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-grow-shrink-trim.fair.json",
+      "bytes": 4325,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-grow-shrink-trim.json",
+      "bytes": 24210,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-later-empty-commit-open.json",
+      "bytes": 24299,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-later-empty-commit.fair.json",
+      "bytes": 4327,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-later-empty-commit.json",
+      "bytes": 24293,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-lifecycle-ledger.json",
+      "bytes": 38709,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-lifecycle.log",
+      "bytes": 3025,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-passive.json",
+      "bytes": 24282,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-read-reopen-open.json",
+      "bytes": 24291,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-read-reopen.fair.json",
+      "bytes": 4327,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-read-reopen.json",
+      "bytes": 24286,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-same-length-truncate.fair.json",
+      "bytes": 4325,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-same-length-truncate.json",
+      "bytes": 24262,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-source-after-clone.fair.json",
+      "bytes": 4325,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-source-after-clone.json",
+      "bytes": 24260,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-source-after-cp.fair.json",
+      "bytes": 4325,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-source-after-cp.json",
+      "bytes": 24290,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-source-after-stream64.fair.json",
+      "bytes": 4325,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-source-after-stream64.json",
+      "bytes": 24264,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-stream64-copied.fair.json",
+      "bytes": 4685,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-stream64-copied.json",
+      "bytes": 24244,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-trim.json",
+      "bytes": 1757,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-trimmed-read-reopen.fair.json",
+      "bytes": 4327,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-trimmed-read-reopen.json",
+      "bytes": 24214,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-writer-reopen-open.json",
+      "bytes": 24294,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-writer-reopen.fair.json",
+      "bytes": 4327,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat-writer-reopen.json",
+      "bytes": 24288,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat.ingest.json",
+      "bytes": 7556,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-repeat.load.log",
+      "bytes": 6628,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-running-diagnostic.json",
+      "bytes": 24284,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-same-length-truncate.fair.json",
+      "bytes": 4047,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-same-length-truncate.json",
+      "bytes": 24231,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-stream64-copied.fair.json",
+      "bytes": 4407,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-stream64-copied.json",
+      "bytes": 24216,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-trim.json",
+      "bytes": 1170,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-trimmed-queries.json",
+      "bytes": 556,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-trimmed-queries.log",
+      "bytes": 0,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-trimmed-read-reopen.fair.json",
+      "bytes": 4047,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-trimmed-read-reopen.json",
+      "bytes": 24193,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-writer-reopen-open.json",
+      "bytes": 24229,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-writer-reopen.fair.json",
+      "bytes": 4047,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small-writer-reopen.json",
+      "bytes": 24225,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small.ingest.json",
+      "bytes": 7279,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "small.load.log",
+      "bytes": 6350,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "stage4-reference.json",
+      "bytes": 4204,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "summary.json",
+      "bytes": 11727,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "tantivy-build-fingerprint.json",
+      "bytes": 6429,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "tantivy-dependency-source.json",
+      "bytes": 220,
+      "private_needle_matches": 0
+    },
+    {
+      "file": "trim-build.json",
+      "bytes": 2703,
+      "private_needle_matches": 0
+    }
+  ],
+  "limitation": "This is a leakage sentinel, not an exhaustive private-corpus scan. Writers emit only hashes, counts, sizes, paths, statuses and public source/configuration."
+}

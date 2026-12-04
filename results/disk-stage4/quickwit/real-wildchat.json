@@ -1,0 +1,163 @@
+{
+  "dataset": "real-wildchat",
+  "image_ref": "quickwit/quickwit@sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd",
+  "version": {
+    "build": {
+      "build_date": "2026-10-22T18:32:01Z",
+      "build_profile": "release",
+      "build_target": "aarch64-unknown-linux-gnu",
+      "cargo_pkg_version": "0.9.3",
+      "commit_date": "2026-10-22T17:11:39Z",
+      "commit_hash": "15e3429ec22454c6fb2ad2090d14033689c45490",
+      "commit_short_hash": "15e3429",
+      "commit_tags": [
+        "v0.9.3"
+      ],
+      "version": "v0.9.3"
+    },
+    "runtime": {
+      "num_cpus": 1,
+      "num_threads_blocking": 1,
+      "num_threads_non_blocking": 1
+    }
+  },
+  "mapping_sha256": "aa50fb19692ea63efc911a6ef1e2c555b294dd341b01428586dcc086dfa2562c",
+  "node_sha256": "54f49d21db2f9d5433c7e4a2630066813ccd323161ad55d00f7fc31ad0929e08",
+  "loader_exit": 0,
+  "loader_count": 454445,
+  "truth_count": 454445,
+  "search_count": 454445,
+  "loader_stdout_sha256": "1917466601bb8a121c5b757e34f178a2c4a5b09e044c89b45d2c68d9c7968567",
+  "loader_stdout_bytes": 22310,
+  "loader_state": {
+    "ExitCode": 0,
+    "OOMKilled": false,
+    "Error": ""
+  },
+  "cache_config": {
+    "partial_request_cache": {
+      "capacity": "0 B",
+      "policy": null,
+      "virtual_caches": []
+    },
+    "predicate_cache": {
+      "capacity": "0 B",
+      "policy": null,
+      "virtual_caches": []
+    }
+  },
+  "snapshot": {
+    "phase": "at-rest",
+    "at": "2026-12-04T04:49:17.127Z",
+    "roots": [
+      "../../../../../../tmp/magpie-disk-stage4/quickwit/real-wildchat/store"
+    ],
+    "boundary": "data_dir only; stdout logs, image, input and read-only config outside, same fair-run boundary",
+    "host": "Darwin 25.5.0 arm64",
+    "filesystem": {
+      "statfs_type": 26,
+      "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+      "load_process": "exited",
+      "load_pid": 26077,
+      "server": "stopped",
+      "container": "9111a91b035873b577ed5761c52dc39c9f96d6af632a0968430c5c332c3ece5b",
+      "shutdown": {
+        "running_before_stop": true,
+        "exit_code": 0,
+        "oom_killed": false,
+        "error": "",
+        "stop_ms": 10353,
+        "stop_timeout_s": 300
+      }
+    },
+    "folder_file_bytes": {
+      "bytes": 759982226,
+      "files": 8,
+      "dirs": 11,
+      "symlinks": 0,
+      "hard_links_counted_once": 0,
+      "special_files": 0,
+      "by_kind": {
+        "other": {
+          "bytes": 149,
+          "files": 1
+        },
+        "metadata": {
+          "bytes": 22899,
+          "files": 3
+        },
+        "data": {
+          "bytes": 491523679,
+          "files": 1
+        },
+        "wal": {
+          "bytes": 268435499,
+          "files": 3
+        }
+      },
+      "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+      "bytes": 504152064,
+      "method": "du -sk over all roots in one run (darwin du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+      "bytes": 491523679,
+      "exact": true,
+      "method": "st_size of Published splits in stopped metastore; fair-disk-4",
+      "files": 1,
+      "cross_check": {
+        "size_published_splits": 491523679,
+        "num_published_splits": 1
+      }
+    }
+  },
+  "inventory": [
+    {
+      "file": "indexes/manifest.json",
+      "bytes": 149,
+      "sha256": "a4eb5002b80c3f8139ea74d61f4cf2a8c9b611c2cba4c4b402a240680539e563"
+    },
+    {
+      "file": "indexes/otel-logs-v0_9/metastore.json",
+      "bytes": 6744,
+      "sha256": "191b26793a26f456d0fea79632240f8773807c1ae3642f0ea5eba21b64a6a8af"
+    },
+    {
+      "file": "indexes/otel-traces-v0_9/metastore.json",
+      "bytes": 9046,
+      "sha256": "ab3a3071d25647efa43e03e9bab355f6884e2cdcac3a0088a1815e50b874b117"
+    },
+    {
+      "file": "indexes/spans/01M8ZNY7TCBWEGFSTANX6SKQ50.split",
+      "bytes": 491523679,
+      "sha256": "8b456c9f09d9fbe3e7d3096faecbc4092e063de6b621534a9fd45625a387a59d"
+    },
+    {
+      "file": "indexes/spans/metastore.json",
+      "bytes": 7109,
+      "sha256": "f883f08ce43782d5c4f6fbfd4a3c30c8e0f8aeea6b8e84ae1b1dc61f504e8f9a"
+    },
+    {
+      "file": "queues/partition_id",
+      "bytes": 43,
+      "sha256": "6830384a3f929a35822907be0776b6fc736e392b13e872605971a99928037a76"
+    },
+    {
+      "file": "queues/wal-00000000000000000000",
+      "bytes": 134217728,
+      "sha256": "bea2e98f78e6c652d4b5fcba524c96cd3abc4b836142d94d49f7539d2a1034ee"
+    },
+    {
+      "file": "wal/wal-00000000000000000000",
+      "bytes": 134217728,
+      "sha256": "254bcc3fc4f27172636df4bf32de9f107f620d559b20d760197e452b97453917"
+    }
+  ],
+  "timing": "not measured"
+}

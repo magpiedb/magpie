@@ -1,0 +1,268 @@
+# Quick start
+
+Magpie stores the traces of AI agents. You can use it in two ways:
+
+- **The server** (`magpie-server`). Your apps send OpenTelemetry traces to it. You ask questions over a JSON API.
+- **The library** (`magpiedb`). It runs inside your app, like SQLite. There is no server. Rust, Node and Python.
+
+Both use the same engine and the same store: one folder of files.
+
+Magpie is not on crates.io, npm or PyPI yet. You build it from this repo. You need Rust (stable) and `curl`. For Node you also need Node 24; for Python you also need [`uv`](https://docs.astral.sh/uv/).
+
+Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`).
+
+## 1. Build
+
+Set `REPO` to the folder of this repo. Then build the server and put it on your `PATH`:
+
+```sh
+export REPO=~/src/magpie                    # the folder of this repo
+(cd "$REPO" && cargo build --release -p magpie-server)
+export PATH="$REPO/target/release:$PATH"
+mkdir -p ~/magpie-try && cd ~/magpie-try    # any empty folder
+```
+
+The first build takes some minutes.
+
+## 2. Start the server
+
+```sh
+magpie-server --dir ./traces
+```
+
+It prints one line and waits. Keep it open, and use a second terminal for the next steps.
+
+```text
+magpie-server: store ./traces, 0 spans; no API keys; no price table; no mask policy. OTLP/HTTP and query API on http://127.0.0.1:4318, OTLP/gRPC on 127.0.0.1:4317. GenAI mapping v2 (semantic-conventions-genai v0.1.0). Viewer: http://127.0.0.1:4318/
+```
+
+- `./traces` is the store: one folder that holds all the data. The server makes it.
+- Port 4318 takes OTLP over HTTP and the query API. Port 4317 takes OTLP over gRPC.
+- By default the server listens on `127.0.0.1` only, and has no API keys. Before you open it to other machines, read [operations.md](operations.md).
+- The server also serves a read-only viewer at `http://127.0.0.1:4318/` ([the viewer](#the-viewer), below).
+- Ctrl-C stops the server. It closes the store. The data stays in `./traces`.
+
+## 3. Send a trace
+
+An app with an OpenTelemetry SDK needs no code change. Set two environment variables (more in [opentelemetry.md](opentelemetry.md)):
+
+```sh
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+```
+
+To try it without an app, send OTLP as JSON with `curl`. This trace has two steps: a model call, and a tool call that failed.
+
+```sh
+cat > trace.json <<'EOF'
+{"resourceSpans": [{
+  "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "support-bot"}}]},
+  "scopeSpans": [{"spans": [
+    {"traceId": "5b8efff798038103d269b633813fc60c", "spanId": "eee19b7ec3c1b174",
+     "name": "chat gpt-4o", "startTimeUnixNano": "1764500000000000000", "endTimeUnixNano": "1764500002000000000",
+     "attributes": [
+       {"key": "gen_ai.operation.name", "value": {"stringValue": "chat"}},
+       {"key": "gen_ai.request.model", "value": {"stringValue": "gpt-4o"}},
+       {"key": "gen_ai.usage.input_tokens", "value": {"intValue": "120"}},
+       {"key": "gen_ai.usage.output_tokens", "value": {"intValue": "40"}},
+       {"key": "user.id", "value": {"stringValue": "user-7"}},
+       {"key": "gen_ai.prompt", "value": {"stringValue": "What is your refund policy?"}},
+       {"key": "gen_ai.completion", "value": {"stringValue": "You can get a refund within 30 days."}}]},
+    {"traceId": "5b8efff798038103d269b633813fc60c", "spanId": "eee19b7ec3c1b175", "parentSpanId": "eee19b7ec3c1b174",
+     "name": "execute_tool lookup_order", "startTimeUnixNano": "1764500000500000000", "endTimeUnixNano": "1764500001000000000",
+     "status": {"code": 2, "message": "order service timeout"},
+     "attributes": [
+       {"key": "gen_ai.operation.name", "value": {"stringValue": "execute_tool"}},
+       {"key": "gen_ai.tool.call.arguments", "value": {"stringValue": "{\"order\": 4411}"}}]}
+  ]}]}]}
+EOF
+curl -s localhost:4318/v1/traces -H 'content-type: application/json' -d @trace.json
+sleep 2   # wait for the next commit
+```
+
+```json
+{}
+```
+
+`{}` means that every span is stored. A span can be found after the next commit (the `sleep 2`). The server commits every 0.5 s, and a commit takes some time too (in all, 1.1 to 1.2 s on the test machine while other builds ran).
+
+## 4. Ask questions
+
+**Find text.** How many steps have the phrase "refund policy"?
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"text": {"phrase": "refund policy"}}}'
+```
+
+```json
+{"count":1}
+```
+
+**Ask about whole traces.** Which traces have a tool call that failed?
+
+```sh
+curl -s localhost:4318/v1/traces/find -d '{"anySpan": [{"kind": "tool_call", "hasError": true}], "limit": 10}'
+```
+
+```json
+{"count":1,"traces":[{"traceId":"5b8efff798038103d269b633813fc60c","rootSpanId":"eee19b7ec3c1b174","startedAt":1764500000000,"endedAt":1764500002000,"name":"chat gpt-4o","userId":"user-7","sessionId":null,"spanCount":2,"errorCount":1,"inputTokens":120,"outputTokens":40,"costNanos":0}],"nextCursor":null}
+```
+
+**Add up numbers.** Tokens per model:
+
+```sh
+curl -s localhost:4318/v1/aggregate -d '{"groupBy": {"field": "model"}, "metrics": ["inputTokens", "outputTokens"]}'
+```
+
+```json
+{"rows":[{"count":1,"key":null,"sums":[0,0]},{"count":1,"key":"gpt-4o","sums":[120,40]}]}
+```
+
+The row with `"key": null` is the tool call: it has no model.
+
+**Search the errors.** How many steps failed with the word "timeout" in the error?
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"errorText": {"words": "timeout"}}}'
+```
+
+```json
+{"count":1}
+```
+
+**Read the trace.** Every step, with its text:
+
+```sh
+curl -s localhost:4318/v1/traces/5b8efff798038103d269b633813fc60c | head -c 300; echo
+```
+
+```text
+{"spans":[{"traceId":"5b8efff798038103d269b633813fc60c","spanId":"eee19b7ec3c1b174",...
+```
+
+Every query type, with examples: [queries.md](queries.md).
+
+<!-- check: stop -->
+
+## The viewer
+
+Open `http://127.0.0.1:4318/` in a browser (the server of step 2). With the trace of step 3:
+
+- The list shows 1 trace, `chat gpt-4o`, with a red dot: one of its steps failed. Above the table, the numbers of the traces in the list: failed, typical time, the slow 1 in 20, tokens, cost, and bars of the traces in time.
+- Type `"refund policy"` in the search box and press Enter: "1 match your search", and the phrase is marked yellow. The box also takes `refu*` (a word that starts so), `*fund*` (a piece of a word), `model:gpt-4o`, `user:user-7` and `is:error`. `+ Filter` adds the same as chips; the chip on the left picks a time range.
+- Click the trace: its steps as a tree on a time axis (the failed tool call is red), and the selected step: its input and answer (tab Messages), the step as JSON (Raw), every field and attribute (Attributes). The box "Find in this span" marks every hit; Enter goes to the next one.
+- "Sessions" at the top lists the conversations. The top right shows the size of the store; the round switch there picks light or dark (default: as your system).
+
+The viewer only reads: it calls the query API, never a route that writes. With `--auth keys` it asks for a key with the `read` right and keeps it in that browser tab only. `--no-ui` turns it off. More: the server README, ["Viewer"](../../crates/server/README.md#viewer).
+
+## 5. Or: the library in your app
+
+No server here. The store is a folder that your app opens. One process at a time may write to a folder.
+
+### Node
+
+Build the package from this repo, then install it into your app:
+
+```sh
+(cd "$REPO/bindings/node" && npm ci && npm run build) > /dev/null
+mkdir -p my-node-app && cd my-node-app
+npm init -y > /dev/null && npm install "$REPO/bindings/node" > /dev/null
+cat > app.mjs <<'EOF'
+import { Store } from 'magpiedb'
+
+const store = await Store.open('./traces')
+await store.write([
+  { traceId: 't1', spanId: 's1', kind: 'agent_run', startedAt: Date.now(), input: 'please refund my order' },
+  { traceId: 't1', spanId: 's2', parentSpanId: 's1', kind: 'tool_call', startedAt: Date.now(), error: 'timeout' },
+])
+await store.commit()
+const found = await store.findTraces({ anySpan: [{ text: { words: 'refund' } }], limit: 10 })
+console.log(found.count, found.traces[0].traceId, found.traces[0].spanCount)
+await store.close()
+EOF
+node app.mjs
+cd ..
+```
+
+```text
+1 t1 2
+```
+
+The API of the package: [`bindings/node/README.md`](../../bindings/node/README.md).
+
+### Python
+
+Build the package into a virtual environment, then run your app with it:
+
+```sh
+(cd "$REPO/bindings/python" && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv) > /dev/null 2>&1
+mkdir -p my-python-app && cd my-python-app
+cat > app.py <<'EOF'
+import time
+from magpiedb import Store
+
+now = int(time.time() * 1000)  # times are Unix milliseconds
+with Store.open("./traces") as store:
+    store.write([
+        {"traceId": "t1", "spanId": "s1", "kind": "agent_run", "startedAt": now, "input": "please refund my order"},
+        {"traceId": "t1", "spanId": "s2", "parentSpanId": "s1", "kind": "tool_call", "startedAt": now, "error": "timeout"},
+    ])
+    store.commit()
+    found = store.find_traces({"anySpan": [{"text": {"words": "refund"}}], "limit": 10})
+    print(found["count"], found["traces"][0]["traceId"], found["traces"][0]["spanCount"])
+EOF
+"$REPO/bindings/python/.venv/bin/python" app.py
+cd ..
+```
+
+```text
+1 t1 2
+```
+
+Method names are in snake_case (`find_traces`); the keys of the dicts are in camelCase (`anySpan`). The API: [`bindings/python/README.md`](../../bindings/python/README.md).
+
+### Rust
+
+```sh
+cargo new --quiet my-rust-app && cd my-rust-app
+cargo add --quiet magpiedb --path "$REPO/crates/core"
+cat > src/main.rs <<'EOF'
+use magpiedb::{Filter, Options, Span, Store, Text, TraceQuery};
+
+fn main() -> Result<(), magpiedb::Error> {
+    let store = Store::open("traces", Options::default())?;
+
+    let mut span = Span::new("trace-1", "span-1", "tool_call", 1_700_000_000_000);
+    span.input = "look up the refund policy".into();
+    span.error = Some("timeout".into());
+    store.upsert(vec![span])?; // write it again when the span ends: it replaces this version
+    store.commit()?;           // or wait: the store commits on a timer (0.5 s)
+
+    let hits = store.count(&Filter { text: Some(Text::phrase("refund policy")), ..Default::default() })?;
+    let failed = store.find_traces(&TraceQuery {
+        any_span: vec![Filter { kind: Some("tool_call".into()), has_error: Some(true), ..Default::default() }],
+        limit: 50,
+        ..Default::default()
+    })?;
+    println!("{hits} span with the phrase; failed tool calls in {} trace: {}", failed.count, failed.traces[0].trace_id);
+    store.close()
+}
+EOF
+cargo run --quiet --release
+cd ..
+```
+
+```text
+1 span with the phrase; failed tool calls in 1 trace: trace-1
+```
+
+The first build of the app compiles the engine (some minutes). The docs of the Rust API: `cargo doc -p magpiedb --open` in this repo.
+
+## Next
+
+| You want to | Read |
+|---|---|
+| Send traces from your app or framework | [opentelemetry.md](opentelemetry.md) |
+| Ask every kind of question | [queries.md](queries.md) |
+| Run it for a company: keys, TLS, tenants, retention, deletes, backup, S3 | [operations.md](operations.md) |
+| Know what it cannot do yet | [limits.md](limits.md) |
+| Show it to someone in 10 minutes | [`docs/DEMO.md`](../DEMO.md) |

@@ -1,7 +1,9 @@
 name: node-release
-# Prebuilt binaries of the Node package (bindings/node), uploaded as workflow artifacts. Manual runs only.
-# Nothing is published to npm from here yet (ANU-23). The npm names are `magpiedb` and one `magpiedb-<platform>`
-# package per binary: plain names on the owner's npm account (the scope `@magpie` belongs to someone else).
+# The npm tarballs of the Node package (bindings/node), uploaded as workflow artifacts. Manual runs only.
+# Nothing is published to npm from here: the first publish is by hand, from the artifact `magpiedb-npm`
+# (docs/RELEASE.md), because npm sets up a trusted publisher only for a package that exists. The npm names are
+# `magpiedb` and one `magpiedb-<platform>` package per binary (bindings/node/npm/): plain names on the owner's npm
+# account (the scope `@magpie` belongs to someone else).
 on: workflow_dispatch
 jobs:
   build:
@@ -19,11 +21,11 @@ jobs:
       run:
         working-directory: bindings/node
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
         with:
           targets: ${{ matrix.target }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
       - run: npm ci
@@ -33,16 +35,39 @@ jobs:
       # Only where the runner can load the binary.
       - if: matrix.test
         run: npm test
-      # Each artifact is the whole package for one platform; put the .node files of several next to each other to
-      # make one package for all.
-      - uses: actions/upload-artifact@v4
+      # The binary of one platform and binding.js (the same file from every build). The job `pack` takes the
+      # other files of the packages from the checkout of the same commit.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: magpie-node-${{ matrix.target }}
           if-no-files-found: error
           path: |
             bindings/node/*.node
             bindings/node/binding.js
-            bindings/node/index.js
-            bindings/node/index.d.ts
-            bindings/node/package.json
-            bindings/node/README.md
+  # The five tarballs: one per platform and the main package with the four as optionalDependencies
+  # (bindings/node/scripts/pack.mjs: it stops when a binary is missing, a version differs or a binary was built with
+  # a test feature). Then the tarballs are installed in a new folder, as a user installs them, and used.
+  pack:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: magpie-node-*
+          path: built
+      - run: node bindings/node/scripts/pack.mjs built npm-out
+      # The platform tarball is named on the command line: the other three are not on npm before the first
+      # publish, and this runner cannot use them anyway.
+      - run: |
+          mkdir -p "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try" && npm init -y > /dev/null
+          npm install --no-audit --no-fund --omit=optional "$GITHUB_WORKSPACE"/npm-out/magpiedb-0.*.tgz "$GITHUB_WORKSPACE"/npm-out/magpiedb-linux-x64-gnu-*.tgz
+          node "$GITHUB_WORKSPACE/bindings/node/scripts/smoke.mjs"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: magpiedb-npm
+          if-no-files-found: error
+          path: npm-out/*.tgz

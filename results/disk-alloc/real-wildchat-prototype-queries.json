@@ -1,0 +1,39 @@
+{
+  "q4_reference_traces": 20,
+  "queries": {
+    "Q1": {
+      "ok": true,
+      "status": "ok"
+    },
+    "Q2": {
+      "ok": true,
+      "status": "ok"
+    },
+    "Q3": {
+      "ok": true,
+      "status": "ok"
+    },
+    "Q4": {
+      "ok": true,
+      "status": "ok"
+    },
+    "Q5": {
+      "ok": true,
+      "status": "ok"
+    },
+    "Q6": {
+      "ok": true,
+      "status": "ok"
+    },
+    "Q7": {
+      "ok": true,
+      "status": "ok"
+    },
+    "Q8": {
+      "ok": true,
+      "status": "ok"
+    }
+  },
+  "runs_per_query": 1,
+  "spans": 454445
+}

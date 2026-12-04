@@ -1,0 +1,37 @@
+{
+  "name": "magpiedb-darwin-arm64",
+  "version": "0.1.0",
+  "cpu": [
+    "arm64"
+  ],
+  "main": "magpiedb.darwin-arm64.node",
+  "files": [
+    "magpiedb.darwin-arm64.node"
+  ],
+  "description": "Magpie: an embedded trace store for AI agents. Full-text search, whole-trace queries and sums in one engine.",
+  "keywords": [
+    "tracing",
+    "observability",
+    "llm",
+    "agents",
+    "opentelemetry",
+    "full-text-search",
+    "trace-store"
+  ],
+  "homepage": "https://github.com/intojhanurag/magpie/tree/main/bindings/node#readme",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">= 18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/intojhanurag/magpie.git",
+    "directory": "bindings/node"
+  },
+  "bugs": {
+    "url": "https://github.com/intojhanurag/magpie/issues"
+  },
+  "os": [
+    "darwin"
+  ]
+}

@@ -1,0 +1,6 @@
+OK   s13 opens schema 12 (ro): refused: format version 12, and this build of magpiedb reads format version 13
+OK   s13 opens schema 12 (w): refused: format version 12, and this build of magpiedb reads format version 13
+OK   s13: no byte of the schema-12 store changed (68 files)
+OK   base opens schema 13 (ro): refused: format version 13, and this build of magpiedb reads format version 12
+OK   base opens schema 13 (w): refused: format version 13, and this build of magpiedb reads format version 12
+OK   base: no byte of the schema-13 store changed (68 files)
