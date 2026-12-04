@@ -78,7 +78,7 @@ Run order (one window): A, then for each data set B, C, D, J, then E, F, G, then
 
 ### 3.1 Workloads (immutable)
 
-- **Data sets**: the seven profiles above, from `data/<profile>/` (`bench/gen.mjs`, `bench/real/`). `prepare` hashes every input file (sha256, bytes, lines, mtime) into the manifest; every pair checks size and mtime again before it runs. `prepare` never makes or changes an input: a missing `q4-ref.ndjson` or `extra.ndjson` stops it with the command to run.
+- **Data sets**: the seven profiles above, from `data/<profile>/` (`bench/gen.mjs`, `bench/real/`). On 2026-12-04 `real-swe-smith-full-history` has `spans.ndjson` only (no `truth.json`, no `q4-ref.ndjson`): it runs without Q1-Q8 (no check step, no C1 row), and its kinds and reads are checked by parity with its off store only; the report says so (G6-D13). A truth for it, made before `prepare`, turns those rows on. `prepare` hashes every input file (sha256, bytes, lines, mtime) into the manifest; every pair checks size and mtime again before it runs. `prepare` never makes or changes an input: a missing `q4-ref.ndjson` or `extra.ndjson` stops it with the command to run.
 - **Case sets** (`g6-cases`, seed 1, 8 cases per kind): a seeded sample of spans with long text (at least 1 KB and 40 words); from each, the query strings of section 3.2; the tiny, typical (median) and largest trace by span count, with three span ids each. The case file is **private** (words and ids of the data): it stays in `<work>/private/`. Result files carry case ids, kinds and sha256 only.
 - **Upserts** (`g6-upserts`): generated text of a fixed word list, seeded; no data set text.
 - **Scale**: `magpie-scale` generator, seed 1, 10 M spans of 1,000 bytes mean, time order.
@@ -116,6 +116,7 @@ Not yet in the case set, to add before the window if the gate owners name them: 
 - **G6-D9** A straddling row is OPEN and gets more rounds in the same window.
 - **G6-D10** Load peak is the whole-process `phys_footprint` of `/usr/bin/time -l`; RSS is recorded beside it. The W/R/S ledger is a separate proof (G6-BUDGET), not this number.
 - **G6-D11** `magpie-bench reimport` keeps its input in memory: its peak is harness plus engine, and the report says so.
+- **G6-D13** A real data set with no `truth.json` is checked by parity with its off store only (oracle of `verify`); Q1-Q8 do not run on it. A generated data set must have its truth.
 - **G6-D12** The window's booking (design 4.4, estimate): 4 to 8 hours, conditional on the sentinel passing; the stages are checkpointed and resumable.
 
 ## 6. What must be true before the window starts

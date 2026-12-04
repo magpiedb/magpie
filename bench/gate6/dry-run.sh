@@ -15,7 +15,9 @@ BIN=$(cd "${1:?usage: bench/gate6/dry-run.sh <bin dir>}" && pwd)
 DRY=$(mktemp -d "${GATE6_DRY_PARENT:-/tmp}/magpie-gate6-dry.XXXXXX")   # GATE6_DRY_PARENT: your own scratch folder
 for p in small heavy real-wildchat real-swe-smith real-lmcache-new real-lmcache real-swe-smith-full-history; do
   mkdir -p "$DRY/data/$p"
-  cp data/dev/spans.ndjson data/dev/truth.json data/dev/q4-ref.ndjson "$DRY/data/$p/"
+  cp data/dev/spans.ndjson "$DRY/data/$p/"
+  # as on disk today: the full-history set has spans.ndjson only (no truth: parity only); real-* no extra data
+  [ "$p" = real-swe-smith-full-history ] || cp data/dev/truth.json data/dev/q4-ref.ndjson "$DRY/data/$p/"
   case "$p" in real-*) ;; *) cp data/dev/extra.ndjson data/dev/truth-extra.json "$DRY/data/$p/" ;; esac
 done
 G6="python3 -I bench/gate6/run.py"

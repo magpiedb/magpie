@@ -240,7 +240,8 @@ class Steps(unittest.TestCase):
 
 def plan_cfg(**kw):
     c = {'bin_dir': '/bin-dir', 'data_root': '/data', 'variant': 'zstd9-b1048576', 'profiles': list(g6.PROFILES), 'load_rounds': 3, 'query_rounds': 5,
-         'query_repeats': 7, 'seed': 1, 'spans': {p: 1000 for p in g6.PROFILES}, 'scale_spans': 10_000_000, 'scale_min_free_gb': 25, 'scale_conc_secs': 20, 'stress_secs': 120,
+         'query_repeats': 7, 'seed': 1, 'spans': {p: 1000 for p in g6.PROFILES},
+         'truth': {p: p != 'real-swe-smith-full-history' for p in g6.PROFILES}, 'scale_spans': 10_000_000, 'scale_min_free_gb': 25, 'scale_conc_secs': 20, 'stress_secs': 120,
          'bigtrace_args': [], 'upserts_args': ['--traces', '2000'], 'per_kind': 8, 'max_load': 2.0, 'step_cap_seconds': 14400, 'dry': False, 'slot': None}
     c.update(kw)
     return c
@@ -291,6 +292,15 @@ class Plan(unittest.TestCase):
                     for x in st['argv'][1:] + list(st['env'].values()):
                         if isinstance(x, str) and x.startswith('/') and not x.startswith(('/bin-dir', '/data', str(g6.REPO), '/bin/')):
                             self.assertTrue(x.startswith('/work/'), (p['pair_id'], st['id'], x))
+
+    def test_a_data_set_without_truth_has_no_q1_q8_and_no_truth_check(self):
+        fh = [p for p in self.pairs if p['profile'] == 'real-swe-smith-full-history']
+        self.assertFalse([p for p in fh if p['stage'] == 'C' and p['row'].startswith('q1')])
+        self.assertTrue([p for p in fh if p['row'] == 'kinds'] and [p for p in fh if p['row'] == 'reads'])
+        for p in fh:
+            for side in g6.SIDES:
+                self.assertNotIn('check', [s['id'] for s in p['trials'][side]['steps']])
+        self.assertTrue(any(s['id'] == 'check' for p in self.pairs if p['pair_id'] == 'B-small-r1' for s in p['trials']['on']['steps']))
 
     def test_the_sentinel_uses_its_kinds_and_the_oracle(self):
         a = [p for p in self.pairs if p['stage'] == 'A']

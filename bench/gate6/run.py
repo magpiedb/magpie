@@ -416,13 +416,13 @@ class Planner:
                 def st(s, p=p, pid=pid, r=r):
                     store = self.store(pid, s)
                     steps = [self.bench('ingest', s, 'ingest', self.data(p), store, V, timed=True), self.rest('rest', store)]
-                    if r != LR:  # the kept round is checked by C and D in full
+                    if r != LR and c['truth'][p]:  # the kept round is checked by C and D in full
                         steps.append(self.check_query('check', s, p, store, f'{self.tdir(pid, s)}/check.json'))
                     return steps
                 pairs.append(self.pair('B', 'load', pid, r, st, p, 'load', lambda s: {'pieces': s == 'on'}))
             kept = lambda s: self.store(keep, s)
             extra = not p.startswith('real-')
-            for r in range(1, QR + 1):
+            for r in range(1, QR + 1 if c['truth'][p] else 1):  # no truth: no Q1..Q8 (the kinds and reads still run)
                 pid = f'C1-{p}-r{r}'
                 def st(s, p=p, pid=pid, r=r):
                     steps = [self.bench('query', s, 'query', self.data(p), kept(s), V, p, f'{self.tdir(pid, s)}/q.json', timed=True)]
@@ -618,10 +618,15 @@ def cmd_prepare(a):
     unknown = [p for p in profiles if p not in PROFILES]
     if unknown:
         die(f'unknown profiles {unknown} (the seven of the gate: {PROFILES})')
-    inputs, spans = {}, {}
+    inputs, spans, truth = {}, {}, {}
     for p in profiles:
         d = Path(a.data_root) / p
-        need = INPUTS[:3] + ([] if p.startswith('real-') else INPUTS[3:])
+        # A real data set may come without a truth (real-swe-smith-full-history has spans.ndjson only): then its
+        # answers are checked by parity with the off store only, and Q1..Q8 do not run on it (the report says so).
+        truth[p] = (d / 'truth.json').is_file() or not p.startswith('real-')
+        if not truth[p]:
+            print(f'gate6: {p}: no truth.json: parity with the off store only, no Q1..Q8 rows', file=sys.stderr)
+        need = (INPUTS[:3] if truth[p] else INPUTS[:1]) + ([] if p.startswith('real-') else INPUTS[3:])
         inputs[p] = {}
         for name in need:
             f = d / name
@@ -633,7 +638,7 @@ def cmd_prepare(a):
         spans[p] = inputs[p]['spans.ndjson']['lines']
     dry = a.dry
     cfg = {'bin_dir': str(Path(a.bin_dir).resolve()), 'data_root': str(Path(a.data_root).resolve()), 'variant': a.variant, 'profiles': profiles,
-           'load_rounds': a.load_rounds, 'query_rounds': a.query_rounds, 'query_repeats': a.query_repeats, 'seed': a.seed, 'spans': spans,
+           'load_rounds': a.load_rounds, 'query_rounds': a.query_rounds, 'query_repeats': a.query_repeats, 'seed': a.seed, 'spans': spans, 'truth': truth,
            'scale_spans': a.scale_spans, 'scale_min_free_gb': 1 if dry else 25, 'scale_conc_secs': 2 if dry else 20, 'stress_secs': a.stress_secs,
            'bigtrace_args': ['--sizes', '300,1000', '--span-mb', '1'] if dry else [],
            'upserts_args': ['--traces', '64', '--children', '3', '--stream', '64'] if dry else ['--traces', '2000', '--children', '6', '--stream', '2000'],
@@ -919,9 +924,10 @@ def cmd_verify(a):
             store = str(sd / 'store')
             orc = lambda what: str(work / 'oracles' / f'{what}-{p}.json')
             o = [] if side == 'off' else ['--oracle']
-            steps = [pl.bench('ingest', side, 'ingest', pl.data(p), store, V), pl.rest('rest', store),
-                     pl.check_query('truth', side, p, store, str(sd / 'q.json')),
-                     pl.bench('kinds', side, 'g6-kinds', store, V, cases, orc('kinds') if side == 'off' else str(sd / 'kinds.json'), '--repeats', '0', *(o + [orc('kinds')] if o else [])),
+            steps = [pl.bench('ingest', side, 'ingest', pl.data(p), store, V), pl.rest('rest', store)]
+            if m['config']['truth'][p]:
+                steps.append(pl.check_query('truth', side, p, store, str(sd / 'q.json')))
+            steps += [pl.bench('kinds', side, 'g6-kinds', store, V, cases, orc('kinds') if side == 'off' else str(sd / 'kinds.json'), '--repeats', '0', *(o + [orc('kinds')] if o else [])),
                      pl.bench('reads', side, 'g6-reads', store, V, cases, orc('reads') if side == 'off' else str(sd / 'reads.json'), '--repeats', '0', *(o + [orc('reads')] if o else []))]
             for st in steps:
                 rec = run_step(st, sd, m['config']['step_cap_seconds'], m['config'].get('slot'))
@@ -931,7 +937,8 @@ def cmd_verify(a):
                     break
             if any(s['code'] != 'OK' for s in res['steps']):
                 break
-        res['ok'] = all(s['code'] == 'OK' for s in res['steps']) and len(res['steps']) == 10
+        res['ok'] = all(s['code'] == 'OK' for s in res['steps']) and len(res['steps']) == 2 * len(steps)
+        res['truth_checked'] = m['config']['truth'][p]
         if res['ok']:
             res['kinds_sha256'] = sha256_file(work / 'oracles' / f'kinds-{p}.json')
             res['reads_sha256'] = sha256_file(work / 'oracles' / f'reads-{p}.json')
@@ -1079,6 +1086,8 @@ class Report:
                         self.rule('G6-KIND3', scope, rr, 3.0, unit='ms')
                     elif kind not in WORD_KINDS + ['phrase_trace', 'phrase_user']:
                         self.rows.append({'row': scope, 'rounds': [r[2] for r in rr], 'median_ratio': med([r[2] for r in rr]), 'off': med([r[0] for r in rr]), 'on': med([r[1] for r in rr]), 'unit': 'ms', 'rule': 'none (not real data)'})
+            if not c['truth'].get(prof, True):
+                self.rows.append({'row': f'C {prof} Q1-Q8', 'note': 'no truth.json for this data set: not run; its kinds and reads are checked by parity with the off store only', 'rule': 'G6-CORRECT (parity only)'})
             # C: Q1..Q8 (+Q12..Q23) warm medians, reported
             for q in [f'Q{i}' for i in list(range(1, 9)) + list(range(12, 24))]:
                 rr = self.rounds(f'C1-{prof}-', lambda p, cp, s, q=q: med(((side_file(m, p['pair_id'], s, 'q.json') or {}).get('queries', {}).get(q) or {}).get('warm_ms') or [None]))
