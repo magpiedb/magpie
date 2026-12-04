@@ -100,6 +100,16 @@ class PathSafety(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             g6.make_owned(self.outside / 'd', 'run1', self.work)
 
+    def test_kept_results_are_the_small_files_only(self):
+        td = self.work / 'trial'
+        (td / 'store').mkdir(parents=True)
+        for name in ['store.ingest.json', 'kinds.json', 'hours.out', 'ingest.out', 'ingest.err', 'q.json']:
+            (td / name).write_text('{}')
+        (td / 'link.json').symlink_to(self.outside / 'keep.txt')
+        kept = g6.keep_results(td, self.work / 'results' / 'p' / 'off')
+        self.assertEqual(kept, ['hours.out', 'kinds.json', 'q.json', 'store.ingest.json'])
+        self.assertFalse((self.work / 'results' / 'p' / 'off' / 'store').exists())
+
     def test_prepare_refuses_a_work_folder_in_the_checkout_or_not_empty(self):
         for work in [g6.REPO / 'bench', self.outside]:
             r = subprocess.run([sys.executable, '-I', str(HERE / 'run.py'), 'prepare', '--bin-dir', str(self.tmp), '--data-root', str(self.tmp),

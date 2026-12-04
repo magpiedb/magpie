@@ -603,7 +603,7 @@ def cmd_prepare(a):
         work.mkdir(parents=False)
     run_id = f"g6-{datetime.datetime.now().strftime('%Y%m%dT%H%M%S')}-{os.getpid()}-{os.urandom(3).hex()}"
     (work / TOKEN).write_text(run_id + '\n')
-    for d in ['trials', 'checkpoints', 'private', 'oracles', 'logs']:
+    for d in ['trials', 'results', 'checkpoints', 'private', 'oracles', 'logs']:
         make_owned(work / d, run_id, work)
     bins = {}
     for b in BINARIES:
@@ -749,12 +749,31 @@ def expect_check(m, pair, side, recs):
     return problems
 
 
+# The small result files of a side, kept before its stores go: the state and result JSON files of the commands and
+# the trace-hour counts (`hours.out`, one JSON line of counts). Never stdout/stderr of other steps (a real-* step's
+# error text can quote data) and never a store.
+KEPT_OUT = ('hours.out',)
+
+
+def keep_results(td, dst):
+    dst.mkdir(parents=True)
+    kept = []
+    for f in sorted(Path(td).iterdir()):
+        if f.is_file() and not f.is_symlink() and (f.suffix == '.json' or f.name in KEPT_OUT):
+            shutil.copy2(f, dst / f.name)
+            kept.append(f.name)
+    return kept
+
+
 def run_pair(m, pair, cap, log):
     run_id, work = m['run_id'], m['work']
     pdir = Path(work) / 'trials' / pair['pair_id']
-    if pdir.exists():
-        rm_owned(pdir, run_id, work)  # a half pair from an interrupted run: again from the start
+    rdir = Path(work) / 'results' / pair['pair_id']
+    for d in (pdir, rdir):
+        if d.exists():
+            rm_owned(d, run_id, work)  # a half pair from an interrupted run: again from the start
     make_owned(pdir, run_id, work)
+    make_owned(rdir, run_id, work)
     out = {'pair_id': pair['pair_id'], 'stage': pair['stage'], 'row': pair['row'], 'profile': pair['profile'], 'round': pair['round'],
            'order': pair['order'], 'started_at': now(), 'sides': {}}
     for side in pair['order']:
@@ -772,7 +791,8 @@ def run_pair(m, pair, cap, log):
             if rec['code'] != 'OK':
                 break
         problems = expect_check(m, pair, side, recs)
-        out['sides'][side] = {'steps': recs, 'problems': problems, 'ok': not problems}
+        kept = keep_results(td, rdir / side)
+        out['sides'][side] = {'steps': recs, 'problems': problems, 'ok': not problems, 'kept_files': kept}
         if problems:
             break
     out['finished_at'] = now()
@@ -970,8 +990,13 @@ def ratio(on, off):
     return None if on is None or off in (None, 0) else on / off
 
 
+def side_dir(m, pid, side):
+    """Where the kept result files of a side are (`keep_results`); the trial folder itself is deleted with its stores."""
+    return Path(m['work']) / 'results' / pid / side
+
+
 def side_file(m, pid, side, name):
-    p = Path(m['work']) / 'trials' / pid / side / name
+    p = side_dir(m, pid, side) / name
     return read_json(p) if p.is_file() else None
 
 
@@ -1093,7 +1118,7 @@ class Report:
             bpr = self.rounds(pre, lambda p, cp, s: ratio(((sidecar()(p, cp, s).get('snap') or {}).get('folder_file_bytes') or {}).get('bytes'), sidecar()(p, cp, s).get('raw_bytes')))
             self.rows.append({'row': f'G6-LOST-SHARING {name}: store bytes per raw byte', 'off': med([r[0] for r in bpr]), 'on': med([r[1] for r in bpr]), 'rounds': [r[2] for r in bpr], 'median_ratio': med([r[2] for r in bpr]), 'unit': 'bytes/byte', 'rule': 'G6-LOST-SHARING (measured, no line)'})
             def hours(p, cp, s):
-                f = Path(m['work']) / 'trials' / p['pair_id'] / s / 'hours.out'
+                f = side_dir(m, p['pair_id'], s) / 'hours.out'
                 try:
                     return json.loads(f.read_text().strip().splitlines()[-1]).get('whole_share')
                 except (OSError, ValueError, IndexError):
@@ -1103,7 +1128,7 @@ class Report:
         up = self.rounds('E2-', lambda p, cp, s: ((side_file(m, p['pair_id'], s, 'upserts.json') or {}).get('seconds') or {}).get('total_open_to_close'))
         self.rows.append({'row': 'E upserts workload (open to close)', 'rounds': [r[2] for r in up], 'median_ratio': med([r[2] for r in up]), 'off': med([r[0] for r in up]), 'on': med([r[1] for r in up]), 'unit': 's', 'rule': 'none (reported)'})
         for prof in [x for x in ['small', 'real-lmcache'] if x in c['profiles']]:
-            imp = lambda p, cp, s: next((read_json(f) for f in (Path(m['work']) / 'trials' / p['pair_id'] / s).glob('import-*.json')), None)
+            imp = lambda p, cp, s: next((read_json(f) for f in side_dir(m, p['pair_id'], s).glob('import-*.json')), None)
             rr = self.rounds(f'G1-{prof}-', lambda p, cp, s: ((imp(p, cp, s) or {}).get('timing') or {}).get('import_the_same_file_again'))
             if prof == 'small':
                 self.rule('G6-3D-TIME', f'G {prof} second import', rr, 1.5, unit='s')
