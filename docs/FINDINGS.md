@@ -5518,7 +5518,7 @@ A new `SCHEMA_VERSION` makes `a_later_build_keeps_the_release_fixtures` fail on 
 
 **Next (2026-12-04).** The stage 2 builder, which owns `dir.rs` now, adds the fix as its own commit with a test that fails first and the crash case.
 
-## F-docstore (number at merge). The stored documents of both indexes at zstd 19: on the product path L is 9,790,222 bytes smaller on `small` and 18,311,843 on `real-wildchat` (99.6% and 99.3% of the offline rewrite of F82), every checked answer is the same, and a load does 3.4 and 2.9 times the CPU work
+## F-docstore (number at merge). The stored documents of both indexes at zstd 19: on the product path L is 9,790,222 bytes smaller on `small` and 18,311,843 on `real-wildchat` (99.6% and 99.3% of the offline rewrite of F82), every checked answer is the same, and a load does about three times the CPU work (busy machine, to re-run in the quiet window)
 
 Decisions D-ds-1 to D-ds-4. Raw numbers: `results/docstore-levels.json` (counts, bytes, instructions and hashes; no text of a data set). Code base of the runs: `5feeb1e` (schema 12) with the change of this section; the bytes of the `.store` files do not depend on the word lists that schema 13 took away (D282), but the runs were not made again on schema 13 (see "Limits").
 
@@ -5552,6 +5552,8 @@ Loads with `MAGPIE_BENCH_PIECES=1`, the bench `ingest` (one commit per 64 MiB of
 - Allocated bytes A (`du`): `small` 551,739,392 → 542,240,768, `real-wildchat` 613,580,800 → 595,636,224 (F83 has why A is over L on this Mac).
 
 ### Write cost
+
+**Busy machine, to re-run in the quiet window.** Every CPU number of this part and of "Read side" (seconds and instructions) was counted while other agents and builds ran on the Mac: it gives the direction and the size of the cost, not a result.
 
 CPU of the load process (`/usr/bin/time -l`: user + sys seconds, and instructions retired, which do not depend on the kind of core or its clock). The machine was shared (other agents, and this branch's own test suites during some loads): the CPU seconds moved by up to a third between loads of the same work (`small`, spans 19: 248.8 s with traces 19 and 305.4 s with traces 3, which is less work); the instructions are the number to read.
 
@@ -5600,7 +5602,7 @@ CPU of the load process (`/usr/bin/time -l`: user + sys seconds, and instruction
 | bytes decompressed | 20,910,600 | 20,910,600 | 20,971,834 | 20,971,834 |
 | SHA-256 of the answers | `0a29d115…` | `0a29d115…` | `3490f27c…` | `3490f27c…` |
 
-The bytes to decompress do not change (the same blocks); the work to decompress them does a little: in `codec_cpu` the span blocks of level 19 took 5.0% (`small`) and 18.9% (`real-wildchat`) more instructions to decompress than those of level 9 (about 11.3 million instead of 9.5 million for a block of 1 MiB of `real-wildchat`), and the summary blocks 7.2% and 59.3% more than those of level 3 (0.36 million instead of 0.23 million a block). No time was measured.
+The bytes to decompress do not change (the same blocks); the work to decompress them does a little: in `codec_cpu` the span blocks of level 19 took 5.0% (`small`) and 18.9% (`real-wildchat`) more instructions to decompress than those of level 9 (about 11.3 million instead of 9.5 million for a block of 1 MiB of `real-wildchat`), and the summary blocks 7.2% and 59.3% more than those of level 3 (0.36 million instead of 0.23 million a block). No time was measured; these counts are from a busy machine, to re-run in the quiet window.
 
 ### Same answers, and old stores
 
@@ -5614,7 +5616,7 @@ The bytes to decompress do not change (the same blocks); the work to decompress 
 
 ### The level
 
-Level 19 in both indexes, as built (D-ds-1). The measured option with less write work is spans 18 / traces 19: 98.6% (`real-wildchat`) and 95.7% (`small`) of the saving of L for 77% and 65% of the instructions of a load at 19 / 19; one constant changes it (`SPANS_ZSTD_LEVEL` in `store.rs`). Level 19 stays while the room under the target is a sum of parts that are not built yet (F82, its manifest and metadata bytes not counted): 1,605,356 bytes with 19, 1,345,573 with 18. The traces level stays at 19 in both: 3.0 MB of `real-wildchat`, more than the whole room, for 7.5% of a bulk load and 15.8% of a live load.
+Level 19 in both indexes, as built (D-ds-1). The measured option with less write work is spans 18 / traces 19: 98.6% (`real-wildchat`) and 95.7% (`small`) of the saving of L for 77% and 65% of the instructions of a load at 19 / 19 (busy machine, to re-run in the quiet window); one constant changes it (`SPANS_ZSTD_LEVEL` in `store.rs`). Level 19 stays while the room under the target is a sum of parts that are not built yet (F82, its manifest and metadata bytes not counted): 1,605,356 bytes with 19, 1,345,573 with 18. The traces level stays at 19 in both: 3.0 MB of `real-wildchat`, more than the whole room, for 7.5% of a bulk load and 15.8% of a live load.
 
 ### Limits
 

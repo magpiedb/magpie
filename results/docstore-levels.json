@@ -1,6 +1,7 @@
 {
  "what": "F-docstore: the doc stores of both indexes at other zstd levels, on the product path (bench ingest / live with pieces on, normal merges), the codec alone on the real blocks, the doc store reads of Q4, and the answers. Bytes, counts, CPU seconds and instructions retired of the load process (/usr/bin/time -l); wall time is NOT a result (a shared machine). No text of a data set: answers as SHA-256.",
  "machine": "Mac arm64 (Darwin 25.5.0), shared with other agents and with this branch's test suites during some loads; AC power. Every load and tool under nice -n 15.",
+ "cost_note": "Busy machine, to re-run in the quiet window: every CPU number of this file (user/sys seconds, instructions retired, MB per CPU second) was counted while other agents and builds ran on the Mac. The bytes, counts and hashes are exact.",
  "data": {
   "small": {
    "spans_ndjson_bytes": 1132541551,
