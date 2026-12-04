@@ -1,0 +1,68 @@
+warning: field `publish` is never read
+  --> crates/core/src/load.rs:95:9
+   |
+83 | pub(crate) struct Loaded {
+   |                   ------ field in this struct
+...
+95 |     pub publish: usize,
+   |         ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.12s
+     Running tests/gate6_load.rs (/tmp/g6l-target/release/deps/gate6_load-403591393c5cde4b)
+
+running 3 tests
+chat of 40 calls    1 segments, budget     16384: limit  docs read   0, held at most     10481, reserved at most     16384, over         0 (phase open)
+chat of 40 calls    1 segments, budget     65536: limit  docs read   0, held at most     10481, reserved at most     65536, over         0 (phase open)
+chat of 40 calls    1 segments, budget    262144: loaded docs read  40, held at most    476490, reserved at most    262144, over    214346 (phase identities)
+chat of 40 calls    1 segments, budget   1048576: loaded docs read  40, held at most    476490, reserved at most   1048576, over         0 (phase identities)
+chat of 40 calls    1 segments, budget   4194304: loaded docs read  40, held at most    476490, reserved at most   4194304, over         0 (phase identities)
+chat of 40 calls    1 segments, budget  33554432: loaded docs read  40, held at most    476490, reserved at most  33554432, over         0 (phase identities)
+one big text        1 segments, budget     16384: limit  docs read   0, held at most     10070, reserved at most     16384, over         0 (phase open)
+one big text        1 segments, budget     65536: loaded docs read   2, held at most   1324482, reserved at most     65536, over   1258946 (phase identities)
+one big text        1 segments, budget    262144: loaded docs read   2, held at most   1324482, reserved at most    262144, over   1062338 (phase identities)
+one big text        1 segments, budget   1048576: loaded docs read   2, held at most   1324482, reserved at most   1048576, over    275906 (phase identities)
+one big text        1 segments, budget   4194304: loaded docs read   2, held at most   1324482, reserved at most   4194304, over         0 (phase identities)
+one big text        1 segments, budget  33554432: loaded docs read   2, held at most   1324482, reserved at most  33554432, over         0 (phase identities)
+12 commits          5 segments, budget     16384: limit  docs read   0, held at most     64412, reserved at most     16384, over     48028 (phase open)
+12 commits          5 segments, budget     65536: loaded docs read  24, held at most    181158, reserved at most     65536, over    115622 (phase identities)
+12 commits          5 segments, budget    262144: loaded docs read  24, held at most    181158, reserved at most    262144, over         0 (phase identities)
+12 commits          5 segments, budget   1048576: loaded docs read  24, held at most    181158, reserved at most   1048576, over         0 (phase identities)
+12 commits          5 segments, budget   4194304: loaded docs read  24, held at most    181158, reserved at most   4194304, over         0 (phase identities)
+12 commits          5 segments, budget  33554432: loaded docs read  24, held at most    181158, reserved at most  33554432, over         0 (phase identities)
+
+thread 'a_load_never_holds_more_than_it_reserved' (1678272) panicked at crates/core/tests/gate6_load.rs:261:5:
+loads held more than they reserved:
+chat of 40 calls under 262144: held 214346 bytes over its reservation (phase identities), reserved 262144
+one big text under 65536: held 1258946 bytes over its reservation (phase identities), reserved 65536
+one big text under 262144: held 1062338 bytes over its reservation (phase identities), reserved 262144
+one big text under 1048576: held 275906 bytes over its reservation (phase identities), reserved 1048576
+12 commits under 16384: held 48028 bytes over its reservation (phase open), reserved 16384
+12 commits under 65536: held 115622 bytes over its reservation (phase identities), reserved 65536
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test a_load_never_holds_more_than_it_reserved ... FAILED
+5 segments: Report { outcome: "limit", docs: 0, visited: 1, budget: 4096, reserved_peak: 4096 }, Seen { loads: 1, peak: 64412, over: 60316, over_phase: 1, reserved: 4096 }
+
+thread 'a_load_under_its_first_pass_reads_no_document' (1678273) panicked at crates/core/tests/gate6_load.rs:275:5:
+held 60316 bytes over its reservation (phase open)
+test a_load_under_its_first_pass_reads_no_document ... FAILED
+limit default: 2 loads seen, loaded 2, refused 0 (limit) 0 (doubt); held at most 1389071, reserved at most 33554432, over 0 (phase identities)
+limit 512 KiB: 2 loads seen, loaded 2, refused 0 (limit) 0 (doubt); held at most 1389071, reserved at most 524288, over 864783 (phase identities)
+
+thread 'the_writer_loads_inside_their_reservation' (1678842) panicked at crates/core/tests/gate6_load.rs:345:9:
+limit 512 KiB: a load held 864783 bytes over its reservation (phase identities)
+test the_writer_loads_inside_their_reservation ... FAILED
+
+failures:
+
+failures:
+    a_load_never_holds_more_than_it_reserved
+    a_load_under_its_first_pass_reads_no_document
+    the_writer_loads_inside_their_reservation
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.83s
+
+error: test failed, to rerun pass `-p magpiedb --test gate6_load`
+rc=101

@@ -1,0 +1,72 @@
+    Finished `release` profile [optimized] target(s) in 7m 21s
+     Running unittests src/lib.rs (/tmp/g6l-target/release/deps/magpiedb-8cae15686998dcf5)
+
+running 8 tests
+test load::bytes::tests::a_sub_is_inside_its_parent_and_all_or_nothing ... ok
+test load::preflight::tests::a_walk_gives_the_text_values_tantivy_gives ... ok
+zstd: 1500 documents, 4 layers
+30 columns checked, 4 blockwise
+test load::preflight::tests::a_column_allocates_no_more_than_its_bound ... ok
+test load::preflight::tests::vints_read_as_tantivy_writes_them ... ok
+255 spans in 3 hours, 20 tags: held 512915, charged 514919, peak 1465463, counted 1797617, a read 481629
+257 spans in 3 hours, 20 tags: held 976792, charged 978844, peak 1473765, counted 1808495, a read 485253
+lz4: 1500 documents, 4 layers
+test load::preflight::tests::the_block_of_a_document_is_the_one_tantivy_unpacks ... ok
+big: refused after 9 documents, 33982 bytes at its peak
+chat: refused after 1 documents, 33874 bytes at its peak
+test store::tests::a_refused_load_stops_at_its_limit ... ok
+253 spans more, copies of "", limit 18446744073709551615: the load held 129416, its publication 11198 more at its peak, counted 159721 for publication (429706 at most), charged 118100
+253 spans more, copies of "", limit 429706: the load held 129416, its publication 11198 more at its peak, counted 159721 for publication (429706 at most), charged 118100
+254 spans more, copies of "", limit 18446744073709551615: the load held 129813, its publication 16630 more at its peak, counted 160118 for publication (430103 at most), charged 137098
+254 spans more, copies of "", limit 430103: the load held 129813, its publication 16630 more at its peak, counted 160118 for publication (430103 at most), charged 137098
+test store::tests::copies_on_a_pick_stay_inside_the_count ... ok
+3000 spans in 5 hours, 20 tags: held 11998005, charged 11999589, peak 17169782, counted 21512224, a read 5237546
+16 spans in 1 hours, 0 tags: held 17506, charged 19366, peak 47493, counted 254383, a read 32434
+15 spans in 2 hours, 7 tags: held 22747, charged 24943, peak 66965, counted 273540, a read 38857
+test store::tests::a_load_holds_no_more_than_it_charges ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 100 filtered out; finished in 22.63s
+
+     Running tests/gate6_load.rs (/tmp/g6l-target/release/deps/gate6_load-403591393c5cde4b)
+
+running 5 tests
+chat of 40 calls    1 segments, budget     16384: limit  docs read   0, held at most      3292, reserved at most      3984, over         0 (phase -)
+chat of 40 calls    1 segments, budget     65536: limit  docs read   0, held at most      3292, reserved at most      3984, over         0 (phase -)
+chat of 40 calls    1 segments, budget    262144: limit  docs read   0, held at most     25717, reserved at most    261801, over         0 (phase -)
+chat of 40 calls    1 segments, budget   1048576: loaded docs read  40, held at most    442409, reserved at most    591318, over         0 (phase -)
+chat of 40 calls    1 segments, budget   4194304: loaded docs read  40, held at most    442409, reserved at most    591318, over         0 (phase -)
+chat of 40 calls    1 segments, budget  33554432: loaded docs read  40, held at most    442409, reserved at most    591318, over         0 (phase -)
+40 texts of 200 KB  1 segments, budget     16384: limit  docs read   0, held at most      3292, reserved at most      3984, over         0 (phase -)
+40 texts of 200 KB  1 segments, budget     65536: limit  docs read   0, held at most      3292, reserved at most      3984, over         0 (phase -)
+40 texts of 200 KB  1 segments, budget    262144: limit  docs read   0, held at most     25329, reserved at most    232144, over         0 (phase -)
+40 texts of 200 KB  1 segments, budget   1048576: limit  docs read   0, held at most     25437, reserved at most    845666, over         0 (phase -)
+40 texts of 200 KB  1 segments, budget   4194304: loaded docs read  40, held at most   3547139, reserved at most   3701863, over         0 (phase -)
+40 texts of 200 KB  1 segments, budget  33554432: loaded docs read  40, held at most   3547139, reserved at most   3701863, over         0 (phase -)
+one big text        1 segments, budget     16384: limit  docs read   0, held at most      3292, reserved at most      3984, over         0 (phase -)
+one big text        1 segments, budget     65536: limit  docs read   0, held at most      3292, reserved at most      3984, over         0 (phase -)
+one big text        1 segments, budget    262144: limit  docs read   0, held at most     29728, reserved at most    256318, over         0 (phase -)
+one big text        1 segments, budget   1048576: loaded docs read   2, held at most    526213, reserved at most    674410, over         0 (phase -)
+one big text        1 segments, budget   4194304: loaded docs read   2, held at most    526213, reserved at most    674410, over         0 (phase -)
+one big text        1 segments, budget  33554432: loaded docs read   2, held at most    526213, reserved at most    674410, over         0 (phase -)
+12 commits          5 segments, budget     16384: limit  docs read   0, held at most      1660, reserved at most      5120, over         0 (phase -)
+12 commits          5 segments, budget     65536: limit  docs read   0, held at most     16460, reserved at most     19920, over         0 (phase -)
+12 commits          5 segments, budget    262144: limit  docs read   0, held at most     48021, reserved at most    215604, over         0 (phase -)
+12 commits          5 segments, budget   1048576: loaded docs read  24, held at most    134362, reserved at most    316857, over         0 (phase -)
+12 commits          5 segments, budget   4194304: loaded docs read  24, held at most    134362, reserved at most    316857, over         0 (phase -)
+12 commits          5 segments, budget  33554432: loaded docs read  24, held at most    134362, reserved at most    316857, over         0 (phase -)
+test a_load_never_holds_more_than_it_reserved ... ok
+3 loads (loaded 3): W holds 51036 (peak 321586), the reload sublimit 0 (peak 287618)
+test a_published_load_leaves_the_sublimit_for_w ... ok
+a tag of 64 KiB: Report { outcome: "limit", docs: 0, visited: 4, budget: 33554432, reserved_peak: 239705, phase: 2 }; held 0 over its reservation
+test a_string_over_its_limit_refuses_the_load ... ok
+chat of 40 calls: refused up to phase 4, admitted at 591318 bytes
+40 texts of 200 KB: refused up to phase 4, admitted at 3701863 bytes
+one big text: refused up to phase 4, admitted at 674410 bytes
+12 commits: refused up to phase 2, admitted at 316857 bytes
+test each_budget_is_refused_at_its_step_or_admitted ... ok
+limit default: 2 loads seen, loaded 2, refused 0 (limit) 0 (doubt); held at most 594646, reserved at most 742610, over 0 (phase open)
+limit 512 KiB: 2 loads seen, loaded 0, refused 2 (limit) 0 (doubt); held at most 35227, reserved at most 261789, over 0 (phase open)
+test the_writer_loads_inside_their_reservation ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 36.78s
+
