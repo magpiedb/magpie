@@ -136,6 +136,16 @@ pub struct Options {
     /// value, and the pointers it already has are read either way. Default: false (true only in a build with the
     /// test feature `pieces-default`, which no release has).
     pub pieces: bool,
+    /// The reserve of free space on the volume of the store (space.rs; docs/agent-storage.md "A full disk"). A
+    /// store that fills its disk fails in the middle of a write, and only a new open goes on from there. So `write`,
+    /// `upsert` and `write_scores` are refused, before anything is written, with an I/O error of the kind
+    /// `StorageFull` whose text starts with `DISK_FULL:`, while the volume has less free space than this many bytes
+    /// plus the room that the accepted writes still need for their commit. Everything else still works there:
+    /// queries, commits, `delete_trace`, `delete_traces`, `drop_before`, the retention, `purge_deleted`, and an
+    /// open with its replay. A merge starts only when there is room for its output too. A write passes again when
+    /// there is room. `None` (the default): 5% of the volume, at least 16 MiB and at most 1 GiB. `Some(0)`: no
+    /// reserve. On a system with no `statvfs` there is none.
+    pub min_free_bytes: Option<u64>,
 }
 
 impl Default for Options {
@@ -158,8 +168,24 @@ impl Default for Options {
             prices: None,
             mask: None,
             pieces: testing::pieces_default(),
+            min_free_bytes: None,
         }
     }
+}
+
+/// What `Store::health` says: can the store take writes?
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Health {
+    /// It takes writes.
+    Ok,
+    /// The volume is under the reserve (`Options::min_free_bytes`): new spans and scores are refused, everything
+    /// else works. `free`: the free bytes of the volume; `min`: the reserve.
+    LowSpace { free: u64, min: u64 },
+    /// The writer failed, for this reason: every write is refused, and queries answer from the last commit, until
+    /// the store is closed and opened again. No accepted write is lost: the open applies the write log again.
+    Failed(String),
+    /// The store was opened read-only.
+    ReadOnly,
 }
 
 /// Stored in every commit, next to the list of live segments (Tantivy's meta.json). So the format version and
@@ -529,6 +555,8 @@ const SIZE_WINDOW_SPANS: u64 = 1 << 20;
 /// The 4 KB a queued span counts also covers its document, which the index takes over when the span is applied.
 /// Counting those 4 KB here too made bulk loads of 1 KB spans commit five times too often (FINDINGS F21).
 const FACT_BYTES: usize = 512;
+/// What one score counts for the reserve of free space (`Store::room`): about the bytes of its record and its document.
+const SCORE_BYTES: usize = 256;
 /// What the reference of a pending span holds until the commit (`SpanFact::at`): 24 bytes, in a block of its own.
 /// Only for a store that keeps references (docs/DESIGN-PIECES.md 3.10).
 const REF_BYTES: usize = 32;
@@ -1106,6 +1134,27 @@ pub mod testing {
     pub fn fail_deletes(store: &super::Store, n: u64) -> u64 {
         store.front.as_ref().map_or(0, |f| f.shared.fail_deletes.swap(n, std::sync::atomic::Ordering::Relaxed))
     }
+    /// The free space that this store sees on its volume, for its reserve (`Options::min_free_bytes`, space.rs):
+    /// `Some(bytes)`, or `None` for the real volume again.
+    pub fn free_bytes(store: &super::Store, bytes: Option<u64>) {
+        if let Some(f) = &store.front {
+            f.space.pretend.store(bytes.unwrap_or(u64::MAX), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    /// (free, total) bytes of the volume of a folder, as the reserve reads them.
+    pub fn volume(dir: &std::path::Path) -> std::io::Result<(u64, u64)> {
+        crate::space::volume(dir)
+    }
+    /// What the reserve of this store counts: [the bytes in the queue to the writer thread, the bytes handed to the
+    /// index and in no commit, the room for the merges of the span index that run, of the traces index].
+    pub fn pending_bytes(store: &super::Store) -> [u64; 4] {
+        use std::sync::atomic::Ordering::Relaxed;
+        store.front.as_ref().map_or([0; 4], |f| [*f.shared.queued.lock().unwrap() as u64, f.shared.indexed.load(Relaxed), f.shared.merging[0].load(Relaxed), f.shared.merging[1].load(Relaxed)])
+    }
+    thread_local! {
+        /// The free space that a store which this thread opens sees from its open on (`free_bytes` changes it).
+        pub static FREE_BYTES: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    }
     /// How often the mark `wal/DAMAGED` was flushed to the drive in this process: [the file, its folder].
     pub static MARK_FLUSHES: [std::sync::atomic::AtomicUsize; 2] = [const { std::sync::atomic::AtomicUsize::new(0) }; 2];
     /// A place where one thread waits for a test (`HOLD`). For one store or one thread, not for the whole process
@@ -1263,6 +1312,35 @@ struct Shared {
     refuse_deletes: std::sync::atomic::AtomicU64,
     /// `testing::fail_deletes`: for this many of the next deletes of traces, the search for the traces fails.
     fail_deletes: std::sync::atomic::AtomicU64,
+    /// Bytes of spans that the writer thread has handed to the index and that no commit holds yet
+    /// (`Writer::uncommitted_bytes`, written here after each message): for the reserve (`pending`).
+    indexed: std::sync::atomic::AtomicU64,
+    /// The room that the merges which run now still need: of the span index, of the traces index. Written by the
+    /// merge rules when they are asked (merge.rs `Room`): the bytes of the segments that the running merges hold,
+    /// times `MERGE_ROOM`. For the reserve too.
+    merging: [std::sync::atomic::AtomicU64; 2],
+}
+
+use crate::space::{COMMIT_ROOM, MERGE_ROOM};
+
+/// The room that a store still needs on its volume for what it has taken (space.rs): for the commit of the accepted
+/// writes that no commit holds yet (those in the queue to the writer thread, and those that it has handed to the
+/// index since the last commit), and for the merges that run.
+fn pending(shared: &Shared) -> u64 {
+    let merging: u64 = shared.merging.iter().map(|m| m.load(Relaxed)).sum();
+    let waiting = (*shared.queued.lock().unwrap() as u64).saturating_add(shared.indexed.load(Relaxed));
+    waiting.saturating_mul(COMMIT_ROOM).saturating_add(merging)
+}
+
+/// The look of a merge rule at the room on the disk (merge.rs `Room`), for the span index (`which` 0) or the traces
+/// index (1): it writes down what the running merges still need, and lets a new merge start only when the volume
+/// has the reserve, the room for everything that waits, and the room for its new segment.
+fn merge_room(space: &Arc<crate::space::Space>, shared: &Arc<Shared>, which: usize) -> crate::merge::Room {
+    let (space, shared) = (space.clone(), shared.clone());
+    Arc::new(move |running: u64, wanted: u64| {
+        shared.merging[which].store(running.saturating_mul(MERGE_ROOM), Relaxed);
+        wanted == 0 || space.merge_room(pending(&shared), wanted.saturating_mul(MERGE_ROOM))
+    })
 }
 
 /// The writer thread's state. It owns the index writers: no lock is held while it indexes or commits.
@@ -2634,6 +2712,7 @@ impl Writer {
         // The retention timer: when the store opens, then every `RETENTION_PERIOD_MS`.
         let mut next_drop: Option<Instant> = self.opts.retention.map(|_| Instant::now());
         loop {
+            shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // for the reserve (space.rs)
             // Looked at before every message too: under steady load the wait below never times out.
             if next_drop.is_some_and(|t| Instant::now() >= t) {
                 if shared.failed.lock().unwrap().is_none() {
@@ -2662,6 +2741,8 @@ impl Writer {
                         }
                         self.applied_seq = at.seq;
                     }
+                    // Before the bytes leave the queue: the sum of the two (`Front::pending`) never dips.
+                    shared.indexed.store(self.uncommitted_bytes as u64, Relaxed);
                     *shared.queued.lock().unwrap() -= bytes;
                     shared.space.notify_all();
                     if deadline.is_none() {
@@ -2698,7 +2779,8 @@ impl Writer {
                     };
                     deadline = None; // it committed what was waiting
                     if let Some(ack) = ack {
-                        let _ = ack.send(res);
+                        shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
+                    let _ = ack.send(res);
                     }
                 }
                 Some(Msg::Delete { seq, what, ack }) => {
@@ -2725,6 +2807,7 @@ impl Writer {
                         }
                     };
                     deadline = None; // it committed what was waiting
+                    shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
                     let _ = ack.send(res);
                 }
                 Some(Msg::Purge { first, clean, ack }) => {
@@ -2735,6 +2818,7 @@ impl Writer {
                     if first {
                         deadline = None; // it committed what was waiting
                     }
+                    shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
                     let _ = ack.send(res);
                 }
                 Some(Msg::Purged(ack)) => {
@@ -2742,6 +2826,7 @@ impl Writer {
                         Some(e) => Err(e),
                         None => self.purge_end().inspect_err(|e| fail(&shared, e)),
                     };
+                    shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
                     let _ = ack.send(res);
                 }
                 Some(Msg::ReadBack(ack)) => {
@@ -2751,6 +2836,7 @@ impl Writer {
                         Some(_) => self.read_pending().inspect_err(|e| fail(&shared, e)),
                         None => Err(refuse("this store keeps no references to its pending spans (it has no pieces and makes none)".into())),
                     };
+                    shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
                     let _ = ack.send(res);
                 }
                 Some(Msg::Flush(ack)) => {
@@ -2760,6 +2846,7 @@ impl Writer {
                         None => Ok(self.last_opstamp),
                     };
                     deadline = None;
+                    shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
                     let _ = ack.send(res);
                 }
                 Some(Msg::Close(ack)) => {
@@ -2774,6 +2861,7 @@ impl Writer {
                     if let Err(e) = self.traces.wait() {
                         res = res.and(Err(e.into()));
                     }
+                    shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
                     let _ = ack.send(res);
                     return;
                 }
@@ -2925,10 +3013,18 @@ fn new_index_writer(index: &Index, threads: usize, heap_bytes: usize) -> Result<
 /// Tantivy deletes them only after the next commit, and that commit can need the same name and fail: a delete file
 /// is `<segment>.<opstamp>.del`, and after a crash the same opstamps come again (found by `magpie-stress crash`).
 /// Call it with the index writer open, so no other writer runs.
-fn remove_unfinished(index: &Index, dir: &Path) -> Result<()> {
+///
+/// `lock` false: the first call of an open (F-FULL), under the writer lock of the store and before any index
+/// writer: without Tantivy's lock, which is a file that must be made, and on a volume with not one block free it
+/// cannot be made (seen: the open stopped there, with 11 MB of these files on the volume). No reader needs the lock
+/// for these files: no `meta.json` names them, and no merge of this store runs yet.
+fn remove_unfinished(index: &Index, dir: &Path, lock: bool) -> Result<()> {
     use tantivy::Directory as _;
     // Readers hold this lock while they open the segments of a meta.json; Tantivy's own clean-up takes it too.
-    let _lock = index.directory().acquire_lock(&tantivy::directory::META_LOCK).map_err(tantivy::TantivyError::from)?;
+    let _lock = match lock {
+        true => Some(index.directory().acquire_lock(&tantivy::directory::META_LOCK).map_err(tantivy::TantivyError::from)?),
+        false => None,
+    };
     let living = index.load_metas()?.list_segment_files();
     for e in fs::read_dir(dir)? {
         let e = e?;
@@ -3472,6 +3568,8 @@ struct Front {
     thread: Mutex<Option<JoinHandle<()>>>,
     durability: Durability,
     max_queued_bytes: usize,
+    /// The reserve of free space of this store (`Options::min_free_bytes`).
+    space: Arc<crate::space::Space>,
     /// The last field: freed after everything above (`Store::stop` has joined the writer thread before).
     _lock: WriterLock,
 }
@@ -3481,6 +3579,11 @@ struct Front {
 type Queue = Arc<Mutex<Option<mpsc::Sender<Msg>>>>;
 
 impl Front {
+    /// The bytes of this store that still need room on the volume (`pending`).
+    fn pending(&self) -> u64 {
+        pending(&self.shared)
+    }
+
     /// Appends a record (or takes a number) for a caller that holds the lock of the log.
     ///
     /// The second look at the failed state of the store, under that lock: a caller that passed its first look
@@ -3559,7 +3662,30 @@ fn search_executor() -> Result<Executor> {
 
 impl Store {
     pub fn open(path: impl AsRef<Path>, opts: Options) -> Result<Store> {
-        let path = path.as_ref().to_path_buf();
+        Store::open_how(path.as_ref(), opts, true)
+    }
+
+    /// The repair of a store, and nothing more (`internals::repair`, F-FULL): a commit that stopped between its two
+    /// commits is taken back (or, for a drop or a delete, finished), as every open for writing does first; the
+    /// write log is NOT applied again, and it stays as it is for the next open. The store is then at one whole
+    /// commit, so it opens read-only. For the owner of a store whose open for writing failed for room: the try
+    /// itself can stop between the two commits of the commit of its replay, and a store between its two commits
+    /// does not open read-only. The repair writes little (one commit of the traces index). Ok also when there is
+    /// nothing to repair, and for a folder with no store.
+    pub(crate) fn repair_only(path: &Path, opts: &Options) -> Result<()> {
+        if !path.join("meta.json").exists() {
+            return Ok(());
+        }
+        // No timer may write: not the retention (a drop is a record and a commit), not the commit timer.
+        let opts = Options { read_only: false, retention: None, commit_interval: None, ..opts.clone() };
+        // The store is dropped at once: nothing is dirty, so its end commits nothing (`Writer::run`), and no caller
+        // ever has it. (A write to it would get a number after the records of the log that were not applied.)
+        Store::open_how(path, opts, false).map(drop)
+    }
+
+    /// `apply_log` false: `repair_only`.
+    fn open_how(path: &Path, opts: Options, apply_log: bool) -> Result<Store> {
+        let path = path.to_path_buf();
         let tpath = path.join(TRACES_DIR);
         crate::json::check_build()?;
         // First: a wrong rule stops the open before anything is made on disk.
@@ -3621,6 +3747,12 @@ impl Store {
             return Err(refuse(format!("{}: the traces index is missing", path.display())));
         };
         let fresh = span_seq.is_none();
+        // The segment files that no commit names (a commit or a merge that did not end) go FIRST, before this open
+        // writes anything: on a full disk they are the room for the rest of the open (F-FULL: 11 MB of them on a
+        // volume of 40 MB, and the open stopped for room before it came to them). Again below, with the index
+        // writers open, as it was.
+        remove_unfinished(&tindex, &tpath, false)?;
+        remove_unfinished(&index, &path, false)?;
         let (span_seq, trace_seq) = (span_seq.unwrap_or(0), trace_seq.unwrap_or(0));
         // The traces index commits first, so it is never behind.
         if trace_seq < span_seq {
@@ -3658,13 +3790,17 @@ impl Store {
             let back = refs.then(|| wal.read_back());
             let wal = Arc::new(Mutex::new(wal));
             let tx: Queue = Arc::new(Mutex::new(None));
-            remove_unfinished(&tindex, &tpath)?;
-            remove_unfinished(&index, &path)?;
+            remove_unfinished(&tindex, &tpath, true)?;
+            remove_unfinished(&index, &path, true)?;
             // Segments of at most 1/8 of all summaries: the trace list and the joins run on 8 threads (F21).
             // Summaries are small, and their segments also hold scores, session rows and saved sums, which have
             // no trace time: the traces index writes a segment with many dead documents again, also after a drop.
             let never = Arc::new(AtomicI64::new(i64::MIN));
-            let trace_rule = CappedMerges::new(Cap::Share(8), segment_times(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()), never);
+            // The reserve of free space (space.rs), and what the callers and the writer thread share: both merge
+            // rules look at them before they start a merge (`merge_room`).
+            let shared = Arc::new(Shared::default());
+            let space = Arc::new(crate::space::Space::new(&path, opts.min_free_bytes, testing::FREE_BYTES.get()));
+            let trace_rule = CappedMerges::new(Cap::Share(8), segment_times(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()), never).with_room(crate::merge::segment_bytes(tpath.clone()), merge_room(&space, &shared, 1));
             traces.set_merge_policy(Box::new(trace_rule.clone()));
             // With retention on, the segments with spans that are too old are on their way out from the start.
             let too_old = opts.retention.map_or(i64::MIN, |keep| whole_hour(now_ms().saturating_sub(i64::try_from(keep.as_millis()).unwrap_or(i64::MAX))));
@@ -3687,7 +3823,7 @@ impl Store {
                 next_piece,
                 merge_limit_docs: 0,
                 // The cap comes with `update_merge_policy`, below.
-                span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()),
+                span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()).with_room(crate::merge::segment_bytes(path.clone()), merge_room(&space, &shared, 0)),
                 trace_rule,
                 retire_before,
                 applied_seq: span_seq,
@@ -3769,6 +3905,9 @@ impl Store {
             if trace_seq > span_seq {
                 w.repair(trace_seq)?;
             }
+            // `repair_only`: the records stay in their files (`Wal::open` keeps a file whose records no commit
+            // holds), and this store ends with no commit.
+            let replay = if apply_log { replay } else { Vec::new() };
             let replayed = !replay.is_empty();
             for Replayed { seq, op, file, at, spans: places } in replay {
                 if seq <= w.committed_seq {
@@ -3792,7 +3931,7 @@ impl Store {
                 w.apply(op, Appended { seq, file, at }, false)?;
                 w.applied_seq = seq;
             }
-            if fresh || replayed {
+            if (fresh || replayed) && apply_log {
                 w.commit()?;
             }
             w.replaying = false;
@@ -3803,7 +3942,6 @@ impl Store {
             *snap.lock().unwrap() = (reader.searcher(), treader.searcher());
             let (sender, rx) = mpsc::channel();
             *tx.lock().unwrap() = Some(sender);
-            let shared = Arc::new(Shared::default());
             let for_thread = shared.clone();
             let thread = std::thread::Builder::new().name("magpie-writer".into()).spawn(move || w.run(rx, for_thread))?;
             Some(Front {
@@ -3813,6 +3951,7 @@ impl Store {
                 thread: Mutex::new(Some(thread)),
                 durability: opts.durability,
                 max_queued_bytes: opts.max_queued_bytes,
+                space,
                 _lock: lock,
             })
         };
@@ -3980,6 +4119,34 @@ impl Store {
         answer.recv().map_err(|_| refuse("the store's writer has stopped".into()))?
     }
 
+    /// The reserve of free space (`Options::min_free_bytes`, space.rs): is there room on the volume for a write of
+    /// `bytes` bytes of new data? The error `DISK_FULL` when not. Asked before the record of the write is made.
+    fn room(&self, bytes: usize) -> Result<()> {
+        match &self.front {
+            // The write's own room: its record in the write log, and the commit of its bytes.
+            Some(f) => f.space.room(f.pending(), (bytes as u64).saturating_mul(1 + COMMIT_ROOM)),
+            None => Ok(()),
+        }
+    }
+
+    /// Can the store take writes? It reads memory and the free space of the volume (one `statvfs`, at most every
+    /// 50 ms): cheap enough for a health check. `Health::Failed` stays until the store is closed and opened again.
+    pub fn health(&self) -> Health {
+        let Some(f) = &self.front else { return Health::ReadOnly };
+        if let Some(why) = f.shared.failed.lock().unwrap().clone() {
+            return Health::Failed(why);
+        }
+        match f.space.low(f.pending()) {
+            Some((free, min)) => Health::LowSpace { free, min },
+            None => Health::Ok,
+        }
+    }
+
+    /// How many writes the reserve refused (`DISK_FULL`) since this store opened.
+    pub fn refused_writes(&self) -> u64 {
+        self.front.as_ref().map_or(0, |f| f.space.refused())
+    }
+
     /// Adds spans. When this returns, they are in the write log (see `Durability`). They become searchable at the
     /// next commit: on the commit timer, or when `commit` is called. A batch with one invalid span is refused whole.
     ///
@@ -4034,6 +4201,8 @@ impl Store {
         let mut record = self.record(&OpRef::Spans { replace, spans: &spans })?;
         let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
         let (bytes, op) = prepare_spans(&self.fields, spans, replace, self.hasher.as_deref(), places, self.keep)?;
+        // The reserve: new data is refused here, before its record, while the volume has no room for it.
+        self.room(bytes)?;
         self.submit(bytes, record, op)?;
         // Counted when the write is accepted: a batch that was refused masked nothing in the store.
         if let Some((m, tally)) = masked {
@@ -4065,6 +4234,7 @@ impl Store {
         let docs = scores.iter().cloned().map(|s| self.fields.score_to_doc(s)).collect::<Result<Vec<_>>>()?;
         let n = docs.len();
         if n > 0 {
+            self.room(SCORE_BYTES * n)?; // the reserve, as for spans
             self.submit(0, self.record(&OpRef::Scores(&scores))?, Prepared::Scores(docs))?;
         }
         if let Some((m, tally)) = masked {

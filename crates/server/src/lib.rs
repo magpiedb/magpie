@@ -9,6 +9,7 @@ mod redact;
 pub mod serve;
 pub mod genai;
 pub mod import;
+pub mod local;
 pub mod tenants;
 pub mod tls;
 pub mod ui;
@@ -77,7 +78,10 @@ pub fn duration(s: &str) -> Result<std::time::Duration, String> {
 
 #[derive(Clone)]
 enum Stores {
+    /// One store, as it was given: the server never opens it again (a test; a store with `--s3`).
     One(Arc<Store>),
+    /// One store on local disk that the server opens again when its writer failed (`local.rs`).
+    Local(Arc<local::Local>),
     Tenants(Arc<Tenants>),
 }
 
@@ -199,6 +203,12 @@ impl Server {
         Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false }
     }
 
+    /// One store on local disk that the server can open again: a writer that failed (a full disk) is closed and
+    /// opened by `Local::look`, and `/healthz` says when it takes no writes (`local.rs`).
+    pub fn local(store: Arc<local::Local>, max_body: usize) -> Server {
+        Server { stores: Stores::Local(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false }
+    }
+
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
@@ -290,7 +300,11 @@ impl Server {
     /// Why this server takes no writes now, if it does not.
     fn no_writes(&self) -> Result<(), Failure> {
         match &self.storage {
-            Storage::Local => Ok(()),
+            // A store that the server holds read-only until it opens for writing again (`local.rs`): the reason.
+            Storage::Local => match &self.stores {
+                Stores::Local(l) => l.no_writes(),
+                _ => Ok(()),
+            },
             // 503: an OTLP client tries again, and a load balancer can send it to the new writer.
             Storage::S3Writer(up) => up.fenced().map_or(Ok(()), |m| Err((StatusCode::SERVICE_UNAVAILABLE, m))),
             Storage::S3Reader(_) => Err((StatusCode::METHOD_NOT_ALLOWED, "this server is read-only: it reads the store from a bucket. Send writes to the writer server.".into())),
@@ -314,11 +328,26 @@ impl Server {
             None => routes,
         };
         // Added after the auth layer: `/healthz` and the viewer's files are public.
-        let routes = routes.route("/healthz", get(|| async { "ok\n" }));
+        let routes = routes.route("/healthz", get(healthz));
         let routes = if self.ui { routes.merge(ui::routes()) } else { routes };
         let routes = routes.layer(DefaultBodyLimit::max(self.max_body)).layer(axum::middleware::from_fn(same_site));
         // The host first, on every route: a rebound page may not read the viewer or `/healthz` either.
         routes.layer(axum::middleware::from_fn_with_state(self.clone(), known_host)).with_state(self.clone())
+    }
+
+    /// For `/healthz`: `200 ok` while the server takes writes (or is read-only by its settings), else `503` with a
+    /// fixed text: the disk is nearly full, or the store cannot write (D-FULL-d). The route is public: no path, no
+    /// number and no tenant is in the answer.
+    fn health(&self) -> (StatusCode, &'static str) {
+        match &self.stores {
+            Stores::One(s) => match s.health() {
+                magpiedb::Health::Ok | magpiedb::Health::ReadOnly => (StatusCode::OK, local::HEALTHY),
+                magpiedb::Health::LowSpace { .. } => (StatusCode::SERVICE_UNAVAILABLE, local::NEARLY_FULL),
+                magpiedb::Health::Failed(_) => (StatusCode::SERVICE_UNAVAILABLE, local::CANNOT_WRITE),
+            },
+            Stores::Local(l) => l.health(),
+            Stores::Tenants(t) => t.health(),
+        }
     }
 
     /// The tenant of a request (None: the one store). With keys, the key's (`Keys::check`); without, the
@@ -356,7 +385,8 @@ impl Server {
         let run = move || {
             let store = match (&stores, tenant) {
                 (Stores::One(s), None) => s.clone(),
-                (Stores::One(_), Some(_)) => {
+                (Stores::Local(l), None) => l.get()?,
+                (Stores::One(_) | Stores::Local(_), Some(_)) => {
                     return Err((StatusCode::BAD_REQUEST, format!("this server has one store and no tenants: leave out {TENANT_HEADER}")))
                 }
                 (Stores::Tenants(_), None) => return Err((StatusCode::BAD_REQUEST, format!("{TENANT_HEADER} is required: the tenant of the request"))),
@@ -369,6 +399,11 @@ impl Server {
             Err(e) => std::panic::resume_unwind(e.into_panic()),
         }
     }
+}
+
+/// `GET /healthz` (`Server::health`).
+async fn healthz(State(srv): State<Server>) -> Response {
+    srv.health().into_response()
 }
 
 /// Refuses a request that a page of another site makes a browser send (D260): with no keys (or with a key the

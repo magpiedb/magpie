@@ -33,7 +33,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use tantivy::index::SegmentId;
@@ -109,6 +109,30 @@ pub(crate) struct CappedMerges {
     /// The committed segments that no merge held when the rule was last asked: those it was given, minus those it
     /// put into a merge then. For `purge_plan`. `with_cap` keeps it.
     free: Arc<Mutex<HashSet<SegmentId>>>,
+    /// The room on the disk for a merge (`with_room`). None: every merge of the rule starts.
+    room: Option<(BytesOf, Room)>,
+    /// The bytes of the segments that the running merges hold, as last known (`compute_merge_candidates`).
+    running: Arc<AtomicU64>,
+}
+
+/// Is there room on the volume for one more merge (space.rs, docs/agent-storage.md "A full disk")? A merge writes
+/// its whole new segment before the old ones go. Asked with the bytes of the segments that the running merges
+/// hold, and with the bytes of the segments of one merge that the rule wants to start (0: only to say what runs).
+/// False: that merge does not start now; the rule is asked again after the next commit and after each merge, so it
+/// starts when there is room. It changes nothing in WHICH segments the rule joins.
+pub(crate) type Room = Arc<dyn Fn(u64, u64) -> bool + Send + Sync>;
+
+/// The bytes of the files of a segment on disk: the new segment of a merge is at most as large as its parts.
+pub(crate) type BytesOf = Arc<dyn Fn(&SegmentMeta) -> u64 + Send + Sync>;
+
+/// A `BytesOf` that reads the lengths of the segment's files in the folder of its index.
+pub(crate) fn segment_bytes(dir: std::path::PathBuf) -> BytesOf {
+    // The files of a segment have its id (32 hex digits) at the start of their names.
+    Arc::new(move |meta: &SegmentMeta| {
+        let id = meta.id().uuid_string();
+        let Ok(list) = std::fs::read_dir(&dir) else { return 0 };
+        list.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&id)).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()
+    })
 }
 
 impl std::fmt::Debug for CappedMerges {
@@ -159,7 +183,12 @@ impl Seg {
 
 impl CappedMerges {
     pub fn new(cap: Cap, times: TimesOf, committed: Committed, retire_before: Arc<AtomicI64>) -> CappedMerges {
-        CappedMerges { cap, times, committed, retire_before, free: Arc::default() }
+        CappedMerges { cap, times, committed, retire_before, free: Arc::default(), room: None, running: Arc::default() }
+    }
+
+    /// The same rule, with a look at the room on the disk before each merge (`Room`).
+    pub fn with_room(self, bytes: BytesOf, room: Room) -> CappedMerges {
+        CappedMerges { room: Some((bytes, room)), ..self }
     }
 
     /// The same rule with another cap.
@@ -318,7 +347,27 @@ impl MergePolicy for CappedMerges {
         let listed: HashSet<SegmentId> = segments.iter().map(|s| s.id()).collect();
         let held: Vec<SegmentMeta> = committed.iter().filter(|s| !listed.contains(&s.id())).cloned().collect();
         let order = self.order(segments, &held);
-        let out: Vec<MergeCandidate> = merges(&order, cap, count_dead).into_iter().map(|r| MergeCandidate(order[r].iter().map(|s| s.ids[0]).collect())).collect();
+        let mut out: Vec<MergeCandidate> = merges(&order, cap, count_dead).into_iter().map(|r| MergeCandidate(order[r].iter().map(|s| s.ids[0]).collect())).collect();
+        // The room on the disk: a merge that has none does not start now. What runs, and what starts here, counts
+        // for the next one, and the store counts it for its writes (`Shared::merging`).
+        if let Some((bytes_of, room)) = &self.room {
+            // What the running merges hold is known in the call for the committed segments: the committed ones
+            // that the rule was not given. In the other call (the segments of no commit yet: there the committed
+            // ones are only walls), and when every committed segment is in a merge, the last known value stays.
+            let mut running = match !segments.is_empty() && held.len() + segments.len() == committed.len() {
+                true => held.iter().map(|s| bytes_of(s)).sum(),
+                false => self.running.load(Relaxed),
+            };
+            let size: HashMap<SegmentId, u64> = segments.iter().map(|s| (s.id(), bytes_of(s))).collect();
+            out.retain(|c| {
+                let wanted: u64 = c.0.iter().map(|id| size.get(id).copied().unwrap_or(0)).sum();
+                let start = room(running, wanted);
+                running += if start { wanted } else { 0 };
+                start
+            });
+            self.running.store(running, Relaxed);
+            room(running, 0);
+        }
         // Tantivy asks twice: for the segments not yet committed, and for the committed ones. This is the second
         // (every segment given is a committed one): what no merge holds after it is free for `purge_plan`.
         if !segments.is_empty() && held.len() + segments.len() == committed.len() {
@@ -383,6 +432,73 @@ mod tests {
         let mut log = LogMergePolicy::default();
         log.set_max_docs_before_merge(100_000);
         assert_eq!(log.compute_merge_candidates(&m).iter().map(|c| c.0.len()).collect::<Vec<_>>(), vec![16]);
+    }
+
+    /// The room on the disk (`with_room`, D-FULL-h): with room for every merge, the rule gives the merges it gives
+    /// without the look. A merge with no room does not start, and the others do. The look is told the bytes that
+    /// the running merges hold (here: one byte for each document): those of the committed segments that the rule
+    /// was not given, and those of the merges it started before in the same answer. In the call for the segments
+    /// of no commit yet, the committed segments are not "running merges": the last known value stays.
+    #[test]
+    fn a_merge_with_no_room_does_not_start() {
+        let docs: BytesOf = Arc::new(|m| u64::from(m.max_doc()));
+        let (_i, m) = metas(&[30_000; 16]);
+        let all: Committed = {
+            let m = m.clone();
+            Arc::new(move || m.clone())
+        };
+        let plain = CappedMerges::new(Cap::Docs(100_000), no_time(), all.clone(), never());
+        let ids = |v: &[MergeCandidate]| v.iter().map(|c| c.0.clone()).collect::<Vec<_>>();
+        let want = plain.compute_merge_candidates(&m);
+        assert!(want.len() >= 2, "{}", want.len());
+        // Room for everything: the same merges, and each look says what runs then.
+        let asked: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
+        let seen = asked.clone();
+        let always = CappedMerges::new(Cap::Docs(100_000), no_time(), all.clone(), never()).with_room(
+            docs.clone(),
+            Arc::new(move |running, wanted| {
+                seen.lock().unwrap().push((running, wanted));
+                true
+            }),
+        );
+        assert_eq!(ids(&always.compute_merge_candidates(&m)), ids(&want));
+        let sizes: Vec<u64> = want.iter().map(|c| docs_of(&m, c).iter().map(|d| u64::from(*d)).sum()).collect();
+        let (mut expect, mut running) = (Vec::new(), 0);
+        for d in &sizes {
+            expect.push((running, *d));
+            running += d;
+        }
+        expect.push((running, 0)); // the last call: what runs after this answer
+        assert_eq!(*asked.lock().unwrap(), expect);
+        // The call for the segments of no commit yet (none here): what runs is the last known value, not "every
+        // committed segment".
+        asked.lock().unwrap().clear();
+        assert!(always.compute_merge_candidates(&[]).is_empty());
+        assert_eq!(*asked.lock().unwrap(), vec![(running, 0)]);
+        // No room: no merge. Room for the first only: the first only.
+        let never_room = CappedMerges::new(Cap::Docs(100_000), no_time(), all.clone(), never()).with_room(docs.clone(), Arc::new(|_, _| false));
+        assert!(never_room.compute_merge_candidates(&m).is_empty());
+        let first_only = CappedMerges::new(Cap::Docs(100_000), no_time(), all, never()).with_room(docs.clone(), Arc::new(|running, wanted| running == 0 || wanted == 0));
+        assert_eq!(ids(&first_only.compute_merge_candidates(&m)), ids(&want[..1]));
+        // A committed segment that the rule is not given is in a merge that runs: its bytes are told.
+        let (_i, four) = metas(&[30_000; 4]);
+        let held: Committed = {
+            let four = four.clone();
+            Arc::new(move || four.clone())
+        };
+        let told: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
+        let seen = told.clone();
+        let rule = CappedMerges::new(Cap::Docs(100_000), no_time(), held, never()).with_room(
+            docs,
+            Arc::new(move |running, wanted| {
+                seen.lock().unwrap().push((running, wanted));
+                true
+            }),
+        );
+        rule.compute_merge_candidates(&four[..2]); // the other two are held by a merge
+        assert_eq!(told.lock().unwrap().first().map(|t| t.0), Some(60_000));
+        // `with_cap` keeps the look.
+        assert!(never_room.with_cap(Cap::Docs(100_000)).compute_merge_candidates(&m).is_empty());
     }
 
     #[test]

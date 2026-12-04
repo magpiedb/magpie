@@ -70,7 +70,8 @@ impl Disk {
     /// volume. Returns the file.
     fn fill(&self, name: &str) -> PathBuf {
         let p = self.mnt.join(name);
-        let mut f = std::fs::File::create(&p).unwrap();
+        // No file can be made: the disk is full already.
+        let Ok(mut f) = std::fs::File::create(&p) else { return p };
         let block: Vec<u8> = (0..65_536u32).map(|i| (i.wrapping_mul(2_246_822_519) >> 11) as u8).collect();
         for size in [65_536, 4_096, 512, 1] {
             while f.write_all(&block[..size]).is_ok() {}
@@ -122,9 +123,15 @@ impl Bin {
 
 /// One request on a new connection. The status and the body.
 fn http(port: u16, method: &str, path: &str, body: &str) -> (u16, String) {
+    http_as(port, None, method, path, body)
+}
+
+/// `http` for a tenant (`x-magpie-tenant`).
+fn http_as(port: u16, tenant: Option<&str>, method: &str, path: &str, body: &str) -> (u16, String) {
     let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the server");
     s.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
-    let head = format!("{method} {path} HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n", body.len());
+    let tenant = tenant.map_or(String::new(), |t| format!("x-magpie-tenant: {t}\r\n"));
+    let head = format!("{method} {path} HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\n{tenant}content-type: application/json\r\ncontent-length: {}\r\n\r\n", body.len());
     s.write_all(head.as_bytes()).and_then(|()| s.write_all(body.as_bytes())).expect("the request");
     let mut out = Vec::new();
     let _ = s.read_to_end(&mut out);
@@ -243,8 +250,35 @@ fn a_server_starts_on_a_full_disk_reads_and_writes_again_when_there_is_room() {
     drop(bin.stop());
     let rest = disk.fill("rest"); // another program takes what is left
     // The start on the full disk.
+    let bin = try_start(&store, &[]).unwrap_or_else(|log| panic!("the server did not start on the full disk: {log}"));
+    let on_disk = counted(bin.http);
+    assert!(on_disk <= accepted, "the store has {on_disk} spans, {accepted} were accepted");
+    assert_ne!(http(bin.http, "GET", "/healthz", "").0, 200, "/healthz of a server that cannot write");
+    let (status, body) = http(bin.http, "POST", "/v1/traces", &export(100_000, 2_000));
+    assert_eq!(status, 503, "a write on the full disk: {body}");
+    // Room again: the two fillers go. The server must write again with no restart, and hold every accepted span.
+    let _ = std::fs::remove_file(&rest);
+    std::fs::remove_file(&filler).unwrap();
+    let mut last = (0, String::new());
+    let back = within(90, || {
+        last = http(bin.http, "POST", "/v1/traces", &export(100_001, 2_000));
+        last.0 == 200
+    });
+    assert!(back.is_some(), "{} bytes are free again, and after 90 s a small write is still refused: {} {}", disk.free(), last.0, last.1);
+    let mut got = 0;
+    assert!(within(30, || {
+        got = counted(bin.http);
+        got == accepted + 1
+    })
+    .is_some(), "{accepted} spans were accepted before the disk was full and 1 after: the store has {got}");
+    let log = bin.stop();
+    assert!(log.lines().any(|l| l.contains("refused")), "the log does not say that writes are refused:\n{log}");
+}
+
+/// Starts the server on `store` and waits for its start line, or gives its log when it ends first.
+fn try_start(store: &Path, extra: &[&str]) -> Result<Bin, String> {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-server"));
-    cmd.args(["--dir", store.to_str().unwrap(), "--no-ui", "--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"]).stdout(Stdio::null()).stderr(Stdio::piped());
+    cmd.args(["--dir", store.to_str().unwrap(), "--no-ui", "--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"]).args(extra).stdout(Stdio::null()).stderr(Stdio::piped());
     let mut child = cmd.spawn().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let mut err = std::io::BufReader::new(child.stderr.take().unwrap());
@@ -260,19 +294,87 @@ fn a_server_starts_on_a_full_disk_reads_and_writes_again_when_there_is_room() {
         }
         all
     });
-    let Ok((port, _)) = rx.recv_timeout(Duration::from_secs(60)) else {
-        let _ = child.kill();
-        let status = child.wait();
-        panic!("the server did not start on the full disk ({status:?}): {}", reader.join().unwrap());
-    };
-    let bin = Bin { child, http: port, err: Some(reader) };
-    let on_disk = counted(bin.http);
-    assert!(on_disk <= accepted, "the store has {on_disk} spans, {accepted} were accepted");
-    assert_ne!(http(bin.http, "GET", "/healthz", "").0, 200, "/healthz of a server that cannot write");
+    match rx.recv_timeout(Duration::from_secs(60)) {
+        Ok((port, _)) => Ok(Bin { child, http: port, err: Some(reader) }),
+        Err(_) => {
+            let _ = child.kill();
+            let status = child.wait();
+            Err(format!("({status:?}) {}", reader.join().unwrap()))
+        }
+    }
+}
+
+/// The hard case: the reserve is off (`--min-free-mb 0`), so the disk gets full in the middle of a write and the
+/// writer of the store fails. The server must say so (`/healthz`, the log), answer queries, and open the store
+/// again BY ITSELF when there is room: then every accepted span is there, also those that no commit held when the
+/// writer failed. (Before: a failed writer stayed failed until a person restarted the server.)
+#[test]
+fn a_writer_that_failed_on_a_full_disk_is_opened_again_by_the_server() {
+    // An image of 96 MB with 70 MB taken: the store gets full with about 13 MB of accepted writes in its log, and
+    // with the filler gone the open has the room to apply them again (about two times their bytes).
+    let disk = Disk::new("hard", 96);
+    let (filler, small) = (disk.filler("filler", 67 << 20), disk.filler("small", 3 << 20));
+    let bin = Bin::start(&disk.mnt.join("store"), &["--min-free-mb", "0"]);
+    let (refused, status, body) = write_until_refused(bin.http, 1);
+    let accepted = u64::from(refused - 1);
+    // The disk itself refuses (an append to the log, or a thread of the index that could not write): the writer fails.
+    assert!(status == 503 && !body.contains("DISK_FULL"), "with no reserve the disk itself refuses: {status} {body}");
+    assert_eq!(count(bin.http).0, 200, "a query while the writer is failed");
+    let (health, text) = http(bin.http, "GET", "/healthz", "");
+    assert_eq!((health, text.as_str()), (503, "writes are refused: the store cannot write\n"));
     let (status, body) = http(bin.http, "POST", "/v1/traces", &export(100_000, 2_000));
-    assert_eq!(status, 503, "a write on the full disk: {body}");
-    // Room again: the two fillers go. The server must write again with no restart, and hold every accepted span.
-    std::fs::remove_file(&rest).unwrap();
+    assert_eq!(status, 503, "a write while the disk is full: {body}");
+    // A little room (3 MB), less than the open needs: it must apply the accepted writes of the log again. The
+    // server must NOT close the failed store for a try that cannot work: the store still answers queries from its
+    // last commit, and closed it would answer nothing.
+    std::fs::remove_file(&small).unwrap();
+    std::thread::sleep(Duration::from_secs(4)); // four looks of the server
+    assert_eq!(count(bin.http).0, 200, "a query with a little room: the failed store must stay open");
+    assert_eq!(http(bin.http, "GET", "/healthz", ""), (503, "writes are refused: the store cannot write\n".to_string()));
+    assert_eq!(http(bin.http, "POST", "/v1/traces", &export(100_000, 2_000)).0, 503);
+    std::fs::remove_file(&filler).unwrap();
+    let mut last = (0, String::new());
+    let back = within(90, || {
+        last = http(bin.http, "POST", "/v1/traces", &export(100_001, 2_000));
+        last.0 == 200
+    });
+    assert!(back.is_some(), "{} bytes are free again, and after 90 s a small write is still refused: {} {}", disk.free(), last.0, last.1);
+    let mut got = 0;
+    assert!(within(30, || {
+        got = counted(bin.http);
+        got == accepted + 1
+    })
+    .is_some(), "{accepted} spans were accepted before the writer failed and 1 after: the store has {got}");
+    assert_eq!(within(30, || http(bin.http, "GET", "/healthz", "").0 == 200).map(|_| ()), Some(()), "/healthz after the server writes again");
+    let log = bin.stop();
+    assert!(log.contains("the store cannot write") && log.contains("writes are taken again"), "the log must say that the store cannot write, and that it writes again:\n{log}");
+}
+
+/// F3 in its hard form: the writer failed on a full disk (no reserve), the server is stopped, and it is started
+/// while the disk is still full. The open for writing cannot work: it must apply the accepted writes of the log
+/// again, and that needs room. The server must start all the same, READ-ONLY: queries answer, `/healthz` and the log
+/// say that it cannot write, a write is a `503` that says why. With room it opens the store for writing by itself,
+/// and every accepted span is there. (Before: "cannot open store", and no server.)
+#[test]
+fn a_server_whose_store_cannot_open_for_writing_starts_read_only_and_recovers() {
+    let disk = Disk::new("hard-start", 96);
+    let filler = disk.filler("filler", 70 << 20);
+    let store = disk.mnt.join("store");
+    let bin = Bin::start(&store, &["--min-free-mb", "0"]);
+    let (refused, status, body) = write_until_refused(bin.http, 1);
+    let accepted = u64::from(refused - 1);
+    assert!(status == 503 && !body.contains("DISK_FULL"), "with no reserve the disk itself refuses: {status} {body}");
+    drop(bin.stop());
+    // The disk is as the store filled it (the review: 624 KB free). No other file takes the last blocks: with not
+    // one block free a store that stopped between its two commits opens in no way, also not read-only (the
+    // repair must write a little); the server then starts with no store and says so (the README, "A full disk").
+    let free_at_the_start = disk.free();
+    let bin = try_start(&store, &["--min-free-mb", "0"]).unwrap_or_else(|log| panic!("the server did not start on the full disk ({free_at_the_start} bytes free): {log}"));
+    let on_disk = counted(bin.http);
+    assert!(on_disk <= accepted, "the last commit has {on_disk} spans, {accepted} were accepted");
+    assert_eq!(http(bin.http, "GET", "/healthz", ""), (503, "writes are refused: the store cannot write\n".to_string()));
+    let (status, body) = http(bin.http, "POST", "/v1/traces", &export(100_000, 2_000));
+    assert!(status == 503 && body.contains("the store cannot write"), "a write on a store that is held read-only: {status} {body}");
     std::fs::remove_file(&filler).unwrap();
     let mut last = (0, String::new());
     let back = within(90, || {
@@ -287,5 +389,109 @@ fn a_server_starts_on_a_full_disk_reads_and_writes_again_when_there_is_room() {
     })
     .is_some(), "{accepted} spans were accepted before the disk was full and 1 after: the store has {got}");
     let log = bin.stop();
-    assert!(log.lines().any(|l| l.contains("cannot write")), "the log does not say that the store cannot write:\n{log}");
+    assert!(log.contains("The server starts read-only") && log.contains("writes are taken again"), "{log}");
+}
+
+/// What makes room on a full disk works on a full disk: with the reserve (the default), a server whose disk is full
+/// still takes a delete and a purge, they give space back, and then it takes spans again. And with `--retention` the
+/// server makes that room by itself. (Before: a delete and a purge on a full disk were a `503` too.)
+#[test]
+fn a_delete_and_a_purge_make_room_on_a_full_disk() {
+    let disk = Disk::new("room", 40);
+    let bin = Bin::start(&disk.mnt.join("store"), &[]);
+    let (refused, status, first_refusal) = write_until_refused(bin.http, 1);
+    assert_eq!(status, 503, "{first_refusal}");
+    let accepted = u64::from(refused - 1);
+    assert!(accepted >= 10, "only {accepted} spans fit");
+    // The older half of the traces goes: a delete by ids, then the purge.
+    let ids: Vec<String> = (1..=accepted / 2).map(|n| format!("\"{n:032x}\"")).collect();
+    let (status, body) = http(bin.http, "POST", "/v1/traces/delete", &format!("{{\"traceIds\":[{}]}}", ids.join(",")));
+    assert!(status == 200 && body.contains(&format!("\"tracesDeleted\":{}", accepted / 2)), "a delete on the full disk: {status} {body}");
+    let (status, body) = http(bin.http, "POST", "/v1/purge", "");
+    assert!(status == 200 && body.contains("\"segmentsWithDeleted\":0"), "a purge on the full disk: {status} {body}");
+    let mut last = (0, String::new());
+    let back = within(60, || {
+        last = http(bin.http, "POST", "/v1/traces", &export(100_000, 256 << 10));
+        last.0 == 200
+    });
+    assert!(back.is_some(), "after the delete and the purge {} bytes are free, and a span of 256 KB is still refused: {} {}", disk.free(), last.0, last.1);
+    let mut got = 0;
+    assert!(within(30, || {
+        got = counted(bin.http);
+        got == accepted - accepted / 2 + 1
+    })
+    .is_some(), "the store has {got} spans, {} are expected", accepted - accepted / 2 + 1);
+    // How it stayed alive: the reserve refused the write before the disk did.
+    assert!(first_refusal.contains("DISK_FULL"), "{first_refusal}");
+    drop(bin.stop());
+}
+
+/// Tenants, the hard case (no reserve): the writer of a tenant's store fails on the full disk. The tenant's queries
+/// answer, `/healthz` says that a store cannot write, and with room the store is opened again at the tenant's next
+/// request, with every accepted span. Another tenant, whose store was not open, writes as soon as there is room.
+#[test]
+fn a_tenant_whose_writer_failed_on_a_full_disk_writes_again_when_there_is_room() {
+    let disk = Disk::new("tenants", 96);
+    let filler = disk.filler("filler", 70 << 20);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-server"));
+    cmd.args(["--tenants-dir", disk.mnt.join("tenants").to_str().unwrap(), "--auth", "trusted-header", "--no-ui", "--min-free-mb", "0"]);
+    let common::Started { child, http: port, err, .. } = common::start(cmd);
+    let bin = Bin { child, http: port, err: Some(err) };
+    let acme = Some("acme");
+    let mut accepted = 0u64;
+    let (status, body) = loop {
+        let (status, body) = http_as(port, acme, "POST", "/v1/traces", &export(accepted as u32 + 1, 256 << 10));
+        if status != 200 {
+            break (status, body);
+        }
+        accepted += 1;
+        assert!(accepted < 400, "400 spans of 256 KB were accepted: the disk did not get full");
+    };
+    // The disk itself refuses (an append to the log, or a thread of the index that could not write): the writer fails.
+    assert!(status == 503 && !body.contains("DISK_FULL"), "with no reserve the disk itself refuses: {status} {body}");
+    assert_eq!(http_as(port, acme, "POST", "/v1/count", r#"{"filter":{}}"#).0, 200, "a query of the tenant while its writer is failed");
+    assert_eq!(http(port, "GET", "/healthz", ""), (503, "writes are refused: the store cannot write\n".to_string()));
+    std::fs::remove_file(&filler).unwrap();
+    let mut last = (0, String::new());
+    let back = within(90, || {
+        last = http_as(port, acme, "POST", "/v1/traces", &export(100_000, 2_000));
+        last.0 == 200
+    });
+    assert!(back.is_some(), "{} bytes are free again, and after 90 s a small write of the tenant is still refused: {} {}", disk.free(), last.0, last.1);
+    let count_of = |tenant| {
+        let (status, body) = http_as(port, tenant, "POST", "/v1/count", r#"{"filter":{}}"#);
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["count"].as_u64().unwrap()
+    };
+    let mut got = 0;
+    assert!(within(30, || {
+        got = count_of(acme);
+        got == accepted + 1
+    })
+    .is_some(), "{accepted} spans of the tenant were accepted before its writer failed and 1 after: its store has {got}");
+    assert_eq!(http_as(port, Some("globex"), "POST", "/v1/traces", &export(1, 2_000)).0, 200, "another tenant");
+    assert_eq!(within(30, || http(port, "GET", "/healthz", "").0 == 200).map(|_| ()), Some(()), "/healthz after the stores write again");
+    let log = bin.stop();
+    assert!(log.contains("the store's writer failed earlier") && log.contains("it is open for writing again: its writes are taken again"), "{log}");
+}
+
+/// A store that does not open for ANOTHER reason than room still stops the start, with its error: here a second
+/// server on a folder that a first server has open. It must not start read-only next to it (the fall-back to
+/// read-only is for a disk with no room only).
+#[test]
+fn a_store_that_does_not_open_for_another_reason_still_stops_the_start() {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
+    let root = std::env::temp_dir().join(format!("magpie-disk-full-second-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let store = root.join("store");
+    let first = Bin::start(&store, &[]);
+    assert_eq!(http(first.http, "GET", "/healthz", ""), (200, "ok\n".to_string()));
+    let second = try_start(&store, &[]);
+    let log = match second {
+        Ok(bin) => panic!("a second server started on the store of the first one: {}", bin.stop()),
+        Err(log) => log,
+    };
+    assert!(log.contains("cannot open store") && log.contains("another writer has this store open"), "{log}");
+    drop(first.stop());
+    std::fs::remove_dir_all(root).unwrap();
 }

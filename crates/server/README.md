@@ -37,6 +37,7 @@ target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir 
 | `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`) and the query API. |
 | `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. |
 | `--durability` | `disk` | What an accepted export survives. `disk`: a machine crash. `os`: a crash of the server process. `none`: nothing after the last commit. |
+| `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that every store keeps on its volume: under it, new spans and scores are refused. `0`: no reserve. See "A full disk". |
 | `--retention` | (keep everything) | Keep spans this long, in every store: a whole number and `s`, `m`, `h` or `d` (`30d`, `12h`). See "Retention". |
 | `--prices` | (no cost is computed) | A price table file (JSON). The cost of a model call that comes with tokens and no cost is computed from it. See "Cost". |
 | `--mask` | (nothing is masked) | A mask policy file (JSON). Private data is replaced in every span and score before it is stored. See "Masking". |
@@ -178,7 +179,7 @@ OTLP behavior:
 - The response has the content type of the request. A span that cannot be stored (bad ids, no start time, end before start) is refused alone: the response is `200` with `partialSuccess` (`rejectedSpans`, `errorMessage`), and the other spans are stored.
 - The depth rule. A span has at most 64 levels, a filter at most 32. In `attributes` and `events` of a span, a list or an object is one level, and what is in it is one level deeper. In a filter, of a query or of a delete, each `and`, `or`, `not` and each span condition of a trace filter (`root`, `anySpan`) is one level deeper than the filter it is in, and a list or an object in a value of `attributes` counts on from there. A deeper span or filter is refused. The server answers `400` with the reason, for a query (`/v1/search`, `/v1/count`, `/v1/traces/find`, `/v1/aggregate`, `/v1/scores/aggregate`, `/v1/export`) and for a delete (`/v1/traces/delete`). A text that is deeper than the reader of JSON reads (128 levels of JSON; a `not` is one of them, an `and` or an `or` is two) is a `400` too, with the reason of the reader. An OTLP body cannot bring a span that deep: its own readers stop a deeper value first (protobuf at 100 levels of its own, where a list in a list is two; JSON at 128, where it is three), also with `400`; over gRPC the answer is `INTERNAL`, from the gRPC library, before the server sees the body.
 - A body that cannot be decoded: `400` with a `google.rpc.Status` body. Do not retry. Unknown content type or encoding: `415`.
-- The store cannot write (for example, the disk is full): `503`, gRPC `UNAVAILABLE`. OTLP clients retry these.
+- The store cannot write: `503`, gRPC `UNAVAILABLE`. OTLP clients retry these. On a disk that is nearly full the text starts with `io: DISK_FULL:`; the export passes when there is room again, with no restart (section "A full disk").
 - With API keys: no key or an unknown one: `401` (gRPC `UNAUTHENTICATED`); a key without the `write` right, or an `x-magpie-tenant` that is not the key's tenant: `403` (gRPC `PERMISSION_DENIED`). OTLP clients do not retry these.
 - Spans are written with `upsert`: a batch that arrives twice (a retry) is stored once.
 
@@ -312,7 +313,7 @@ The routes that write (`POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/pu
 | `POST /v1/purge` | | `{"segmentsRewritten", "docsRewritten", "docsRemoved", "segmentsWithDeleted", "bytesBefore", "bytesAfter"}`. Takes the bytes of deleted data off the disk; see below |
 | `GET /v1/storage` | | Where the store is and how big: `{"mode": "local", "spans": n, "traces": n, "diskBytes": n}`, or with `--s3` the uploader's or the reader's state too (section "S3"). With tenants: the request's tenant's store |
 | `GET /v1/mask` | | `{"enabled", "rules": [{"name", "masked"}], "droppedAttributes"}`: what the mask policy replaced since the store opened. Counts only (section "Masking") |
-| `GET /healthz` | | `ok` |
+| `GET /healthz` | | `200` `ok` while the server takes writes. `503` with one line of text while it refuses them: `writes are refused: the disk is nearly full` or `writes are refused: the store cannot write` (section "A full disk"). Queries can still answer then. A server that is read-only by its flags says `ok`. |
 
 - `filter` (all set fields must hold, on one span): `text`, `traceId`, `kind`, `model`, `userId`, `sessionId`, `name`, `service`, `environment`, `tag`, `hasError`, `from`, `to` (ms, `from <= startedAt < to`), `rootOnly`, `attributes`, and the tree fields `and`, `or`, `not`.
   - `and: [filter]` (every one holds), `or: [filter]` (at least one holds; an empty list matches nothing), `not: filter` (it does not hold). They hold filters of the same shape and are conditions like the other fields: `{"kind": "tool_call", "or": [{"name": "a"}, {"name": "b"}], "not": {"hasError": true}}` is a tool call named a or b that did not fail. A span with no value for a field does not have that value: `{"not": {"model": "x"}}` also matches the spans with no model. There is no query language as text: a saved view or an alert keeps this JSON.
@@ -427,6 +428,19 @@ containers:
 ```
 
 On a network that other people reach, use `--auth keys` and TLS instead. These two files were not run here (no Docker or Kubernetes on the test machine); the host rule they need is tested on the binary (`tests/hardening.rs`, `an_ip_address_passes_the_host_check_and_keys_turn_it_off`). The image runs as a user without rights, and stops cleanly on `docker stop` (SIGTERM: the store is closed).
+
+## A full disk
+
+What the server does when the volume of its store gets full, and what to do then.
+
+- **It refuses new data before the disk is full.** Every store keeps a reserve of free space on its volume: `--min-free-mb`, by default 5% of the volume, at least 16 MiB and at most 1 GiB. A write of spans or scores is refused with `503` (gRPC `UNAVAILABLE`) and a text that starts with `io: DISK_FULL:` while the volume has less free space than the reserve plus the room that the accepted spans still need for their commit. Nothing of a refused request is stored. OTLP clients send it again.
+- **Everything else goes on:** queries, `POST /v1/traces/delete`, `POST /v1/purge`, `--retention`, commits, and a restart. The reserve is the room for them. A merge in the background starts only when there is room for its output too; while one runs on a nearly full volume, new data can be refused until it ends.
+- **How to make room.** Free space on the volume (a bigger volume, other files). Or drop old data: `--retention` drops whole old files with no rewrite, so it is the cheap way. Or delete traces and then purge: the purge writes the files that hold deleted spans again, so it needs room for the spans that stay in them (delete the oldest traces: their files go whole). A purge that has no room fails with its own error and changes nothing.
+- **It writes again by itself.** The next write passes when there is room: no restart. `/healthz` is `503` (`writes are refused: the disk is nearly full`) while new data is refused and `200 ok` again after, so a load balancer can send exports elsewhere.
+- **The log** has one line when the state changes, never one for each request: `the disk is nearly full: ... New spans and scores are refused (503)`, then `there is room on the disk again: writes are taken again.`
+- **When the writer of a store fails all the same** (another program filled the volume, `--min-free-mb 0`, a disk error): `/healthz` says `writes are refused: the store cannot write`, the log says why, writes are `503`, and queries answer from the last commit. The server then opens the store again by itself, as a restart does: at once, then with a wait that doubles from 1 s to 30 s. While the store does not open for writing it is open read-only. No accepted export is lost: one that was answered `200` is in the write log, and the open applies it. (With tenants: the store of a tenant is opened again at the next request for it.)
+- **A start on a full disk.** A server whose store cannot be opened for writing because the volume has no room starts read-only, says so in its log, and opens the store for writing by itself when there is room. (A store that stopped between its two commits opens only for writing, and that needs a little room: on a volume with not one block free the server starts with no store, every request is a `503` that says why, and it opens the store when there is room.) A store that does not open for another reason (another server on it, a damaged store, another format) stops the start, as before.
+- **Limits.** The reserve is free space, not a file: another program on the same volume can take it; give the store its own volume. A server with `--s3` as the writer is not opened again by itself after its writer failed: restart it. Free space is read with `statvfs`: on a system without it there is no reserve. Tested on macOS with APFS disk images (`tests/disk_full.rs`), not on Linux.
 
 ## Retention
 

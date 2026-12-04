@@ -5648,3 +5648,21 @@ Not run: the Node and the Python suites (no public call and no JSON shape change
 - An error of a query that is not an `InvalidQuery` still fails the writer (D-322e). The fast search of gates 4c and 5 adds Tantivy `InternalError`s (`fast.rs`, `narrow.rs` of `t3/gate-5`): a delete by filter that meets one at its turn fails the writer, and if the error comes again at every replay the store does not open. For the list of ANU-81.
 - At the merge of `t3/gate-5`: `tests/limit.rs` there holds the ignored copy of the reproduction (it can go), and the comment of its test `a_delete_by_filter_gives_the_error_of_the_limit` ("the writer of both stores fails") is no longer true; the test still passes.
 - One machine (macOS, APFS). Synthetic text only: no result file holds text of a real data set.
+
+## F-FULL (number at merge). A full disk: the store refuses new data before the disk is full, says so, and writes again by itself
+
+**Status: FILL_STATUS.** No times. Date: 2026-12-04. Base: the branch of F-D322 at `22e20b3` (the same code path: "what happens when a write fails"). Branch `t3/disk-full-recovery`. Decisions D-FULL-a to D-FULL-h. The design, written before the code and changed by the first runs: `crates/core/docs/agent-storage.md`, "A full disk". From the user review of 2026-12-04, findings F2 and F3.
+
+**In plain words.** When the disk of a store got full, one write failed in the middle, and from then on the server refused every write and every delete until a person restarted it, also after the person had made room. The log said nothing and the health check said `ok`. And while the disk was still full, a restart did not work at all: no reads, and no way to delete data to make room. Now a store keeps a reserve of free space. Before the disk is full it refuses new spans with a clear answer (`503`, `DISK_FULL`), and everything else goes on in the reserve: queries, deletes, the retention, commits, a restart. The health check and the log say what is going on. When there is room again, writes pass again with no restart. And when the writer of a store fails all the same, the server opens the store again by itself, as a restart does.
+
+### 1. Before: the two findings, seen
+
+`results/disk-full/probe.py` runs the server binary on a 40 MB APFS disk image with a 14 MB filler file, as the review did (`probe-before.txt`: the build of `01be6ef`):
+
+- 51 spans of 256 KB were accepted in 1.1 s. The 52nd: `503 io: an append to .../wal/00000000000000000001.log failed (No space left on device (os error 28)); a part of the record can be in the file`, with 856,064 bytes free.
+- F2. With the filler gone (15.5 MB free) every write was still a `503` (`the store's writer failed earlier: ...`), 0, 2 and 4 s later, and so was a delete. `/healthz`: `ok`. The log: no line until the stop (`closing the store failed`). A count gave 0 of the 51 accepted spans: no commit had ended.
+- What was on the disk then: 13.4 MB of write log, and 11.1 MB of segment files of a commit that had not ended (4.3 MB word lists, 3.7 MB stored spans, 1.9 MB positions, 1.1 MB span lists). So the accepted text needed about as much room again for its commit as it had in the log.
+- F3. After the stop, with the rest of the disk taken by another file (1.3 MB free by `statvfs`): `magpie-server: cannot open store .../store: io: No space left on device (os error 28)`, exit 1. The open must apply the 13.4 MB of the log again and commit them: that needs room.
+- A fact of the volume, measured on the way: a full APFS image still reports free space that no larger write gets (1.3 MB of 40 MB, 2.7 MB of 64 MB), while a new empty file, a rename and a write of 4 KB still work there.
+
+The two tests of the review's steps (`crates/server/tests/disk_full.rs`, default flags) on the code before the fix: FILL_FAIL_FIRST.

@@ -308,6 +308,8 @@ impl OptionsJs {
             prices: self.prices,
             mask: self.mask,
             pieces: self.pieces.unwrap_or(d.pieces),
+            // The reserve of free space (magpiedb `Options::min_free_bytes`): the default of the engine.
+            min_free_bytes: d.min_free_bytes,
         })
     }
 }

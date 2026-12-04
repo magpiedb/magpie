@@ -1,0 +1,394 @@
+//! A full disk (the user review of 2026-12-04, F2 and F3; docs/agent-storage.md "A full disk"). The reserve: a store
+//! refuses new spans and scores, before their record, while its volume has less free space than
+//! `Options::min_free_bytes`; its writer stays alive, and what makes room still runs. And the hard case, with the
+//! reserve off: a write that fails on a disk that is really full fails the writer, and the next open has every
+//! accepted write.
+//!
+//! The first tests set the free space that a store sees (`testing::free_bytes`), so they run on every system. The
+//! tests at the end fill a small disk image for real (`hdiutil`: macOS only).
+
+use std::path::{Path, PathBuf};
+
+use magpiedb::*;
+
+mod folder;
+use folder::{copy_dir, files};
+
+fn dir(tag: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
+    let d = std::env::temp_dir().join(format!("magpie-disk-space-{tag}-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+const MIB: u64 = 1 << 20;
+
+fn opts(durability: Durability) -> Options {
+    Options { commit_interval: None, durability, min_free_bytes: Some(MIB), ..Default::default() }
+}
+
+fn sp(trace: &str, id: &str, at: i64, user: &str, input: &str) -> Span {
+    let mut s = Span::new(trace, id, "model_generation", at);
+    (s.input, s.output, s.ended_at, s.user_id) = (input.to_string(), "bye".to_string(), Some(at + 1), Some(user.to_string()));
+    s
+}
+
+fn ids(st: &Store) -> Vec<String> {
+    let mut ids: Vec<String> = st.find_traces(&TraceQuery { limit: 100, ..Default::default() }).unwrap().traces.into_iter().map(|t| t.trace_id).collect();
+    ids.sort();
+    ids
+}
+
+/// Is this the error of a write that the reserve refused?
+fn full(r: &Result<usize>) -> bool {
+    matches!(r, Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::StorageFull && e.to_string().starts_with("DISK_FULL: "))
+}
+
+/// The bytes of every file of `wal/`.
+fn log(d: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    files(&d.join("wal")).into_iter().collect()
+}
+
+/// Under the reserve a store refuses NEW DATA and nothing else. `write`, `upsert` and `write_scores` give the
+/// error `DISK_FULL` and put nothing in the write log. Every call that makes room, or that holds no new data, still
+/// works: queries, `commit`, `delete_trace`, `delete_traces`, `drop_before`, `purge_deleted`. The writer does not
+/// fail. With room again the next write passes: nothing has to recover. With a log on disk, in the page cache, and
+/// with no log.
+#[test]
+fn under_the_reserve_new_data_is_refused_and_nothing_else() -> Result<()> {
+    for durability in [Durability::Disk, Durability::Os, Durability::None] {
+        let ctx = format!("{durability:?}");
+        let d = dir("reserve");
+        let st = Store::open(&d, opts(durability))?;
+        st.write(vec![sp("old", "s", 1_000, "ann", "hello old"), sp("a", "s", 4_000_000, "ann", "hello ann"), sp("b", "s", 4_000_001, "bob", "hello bob")])?;
+        st.write_scores(vec![Score::new("a", "quality", 0.5, 4_000_002)])?;
+        st.write(vec![sp("c", "s", 4_000_003, "carl", "hello carl")])?; // accepted, in no commit
+        assert_eq!(st.health(), Health::Ok, "{ctx}");
+        // The volume has 1,000 bytes free: under the reserve of 1 MiB.
+        testing::free_bytes(&st, Some(1_000));
+        assert_eq!(st.health(), Health::LowSpace { free: 1_000, min: MIB }, "{ctx}");
+        let before = log(&d);
+        for (what, got) in [
+            ("write", st.write(vec![sp("d", "s", 4_000_004, "dan", "hello dan")])),
+            ("upsert", st.upsert(vec![sp("a", "s", 4_000_000, "ann", "changed")])),
+            ("write_scores", st.write_scores(vec![Score::new("b", "quality", 0.9, 4_000_005)])),
+        ] {
+            assert!(full(&got), "{ctx}: {what} under the reserve must give DISK_FULL, got {got:?}");
+        }
+        assert!(log(&d) == before, "{ctx}: a refused write changed the write log");
+        // A write of nothing is not new data.
+        assert_eq!((st.write(Vec::new())?, st.write_scores(Vec::new())?), (0, 0), "{ctx}");
+        // The store works: the commit of what was accepted, queries, and every call that makes room.
+        st.commit()?;
+        assert_eq!(ids(&st), ["a", "b", "c", "old"], "{ctx}");
+        assert_eq!(st.count(&Filter { text: Some(Text::words("hello")), ..Default::default() })?, 4, "{ctx}");
+        st.delete_trace("c")?;
+        assert_eq!(st.delete_traces(&DeleteTraces::UserId("bob".into()))?.traces_deleted, 1, "{ctx}");
+        assert_eq!(st.drop_before(3_600_000)?.spans_dropped, 1, "{ctx}");
+        assert_eq!(st.purge_deleted()?.segments_with_deleted, 0, "{ctx}");
+        assert_eq!((ids(&st), st.get_scores("a")?.len()), (vec!["a".to_string()], 1), "{ctx}");
+        assert_eq!(st.health(), Health::LowSpace { free: 1_000, min: MIB }, "{ctx}: the writer must not fail");
+        // One byte under the reserve is under it. The reserve itself is room for nothing new: a write needs the
+        // reserve and the room of its own bytes (its record and its commit; a small span counts about 4 KB).
+        testing::free_bytes(&st, Some(MIB - 1));
+        assert!(full(&st.write(vec![sp("d", "s", 4_000_004, "dan", "hello dan")])), "{ctx}");
+        testing::free_bytes(&st, Some(MIB));
+        assert!(full(&st.write(vec![sp("d", "s", 4_000_004, "dan", "hello dan")])), "{ctx}");
+        assert_eq!(st.refused_writes(), 5, "{ctx}");
+        // While a write of the size of the last refused one would be refused, the store says that it is low.
+        assert_eq!(st.health(), Health::LowSpace { free: MIB, min: MIB }, "{ctx}");
+        // With room the store says so by itself (no write has to pass first), and the write passes.
+        testing::free_bytes(&st, Some(MIB + (64 << 10)));
+        assert_eq!((st.health(), st.write(vec![sp("d", "s", 4_000_004, "dan", "hello dan")])?), (Health::Ok, 1), "{ctx}");
+        st.write_scores(vec![Score::new("d", "quality", 0.9, 4_000_005)])?;
+        st.close()?;
+        let st = Store::open(&d, opts(durability))?;
+        assert_eq!((ids(&st), st.get_scores("d")?.len()), (vec!["a".to_string(), "d".to_string()], 1), "{ctx}: after a reopen");
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
+    }
+    Ok(())
+}
+
+/// The reserve is what an open needs: a store that stopped with accepted writes in its log opens while the volume
+/// is under the reserve. The open applies the log again and commits (in the reserve), the store reads, deletes and
+/// drops, and it refuses new data until there is room.
+#[test]
+fn a_store_opens_and_makes_room_under_the_reserve() -> Result<()> {
+    let (d, copy) = (dir("open"), dir("open-copy"));
+    let st = Store::open(&d, opts(Durability::Disk))?;
+    st.write(vec![sp("a", "s", 4_000_000, "ann", "hello ann")])?;
+    st.commit()?;
+    st.write(vec![sp("b", "s", 4_000_001, "bob", "hello bob")])?; // in the log, in no commit
+    copy_dir(&d, &copy); // the folder that a stop right now leaves
+    let _ = std::fs::remove_file(copy.join(".magpie-writer.lock"));
+    st.close()?;
+    testing::FREE_BYTES.set(Some(1_000)); // the store that this thread opens next sees a volume with 1,000 bytes free
+    let st = Store::open(&copy, opts(Durability::Disk))?;
+    testing::FREE_BYTES.set(None);
+    assert_eq!((st.health(), ids(&st)), (Health::LowSpace { free: 1_000, min: MIB }, vec!["a".to_string(), "b".to_string()]));
+    assert!(full(&st.write(vec![sp("c", "s", 4_000_002, "carl", "hello carl")])));
+    assert_eq!(st.delete_traces(&DeleteTraces::UserId("ann".into()))?.traces_deleted, 1);
+    testing::free_bytes(&st, None); // the real volume: it has room
+    assert_eq!((st.health(), st.write(vec![sp("c", "s", 4_000_002, "carl", "hello carl")])?), (Health::Ok, 1));
+    st.close()?;
+    std::fs::remove_dir_all(&copy)?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// The room of what waits. A write that was accepted and is in no commit yet still needs room for its commit, so
+/// it counts against the next write: with 3.5 MiB free and a reserve of 1 MiB, a first span of 512 KiB passes (it
+/// needs the reserve and four times its bytes, for its record and for its commit: 3 MiB), and a second one is
+/// refused while the first one waits (1 MiB, 1.5 MiB for the commit of the 512 KiB that wait, and 2 MiB: 4.5 MiB),
+/// and passes after the commit. (Without this part of the rule a store took writes until the commit of what it had accepted
+/// had no room, and its writer failed: F-FULL.)
+#[test]
+fn an_accepted_write_keeps_room_for_its_commit() -> Result<()> {
+    let d = dir("pending");
+    let st = Store::open(&d, opts(Durability::Os))?;
+    testing::free_bytes(&st, Some(3 * MIB + MIB / 2));
+    let text = "word ".repeat((512 << 10) / 5);
+    assert_eq!(st.write(vec![sp("a", "s", 1, "ann", &text)])?, 1);
+    let second = st.write(vec![sp("b", "s", 2, "bob", &text)]);
+    assert!(full(&second), "512 KiB wait for their commit: 3.5 MiB are not room for 512 KiB more, got {second:?}");
+    assert_eq!(st.health(), Health::LowSpace { free: 3 * MIB + MIB / 2, min: MIB }, "a write of that size would still be refused");
+    st.commit()?;
+    assert_eq!(st.health(), Health::Ok, "after the commit nothing waits");
+    assert_eq!(st.write(vec![sp("b", "s", 2, "bob", &text)])?, 1);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// The reserve of a store: off with 0 (also with no byte free), a given number of bytes, and by default 5% of the
+/// volume and at most 1 GiB. And the other answers of `health`: a writer that failed, a read-only store.
+#[test]
+fn the_reserve_is_an_option_and_health_says_every_state() -> Result<()> {
+    let d = dir("option");
+    let off = Store::open(&d, Options { min_free_bytes: Some(0), ..opts(Durability::Os) })?;
+    testing::free_bytes(&off, Some(0));
+    assert_eq!((off.write(vec![sp("a", "s", 1, "ann", "hello")])?, off.health()), (1, Health::Ok));
+    off.close()?;
+    // The default: one byte under 5% of the volume (or under 1 GiB) is under the reserve.
+    let st = Store::open(&d, Options { min_free_bytes: None, ..opts(Durability::Os) })?;
+    let reserve = (testing::volume(&d).unwrap().1 / 20).clamp(16 << 20, 1 << 30);
+    testing::free_bytes(&st, Some(reserve - 1));
+    assert_eq!(st.health(), Health::LowSpace { free: reserve - 1, min: reserve });
+    assert!(full(&st.write(vec![sp("b", "s", 2, "bob", "hello")])));
+    testing::free_bytes(&st, Some(reserve + (64 << 10)));
+    assert_eq!(st.write(vec![sp("b", "s", 2, "bob", "hello")])?, 1);
+    // A read-only store.
+    st.commit()?;
+    let ro = Store::open(&d, Options { read_only: true, ..Default::default() })?;
+    assert_eq!(ro.health(), Health::ReadOnly);
+    drop(ro);
+    // A writer that failed (here: the search of a delete fails, `testing::fail_deletes`): `Failed`, with the reason,
+    // whatever the free space is.
+    testing::fail_deletes(&st, 1);
+    assert!(st.delete_traces(&DeleteTraces::UserId("ann".into())).is_err());
+    assert!(matches!(st.health(), Health::Failed(why) if why.contains("testing::fail_deletes")), "{:?}", st.health());
+    testing::free_bytes(&st, Some(0));
+    assert!(matches!(st.health(), Health::Failed(_)));
+    let _ = st.close();
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+mod real_disk {
+    use std::io::Write;
+    use std::process::{Child, Command, Stdio};
+
+    use super::*;
+
+    /// A disk image of `mb` megabytes, mounted. It goes when this is dropped. If the test process is ended before
+    /// that, a helper detaches the image after 15 minutes and ends.
+    struct Disk {
+        root: PathBuf,
+        mnt: PathBuf,
+        helper: Child,
+    }
+
+    impl Disk {
+        fn new(tag: &str, mb: u32) -> Disk {
+            let root = dir(tag);
+            let (image, mnt) = (root.join("disk.dmg"), root.join("mnt"));
+            std::fs::create_dir(&mnt).unwrap();
+            let run = |args: &[&str]| {
+                let out = Command::new("hdiutil").args(args).output().expect("hdiutil");
+                assert!(out.status.success(), "hdiutil {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            };
+            run(&["create", "-size", &format!("{mb}m"), "-fs", "APFS", "-volname", "magpie-test", "-quiet", image.to_str().unwrap()]);
+            run(&["attach", image.to_str().unwrap(), "-mountpoint", mnt.to_str().unwrap(), "-nobrowse", "-quiet"]);
+            let helper = Command::new("sh")
+                .args(["-c", "sleep 900; hdiutil detach \"$1\" -force -quiet", "sh", mnt.to_str().unwrap()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("the helper");
+            Disk { root, mnt, helper }
+        }
+
+        fn free(&self) -> u64 {
+            testing::volume(&self.mnt).unwrap().0
+        }
+
+        /// A file of `bytes` bytes that are not all the same.
+        fn filler(&self, name: &str, bytes: usize) -> PathBuf {
+            let p = self.mnt.join(name);
+            let mut f = std::fs::File::create(&p).unwrap();
+            let block: Vec<u8> = (0..65_536u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+            let mut left = bytes;
+            while left > 0 {
+                let n = left.min(block.len());
+                f.write_all(&block[..n]).unwrap();
+                left -= n;
+            }
+            f.sync_all().unwrap();
+            p
+        }
+    }
+
+    impl Drop for Disk {
+        fn drop(&mut self) {
+            let _ = self.helper.kill(); // the helper of this value: it sleeps
+            let _ = self.helper.wait();
+            let _ = Command::new("hdiutil").args(["detach", self.mnt.to_str().unwrap(), "-force", "-quiet"]).status();
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    /// A span with a text of about `bytes` bytes of made-up words that do not repeat, and the word `needle<n>`.
+    fn big(n: u32, bytes: usize) -> Span {
+        let mut text = format!("needle{n}");
+        let mut x = n.wrapping_mul(2_654_435_761) | 1;
+        while text.len() < bytes {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            text.push_str(&format!(" w{x:08x}"));
+        }
+        sp(&format!("t{n}"), "s", 4_000_000 + i64::from(n), "ann", &text)
+    }
+
+    fn needle(n: u32) -> Filter {
+        Filter { text: Some(Text::words(format!("needle{n}"))), ..Default::default() }
+    }
+
+    /// The reserve on a disk that really fills. A store on an image of 40 MB with a reserve of 4 MiB takes spans of
+    /// 256 KB until it refuses one with `DISK_FULL`. At that moment the volume still has room, the writer is alive,
+    /// and every accepted span is found after a commit. A delete of half of the traces and a purge run ON THE FULL
+    /// DISK and give room back, and then the store takes spans again. Nothing was closed or opened in between.
+    #[test]
+    fn the_reserve_keeps_a_store_alive_on_a_disk_that_fills() -> Result<()> {
+        let disk = Disk::new("fills", 40);
+        let reserve = 4 * MIB;
+        let o = Options { min_free_bytes: Some(reserve), durability: Durability::Disk, ..Default::default() };
+        let st = Store::open(disk.mnt.join("store"), o.clone())?;
+        let mut accepted = 0;
+        let refused = loop {
+            let got = st.write(vec![big(accepted + 1, 256 << 10)]);
+            if got.is_err() {
+                break got;
+            }
+            accepted += 1;
+            assert!(accepted < 400, "400 spans of 256 KB were accepted: the disk did not get full");
+        };
+        assert!(full(&refused), "the first refused write must be DISK_FULL, got {refused:?} (free: {})", disk.free());
+        assert!(accepted >= 20, "only {accepted} spans fit: the test needs more to delete");
+        assert!(matches!(st.health(), Health::LowSpace { min, .. } if min == reserve), "{:?}", st.health());
+        let (at_refusal, waiting) = (disk.free(), testing::pending_bytes(&st));
+        let segments = |st: &Store| st.segments().map(|v| v.iter().map(|s| format!("{}:{}", s.index, s.docs)).collect::<Vec<_>>().join(" ")).unwrap_or_default();
+        // The bytes of the files of the store by their ending, the largest first.
+        let on_disk = || {
+            let mut kinds: std::collections::BTreeMap<String, u64> = Default::default();
+            for (p, bytes) in files(&disk.mnt.join("store")) {
+                let name = p.to_string_lossy().to_string();
+                let kind = format!("{}{}", if name.starts_with("wal") { "wal/" } else if name.starts_with("traces") { "traces/" } else { "" }, name.rsplit('.').next().unwrap_or(""));
+                *kinds.entry(kind).or_default() += bytes.map_or(0, |b| b.len() as u64);
+            }
+            let mut v: Vec<(String, u64)> = kinds.into_iter().collect();
+            v.sort_by_key(|k| std::cmp::Reverse(k.1));
+            format!("{:?}", &v[..v.len().min(8)])
+        };
+        let before = on_disk();
+        st.commit().unwrap_or_else(|e| {
+            panic!("the commit of the {accepted} accepted spans failed: {e}. At the refusal: free {at_refusal}, waiting {waiting:?}, files {before}. Now: free {}, waiting {:?}, files {}; segments: {}", disk.free(), testing::pending_bytes(&st), on_disk(), segments(&st))
+        });
+        println!("accepted {accepted}; free at the refusal: {at_refusal}; after the commit: {}; segments: {}", disk.free(), segments(&st));
+        assert_eq!(st.span_count(), u64::from(accepted));
+        for n in 1..=accepted {
+            assert_eq!(st.count(&needle(n))?, 1, "span {n} of {accepted} accepted");
+        }
+        // Make room on the full disk: delete the first half, purge.
+        let gone: Vec<String> = (1..=accepted / 2).map(|n| format!("t{n}")).collect();
+        let report = st.delete_traces(&DeleteTraces::TraceIds(gone)).unwrap_or_else(|e| panic!("the delete on the full disk failed: {e} (free {})", disk.free()));
+        assert_eq!(report.traces_deleted, u64::from(accepted / 2));
+        let purge = st.purge_deleted().unwrap_or_else(|e| panic!("the purge on the full disk failed: {e} (free {}; segments: {})", disk.free(), segments(&st)));
+        println!("after the delete and the purge: free {}; segments: {}", disk.free(), segments(&st));
+        assert_eq!(purge.segments_with_deleted, 0, "{purge:?}");
+        assert!(purge.bytes_after < purge.bytes_before, "{purge:?}");
+        // Room again (a merge can still hold old files for a moment).
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while st.health() != Health::Ok {
+            assert!(std::time::Instant::now() < until, "after the purge the store is still {:?} (free: {})", st.health(), disk.free());
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        st.write(vec![big(10_000, 256 << 10)])?;
+        st.commit()?;
+        assert_eq!((st.span_count(), st.count(&needle(10_000))?), (u64::from(accepted - accepted / 2) + 1, 1));
+        st.close()?;
+        Ok(())
+    }
+
+    /// The hard case, with the reserve off: the disk is full in the middle of a write. The call gives an error, the
+    /// writer fails (`Health::Failed`), and every later write is refused, also with room again: only an open goes on
+    /// from a log whose last record may be cut. The close and the next open (with room) lose nothing: every span
+    /// whose call returned `Ok` is there, and the store writes again. This is what an owner of a store does to
+    /// recover (the server: `local.rs`).
+    #[test]
+    fn a_write_on_a_full_disk_fails_the_writer_and_the_next_open_has_every_accepted_span() -> Result<()> {
+        let disk = Disk::new("hard", 64);
+        let filler = disk.filler("filler", 38 << 20);
+        let o = Options { min_free_bytes: Some(0), durability: Durability::Disk, ..Default::default() };
+        let d = disk.mnt.join("store");
+        let st = Store::open(&d, o.clone())?;
+        let mut accepted = 0;
+        let refused = loop {
+            let got = st.write(vec![big(accepted + 1, 256 << 10)]);
+            if got.is_err() {
+                break got;
+            }
+            accepted += 1;
+            assert!(accepted < 400, "400 spans of 256 KB were accepted: the disk did not get full");
+            // A commit after every 8 spans, so that few accepted writes wait in the log: the open after the failure
+            // applies them again, and that needs about two times their bytes. (With no reserve and no commit, a
+            // run took 78 spans, 20 MB of log, and the open then had no room on this volume of 64 MB.)
+            if accepted % 8 == 0 {
+                if let Err(e) = st.commit() {
+                    break Err(e); // the disk is full in the commit: the writes before it were accepted
+                }
+            }
+        };
+        assert!(!full(&refused) && refused.is_err(), "with the reserve off the disk itself refuses: {refused:?}");
+        assert!(matches!(st.health(), Health::Failed(_)), "{:?}", st.health());
+        let full_at = disk.free();
+        std::fs::remove_file(&filler)?; // room again
+        assert!(st.write(vec![big(9_999, 1_000)]).is_err(), "a failed writer must not take a write: its log may end in a cut record");
+        let before_close = disk.free();
+        assert!(st.close().is_err(), "the close of a failed store says so");
+        // For F-FULL: what the close of a failed writer does to the free space (its index writers end their files).
+        println!("accepted {accepted}; free when the disk was full: {full_at}; with the filler gone: {before_close}; after the close of the failed store: {}", disk.free());
+        let st = Store::open(&d, o).unwrap_or_else(|e| panic!("the open with {} bytes free: {e}", disk.free()));
+        println!("free after the open (the log applied again and committed): {}", disk.free());
+        assert_eq!((st.health(), st.span_count()), (Health::Ok, u64::from(accepted)));
+        for n in 1..=accepted {
+            assert_eq!(st.count(&needle(n))?, 1, "span {n} of {accepted} accepted");
+        }
+        st.write(vec![big(10_000, 1_000)])?;
+        st.close()?;
+        Ok(())
+    }
+}
