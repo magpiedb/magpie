@@ -31,7 +31,7 @@ pub(crate) fn json(e: &serde_json::Error) -> String {
         // A message of a `Deserialize` of the engine or of this server: only the known ones, without what follows.
         Category::Data => match KNOWN_CUSTOM.iter().find(|k| m.starts_with(**k)) {
             Some(k) => k,
-            None if score_object(&m) => return m,
+            None if score_object(&m) || otlp_frame(&m) => return m,
             None => "a value that does not fit the request",
         },
     };
@@ -48,6 +48,14 @@ fn score_object(m: &str) -> bool {
     m.strip_prefix("score ")
         .and_then(|r| r.split_once(": expected an object"))
         .is_some_and(|(n, after)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && place(after))
+}
+
+/// An error of the frame of an OTLP/JSON request (`otlp_json.rs`): a fixed text and a position, and serde's place
+/// after it: `spans[3] is not an object at line 1 column 80`.
+fn otlp_frame(m: &str) -> bool {
+    let body = m.split(" at line ").next().unwrap_or(m);
+    let item = |list: &str| body.strip_prefix(list).and_then(|r| r.strip_suffix("] is not an object")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    body == "the request is not an object" || ["resourceSpans[", "scopeSpans[", "spans["].into_iter().any(item)
 }
 
 /// ``missing field `name` `` or ``duplicate field `name` ``, with a name that a Rust field can have.

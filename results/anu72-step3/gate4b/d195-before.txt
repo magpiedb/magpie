@@ -1,0 +1,2 @@
+# D195, the test the_columns_of_a_segment_are_kept on the code before COLS (5185f29 + the counts): a warm query opens 64 columns (8 for each of 4 segments, 2 calls) and 4 positions files
+warm: a warm query opens no column: n[28] = 64, n[30] = 4 (left: 64, right: 0)

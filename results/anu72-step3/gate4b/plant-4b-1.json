@@ -1,0 +1,418 @@
+[
+ {
+  "step": "gate 4b",
+  "n": "N1",
+  "bug": "the direct path tests the input only",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            for which in 0..2 {",
+    "planted": "            for which in 0..1 {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "a_phrase_next_to_a_trace_id_tests_the_trace_only",
+    "the_direct_test_of_a_phrase_with_pointers"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "fast": [
+    "a_filter_that_picks_few_spans_next_to_the_text"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"p4w1 p4w2\")), error_text: None, trace_id: Some(\"t\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error:",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Words(\"t2a4w7\")), error_text: None, trace_id: Some(\"t2\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: No",
+   "crates/core/tests/model.rs:3764:9: seed 5000 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 16000000, ind",
+   "crates/core/tests/model.rs:3764:9: seed 5004 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:3764:9: seed 5022 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 1, writer_heap_bytes: 16000000, in",
+   "crates/core/tests/model.rs:3764:9: seed 5023 cfg Cfg { big_numbers: true, drop_pct: 6, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexing_",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Words(\"f2a3w9\")), error_text: None, trace_id: Some(\"f2\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: No"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N2",
+  "bug": "a deleted candidate is tested and taken (the alive bits not read)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        let alive = |d: DocId| !seg.is_deleted(d);",
+    "planted": "        let alive = |_d: DocId| true;"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N3",
+  "bug": "a level with a `not` is let into the direct path (the `not` is not asked)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/query.rs",
+    "code": " && fl.or.is_none() && fl.not.is_none();",
+    "planted": " && fl.or.is_none();"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "the_scope_of_a_key"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:280:9: assertion `left == right` failed: Adaptive: no direct work: [0, 8, 4, 0, 0, 0, 0, 5, 0, 16, 0, 0, 0, 0, 0, 2, 0, 0, 0, 12, 10, 2, 8, 0, 16, 22, 0, 35904]"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N4",
+  "bug": "a stop answers with what the direct path made (nothing), not with the whole answer",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            Err(s) => Outcome::Stopped(s),",
+    "planted": "            Err(_) => Outcome::Docs(Vec::new()),"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "one_ask_for_a_call_and_the_leases_go_first",
+    "the_fuel"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"f1a2w37 f1a2w38 f1a2w39 f1q3w0 f1q3w1 f1q3w2\")), error_text: None, trace_id: Some(\"f1\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, envi",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"a1a2w37 a1a2w38 a1a2w39 a1q3w0 a1q3w1 a1q3w2\")), error_text: None, trace_id: Some(\"a1\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, envi"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N5",
+  "bug": "a field with no pointer is tested by its W list only",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "[(&mut self.own[0], [fs.input, fs.output][which], true), (&mut self.w[0], fs.w[which], pointer)]",
+    "planted": "[(&mut self.own[0], [fs.input, fs.output][which], pointer), (&mut self.w[0], fs.w[which], true)]"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "a_phrase_next_to_a_trace_id_tests_the_trace_only",
+    "k_t_and_a_time_range",
+    "the_direct_test_of_a_phrase_with_pointers"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "fast": [
+    "a_filter_that_picks_few_spans_next_to_the_text"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Words(\"p2w1 p2w2 p2w3\")), error_text: None, trace_id: Some(\"t\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_er",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Words(\"k1q2w4\")), error_text: None, trace_id: Some(\"k1\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: No",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Words(\"t2a4w7\")), error_text: None, trace_id: Some(\"t2\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: No",
+   "crates/core/tests/model.rs:3764:9: seed 5000 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 16000000, ind",
+   "crates/core/tests/model.rs:3764:9: seed 5011 cfg Cfg { big_numbers: true, drop_pct: 6, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 16000000, i",
+   "crates/core/tests/model.rs:3764:9: seed 5022 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 1, writer_heap_bytes: 16000000, in",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Words(\"f2a3w9\")), error_text: None, trace_id: Some(\"f2\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: No"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N6",
+  "bug": "a phrase of a field with a pointer is tested in its own text only",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "                        (Kind::Phrase, false) => match lists.phrase(",
+    "planted": "                        (Kind::Phrase, _) => match lists.phrase("
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "a_number_with_no_live_owner_is_an_error",
+    "a_phrase_next_to_a_trace_id_tests_the_trace_only",
+    "escape_variants_han_thai_and_long_words_in_the_direct_test",
+    "no_pieces_and_the_joins_of_a_trace_query",
+    "one_ask_for_a_call_and_the_leases_go_first",
+    "the_direct_test_of_a_phrase_with_pointers",
+    "the_scope_of_a_key",
+    "two_copies_of_one_span_id_and_a_cursor"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "fast": [
+    "a_filter_that_picks_few_spans_next_to_the_text"
+   ],
+   "alloc": [
+    "the_temporaries_are_reserved"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"p2w1 p2w2 p2w3\")), error_text: None, trace_id: Some(\"t\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_e",
+   "crates/core/tests/narrow.rs:537:5: the scan: Err(\"index: Internal error: 'io: the store is damaged: piece 1 of the input of span \\\"a\\\" of trace \\\"t\\\" has no live owner in its trace and hour'\") Err(\"index: Internal error: 'io: the store is damaged: piece 1 of the input of spa",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"j1a2w37 j1a2w38 j1a2w39 j1q3w0 j1q3w1 j1q3w2\")), error_text: None, trace_id: Some(\"j1\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, envi",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: None, error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: Non",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"ccq2w3 ccq2w4 ccq2w5 ccq2w6\")), error_text: None, trace_id: Some(\"cc\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, ta",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"a1a2w37 a1a2w38 a1a2w39 a1q3w0 a1q3w1 a1q3w2\")), error_text: None, trace_id: Some(\"a1\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, envi",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"see\\\\nRefund policy\")), error_text: None, trace_id: Some(\"e0\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None,",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"t1a2w37 t1a2w38 t1a2w39 t1q3w0 t1q3w1 t1q3w2\")), error_text: None, trace_id: Some(\"t1\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, envi",
+   "crates/core/tests/model.rs:3764:9: seed 5004 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:3764:9: seed 5023 cfg Cfg { big_numbers: true, drop_pct: 6, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexing_",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"f2a1w34 f2a1w35 f2a1w36 f2a1w37 f2a1w38 f2a1w39 f2q2w0 f2q2w1 f2q2w2 f2q2w3 f2q2w4 f2q2w5\")), error_text: None, trace_id: Some(\"f2\"), kind: None, model: None, user_id: None, sess",
+   "crates/core/tests/alloc.rs:116:9: assertion `left == right` failed: long: the direct path"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N7",
+  "bug": "holds tests the anchor word alone (no other word is looked for)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                    if j == anchor {\n                        continue;\n                    }\n                    let (mut place, mut rel)",
+    "planted": "                    if j != usize::MAX {\n                        continue;\n                    }\n                    let (mut place, mut rel)"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "a_number_with_no_live_owner_is_an_error",
+    "a_phrase_next_to_a_trace_id_tests_the_trace_only",
+    "escape_variants_han_thai_and_long_words_in_the_direct_test",
+    "the_direct_test_of_a_phrase_with_pointers"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "fast": [
+    "a_phrase_of_10_positions_is_not_looked_for_in_the_stitches",
+    "d_tests_every_word_of_the_phrase"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:537:5: the scan: Err(\"index: Internal error: 'io: the store is damaged: piece 1 of the input of span \\\"a\\\" of trace \\\"t\\\" has no live owner in its trace and hour'\") Err(\"index: Internal error: 'io: the store is damaged: piece 1 of the input of spa",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"p1w5 p3w0\")), error_text: None, trace_id: Some(\"t\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error:",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"see xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"t1q0w5 t1q0w7\")), error_text: None, trace_id: Some(\"t1\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_e",
+   "crates/core/tests/model.rs:3764:9: seed 5014 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Disk, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexi",
+   "crates/core/tests/model.rs:3764:9: seed 5019 cfg Cfg { big_numbers: true, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 16000000, i",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"sbw7 yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"xw0 xw1 xw2 xw3 aw32 aw33 aw34 aw35 aw36 aw37 aw38 aw39 bw0 bw1 bw2 bw3 bw4 bw5 bw6 bw7\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: "
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N8",
+  "bug": "k from the word list of another segment (the first of the searcher)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            match seg.inverted_index(key.field())?.get_term_info(key)? {",
+    "planted": "            match searcher.segment_readers()[0].inverted_index(key.field())?.get_term_info(key)? {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "a_phrase_next_to_a_trace_id_tests_the_trace_only",
+    "escape_variants_han_thai_and_long_words_in_the_direct_test",
+    "one_ask_for_a_call_and_the_leases_go_first",
+    "the_fuel",
+    "two_copies_of_one_span_id_and_a_cursor"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "fast": [
+    "a_filter_that_picks_few_spans_next_to_the_text"
+   ]
+  },
+  "failed_at": [
+   "/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-common-0.27.0/src/file_slice.rs:176:5: assertion failed: end <= orig_range.end",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"f1a2w37 f1a2w38 f1a2w39 f1q3w0 f1q3w1 f1q3w2\")), error_text: None, trace_id: Some(\"f1\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, envi",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"see\\\\nRefund policy\")), error_text: None, trace_id: Some(\"e0\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None,",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Words(\"t2a4w7\")), error_text: None, trace_id: Some(\"t2\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: No",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"a1a2w37 a1a2w38 a1a2w39 a1q3w0 a1q3w1 a1q3w2\")), error_text: None, trace_id: Some(\"a1\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, envi",
+   "crates/core/tests/model.rs:3764:9: seed 5000 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 16000000, ind",
+   "/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-common-0.27.0/src/file_slice.rs:176:5: assertion failed: end <= orig_range.end",
+   "crates/core/tests/model.rs:3764:9: seed 5005 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 61000000, indexing",
+   "/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-common-0.27.0/src/file_slice.rs:169:5: assertion failed: start <= orig_range.end",
+   "crates/core/tests/model.rs:3764:9: seed 5004 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-common-0.27.0/src/file_slice.rs:176:5: assertion failed: end <= orig_range.end",
+   "crates/core/tests/model.rs:3764:9: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"f2a1w34 f2a1w35 f2a1w36 f2a1w37 f2a1w38 f2a1w39 f2q2w0 f2q2w1 f2q2w2 f2q2w3 f2q2w4 f2q2w5\")), error_text: None, trace_id: Some(\"f2\"), kind: None, model: None, user_id: None, sess"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N9",
+  "bug": "a level with an `or` is let into the direct path (a term of a branch is not asked)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/query.rs",
+    "code": " && fl.and.is_empty() && fl.or.is_none() && ",
+    "planted": " && fl.and.is_empty() && "
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "the_scope_of_a_key"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"s1q1w3 s1q1w4 s1q1w5 s1q1w6\")), error_text: None, trace_id: Some(\"s1\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, ta"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N10",
+  "bug": "a `contains` part is let into the direct path (the expansions of the original segment not checked)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/query.rs",
+    "code": "                        (Some(p), None) => nparts.iter_mut().for_each(|v| v.push(p.clone())),",
+    "planted": "                        (Some(p), _) => nparts.iter_mut().for_each(|v| v.push(p.clone())),"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "the_scope_of_a_key"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "fast": [
+    "a_filter_that_picks_few_spans_next_to_the_text"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Contains(\"1q1w\")), error_text: None, trace_id: Some(\"s1\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: N",
+   "crates/core/tests/model.rs:3764:9: seed 5003 cfg Cfg { big_numbers: true, drop_pct: 15, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:3764:9: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:3764:9: seed 5004 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:3764:9: seed 5009 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 61000000, inde",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Contains(\"2a3w1\")), error_text: None, trace_id: Some(\"f2\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: "
+  ],
+  "code_at": "b5579c9"
+ }
+]

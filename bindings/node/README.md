@@ -2,7 +2,11 @@
 
 The Node.js package of Magpie (the Rust crate `magpiedb`): a trace store for AI agents in one folder. Full-text search over span input and output, whole-trace queries, and sums. Built with napi-rs.
 
-Not on npm yet (ANU-23). It will be `npm install magpiedb`, with one `magpiedb-<platform>` package per prebuilt binary.
+```sh
+npm install magpiedb
+```
+
+npm also installs the one `magpiedb-<platform>` package that holds the prebuilt binary for your machine: macOS arm64 and x64, Linux x64 and arm64 with glibc 2.17 or newer. Other systems (Windows, Linux with musl such as Alpine) have no prebuilt binary yet: build from the repository ("Build and test", below).
 
 ## Example
 
@@ -100,6 +104,7 @@ Names are the camelCase names of the `magpiedb` fields (`traceId`, `startedAt`, 
 Rules:
 
 - A field the package does not know is an error, not ignored: a typo like `inputToken` must not lose data or widen a filter. `null` means "not set". So does `NaN`, because JSON turns it into `null`.
+- A string with half of a UTF-16 surrogate pair (`text.slice(0, n)` that cuts an emoji) is stored with U+FFFD for the half, as `TextEncoder` makes it; the rest of the call is stored as it is.
 - Times are Unix milliseconds. A sum, a percentile or a whole-number group key above 2^53 is an error, because a JavaScript number cannot hold it exactly.
 - One writer per folder. Other processes can open it with `{ readOnly: true }`.
 - Call `close()`. It commits what is left and frees the folder.
@@ -111,9 +116,9 @@ Needs Rust (stable) and Node 24.
 ```sh
 cd bindings/node
 npm ci
-npm run build    # release build: magpie.<platform>.node and binding.js
+npm run build    # release build: magpiedb.<platform>.node and binding.js
 npm test         # node --test: test/store.test.mjs and the shared examples (test/examples.test.mjs)
 node ../../bench/node/run.mjs dev   # the 8 benchmark checks; first run `node bench/gen.mjs dev` in the repo root
 ```
 
-`.github/workflows/node-release.yml` (manual run) builds the package for macOS arm64 and x64, and Linux x64 and arm64 (glibc 2.17 or newer), and uploads each as a workflow artifact.
+`.github/workflows/node-release.yml` (manual run) builds the binary for macOS arm64 and x64, and Linux x64 and arm64 (glibc 2.17 or newer), then packs the five npm tarballs with `scripts/pack.mjs` (one per platform in `npm/`, and the main package) and installs them in a new folder as a user does (`scripts/smoke.mjs`). How to publish them: `docs/RELEASE.md` in the repository.

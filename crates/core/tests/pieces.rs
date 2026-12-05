@@ -67,7 +67,7 @@ fn an_empty_text_has_no_value() -> Result<()> {
     st.close()?;
 
     // The files: no document has a value for a text that is empty, and no gap mark is a word of the index.
-    let index = tantivy::Index::open_in_dir(&d).map_err(Error::Index)?;
+    let index = magpiedb::internals::open_index(&d)?;
     let s = index.reader().map_err(Error::Index)?.searcher();
     let field = |n: &str| index.schema().get_field(n).unwrap();
     let (mut docs, mut values) = (0, Vec::new());
@@ -131,7 +131,7 @@ fn a_query_that_ends_with_a_long_word() -> Result<()> {
     st.close()?;
     // The files: the store indexes with the analyzer of the text fields. A text that ends with a long word has the
     // end mark, at the position of that word; no other text has it.
-    let index = tantivy::Index::open_in_dir(&d).map_err(Error::Index)?;
+    let index = magpiedb::internals::open_index(&d)?;
     let s = index.reader().map_err(Error::Index)?.searcher();
     let mut marks = Vec::new();
     for name in ["input", "output", "error"] {
@@ -424,7 +424,7 @@ fn next_piece_survives_a_crash() -> Result<()> {
 
 /// The terms of `r_piece` in the span index of a store folder (no store open).
 fn testing_pointers(d: &std::path::Path) -> Result<u64> {
-    let index = tantivy::Index::open_in_dir(d).map_err(Error::Index)?;
+    let index = magpiedb::internals::open_index(d)?;
     let s = index.reader().map_err(Error::Index)?.searcher();
     let field = index.schema().get_field("r_piece").unwrap();
     let mut n = 0;
@@ -456,7 +456,7 @@ fn the_option_makes_pointers_and_changes_no_answer() -> Result<()> {
         let spans: Vec<String> = st.get_trace("t")?.iter().map(|s| serde_json::to_string(s).unwrap()).collect();
         let counts = (st.count(&text(Text::phrase("word7 word14")))?, st.count(&text(Text::words("word1")))?, st.span_count());
         drop(st);
-        let index = tantivy::Index::open_in_dir(&d).map_err(Error::Index)?;
+        let index = magpiedb::internals::open_index(&d)?;
         let s = index.reader().map_err(Error::Index)?.searcher();
         // off: every field of pieces (schema 10 and 11) is empty: no term, no column value, no stored value
         let mut new_fields = 0;
@@ -522,7 +522,7 @@ fn each_index_alone_refuses_another_schema() -> Result<()> {
         let old = change_payload(&meta, |p| p["schema_version"] = 9.into());
         for read_only in [false, true] {
             let e = Store::open(&d, Options { read_only, ..manual() }).err().unwrap_or_else(|| panic!("{} with schema 9 opened (read_only {read_only})", meta.display()));
-            assert!(e.to_string().contains("format version 9, and this build of magpiedb reads format version 13"), "{}: {e}", meta.display());
+            assert!(e.to_string().contains("format version 9, and this build of magpiedb reads format version 14"), "{}: {e}", meta.display());
         }
         std::fs::write(&meta, old)?;
     }
@@ -534,29 +534,30 @@ fn each_index_alone_refuses_another_schema() -> Result<()> {
     Ok(())
 }
 
-/// Schema 12, the format before this build's (schema 13, D282), is refused when ONE index has it, whichever it is,
-/// by every way to open a store: a writer, a read-only store, and a store on two folders (`Store::open_on`). Each
-/// names schema 12. (`each_index_alone_refuses_another_schema` does this for schema 9 and has no `open_on`; the
-/// test in `tests/scores.rs` changes both indexes to schema 12 at once; the record `store.json` with schema 12:
-/// `a_refused_open_changes_nothing` in `tests/compat.rs`.) No store is migrated (D211, D255): Magpie has no release
-/// yet.
+/// Schema 13, the format before this build's (schema 14: packed postings and positions files, D-s2-1), is refused
+/// when ONE index has it, whichever it is, by every way to open a store: a writer, a read-only store, and a store on
+/// two folders (`Store::open_on`). Each names schema 13. (`each_index_alone_refuses_another_schema` does this for
+/// schema 9 and has no `open_on`; the test in `tests/scores.rs` changes both indexes to schema 13 at once; the record
+/// `store.json` with schema 13: `a_refused_open_changes_nothing` in `tests/compat.rs`; a whole store of schema 13,
+/// plain files and every number 13: `a_store_of_schema_13_is_refused_and_not_changed` in `tests/packed.rs`.) No store
+/// is migrated (D211, D255): Magpie has no release yet.
 #[test]
-fn schema12_rejected_per_index_and_open_api() -> Result<()> {
-    let d = dir("schema-12-refused");
+fn schema13_rejected_per_index_and_open_api() -> Result<()> {
+    let d = dir("schema-13-refused");
     let st = Store::open(&d, manual())?;
     st.write(few("t", 0, 3))?;
     st.close()?;
     let folder = |p: std::path::PathBuf| tantivy::directory::MmapDirectory::open(p).unwrap();
     for meta in [d.join("meta.json"), d.join("traces").join("meta.json")] {
-        let old = change_payload(&meta, |p| p["schema_version"] = 12.into());
+        let old = change_payload(&meta, |p| p["schema_version"] = 13.into());
         let refusals = [
             ("a writer", Store::open(&d, manual()).err()),
             ("a read-only store", Store::open(&d, Options { read_only: true, ..manual() }).err()),
             ("open_on", Store::open_on(folder(d.clone()), folder(d.join("traces"))).err()),
         ];
         for (how, e) in refusals {
-            let e = e.unwrap_or_else(|| panic!("{how} opened a store whose {} says schema 12", meta.display()));
-            assert!(e.to_string().contains("format version 12, and this build of magpiedb reads format version 13"), "{how}, {}: {e}", meta.display());
+            let e = e.unwrap_or_else(|| panic!("{how} opened a store whose {} says schema 13", meta.display()));
+            assert!(e.to_string().contains("format version 13, and this build of magpiedb reads format version 14"), "{how}, {}: {e}", meta.display());
         }
         std::fs::write(&meta, old)?;
     }
@@ -609,7 +610,7 @@ fn schema12_keeps_no_fieldnorms_and_no_terms_of_range_fields() -> Result<()> {
 
     let range_only = ["started_at", "tr_started_at", "ss_started_at", "ru_hour", "sc_value"];
     for folder in [d.clone(), d.join("traces")] {
-        let index = tantivy::Index::open_in_dir(&folder).unwrap();
+        let index = magpiedb::internals::open_index(&folder).unwrap();
         let schema = index.schema();
         for name in range_only {
             let entry = schema.get_field_entry(schema.get_field(name).unwrap());
@@ -689,7 +690,7 @@ fn schema13_keeps_no_terms_of_parent_and_root_ids() -> Result<()> {
     // (index, field, what it must be, the count of documents with a value)
     let checks = [(".", "parent_span_id", "stored", 5u64), ("traces", "tr_root_span_id", "column", 3), ("traces", "tr_id", "terms", 3)];
     for (folder, name, what, docs) in checks {
-        let index = tantivy::Index::open_in_dir(d.join(folder)).unwrap();
+        let index = magpiedb::internals::open_index(d.join(folder)).unwrap();
         let schema = index.schema();
         let field = schema.get_field(name).unwrap();
         let entry = schema.get_field_entry(field);
@@ -865,7 +866,7 @@ fn same_reads(when: &str, got: &[(String, String)], want: &[(String, String)]) {
 /// For each text field of the span index of a store: how many live documents have 2 values or more, and how
 /// many have end bytes. [input, output].
 fn values_in_the_files(d: &std::path::Path) -> Result<([usize; 2], [usize; 2])> {
-    let index = tantivy::Index::open_in_dir(d).map_err(Error::Index)?;
+    let index = magpiedb::internals::open_index(d)?;
     let s = index.reader().map_err(Error::Index)?.searcher();
     let field = |n: &str| index.schema().get_field(n).unwrap();
     let (mut many, mut ends) = ([0; 2], [0; 2]);
@@ -997,7 +998,7 @@ fn a_cut_text_reads_back_everywhere() -> Result<()> {
 
 /// (field, word, span id, position) of every entry of the text fields in the span index of a store.
 fn entries(d: &std::path::Path) -> Result<std::collections::BTreeSet<(&'static str, String, String, u32)>> {
-    let index = tantivy::Index::open_in_dir(d).map_err(Error::Index)?;
+    let index = magpiedb::internals::open_index(d)?;
     let s = index.reader().map_err(Error::Index)?.searcher();
     let mut out = std::collections::BTreeSet::new();
     for seg in s.segment_readers() {
@@ -1134,7 +1135,7 @@ fn the_columns_say_what_the_document_has() -> Result<()> {
     st.upsert(spans[..10].to_vec())?;
     st.close()?;
     let limit = next_piece(&d)[0];
-    let index = tantivy::Index::open_in_dir(&d).map_err(Error::Index)?;
+    let index = magpiedb::internals::open_index(&d)?;
     let s = index.reader().map_err(Error::Index)?.searcher();
     let field = |n: &str| index.schema().get_field(n).unwrap();
     let mut cutter = internals::Cutter::new(internals::TARGET);
@@ -1529,9 +1530,10 @@ fn pointer_only_refund_policy() -> Result<()> {
     assert_eq!(count(Text::phrase(format!("refund policy {}", long_word()))), 3);
     assert_eq!(count(Text::prefix(format!("refund pol {}", long_word()))), 3);
     // 7 cut texts: each query with one part read each once, the one with two parts twice, with the switch on; the
-    // output of "out" is the input of "in" (a text of pointers since change 3b-2): the scan reads it with the switch
-    // off too
-    assert_eq!(testing::scan_read(&st)[0] - read, 7 * 14 + 14);
+    // output of "out" is the input of "in" (a text of pointers since change 3b-2): with the switch off the fast
+    // search answers it (gate 4), but for the 5 queries of `contains` and `prefix` with several words (gate 5),
+    // which the scan answers
+    assert_eq!(testing::scan_read(&st)[0] - read, 7 * 14 + 5);
     st.close()?;
     std::fs::remove_dir_all(&d)?;
     Ok(())
@@ -1628,7 +1630,10 @@ fn the_scan_reads_each_cut_text_whole() -> Result<()> {
         Ok(std::array::from_fn(|i| after[i].wrapping_sub(before[i])))
     };
     testing::scan_search(&st, false); // (a test may have left the switch of this thread on)
-    assert_eq!(read(&text(Text::words("w1")))?, sums(&pointed), "the switch is off: the texts with a pointer");
+    assert_eq!(read(&text(Text::words("w1")))?, [0; 3], "the switch is off: the fast search answers (gate 4)");
+    let budget = testing::state_budget(&st, 1);
+    assert_eq!(read(&text(Text::words("w1")))?, sums(&pointed), "the fast search has no room: the scan reads the texts with a pointer");
+    testing::state_budget(&st, budget);
     testing::scan_search(&st, true);
     for t in [Text::words("w1"), Text::phrase("refund policy"), Text::contains("fund pol"), Text::prefix("ref"), Text::contains("und")] {
         assert_eq!(read(&text(t.clone()))?, once, "{t:?}: one part reads each live cut text once, whole");

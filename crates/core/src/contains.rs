@@ -48,17 +48,21 @@ fn closed(word: &str) -> bool {
     cs.next().is_some_and(|c| is_cjk(c) || is_pair(c) && cs.next().is_some())
 }
 
+/// The pattern of one word: letters may come before it (`before`) and after it (`after`), unless no longer word
+/// can hold it (`closed`). Also the pattern of the fast search of one word (fast.rs `Within`).
+pub(crate) fn pattern(word: &str, before: bool, after: bool) -> String {
+    let any = |open: bool| if open && !closed(word) { ".*" } else { "" };
+    // the word itself has no sign in it, but a pattern must never depend on that
+    format!("{}{}{}", any(before), wildcard_query_to_regex_str(word), any(after))
+}
+
 /// The query for `words` ((position, word), as the tokenizer makes them from the text; not empty) in one field.
 /// A word of the first position may be the end of a longer word (only with `inside`), a word of the last position
 /// may be the start of one. The words between are whole words. All at their positions, as in a phrase.
 pub(crate) fn query(field: Field, words: &[(usize, String)], inside: bool) -> Result<Box<dyn Query>> {
     let first = words.iter().map(|w| w.0).min().unwrap_or(0);
     let last = words.iter().map(|w| w.0).max().unwrap_or(0);
-    let pattern = |(pos, word): &(usize, String)| {
-        let any = |open: bool| if open && !closed(word) { ".*" } else { "" };
-        // the word itself has no sign in it, but a pattern must never depend on that
-        format!("{}{}{}", any(inside && *pos == first), wildcard_query_to_regex_str(word), any(*pos == last))
-    };
+    let pattern = |(pos, word): &(usize, String)| pattern(word, inside && *pos == first, *pos == last);
     let bad = |e: tantivy::TantivyError| Error::InvalidQuery(format!("text: {e}"));
     if let [one] = words {
         return Ok(Box::new(RegexQuery::from_pattern(&pattern(one), field).map_err(bad)?));

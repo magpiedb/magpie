@@ -934,6 +934,8 @@ impl Store {
     pub fn find_traces(&self, tq: &TraceQuery) -> Result<TraceList> {
         // The depth rule: the filter, and the span conditions of the query itself (each is one level).
         check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(tq.root.iter().chain(&tq.any_span).map(|c| (Levels::Span(c), 1))), "")?;
+        // One call: every span join it builds shares one search budget, direct budget and fuel (gate 4b, D191).
+        let (_scope, _) = crate::fast::ask_scope(&self.scan.reader);
         let after = tq.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACES, tq.sort)).transpose()?;
         let none = || TraceList { count: 0, traces: vec![], next_cursor: None };
         // Summaries and scores are in the traces index, spans in the span index; both at one commit.
@@ -1287,6 +1289,8 @@ impl Store {
     /// that is not whole hours, any percentile.
     pub fn aggregate_query(&self, q: &AggregateQuery) -> Result<Vec<GroupRow>> {
         q.filter.check_depth()?;
+        // One call: its queries (the filter and the edges of its hours) share one budget and fuel (gate 4b, D191).
+        let (_scope, _) = crate::fast::ask_scope(&self.scan.reader);
         let (filter, metrics) = (&q.filter, &q.metrics);
         let bad = |m: String| Err(Error::InvalidQuery(m));
         if matches!(q.group_by, GroupBy::Time { bucket_ms } if bucket_ms <= 0) {
@@ -1394,7 +1398,17 @@ impl Store {
     pub(crate) fn build(&self, fl: &Filter) -> Result<Box<dyn Query>> {
         let fs = &self.fields;
         let scan = self.scan.on.load(std::sync::atomic::Ordering::Relaxed);
+        // The call that builds this query (gate 4b, D191): one search budget, direct budget and fuel for all of it.
+        let (_scope, ask) = crate::fast::ask_scope(&self.scan.reader);
         let mut must: Vec<Box<dyn Query>> = Vec::new();
+        // The KEYS of the level (gate 4b, D188): its positive term conditions, the same `Term` as each `TermQuery`.
+        let mut keys: Vec<Term> = Vec::new();
+        // The text parts of `text` for the direct path: one word or a phrase each (None: a `contains` or `prefix`).
+        let mut nparts: Option<Vec<std::sync::Arc<crate::fast::Part>>> = fl.text.as_ref().map(|_| Vec::new());
+        // The text conditions go LAST in the AND (docs/DESIGN-PIECES.md 6.1): Tantivy does not ask a later query
+        // for a segment where an earlier one has no document (F51), so a segment that the other conditions rule
+        // out costs no text search, and no part of the reader state of the fast search.
+        let mut texts: Vec<Box<dyn Query>> = Vec::new();
         for (text, fields) in [(&fl.text, &[fs.input, fs.output][..]), (&fl.error_text, &[fs.error][..])] {
             let Some(text) = text else { continue };
             // A phrase is one part. Words: each part between spaces is a phrase of its own (see `Text`).
@@ -1405,7 +1419,7 @@ impl Store {
                 Text::Contains(t) => (t, vec![t], Some(true)),
                 Text::Prefix(t) => (t, vec![t], Some(false)),
             };
-            let before = must.len();
+            let before = texts.len();
             for part in parts {
                 let words = tokenize(part); // (position, word): dropped long words leave a gap in positions
                 // The size limit: it bounds the work of one query.
@@ -1441,16 +1455,25 @@ impl Store {
                 // The input and the output: the same query, and a span with a pointer in the field (with the test
                 // switch of the scan: with a recipe) is answered by a scan of its whole text (scan.rs). A segment
                 // with no such span: today's query alone. `error` is never cut.
+                // The fast search of pieces (fast.rs, gate 4): the same part for both text fields.
+                let fast = crate::fast::Part::new(&words, inside, ask.clone()).map(std::sync::Arc::new);
+                // `text` (two fields): one word or a phrase can take the direct path; a `contains` or `prefix` cannot.
+                if fields.len() == 2 {
+                    match (&fast, inside) {
+                        (Some(p), None) => nparts.iter_mut().for_each(|v| v.push(p.clone())),
+                        _ => nparts = None,
+                    }
+                }
                 let in_field = |fld: &Field| -> Result<Box<dyn Query>> {
                     let which = [fs.input, fs.output].iter().position(|cut| cut == fld);
                     Ok(match which {
-                        Some(which) => Box::new(crate::scan::Scan { today: today(*fld)?, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone() }),
+                        Some(which) => Box::new(crate::scan::Scan { today: today(*fld)?, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone(), fast: fast.clone() }),
                         None => today(*fld)?,
                     })
                 };
-                must.push(any_of(fields.iter().map(in_field).collect::<Result<_>>()?));
+                texts.push(any_of(fields.iter().map(in_field).collect::<Result<_>>()?));
             }
-            if must.len() == before {
+            if texts.len() == before {
                 return Err(Error::InvalidQuery(format!("text {raw:?} has no searchable words")));
             }
         }
@@ -1467,6 +1490,7 @@ impl Store {
         ] {
             if let Some(v) = v {
                 must.push(term(field, v));
+                keys.push(Term::from_field_text(field, v));
             }
         }
         for (path, v) in &fl.attributes {
@@ -1490,12 +1514,15 @@ impl Store {
                 }
                 other => return Err(Error::InvalidQuery(format!("attribute {path:?}: value must be a string, number or boolean, got {other}"))),
             }
+            keys.push(t.clone());
             must.push(Box::new(TermQuery::new(t, IndexRecordOption::Basic)));
         }
         if let Some(e) = fl.has_error {
+            keys.push(Term::from_field_bool(fs.has_error, e));
             must.push(Box::new(TermQuery::new(Term::from_field_bool(fs.has_error, e), IndexRecordOption::Basic)));
         }
         if fl.root_only {
+            keys.push(Term::from_field_bool(fs.is_root, true));
             must.push(Box::new(TermQuery::new(Term::from_field_bool(fs.is_root, true), IndexRecordOption::Basic)));
         }
         must.extend(time_range(fs.started_at, fl.from, fl.to));
@@ -1505,9 +1532,19 @@ impl Store {
         if let Some(any) = &fl.or {
             must.push(any_of(any.iter().map(|c| self.build(c)).collect::<Result<_>>()?));
         }
+        must.extend(texts);
         let not = fl.not.as_deref().map(|n| self.build(n)).transpose()?;
         // The span index holds spans only: "not" takes from all of its documents.
-        Ok(all_of(must, not.into_iter().collect(), Box::new(AllQuery)))
+        let whole = all_of(must, not.into_iter().collect(), Box::new(AllQuery));
+        // Gate 4b (D188): a FLAT level with a text of one word or a phrase and a key is narrowed; every other shape,
+        // and the test switch of the scan (the reference), is today's query.
+        let flat = fl.error_text.is_none() && fl.and.is_empty() && fl.or.is_none() && fl.not.is_none();
+        match nparts {
+            Some(parts) if flat && !scan && !keys.is_empty() && !parts.is_empty() => {
+                Ok(Box::new(crate::narrow::Narrow { keys, range: (fl.from, fl.to), parts, whole, fields: *fs, state: self.scan.clone(), ask }))
+            }
+            _ => Ok(whole),
+        }
     }
 
     /// The saved-sum rows of whole hours `[lo, hi)` that match the kind and model conditions of `fl`

@@ -552,6 +552,8 @@ fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
         st.commit()?;
     }
     testing::scan_batch_bytes(&stores[0], 300);
+    // The fast search (gate 4) has no room: every segment with a pointer falls back to the scan of change 3b-1.
+    testing::state_budget(&stores[0], 1);
     for on in [false, true] {
         testing::scan_search(&stores[0], on);
         testing::scan_batches(&stores[0]);
@@ -591,6 +593,8 @@ fn scan_workspace_larger_than_budget() -> Result<()> {
         st.commit()?;
     }
     testing::OWNER_CACHE.set(Some(1 << 10));
+    // The fast search (gate 4) has no room: the segment falls back to the scan of change 3b-1.
+    testing::state_budget(&stores[0], 1);
     let f = text(Text::phrase("words own7 words the"));
     let before = testing::owner_counts(&stores[0]);
     assert_eq!(stores[0].count(&f)?, 1);
@@ -636,6 +640,9 @@ fn parallel_segment_fallback_releases_query_leases() -> Result<()> {
     }
     let segments = stores[0].segments()?.iter().filter(|s| s.index == "spans").count();
     assert!(segments >= 2, "{segments} segments");
+    // The fast search (gate 4) has no room: every segment falls back to the scan (its form with cells of the fast
+    // search: tests/fast.rs).
+    testing::state_budget(&stores[0], 1);
     let before = testing::scan_turns(&stores[0]);
     for t in [Text::phrase("of part3 and then piece2"), Text::words("piece1 then"), Text::contains("ece3 of par"), Text::prefix("part5 and")] {
         let f = text(t.clone());
@@ -663,6 +670,8 @@ fn a_waiting_scan_gets_its_turn() -> Result<()> {
     ];
     put(&stores[0], &spans, true, false)?;
     stores[0].commit()?;
+    // The fast search (gate 4) has no room: the segment falls back to the scan.
+    testing::state_budget(&stores[0], 1);
     let st = std::sync::Arc::new(stores);
     let hold = std::sync::Arc::new(testing::Hold::default());
     struct LetGo(std::sync::Arc<testing::Hold>);

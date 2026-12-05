@@ -1,0 +1,26 @@
+samples under holds: 9141 of 19384 samples of work (9.9 us of 21.0 us)
+ 67.7%    6.7 us  places of a word in an owner
+         19.9%    2.0 us  open a cursor (LOOK, the head of positions, OPEN)
+         16.9%    1.7 us  seek (Cursor::seek)
+         15.6%    1.5 us  its own code
+          9.7%    1.0 us  hash maps (the memos of places, pieces, cursors)
+          2.8%    0.3 us  allocation
+          2.0%    0.2 us  positions (Cursor::positions)
+          0.9%    0.1 us  the allowance and the room (pay, grow, room_in, map_room)
+ 18.6%    1.8 us  the walk of holds itself (runs, hits, binary searches)
+         10.1%    1.0 us  its own code
+          2.8%    0.3 us  open a cursor (LOOK, the head of positions, OPEN)
+          1.5%    0.1 us  allocation
+          1.3%    0.1 us  column reads (values_for_doc, first)
+          1.2%    0.1 us  the allowance and the room (pay, grow, room_in, map_room)
+          0.9%    0.1 us  hash maps (the memos of places, pieces, cursors)
+          0.6%    0.1 us  seek (Cursor::seek)
+ 12.6%    1.2 us  piece ends of an owner (piece_at: VALUES of o)
+          7.4%    0.7 us  its own code
+          3.0%    0.3 us  hash maps (the memos of places, pieces, cursors)
+          1.0%    0.1 us  column reads (values_for_doc, first)
+          0.8%    0.1 us  allocation
+  0.7%    0.1 us  the owner of a piece (piece_of: a binary search in the map)
+          0.6%    0.1 us  its own code
+  0.2%    0.0 us  anchor index: the places of the anchor in each owner, their pieces, the sort
+  0.1%    0.0 us  owner map: the trace's list in each segment, the hour, the own runs, the sort
