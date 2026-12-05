@@ -1,0 +1,41 @@
+    Finished `release` profile [optimized] target(s) in 0.18s
+     Running tests/ids.rs (target/release/deps/ids-ec13b67572b88210)
+
+running 8 tests
+test the_bound_holds_at_every_stop ... ok
+test a_stop_makes_nothing_and_the_fuel_pays_the_making ... ok
+the largest block of the dictionary: 4030 bytes; a zstd context: 95984 bytes
+test the_decode_of_a_trace_id_is_reserved_with_its_context ... ok
+test the_kept_ids_are_reserved_and_follow_a_merge ... ok
+the whole answer of 41 traces with pointers, other ids of 66 bytes: 41 spans tested, the largest block of the dictionary 4025 bytes, the preflight of the column 2048, the search count reached 776891; other ids of 3,000 bytes: 41, 6007, 2048, 779367
+test the_ids_of_the_whole_answer_keep_the_room_of_an_id_not_of_a_block ... ok
+test the_trace_id_column_is_kept ... ok
+the whole answer tested 6 spans with the default search budget, 0 with 64 KiB (a zstd context: 95984 bytes); the phrase "cw880 cw881 cw882 cw883 cw884 cw885 cw886 cw887 cw888 cw889 cw890 cw891" is in 15 spans
+test the_whole_answer_reserves_the_decode_of_a_trace_id ... ok
+40000 trace ids and one chat: in time order the preflight of their column is 12160 bytes and the whole answer's search count reached 354379; mixed: 2048 and 344267
+test the_whole_answer_reserves_the_open_of_the_column_of_trace_ids ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.95s
+
+exit 0
+    Finished `release` profile [optimized] target(s) in 0.05s
+     Running unittests src/lib.rs (target/release/deps/magpiedb-72d4641add180dc1)
+
+running 1 test
+a load of a trace in 3 of 3 segments holds 617038 bytes: the cold word lists 478264, the list of segments 8880, its lists of documents 104598, its columns 25296
+test load::tests::a_load_holds_what_its_open_reserved ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 135 filtered out; finished in 0.40s
+
+exit 0
+    Finished `release` profile [optimized] target(s) in 0.06s
+     Running tests/gate6_load.rs (target/release/deps/gate6_load-119744b738cf5e65)
+
+running 1 test
+blocks of 16 KiB, lz4: 112 loads admitted, 122 refused for their limit
+blocks of 16 KiB, zstd: 112 loads admitted, 122 refused for their limit
+test small_blocks_mixed_traces_and_deletes_stay_inside_the_reservation ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 2.53s
+
+exit 0

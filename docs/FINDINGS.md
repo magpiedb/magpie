@@ -7630,3 +7630,153 @@ A fifth, found by the core suite on the code with the fixes (two test threads; c
 - A text with very many different words loses every pointer. Its words do not fit the word cache (16 MiB inside W), so the plan writes it as own text (count 2), by design (D-g6w-4). Before the fixes, a text of 345,000 different words of 5 bytes (2.07 MB) and one of 160,000 of 31 bytes (5.12 MB, as a base64 image a chat sends again) lost every pointer (`probes-run2-4cec871.txt`); with the growth by steps both fit (above). The smallest count of different words that loses them on the code of now is NOT MEASURED: it depends on the length of the words and on what the cache held before. For the integration: measure it, show the counts of the budget (count 2) in the store's stats, and plan the W of such a text without the cache (a measured loss needs a plan to win).
 - A commit after every call when the traces of ONE call hold three quarters of W. W set to 1 MiB by the test hook: 25 calls to the same 12 traces gave 25 commits for room, 0 traces evicted, and all 12 tables stopped learning (`probes-run1-4cec871.txt`, R3; the same at `8ecb59e`, `review-fix-probes-r3r6.txt`): the check runs right after the call, while its traces are pending, so nothing can be evicted. At most one commit a call (no loop). With W of 128 MiB that needs about 96 MiB of tables in the traces of one call; by the review's count from the source (not measured), about 400 MB of own text in one call, for example 100 traces of 4 MB each in every batch.
 
+## F102. Pieces, gate 6 integrated: the four parts joined into one design of the memory budgets (W 128 MiB for the writer, S 64 MiB for the scan, R 64 MiB for the reader), and proved on the joined code
+
+**Status: BUILT and TESTED on the joined code; NOT TIMED; the default of `pieces` is NOT decided.** Date: 2026-12-05. Base: `main` at `4ac8f75`, then `main` at `1db7755` merged. Branch `t3/gate6`. Decisions D347 to D359 (`docs/PLAN.md`). While the work ran, this section was named F-g6, the section of steps 1 and 2 (now F101) F-g6-writer, and the decisions D-g6-1 to D-g6-13 (in that order: D-g6-1 is D347, D-g6-13 is D359): the result files and the commit messages keep those names. Every number here is a count of bytes or of events on one Mac shared with other agents. No time in this section is a result: the timing window of gate 6 (`docs/gate6/acceptance.md`, `bench/gate6/run.py`) runs later on a quiet machine. Raw files: `results/gate6/` (logs as `.txt`: the root `.gitignore` drops `*.log`). The proof runs of sections 5, 7 and 8 and of the first table of section 6 were made at `01ad178`. The commits after it add tests (for three planted bugs that no test caught, section 7, and one test of the review of step 3), change comments (one of the review; the names of the decisions), merge `main` at `1db7755` (F99, F100: in the engine a test hook of a commit and one helper), and add the docs and the result files. The suites, the server, the crash test and the check of the workspace ran again on the merged tree, `bf27518` (the second table of section 6). Folders of this Mac are written as names in the logs (`<repo>`, `<scratch>`, `<notes>`, `<home>`).
+
+**In plain words.** Gate 6 gives the memory of pieces a limit in bytes. It was built in four parts on four branches: the byte accounts and the writer's budget W (F101), the bounded reload of a trace's table (F91), the streaming scan (`docs/gate6/scan-findings.md`), and the rules and the runner of the timing window (`docs/gate6/acceptance.md`, `docs/gate6/evidence.md`). Each part was tested alone, and they did not fit: the reload was written against a stand-in of the accounts, it kept the facts of a loaded trace inside W while the writer kept facts outside, the writer took a fixed 32 MiB of W before each load, and the store still had the old scan next to the new one. This section is the join: one set of accounts, one owner for each byte, one scan, and the tests of all four parts on the joined code. With pieces on, a real load of `small` (809,982 spans) held at the most 102,055,322 bytes in W (limit 134,217,728) with no late charge and no forced charge, and 24 of 24 queries and the whole export were equal to pieces off.
+
+### 1. The parts and the merges
+
+| Part | Branch, head | Merge | What git could not merge alone |
+|---|---|---|---|
+| Steps 1 and 2: the accounts, W | `t3/gate6-writer-memory-budget` `f1e7a74` | `e563a19` | `docs/FINDINGS.md`, `docs/PLAN.md`: both sides kept (main's F94 to F98, D-322 and D-FULL first, then F101 and D-g6w-1 to 6) |
+| Step 3: the bounded reload | `t3/bounded-piece-reload` `63deea8` | `e325453` | `store.rs` `Writer::load`: both sides kept for the moment (step 2's fixed window and its phase mark, step 3's `load_in` in its stand-in sublimit), joined in `5accce0`; `docs/FINDINGS.md` (F91 put before F92); `docs/PLAN.md` and `agent-pieces.md` (both sides kept); `docs/PRODUCT.md` (main's line, with the reload clause of step 3) |
+| Step 4: the streaming scan | `t3/bounded-streaming-piece-scan` `74a9e16`, then its final `d080bd6` | `42ce66b`, `87370ff` | nothing (`lib.rs` merged by git) |
+| Steps 0 and 5: the rules and the runner | `t3/gate6-harness-acceptance` `0adef3f` | `0f00a00` | nothing (`bench/AGENTS.md`, `docs/agents/lessons.md`, `stress/src/main.rs` merged by git) |
+
+`main` at `1db7755` came in with the merge `bf27518` (`docs/FINDINGS.md`: main's F99 and F100 first, then F101; `docs/PLAN.md`: main's row D341, then the rows of gate 6; both sides kept). No rebase and no force. After the four merges: `5accce0` (the join of W and the reload), `8f7cacd` (one scan), `c2d0df1` (three memory gaps), `01ad178` (T22).
+
+### 2. The join of W and the reload (D347 to D351)
+
+Four tests were written first and seen to fail on the merge before the join (`results/gate6/failing-first-handoff-move_to.txt`, `results/gate6/failing-first-join-0f00a00.txt`):
+
+| What | The test | Before the join | After |
+|---|---|---|---|
+| The handoff of a load into W cannot be refused (D347) | `piece_memory::tests::the_handoff_of_a_load_cannot_be_refused` | with `Lease::move_to`: refused, asked 60 bytes, room 0 (W held those bytes already) | `Lease::leave_sub`: nothing is asked; `move_to` is deleted |
+| A load is refused whole or published whole at every refusal of W | `gate6_writer::a_load_is_refused_whole_or_published_whole_at_every_refusal_of_w` | fails: "a load asks W as it needs: 1 admissions" (the one fixed take of 32 MiB), and W kept the bytes of its tables | passes: W refuses from its k-th admission on, for every k, and each load is refused whole or published whole |
+| A store with a small W still loads (D350) | `gate6_writer::a_store_with_a_small_w_still_loads` | W of 4 MiB: loaded 0, refused 1 for the limit (the fixed take of 32 MiB cannot fit) | loaded 1, refused 0 |
+| The tables of a load are in W once, and its facts are not (D348, D349) | `gate6_writer::the_tables_of_a_load_are_in_w_once_and_its_facts_are_not` | W held 508,277 bytes where its tables pay 15,872 | equal |
+
+The stand-in `load/bytes.rs` is deleted: a load reserves in the accounts of `piece_memory.rs`, in the reload sublimit of W (32 MiB, of the phase `Load`). The tables of a load are W's own from their birth (`load::Stage::give`, `plan::Tables::of_load`). The facts of a loaded trace go to the fact cache at publication, outside W, as the facts of a written trace (`store::publish`). One rule counts a table (`piece_memory::table_bytes`), and one recorder checks the tests of W and of a load (`tests/gate6_support`).
+
+### 3. One scan (D352)
+
+Step 4's patch wired the streaming scan into the store and kept the old scan of whole texts behind a test switch. The old scan has no bound of memory, so it is no way of the product: `scan.rs` gives the candidates of a segment to `scan_stream::Part`; the old scan is `scan_reference.rs`, built only for tests; `tests/scan_memory.rs` is deleted (its result file stays: F67 names it). A new test, `gate6_scan::the_scan_of_the_store_keeps_a_list_of_its_matches_only_for_a_scorer`, failed on the patch alone: a count made a scorer, and the scorer kept 1 list of the matches of its segment (`results/gate6/failing-first-scan-ways-0f00a00-patch.txt`). Now a count and a walk stream.
+
+### 4. The items of the reviews: what was fixed (each seen to fail first)
+
+`results/gate6/failing-first-item6-87370ff.txt` has the three tests on the tree without the fixes (all fail), `results/gate6/item6-after-01ad178.txt` the same tests with them.
+
+| Item | Before | After | Test |
+|---|---|---|---|
+| W over-counts small traces (M3 of the review of steps 1 and 2; D355) | 1,000 traces of one small span: W reserved 7,552 bytes a trace, the tables held 3,264 (0.43 in use) | 1,865 reserved, 1,657 held (0.89) | `gate6_writer::w_counts_what_the_tables_of_a_small_trace_hold` |
+| The whole answer of gate 4 decodes trace ids with no reservation (D353) | with a search budget of 64 KiB (under one zstd context of 95,984 bytes) the whole answer still tested 2 spans | 0 spans tested (it stops for room, the scan answers); 6 with the default budget; the answers are the control's | `ids::the_whole_answer_reserves_the_decode_of_a_trace_id` |
+| The kept numeric columns do not reserve their copy on S3 (D354) | the seven files hold 67,834 bytes, kept as owned copies; the lease was 65,664 (a preflight of 57,344) | lease and estimate 133,498; the column of trace ids: 731,357 bytes in the file, lease 741,597 | `ids_owned::an_owned_read_of_the_column_of_trace_ids_is_reserved` |
+| The fixed 9,216 bytes for the open of the column of trace ids are too small on a large segment (the re-check of gate 4) | (gate 4c, D302, put the open under a preflight; no test had a large segment with ids in time order) | 200,000 spans, 25,000 ids in time order: the open allocates 36,504 bytes, its estimate is 52,096; the whole answer reserves the same preflight (`look_ids`) | `alloc_cols::the_preflight_and_the_open_of_a_kept_column` (T22) |
+
+### 5. The documents handed to Tantivy are counted apart: that hides no memory (D356)
+
+The F69 tests check the writer thread against W without the documents that the writer makes for the index (`Phase::Docs`), because how long a document waits in Tantivy's queue depends on the machine (F101). The question of the integration: does that split hide memory of pieces? The two F69 loads on the joined code, with every kind of block printed, pieces off and on in the same run (`results/gate6/f69-01ad178.txt`; MB of 10^6 bytes; the blocks are counted by the kind of thread that MADE them):
+
+| Case | pieces | the process at its most | writer thread, no documents | documents (made by the writer thread) | Tantivy's indexing threads | every other thread | W high water |
+|---|---|---|---|---|---|---|---|
+| 100 texts of 1.2 MB, 4,490 pieces each (240 MB in one call) | off | 271.5 | 5.5 | 0 | 238.8 | 242.5 | - |
+| | on | 541.7 | 126.3 | 34.1 | 173.7 | 541.7 | 133,127,502 |
+| one text of 60 MB, 5 million different words | off | 1,249.5 | 5.2 | 0 | 1,186.8 | 120 | - |
+| | on | 1,301.3 | 22 | 154.4 | 1,230.2 | 271.8 | 24,058,852 |
+
+- Nothing is hidden: the documents, Tantivy's threads and the other threads are printed and are part of the process number, on and off. `late` 0 and never over a reservation (-52) in both cases with pieces on; the export and the counts equal to pieces off.
+- The writer thread without documents stays inside W plus its slack (the check of the test): 126.3 MB and 22 MB.
+- The documents: 34.1 MB and 154.4 MB at their most. Their bound is not W and not Tantivy's heap. By the source (tantivy 0.27 `indexer/index_writer.rs`): the channel to the indexing threads holds at most 10,000 entries (`PIPELINE_MAX_SIZE_IN_DOCS`), and the memory budget is checked after each group of documents is indexed, so it bounds the segment in work, not the queue. The bound is the store's own, with pieces on and off: the writer commits when the text handed over since the last commit reaches `Options::max_queued_bytes` (256 MiB by default), and a commit drains the queue. LIMIT: the document of a cut text can be larger than its text (154.4 MB for the text of 60 MB: its text was written as own text for room, count 2 of W); a byte bound of the queue is not built.
+- Where the process number of the first case comes from (the review of steps 1 and 2 asked for one measure by kind of thread of this case, to close its OPEN on memory that was not explained): with pieces on the blocks made by the other threads hold 541.7 MB at their most, the same number as the process at its most, against 242.5 MB with pieces off. The other threads are the caller of `write` (it makes the prepared spans of the call and their cut texts, design 2.1: outside W) and Tantivy's merge threads. So the peak of the process is in blocks that the caller's side made for ONE call of 240 MB, not in the writer's pieces. Which of those blocks they are was not recorded. LIMIT: a call's prepared spans and cut texts have no byte bound of their own; they follow the size of the call.
+
+### 6. The proof on the joined code
+
+At `01ad178` (the joined code, before the merge of `main` at `1db7755`):
+
+| What | Result | File |
+|---|---|---|
+| `cargo test --release -p magpiedb -- --test-threads=4` | 545 passed, 0 failed, 36 ignored | `results/gate6/suite-core-01ad178.txt` |
+| the same with `--features pieces-default` | 545 passed, 0 failed, 36 ignored | `results/gate6/suite-core-pieces-default-01ad178.txt` |
+| `cargo test --release -p magpie-server` | 157 passed, 0 failed, 2 ignored; its 25 S3 tests printed SKIPPED (no MinIO binary in this run), which is not a pass | `results/gate6/suite-server-01ad178.txt` |
+| the gate 6 tests of the four parts: `gate6_alloc`, `gate6_load`, `gate6_scan`, `gate6_writer` | 8, 7, 10 and 11 passed; 0 failed (ignored: the real-data tests, the two F69 loads, and `the_scan_of_today_holds_the_budget`, which fails on purpose: the reference scan has no bound) | `results/gate6/tests-gate6-01ad178.txt` |
+| the two F69 loads (`--ignored f69_`) | 2 passed | `results/gate6/f69-01ad178.txt` |
+| the crash test with pieces, `--durability disk`, 20 kills | 0 of 401 accepted writes lost; 2,585 texts cut | `results/stress-crash-g6int-disk.json` |
+| the crash test with pieces, `--durability os`, 20 kills | 0 of 419 accepted writes lost; 2,683 texts cut | `results/stress-crash-g6int-os.json` |
+| the tests of the window runner, `python3 -I bench/gate6/test_run.py` | 82 tests, OK | `results/gate6/harness-test_run.txt` |
+| the runner's own planted bugs, `python3 -I bench/gate6/planted.py` | 65 of 65 planted bugs caught | `results/gate6/harness-planted.txt` |
+
+Again on the merged tree (`bf27518`: `main` at `1db7755` merged, the tests added after `01ad178`, the names of the decisions in the comments):
+
+| What | Result | File |
+|---|---|---|
+| `cargo check --workspace --all-targets` | 0 errors, 0 warnings | `results/gate6/check-bf27518.txt` |
+| `cargo test --release -p magpiedb -- --test-threads=4` | 549 passed, 0 failed, 36 ignored | `results/gate6/suite-core-bf27518.txt` |
+| the same with `--features pieces-default` | 549 passed, 0 failed, 36 ignored | `results/gate6/suite-core-pieces-default-bf27518.txt` |
+| `cargo test --release -p magpie-server` | 172 passed, 0 failed, 3 ignored; its 25 S3 tests print SKIPPED with no MinIO binary: the next row | `results/gate6/suite-server-bf27518.txt` |
+| the S3 tests of the server against a local MinIO: `MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --test s3` | run 1: 24 passed, 1 failed (`gc_and_a_slow_reader`: "POST /v1/purge ...: Connection reset by peer"); that test alone, three runs: 3 passed; run 2 of all: 25 passed, 0 failed. F60 saw the same failure of this test once, before gate 6; its cause is not known (ANU-81) | `results/gate6/suite-server-s3-bf27518-run1.txt`, `results/gate6/suite-server-s3-bf27518-gc-alone.txt`, `results/gate6/suite-server-s3-bf27518-run2.txt` |
+| the crash test with pieces, `--durability disk` | 20 kills, 0 of 466 accepted writes lost; 3,002 texts cut | `results/stress-crash-g6int-merged-disk.json` |
+| the crash test with pieces, `--durability os` | 20 kills, 0 of 541 accepted writes lost; 3,468 texts cut | `results/stress-crash-g6int-merged-os.json` |
+| the tests of the window runner | 82 tests, OK | `results/gate6/harness-test_run-bf27518.txt` |
+| every anchor of the 83 planted bugs is in the merged code once (`CHECK=1 python3 -I results/gate6/plant.py <part> . /dev/null`) | writer 29, load 14, scan 28, join 12 | a command |
+
+NOT run again on the merged tree: the two F69 loads, the real loads and the planted bugs (run at `01ad178` and `e1dffed`). The merge of `main` changes the engine by a test hook that fails a commit and by `search_threads`, and nothing of the memory of pieces.
+
+The tests added after `01ad178` (`results/gate6/tests-added-bf27518.txt`, run with their printed lines on the merged tree):
+
+- `tests/ids.rs`, 8 passed (6 before). The whole answer makes no kept column of trace ids (an assertion in `the_whole_answer_reserves_the_decode_of_a_trace_id`). `the_whole_answer_reserves_the_open_of_the_column_of_trace_ids`: two stores with the same 40,000 trace ids and one chat, written in two orders; in time order the preflight of the column is 12,160 bytes and the search count of the whole answer reached 354,379, mixed 2,048 and 344,267: the difference of the two counts is the difference of the two preflights, to the byte. `the_ids_of_the_whole_answer_keep_the_room_of_an_id_not_of_a_block`: 41 traces with pointers; with other ids of 66 bytes the largest block of the dictionary is 4,025 bytes and the search count reached 776,891, with other ids of 3,000 bytes 6,007 and 779,367.
+- `load::tests::a_load_holds_what_its_open_reserved` (a unit test): a load of a trace in 3 of 3 segments holds 617,038 bytes: the cold word lists 478,264, the list of its segments 8,880, its lists of documents 104,598, the bound of its columns 25,296. The four holds are counted again from the readers and must be equal.
+- `gate6_load::small_blocks_mixed_traces_and_deletes_stay_inside_the_reservation` (N3 of the review of step 3, the reviewer's test R2 in the suite): doc stores of lz4 and of zstd with blocks of 16 KiB, three mixed traces, spans written again and one deleted, budgets from 8 KiB to 32 MiB: 112 loads admitted and 122 refused for their limit with each compressor, none over its reservation. `gate6_load`: 8 passed (7 before).
+
+### 7. Planted bugs, planted again on the joined code
+
+`results/gate6/plant.py` reads the list of each part from the script of its step (one copy of each bug), knows the bugs whose code the join changed (their code of today is in it) and the bugs whose code is gone (with the bug of the join that stands for each), and adds the bugs of the join itself. One bug at a time in a scratch worktree with a target folder of its own; the unchanged code passes every run first.
+
+| Part | Its list | Planted on the joined code | Caught | Not caught | Rows |
+|---|---|---|---|---|---|
+| writer (steps 1 and 2) | g1 to g16 and g14b, d1 to d8, c1 to c12b of F101 | 29 (g14 and g14b are gone with `Tables::attach`: j2 and j1 stand for them) | 27 | g15, d8: the two changes that F101 read as equivalent (no answer and no charge can differ); read again on the joined code, the same | `results/gate6/planted-writer.jsonl` |
+| load (step 3) | l1 to l15 (1 to 15 of F91) | 14 (l9 is gone with `load::handoff`: j1 stands for it) | 13 at `01ad178`; l7 at `e1dffed` | - | `results/gate6/planted-load.jsonl`, `results/gate6/planted-again-e1dffed.jsonl` |
+| scan (step 4) | s1 to s28 | 28 | 28 | - | `results/gate6/planted-scan.jsonl` |
+| the join | j1 to j12 (new) | 12 | 10 at `cc9b604`; j11 and j12 at `e1dffed` | - | `results/gate6/planted-join.jsonl`, `results/gate6/planted-again-e1dffed.jsonl` |
+
+83 planted: 81 caught, and 2 changes with no effect. Three of the 81 passed every test at first, and each showed a test that was missing (the tests are in section 6):
+
+- **l7** (a load opens its columns with no hold of their bound). Its step caught it with the allocator check of `tests/gate6_load.rs` in rounds 1 and 2, and did not plant it again after its last fix (the holds of the packed reads). Since that fix the lease of a load always has more room in hand than the columns of a small segment hold (the room of a look-up, 128 KiB of it for zstd's context, which is C memory that no allocator of Rust sees), so the allocator check passes with the bug. The new unit test counts the four holds of a load; with the bug: caught by `l-unit`.
+- **j11** (the whole answer opens the column of trace ids with no reservation of its preflight) and **j12** (each id of the whole answer keeps the room of the block of the dictionary it was decoded from). The search count of a call has no log of its reservations and no test saw its high water. The two new tests compare two stores that differ in one thing. With j11 the two counts were equal (342,219 and 342,219, the preflights 12,160 and 2,048); with j12 the count rose by 83,244 bytes for a block 1,982 bytes larger (a block for each of 41 ids and one more), where 1,982 to 3,964 is right.
+- The lesson, as in F101: a planted bug is planted again after EVERY change of the code around it, also after the last fix of a step.
+- The harness has its own planted bugs (`bench/gate6/planted.py`): 65 of 65 caught (section 6).
+
+### 8. Real data on the joined code (no time is a result)
+
+`small` (809,982 spans, generated) and `real-lmcache` (48,034 spans, real model calls with their whole message list). Each loaded with pieces on and off under the recorder of every block, then 24 queries and the whole export compared (`results/gate6/real/`; counts and hashes only):
+
+| Data set | W high water (limit 134,217,728) | `late` | forced | refusals of W | writer phase over its reservation | queries equal to pieces off | export equal |
+|---|---|---|---|---|---|---|---|
+| `small` | 102,055,322 | 0 | 0 | 0 | never (-52) | 24 of 24 | yes (809,982 spans, 1,228,119,427 bytes) |
+| `real-lmcache` | 44,311,648 | 0 | 0 | 0 | never (-52) | 24 of 24 | yes (48,034 spans, 2,531,230,762 bytes) |
+
+- The process at its most, by the recorder: `small` 393,684,373 bytes with pieces on, 531,254,904 off; `real-lmcache` 276,350,603 on, 291,919,886 off.
+- `small`: the store evicted 71,619 cached traces for room (344,468,864 bytes of tables), asked for no commit for room, and refused no load.
+- What the true count of a small table (D355) changed on `small`, measured on the joined code with and without that one fix (`results/gate6/real/small-on-before-m3.json`: the tree of `results/gate6/failing-first-item6-87370ff.txt`): the blocks of the writer's pieces held 61,671,883 bytes at their most before (0.60 of W's high water of 102,392,336) and 87,887,707 now (0.86 of 102,055,322); the store evicted 81,519 cached traces for room before and 71,619 now. So W now uses the room it has, and the writer thread without documents holds more at its most: 172,201,498 bytes before, 235,139,647 now (more tables in use, and the facts of the traces that are no longer evicted, which are outside W); the process 307,770,860 before, 393,684,373 now, under the 531,254,904 of pieces off. The value of W (128 MiB) is the design's start value: the gate 6 window decides it.
+- A second import (every span written again after a reopen: every trace loads; `results/gate6/real/second-import-*-01ad178.txt`), the answer to the question of the review of step 3 ("with W's limit on, how many of the 90,000 loads are refused?"): `small` 90,000 loads, 0 refused for a limit, 0 for a doubt, 623,065 documents read; a load held at most 2,159,046 bytes and reserved at most 3,106,623; none over its reservation; W at the most 104,857,006. `real-lmcache`: 767 loads, 0 refused, 45,759 documents read, at most 2,372,633 bytes held and 3,215,619 reserved, W at the most 46,394,604. Both exports equal to pieces off. (Before the join, with no limit on W, step 3 measured W at 596,077,577 bytes at its most on `small`, F91: the facts of the loaded traces were inside it.)
+- The streaming scan against the reference scan on the two stores with pieces (`results/gate6/real/scan-real-stores.json`; in that file "the scan of today" is the reference scan, `scan_reference.rs`): 10 text conditions on each store, the same documents and the same texts read in all 20. The streaming scan held 8,540,804 to 29,670,809 bytes at its most; the reference 23,418,690 to 40,667,202.
+
+### 9. Limits (each also a line of ANU-81 where it says so)
+
+- **One Mac, shared with other agents; no time is a result.** The CPU seconds that some result files hold (`real/scan-real-stores.json`) are not results. The cost of the budgets in time (the reservations, the trial that tokenizes, the streaming scan against the old scan, the loads) is OPEN until the gate 6 window runs.
+- **The budgets are constants and they are a store's, not a process's** (D357). W 128 MiB, S 64 MiB, R 64 MiB and the packed cache of 16 MiB are the design's starting values, not measured safe defaults. A process with many open stores can hold that many times each; the server's `--max-open-tenants` (100 by default) is the bound.
+- **Outside the three budgets, by decision, the same with pieces on and off:** the facts of the cache (`trace_cache_spans` bounds them by spans, not bytes: D349, OPEN in D-g6w-3), the pending facts, the caller's spans and the cut texts of a batch, the documents handed to Tantivy and Tantivy's indexing (D356). The document of a cut text can be larger than its text (section 5); a byte bound of the documents in Tantivy's queue is not built (ANU-81).
+- **The packed reader of store 14 (pieces on and off alike; ANU-81).** Its cache bounds the payload it keeps (16 MiB a store), not what a reader holds: a list longer than one block of 16 KiB is copied whole and held while its cursor is open, with no reservation in R (`crates/core/tests/alloc_gate5.rs`, its head: 731,252 bytes seen against a search budget of 262,144); two readers that miss the same block can each unpack it; a slice of a block keeps the whole block after the cache dropped it; each thread keeps the last block of up to 64 files (64 x 16 KiB = 1 MiB a thread, `packed.rs` `LAST_FILES`). 100 tenants: 100 x 16 MiB = 1,600 MiB of cache payload by arithmetic, NOT measured. Inside a load (W) and inside the scan (S) a read of a packed file IS reserved first (D-g6l-8, D-g6s-14).
+- **The fixed 9,216 bytes stay for a layout that the preflight declines** (a columnar file that is not V2, a dictionary that is not version 3, a column of ordinals outside the rules of D196): the direct path then reserves `LOOK_BYTES + READER_BYTES` for the open. The pinned Tantivy 0.27.0 writes V2 and version 3. No test has a declined layout on a large segment (ANU-81).
+- **A text with very many different words loses every pointer** (M4 of the review of steps 1 and 2; by design, D-g6w-4): its words do not fit the word cache (16 MiB inside W), so the plan writes it as own text (count 2 of W). The two texts of the review (345,000 different words of 5 bytes; 160,000 of 31 bytes) keep their pointers since the growth by steps (F101). The smallest count that loses them is NOT MEASURED. A plan to win: the W of such a text made with no cache (ANU-81).
+- **A commit for room after every call when the traces of ONE call hold three quarters of W** (L2 of the same review; F101 has its numbers): at most one commit a call, no loop. With W of 128 MiB it needs about 96 MiB of tables in the traces of one call. Not changed here (ANU-81: no commit for room more often than a set time, or evict at once after it).
+- **No memory of a refusal.** A trace whose load is refused (no room, or a doubt) writes whole texts in that commit, and its load runs again at the next commit that writes it. Bounded by the budget, paid each time (ANU-81).
+- **The loads of F91 keep their limits** (B1 to B4 of the review of step 3): a string of 16 KiB to 65,535 bytes of a column is read before the load is refused; `DocStore::block` adds sizes with no overflow check (a file made by hand); Tantivy cuts a column string at 65,535 bytes; zstd's context is C memory that no test allocator sees (128 KiB stands for 95,984 bytes). (ANU-81.) The two notes of that review are closed here: the comment at `load/preflight.rs` on `column` (N2: a load never runs on a directory whose reads allocate), and the reviewer's test of lz4 and zstd stores with blocks of 16 KiB is in the suite (N3, section 6).
+- **Test hooks are `pub`** (D358) and **the counts of the budgets are not in the store's stats** (D359). (ANU-81.)
+
+### 10. Open
+
+- The timing window of gate 6 (`docs/gate6/acceptance.md`): NOT RUN. It runs on this laptop in a quiet window (Anurag, 2026-12-05: the AWS budget is used up), so `bench/gate6/run.py` needs no Linux path now. Until it passes, `Options::pieces` stays `false` by default.
+- A review of the joined code by another model, before the merge to `main`.
+- The S3 test `gc_and_a_slow_reader` failed once in five runs on the merged tree with a reset connection of its purge call (section 6), as F60 saw once before gate 6. Its cause is not known; not made to fail again (ANU-81).

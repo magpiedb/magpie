@@ -5,8 +5,8 @@ Run from the repository root: `python3 -I results/gate6/check-sources.py`. Exit 
 
 1. Every path the section cites under `results/` (a glob too) matches a file that git tracks.
 2. No file in `results/gate6/` is left out of git (the root `.gitignore` drops `*.log`: logs are kept as `.txt`).
-3. Every number of the section of 10 or more is found in a tracked file of `results/gate6/`, in one of the two crash
-   results, or in the code named in CODE (a count, a byte count, a value in MB of 10^6 with its decimals), or is in
+3. Every number of the section of 10 or more is found in a tracked file of `results/gate6/`, in one of the crash
+   results, in the folders of the parts (PARTS), or in the code named in CODE (a count, a byte count, a value in MB of 10^6 with its decimals), or is in
    DERIVED below with how it is made. The check is strong for the large numbers.
 
 (The same check as `results/gate6-writer/check-sources.py`, for this section.)
@@ -18,7 +18,8 @@ import sys
 from pathlib import Path
 
 FOLDER = "results/gate6"
-MORE = ["results/stress-crash-g6int-disk.json", "results/stress-crash-g6int-os.json"]
+MORE = ["results/stress-crash-g6int-disk.json", "results/stress-crash-g6int-os.json",
+        "results/stress-crash-g6int-merged-disk.json", "results/stress-crash-g6int-merged-os.json"]
 CODE = [
     "crates/core/tests/gate6_writer.rs",
     "crates/core/tests/gate6_alloc.rs",
@@ -33,8 +34,14 @@ CODE = [
     "crates/core/src/scan_stream.rs",
     "crates/core/src/store.rs",
 ]
+# The sections of the parts (F101, F91) have their own folders: a number that this section cites from them.
+PARTS = ["results/gate6-writer", "results/gate6-load"]
 # Numbers made from others, with how; each is checked by hand, and must still be in the section.
-DERIVED = {}
+DERIVED = {
+    "81": "the planted bugs that were caught: 27 + 13 + 28 + 10 at once, and 3 after a test was added (planted-*.jsonl)",
+    "96": "three quarters of W: 128 MiB x 3 / 4",
+    "1600": "100 tenants x 16 MiB of packed cache (arithmetic, said so in the text)",
+}
 
 
 def git(*args):
@@ -78,6 +85,7 @@ def main():
         bad.append(f"in the folder and not committed: {p}")
 
     sources = [Path(t).read_text(errors="replace") for t in sorted(tracked) if Path(t).exists()]
+    sources += [Path(t).read_text(errors="replace") for t in git("ls-files", *PARTS).split() if Path(t).exists()]
     sources += [Path(c).read_text() for c in CODE if Path(c).exists()]
     blob = "\n".join(sources)
     plain = set(numbers_in(blob))
