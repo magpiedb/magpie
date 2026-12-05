@@ -1092,6 +1092,10 @@ def all_rows(ctx):
     R.append(Row("L7-bigspan-default", "any", "the largest span, default server limits",
                  "sizes up to the body limit accepted and searchable; larger ones refused with a documented 413, nothing stored",
                  lambda c, d: [proof_step(c, d, "bigspan", "bigspan", ["--sizes", bs["sizes"]])], v_proof(), est="~2 min (estimate)", kind="proof"))
+    R.append(Row("L7g-bigspan-grpc", "any", "the largest span through OTLP/gRPC, default limits",
+                 "the same through gRPC: sizes over the limit refused with RESOURCE_EXHAUSTED, nothing stored",
+                 lambda c, d: [proof_step(c, d, "bigspan", "bigspan", ["--sizes", bs["sizes"], "--proto", "grpc"])], v_proof(),
+                 est="~2 min (estimate)", kind="proof"))
     R.append(Row("L7b-bigspan-30m", "any", "a 30 MB span with raised limits (the edge row)",
                  "one span of 30 MB accepted, read back byte for byte and found by a word at its end",
                  lambda c, d: [proof_step(c, d, "bigspan", "bigspan", ["--sizes", bs["sizes"], "--must-accept", bs["must_accept"],

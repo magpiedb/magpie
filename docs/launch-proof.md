@@ -141,6 +141,7 @@ the free disk at the row's start.
 | row | claim / question | workload | command | check, pass rule | records |
 |---|---|---|---|---|---|
 | L7-bigspan-default | the largest span with the default limits | one span per size: 1, 5, 20, 30 MB | `magpie-proof bigspan --sizes 1M,5M,20M,30M` | an accepted span: read back byte for byte, a 16+ letter word at its end found, a phrase of its last 3 words found; a refused one: a documented 413 class and nothing of the trace stored | per size: answer, write time, server peak memory |
+| L7g-bigspan-grpc | the same through OTLP/gRPC | as L7 | `... --proto grpc` | as L7 (refused: `ResourceExhausted TOO_LARGE`) | as L7 |
 | L7b-bigspan-30m | edge row: one span of 30 MB | raised limits (`--max-body-bytes 64 MiB`, `--max-mapped-bytes 256 MiB`, `--ingest-memory-mb 2048`) | `... --must-accept 30M` | every size up to 30 MB accepted and checked as above | as L7 |
 | L7c-lib-bigspan | the library's own big-span limit | `magpie-stress bigspan` | stress tree | `pass` | its sizes |
 | L8-bigtrace | edge row: one trace of 100,000 spans | 3,000, 10,000, 30,000, 100,000 spans of 1 KB | `magpie-proof bigtrace` | the span list walked to the end gives N distinct spans; count by trace id = N; a word of the last span found; every span read back | write time, spans/s, list walk time, GET of the whole trace (time, bytes, whether it completes), server peak memory |
@@ -154,6 +155,12 @@ the free disk at the row's start.
 | S6-bindings | the Node and Python packages answer the 8 queries right | `small` | `npm ci && npm run build && npm test`; `node bench/node/run.mjs`; the Python package build and tests; `bench/python/run.py` | exit 0 of each (each exits 1 on a wrong answer) | - |
 | S7-otel-e2e | real OpenTelemetry SDK exporters into the server | `crates/server/e2e` | `npm ci && MAGPIE_SERVER=<bin> node run.mjs` | exit 0 and the line `e2e: ok` | - |
 | S8-import | `magpie-server import`: shuffle, import, 8 checks, every span equal (F40) | `small` | `RESULTS=<P>/results bench/import/run.sh small` | every check of `import-small.json` true | its memory peaks |
+
+L7-bigspan-default is expected to FAIL on this commit: over HTTP the server sends `413 body` from the
+`Content-Length` header and closes the connection before it reads the body, so a client that sends the whole body
+first (reqwest, Python `http.client`, Node `fetch`, as the OTLP SDKs do) mostly sees a reset connection, not the 413
+(found by the dry run of 2026-12-05; curl and gRPC see the refusal). No accepted write is lost and no answer is wrong;
+the row's check "the refusal reaches a client that reads the answer after its whole body" names it.
 
 D1-diskfull is expected to FAIL on `main` until branch `t3/disk-full-recovery` merges (on `main` a disk error is a
 `503 io` and writes do not come back by themselves): that FAIL is a finding, not a bug of the row.

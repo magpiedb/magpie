@@ -108,9 +108,10 @@ pub async fn run(target: &Target, g: &Gen, next: Arc<AtomicU64>, ledger: Arc<Mut
             let mut due = Instant::now() + gap.map(|d| d.mul_f64(c as f64 / cfg.clients as f64)).unwrap_or_default();
             while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
                 if gap.is_some() {
-                    tokio::time::sleep_until(due.into()).await;
+                    // never sleep past the end of the step (a slow rate has gaps longer than what is left of it)
+                    tokio::time::sleep_until(due.min(deadline).into()).await;
                     due += gap.unwrap();
-                    if Instant::now() >= deadline {
+                    if Instant::now() >= deadline || stop.load(Ordering::Relaxed) {
                         break;
                     }
                 }

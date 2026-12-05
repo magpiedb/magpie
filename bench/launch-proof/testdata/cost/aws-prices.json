@@ -1,0 +1,25 @@
+{
+ "format": 1,
+ "fixture": true,
+ "note": "A FIXTURE for bench/launch-proof/test_cost.py: made-up round prices, NOT AWS prices. cost.py refuses it without --fixture-ok.",
+ "region": "us-east-1",
+ "location": "US East (N. Virginia)",
+ "fetched_at": "fixture, never fetched",
+ "tool": "hand-made fixture",
+ "queries": [
+  {"name": "fixture", "command": "none: a fixture", "raw_file": "none", "raw_sha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+ ],
+ "ec2": [
+  {"instance_type": "t4g.small", "family": "t4g", "vcpu": 2, "memory_gib": 2, "nvme_gb": 0, "storage": "EBS only", "burstable": true, "usd_per_hour": 0.01, "query": "fixture"},
+  {"instance_type": "m7g.medium", "family": "m7g", "vcpu": 1, "memory_gib": 4, "nvme_gb": 0, "storage": "EBS only", "burstable": false, "usd_per_hour": 0.05, "query": "fixture"},
+  {"instance_type": "c7g.large", "family": "c7g", "vcpu": 2, "memory_gib": 4, "nvme_gb": 0, "storage": "EBS only", "burstable": false, "usd_per_hour": 0.08, "query": "fixture"},
+  {"instance_type": "m7g.large", "family": "m7g", "vcpu": 2, "memory_gib": 8, "nvme_gb": 0, "storage": "EBS only", "burstable": false, "usd_per_hour": 0.1, "query": "fixture"},
+  {"instance_type": "r7g.large", "family": "r7g", "vcpu": 2, "memory_gib": 16, "nvme_gb": 0, "storage": "EBS only", "burstable": false, "usd_per_hour": 0.13, "query": "fixture"},
+  {"instance_type": "m7g.xlarge", "family": "m7g", "vcpu": 4, "memory_gib": 16, "nvme_gb": 0, "storage": "EBS only", "burstable": false, "usd_per_hour": 0.2, "query": "fixture"},
+  {"instance_type": "m7g.4xlarge", "family": "m7g", "vcpu": 16, "memory_gib": 64, "nvme_gb": 0, "storage": "EBS only", "burstable": false, "usd_per_hour": 0.8, "query": "fixture"},
+  {"instance_type": "i4g.large", "family": "i4g", "vcpu": 2, "memory_gib": 16, "nvme_gb": 468, "storage": "1 x 468 NVMe SSD", "burstable": false, "usd_per_hour": 0.17, "query": "fixture"}
+ ],
+ "ebs_gp3": {"usd_per_gb_month": 0.1, "included_iops": 3000, "included_mibps": 125, "why_null": {}, "query": "fixture"},
+ "s3_standard": {"usd_per_gb_month": 0.02, "first_tier_end_gb": 51200, "why_null": {}, "query": "fixture"},
+ "s3_requests": {"put_copy_post_list_usd_per_1000": 0.01, "get_select_usd_per_1000": 0.001, "query_put": "fixture", "query_get": "fixture"}
+}
