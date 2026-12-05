@@ -1301,6 +1301,7 @@ dependencies = [
 name = "magpie-s3"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "futures",
  "magpiedb",
  "object_store",
