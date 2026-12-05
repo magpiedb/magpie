@@ -144,7 +144,8 @@ Some rules to know:
 - **Tokens come from model calls only.** An agent span reports the sum of the model calls under it. Magpie does not count those tokens twice. The agent's own numbers stay in its attributes.
 - **Cost.** The GenAI conventions have no cost attribute. Magpie reads `gen_ai.usage.cost` and OpenInference `llm.cost.*`. Or give the server a price table (`--prices`), and it computes the cost of each model call: [`crates/server/README.md`, "Cost"](../../crates/server/README.md#cost).
 - **A retry does not make a copy.** Spans are written with `upsert`: a span with the same trace id and span id replaces the one before.
-- **A bad span is refused alone.** A span with bad ids, no start time, or an end before its start is refused. The answer is `200` with `partialSuccess`, and the other spans are stored.
+- **A bad span is refused alone.** A span with bad ids, no start time, an end before its start, or (in OTLP/JSON) a value that is wrong for its field is refused. The answer is `200` with `partialSuccess`, and the other spans are stored. The message names the span by its number and the field, never the value.
+- **A text cut inside an emoji is kept.** The half character is stored as U+FFFD (`�`), as the protobuf exporters send it, and `partialSuccess` says how many there were. `"NaN"` and `"Infinity"` in a JSON `doubleValue` are kept as those values. The rules per value: [`crates/server/README.md`, "Send traces to it"](../../crates/server/README.md#send-traces-to-it).
 - **Every stored span has `magpie.mapping: 2`** in its attributes: the version of the mapping. The GenAI conventions are still in development. When they change, the mapping gets a new version. Spans that are stored keep the old one.
 
 **Not stored:** span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. `tags` are never set from OTLP: OpenTelemetry has no standard name for them.
@@ -153,7 +154,7 @@ Some rules to know:
 
 | answer | meaning | does the SDK send it again? |
 |---|---|---|
-| `200` (gRPC `OK`) | stored; with `partialSuccess`, some spans were refused | no |
+| `200` (gRPC `OK`) | stored; with `partialSuccess`, some spans were refused, or some characters were replaced (`rejectedSpans` `0`) | no |
 | `400` | the body cannot be read | no |
 | `401`, `403` | no key, a wrong key, or no `write` right | no |
 | `413` | the request is too large (body, spans, lists) | no |

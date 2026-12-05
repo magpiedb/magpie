@@ -1,0 +1,26 @@
+# Gate 4b, build step 2 (D190): T21 `every_primitive_is_charged_its_work` (crates/core/src/prim.rs) run against
+# charges that are too small, before the charges of the design were put in. Each run failed, as it must:
+# (1) the rule of version 2 (one step for an OPEN or a SEEK, `k` for a WALK, `tf` for POSITIONS): WALK first;
+# (2) the same with WALK charged right: SEEK (one step for a decode of 128 documents and a search);
+# (3) the charges of the design but POSITIONS without the sum of bit widths in one read (`m (m - 1) / 2`, found in
+#     `positions/reader.rs` `load_block` while the test was written): a read over two blocks.
+# With the charges of crates/core/src/prim.rs the test passes. Command:
+#   cargo test --release -p magpiedb --lib prim::
+test prim::tests::every_primitive_is_charged_its_work ... FAILED
+---- prim::tests::every_primitive_is_charged_its_work stdout ----
+thread 'prim::tests::every_primitive_is_charged_its_work' (60909587) panicked at crates/core/src/prim.rs:502:13:
+every: WALK charged 30000 for work 120160
+    prim::tests::every_primitive_is_charged_its_work
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.06s
+test prim::tests::every_primitive_is_charged_its_work ... FAILED
+---- prim::tests::every_primitive_is_charged_its_work stdout ----
+thread 'prim::tests::every_primitive_is_charged_its_work' (60914462) panicked at crates/core/src/prim.rs:515:21:
+every: SEEK to 39 charged 1 for work 128
+    prim::tests::every_primitive_is_charged_its_work
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.08s
+test prim::tests::every_primitive_is_charged_its_work ... FAILED
+---- prim::tests::every_primitive_is_charged_its_work stdout ----
+thread 'prim::tests::every_primitive_is_charged_its_work' (60941474) panicked at crates/core/src/prim.rs:528:25:
+every: POSITIONS of 128 (tf 4) charged 388 for work 389
+    prim::tests::every_primitive_is_charged_its_work
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 92 filtered out; finished in 0.09s

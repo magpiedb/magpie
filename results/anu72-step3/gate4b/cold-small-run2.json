@@ -1,0 +1,82 @@
+{
+  "COLD_OFF": {
+    "fast counts": [],
+    "first pass after a close and an open us": 93.8055,
+    "first pass after a merge us": 71.88541666666667,
+    "first pass after a read-only refresh us": 45.04858333333333,
+    "four calls at once, us a query (wall time / all counts)": 20.6888875,
+    "span segments before and after the merge, and of them new": [
+      4,
+      4,
+      1
+    ],
+    "then warm us": 49.524333333333324,
+    "then warm us, after the merge": 69.79858333333334,
+    "warm us": 26.3195
+  },
+  "COLD_ON": {
+    "fast counts": [
+      [
+        "parts of the reader state made",
+        7
+      ],
+      [
+        "segments answered by the direct path (gate 4b)",
+        22
+      ],
+      [
+        "candidates tested by the direct path",
+        226
+      ],
+      [
+        "of them, an answer",
+        70
+      ],
+      [
+        "of them, no answer",
+        156
+      ],
+      [
+        "candidates with a pointer tested by holds",
+        64
+      ],
+      [
+        "positions read by the direct path",
+        282
+      ],
+      [
+        "cursors opened by the direct path",
+        366
+      ],
+      [
+        "steps spent by the direct path",
+        1001083
+      ],
+      [
+        "columns of the pieces opened (at the open: a kept part made, or a column for one query)",
+        28
+      ],
+      [
+        "kept parts of columns found (no open)",
+        78
+      ],
+      [
+        "positions files opened (at the open)",
+        3
+      ]
+    ],
+    "first pass after a close and an open us": 155.757,
+    "first pass after a merge us": 93.99308333333333,
+    "first pass after a read-only refresh us": 181.49658333333335,
+    "four calls at once, us a query (wall time / all counts)": 35.93142083333334,
+    "span segments before and after the merge, and of them new": [
+      4,
+      4,
+      1
+    ],
+    "then warm us": 47.6805,
+    "then warm us, after the merge": 45.48266666666667,
+    "warm us": 30.84375
+  },
+  "answers the same": true
+}

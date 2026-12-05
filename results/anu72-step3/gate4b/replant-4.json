@@ -1,0 +1,72 @@
+[
+ {
+  "step": "gate 4b",
+  "n": "N23",
+  "bug": "the fuel of each segment starts full (not the call's)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        let mut m = Meter { lease: fw.direct_lease(), tank: Tank::new(self.n.ask.fuel.clone()), direct: true, done: 0, charged: 0, over: 0 };",
+    "planted": "        let mut m = Meter { lease: fw.direct_lease(), tank: Tank::new(std::sync::Arc::new(prim::Fuel::new(match reader.fuel.load(Relaxed) { 0 => FUEL, n => n }, false))), direct: true, done: 0, charged: 0, over: 0 };"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "k_t_and_a_time_range",
+    "the_fuel"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:355:9: Some(1002) Some(1005): a VALUE of started_at for each of the 8 candidates: [] []",
+   "crates/core/tests/narrow.rs:393:9: 0: every cursor was paid before it was opened: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 8, 5, 3, 5, 0, 31, 18, 0, 36653] [(\"Look\", 66), (\"Walk\", 272), (\"Value\", 64), (\"Values\", 129), (\"Grow\", 16), (\"Values\", 129), (\"Value\","
+  ],
+  "code_at": "741337d"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N28",
+  "bug": "holds steps over every piece of a run while it is charged for each run",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            let mut e = crate::prim::partition_point(&index, &mut w.meter.done, |x| x.0 < run.start);",
+    "planted": "            w.meter.done += run.end - run.start;\n            let mut e = crate::prim::partition_point(&index, &mut w.meter.done, |x| x.0 < run.start);"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "a_phrase_next_to_a_trace_id_tests_the_trace_only",
+    "the_direct_test_of_a_phrase_with_pointers"
+   ],
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:246:5: assertion `left == right` failed: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 96, 0, 0, 0, 452, 114, 222, 216, 72, 314, 582, 0, 1134842]",
+   "crates/core/tests/narrow.rs:185:5: assertion `left == right` failed: no cell of B, no stop, no step over its charge: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 96, 34, 62, 56, 74, 126, 130, 0, 293094]",
+   "crates/core/tests/model.rs:4958:9: assertion `left == right` failed: \"steps of the direct path over their charge (must be 0)\""
+  ],
+  "code_at": "741337d"
+ }
+]

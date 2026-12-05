@@ -1,0 +1,83 @@
+[
+ {
+  "step": "gate 4b",
+  "n": "N2",
+  "bug": "a deleted candidate is tested and taken (the alive bits not read)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        let alive = |d: DocId| !seg.is_deleted(d);",
+    "planted": "        let alive = |_d: DocId| true;"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "k_t_and_a_time_range"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:342:13: assertion `left == right` failed: T = 16: only the live candidates are tested: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 32, 10, 22, 4, 0, 60, 18, 0, 79268]"
+  ],
+  "code_at": "5185f29"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N12",
+  "bug": "the positions of a word in an owner are not reserved (read with no room asked for them)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "size_of::<((u32, DocId, u8, u16), Vec<u32>)>()) || !self.work_room(w, tf * 4) {",
+    "planted": "size_of::<((u32, DocId, u8, u16), Vec<u32>)>()) || !self.work_room(w, 0) {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "5185f29"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N22",
+  "bug": "two words at one offset are joined into one requirement (MATCH of the direct path)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        let words: Vec<(u32, usize)> = self.part.words.iter().zip(&self.part.of).map(|((o, _), u)| (*o, *u)).collect();",
+    "planted": "        let mut words: Vec<(u32, usize)> = self.part.words.iter().zip(&self.part.of).map(|((o, _), u)| (*o, *u)).collect();\n        words.dedup_by_key(|w| w.0);"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "5185f29"
+ }
+]

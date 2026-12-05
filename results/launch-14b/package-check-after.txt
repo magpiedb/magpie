@@ -1,0 +1,7 @@
+# .github/package-check.sh on 5b5b959 (D340, main e2e8c47 merged); 2026-12-05, macOS arm64, cargo 1.99.1
+package-check: no feature: no test switch
+package-check: pieces-default: refused (the feature `pieces-default` of magpiedb is for the tests of the magpie repository only)
+package-check: test-record-blocks: refused (the feature `test-record-blocks` of magpiedb is for the tests of the magpie repository only)
+package-check: test-pieces-by-hand: refused (the feature `test-pieces-by-hand` of magpiedb is for the tests of the magpie repository only)
+package-check: passed: the published crate builds with no feature and refuses each test feature
+exit=0
