@@ -485,7 +485,7 @@ Every error of the API is `{"error": "message"}`. The message never quotes the r
 | `415` | | a write without `Content-Type: application/json`, or an unknown OTLP content type | set the header |
 | `429` | `UNAVAILABLE` | 16 writes run and 64 wait: the server is busy (`Retry-After: 1`) | retry later (OTLP SDKs do) |
 | `500` | | a bug | report it ([`SECURITY.md`](../../SECURITY.md) if it is a security problem) |
-| `503` | `UNAVAILABLE` | the store cannot write now (disk full, a tenant limit), a slow OTLP body, or an S3 writer that was fenced | retry later (OTLP SDKs do) |
+| `503` | `UNAVAILABLE` | the store cannot write now (disk full, a tenant limit, the thread limit: `THREADS`), a slow OTLP body, or an S3 writer that was fenced. Over HTTP with `Retry-After: 1` | retry later (OTLP SDKs do) |
 
 Each limit is a flag: [`crates/server/README.md`, "Run it"](../../crates/server/README.md#run-it) and "Limits". In the library (Rust, Node, Python) an error is an exception with the full message.
 
@@ -493,13 +493,16 @@ Each limit is a flag: [`crates/server/README.md`, "Run it"](../../crates/server/
 
 | | measured | source |
 |---|---|---|
-| threads of one open store | 21, before any write, whatever the options | `crates/core/AGENTS.md`; `docs/FINDINGS.md` F25 |
+| threads of one open store | 21, before any write and after a commit, whatever the options | `crates/server/tests/threads.rs` (it fails when the number changes); `docs/FINDINGS.md` F25, F-anu88 |
 | memory of one open store, no data | about 7 MB | F25, `results/tenants-*.json` |
 | memory of one open store after small writes | 11 to 25 MB | F25, `results/tenants-*.json` |
-| the most open stores in one process on a Mac | 292 (the 293rd failed: macOS stops a process at 6,144 threads) | F25 |
+| the most open stores in one process on a Mac | 292 with no reserve (the 293rd failed: macOS stops a process at 6,144 threads). The server keeps 512 threads in reserve there: about 266 | F25; F-anu88 |
 
 - The write path of one store: a writer heap of 256 MB and a write queue of 256 MB. The store keeps its write memory to about 2 to 3 times the queue plus the heap. That is a rule of the code, not a measured peak.
-- A tenant store gets 32 MB + 32 MB, so about 100 to 130 MB at most while it takes writes (by the same rule; not measured). Keep `--max-open-tenants` under the thread limit of your system.
+- A tenant store gets 32 MB + 32 MB, so about 100 to 130 MB at most while it takes writes (by the same rule; not measured). Keep `--max-open-tenants` under the thread limit of your system (next lines).
+- **Threads, with tenants.** Count `--max-open-tenants` x 21 threads, plus the server's own (about 40 when idle; up to 512 more while many requests wait for a store), plus the reserve. The limit is `kern.num_taskthreads` on macOS (6,144, per process) and on Linux the pids limit of the container (`pids.max`: Docker `--pids-limit`, Kubernetes `podPidsLimit`; it counts the threads of every process in the container), `ulimit -u` and `/proc/sys/kernel/threads-max`. For the default of 100 open stores set the pids limit to 4,096 or more (100 x 21 + 512 + 512 = 3,124), or leave it unlimited.
+- **What the server does at the limit.** At its start it writes a `WARNING` line when `--max-open-tenants` does not fit the limit it reads, with the number of stores that fit. Before it opens a tenant's store it reads the limit again: with no room for 21 threads and the reserve (an eighth of the limit, 16 to 512), it closes the store used longest ago first; while every open store is in use the request gets `503` with a text that starts with `THREADS:` and `Retry-After: 1`, and no folder is made for a new tenant. The reserve is there so that the commits of the open stores keep their threads.
+- **If a commit gets no thread all the same** (another process of the container took them): that store stops taking writes (`503`), and the next request for its tenant opens it again, as a restart does. That request waits up to 1 s for the other requests of the tenant to end. The writes that were answered OK before are in the write log and are shown after that open. Until then, queries of that tenant answer from its last commit. A stop of the server opens such a store once more and closes it: the exit code is 0 when that works; when not, a log line names the tenant, and the next start applies its write log.
 - Merges in the background use memory that these limits do not cover.
 - The memory of the requests in flight has its own budget: `--ingest-memory-mb` (512) for the decodes of writes. Queries have no memory budget yet ([limits.md](limits.md#server)).
 - Memory of an import: `--memory-mb`, with measured peaks in [`crates/server/README.md`, "Import old traces"](../../crates/server/README.md#import-old-traces).

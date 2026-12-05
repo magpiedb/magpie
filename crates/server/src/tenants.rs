@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use axum::http::StatusCode;
 use magpiedb::{Health, Options, Store};
 
+use crate::threads::{self, Limit};
 use crate::Failure;
 
 /// The request header that names the tenant. Set it in a proxy that authenticates the caller; the server trusts it.
@@ -34,7 +35,15 @@ pub struct Tenants {
     held: Mutex<HashMap<String, Instant>>,
     /// What the log said last about the health of the stores (`look`).
     said: Mutex<&'static str>,
+    /// The limit of threads with the least room (`threads::tightest`; a test gives its own).
+    threads: Box<dyn Fn() -> Option<Limit> + Send + Sync>,
 }
+
+/// The longest wait of a request for the other requests that hold a store which cannot write (`get`).
+const LET_GO: Duration = Duration::from_secs(1);
+
+/// The answer when the system has no thread for one more open store (D-anu88-2). No id and no number in it.
+pub const NO_THREADS: &str = "THREADS: the store of this tenant cannot be opened now: the server is at the limit of threads of its system, and every open store is in use. Send the request again. To end it: fewer stores open at once (--max-open-tenants) or a higher limit of threads (the pids limit of the container)";
 
 /// The wait before a store that did not open for writing is tried again.
 const TRY_AGAIN: Duration = Duration::from_secs(5);
@@ -59,7 +68,7 @@ impl Tenants {
     pub fn new(root: impl Into<PathBuf>, opts: Options, max_open: usize) -> std::io::Result<Tenants> {
         let root = root.into();
         std::fs::create_dir_all(&root)?;
-        Ok(Tenants { root, opts, max_open: max_open.max(1), open: Mutex::new(HashMap::new()), held: Mutex::new(HashMap::new()), said: Mutex::new(crate::local::HEALTHY) })
+        Ok(Tenants { root, opts, max_open: max_open.max(1), open: Mutex::new(HashMap::new()), held: Mutex::new(HashMap::new()), said: Mutex::new(crate::local::HEALTHY), threads: Box::new(threads::tightest) })
     }
 
     /// The tenant's store, opened if needed. `create`: make the store if the tenant has none (writes). Without it, a
@@ -68,6 +77,23 @@ impl Tenants {
         // Never the id: it can be a header of a client (`--auth trusted-header`; D267).
         check_id(id).map_err(|_| (StatusCode::BAD_REQUEST, format!("{TENANT_HEADER} is not a tenant id: 1 to {MAX_ID} characters of a-z, 0-9, _ and -")))?;
         let mut open = self.open.lock().unwrap();
+        // A store whose writer failed holds writes that were answered OK and that no query shows (they are in its
+        // write log): it must be opened again, and that needs every request to let go of it. Under steady load
+        // there is always one that holds it, so this request waits for them and takes no handle; the requests that
+        // come after it wait too, and the ones that hold the store end. (ANU-88: before, a tenant with two
+        // requests at any time kept its failed store until the load stopped.) A request that takes longer than
+        // the wait keeps the failed store in use as before: it answers queries from its last commit. No wait when
+        // the volume has no room for the open (`open_room`, below): the store would not be opened again anyway.
+        let until = Instant::now() + LET_GO;
+        let waits = |open: &HashMap<String, (Arc<Store>, Instant)>| {
+            open.get(id).is_some_and(|(s, _)| Arc::strong_count(s) > 1 && matches!(s.health(), Health::Failed(_)))
+                && magpiedb::internals::open_room(&self.root.join(id), self.opts.min_free_bytes).is_none_or(|(have, need)| have >= need)
+        };
+        while waits(&open) && Instant::now() < until {
+            drop(open);
+            std::thread::sleep(Duration::from_millis(2));
+            open = self.open.lock().unwrap();
+        }
         // The store was open and could not write: it is opened again here (then also read-only, for any reason).
         let mut reopening = false;
         if let Some((s, used)) = open.get_mut(id) {
@@ -98,14 +124,19 @@ impl Tenants {
             reopening = true;
         }
         let dir = self.root.join(id);
-        if !create && !dir.exists() {
+        let new = !dir.exists();
+        if !create && new {
             return Err((StatusCode::NOT_FOUND, "this tenant has no data".to_string()));
         }
-        if open.len() >= self.max_open {
+        // The threads of one more store, with the reserve (`threads.rs`): asked before the open, so that the open
+        // of this store, and the commits of the stores that are open, get their threads. With no room, the store
+        // used longest ago closes first, as at the limit of open stores.
+        let no_threads = (self.threads)().is_some_and(|l| !l.room_for_a_store());
+        if open.len() >= self.max_open || no_threads {
             // Under the lock no request can take a new handle: a count of 1 means no request holds the store.
             let lru = open.iter().filter(|(_, (s, _))| Arc::strong_count(s) == 1).min_by_key(|(_, (_, used))| *used).map(|(k, _)| k.clone());
             let Some(k) = lru else {
-                return Err(unavailable(format!("{} tenant stores are open and all in use; try again", self.max_open)));
+                return Err(unavailable(if open.len() >= self.max_open { format!("{} tenant stores are open and all in use; try again", self.max_open) } else { NO_THREADS.to_string() }));
             };
             let (s, _) = open.remove(&k).expect("found above");
             close(&k, s);
@@ -140,7 +171,21 @@ impl Tenants {
                     }
                 }
             }
-            Err(e) => return Err(unavailable(format!("cannot open the store of tenant {id:?}: {e}"))),
+            Err(e) => {
+                // The system gave no thread (the reserve was not enough, or another process of the container took
+                // them): the documented refusal, and the same request passes later.
+                if threads::none_left(&e) {
+                    // The open of a tenant with no store made its folder and then failed: nothing was accepted
+                    // into it, so it goes (an empty tenant folder would be opened by the retention and counted as
+                    // a tenant). Only for this error: this open held the writer lock of the folder then (the lock
+                    // is the first thing of an open), so the folder is of no other process (an import).
+                    if new {
+                        let _ = std::fs::remove_dir_all(&dir);
+                    }
+                    return Err(unavailable(NO_THREADS.to_string()));
+                }
+                return Err(unavailable(format!("cannot open the store of tenant {id:?}: {e}")));
+            }
         };
         let s = Arc::new(s);
         open.insert(id.to_string(), (s.clone(), Instant::now()));
@@ -208,11 +253,35 @@ impl Tenants {
 
     /// Closes every store (at shutdown). A store that a request still holds is committed; it stops when the request
     /// drops it. Returns false if a commit or close failed.
+    ///
+    /// A store whose writer failed (no thread for its commit, a full disk) and that no request asked for again is
+    /// still open here. Its close fails by design, but nothing of it is lost: its accepted writes are in its write
+    /// log. It is opened once more and closed, as the next start would do: when that works the stop is clean; when
+    /// not, the line names the tenant and the stop is not clean (ANU-88: before, any such store made the exit 1).
     pub fn close_all(&self) -> bool {
         let mut ok = true;
         for (k, (s, _)) in self.open.lock().unwrap().drain() {
             ok &= match Arc::try_unwrap(s) {
-                Ok(s) => s.close().inspect_err(|e| eprintln!("magpie-server: closing the store of tenant {k:?}: {e}")).is_ok(),
+                Ok(s) => {
+                    let failed = matches!(s.health(), Health::Failed(_));
+                    match s.close() {
+                        Ok(()) => true,
+                        Err(e) if failed => match Store::open(self.root.join(&k), self.opts.clone()).and_then(Store::close) {
+                            Ok(()) => {
+                                eprintln!("magpie-server: the store of tenant {k:?} could not write ({e}). It was opened again and closed at this stop: its accepted writes are applied, nothing is lost.");
+                                true
+                            }
+                            Err(again) => {
+                                eprintln!("magpie-server: the store of tenant {k:?} could not write ({e}) and did not open again at this stop ({again}). Its accepted writes are in its write log; the next start applies them.");
+                                false
+                            }
+                        },
+                        Err(e) => {
+                            eprintln!("magpie-server: closing the store of tenant {k:?}: {e}");
+                            false
+                        }
+                    }
+                }
                 Err(s) => s.commit().inspect_err(|e| eprintln!("magpie-server: committing the store of tenant {k:?}: {e}")).is_ok(),
             };
         }
@@ -269,5 +338,150 @@ mod tests {
             drop(tenants);
             std::fs::remove_dir_all(&root).unwrap();
         }
+    }
+
+    /// ANU-88. A commit of an open store got no thread (`testing::fail_commits`: what Tantivy answers at the thread
+    /// limit of the process or of a container). The write before it was answered OK, so the server must show it:
+    /// the next request for the tenant gets a store that has the span, with no restart.
+    #[test]
+    fn a_write_answered_ok_is_shown_after_a_commit_that_got_no_thread() {
+        for at in [0, 1] {
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
+            let root = std::env::temp_dir().join(format!("magpie-tenants-threads-{}-{nanos}", std::process::id()));
+            let opts = Options { durability: magpiedb::Durability::Os, commit_interval: Some(Duration::from_millis(20)), min_free_bytes: Some(0), ..Default::default() };
+            let tenants = Tenants::new(&root, opts, 4).unwrap();
+            let store = tenants.get("acme", true).unwrap();
+            store.write(vec![Span::new("t1", "s1", "model_generation", 4_000_000)]).unwrap();
+            store.commit().unwrap();
+            testing::fail_commits(&store, 1, at);
+            assert_eq!(store.write(vec![Span::new("t2", "s2", "model_generation", 5_000_000)]).unwrap(), 1, "the write is answered OK");
+            drop(store); // the request ended
+            let until = Instant::now() + Duration::from_secs(20);
+            let mut seen = (0, Health::Ok);
+            while Instant::now() < until && seen.0 != 2 {
+                std::thread::sleep(Duration::from_millis(50));
+                let store = tenants.get("acme", false).unwrap();
+                seen = (store.span_count(), store.health());
+            }
+            assert_eq!(seen.0, 2, "commit {at}: the accepted span is not shown; the store is {:?}", seen.1);
+            assert!(tenants.close_all(), "commit {at}: the stop is clean");
+            drop(tenants);
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
+        std::env::temp_dir().join(format!("magpie-tenants-{name}-{}-{nanos}", std::process::id()))
+    }
+
+    fn with_log() -> Options {
+        Options { durability: magpiedb::Durability::Os, commit_interval: Some(Duration::from_millis(20)), min_free_bytes: Some(0), ..Default::default() }
+    }
+
+    /// A tenant with one write answered OK whose commit then got no thread: the store has failed when this returns.
+    /// The handle is the request that wrote: the store is in use until it is dropped.
+    fn failed_tenant(tenants: &Tenants, id: &str) -> Arc<Store> {
+        let store = tenants.get(id, true).unwrap();
+        store.write(vec![Span::new("t1", "s1", "model_generation", 4_000_000)]).unwrap();
+        store.commit().unwrap();
+        testing::fail_commits(&store, 1, 0);
+        assert_eq!(store.write(vec![Span::new("t2", "s2", "model_generation", 5_000_000)]).unwrap(), 1, "the write is answered OK");
+        let until = Instant::now() + Duration::from_secs(20);
+        while !matches!(store.health(), Health::Failed(_)) {
+            assert!(Instant::now() < until, "the commit on the timer did not fail");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(store.span_count(), 1, "the failed store shows its last commit");
+        store
+    }
+
+    /// ANU-88. The same under steady load: two requests take turns so that one of them holds the store at every
+    /// moment. The failed store must still be opened again, and the accepted span shown.
+    #[test]
+    fn a_failed_store_that_is_always_in_use_is_opened_again() {
+        let root = scratch("busy");
+        let tenants = Arc::new(Tenants::new(&root, with_log(), 4).unwrap());
+        let first = failed_tenant(&tenants, "acme"); // a request that is in work when the two start
+        let seen = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let until = Instant::now() + Duration::from_secs(4);
+        let requests: Vec<_> = (0..2)
+            .map(|i| {
+                let (tenants, seen) = (tenants.clone(), seen.clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(30 * i)); // the turns overlap
+                    while Instant::now() < until && seen.load(std::sync::atomic::Ordering::Relaxed) < 2 {
+                        let store = tenants.get("acme", false).unwrap();
+                        seen.fetch_max(store.span_count(), std::sync::atomic::Ordering::Relaxed);
+                        std::thread::sleep(Duration::from_millis(60)); // the request works
+                    }
+                })
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(100));
+        drop(first);
+        requests.into_iter().for_each(|r| r.join().unwrap());
+        assert_eq!(seen.load(std::sync::atomic::Ordering::Relaxed), 2, "under steady load the accepted span was never shown");
+        assert!(tenants.close_all());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ANU-88. A stop with a failed store that no request asked for again: nothing is lost (the write log has the
+    /// span), so the stop is clean, and the next start shows the span.
+    #[test]
+    fn a_stop_with_a_failed_store_is_clean_and_loses_nothing() {
+        let root = scratch("stop");
+        let tenants = Tenants::new(&root, with_log(), 4).unwrap();
+        drop(failed_tenant(&tenants, "acme"));
+        assert!(tenants.close_all(), "the stop is not clean");
+        let tenants = Tenants::new(&root, with_log(), 4).unwrap();
+        assert_eq!(tenants.get("acme", false).unwrap().span_count(), 2);
+        assert!(tenants.close_all());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ANU-88. The open of a new tenant's store gets no thread: the documented refusal, and no folder of the tenant
+    /// stays. The next request, with threads, passes.
+    #[test]
+    fn an_open_that_gets_no_thread_is_refused_and_leaves_no_folder() {
+        let root = scratch("open");
+        let tenants = Tenants::new(&root, with_log(), 4).unwrap();
+        testing::NO_THREAD_AT_OPEN.set(1);
+        let (status, text) = tenants.get("acme", true).err().expect("refused");
+        assert_eq!((status, text.as_str()), (StatusCode::SERVICE_UNAVAILABLE, NO_THREADS));
+        assert!(!root.join("acme").exists(), "the folder of the tenant stays: {:?}", std::fs::read_dir(root.join("acme")).map(|d| d.flatten().map(|e| e.file_name()).collect::<Vec<_>>()));
+        assert_eq!(tenants.open_all(), 0, "a tenant with no accepted write is no tenant");
+        assert_eq!(tenants.get("acme", true).unwrap().span_count(), 0);
+        // A tenant that HAS a store keeps its folder when its open gets no thread.
+        assert!(tenants.close_all());
+        testing::NO_THREAD_AT_OPEN.set(1);
+        assert_eq!(tenants.get("acme", false).err().expect("refused").1, NO_THREADS);
+        assert!(root.join("acme").join("store.json").exists());
+        assert!(tenants.get("acme", false).is_ok());
+        assert!(tenants.close_all());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// ANU-88. Before the threads run out: with no room for the threads of one more store (and the reserve), the
+    /// store used longest ago closes first; when every open store is in use, the request is refused with the
+    /// documented text, before any file of the tenant is made.
+    #[test]
+    fn with_no_room_for_its_threads_a_store_is_not_opened() {
+        let root = scratch("gate");
+        let mut tenants = Tenants::new(&root, with_log(), 100).unwrap();
+        let full = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let f = full.clone();
+        tenants.threads = Box::new(move || Some(if f.load(std::sync::atomic::Ordering::Relaxed) { Limit { used: 1000, max: 1024, what: "test" } } else { Limit { used: 10, max: 1024, what: "test" } }));
+        let a = tenants.get("a", true).unwrap();
+        full.store(true, std::sync::atomic::Ordering::Relaxed);
+        let (status, text) = tenants.get("b", true).err().expect("refused: the one open store is in use");
+        assert_eq!((status, text.as_str()), (StatusCode::SERVICE_UNAVAILABLE, NO_THREADS));
+        assert!(!root.join("b").exists());
+        drop(a);
+        tenants.get("b", true).unwrap(); // `a` closed for it
+        assert_eq!(tenants.open_count(), 1);
+        assert!(tenants.get("a", false).is_ok(), "an open store needs no new thread");
+        assert!(tenants.close_all());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

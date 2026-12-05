@@ -7322,3 +7322,62 @@ More tests: `a_merge_that_has_ended_gives_its_room_back` (`merge.rs`, the rule a
 - A server with `--s3` as the writer is not opened again by itself. The Node and Python packages have the default reserve and the error `DISK_FULL`; they have no option for the reserve and no `health()` yet.
 - No `statvfs` (Windows), or a volume that reports a size of 0: no reserve.
 - The number of spans that a store takes before a disk is full is not the same in two runs (it depends on when the commits land): no test asserts it.
+
+## F-anu88. Tenants and the thread limit: a clear refusal before the threads run out, a failed store is opened again also under load, and the stop is clean
+
+**Status: BUILT, TESTED on macOS; not merged to `main`.** Linear ANU-88. Date: 2026-12-05. Base: `main` at `4ac8f75`. No times. One machine (a MacBook, busy with other builds). The code for Linux (cgroup `pids.max`, `RLIMIT_NPROC`, `threads-max`) compiles for `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` and its text readers have unit tests; it was NOT run on Linux or in a container.
+
+**In plain words.** Each open store of a tenant uses 21 threads. The system allows a process only so many (macOS: 6,144). A test opened 300 stores in one server. At the limit, new stores did not open, the answer did not say why, and the commits of some open stores failed: writes that were answered OK were not shown until a restart. Now the server reads the limit, keeps some threads free, and refuses one more store with a clear answer before the threads run out. A store that failed all the same is opened again at the next request, also when the tenant is busy, and a stop of the server is clean.
+
+### 1. What was seen (the run of the launch-proof campaign, not in this branch)
+
+`magpie-proof tenants --steps 100,200,300 --max-open 400 --old-sample 20`, a server built at 14:50 on 2026-12-05 from the campaign branch before it had `4ac8f75` (so without the reopen of F98 in `tenants.rs`). The server had 2,133 threads at 100 open stores, 4,238 at 200 and 6,143 at 300 (`kern.num_taskthreads` 6,144). Then: 60 answers `503 cannot ...` (os error 35, `EAGAIN`); 11 stores failed with `the store's writer failed earlier: index: An IO error occurred: 'Resource temporarily unavailable (os error 35)'`; 30 spans of 3 tenants that were answered OK were not in the export of the live server and came back after a restart; the stop exited 1.
+
+### 2. The path, in the code
+
+- An open store holds 21 threads, and a commit needs a NEW one each time: Tantivy 0.27 `IndexWriter::prepare_commit` joins each indexing worker and starts it again (`index_writer.rs`, `add_indexing_worker`, the `?` after `thread::Builder::spawn`), for both indexes of a store. A segment that is written starts one more (`store_compressor.rs`, `docstore-compressor-thread`); its error comes back through the worker's join in the same `prepare_commit`. Both arrive as `TantivyError::IoError`, the text of the run.
+- The store calls it in `Writer::commit_inner` (`crates/core/src/store.rs`, the two `prepare_commit()?`). The error goes to `fail(&shared, &e)` in `Writer::run`: the store is `Health::Failed`. This is right (D68, D101): a store that failed must not commit again.
+- The write was answered OK BEFORE that commit: `Store::submit` returns when the record is in the write log; the commit runs 0.5 s later on the timer. So the span is in the log, not in the index, and every query answers from the last commit. Only an open applies the log.
+- Who opens it again: the owner. In the build of the run nobody did (the reopen came with F98, `4ac8f75`). On `4ac8f75` `Tenants::get` opens a failed store again at the next request, but only `Arc::strong_count(s) == 1`: when no other request holds it. A tenant with two requests at any time never got there.
+- The open of a new store that got no thread: `Tenants::get`, the last `Err(e)` arm: `503 cannot open the store of tenant "..."` with the text of the system, no `Retry-After`, and the folder that `Store::open` had made stayed (the retention then opens it as a tenant).
+- The stop: `Tenants::close_all` counted the failed close of a failed store as an error: exit 1, with nothing lost.
+
+### 3. Before the fix, seen fail (`results/anu88/failing-first-4ac8f75.txt`)
+
+The new tests of `crates/server/src/tenants.rs` on `4ac8f75` plus only the two test switches of the core (`testing::fail_commits`: the next commit fails as one that got no thread; `testing::NO_THREAD_AT_OPEN`: the next open gets no thread for its writer). No test takes real threads away. 3 of 5 fail:
+
+| test | on `4ac8f75` |
+|---|---|
+| `a_failed_store_that_is_always_in_use_is_opened_again` | FAILS: `under steady load the accepted span was never shown`, 1 of 2 spans after 4 s |
+| `an_open_that_gets_no_thread_is_refused_and_leaves_no_folder` | FAILS: `503 cannot open the store of tenant "acme": io: operation would block` |
+| `a_stop_with_a_failed_store_is_clean_and_loses_nothing` | FAILS: `the stop is not clean` |
+| `a_write_answered_ok_is_shown_after_a_commit_that_got_no_thread` | passes: with no other request, the reopen of F98 shows the span |
+
+`a_503_of_a_tenant_store_has_retry_after` (`tests/tenants.rs`) and `with_no_room_for_its_threads_a_store_is_not_opened` test what `4ac8f75` does not have; they were not run there.
+
+### 4. The fix (D-anu88-1 to D-anu88-5)
+
+- `crates/server/src/threads.rs` reads the threads in use and the limit (macOS: `proc_pidinfo`, `kern.num_taskthreads`; Linux: `pids.current` and `pids.max` of the cgroup and of each one above it, `RLIMIT_NPROC`, `threads-max`). The reserve is an eighth of the limit, 16 to 512 threads.
+- `Tenants::get` asks before it opens a store. With no room for 21 threads and the reserve: the store used longest ago closes first; when all are in use: `503`, `THREADS: ...`, before any file is made. An open that the system refuses a thread all the same: the same answer, and the folder of a new tenant goes.
+- A request for a failed store that other requests hold waits for them, up to 1 s, and takes no handle; then it opens the store again.
+- `close_all` opens a failed store once more and closes it. Exit 0 when that works; else a line names the tenant.
+- Every `503` over HTTP has `Retry-After: 1`.
+- At its start the server writes a `WARNING` when `--max-open-tenants` x 21 does not fit the limit.
+
+After the fix: `cargo test --release -p magpie-server --lib -- tenants::`: 6 passed, 0 failed.
+
+### 5. Threads of one open store, measured on this code
+
+`crates/server/tests/threads.rs` (`an_open_store_holds_its_threads`, alone in its process): 8 stores open, with the options of a tenant store and with the defaults: 168 threads more than before (21 each), the same after a write and a commit in each, and 0 more after their close. Three runs, the same each time. The test fails when the number changes.
+
+With 21 threads and the reserve of 512, macOS (6,144) has room for (6,144 - 512 - the server's own) / 21 stores: 266 with 40 own threads (the run of point 1 had 33 to 38 threads that were not of a store).
+
+### 6. Limits
+
+- Not run on Linux, in Docker or in Kubernetes: no real `pids.max` was hit. Not run again with 300 real stores (it takes a process to its thread limit on a shared machine).
+- The reserve is a rule, not a proof: another process in the same container can take the threads. Then a commit can still fail; the store is opened again at the next request (above). Until that open, queries of that tenant answer from its last commit, so a write that was answered OK is not shown for that time. When the system has no thread for the open either, the store is open read-only and the server tries again every 5 s (F98).
+- A request that holds a failed store for longer than 1 s (a long export) keeps it in use; each other request of that tenant then waits 1 s and gets the failed store. ANU-81.
+- The server's own threads (tokio starts up to 512 for requests that wait for a store) are covered only by the reserve; what tokio does when the system refuses it a thread was not tested. ANU-81.
+- One store with `--dir` and a store on S3 have no check of threads: they open one store.
+- `RLIMIT_NPROC` and `threads-max` count more than this process; the server compares them with its own threads only.
+
