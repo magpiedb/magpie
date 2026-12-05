@@ -618,7 +618,17 @@ fn a_refused_trial_is_a_changed_text() -> Result<()> {
 #[test]
 fn a_refusal_inside_the_words_of_one_batch() -> Result<()> {
     let _one = one();
-    let batch: Vec<Span> = (0..2).flat_map(|t| chat(&format!("b{t}"), t as i64 * 50, 7, 30)).collect();
+    // Two chats, and a trace shaped so that a refusal can leave a record under a number that moves: span 1's text is
+    // pointers to span 0's input, then a new block of a few pieces, then pointers to span 0's output; a refusal while
+    // the words of the second run of pointers are made (its pieces are not cached yet) turns the text to own text,
+    // and its numbers move (the first run takes the numbers the new block had). Span 2 points to span 1.
+    let (a, b, c, d) = (words("ga", 400), words("gb", 400), words("gc", 400), words("gd", 100));
+    let mut batch = vec![
+        sp("g", "s0", 10, &a, &b),
+        sp("g", "s1", 11, &format!("{a}{c}{b}"), ""),
+        sp("g", "s2", 12, &format!("{a}{c}{b}{d}"), ""),
+    ];
+    batch.extend((0..2).flat_map(|t| chat(&format!("b{t}"), t as i64 * 50, 7, 30)));
     let dc = dir("words-control");
     let c = Store::open(&dc, manual(false))?;
     c.write(batch.clone())?;
