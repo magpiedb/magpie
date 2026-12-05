@@ -21,6 +21,10 @@ FILES = (["AGENTS.md", "CLAUDE.md"]
          + ["docs/agents/commands.md", "docs/agents/lessons.md"])
 # Old lines reworded on purpose: old line -> reason. Empty: nothing was reworded.
 ALLOW = {
+    "bench/report.mjs    results/*.json -> results/TABLES.md":
+        "results/TABLES.md is the fair race on AWS since 2026-12-06 (ANU-70, F105); report.mjs prints the old laptop tables, kept in results/TABLES-old-laptop.md",
+    "node bench/report.mjs > results/TABLES.md":
+        "results/TABLES.md is the fair race on AWS since 2026-12-06 (ANU-70, F105); the command must not overwrite it, so it prints the old laptop tables for results/TABLES-old-laptop.md",
     'docs/               QUICKSTART.md (every command on it was run: run them again when a route or an answer changes), PRODUCT.md, PLAN.md, FINDINGS.md, MARKET.md, DESIGN-PIECES.md (the design for "store and index a repeated piece once", ANU-72: its build step 1, the file format of schema 10, is in the store (F56); nothing is cut yet; its sizes are from the bench; the counting programs are in `bench/pieces-estimate/`); market/: the research reports behind MARKET.md (1 to 4: trace products; 5: the databases we compete with); img/: the two system design pictures and the script that draws them':
         "docs/QUICKSTART.md was replaced by the user guide docs/guide/ (LAUNCH item 15, 2026-12-04): the layout line names guide/",
     '3. Run `cargo test --release -p magpiedb` and `bench/magpie/run.sh dev zstd` (and `... dev zstd live` if writes changed).':

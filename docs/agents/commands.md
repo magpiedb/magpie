@@ -88,7 +88,8 @@ bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
 bench/magpie/run.sh <profile> zstd<level>-b<block bytes>   # a load with given doc store settings. zstd9-b1048576 is the default of the core (D74); the variant `zstd` is zstd 3 with 16 KB blocks, the default until F50
 bench/magpie/run.sh <profile> zstd<level>-b<block bytes>-one   # the same, then after each load (ingest, live, extra) both indexes are merged into one segment, as F71's `disk::merge_one` (D212, F72): its time is `one_segment.merge_seconds`, not in `ingest_seconds`; a timing option, not a rule of the store
 PIECES=1 RESULTS=<abs dir> bench/magpie/run.sh <profile> zstd9-b1048576 [live]   # a load with Options::pieces: store and result file get "-pieces" in the name, the result says `"pieces": true` and has the counts of the writer (`writer_counts`); the answers must still pass. CUT=1 is gone and refused
-node bench/report.mjs > results/TABLES.md
+node bench/report.mjs   # the old laptop tables of results/*.json, to paste below the header of results/TABLES-old-laptop.md; never write it to results/TABLES.md (the fair race on AWS, F105)
+node bench/fair-summary.mjs results m7gd.4xlarge-2026-12-05   # the tables of the AWS race (results/TABLES.md, SUMMARY.md of that folder)
 bench/run-fair.sh <dev|small|heavy> [all|nodocker|docker]   # the fair re-run of every engine (ANU-70), one at a time, AC power checked; results in results/fair/; exit 1 on a wrong answer; see bench/FAIR-RUN.md
 RESULTS=$PWD/results/fair node bench/report.mjs <profile>   # the table of the fair re-run
 ```

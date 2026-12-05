@@ -14,7 +14,7 @@ bench/import/       the proof of `magpie-server import`: shuffle, import, 8 chec
 bench/gate6/        the gate 6 window (README.md there: `PIECES` 0 or 1 only, the `g6-*` timers, the private case files, row K)
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
-bench/report.mjs    results/*.json -> results/TABLES.md
+bench/report.mjs    results/*.json -> results/TABLES-old-laptop.md (TABLES.md: AWS race)
 bench/fair.mjs      shared rules of the harnesses (ANU-70): $RESULTS, the Q4 value check (bench/q4-ref.mjs), durability / caches read back, exit 1
 bench/fair-disk.mjs the disk contract: three sizes (W files, A allocated, L published) per store, one implementation (CLI for Rust/Python)
 bench/fair-step.mjs one step in its own process group with a time limit; bench/fair-manifest.mjs the manifest of a run
