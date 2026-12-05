@@ -41,6 +41,11 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
                                  stored (README: Masking). One policy for all tenants. `mask-test` tries one
   [--pieces]                     keep a repeated piece of a long text once (a pointer), in every store; default
                                  off. A store opens with either value
+  [--min-free-mb N]              the free space that every store keeps on its volume: under it, new spans and
+                                 scores are refused (503 DISK_FULL) while queries, deletes, drops and the purge
+                                 go on, and /healthz is 503. Default: 5% of the volume, at least 16, at most
+                                 1024. 0: off
+                                 (README: A full disk)
   [--max-body-bytes 16777216]    largest request body, before and after gzip decoding
   [--header-timeout 30s]         HTTP: the headers of a request must arrive in this time; an idle keep-alive
                                  connection is closed after it (ms, s, m, h or d)
@@ -129,6 +134,8 @@ struct Args {
     mask: Option<PathBuf>,
     /// `Options::pieces`, for every store.
     pieces: bool,
+    /// `--min-free-mb` in bytes (`Options::min_free_bytes`). None: the default of the store.
+    min_free: Option<u64>,
     max_body: usize,
     /// `--max-spans-per-request` and `--max-mapped-bytes` (None: `MAPPED_PER_BODY` times `max_body`).
     max_spans: u64,
@@ -457,6 +464,7 @@ fn parse_args() -> Result<Args, String> {
         prices: None,
         mask: None,
         pieces: false,
+        min_free: None,
         max_body: 16 << 20,
         max_spans: magpie_server::MAX_SPANS,
         max_mapped: None,
@@ -508,6 +516,7 @@ fn parse_args() -> Result<Args, String> {
             "--prices" => a.prices = Some(PathBuf::from(&value)),
             "--mask" => a.mask = Some(PathBuf::from(&value)),
             "--pieces" => a.pieces = value == "true",
+            "--min-free-mb" => a.min_free = Some(value.parse::<u64>().ok().filter(|m| *m < 1 << 40).ok_or_else(|| bad(&"a whole number of megabytes (0: no reserve)"))? << 20),
             "--auth" => {
                 a.auth = match value.as_str() {
                     "keys" => AuthMode::Keys,
@@ -716,8 +725,9 @@ async fn main() -> ExitCode {
     // Tenants: one store per tenant, each with a smaller write budget than one store gets, since up to
     // `max_open` of them may take writes at once (README "Tenants").
     let (mut uploader, mut reader) = (None, None);
+    let mut local = None;
     let (srv, store, tenants) = if a.tenants {
-        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
         match Tenants::new(&a.dir, opts, a.max_open) {
             Ok(t) => {
                 let t = Arc::new(t);
@@ -728,8 +738,24 @@ async fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+    } else if a.s3.is_none() {
+        // One store on local disk: the server can open it again when its writer failed, and starts read-only on a
+        // disk with no room (`local.rs`).
+        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..Options::default() };
+        let dir = a.dir.clone();
+        match tokio::task::spawn_blocking(move || magpie_server::local::Local::open(&dir, opts)).await.expect("open") {
+            Ok(l) => {
+                let l = Arc::new(l);
+                local = Some(l.clone());
+                (Server::local(l, a.max_body), None, None)
+            }
+            Err(e) => {
+                eprintln!("magpie-server: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
     } else {
-        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..Options::default() };
         let cache = magpie_s3::ReaderOptions { refresh: Some(a.refresh), ..a.cache.clone() };
         let (dir, s3) = (a.dir.clone(), a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, a.writer.clone(), cache)));
         // The requests to the bucket block: not on the threads that serve.
@@ -781,6 +807,27 @@ async fn main() -> ExitCode {
                     Ok(Err(e)) => eprintln!("magpie-server: {e}. The keys from before stay in use."),
                     _ => {}
                 }
+            }
+        });
+    }
+    // The health of the stores, once a second: the log line of a change, and a store that cannot write is opened
+    // again (`local.rs`, `Tenants::look`).
+    if local.is_some() || tenants.is_some() {
+        let (l, t) = (local.clone(), tenants.clone());
+        tokio::spawn(async move {
+            loop {
+                // The first look at once: a server that starts on a full disk says so in its first second.
+                let (l, t) = (l.clone(), t.clone());
+                let _ = tokio::task::spawn_blocking(move || {
+                    if let Some(l) = l {
+                        l.look();
+                    }
+                    if let Some(t) = t {
+                        t.look();
+                    }
+                })
+                .await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
     }
@@ -861,6 +908,7 @@ async fn main() -> ExitCode {
         (Some(s), Some(url)) if a.read_only => format!("read-only store {url} (cache in {}), {} spans", a.dir.display(), s.span_count()),
         (Some(s), Some(url)) => format!("store {}, uploaded to {url}, {} spans", a.dir.display(), s.span_count()),
         (Some(s), None) => format!("store {}, {} spans", a.dir.display(), s.span_count()),
+        (None, _) if local.is_some() => format!("store {}, {} spans", a.dir.display(), local.as_ref().and_then(|l| l.spans()).unwrap_or(0)),
         (None, _) => format!("one store per tenant in {}, at most {} open", a.dir.display(), a.max_open),
     };
     let auth = match (&a.auth, &keys) {
@@ -946,6 +994,16 @@ async fn main() -> ExitCode {
     for e in [h.err(), g.err()].into_iter().flatten() {
         eprintln!("magpie-server: {e}");
         ok = false;
+    }
+    if let Some(l) = local {
+        match tokio::task::spawn_blocking(move || l.close()).await.expect("close") {
+            Ok(()) => eprintln!("magpie-server: store closed"),
+            Err(magpiedb::Error::ReadOnly) => {} // held read-only (a full disk), or a request still holds it: nothing to commit
+            Err(e) => {
+                eprintln!("magpie-server: closing the store failed: {e}");
+                ok = false;
+            }
+        }
     }
     if let Some(store) = store {
         let closed = match Arc::try_unwrap(store) {

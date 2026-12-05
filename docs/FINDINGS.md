@@ -6833,3 +6833,492 @@ A cursor of a word cannot go back (`prim::Cursor`), and `holds` asks owners in t
 - `COLS` on S3 (gate 4, D195; not from this branch): the 7 kept numeric columns of a segment are opened from owned reads on S3, and their estimate holds no copy of their bytes (the same defect as M1, larger). Remedy: the same reservation as the column of trace ids (`ReaderState::owned_reads`).
 
 **OPEN.** (1) The fuel of a call (D190: 1,000,000 steps) is smaller than the charges of a query with a common word and a long user list (3.3 million for 0.65 ms of work): a larger or an adaptive fuel is a decision on D190's worst case (at most F steps of direct work wasted before the whole answer). (2) Cursors of `places` that are not opened again (targets of one `holds` call read in document order, or a cursor's term info and positions blocks kept for its next open): a design for gate 4's `places`, which serves the long phrase next to a trace id and the kinds with no key. (3) The timed run on a quiet machine, with the four other data sets.
+
+## F94. The first run on Amazon S3: 16 of 16 tests pass on a real bucket; short-lived keys in the environment are not refreshed
+
+Date: 2026-12-05. Main at `36e3c9d` (S3 readiness F88 merged). A new private bucket in `us-east-1` (block public access on, SSE-S3, versioning off), credentials of the owner's AWS CLI login passed in the environment, `scripts/s3-real-run.sh` run from the owner's laptop (Apple M5), time scale 4. Raw results (account id and bucket name removed): `results/s3-real-2026-12-05/` (`s3-real-2026-12-05.json` the first run, `rerun-*.json` one per test, `test-lines.txt` the test lines of every log).
+
+**In plain words.** Every S3 test that can run on AWS passes on a real bucket. The first whole run passed 8 tests and failed 8, all 8 with `HTTP 400 ExpiredToken`: the keys of an AWS CLI `login` session live about 15 minutes, and the server takes its keys from the environment once and cannot renew them. Each of the 8 was run again alone with fresh keys (6 to 15 minutes left at its start): all 8 pass. The 9 fault tests need the plain-HTTP proxy and are NOT RUN on AWS by design (they pass on MinIO, F88). Every run left nothing in the bucket.
+
+**What passed on the real service (numbers from the result files):**
+- `killed_writer_restarts_from_bucket`: 190 writes accepted, 153 reported uploaded before the kill, 153 in the newest manifest after it: no write that was reported uploaded was lost.
+- `crash_loop`: 20 kills, the store grew in all 20 rounds, 394 writes in the store at the end; 1,079 accepted writes were lost with the local disk (the test throws the disk away each round: writes that were accepted but not yet uploaded go with it, as docs/S3.md says).
+- `a_prefix_with_special_characters`: prefixes `team%prod`, `with space`, `café-世界`, `a#b?c&d=e+f`, a prefix of ASCII punctuation, `100%25` and `..x/.y` all store and read back.
+- `a_big_file_goes_up_in_parts`: 3 files above 10 MiB, the largest 40,101,073 bytes, 8 multipart parts.
+- `cache_stays_under_its_limit`: limit 1,048,576 bytes, the most seen in the cache folder 1,048,694 bytes (the test's rule passed), 120 searches equal.
+- `gc_and_a_slow_reader`, `cold_queries_count_requests`, `a_folder_and_its_bucket`, `a_reader_that_refreshes_too_slowly_does_not_start`, `writer_and_reader_agree`, `second_writer_is_refused_then_takes_over` and the restore tests: pass.
+- Cost: the first run's requests are estimated at 0.0065 USD at us-east-1 prices (the script's own count); the re-runs are of the same order.
+
+**Limits.** One region, one machine (a laptop over the internet, not a server inside AWS: a deployment test on EC2 with an instance role is a separate run); the fault tests are not run on AWS; time scale 4, so leases and waits are longer than the defaults; no timing is claimed. **Product limit found:** temporary keys in the environment (an AWS CLI `login` or SSO session, about 15 minutes) expire under a running server and every request then fails with `ExpiredToken`; use an instance or pod role (keys renew by themselves) or long-lived keys, as docs/S3.md section 8 says (S11 of the readiness review). A credential provider that renews keys from a profile is on ANU-81.
+
+
+## F95. Magpie on one EC2 machine, as a company runs it: the S3 test list passes on Amazon S3 with an instance role, and 809,982 spans sent over OTLP come back whole on the writer, after a restart, on a read-only follower and on a new writer made from the bucket only
+
+**Status: RUN on AWS, 2026-12-05, one run.** Branch `t3/aws-ec2-user-test`. The code on the machine: a `git archive` of main `36e3c9d`, plus the test tools of this change (`bench/ec2/`, `crates/server/e2e/replay.mjs`, `check.mjs`, `mapping.mjs`); sha256 of both in `deploy-SHA256SUMS`. Every number below is in `results/ec2-deploy-2026-12-05/summary.json` (made by `node bench/ec2/summary.mjs`), with the raw files next to it. **Every time is from one m7gd.2xlarge (8 vCPU Graviton3, 32 GiB, NVMe instance store) in us-east-1, with the clients on the same machine and the bucket in the same region: not a quiet-window laptop number, one run each.** Linear ANU-24.
+
+**The machine, as a company would set it up** (`bench/ec2/aws.sh`, `user-data.sh`): Amazon Linux 2023 arm64, rustc 1.100.1 (stable), Node 24.23.0. A security group with no inbound rule; control only through Systems Manager. IMDSv2 required (a request without a token got 401). An instance role: the managed policy `AmazonSSMManagedInstanceCore` and the S3 policies of `docs/S3.md`; no access key was made or used. The servers ran as a system user under systemd (`LimitNOFILE=65536`, as `crates/server/README.md` "Limits" asks), with API keys (a write key for the apps, a read key for the queries, a read-write key for deletes) and TLS on both ports; every other flag at its default (`--durability disk`, upload every 10 s, lease 60 s, refresh 5 s). Release build of `magpie-server` 92 s, of the S3 tests 20 s. `bench/gen.mjs small` on the machine with the laptop's word list made the same files as on the laptop (sha256 `52685f77…` and `1faf6c10…`, `data.sha256`). The dead-man switch (`shutdown -h +240`, shutdown behavior `terminate`) was not needed: the machine ran from 08:58:41 to 09:18:25 UTC.
+
+### Step 1: `scripts/s3-real-run.sh --instance-role` (`s3-real-run.json`, `s3-real-run.txt`)
+
+| | |
+|---|---|
+| tests | **16 passed, 0 failed**; the 9 fault tests NOT RUN (the proxy needs plain HTTP, as designed) |
+| crash loop | 20 kills, the store grew in 20 of 20 rounds; 16,538 writes in the store at the end, 6,595 accepted writes lost with the disk (the writes after the last upload, as designed) |
+| key check | the AWS CLI finds the manifests of the prefix test under exactly `s02/team%prod/manifest/` |
+| cleanup | 2,649 objects and versions deleted; the lists of versions and of unfinished uploads under the prefix empty |
+| requests | 16,012 billed on the wire: 11,049 PUT, 16 multipart parts, 14 multipart starts and ends, 590 LIST, 4,343 GET; 99 delete batches (free); 62 had no answer or an error status (not split by status); plus 22 AWS CLI calls. 0.0602 USD by the script |
+| time | 204 s |
+
+The permissions of `docs/S3.md` section 8 were enough: the script's check before the tests passed, with the object actions limited to `magpie-real-20261205T09*` to `T13*` (the prefixes of other sessions' runs in the same bucket were outside the role).
+
+**Not proven: the renewal of the role's keys.** The keys of the role were issued at 08:59 and valid until 15:33 UTC (6 h 34 min, read from the instance metadata); `object_store` renews them 5 minutes before their end (`client/token.rs`, `min_ttl` 300 s). The run took 204 s and the machine lived 20 minutes, so no renewal happened. The laptop run that failed with 15-minute keys did not fail here because the run is short at in-region latency, not because a renewal was seen. OPEN.
+
+### Step 2: a deployment with real OTLP traffic (`user-run.jsonl`, `check-*.json`, `replay-workers.jsonl`, `sdk-runs.jsonl`)
+
+**The role for this step had only the writer policy of `docs/S3.md` section 7, word for word** (the policy of step 1 was taken off; a list outside the store's prefix then got `AccessDenied`, a list of `manifest/` was allowed). The writer, the restarted writer, the read-only follower and the new writer all ran under it: the section 7 policy is enough for them. (The smaller read-only policy of section 7 was not tested: the follower had the writer policy.)
+
+**Traffic,** through the OTel JS SDK 3.1.1 and its exporters 0.301.2: protobuf over HTTP, JSON over HTTP, gRPC with gzip.
+
+- 60 agent runs made by the SDK (`TracerProvider`, `BatchSpanProcessor`), 20 per exporter: **60 of 60 found** by a word of the prompt, each with its 4 spans, their kinds and the failed tool call. Then the GDPR delete of their three users: 60 traces and 240 spans deleted, 0 found after.
+- The data set `small` (809,982 spans, 90,000 traces), handed to the same exporters as the SDK's span processor hands them (batches of 512), a third of the traces per exporter, 4 sender processes with 4 requests in flight each:
+
+| exporter | spans accepted | seconds | spans/s | MB/s of data | MB/s on the loopback |
+|---|---|---|---|---|---|
+| protobuf/HTTP | 270,147 | 11.06 | 24,416 | 34.14 | 33.16 |
+| JSON/HTTP | 269,507 | 14.11 | 19,105 | 26.70 | 34.37 |
+| gRPC (gzip) | 270,328 | 15.57 | 17,359 | 24.27 | 4.42 |
+| all | **809,982, 0 refused** | 40.74 | 19,880 | 27.80 | |
+
+"MB/s of data" is the ndjson bytes of the spans sent; the loopback bytes are what went through the network stack (TLS included, gzip on gRPC). Every commit was in the bucket 9.8 s after the last send (7 uploads, 427 files, 1,177,247,074 bytes).
+
+**Read back.** Each server: `POST /v1/count`, the 8 queries of `bench/SPEC.md` through the HTTP API (101 runs each; Q4 is 20 traces per run, timed per trace), each answer compared with `truth.json` outside the clock, and `POST /v1/export` with every span compared with the data, all 14 fields of `bench/SPEC.md`.
+
+| server | spans counted | answers right / wrong | export: equal / missing / different / not in the data / twice |
+|---|---|---|---|
+| W1, the writer, after the load | 809,982 | 2,727 / 0 | 809,982 / 0 / 0 / 0 / 0 |
+| W1 after a restart (stop 686 ms, start 286 ms) | 809,982 | 2,727 / 0 | 809,982 / 0 / 0 / 0 / 0 |
+| R1, a read-only follower from the bucket, empty cache (start 351 ms) | 809,982 | 2,727 / 0 | 809,982 / 0 / 0 / 0 / 0 |
+| W2, a new writer on an empty folder, from the bucket only | 809,982 | 2,727 / 0 | 809,982 / 0 / 0 / 0 / 0 |
+| R1 after W2 took the store (11 runs, no export) | 809,982 | 297 / 0 | not run |
+
+"Equal" is equal to the data as the GenAI mapping makes it (`mapping.mjs`): it writes the tool arguments `{"query": "…"}` as `query: …` (359,775 inputs) and drops white space at the end of a text (3,249 outputs). Words and phrases do not change, so Q1 to Q8 are compared with `truth.json` as it is. Q4 checks the 14 fields of every span of its 20 traces.
+
+**W2, the cold start.** W1 was stopped (SIGTERM, 18 ms). A new writer on an empty folder at once was **refused** ("another writer may hold …": the lease of 60 s, as designed). Tried again every 10 s, it started on the 7th try, 64.0 s after the stop; its own start, with the download of the 462 MB store from the bucket, took **1,907 ms**. Its writer epoch was 3 (W1's restart was 2).
+
+**Query times, ms: cold (run 1) / warm p50 / warm p99 of 100 runs.** Q4 per trace.
+
+| | W1 | W1 restarted | R1, empty cache | W2 |
+|---|---|---|---|---|
+| Q1 | 7.7 / 0.73 / 1.90 | 5.5 / 0.62 / 1.36 | 1,555 / 0.64 / 1.53 | 5.6 / 0.63 / 1.49 |
+| Q2 | 5.6 / 2.52 / 2.98 | 3.2 / 2.02 / 2.34 | 351 / 12.07 / 12.67 | 3.6 / 2.09 / 2.55 |
+| Q3 | 1.8 / 0.79 / 1.23 | 1.3 / 0.62 / 0.96 | 335 / 0.66 / 1.09 | 1.3 / 0.64 / 1.05 |
+| Q4 | 2.0 / 1.26 / 2.08 | 2.5 / 1.10 / 2.01 | 514 / 1.28 / 7.17 | 2.4 / 1.11 / 1.99 |
+| Q5 | 3.0 / 2.34 / 2.50 | 2.6 / 1.93 / 2.11 | 337 / 5.04 / 5.29 | 3.0 / 1.93 / 2.10 |
+| Q6 | 1.2 / 0.76 / 1.04 | 1.1 / 0.71 / 1.04 | 42 / 1.41 / 1.78 | 1.1 / 0.74 / 0.91 |
+| Q7 | 2.6 / 2.38 / 3.00 | 2.5 / 1.99 / 2.41 | 5.2 / 4.82 / 5.55 | 2.4 / 1.94 / 2.33 |
+| Q8 | 3.1 / 1.81 / 1.99 | 2.6 / 1.45 / 1.77 | 80 / 2.26 / 2.46 | 2.5 / 1.55 / 1.71 |
+
+The round trip a client sees: TLS, the key check, the JSON decoded. The cold run of R1 fetches blocks from S3 (its first query also opens the store's files). Warm, R1 is 4.8 times slower than the writer on Q2 (12.07 against 2.52 ms) and 2 times on Q5 and Q7. Why was not looked into (R1 reads every file through its block cache, the writer opens its own files; that is a difference, not a measured cause). The export with its check took 57 to 76 s (10,600 to 14,200 spans/s): that is the checker's speed in the client (a sha256 per span) as much as the server's, not a measure of the export.
+
+**How far the follower is behind** (one sample each): new traces on the writer were found on R1 293 ms (W1) and 556 ms (W2) after the writer showed them; a delete on the writer was seen on R1 after 10,112 and 10,091 ms: the upload before it had just gone, and the next waits for the upload interval (10 s).
+
+**S3 requests of step 2** (`wire` of each server; the writers' last look equals the line each printed at its stop): W1 first run 424 PUT, 98 multipart parts and calls, 1 LIST, 3 GET; W1 second run 31 PUT, 1 LIST, 4 GET; W2 27 PUT, 1 LIST, 89 GET; R1 51 LIST, 728 GET, 1 PUT. R1 fetched 218,985,576 bytes in 920 blocks of 256 KiB (274,341 hits from its cache folder; 0 files not found, 0 queries run again). At the end the bucket held 24 manifests and 464 files, 1,179,131,876 bytes, against 462 MB in the writer's folder: the cleanup's first round comes after 10 minutes and deletes only after the 30-minute grace, so nothing was deleted in this step (the cleanup on AWS is in step 1, `gc_and_a_slow_reader`).
+
+### What it cost (`summary.json` `cost`; prices from the AWS Price List API, us-east-1, read on 2026-12-05)
+
+| | |
+|---|---|
+| m7gd.2xlarge, 0.3289 h × 0.4271 USD | 0.1405 USD |
+| gp3 root volume, 30 GB × 0.08 USD per GB-month | 0.0011 USD |
+| public IPv4 address, 0.005 USD/h (for the downloads; no inbound rule) | 0.0016 USD |
+| S3 requests: 12,326 PUT/POST/LIST (0.005 USD per 1,000) and 5,167 GET (0.0004 USD per 1,000) | 0.0637 USD |
+| data transfer between EC2 and S3 in one region | 0 |
+| **total** | **0.2069 USD** |
+
+Not in it: S3 storage (at most 1.18 GB for about 10 minutes: under 0.0001 USD at 0.023 USD per GB-month), the AWS CLI calls from the laptop (deploy, fetch, cleanup: not counted), Systems Manager Run Command (no charge). The request count is an upper bound (next point).
+
+### New facts, and limits
+
+- **`wire` counts the requests for the role's keys too.** `object_store` makes its instance-metadata client with the same connector (`aws/builder.rs`, `http.connect(...)` for `InstanceCredentialProvider`), so each fetch of the role's keys adds 1 PUT (the IMDSv2 token) and 2 GET to `wire`. Seen: R1's own count of bucket requests is 86 at its start, its `wire` 87 GET and 1 LIST, and 1 PUT that a read-only server never sends to the bucket. About 3 free requests per server start, and per renewal: `wire` over-counts S3 on EC2 (and on ECS and EKS, whose credentials come over HTTP too). No answer or store is wrong. For the list of ANU-81; `docs/S3.md` section 7 says it now.
+- A new AWS account refused the first launch with `PendingVerification`; a retry a minute later worked.
+- The first try of step 2 stopped before any server ran: a fault of the test script (its `PATH` had no `/usr/sbin`, so `useradd` was missing and systemd could not start the server as its user: status 217/USER). Fixed and run again on an empty prefix; `attempt-1-user-run.jsonl`.
+- Not tested here: a renewal of the role's keys; ECS, EKS; SSE-KMS; a versioned bucket; the read-only policy of section 7 alone; a writer and a reader on two machines (here the network between them was the machine itself); the cleanup during step 2; Q12 to Q23; `heavy` and the real data sets; a load of many hours. One run of each step: no spread is known.
+
+## F96. `magpie-server` downloads: the release archives and the Docker image, built the release way, run on macOS arm64, macOS x64 (Rosetta 2), Linux arm64 (CentOS 7) and arm64 Docker
+
+Date: 2026-12-05. Branch `t3/server-release-downloads` merged with main at `5b8437f`. One Mac (Apple M5, Rust 1.99.1); Docker Desktop 29.2.1 with 4 CPUs and 6 GB. Every step is a command of `.github/server-release.sh`, the script that the workflow `server-release` runs (launch item 14a). Raw: `results/server-release-14a/recheck-5b8437f.txt`; the macOS x64 column and the fixes after the review: `results/server-release-14a/review-fixes.txt`.
+
+**In plain words.** The server can ship as ready-made downloads and as an image. The macOS arm64 archive runs from a new folder, and so does the macOS x64 archive (with Rosetta 2 on this arm64 Mac); the Linux arm64 archive (built for glibc 2.17) runs in CentOS 7, a system of 2014; the arm64 image runs as a user without rights, passes its health check (also with TLS on another port) and keeps its data across a restart. Linux x64 and the amd64 image are built only by the workflow on GitHub, which has never run: they are not proved yet.
+
+| | macOS arm64 | macOS x64 (after the review, see below) | Linux arm64 |
+|---|---|---|---|
+| binary, symbols stripped | 22,440,608 bytes | 25,091,696 bytes | 23,686,368 bytes |
+| archive (`.tar.gz`: the binary, `LICENSE`, `README.md`) | 9,715,848 bytes | 10,950,173 bytes | 10,626,111 bytes |
+| oldest system it needs (checked by `pack` in the file's header) | macOS 11.0, a code signature present | macOS 11.0, no code signature (Apple's linker signs only arm64; macOS runs an x86_64 program without one) | glibc 2.17: the only glibc version it names |
+| run from the archive: start, `/healthz`, write a trace (OTLP/JSON), find it by text and by the failed tool call, the viewer at `/`, SIGTERM, start again with the data, SIGTERM | pass, exit 0 each (`test`) | pass with Rosetta 2, exit 0 each (`test`) | pass in `centos:7` (glibc 2.17), exit 0 each (`smoke`) |
+
+| arm64 image | the release way (`--build-arg BINARY=release`: the binary of the archive above) | built from the sources (`docker build .`) |
+|---|---|---|
+| download size (`docker image ls`, content size) | 45.8 MB | 47.9 MB |
+| on disk | 192 MB | 204 MB |
+| `image-test`: user `magpie` uid 10001; healthy; a trace stored and found; the viewer 200; `docker stop` exit 0; after `docker start` the trace is still in the volume; then `--http-addr 0.0.0.0:8443 --tls-cert ...`: healthy, `/healthz` ok over https, `docker stop` exit 0 | pass | pass |
+
+The release image's layers: Debian 13 slim 110 MB, `ca-certificates` with `openssl` 12.8 MB (on disk), the server 23.7 MB, the health check script.
+
+On the same merge: `cargo check --workspace --all-targets` with no error; `cargo test --release -p magpie-server` 143 passed, 0 failed, 2 ignored, and the 25 S3 tests SKIPPED (no MinIO binary on this Mac). The publish gate's self-test: 35 of 35 cases (`docs/RELEASE.md`, "What was checked for `magpie-server`").
+
+Before the merge (main at `11836ff`, 2026-12-04) the same steps passed with a smaller binary: macOS arm64 20,532,784 bytes, Linux arm64 21,776,160; images 44.5 and 46.5 MB. Main's changes of 2026-12-04 and 05 (the viewer v2 is now in the binary, among others) added 1.9 MB to each binary; not split by change.
+
+**After the review of `8f9f890` (2026-12-05).** Three fixes, each with a check that failed first (raw: `results/server-release-14a/review-fixes.txt`):
+
+- `pack` and `check` wanted a code signature in every macOS binary, so the macOS x64 archive was always refused and the workflow could never publish. Apple's linker signs only arm64, and macOS runs an x86_64 program without a signature. Now only arm64 needs one. The real x64 binary of this branch: refused by the old rule, accepted by the new one; its archive passes `test` with Rosetta 2 (the macOS x64 column above).
+- `test` now checks that `--version` prints the version of the archive's name (`magpie-server 0.1.0 (store format 14, GenAI mapping v2)`). The self-test refuses another version, `0.1.01` and a program that fails. The macOS arm64 and x64 archives pass.
+- The image runs as `USER 10001:10001` (numbers; the name `magpie` stays in `/etc/passwd`): Kubernetes with `runAsNonRoot: true` refuses a user name. `image-test` now wants the numbers: the image of `8f9f890` is refused (`runs as 'magpie'`); the new arm64 release image passes every step (45.8 MB, 192 MB on disk), and `docker run <image> --version` prints the version.
+
+The self-test after the fixes: 36 cases of the archives and 4 of `--version`, all pass.
+
+**Limits.** One machine. The Linux arm64 binary here was cross-built on macOS with `cargo zigbuild` 0.24.1 and zig 0.17.1; the workflow builds it with the same tools on an arm64 Linux runner. Not built here: Linux x64, the amd64 image (their first proof is a dry run of the workflow on GitHub, `docs/RELEASE.md` step 6). The macOS x64 archive ran with Rosetta 2 on this arm64 Mac, not on an Intel Mac; it was built with the same command as on the `macos-15-intel` runner. No upload and no push were made; the workflow itself never ran. The macOS binaries are not signed with an Apple Developer ID: a browser download is refused until its quarantine mark is removed (`crates/server/dist/README.md`). Items of the review that have no known way to fail on a normal path are in Linear ANU-81, not fixed here: a dry run of the image push, the self-test in `ci.yml`, `persist-credentials: false`, base images pinned by digest, the exit code of `build` in the workflow, the image tags of a second release before its draft is published, `keygen` in the image. No time is claimed.
+
+## F97. A delete whose query is refused: the store goes on and opens again, and a later open gives what the first run gave
+
+**Status: BUILT, TESTED** (`results/d322/`: `fail-first.sh` and its five outputs, `plant.py`; `results/planted-bugs-d322.jsonl`; `results/stress-crash-d322-pieces-disk.json`, `-os.json`). **No times**: nothing here is a time, and the machine was busy with other builders. Date: 2026-12-04. Base: `main` at `40d2831`. Branch `t3/deterministic-delete-replay`. Decisions D-322a to D-322e. The design, written before the code: `crates/core/docs/agent-storage.md`, "A delete whose query is refused".
+
+**In plain words.** A delete by filter can name its traces by a text, for example "every trace with `x stop` in it". A text of two short pieces can match too many different words; the store then refuses the query (the word limit, 16,384 words in one segment). Before this change the store wrote the delete into its write log first and ran the query after. When the query was refused, the writer stopped for good, and every later start of the store read the same record, ran the same query, got the same refusal, and did not open. A normal call (a privacy delete on a large store) left a store that could not be opened. Now a refused delete is only an answer: the caller gets the error, nothing is deleted, the store goes on, and it opens. And a delete that a caller was told is refused is never run by a later start, even when the query would pass there.
+
+### 1. The bug, seen to fail on `main`
+
+The cause, on `main` at `40d2831`:
+
+- `crates/core/src/store/delete.rs:136`: `self.plan_filter(tf, &mut Vec::new())?; // builds every query, runs none`. Line 140 then makes the record, and line 147 appends it.
+- `crates/core/src/store/delete.rs:279`: the writer thread runs the query, `self.view.matching(what)?`, inside `Writer::delete_inner`. The word limit comes from Tantivy while the query runs (`regex_phrase_weight.rs:80`, "Phrase query exceeded max expansions") and is made an `Error::InvalidQuery` (`contains.rs` `limit_error`, `lib.rs` `From<TantivyError>`).
+- `crates/core/src/store.rs:2690`: `self.delete_traces(&what, seq).inspect_err(|e| fail(&shared, e))`: the error fails the writer (D68), so every later write is refused.
+- `crates/core/src/store.rs:3751`: `w.delete_traces(&what, seq)?` in the replay of `Store::open`: the record is applied again, the query is refused again, the open returns the error.
+
+The reproduction is `a_refused_delete_by_filter_leaves_a_store_that_opens`, ported from `tests/limit.rs` of the branch `t3/gate-5` (ignored there) to `crates/core/tests/refused_delete.rs`. Its first run, on `main` (`results/d322/fail-first-main.txt`, exit 101):
+
+```
+a write after the refused delete: Err(Io(Custom { kind: Other, error: "the store's writer failed earlier: invalid query: text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. ..." }));
+the open after it: Err(InvalidQuery("text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. ..."))
+```
+
+Then every test of the file that uses the real limit and the public calls only, on the engine of `main` (`results/d322/fail-first.sh`: a scratch worktree with `crates/core/src` of `40d2831` and the test file cut at the line "the test switch"; `on-main-the-tests.txt`, exit 101):
+
+| test | on `main` at `40d2831` | on this branch |
+|---|---|---|
+| `a_refused_delete_by_filter_leaves_a_store_that_opens` | FAILED | ok |
+| `a_filter_refused_at_the_call_puts_nothing_in_the_log` | FAILED | ok |
+| `a_delete_refused_at_its_turn_is_an_answer_and_is_behind_a_commit` | FAILED | ok |
+| `a_delete_in_the_log_that_is_refused_when_it_is_applied_again` | FAILED | ok |
+| `a_process_killed_between_the_log_and_the_turn_opens_again` | FAILED | ok |
+| `no_value_of_a_filter_fails_the_writer` (the control: it must pass on both) | ok | ok |
+
+**A store that `main` wrote and could not open.** The build of `40d2831` made the store (`on-main-leave-the-store.txt`): one span of 17,000 different words committed, then the delete: it answered the `InvalidQuery`, the close answered "the store's writer failed earlier", and the record of the delete (number 2) stayed in the tail of the log behind commit 1. The build of `40d2831` does not open that folder (`on-main-open-the-store.txt`: `Error: InvalidQuery(..)`, exit 101). The build of this branch opens a copy of it (`this-branch-open-the-store.txt`, exit 0): `commits before the open (1, 1), records in the log [2]; after the open: 1 spans, traces ["t"], commits (2, 2)`. It then takes a write, commits, closes and opens again. The form of the write log did not change, so the record needs no conversion.
+
+### 2. The design
+
+The full text, with the four options that were weighed, is in `crates/core/docs/agent-storage.md`. In short:
+
+- A delete has two parts on the writer thread. Part 1 finds the traces and only reads (`Writer::find`). Part 2 changes both indexes and commits (`Writer::delete_inner`). Only part 1 runs a query of the caller.
+- An `Error::InvalidQuery` from part 1 is an outcome, `Deleted::Refused`: no document changed. The writer makes a commit that holds the number of the record, and only then is the caller answered with the error. The writer does not fail.
+- `Store::open` calls the same function for a record of the log. A refused record changes nothing, is committed past, and the replay goes on.
+- The call also runs the joins of the filter on the last commit before it makes the record: what is refused there is refused with nothing in the log. This is a first door only: the delete finds its traces at its turn, after the writes before it are committed, in other segments.
+- Every other error of part 1 (a read that fails) and every error of part 2 fails the writer as before; the next open applies the record again.
+
+Why a later open gives what the first run gave: the answer that a caller got is durable before the caller has it.
+
+| the caller got | on disk when the call returns | a later open |
+|---|---|---|
+| `Ok`, something went | the delete, in a commit of both indexes (D253) | never applies the record |
+| `Err(InvalidQuery)`, refused at the call | nothing: no record | has no record |
+| `Err(InvalidQuery)`, refused at its turn | a commit with the number of the record; no document changed | never applies the record |
+| `Ok`, nothing matched | the record, in the tail (D253) | applies it again: the records before it are applied and committed first, so the documents are those of the first run; a query that passes finds nothing again, a query that is refused changes nothing |
+| no answer (the process stopped in the call) | the record, or nothing | applies it once, as a first run: the delete is done whole, or it is refused and changes nothing; the commit of that outcome holds the number of the record |
+
+The case that the commit before the answer closes: the word limit depends on the segments (D320). A segment can lose words between the first run and an open (a merge takes the words of dead documents out). A record of a refused delete that an open applied again could then pass, and delete traces that the caller was told are still there.
+
+### 3. Every write path that was checked
+
+The question for each record of the log: can a value of a caller make its apply fail with an error that comes again at every replay?
+
+| record (`wal::Op`) | made by | checked before the record | what its apply runs | found |
+|---|---|---|---|---|
+| `Spans` | `Store::add` (`write`, `upsert`) | `Span::check_depth`, then `prepare_spans` (`Fields::to_doc`, `Span::rules`) on the values as the record holds them (after `normalize`, `settle_cost` and the mask); the append comes after (`submit`) | `Writer::apply` (`add_document`); at the commit the summaries and the saved sums | nothing: the replay runs the same `prepare_spans` on the same values. The sums of a summary saturate at 64 bits (`trace.rs`), the saved sums have 128 bits; `Totals::apply` ("would go below zero") is a bug of the writer, not a value of a caller |
+| `Scores` | `Store::write_scores` | `Score::normalized` and `Fields::score_to_doc`, before `submit` | `delete_term`, `add_document` | nothing: the replay runs `score_to_doc` on the normalized score |
+| `DeleteTrace` | `Store::delete_trace` | nothing to check | two `delete_term` | nothing: no query |
+| `DropBefore` | `Store::drop_before`, the retention timer | the cutoff is made a whole hour (`whole_hour`: no overflow) | `Writer::drop_inner`: range queries on columns | nothing: no query of a caller. The model test drops at `i64::MIN`, `i64::MIN + 1`, `-1` and `i64::MAX` (`Gen::cutoff`) |
+| `Delete` by user, session, id list | `Store::delete_traces` | the id is not empty | `Writer::find`: term queries | nothing today: a term query has no limit. The rule of D-322a holds for them all the same (the tests with `testing::refuse_deletes` run every kind) |
+| `Delete` by filter | `Store::delete_traces` | the depth, "not empty", every query built; NEW: the joins run on the last commit | `Writer::find`: the joins, then a query on the traces index | **THE BUG**: the word limit refuses a join. Fixed (D-322a to D-322d) |
+| (no record) | `Store::purge_deleted` | | merges | no record: an open has nothing to apply |
+
+`no_value_of_a_filter_fails_the_writer` looks for another error of that kind: 38 filters with values at the ends of their types (a score range of NaN and of infinity, times and totals at the ends of 64 bits, ranges the wrong way round, empty ids, a text of signs, a word too long to index, attribute values of every JSON type, `or` of nothing). Each answer is `Ok` or an `InvalidQuery`, and the store takes a write after each. On `main` too.
+
+Not covered (D-322e, for the list of ANU-81): an error of a query that is not an `InvalidQuery` (Tantivy's `InternalError`, `SchemaError`) still fails the writer, and when it comes again at every replay the store does not open. No value of a caller is known to make one. The place to map such an error is `From<TantivyError>` (`lib.rs`). And a record that a LATER build refuses by a new rule of `Span::rules` or `Score::normalized` stops the open of that build (the upgrade design opens the tail with the new build before it publishes). A FILTER that a later build refuses is covered now: its record in a tail is a refused delete, and it changes nothing.
+
+### 4. The tests
+
+`crates/core/tests/refused_delete.rs` (9 tests, the child halves of two of them, and 2 tools that are ignored), one at a time (two of them start a child process):
+
+- The real limit, public calls only (the six of the table above). A refusal at the call: the bytes of every file of `wal/` and the commit numbers of both indexes are the same before and after the call. A refusal at its turn: the span that puts a segment over the limit is accepted and not yet committed at the call; after the call a copy of the folder has both indexes at the number of the record and no record beyond it; with a log on disk, a log in the page cache and no log, and with pieces on. A refusal at a replay: the writer thread is held before the turn of the delete (`testing::HOLD`), and a copy of the folder at that moment holds the wide span, the delete and one more span in its tail; the copy opens, twice, with both spans; the same with a child process that is ended at that moment (an abort).
+- With the test switch `testing::refuse_deletes` (the writer refuses a delete at its turn whose query passes whenever it runs): `a_delete_refused_at_its_turn_is_never_applied_by_a_later_open` (a copy of the folder made when the call returns is opened with no switch: the trace is there; then the same call, not refused, deletes it; every kind of delete), `a_stop_inside_the_commit_past_a_refused_delete` (a child aborts between the two commits of the commit past the record; `repair` takes the empty commit back, the record is applied as a first run, the trace goes whole; with no log the store is as before the call).
+- With `testing::fail_deletes`: `a_read_that_fails_in_the_search_is_a_failure_and_the_next_open_does_the_delete` (the other side of the rule: the writer fails, and the next open does the delete).
+
+`tests/model.rs`: `Cfg::refuse_pct` and the case `model_refused_deletes` (16 seeds; three operations in ten are a delete, half of those that reach the writer are refused there; the crash copies, torn logs and reopens after them have no switch, so a record of a refused delete that an open applied again would delete there). One run: 76 deletes refused at their turn (31 by user, 18 by session, 7 by id list, 20 by filter), 38 of them with a trace or a score to delete. Every other case has `refuse_pct: 0` and takes the same random numbers as before.
+
+`stress/src/main.rs`: the crash test writes a trace of 17,000 different words in every ninth group (`wide_span`) and calls a delete that the real limit refuses in every third group (`Op::Refused`): the child must get an `InvalidQuery`, the model keeps every trace, and after each kill the store must open and hold the model.
+
+### 5. Planted bugs: 10 of 10 caught
+
+`results/d322/plant.py` in a scratch worktree of the branch (code `fc67ff4`; deleted after, with its build folder), one bug at a time; the unchanged code passed every run before the first bug and after the last. Rows: `results/planted-bugs-d322.jsonl`. The runs: `refused_delete` (the test file), `model_refused_deletes` (the model case), `compat` (`tests/compat.rs`, D253: a control, it has no refused delete and passed with every bug), and for bug 1 the crash test (6 kills).
+
+| n | the planted bug | caught by |
+|---|---|---|
+| 1 | the rule of `main`: a query that is refused at its turn is a failure of the writer | `refused_delete` (5 tests), the model case, the crash test ("child exited by itself before the kill": its first refused delete ended the writer) |
+| 2 | no commit past the record: the error is given, the record waits for a later commit | `refused_delete` (`..._is_behind_a_commit`, `..._is_never_applied_by_a_later_open`), the model case |
+| 3 | a commit, but with the number of the record before | `refused_delete` (3 tests), the model case |
+| 4 | the refusal is swallowed: the caller gets `Ok` with nothing deleted | `refused_delete` (3 tests), the model case |
+| 5 | a refused delete goes on as a delete of no trace (a no-op that the caller is not told of) | `refused_delete` (3 tests), the model case |
+| 6 | the check at the call is skipped (the line of `main`) | `refused_delete` (`a_filter_refused_at_the_call_puts_nothing_in_the_log`) |
+| 7 | an open stops by a refused record, as on `main` | `refused_delete` (the copy of the folder, and the child that is ended) |
+| 8 | an open ends its replay at a refused record: the records after it are not applied | `refused_delete` (the same two: the span behind the delete is missing) |
+| 9 | the rule is for a filter only: a refused delete by user, session or id list fails the writer | `refused_delete` (2 tests), the model case |
+| 10 | every error of the search is a refusal, also a read that failed | `refused_delete` (`a_read_that_fails_in_the_search_is_a_failure_and_the_next_open_does_the_delete`) |
+
+What each net can see, said plainly. The model case catches the six bugs of the first run (1 to 5, 9). It cannot see bug 6 (it has no word limit), bugs 7 and 8 (no copy of the model has a refused record in its tail: the first run commits past it) and bug 10 (no read fails there). The crash test was run for bug 1 only; it cannot see a missing commit past the record (bug 2), because at the open the same segment refuses the record again. The test `a_stop_before_the_commit_past_a_refused_delete` was added after this run.
+
+### 6. Suites
+
+On the code of `01be6ef` (a clean tree), one after another, `nice -n 15`, `CARGO_BUILD_JOBS=4`, `--test-threads=2`, on a busy machine (the load was 15 to 85; from 16:04 on each run went through the shared slot wrapper). The laptop lost power at 14:33 and the first runs were lost with `/tmp`: these are the runs after it.
+
+| suite | command | result |
+|---|---|---|
+| core | `cargo test --release -p magpiedb --no-fail-fast` | exit 0; 378 passed, 0 failed, 25 ignored (`main`: 365; 12 new in `tests/refused_delete.rs`, 1 new model case) |
+| core, pieces | the same with `--features pieces-default` | exit 0; 378 passed, 0 failed, 25 ignored |
+| server | `cargo test --release -p magpie-server --no-fail-fast` | exit 0; 114 passed, 0 failed, 14 ignored (`main`: 113; 1 new) |
+| server, pieces | the same with `--features magpiedb/pieces-default` | exit 0; 114 passed, 0 failed, 14 ignored |
+| crash test, disk | `cargo run --release -p magpie-stress -- crash --durability disk --n 20 --pieces --tag d322-pieces-disk` | exit 0; 20 kills, 262 acknowledged writes, 0 lost; 9 deletes refused by the word limit, 4 wide traces; 3 kills with a delete in flight, 1 between the two commits (`results/stress-crash-d322-pieces-disk.json`) |
+| crash test, os | the same with `--durability os`, `--tag d322-pieces-os` | exit 0; 20 kills, 412 acknowledged writes, 0 lost; 15 deletes refused by the word limit, 5 wide traces; 9 kills with a delete in flight, 6 between the two commits (`results/stress-crash-d322-pieces-os.json`) |
+| bench, a check of answers | `bench/magpie/run.sh dev zstd9-b1048576` (`RESULTS` in a temporary folder: its times are not results) | exit 0; 22 of 22 checks ok |
+
+Not run: the Node and the Python suites (no public call and no JSON shape changed; their READMEs got one sentence).
+
+### 7. Limits and open points
+
+- No kill of the two crash runs came while a refused delete was in flight (`kills_with_one_in_flight`: 0 and 0). That moment is covered by the tests that hold the writer there and by the child that is ended there, not by the crash test.
+- ONE failure of `model_refused_deletes` on the unchanged code, not explained: the first base run of the planted-bug runner. Its output was not kept (the runner keeps the output of a failed base run since then). The unchanged code then passed the case 18 times in a row (10 in a loop, 2 base runs of the runner, 6 in the suites before and after the power loss). The machine was very busy at that time. The counts of the case differ a little from run to run (the stores with a commit timer), so its floors are low on purpose.
+- The check at the call runs the joins of a delete by filter two times. Not measured (no quiet machine). The safety does not need the check (D-322d).
+- An error of a query that is not an `InvalidQuery` still fails the writer (D-322e). The fast search of gates 4c and 5 adds Tantivy `InternalError`s (`fast.rs`, `narrow.rs` of `t3/gate-5`): a delete by filter that meets one at its turn fails the writer, and if the error comes again at every replay the store does not open. For the list of ANU-81.
+- At the merge of `t3/gate-5`: `tests/limit.rs` there holds the ignored copy of the reproduction (it can go), and the comment of its test `a_delete_by_filter_gives_the_error_of_the_limit` ("the writer of both stores fails") is no longer true; the test still passes. (Done at that merge: section 8.)
+- One machine (macOS, APFS). Synthetic text only: no result file holds text of a real data set.
+
+### 8. With gate 5 (the merge of `main` at `8158ea6`, 2026-12-05): the word limit of a text with pointers and this fix agree
+
+Gate 5 (F81, D320, D321) counts the word limit of a `contains` or `prefix` of several pieces itself on a text with pointers: the own words of a segment and field and its words field W. Its tests were written while a refused delete still failed the writer. What was checked at the merge:
+
+- **The kind of the error, by reading.** The count gives Tantivy's own error (`expand.rs`: `InvalidArgument` that starts with `TANTIVY_LIMIT`), `contains::limit_error` turns it into the `InvalidQuery` with the public text, and that is the one kind that `Writer::delete_traces` takes as a refusal (D-322a). So a refusal by the count is an outcome of the delete, at the call (`Store::joined`), at its turn and at a replay, as a refusal by Tantivy is. The one place that turns an error of the engine back into an error of Tantivy inside a search (`scan::error`, for the read of a stored text) gets no `InvalidQuery`: `owners.rs` makes none.
+- **`tests/limit.rs`**: the reproduction of D322 there is no longer ignored and passes. `a_delete_by_filter_gives_the_error_of_the_limit` now asks for the exact error and a clean close of both stores (its delete is refused at the call). One new test, `a_delete_that_the_limit_refuses_at_its_turn_is_an_answer_in_both_stores`: the three owners are in commits, the plain span and the three targets are accepted and in no commit, so the check at the call passes (and the filter matches the owners: the delete would take their trace); at its turn the writer commits the targets, and their segment is over the limit, in the store laid out by hand ONLY by the count (its own words have 101 words that end with `x`, W has the rest), in the control by Tantivy. Both give the same error, nothing is deleted, both take a write and a commit, close clean and open again.
+- **That test fails with the rule of `main`** (one line: an `InvalidQuery` at the turn is a failure of the writer again; `results/d322/limit-at-its-turn-with-the-rule-of-main.txt`, exit 101): 14 passed, 1 failed, `the store's writer failed earlier: invalid query: text: the pieces of a ... match more than 16384 different words in one segment`.
+- **The runs** on `b9badbd`: `cargo test --release -p magpiedb --test limit --test refused_delete -- --test-threads=2`, and the same with `--features pieces-default`: `limit` 15 passed, 0 failed, 1 ignored (`validator_cost`, not a test: it needs two store folders), `refused_delete` 12 passed, 0 failed, 2 ignored (they need a store made by the build of `40d2831`), both ways. The whole suites and the crash test on that code: F98, section 7. The crash test there has what section 7 above did not have: a kill while a refused delete was in flight, one in each run (`kills_with_one_in_flight`: 1 and 1; 11 and 15 deletes refused by the word limit, with pieces on, so by the code of gate 5 where a text has pointers), 0 acknowledged writes lost.
+- **After the merge of `main` at `712392f`** (the S3 work; no file of the core changed), on `28d03a3`: the same two commands, the same counts, both ways (F98, section 7). Its crash test: 19 and 22 deletes refused by the word limit, no kill with one of them in flight this time, 0 acknowledged writes lost.
+- **Limits.** The replay of a delete that the count refuses is not tested with texts laid out by hand (a replay does not get a layout by hand again); it is the same function as the turn (`Writer::delete_traces`), and `tests/refused_delete.rs` tests the replay with `pieces: true` and the real writer (it was not checked whether its wide span gets a pointer there, so that test may meet Tantivy's limit and not the count). The `InternalError`s of gates 4c and 5 stay as said in section 7 (ANU-81).
+
+## F98. A full disk: the store refuses new data before the disk is full, says so, and writes again by itself
+
+**Status: BUILT, TESTED; not merged to `main`** (`results/disk-full/`: `probe.py` and `probe-before.txt`, `fail-first.sh`, `before-the-fix.txt`, `before-the-review-fixes.txt`, `plant.py`; `results/planted-bugs-disk-full.jsonl`, `results/planted-bugs-disk-full-first-round.jsonl` and `results/planted-bugs-disk-full-m1-m3.jsonl`; `results/stress-crash-diskfull-pieces-disk.json`, `-os.json`, and `results/stress-crash-diskfull-main-pieces-disk.json`, `-os.json`; `results/disk-full/s3-minio-on-28d03a3.txt`). No times. Date: 2026-12-04 and 2026-12-05. Base: the branch of F97 at `22e20b3` (the same code path: "what happens when a write fails"). Branch `t3/disk-full-recovery`. A review by another model of `99dd8a2`: no blocker, three major faults, fixed (section 8). Since 2026-12-05 the branch holds `main`: first of `e2e8c47` (store number 14, F87), then of `8158ea6` (gate 5 and gate 4c, F89 to F93), then of `712392f` (S3 before and on Amazon S3, F88 and F94) and of `6a9febc` (the test on EC2, F95: no file that a build or a test reads). Sections 6 and 7 name the code of each run. Decisions D-FULL-a to D-FULL-h. The design, written before the code and changed by the first runs: `crates/core/docs/agent-storage.md`, "A full disk". From the user review of 2026-12-04, findings F2 and F3.
+
+**In plain words.** When the disk of a store got full, one write failed in the middle, and from then on the server refused every write and every delete until a person restarted it, also after the person had made room. The log said nothing and the health check said `ok`. And while the disk was still full, a restart did not work at all: no reads, and no way to delete data to make room. Now a store keeps a reserve of free space. Before the disk is full it refuses new spans with a clear answer (`503`, `DISK_FULL`), and everything else goes on in the reserve: queries, deletes, the retention, commits, a restart. The health check and the log say what is going on. When there is room again, writes pass again with no restart. And when the writer of a store fails all the same, the server opens the store again by itself, as a restart does.
+
+### 1. Before: the two findings, seen
+
+`results/disk-full/probe.py` runs the server binary on a 40 MB APFS disk image with a 14 MB filler file, as the review did (`probe-before.txt`: the build of `01be6ef`):
+
+- 51 spans of 256 KB were accepted in 1.1 s. The 52nd: `503 io: an append to .../wal/00000000000000000001.log failed (No space left on device (os error 28)); a part of the record can be in the file`, with 856,064 bytes free.
+- F2. With the filler gone (15.5 MB free) every write was still a `503` (`the store's writer failed earlier: ...`), 0, 2 and 4 s later, and so was a delete. `/healthz`: `ok`. The log: no line until the stop (`closing the store failed`). A count gave 0 of the 51 accepted spans: no commit had ended.
+- What was on the disk then: 13.4 MB of write log, and 11.1 MB of segment files of a commit that had not ended (4.3 MB word lists, 3.7 MB stored spans, 1.9 MB positions, 1.1 MB span lists). So the accepted text needed about as much room again for its commit as it had in the log.
+- F3. After the stop, with the rest of the disk taken by another file (1.3 MB free by `statvfs`): `magpie-server: cannot open store .../store: io: No space left on device (os error 28)`, exit 1. The open must apply the 13.4 MB of the log again and commit them: that needs room.
+- A fact of the volume, measured on the way: a full APFS image still reports free space that no larger write gets (1.3 MB of 40 MB, 2.7 MB of 64 MB), while a new empty file, a rename and a write of 4 KB still work there.
+
+The four tests of `crates/server/tests/disk_full.rs` that use no new flag, on the code before the fix (`results/disk-full/fail-first.sh`: `crates/core/src`, `crates/server/src` and `bindings` of `22e20b3` in a scratch worktree; `results/disk-full/before-the-fix.txt`): 4 of 4 FAIL, exit 101, each for the reason of the review.
+
+| test | how it failed on the code before the fix |
+|---|---|
+| `a_full_disk_refuses_writes_and_the_server_writes_again_when_there_is_room` (F2) | `/healthz says "ok\n" while every write is refused` |
+| `a_server_starts_on_a_full_disk_reads_and_writes_again_when_there_is_room` (F3) | `the server did not start on the full disk: ... cannot open store <mnt>/store: index: An error occurred in a thread: 'An index writer was killed..` |
+| `a_delete_and_a_purge_make_room_on_a_full_disk` | `a delete on the full disk: 503 {"error":"io: the store's writer failed earlier: index: Internal error: 'No space left on device (os error 28)'"}` |
+| `a_server_killed_while_its_disk_is_nearly_full_starts_with_every_accepted_span` | the first refused write is not `DISK_FULL`: `io: an append to <mnt>/store/wal/00000000000000000001.log failed (No space left on device (os error 28)); a part of the record can be in the file` |
+
+On the code of this branch the same four pass (section 7).
+
+### 2. The design, and the three things that the first runs on a real disk changed
+
+The full text is in `crates/core/docs/agent-storage.md`. Two lines of defence:
+
+1. **The reserve** (`Options::min_free_bytes`, `--min-free-mb`; `space.rs`). A store keeps free space on its volume: by default 5% of the volume, at least 16 MiB and at most 1 GiB. `write`, `upsert` and `write_scores` are refused BEFORE their record, with `DISK_FULL`, while the volume has less free space than: the reserve, 3 times the accepted bytes that no commit holds yet, the room of the merges that run, and 4 times the bytes of the write itself. The writer stays alive. Queries, commits, deletes, drops, the retention, the purge and an open with its replay go on, in the reserve. With room again the next write passes: nothing has to recover.
+2. **The reopen** (`crates/server/src/local.rs`, `tenants.rs`). A writer that failed all the same (another program filled the volume, the reserve is off, any other failure) cannot go on: a part of a record can be in its log, and only `Store::open` knows how to go on from there. So its owner does what a restart does: `Store::close`, `Store::open`. Nothing is written to disk for a recovery, so a stop at any point of it is a stop of a server that is starting.
+
+What the runs on a disk image changed in the design (each was a failed test first):
+
+| what the first build did | what the run showed | the change |
+|---|---|---|
+| the reserve looked at free space only | 51 spans of 256 KB were accepted before one commit ended; the commit of what was accepted had no room, and the writer failed | the accepted bytes that no commit holds yet count (`pending`) |
+| they counted one time | a commit ran out of room with 20.3 MB free and 16.2 MB waiting: 16.0 MB of text (words that are all different) had 19.7 MB of segment files by then (1.23 times), and the free space had gone down by 19.6 MB while the files grew by 17.1 MB (1.15 times, APFS) | they count 3 times (`COMMIT_ROOM`): more than 1.4 was measured for a commit that had not ended |
+| merges were not counted | a merge writes its whole new segment before the old ones go | a merge starts only with room for 2 times the bytes of the segments it joins, and the merges that run count as waiting (`merge.rs` `Room`) |
+| the server closed a failed store and opened it again at once | the open had no room and failed, and the store did not open read-only either: queries that answered before the try were refused after it | a store is closed for a new open only when the open has room (`space::open_room`); a failed store that stays open answers queries from its last commit |
+| the read-only fall-back was a plain read-only open | an open for writing that fails for room in the commit of its replay leaves the store between its two commits, and such a store does not open read-only | the repair alone first (`internals::repair`: the half commit is taken back, the log is not applied), then the read-only open |
+| the open removed unfinished segment files after it had made its index writers | on a volume with not one block free the open stopped before it came to them (11 MB of them on a volume of 40 MB), and Tantivy's lock file could not be made | `Store::open` removes them first, with no lock file |
+| the default reserve was 5% of the volume | a full APFS image keeps free space that no larger write gets (1.3 MB of 40 MB, 2.7 MB of 64 MB), more than 5% leaves | at least 16 MiB |
+| the log line came from the look of the next second | a time with refused writes that was shorter than a look left no line | the look runs first at the start, says "writes are taken again" in the look that opened the store, and counts the refused writes of a short time |
+
+### 3. What a caller and an operator see now
+
+On the same steps as section 1 (`crates/server/tests/disk_full.rs`, the real binary on APFS disk images):
+
+- A write that has no room: `503` (gRPC `UNAVAILABLE`), `io: DISK_FULL: the volume of the store has N bytes free. The store keeps M bytes free (min_free_bytes) and P more for the commits and merges of what it has accepted: there is no room for this write. ...`. Nothing of it is in the write log.
+- `/healthz`: `503 writes are refused: the disk is nearly full`, and `200 ok` again when there is room, with no write needed to end it. For a writer that failed: `503 writes are refused: the store cannot write`.
+- The log, one line for each change: `the disk is nearly full: the volume of <dir> has N bytes free, and the store keeps M free (--min-free-mb). New spans and scores are refused (503). ...`, then `there is room on the disk again: writes are taken again.`; for a failed writer `the store cannot write: <why>. ...` and `the store is open for writing again: writes are taken again.`
+- Queries answer the whole time. A delete of the older half of the traces and a purge run on the full disk and give room back; then spans are taken again (`a_delete_and_a_purge_make_room_on_a_full_disk`).
+- With room again a small write passes at once (the reserve), or within the server's next look and the open (a failed writer). Every span that was answered `200` is there, also those that no commit held when the writer failed: the open applies the log again.
+- A start on a full disk: with the reserve the store has no half commit and no long tail, and the server starts as a writer that refuses new data. In the hard case (no reserve; 13 MB of accepted writes in the log and no room to apply them) the server starts READ-ONLY, says so, answers queries from the last commit, and opens the store for writing by itself when there is room.
+
+### 4. The tests
+
+- `crates/core/src/space.rs` (4 unit tests): the default reserve, the rule with its three parts, `low_space`, `disk_full` by kind and by text; a volume that reports a size of 0 has no reserve (`a_volume_that_reports_no_size_has_no_reserve`, macOS); `the_room_of_an_open`: what an open for writing needs (two times the write log, and the reserve of the store, at least 1 MiB; section 8) and has (the free bytes and the segment files that no commit names), on a folder made by hand. `crates/core/src/merge.rs` `a_merge_with_no_room_does_not_start`: with room the rule gives the merges it gives without the look; a merge with no room does not start; what runs is told in bytes, from the call for the committed segments only.
+- `crates/core/tests/disk_space.rs` (12 tests: the 7 here, the 4 of section 8, and the one of section 6). Five set the free space that a store sees (`testing::free_bytes`, `testing::FREE_BYTES`), so they run on every system: under the reserve new data is refused and nothing else (the write log is byte for byte the same after a refused write; commit, `delete_trace`, `delete_traces`, `drop_before`, `purge_deleted` and queries work; with a log on disk, in the page cache, and with no log); a store opens, applies its log and makes room under the reserve; an accepted write keeps room for its commit (in the queue, and in the index after the writer thread took it); under the reserve no merge starts (thirteen commits leave thirteen segments; with room the merges start at the next commit); the reserve as an option and every answer of `health`. Two fill a real disk image (macOS): the reserve keeps a store alive on a disk that fills (32 and 31 spans of 256 KB accepted on a volume of 40 MB with a reserve of 4 MiB in two runs; the commit of what was accepted has room; a delete of half and a purge make room; spans are taken again; nothing was closed or opened); and the hard case with the reserve off (the writer fails, a write with room again is still refused, the close says so, and the next open has all 40 accepted spans and writes again).
+- `crates/server/tests/disk_full.rs` (9 tests, the real binary; macOS). The two tests of the review's steps and `a_delete_and_a_purge_make_room_on_a_full_disk` use no new flag. `a_writer_that_failed_on_a_full_disk_is_opened_again_by_the_server`, `a_server_whose_store_cannot_open_for_writing_starts_read_only_and_recovers` and `a_tenant_whose_writer_failed_on_a_full_disk_writes_again_when_there_is_room` use `--min-free-mb 0`: the hard case. `a_store_that_does_not_open_for_another_reason_still_stops_the_start`: a second server on the store of a first one ends with "another writer has this store open"; it does not start read-only next to it.
+- Two kills (`SIGKILL`: no commit, no close). `a_server_killed_while_its_disk_is_nearly_full_starts_with_every_accepted_span` (default flags): the next start, on the disk as the kill left it, is a start for writing with every span that was answered `200`. `a_server_killed_after_its_writer_failed_and_killed_again_while_it_recovers_loses_no_accepted_span` (no reserve): a kill right after the writer failed, a start on the full disk that answers queries, then a second kill at some moment in the 2.5 s after there is room (while the server opens the store for writing; the moment is another one in each run), and the start after it has every accepted span.
+- `crates/server/src/local.rs` and `tenants.rs` (1 unit test each, every system): a store that cannot write is NOT closed for an open that has no room (it still answers queries), and with room the same look, or the next request of the tenant, opens it again.
+- A disk image goes when its test ends (also when the test fails); if the test process is ended first, a helper detaches the image after 15 minutes and ends.
+
+### 5. A kill at the bad moment
+
+- With the real binary on disk images (`crates/server/tests/disk_full.rs`). (1) With the reserve: the server is killed (`SIGKILL`) while it refuses writes on a disk that is nearly full; the next start, on the disk as the kill left it, is a start for writing, and a count gives every span that was answered `200`. (2) With no reserve: a kill right after the writer failed on the full disk (a part of a record can be in the log; files of a commit that did not end are on the disk); the server starts on the full disk and answers queries; then there is room, and a second kill comes at some moment in the next 2.5 s, while the server opens the store for writing by itself; the start after it has every span that was answered `200`, and takes a write.
+- Why a recovery has no new crash state: a refused write is in no file; a recovery is `Store::close` and `Store::open` and writes nothing of its own; the open removes the segment files that no commit names by the rule it had (only earlier); the repair alone is the repair of every open, with nothing applied after it.
+- The crash test of the store, with the reserve on by default (`cargo run --release -p magpie-stress -- crash --pieces --n 20`; the stores are on the volume of this laptop, far from full, so this run shows only that the normal path did not change): on the code of `14eeb14` (after the review fixes) `--durability disk` 20 kills, 326 acknowledged writes, 0 lost (`results/stress-crash-diskfull-pieces-disk.json`) and `--durability os` 20 kills, 391 acknowledged writes, 0 lost (`results/stress-crash-diskfull-pieces-os.json`); on the code of `b28bd66` (merged with `main` at `e2e8c47`: store number 14) `--durability disk` 20 kills, 144 acknowledged writes, 0 lost and `--durability os` 20 kills, 326 acknowledged writes, 0 lost (the two `-main-` files as they were at the commit `e302190`: `git show e302190:results/stress-crash-diskfull-main-pieces-disk.json`); on the code of `b9badbd` (merged with `main` at `8158ea6`: gate 5 and gate 4c) `--durability disk` 20 kills, 299 acknowledged writes, 0 lost and `--durability os` 20 kills, 419 acknowledged writes, 0 lost (the two `-main-` files as they were at the commit `418d3d1`: `git show 418d3d1:results/stress-crash-diskfull-main-pieces-disk.json`); on the code of `28d03a3` (merged with `main` at `712392f`: the S3 work) `--durability disk` 20 kills, 511 acknowledged writes, 0 lost (`results/stress-crash-diskfull-main-pieces-disk.json`) and `--durability os` 20 kills, 630 acknowledged writes, 0 lost (`results/stress-crash-diskfull-main-pieces-os.json`). Exit 0 all eight. (The first runs, on the code before the review fixes, had 260 and 476 acknowledged writes and 0 lost; the files of `14eeb14` took their place.)
+
+### 6. Planted bugs: 37 of 37 caught on the merged code (the first whole run: 35 of 36)
+
+`results/disk-full/plant.py` in a scratch worktree of the branch, one bug at a time: it replaces one piece of code, runs the runs of the bug, and puts the file back. The unchanged code passed every run before the first bug and after the last, in both runs. Each cargo step went through the slot wrapper of the machine. The runs: `core-unit` (the unit tests of `space.rs` and of the merge rule), `core` (`tests/disk_space.rs`), `server-unit` (the unit tests of the server), `server` (`crates/server/tests/disk_full.rs`, the real binary on disk images). A bug is caught by the first of its runs that has a failed test.
+
+- **The first whole run**, on the code of `14eeb14` (after the review fixes, before the merge with `main`): 35 of 36 caught (`results/planted-bugs-disk-full-first-round.jsonl`). NOT caught: bug 21, "an open on a full disk does not remove the files of no commit first": its runs `server` and `core` passed with the bug in the code. The order counts on a volume with not one block free, where the lock file of Tantivy cannot be made (section 2); the store's own last writes do not leave a volume in that state in every run, and no test asked for it. So the claim of section 2 had no test that failed without it.
+- **The test for it:** `an_open_removes_the_files_of_no_commit_before_it_makes_a_file` (`tests/disk_space.rs`, every system). A store with a commit gets one segment file that no commit names in each of its two indexes, and a folder at each name of a lock file of Tantivy (`.tantivy-meta.lock`, `.tantivy-writer.lock`), so no lock file can be made. The open must fail, and the two files must be gone. With the names free again the store opens with its two spans. One more bug with it (37: the first removal of an open takes the lock of Tantivy).
+- **The run on the merged code**, `6c240c2` (`main` of `e2e8c47` merged in: store number 14): 37 of 37 caught (`results/planted-bugs-disk-full.jsonl`). The table is this run.
+- **After the merge of `main` at `8158ea6`** (gate 5 and gate 4c), on `b9badbd`: the code of all 37 bugs is still in its file once (`CHECK=1`), and the seven bugs of the review fixes (30 to 36: M1, M2, the room of a write of spans, M3) were planted again: 7 of 7 caught, each by the test that caught it before (`results/planted-bugs-disk-full-m1-m3.jsonl`). The other 30 were not planted again on that code.
+- **After the merge of `main` at `712392f`** (the S3 work), on `28d03a3`: the same look (`CHECK=1`: 37 bugs, each in its file once) and the same seven bugs planted again: 7 of 7 caught by the same tests, and the rows are the same as on `b9badbd`, byte for byte (the file did not change).
+
+| n | the planted bug | caught by |
+|---|---|---|
+| 1 | no reserve for spans: `write` and `upsert` do not ask for room | `core`: `a_store_opens_and_makes_room_under_the_reserve`, `an_accepted_write_keeps_room_for_its_commit`, `the_reserve_keeps_a_store_alive_on_a_disk_that_fills`, `scores_must_count_their_text_and_pending_commit`, `the_reserve_is_an_option_and_health_says_every_state`, `the_room_of_a_write_is_never_less_than_its_record`, `under_the_reserve_new_data_is_refused_and_nothing_else` |
+| 2 | no reserve for scores | `core`: `scores_must_count_their_text_and_pending_commit`, `under_the_reserve_new_data_is_refused_and_nothing_else` |
+| 3 | a refused write is in the write log: the room is asked after the record is appended | `core`: `an_accepted_write_keeps_room_for_its_commit`, `the_reserve_keeps_a_store_alive_on_a_disk_that_fills`, `the_room_of_a_write_is_never_less_than_its_record`, `under_the_reserve_new_data_is_refused_and_nothing_else` |
+| 4 | the bytes that wait for their commit are not counted | `core`: `an_accepted_write_keeps_room_for_its_commit`, `the_reserve_keeps_a_store_alive_on_a_disk_that_fills`, `scores_must_count_their_text_and_pending_commit` |
+| 5 | the bytes of the write itself are not counted | `core`: `an_accepted_write_keeps_room_for_its_commit`, `scores_must_count_their_text_and_pending_commit`, `the_room_of_a_write_is_never_less_than_its_record`, `under_the_reserve_new_data_is_refused_and_nothing_else` |
+| 6 | a delete is refused under the reserve too | `core`: `a_store_opens_and_makes_room_under_the_reserve`, `under_the_reserve_new_data_is_refused_and_nothing_else` |
+| 7 | `health` does not see a writer that failed | `core`: `a_write_on_a_full_disk_fails_the_writer_and_the_next_open_has_every_accepted_span`, `the_reserve_is_an_option_and_health_says_every_state` |
+| 8 | `health` forgets the last refused write: a store that refuses writes says Ok | `core`: `an_accepted_write_keeps_room_for_its_commit`, `the_reserve_keeps_a_store_alive_on_a_disk_that_fills`, `scores_must_count_their_text_and_pending_commit`, `under_the_reserve_new_data_is_refused_and_nothing_else` |
+| 9 | `disk_full` does not know the error of the system inside a wrapped error | `server`: `a_server_killed_after_its_writer_failed_and_killed_again_while_it_recovers_loses_no_accepted_span`, `a_server_whose_store_cannot_open_for_writing_starts_read_only_and_recovers` |
+| 10 | `/healthz` always says ok | `server`: `a_full_disk_refuses_writes_and_the_server_writes_again_when_there_is_room`, `a_server_starts_on_a_full_disk_reads_and_writes_again_when_there_is_room`, `a_server_whose_store_cannot_open_for_writing_starts_read_only_and_recovers`, `a_tenant_whose_writer_failed_on_a_full_disk_writes_again_when_there_is_room`, `a_writer_that_failed_on_a_full_disk_is_opened_again_by_the_server` |
+| 11 | the server never opens a failed store again | `server-unit`: `a_reopen_that_fails_leaves_the_store_read_only_and_the_next_one_writes`, `a_store_that_cannot_write_is_not_closed_for_an_open_that_has_no_room` |
+| 12 | no read-only start: a store that does not open for writing stops the start, also on a full disk | `server`: `a_server_killed_after_its_writer_failed_and_killed_again_while_it_recovers_loses_no_accepted_span`, `a_server_whose_store_cannot_open_for_writing_starts_read_only_and_recovers` |
+| 13 | a read-only start for every error: a second server starts next to the first one | `server`: `a_store_that_does_not_open_for_another_reason_still_stops_the_start` |
+| 14 | a write on a store that is held read-only does not say why | `server`: `a_server_whose_store_cannot_open_for_writing_starts_read_only_and_recovers` |
+| 15 | the log has no line when the store cannot write | `server`: `a_writer_that_failed_on_a_full_disk_is_opened_again_by_the_server` |
+| 16 | the log has no line when the disk is nearly full | `server`: `a_server_starts_on_a_full_disk_reads_and_writes_again_when_there_is_room` |
+| 17 | the store of a tenant whose writer failed is not opened again | `server-unit`: `a_failed_store_of_a_tenant_is_not_closed_for_an_open_that_has_no_room` |
+| 18 | the bytes that the writer thread has handed to the index, and that are in no commit, are not counted | `core`: `an_accepted_write_keeps_room_for_its_commit`, `the_reserve_keeps_a_store_alive_on_a_disk_that_fills`, `scores_must_count_their_text_and_pending_commit` |
+| 19 | a merge starts under the reserve: the store does not ask for its room | `core`: `under_the_reserve_no_merge_starts` |
+| 20 | the merge rule does not look at the room on the disk | `core-unit`: `a_merge_that_has_ended_gives_its_room_back`, `a_merge_with_no_room_does_not_start` |
+| 21 | an open on a full disk does not remove the files of no commit first | `core`: `an_open_removes_the_files_of_no_commit_before_it_makes_a_file` |
+| 22 | the room of an open does not count the write log | `core-unit`: `the_room_of_an_open` |
+| 23 | the room of an open does not count the segment files that the open removes | `core-unit`: `the_room_of_an_open` |
+| 24 | the server closes a failed store for an open that has no room | `server-unit`: `a_store_that_cannot_write_is_not_closed_for_an_open_that_has_no_room` |
+| 25 | the failed store of a tenant is closed for an open that has no room | `server-unit`: `a_failed_store_of_a_tenant_is_not_closed_for_an_open_that_has_no_room` |
+| 26 | no repair before the read-only open: a store between its two commits is not opened read-only | `server`: `a_server_killed_after_its_writer_failed_and_killed_again_while_it_recovers_loses_no_accepted_span`, `a_server_whose_store_cannot_open_for_writing_starts_read_only_and_recovers` |
+| 27 | a store that is held read-only is never opened for writing again | `server-unit`: `a_reopen_that_fails_leaves_the_store_read_only_and_the_next_one_writes` |
+| 28 | the close does not look one last time: a change of state in the last second has no log line | `server-unit`: `the_close_looks_one_last_time_and_opens_nothing` |
+| 29 | no read-only fall-back after a reopen that failed while the server runs: the store is then not open at all | `server-unit`: `a_reopen_that_fails_leaves_the_store_read_only_and_the_next_one_writes` |
+| 30 | M1: a merge that has ended keeps its room when Tantivy gives the rule no list (one segment is left, or none) | `core`: `a_finished_merge_must_give_back_its_room` |
+| 31 | a merge that the rule starts is not counted while it runs | `core-unit`: `a_merge_that_has_ended_gives_its_room_back`, `a_merge_with_no_room_does_not_start` |
+| 32 | M2: a score counts as 256 bytes for the reserve, whatever its texts hold | `core`: `scores_must_count_their_text_and_pending_commit` |
+| 33 | M2: an accepted score counts as nothing until its commit | `core`: `scores_must_count_their_text_and_pending_commit` |
+| 34 | M2: a score that the writer thread has handed to the index counts as nothing until its commit | `core`: `scores_must_count_their_text_and_pending_commit` |
+| 35 | the room of a write of spans is not its record: a span with large attributes counts as 4 KB | `core`: `the_room_of_a_write_is_never_less_than_its_record` |
+| 36 | M3: the reserve of an open is 5% of the volume, with no upper limit | `core`: `the_reopen_reserve_must_keep_the_default_cap` |
+| 37 | the first removal of an open takes the lock of Tantivy: a file that must be made | `core`: `an_open_removes_the_files_of_no_commit_before_it_makes_a_file` |
+
+### 7. The suites
+
+Three codes. `14eeb14`: the branch after the review fixes, before the merge with `main`. `b28bd66`: the branch merged with `main` at `e2e8c47` (disk stage 2: store number 14, F87; the viewer); that merge had no conflict in code, the three conflicts were in docs. `b9badbd`: the branch merged with `main` at `8158ea6` (gate 5, gate 4c, the fixes of the user review: F89 to F93); its five conflicts are below the table. Each run went alone through the slot wrapper of the machine, with `nice -n 15`, `CARGO_BUILD_JOBS=4` and 2 test threads; other builders used the machine. No times.
+
+| run | command | on `14eeb14` | on `b28bd66` (`main` of `e2e8c47`) | on `b9badbd` (`main` of `8158ea6`) |
+|---|---|---|---|---|
+| core | `cargo test --release -p magpiedb --no-fail-fast -- --test-threads=2` | exit 0; 395 passed, 0 failed, 25 ignored | exit 0; 463 passed, 0 failed, 28 ignored | exit 0; 499 passed, 0 failed, 30 ignored |
+| core, pieces | the same with `--features pieces-default` | exit 101; 394 passed, 1 failed, 25 ignored: `crash_between_the_two_commits_of_a_drop_with_session_scores` of `tests/scores.rs` (below) | exit 0; 463 passed, 0 failed, 28 ignored | exit 0; 499 passed, 0 failed, 30 ignored |
+| server | `cargo test --release -p magpie-server --no-fail-fast -- --test-threads=2` | exit 0; 127 passed, 0 failed, 14 ignored | exit 0; 141 passed, 0 failed, 14 ignored | exit 0; 157 passed, 0 failed, 15 ignored |
+| server, pieces | the same with `--features magpiedb/pieces-default` | exit 0; 127 passed, 0 failed, 14 ignored | exit 0; 141 passed, 0 failed, 14 ignored | exit 0; 157 passed, 0 failed, 15 ignored |
+| crash test, disk | `cargo run --release -p magpie-stress -- crash --durability disk --n 20 --pieces --tag diskfull-pieces-disk` (on the two merged codes: `--tag diskfull-main-pieces-disk`; the file holds the last run) | exit 0; 20 kills, 326 acknowledged writes, 0 lost | exit 0; 20 kills, 144 acknowledged writes, 0 lost; 4 kills with a delete in flight, 2 between the two commits | exit 0; 20 kills, 299 acknowledged writes, 0 lost; 11 deletes refused by the word limit, 1 kill with one of them in flight; 9 kills with a delete in flight, 5 between the two commits |
+| crash test, os | the same with `--durability os` and the tag `-os` | exit 0; 20 kills, 391 acknowledged writes, 0 lost | exit 0; 20 kills, 326 acknowledged writes, 0 lost; 11 kills with a delete in flight, 5 between the two commits | exit 0; 20 kills, 419 acknowledged writes, 0 lost; 15 deletes refused by the word limit, 1 kill with one of them in flight; 10 kills with a delete in flight, 5 between the two commits |
+| every crate | `cargo check --workspace --all-targets` (the Node and the Python crates too) | exit 0 | exit 0 | exit 0 |
+| bench, a check of answers | `bench/magpie/run.sh dev zstd9-b1048576`, and the same with `live` (`RESULTS` in another folder: its times are not results) | not run | exit 0 both; 22 of 22 and 12 of 12 checks ok | exit 0 both; 22 of 22 and 12 of 12 checks ok |
+
+In the two server rows, "ignored" holds the tests of `crates/server/tests/s3.rs` that print SKIPPED when there is no MinIO binary, and a skipped test is not a pass: 13 of the 14, 13 of the 14 and 13 of the 15. So 1, 1 and 2 tests were ignored, and the S3 tests did NOT run with this branch in those three rounds. They ran on `28d03a3` (below).
+
+The disk-image tests are in these suites and ran (macOS): the 9 of `crates/server/tests/disk_full.rs` and the 2 of `real_disk` in `tests/disk_space.rs`, with the packed files and the file writer of store number 14.
+
+**The merge of `main` at `8158ea6`: five conflicts, each two additions at one place, both sides kept whole.** (1) `crates/server/src/main.rs`: the task that looks at the health of the stores once a second (this branch) and the task that checks the dates of the TLS certificate once an hour (`main`, F90) were added at the same place and shared their closing lines; both tasks are there, the health look first, each with its own end. The lines that this branch adds to that file are the same set before and after the merge (a diff of the two diffs is empty). (2) `crates/core/src/lib.rs`, `internals`: `low_space`, `repair`, `open_room` (this branch) and `SCHEMA_VERSION` (`main`). (3) `crates/core/docs/agent-storage.md`: two new sections. (4), (5) `docs/FINDINGS.md`, `docs/PLAN.md`: the sections and rows of `main` first. One more change after it: the root instruction file and `crates/server/AGENTS.md` together were over the size limit of `docs/agents/check-split.py` (25,038 bytes, limit 24,576), so the rules for the owner of a store moved to `agent-storage.md`. What gate 5 and the fix of F97 do together: F97, section 8.
+
+**The merge of `main` at `712392f` (2026-12-05; code `28d03a3`).** `main` moved while the runs on `b9badbd` went on: the S3 work (F88, and F94, the first run on Amazon S3), the fair race, docs. Since `8158ea6` it changed no file of `crates/core`, `stress` or `bindings` (`git diff --stat 8158ea6 712392f -- crates/core stress bindings` is empty); `Cargo.toml` and `Cargo.lock` got the new crate `magpie-s3-fault`. Two conflicts. (1) `crates/server/src/main.rs`, the open of a server with `--s3`: this branch gives the store its reserve (`min_free_bytes: a.min_free` in the `Options`), `main` gives the reader its refresh time (a new value `cache`, passed on in the next line). Both kept: the `Options` line of this branch, then the two lines of `main`. The lines that each side adds to that file are the same set before and after the merge (60 of this branch, 8 of `main`). (2) `docs/FINDINGS.md`: F94 first. The runs on `28d03a3`, each alone through the slot wrapper as above:
+
+| run | on `28d03a3` (`main` of `712392f`) |
+|---|---|
+| `cargo check --workspace --all-targets` | exit 0 |
+| the test programs of the core: `cargo test --release -p magpiedb --no-run`, and the same with `--features pieces-default` | exit 0 both; cargo compiled `magpiedb` 0 times; the 50 test programs of each are the same files as those that ran on `b9badbd`, byte for byte (SHA-256 of each before and after). So the two core suites were NOT run again on this code: their result on `b9badbd` (499 passed, 0 failed, 30 ignored, both ways) is the result of the same programs |
+| three test files of the core, run again all the same: `--test limit --test refused_delete --test disk_space`, plain and with `--features pieces-default` | exit 0 both; `limit` 15 passed, 0 failed, 1 ignored; `refused_delete` 12 passed, 0 failed, 2 ignored; `disk_space` 12 passed, 0 failed |
+| server: `cargo test --release -p magpie-server --no-fail-fast -- --test-threads=2`, and the same with `--features magpiedb/pieces-default` | exit 0 both; 157 passed, 0 failed, 2 ignored; the 25 tests of `tests/s3.rs` skipped (no MinIO in this run: the next row but one) |
+| the S3 crates: `cargo test --release -p magpie-s3 -p magpie-s3-fault --no-fail-fast -- --test-threads=2` | exit 0; 22 passed, 0 failed |
+| the S3 tests of the server on a local MinIO, the first time with this branch: `MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --test s3 -- --test-threads=2` | exit 0; 25 passed, 0 failed (`results/disk-full/s3-minio-on-28d03a3.txt`: counts); the writer on S3 opens its store with the reserve of this branch, and the 9 fault tests and the crash loop of 20 kills are in the 25 |
+| crash test, disk and os (the commands of the table above) | exit 0 both; disk: 20 kills, 511 acknowledged writes, 0 lost, 19 deletes refused by the word limit (0 kills with one of them in flight), 12 kills with a delete in flight, 5 of them between the two commits; os: 20 kills, 630 acknowledged writes, 0 lost, 22 deletes refused by the word limit (0 kills with one in flight), 6 kills with a delete in flight, 4 of them between the two commits |
+| the planted bugs of the review fixes (30 to 36) | exit 0; 7 of 7 caught (section 6) |
+
+Not run on `28d03a3`: the two whole core suites (the row above says why), the bench check of answers (its program and the core did not change), the other 30 planted bugs.
+
+**The merge of `main` at `6a9febc` (2026-12-05), after those runs.** `main` got the test on EC2 (F95): scripts of `bench/ec2/` and `crates/server/e2e/`, `scripts/s3-real-run.sh`, docs and result files. No `.rs` file, no `Cargo.toml`, no `Cargo.lock`, no file of the viewer or of `testdata/` (`git diff --name-only 712392f 6a9febc -- '*.rs' '*.toml' Cargo.lock crates/server/viewer web testdata` is empty). One conflict, in `docs/FINDINGS.md` (F95 first). Nothing was run again on that merge: the programs are those of `28d03a3`.
+
+One test came after the runs on `b28bd66` (`6c240c2`, section 6; a test file and the script of the planted bugs, no code of the engine): `tests/disk_space.rs` then has 12 tests. On `6c240c2` the four runs of `plant.py` (the unit tests of `space.rs` and of the merge rule, `tests/disk_space.rs`, the unit tests of the server, `crates/server/tests/disk_full.rs`) passed on the unchanged code before the first planted bug and after the last. The whole suites were not run again on `6c240c2`; they ran with that test on `b9badbd`.
+
+**The one failure** (`tests/scores.rs`, a test of scores; no code of this change): `another writer has this store open (one store = one writer process)` at the second open of the test. A child process gets a copy of every open file of the test process from its start to its `exec`. The child of ANOTHER test of the file started while this test had its store open and held a copy of its writer lock for that moment. `main` had this fix for the tests that start no child (`together`); the three tests that start a child held nothing after their child. They now take the hold right after it, as `tests/references.rs` does (`b28bd66`). The failure is rare: on the merged code the three tests ran 80 times without the hold and 80 times with it (the test binary of each, `crash_between`, 2 test threads), 0 failures both. So the runs do not show the fix at work; the reading does: with the hold, no child of the file can start while one of these tests has a store open.
+
+**What the merge changes for this work, by reading:** store number 14 keeps the names of the segment files and a plain `meta.json`, so the size of a segment (`merge::segment_bytes`), the files of no commit (`store::remove_unfinished`, `space::log_and_unfinished`) and the three write paths (`add`, `write_scores`, `delete_trace`) are as before. A segment file now gives back the blocks past its end when it ends (D-s2-10), so a commit takes fewer blocks than when the factor 3 was measured (section 2): the factor was NOT measured again on store number 14.
+
+Not run: the Node and the Python suites (the two packages only pass the default of the new option on; no public call and no JSON shape changed); Linux.
+
+### 8. The review of `99dd8a2` (2026-12-05): three fixes
+
+A review of the branch at `99dd8a2` by another model found no blocker and three major faults in the reserve. Each was seen first. The four tests below ran on the code of `99dd8a2` with only the test file new (a scratch worktree; the command is in `docs/agents/commands.md`): 4 of 4 FAIL, exit 101 (`results/disk-full/before-the-review-fixes.txt`).
+
+| finding | the test, and how it failed on `99dd8a2` | the cause | the fix |
+|---|---|---|---|
+| M1. A merge that has ended keeps its room | `a_finished_merge_must_give_back_its_room`: eight commits of one span each, the merge of each index ended with one segment, and the store still counted 144,574 and 94,656 bytes for merges (`pending [0, 0, 144574, 94656]`) | `merge.rs`: when the rule got an EMPTY list it kept the last number it knew. Tantivy 0.27 gives a rule no list when ONE segment with no deleted document is left (`segment_updater.rs`, `consider_merge_options`): the state after a merge of all segments. The number went only at the next commit of the store, and a store that refuses writes for that number makes no commit | the rule keeps the committed segments that its running merges hold (`CappedMerges::in_merge`). With no list it drops those that the commit no longer names: Tantivy writes the commit of a merge before it asks the rule. The same for an index with no segment left |
+| M2. A score counts as 256 bytes | `scores_must_count_their_text_and_pending_commit`: a score with a comment of 1.1 MiB was accepted with 8 KiB above the reserve (`got Ok(1)`) | `store.rs`: the room of a score was `256 * n`, whatever its texts held; an accepted score counted as nothing in the queue and in the index | a score counts its texts plus 256 bytes (`score_bytes`), or its record in the write log when that is larger: for its room, in the queue, and in the index until its commit, as a span does |
+| the same hole for spans (found with M2) | `the_room_of_a_write_is_never_less_than_its_record`: a span with 1 MiB of attributes was accepted with 64 KiB above the reserve (`got Ok(1)`) | a span counts its input, its output and its error; its record has its attributes and its events too | a write of spans asks for the room of its record when that is larger than its count |
+| M3. The reopen asks for 5% of the volume | `the_reopen_reserve_must_keep_the_default_cap`: on the volume of this laptop (994,610,155,520 bytes) `open_room` asked for 49,730,507,776 bytes; the default reserve of a store there is 1,073,741,824 | `space.rs` `open_sum`: `min.max(total / 20)`, a guess for the free space that a volume keeps for itself, with no upper limit. A server waited for that room before it opened a failed store again; a restart of the same server asks for the reserve only | the reserve of the store (`Space::new`: the bytes that were asked for, or the default with its limits), at least 1 MiB: what a start asks for (`low_space`). The bytes of the write log count as before (2 times) |
+
+What the fixes change for a caller: `write_scores` now waits when the queue to the writer thread is full (`max_queued_bytes`), as `write` does, and the bytes of scores count for the commit by size. Nothing else.
+
+More tests: `a_merge_that_has_ended_gives_its_room_back` (`merge.rs`, the rule alone, asked as Tantivy asks): a merge is counted while it runs, also after a commit that leaves it no list; it is not counted when one segment is left, when the index is empty, and when it failed (its segments are given again); a merge of segments of no commit is not counted and changes nothing; `with_cap` keeps what runs. `the_room_of_an_open` (`space.rs`) has the new rule.
+
+### 9. Limits
+
+- One machine, macOS, APFS disk images of 40 to 96 MB. Not run: Linux (ext4, a tmpfs, a container volume), a quota (`EDQUOT`), a network file system. The factors of the rule (3 for a commit, 2 for a merge, 2 for an open) come from one measured case (16 MB of text of words that are all different) with a margin; a store with other data can need another factor. When the rule is too small, the writer fails for room and the second line holds (the server opens the store again); when it is too large, new data is refused earlier than needed.
+- No times. The cost of the look at the free space in a write was not measured (one `statvfs` at most every 50 ms while the volume has two times the reserve, else one for each write call).
+- The reserve is free space, not a file: another program on the volume can take it. A store on a volume of its own is the way to hold it.
+- A running merge counts 2 times its bytes until it ends. When the free space at the start of a merge is between the reserve + 2 times and the reserve + about 3 times the bytes of that merge, new data is refused for the later part of the merge and passes when it ends. Not changed here; on the list (ANU-81): count a running merge one time.
+- A purge writes segments again and can need more than the reserve: it then fails with its own error and changes nothing.
+- A store that stopped between its two commits, on a volume with not one block free, opens in no way: the server starts with no store, every request is a `503` that says why, and it opens the store when there is room. Not tested with a disk image (the tests leave the volume as the store filled it).
+- The read-only fall-back after a reopen that failed while the server runs (`Local::open_any`) has a unit test on every system (`local.rs`, `a_reopen_that_fails_leaves_the_store_read_only_and_the_next_one_writes`: the folders of the store cannot be written, so the open for writing fails); it has no test with the real binary on a disk image.
+- Tantivy does not ask the merge rule after a merge that FAILED or did not start. The room of that merge is counted until the next commit of the store (a write, a delete, a drop, a purge) or a restart; until then a write needs that much more free space. Not seen in a run; on the list (ANU-81).
+- The attributes and events of a span count for the room of its own write (its record), not for the bytes that wait for their commit (`queued`, `uncommitted_bytes`: those bound memory, and a change there changes when a bulk load commits, F21). The reserve is the margin for them. On the list (ANU-81).
+- A merge of segments that no commit named when it started is counted from the next look of the rule that has a list; until their commit the room of that commit covers it.
+- The review's fix M3 was tested on one volume size (994.6 GB) and by the numbers of `open_sum`; no server ran on a volume of 1 TiB that fills.
+- With tenants the log says the state of all open stores together, from a look once a second: a time with refused writes that is shorter than a look leaves no line there (the one-store server counts the refused writes and says so, also in its last look at the stop). The lines of a tenant's store that failed and was opened again are written at the request that did it.
+- A server with `--s3` as the writer is not opened again by itself. The Node and Python packages have the default reserve and the error `DISK_FULL`; they have no option for the reserve and no `health()` yet.
+- No `statvfs` (Windows), or a volume that reports a size of 0: no reserve.
+- The number of spans that a store takes before a disk is full is not the same in two runs (it depends on when the commits land): no test asserts it.

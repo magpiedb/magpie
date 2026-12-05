@@ -1,0 +1,11 @@
+running 1 test
+test a_refused_delete_by_filter_leaves_a_store_that_opens ... FAILED
+failures:
+---- a_refused_delete_by_filter_leaves_a_store_that_opens stdout ----
+thread 'a_refused_delete_by_filter_leaves_a_store_that_opens' (91629722) panicked at crates/core/tests/refused_delete.rs:50:5:
+a write after the refused delete: Err(Io(Custom { kind: Other, error: "the store's writer failed earlier: invalid query: text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. Make the first or the last piece longer, or search one piece alone" })); the open after it: Err(InvalidQuery("text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. Make the first or the last piece longer, or search one piece alone"))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+error: test failed, to rerun pass `-p magpiedb --test refused_delete`
+rc=101

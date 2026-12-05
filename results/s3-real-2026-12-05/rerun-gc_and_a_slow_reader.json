@@ -1,0 +1,48 @@
+{
+  "billedRequests": 947,
+  "failed": 0,
+  "notRun": 0,
+  "passed": 1,
+  "service": "a bucket that was there before, on AWS (region us-east-1)",
+  "tests": [
+    {
+      "counts": {
+        "answersOfHeldManifest": 0,
+        "answersOfNewestManifest": 72,
+        "filesOfHeldManifest": 25,
+        "gcDeletedFiles": 502,
+        "gcDeletedManifests": 61,
+        "heldManifest": 3,
+        "manifestsLeft": 3,
+        "queries": 72,
+        "readerNotFound": 1,
+        "readerRetries": 1
+      },
+      "result": "ok",
+      "seconds": 259,
+      "test": "gc_and_a_slow_reader"
+    }
+  ],
+  "timeScale": 4,
+  "what": "crates/server/tests/s3.rs",
+  "wire": {
+    "delete": 0,
+    "deleteBatches": 103,
+    "failed": 4,
+    "get": 149,
+    "head": 0,
+    "list": 203,
+    "multipartCalls": 0,
+    "multipartParts": 0,
+    "other": 0,
+    "put": 595
+  },
+  "ok": true,
+  "keyCheck": true,
+  "cleanup": {
+    "nothingLeft": true,
+    "deleted": 27
+  },
+  "awsCliCalls": 19,
+  "crashKills": 20
+}

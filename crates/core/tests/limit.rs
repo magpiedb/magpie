@@ -324,17 +324,84 @@ fn every_call_gives_the_error_of_the_limit() -> Result<()> {
     close(stores, dirs)
 }
 
-/// A delete by filter runs its query on the writer thread: the same error as the control's (the delete is refused
-/// there, and the writer of both stores fails by the same message).
+/// A delete by filter gives the error of the limit, the same as the control's. Here the last commit already has the
+/// segment that is over the limit, so the delete is refused at the call (D322: `Store::delete_traces` runs the joins
+/// of the filter first), nothing goes into the write log, and the writer of neither store fails: both close clean.
 #[test]
 fn a_delete_by_filter_gives_the_error_of_the_limit() -> Result<()> {
     let (stores, dirs, _) = fixture("delete", 0)?;
     let gone = DeleteTraces::Filter(TraceFilter { any_span: vec![text(Text::contains("x stop"))], ..Default::default() });
     let got: Vec<String> = stores.iter().map(|st| format!("{:?}", st.delete_traces(&gone))).collect();
     assert_eq!(got[0], got[1]);
-    assert!(got[1].contains("more than 16384 different words"), "{}", got[1]);
+    assert_eq!(got[1], format!("{:?}", Err::<DeleteReport, _>(Error::InvalidQuery(LIMIT.into()))));
+    close(stores, dirs)
+}
+
+/// The word limit of a text with pointers (D320, D321) and a delete that is refused at its turn (D322) agree. The
+/// three owners are in commits; the plain span and the three targets are accepted and in NO commit when the delete
+/// is called. The check at the call sees the owners alone, each under the limit (and the filter matches them: the
+/// delete would take trace `t`). At its turn the writer commits the targets first: their segment is over the limit,
+/// in the store laid out by hand ONLY by the count on own words and W (its own words alone have 101 words that
+/// end with `x`), in the control by Tantivy. Both give the caller the same error of the limit, nothing is deleted,
+/// the writer of neither fails, both take a write and a commit after it, close clean and open again.
+#[test]
+fn a_delete_that_the_limit_refuses_at_its_turn_is_an_answer_in_both_stores() -> Result<()> {
+    let which = 0;
+    let (stores, dirs) = two("delete-turn")?;
+    let texts = owner_texts();
+    for (i, t) in texts.iter().enumerate() {
+        let k = i as u64 + 1;
+        let mut s = sp("t", &format!("owner{k}"), 1_000 + k as i64, "owner", "hello", "hello");
+        [&mut s.input, &mut s.output][1 - which].clone_from(t);
+        put(&stores, vec![(s, at(1 - which, own(k, t)))])?;
+    }
+    testing::scan_batch_bytes(&stores[0], 1);
+    let mut plain = sp("p", "plain", 1_500, "plain", "plain", "plain");
+    plain.kind = "tool_call".into();
+    [&mut plain.input, &mut plain.output][which].clone_from(&format!("plain {}k9a0x", family("k1a", 100, "x")));
+    let mut spans = vec![(plain, [None, None])];
+    for (i, t) in texts.iter().enumerate() {
+        let k = i as u64 + 1;
+        let mut s = sp("t", &format!("target{k}"), 2_000 + k as i64, "target", "bye", "bye");
+        [&mut s.input, &mut s.output][which].clone_from(t);
+        spans.push((s, at(which, points(k, t))));
+    }
+    // As `put`, with no commit.
+    testing::BY_HAND.with_borrow_mut(|m| {
+        for (s, l) in spans.iter().filter(|x| x.1.iter().any(Option::is_some)) {
+            m.entry((s.trace_id.clone(), s.span_id.clone())).or_default().push_back(l.clone());
+        }
+    });
+    for st in &stores {
+        st.write(spans.iter().map(|x| x.0.clone()))?;
+    }
+    let gone = DeleteTraces::Filter(TraceFilter { any_span: vec![text(Text::contains("x stop"))], ..Default::default() });
+    let got: Vec<String> = stores.iter().map(|st| format!("{:?}", st.delete_traces(&gone))).collect();
+    assert_eq!(got[0], got[1]);
+    assert_eq!(got[1], format!("{:?}", Err::<DeleteReport, _>(Error::InvalidQuery(LIMIT.into()))));
+    // The writes before the delete are in a commit of both stores, in the same segments, and nothing went.
+    let segs = segments(&stores[0])?;
+    assert_eq!(segs, segments(&stores[1])?);
+    assert_eq!(segs, vec![[1, 0], [1, 0], [1, 0], [4, 0]], "three owners alone, then the plain span and the targets");
+    // The refusal of the store laid out by hand is the count's: the targets have no own word, all their words are in W.
+    let rows = testing::pieces_of(&stores[0])?;
+    for k in 1..=3 {
+        let r = rows.iter().find(|r| r.span_id == format!("target{k}")).expect("a target");
+        assert!(r.texts[which].has_recipe && r.texts[which].own.is_empty() && r.texts[which].words.len() > 10_000, "target{k}: {} words in W", r.texts[which].words.len());
+    }
+    for (i, st) in stores.iter().enumerate() {
+        assert_eq!((st.span_count(), st.trace_count()), (7, 2), "store {i}: the refused delete took something");
+        st.write(vec![sp("after", "s", 3_000, "u", "hello", "bye")])?;
+        st.commit()?;
+        assert_eq!((st.span_count(), st.trace_count()), (8, 3), "store {i}: a write after the refused delete");
+    }
     for st in stores {
-        let _ = st.close(); // a writer that failed
+        st.close()?;
+    }
+    for (i, d) in dirs.iter().enumerate() {
+        let st = Store::open(d, Options { pieces: false, ..manual() })?;
+        assert_eq!((st.span_count(), st.trace_count()), (8, 3), "store {i}: after the open");
+        st.close()?;
     }
     for d in dirs {
         std::fs::remove_dir_all(d)?;
@@ -438,12 +505,12 @@ fn the_limit_depends_on_the_segments() -> Result<()> {
     Ok(())
 }
 
-/// OPEN, NOT FIXED (F81): a delete by filter is put in the write log BEFORE the writer runs its query. A query that
-/// is refused for the word limit then fails the writer (no write is taken after it), and the next open replays the
-/// record and is refused by the same error: the store does not open. Pieces off too (the main branch has it). Run
-/// with `--ignored`: it fails today.
+/// The reproduction of D322 (F81), fixed by D-322a to D-322e (F97): a delete by filter was put in the write log
+/// BEFORE the writer ran its query. A query that is refused for the word limit then failed the writer (no write was
+/// taken after it), and the next open replayed the record and was refused by the same error: the store did not open.
+/// Pieces off too. It was ignored here until the fix came to this branch; the other cases (a refusal at the turn,
+/// at a replay, a kill between the log and the turn) are in `tests/refused_delete.rs`.
 #[test]
-#[ignore]
 fn a_refused_delete_by_filter_leaves_a_store_that_opens() -> Result<()> {
     let d = dir("refused-delete");
     let opts = Options { pieces: false, durability: Durability::Disk, ..manual() };

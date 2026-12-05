@@ -7,7 +7,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::Router;
-use magpiedb::{Durability, Options};
+use magpiedb::{Durability, Options, Store};
 use magpie_server::auth::{new_key, Keys};
 use magpie_server::tenants::Tenants;
 use magpie_server::Server;
@@ -140,5 +140,52 @@ async fn deletes_need_the_write_right_stay_in_the_tenant_and_answer_after_the_co
 
     drop((srv, keys));
     assert!(tenants.close_all());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// D322: a delete by a filter whose text is over the word limit of `contains` is a `400`, nothing is deleted, and the
+/// server goes on: it takes the next spans, and a new server on the same folder starts. The first call is refused at
+/// the turn of the delete (the wide span is accepted and in no commit when the request comes), the second at the
+/// call. (Before the fix: the `400`, then a `503` for every write, and the store did not open again.)
+#[tokio::test]
+async fn a_filter_over_the_word_limit_is_a_400_and_the_store_goes_on() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("magpie-server-deletes-limit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    // A write log on disk and no commit timer: only a call that commits makes a write show.
+    let opts = Options { durability: Durability::Disk, commit_interval: None, ..Options::default() };
+    let send = |spans: Vec<Span>| ExportTraceServiceRequest { resource_spans: vec![ResourceSpans { scope_spans: vec![ScopeSpans { spans, ..Default::default() }], ..Default::default() }] }.encode_to_vec();
+    let all = |app: Router| async move {
+        let (status, r) = post(&app, None, "/v1/count", json!({ "filter": {} })).await;
+        assert_eq!(status, StatusCode::OK, "{r}");
+        r["count"].as_u64().unwrap()
+    };
+    // 17,000 different words that end in `x`, then `stop`: over the limit of 16,384 in every segment that holds it.
+    let wide: String = (0..17_000).map(|i| format!("k{i}x ")).collect::<String>() + "stop";
+    let too_wide = json!({"filter": {"anySpan": [{"text": {"contains": "x stop"}}]}});
+    {
+        let store = Arc::new(Store::open(&dir, opts.clone()).unwrap());
+        let srv = Server::new(store.clone(), 16 << 20);
+        let app = srv.http();
+        let otlp = Request::post("/v1/traces").header("content-type", "application/x-protobuf");
+        assert_eq!(call(&app, None, otlp, Body::from(send(vec![chat(0x11, "ann", "s1", &wide)]))).await.0, StatusCode::OK);
+        for when in ["at its turn", "at the call"] {
+            let (status, r) = post(&app, None, "/v1/traces/delete", too_wide.clone()).await;
+            assert!(status == StatusCode::BAD_REQUEST && r["error"].as_str().unwrap_or("").contains("more than 16384 different words"), "{when}: {status} {r}");
+            assert_eq!(all(app.clone()).await, 1, "{when}: the span of the refused delete is gone, or the write before the delete is in no commit");
+        }
+        let otlp = Request::post("/v1/traces").header("content-type", "application/x-protobuf");
+        assert_eq!(call(&app, None, otlp, Body::from(send(vec![chat(0x12, "bob", "s1", "bob asks")]))).await.0, StatusCode::OK, "the server takes no spans after the refused delete");
+        // A delete that passes: it commits the span before it.
+        let (status, r) = post(&app, None, "/v1/traces/delete", json!({"userId": "nobody"})).await;
+        assert_eq!((status, &r["tracesDeleted"]), (StatusCode::OK, &json!(0)), "{r}");
+        assert_eq!(all(app.clone()).await, 2);
+        drop((srv, app));
+        Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
+    }
+    let store = Arc::new(Store::open(&dir, opts).unwrap_or_else(|e| panic!("the store does not open after the refused delete: {e}")));
+    let srv = Server::new(store.clone(), 16 << 20);
+    assert_eq!(all(srv.http()).await, 2);
+    drop(srv);
+    Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }

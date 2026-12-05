@@ -17,7 +17,7 @@
 
 ## Quick start
 
-Requires stable Rust.
+Requires stable Rust. From release 0.1.0 on, `magpie-server` is also a download for macOS and Linux, and a Docker image ([quick start, "Download"](docs/guide/quick-start.md#download)); release 0.1.0 is not out yet.
 
 ```sh
 cargo build --release -p magpie-server

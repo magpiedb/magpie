@@ -363,5 +363,7 @@ if [ $ok = 1 ]; then
   say "PASS: every test that ran passed, the keys are right, nothing is left in the bucket."
   exit 0
 fi
-say "FAIL (tests: exit $tests_rc; key check: $keys_ok; cleanup: $clean_ok)" >&2
+word() { [ "$1" = 1 ] && printf ok || printf FAILED; }
+say "FAIL (tests: exit $tests_rc; key check: $(word $keys_ok); cleanup: $(word $clean_ok))" >&2
+[ $clean_ok = 1 ] || say "OBJECTS MAY BE LEFT under s3://$bucket/$prefix/: the cleanup did not finish (see CLEANUP FAILED above)" >&2
 exit 1
