@@ -671,3 +671,25 @@ async fn one_odd_value_in_otlp_json_touches_only_its_span() {
     }
     e.finish();
 }
+
+/// A key of the frame of an OTLP/JSON request that comes twice in one object (`resourceSpans`, `scopeSpans`, `spans`)
+/// refuses the request, as the reader of `main` did (review of the branch, m2). Before this, the last list won and
+/// the spans of the first were gone with a 200 and no word. No encoder writes a key twice.
+#[tokio::test]
+async fn a_frame_key_that_comes_twice_refuses_the_request() {
+    let e = env("twice", 1 << 20);
+    let span = |name: &str| format!(r#"{{"traceId":"{}","spanId":"{}","name":"{name}","startTimeUnixNano":"{T0}"}}"#, hexid(0x31, 16), hexid(1, 8));
+    for (key, body) in [
+        ("spans", format!(r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{}],"spans":[{}]}}]}}]}}"#, span("secret"), span("other"))),
+        ("scopeSpans", format!(r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{}]}}],"scopeSpans":[]}}]}}"#, span("secret"))),
+        ("resourceSpans", format!(r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{}]}}]}}],"resourceSpans":[]}}"#, span("secret"))),
+    ] {
+        let (status, _, answer) = e.otlp(body.into_bytes(), "application/json", false).await;
+        let text = String::from_utf8_lossy(&answer);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{key}: {text}");
+        assert!(text.contains(&format!("duplicate field `{key}`")) && !text.contains("secret"), "{key}: {text}");
+    }
+    e.store.commit().unwrap();
+    assert_eq!(e.store.span_count(), 0);
+    e.finish();
+}

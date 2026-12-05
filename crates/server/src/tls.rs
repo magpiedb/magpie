@@ -32,12 +32,15 @@ pub struct Tls {
     pub http: Arc<ServerConfig>,
     /// The gRPC port: the same certificate, ALPN `h2` (served by `serve::grpc` through a `TlsListener`).
     pub grpc: Arc<ServerConfig>,
-    /// When the chain is valid: None when a date of a certificate could not be read (`validity`).
+    /// When the server's own certificate (the first of the file) is valid: None when its dates could not be read.
     pub valid: Option<Validity>,
+    /// The other certificates of the file (certificate 2, 3, ...), in order: None for one whose dates could not be
+    /// read. One that is not valid now is a warning, never a stop (review of the branch, M1): a file can hold an old
+    /// cross-signed copy of an intermediate that has expired while a client finds the chain through another one.
+    pub others: Vec<Option<Validity>>,
 }
 
-/// When a certificate chain is valid, in Unix seconds: the latest `notBefore` and the earliest `notAfter` of its
-/// certificates (a client refuses the chain when any of them is not valid).
+/// When a certificate is valid, in Unix seconds: its `notBefore` and its `notAfter`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Validity {
     pub from: i64,
@@ -48,8 +51,8 @@ pub struct Validity {
 /// (a certificate of 6 days is warned of 2 days before its end, not all the time). D-ur-5.
 pub const WARN_BEFORE: Duration = Duration::from_secs(30 * 86_400);
 
-/// The chain at `now` (Unix seconds). Err: not valid now, and why (the server must not start). Ok(Some): a warning,
-/// it ends soon. The texts name the dates in UTC.
+/// The server's own certificate at `now` (Unix seconds). Err: not valid now, and why (the server must not start).
+/// Ok(Some): a warning, it ends soon. The texts name the dates in UTC.
 pub fn judge(v: Validity, now: i64) -> Result<Option<String>, String> {
     let at = |t: i64| crate::import::iso(t.saturating_mul(1000));
     if now < v.from {
@@ -75,6 +78,29 @@ pub fn judge(v: Validity, now: i64) -> Result<Option<String>, String> {
             span(left)
         )
     }))
+}
+
+/// Warnings about the other certificates of the file `file` (`Tls::others`) at `now`: one that is not valid now, ends
+/// soon (the rule of `judge`), or whose dates could not be read, named by its place in the file. Never a stop: a client
+/// that finds the chain without it connects; one that needs it refuses the chain.
+pub fn others(others: &[Option<Validity>], file: &str, now: i64) -> Vec<String> {
+    let at = |t: i64| crate::import::iso(t.saturating_mul(1000));
+    let n = others.len() + 1;
+    let mut lines = Vec::new();
+    for (i, v) in others.iter().enumerate() {
+        let place = format!("certificate {} of {n} in {file}", i + 2);
+        let why = match v {
+            None => format!("the dates of {place} could not be read"),
+            Some(v) if now >= v.until => format!("{place} expired at {}: a client that needs it to trust the chain refuses the chain", at(v.until)),
+            Some(v) if now < v.from => format!("{place} is not valid before {}: a client that needs it to trust the chain refuses the chain", at(v.from)),
+            Some(v) => match judge(*v, now) {
+                Ok(Some(_)) => format!("{place} ends at {} (in {}): a client that needs it to trust the chain refuses the chain after that", at(v.until), span(v.until - now)),
+                _ => continue,
+            },
+        };
+        lines.push(format!("WARNING: {why}"));
+    }
+    lines
 }
 
 /// "3 days", "5 hours", "12 minutes".
@@ -160,15 +186,15 @@ pub fn load(cert: &Path, key: &Path) -> Result<Tls, String> {
     if chain.is_empty() {
         return Err(format!("{}: no certificate in the file", cert.display()));
     }
-    let valid = chain.iter().map(|c| validity(c)).collect::<Option<Vec<_>>>().and_then(|all| {
-        Some(Validity { from: all.iter().map(|v| v.from).max()?, until: all.iter().map(|v| v.until).min()? })
-    });
+    let mut dates = chain.iter().map(|c| validity(c));
+    let valid = dates.next().flatten();
+    let others = dates.collect();
     let private = PrivateKeyDer::from_pem_slice(&key_pem).map_err(|e| format!("{}: no private key: {e}", key.display()))?;
     let mut http = ServerConfig::builder().with_no_client_auth().with_single_cert(chain, private).map_err(|e| format!("TLS: {e}"))?;
     let mut grpc = http.clone();
     http.alpn_protocols = vec![b"http/1.1".to_vec()];
     grpc.alpn_protocols = vec![b"h2".to_vec()];
-    Ok(Tls { http: Arc::new(http), grpc: Arc::new(grpc), valid })
+    Ok(Tls { http: Arc::new(http), grpc: Arc::new(grpc), valid, others })
 }
 
 /// A TCP listener whose connections are TLS. Handshakes run in their own tasks, so a slow client does not hold up
@@ -326,6 +352,27 @@ mod tests {
         let six = Validity { from: 0, until: 6 * day };
         assert_eq!(judge(six, 4 * day), Ok(None), "2 days left of 6: the third");
         assert!(judge(six, 4 * day + 1).unwrap().is_some());
+    }
+
+    /// The other certificates of a file only warn, each named by its place; a valid one says nothing (review M1).
+    #[test]
+    fn the_other_certificates_only_warn() {
+        let day = 86_400;
+        let now = 1000 * day;
+        let certs = [
+            Some(Validity { from: 0, until: 2000 * day }),               // valid: nothing
+            Some(Validity { from: 0, until: now - day }),                // expired
+            Some(Validity { from: now + day, until: 2000 * day }),       // not valid yet
+            Some(Validity { from: now - 100 * day, until: now + 5 * day }), // ends within 30 days
+            None,                                                         // dates not read
+        ];
+        let lines = others(&certs, "cert.pem", now);
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines[0].starts_with("WARNING: certificate 3 of 6 in cert.pem expired at ") && lines[0].contains("refuses the chain"), "{}", lines[0]);
+        assert!(lines[1].starts_with("WARNING: certificate 4 of 6 in cert.pem is not valid before "), "{}", lines[1]);
+        assert!(lines[2].starts_with("WARNING: certificate 5 of 6 in cert.pem ends at ") && lines[2].contains("(in 5 days)"), "{}", lines[2]);
+        assert_eq!(lines[3], "WARNING: the dates of certificate 6 of 6 in cert.pem could not be read");
+        assert!(others(&[], "cert.pem", now).is_empty());
     }
 
     /// The first failure is a line; the next ones in the same minute are counted, not written.

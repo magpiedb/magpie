@@ -189,23 +189,53 @@ pub fn too_many_spans(spans: u64, max: u64) -> String {
     format!("TOO_MANY_SPANS: the request has {spans} spans, more than {max} (--max-spans-per-request). Send fewer in one request")
 }
 
-/// Every span of one export request as Magpie spans, and one line for each span that is refused (its number in the
-/// request, from 0, and the reason; never its name: D262). The one way from an OTLP request to spans: live ingest (`lib.rs`) and the import of OTLP files
+/// The spans of a request that are refused: how many, and the first `KEEP` as lines (`span N: why`: the number in
+/// the request, from 0, and the reason; never its name: D262). Only the first are made into text: a reason can be
+/// long (the path of a deep value), and 100,000 copies of it took 191 MB (review of the branch, m1).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Refused {
+    pub count: usize,
+    pub first: Vec<String>,
+}
+
+impl Refused {
+    /// The lines kept: the server's answer shows 5 (`MAX_REASONS`), an import keeps 10 problems.
+    pub const KEEP: usize = 10;
+
+    /// One more refused span, number `n` of the request.
+    pub fn span(&mut self, n: usize, why: &dyn std::fmt::Display) {
+        if self.first.len() < Self::KEEP {
+            self.first.push(format!("span {n}: {why}"));
+        }
+        self.count += 1;
+    }
+
+    /// One more refused span, with a line of its own.
+    pub fn line(&mut self, line: impl FnOnce() -> String) {
+        if self.first.len() < Self::KEEP {
+            self.first.push(line());
+        }
+        self.count += 1;
+    }
+}
+
+/// Every span of one export request as Magpie spans, and the spans that are refused (`Refused`). The one way from an OTLP request to spans: live ingest (`lib.rs`) and the import of OTLP files
 /// (`import.rs`) both call it, so a span from a file equals the span that live ingest makes from the same request.
-pub fn spans(req: ExportTraceServiceRequest) -> (Vec<Span>, Vec<String>) {
-    spans_with(req, &BTreeMap::new())
+pub fn spans(req: ExportTraceServiceRequest) -> (Vec<Span>, Refused) {
+    spans_with(req, &[])
 }
 
 /// `spans`, with the spans that the reader of OTLP/JSON refused already (`otlp_json::Read::refused`: their number
 /// in the request and why). They are not in `req`; their reasons take their places among the others, so every
 /// span keeps its number.
-pub fn spans_with(req: ExportTraceServiceRequest, refused_before: &BTreeMap<usize, String>) -> (Vec<Span>, Vec<String>) {
-    let (mut spans, mut refused) = (Vec::new(), Vec::new());
-    let mut before = refused_before.iter().peekable();
+pub fn spans_with(req: ExportTraceServiceRequest, refused_before: &[crate::otlp_json::Refusal]) -> (Vec<Span>, Refused) {
+    let (mut spans, mut refused) = (Vec::new(), Refused::default());
+    // One number at a time, with no copy of a reason (`Refused::span` makes text of the first only).
+    let mut before = refused_before.iter().flat_map(|r| (r.first..r.first + r.count).map(move |n| (n, &*r.why))).peekable();
     // The refused spans whose number comes now.
-    let mut flush = |spans: &Vec<Span>, refused: &mut Vec<String>| {
-        while let Some((n, why)) = before.next_if(|(n, _)| **n == spans.len() + refused.len()) {
-            refused.push(format!("span {n}: {why}"));
+    let mut flush = |spans: &Vec<Span>, refused: &mut Refused| {
+        while let Some((n, why)) = before.next_if(|(n, _)| *n == spans.len() + refused.count) {
+            refused.span(n, &why);
         }
     };
     for rs in req.resource_spans {
@@ -214,17 +244,19 @@ pub fn spans_with(req: ExportTraceServiceRequest, refused_before: &BTreeMap<usiz
             let origin = origin.with_scope(ss.scope.as_ref());
             for s in ss.spans {
                 flush(&spans, &mut refused);
-                let n = spans.len() + refused.len();
+                let n = spans.len() + refused.count;
                 match map(s, &origin) {
                     Ok(s) => spans.push(s),
-                    Err(e) => refused.push(format!("span {n}: {e}")),
+                    Err(e) => refused.span(n, &e),
                 }
             }
         }
     }
     flush(&spans, &mut refused);
     drop(flush);
-    refused.extend(before.map(|(n, why)| format!("span {n}: {why}"))); // none: every number is below the count
+    for (n, why) in before {
+        refused.span(n, &why); // none: every number is below the count
+    }
     (spans, refused)
 }
 

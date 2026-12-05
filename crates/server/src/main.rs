@@ -25,8 +25,9 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--auth keys --keys-file <path>]  API keys on every request; the key decides the tenant (required: --auth, with
                                     --tenants-dir)
   [--auth trusted-header]        tenants: trust x-magpie-tenant (only behind a proxy that authenticates callers)
-  [--tls-cert <pem> --tls-key <pem>]  TLS on both ports. A certificate that is not valid now stops the start; one
-                                 that ends within 30 days (or a third of its time) gets a warning
+  [--tls-cert <pem> --tls-key <pem>]  TLS on both ports. The server's certificate (the first of the file) not valid
+                                 now stops the start; one that ends within 30 days (or a third of its time), or
+                                 another certificate of the file that is not valid, gets a warning
   [--no-ui]                      do not serve the read-only web viewer at / (default: served on the HTTP port)
   [--max-open-tenants 100]       tenants: stores open at once; the one used longest ago closes first
   [--tenant-idle-secs 300]       tenants: a store not used this long closes
@@ -671,8 +672,12 @@ async fn main() -> ExitCode {
             }
         },
     };
-    // The dates of the certificate (D-ur-5): not valid now stops the start; ending soon is a warning.
+    // The dates of the certificate (D-ur-5): the server's own (the first of the file) not valid now stops the start;
+    // ending soon is a warning. Any other certificate of the file only warns (review of the branch, M1).
     if let (Some(t), Some((cert, _))) = (&tls, &a.tls) {
+        for w in tls::others(&t.others, &cert.display().to_string(), tls::now()) {
+            eprintln!("magpie-server: {w}");
+        }
         match t.valid {
             None => eprintln!("magpie-server: WARNING: the dates of the TLS certificate {} could not be read: the server cannot warn before it expires", cert.display()),
             Some(v) => match tls::judge(v, tls::now()) {
@@ -776,13 +781,23 @@ async fn main() -> ExitCode {
             }
         });
     }
-    if let Some(v) = tls.as_ref().and_then(|t| t.valid) {
-        // The certificate is read at the start only: say it while it runs too, when it ends soon (once a day) and
-        // when it has ended (once an hour).
+    if let (Some(t), Some((cert, _))) = (&tls, &a.tls) {
+        // The certificates are read at the start only: say it while it runs too. The server's own: when it ends soon
+        // (once a day) and when it has ended (once an hour). The others of the file: once a day.
+        let (leaf, others, file) = (t.valid, t.others.clone(), cert.display().to_string());
         tokio::spawn(async move {
             let mut last: Option<(std::time::Instant, bool)> = None;
+            let mut last_others: Option<std::time::Instant> = None;
             loop {
                 tokio::time::sleep(CERT_CHECK).await;
+                let lines = tls::others(&others, &file, tls::now());
+                if !lines.is_empty() && last_others.is_none_or(|t| t.elapsed() >= Duration::from_secs(86_400)) {
+                    for l in &lines {
+                        eprintln!("magpie-server: {l}");
+                    }
+                    last_others = Some(std::time::Instant::now());
+                }
+                let Some(v) = leaf else { continue };
                 let (line, expired) = match tls::judge(v, tls::now()) {
                     Ok(None) => continue,
                     Ok(Some(w)) => (w, false),

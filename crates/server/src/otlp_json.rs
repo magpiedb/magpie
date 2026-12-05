@@ -31,9 +31,9 @@
 //! around an `AnyValue` (the old reader copied each `AnyValue` into serde's `Content` first). `budget::otlp_json`
 //! still counts that copy, so the count stays above this reader (`tests/budget_alloc.rs` measures it).
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::common::v1::{any_value::Value as Av, AnyValue, ArrayValue, InstrumentationScope, KeyValue, KeyValueList};
@@ -49,12 +49,22 @@ pub struct Read {
     /// The request, with the spans that are not refused here. (A refused span takes no `Span`: the memory of the
     /// read stays under what `budget::otlp_json` counts for the request.)
     pub req: ExportTraceServiceRequest,
-    /// The spans that are refused here: their number in the request (from 0, over all resources and scopes, as
-    /// `genai::spans` counts), and why: the path of the field and what is wrong with it. `genai::spans_with` puts
-    /// them at their places among the others.
-    pub refused: BTreeMap<usize, String>,
+    /// The spans that are refused here, in the order of their numbers: `genai::spans_with` puts them at their places
+    /// among the others.
+    pub refused: Vec<Refusal>,
     /// Lone halves of UTF-16 surrogate pairs that were read as U+FFFD.
     pub replaced: u64,
+}
+
+/// Spans that the reader refuses for one reason: `count` spans from number `first` in the request (from 0, over all
+/// resources and scopes, as `genai::spans` counts), and why (the path of the field and what is wrong with it). A
+/// wrong value of a resource or a scope refuses all of its spans with ONE reason, kept once (review of the branch,
+/// m1: a copy per span took 191 MB for a body of 300 KB with a deep wrong value, while the count was 60 MB).
+#[derive(Clone, Debug)]
+pub struct Refusal {
+    pub first: usize,
+    pub count: usize,
+    pub why: Arc<str>,
 }
 
 /// Reads an OTLP/JSON request (module doc). Err: not JSON, or not the frame of an OTLP request.
@@ -74,12 +84,13 @@ pub fn read(body: &[u8]) -> serde_json::Result<Read> {
             match around {
                 // A wrong value of the resource or the scope: every span of the scope is refused.
                 Some(b) => {
-                    drop(ok); // first: the reasons are not added to the spans in memory
-                    let why = b.text();
-                    read.refused.extend((n..n + total).map(|i| (i, why.clone())));
+                    drop(ok);
+                    if total > 0 {
+                        read.refused.push(Refusal { first: n, count: total, why: b.text().into() });
+                    }
                 }
                 None => {
-                    read.refused.extend(bad.into_iter().map(|(i, b)| (n + i, b.text())));
+                    read.refused.extend(bad.into_iter().map(|(i, b)| Refusal { first: n + i, count: 1, why: b.text().into() }));
                     scope_spans.push(ScopeSpans { scope: ss.scope.unwrap_or_default(), spans: ok, ..Default::default() });
                 }
             }
@@ -563,6 +574,15 @@ impl<'de> Deserialize<'de> for Spans {
     }
 }
 
+/// A list of the frame read once in its object: a second copy is serde's "duplicate field" (the words of main's
+/// reader; `redact::json` shows them).
+fn once<E: de::Error>(seen: &mut bool, key: &'static str) -> Result<(), E> {
+    if std::mem::replace(seen, true) {
+        return Err(E::duplicate_field(key));
+    }
+    Ok(())
+}
+
 fn judge<T>(value: Loose, field: &str, f: impl FnOnce(Loose) -> Result<T, &'static str>) -> Result<T, Bad> {
     f(value).map_err(|why| Bad::new(why).at(field))
 }
@@ -583,13 +603,16 @@ impl<'de> Deserialize<'de> for Request {
     }
 }
 
+/// The request; the `bool`: `resourceSpans` was read (a second copy of the key is an error of the request, review of
+/// the branch, m2: the last list won and the spans of the first were gone with a 200).
 #[derive(Default)]
-struct RequestB(Vec<ResourceSpansOut>);
+struct RequestB(Vec<ResourceSpansOut>, bool);
 
 impl Obj for RequestB {
     type Out = Vec<ResourceSpansOut>;
     const FIELDS: &'static [&'static str] = &["resourceSpans"];
     fn field<'de, A: MapAccess<'de>>(&mut self, _: usize, map: &mut A) -> Result<(), A::Error> {
+        once(&mut self.1, "resourceSpans")?;
         self.0 = map.next_value::<Frame<Part<ResourceSpansB>>>()?.0.into_iter().map(|p| p.0).collect();
         Ok(())
     }
@@ -609,8 +632,9 @@ impl Default for ResourceSpansOut {
     }
 }
 
+/// A resource span; the `bool`: `scopeSpans` was read.
 #[derive(Default)]
-struct ResourceSpansB(ResourceSpansOut);
+struct ResourceSpansB(ResourceSpansOut, bool);
 
 impl Named for ResourceSpansB {
     const NAME: &'static str = "resourceSpans";
@@ -622,7 +646,10 @@ impl Obj for ResourceSpansB {
     fn field<'de, A: MapAccess<'de>>(&mut self, i: usize, map: &mut A) -> Result<(), A::Error> {
         match i {
             0 => self.0.resource = map.next_value::<One<ResourceB>>()?.0,
-            _ => self.0.scope_spans = map.next_value::<Frame<Part<ScopeSpansB>>>()?.0.into_iter().map(|p| p.0).collect(),
+            _ => {
+                once(&mut self.1, "scopeSpans")?;
+                self.0.scope_spans = map.next_value::<Frame<Part<ScopeSpansB>>>()?.0.into_iter().map(|p| p.0).collect();
+            }
         }
         Ok(())
     }
@@ -642,8 +669,9 @@ impl Default for ScopeSpansOut {
     }
 }
 
+/// A scope span; the `bool`: `spans` was read.
 #[derive(Default)]
-struct ScopeSpansB(ScopeSpansOut);
+struct ScopeSpansB(ScopeSpansOut, bool);
 
 impl Named for ScopeSpansB {
     const NAME: &'static str = "scopeSpans";
@@ -655,7 +683,10 @@ impl Obj for ScopeSpansB {
     fn field<'de, A: MapAccess<'de>>(&mut self, i: usize, map: &mut A) -> Result<(), A::Error> {
         match i {
             0 => self.0.scope = map.next_value::<One<ScopeB>>()?.0,
-            _ => self.0.spans = map.next_value::<Spans>()?,
+            _ => {
+                once(&mut self.1, "spans")?;
+                self.0.spans = map.next_value::<Spans>()?;
+            }
         }
         Ok(())
     }

@@ -6271,7 +6271,7 @@ On main, a server with a certificate that had expired (or was not valid yet) sta
 | item | before | after | proof |
 |---|---|---|---|
 | `--auth keys`, `GET /v1/count` with no key | `500 server bug: ... auth.rs ROUTES` | `405` with `Allow`, as with no keys (8 method/path pairs, with and without a key) | `tests/auth.rs` `a_wrong_method_is_405_with_keys_too` |
-| `--version` | `--version needs a value` and 90 lines of usage | `magpie-server 0.1.0 (store format 13, GenAI mapping v2)` | `tests/cli.rs` |
+| `--version` | `--version needs a value` and 90 lines of usage | `magpie-server 0.1.0 (store format 14, GenAI mapping v2)` (13 before the merge of main's schema 14) | `tests/cli.rs` |
 | a wrong flag | the reason, then 90 lines of usage | the reason and one line that points to `--help` | `tests/cli.rs`, `tests/import.rs` `the_command` |
 | `--help` `--body-timeout`, `--allowed-host` | `408; gRPC ... CANCELLED`; "only to localhost and loopback addresses" | `503` with `Retry-After` for OTLP, `408` other routes, `DEADLINE_EXCEEDED`; "localhost and IP addresses" (as the README and the code) | `tests/cli.rs` |
 | `import` into a store of a later build | `... Nothing was changed.. (A server on the same store must be stopped for an import.)` | one dot; the hint only when a writer holds the store | `tests/cli.rs` |
@@ -6295,6 +6295,19 @@ All on this Mac, 2026-12-04, with other builders' jobs running (each run through
 | real OTel JS SDK | `crates/server/e2e`: `npm ci && node run.mjs` | ok |
 | bench answers | `node bench/gen.mjs dev`, `RESULTS=<tmp> bench/magpie/run.sh dev zstd9-b1048576` | exit 0: Q1 to Q8 and Q12 to Q23 `ok=true` (times not used: a busy machine; not `live`: the write path did not change) |
 | instruction files | `python3 docs/agents/check-split.py` | exit 0 |
+
+### 6. The review of the branch (Claude Fable, 2026-12-05): MERGE AFTER FIXES, 2 major, 2 minor, fixed here
+
+The review's report and tests are outside the repo (`~/magpie-work-notes/2026-12-05/review-otlp.md`). It found the F1 work correct (4,000 random requests read as the serde code of `opentelemetry-proto` reads them; 2,669 requests with refused spans, every stored span and every refused number in place; 6,000 malformed bodies with no panic and no value in an answer). Each fix below has a test that failed first on the merge with `main` (`e2e8c47`), before the fix (log of that run: `~/magpie-work-notes/2026-12-05/otlp-fixes/before.log`):
+
+| item | before | after | test |
+|---|---|---|---|
+| M1: an expired EXTRA certificate in `--tls-cert` (an old cross-signed copy of the intermediate; a client that trusts the new root connects) | the server did not start: "the TLS certificate expired at ... every client refuses it" (the earliest end of ALL certificates) | it starts; only the first certificate (the server's own) can stop the start; each other certificate that is not valid now, ends soon or cannot be read is a warning with its place (`certificate 3 of 3 in chain.pem expired at ...`) | `tests/tls.rs` `an_expired_extra_certificate_is_a_warning_not_a_stop` (3 orders of the file, the client checked in each), `tls.rs` `the_other_certificates_only_warn` |
+| M2: the merge with `main` (store format 14) | `tests/cli.rs` read `testdata/stores/v13-newer`, gone on `main`: the test failed (`No such file or directory`) | `v14-newer`; "store format 14" in the README and here | `tests/cli.rs` |
+| m1: a refused resource with a wrong value deep in an attribute, 100,000 spans | read and mapping took 115,301,536 bytes at 20 levels while the count was 59,891,623 (a copy of the reason per span, twice) | the reason is kept once (`otlp_json::Refusal`: a range of span numbers), and only the first 10 refused spans become text (`genai::Refused`): AFTER_M1 | `tests/budget_alloc.rs` (0, 20 and 38 levels, read + mapping + the text of the answer) |
+| m2: a frame key twice (`{"spans":[a,b],"spans":[c]}`) | `200`, spans a and b gone with no word | `400` ``duplicate field `spans` `` (the words of the reader of `main`), for `spans`, `scopeSpans`, `resourceSpans` | `tests/server.rs` `a_frame_key_that_comes_twice_refuses_the_request` |
+
+Also from the review: the serde code of `opentelemetry-proto` (`with-serde`) is now a feature of the tests only (n1); the comment of `budget.rs` about the old reader's copies says that the count is now more careful than the reader needs (n2); D-ur-1 names the review's rare case (two keys or ids that differ only in a lone half become one). The rest of its backlog is for ANU-81.
 
 **OPEN.** (1) The deep-JSON tests in a DEBUG build (`cargo test -p magpie-server --test deep` and `cargo test -p magpiedb --test door`; the new reader has visitors of its own) were not run: the job waited 2 hours for a free slot of the shared wrapper and was stopped. The release runs of both passed. (2) A SIGTERM in the moment after the start line ends the server by the signal, before its handler is in place, with no final commit (on `main` too; seen once in a test on a busy machine): for ANU-81. (3) The failing-first run of the Node and Python tests on `main` was not made (two builds of the packages from `main` did not finish on the loaded machine); the failure is the review's own output, and the core test of `internals::items`, which both packages call, failed first. (4) Not in this change: F2 and F3 of the review (a full disk), the token sum near 2^63.
 

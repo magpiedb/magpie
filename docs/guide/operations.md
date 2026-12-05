@@ -81,7 +81,7 @@ curl -s --cacert ca.pem https://localhost:4318/v1/count -H "authorization: Beare
 ```
 
 - TLS 1.2 and 1.3 (rustls). The HTTP port then speaks HTTPS only.
-- A new certificate needs a restart. At start the server prints the end date of the certificate. A certificate that is not valid now stops the start (exit code 1). One that ends within 30 days gets a warning at start and once a day (for a certificate of under 90 days: within a third of its time). After the end, an error line every hour.
+- A new certificate needs a restart. At start the server prints the end date of the certificate. When the server's own certificate (the first of the file) is not valid now, the server does not start (exit code 1); another certificate of the file that is not valid now only gets a warning with its place in the file. One that ends within 30 days gets a warning at start and once a day (for a certificate of under 90 days: within a third of its time). After the end, an error line every hour.
 - A failed TLS handshake is logged: the first at once, then at most one line a minute with a count and the reason (for example `received fatal alert: CertificateExpired`). If your clients cannot connect, look there.
 - No client certificates (mTLS).
 - A proxy that ends TLS (nginx, Caddy, a cloud load balancer) works too: run the server without `--tls-*` on a private address behind it, and pass the `authorization` header on. For gRPC, the proxy must speak HTTP/2 to the server.

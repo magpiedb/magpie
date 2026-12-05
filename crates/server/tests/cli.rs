@@ -89,7 +89,7 @@ fn the_help_says_what_the_server_does() {
 fn an_import_into_a_store_it_cannot_open_says_why() {
     let dir = temp("import-open");
     let newer = dir.join("newer");
-    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores/v13-newer"), &newer);
+    copy_dir(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores/v14-newer"), &newer);
     std::fs::write(dir.join("in.ndjson"), "").unwrap();
     let input = dir.join("in.ndjson");
     let (code, _, err) = run(&["import", "--dir", newer.to_str().unwrap(), "--format", "magpie", input.to_str().unwrap()]);

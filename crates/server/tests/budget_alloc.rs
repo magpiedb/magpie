@@ -128,6 +128,15 @@ fn batch(one: fn(usize) -> String, target: usize) -> String {
     format!(r#"{{"resourceSpans":[{{"resource":{{"attributes":[{res}]}},"scopeSpans":[{{"scope":{{"name":"@opentelemetry/instrumentation-http","version":"0.57.0"}},"spans":[{}]}}]}}]}}"#, spans.join(","))
 }
 
+/// What `ingest` holds under the place of an OTLP/JSON request: the read, the mapping, the text of the answer. Returns
+/// the spans stored, the spans refused and the text.
+fn read_and_map(body: &[u8]) -> (usize, usize, String) {
+    let magpie_server::otlp_json::Read { req, refused, .. } = magpie_server::otlp_json::read(body).unwrap();
+    let (spans, refused) = magpie_server::genai::spans_with(req, &refused);
+    let message = magpie_server::refused_message(&refused);
+    (spans.len(), refused.count, message)
+}
+
 #[test]
 fn the_json_count_is_not_below_the_decode() {
     let mut cases: Vec<(String, String)> = Vec::new();
@@ -252,6 +261,24 @@ fn the_json_count_is_not_below_the_decode() {
     }
     for (name, cost, used) in measured {
         assert!(used <= cost.bytes, "{name}, protobuf: the decode took {used} bytes, the count was {}", cost.bytes);
+    }
+
+    // A refused resource with a wrong value deep in an attribute (review of the branch, m1): its reason holds the path
+    // of the value, and every one of its spans is refused for it. The read, the mapping and the text of the answer
+    // (what `ingest` holds under the place of the request) must stay under the count: the reason is kept once, and
+    // only the first reasons are made into text. Before, each span copied it twice (191 MB for a body of 300 KB).
+    for levels in [0usize, 20, 38] {
+        let mut value = String::from(r#"{"doubleValue":"x"}"#);
+        for _ in 0..levels {
+            value = format!(r#"{{"arrayValue":{{"values":[{value}]}}}}"#);
+        }
+        let body = format!(r#"{{"resourceSpans":[{{"resource":{{"attributes":[{{"key":"k","value":{value}}}]}},"scopeSpans":[{{"spans":[{}]}}]}}]}}"#, vec!["{}"; 100_000].join(","));
+        let cost = magpie_server::budget::otlp_json(body.as_bytes()).unwrap();
+        let (used, (stored, refused, message)) = peak(|| read_and_map(body.as_bytes()));
+        assert_eq!((stored, refused), (0, 100_000), "{levels} levels");
+        assert!(message.starts_with("100000 span(s) refused. span 0: resource.attributes[0].value."), "{levels} levels: {}", &message[..message.len().min(200)]);
+        eprintln!("OTLP/JSON a refused resource, a wrong value under {levels} levels, 100,000 spans: body {} bytes, counted {}, read+map peak {used} (x{:.2} of the count)", body.len(), cost.bytes, used as f64 / cost.bytes as f64);
+        assert!(used as u64 <= cost.bytes, "{levels} levels: the read and the mapping took {used} bytes, the count was {}", cost.bytes);
     }
 
     // Scores: the body is read into a `serde_json::Value` first.

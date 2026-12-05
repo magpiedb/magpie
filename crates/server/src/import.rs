@@ -53,6 +53,8 @@ use crate::genai;
 pub const SLOT_MS: i64 = 60_000;
 /// The report names at most this many bad lines.
 const MAX_PROBLEMS: usize = 10;
+// A line gives its first refused spans as text only (`genai::Refused::KEEP`): never fewer than the report keeps.
+const _: () = assert!(MAX_PROBLEMS <= genai::Refused::KEEP);
 /// Spans per `upsert` call, and the most bytes of lines in one.
 const BATCH: usize = 1000;
 const BATCH_BYTES: usize = 4 << 20;
@@ -288,8 +290,9 @@ impl Drop for TempDir {
 /// gives nothing, and why.
 /// `caps`: what one OTLP line may become (`genai::check`).
 /// `replaced_out`: the lone halves of UTF-16 surrogate pairs of an OTLP line that were read as U+FFFD are added to it.
-fn parse(format: Format, line: &str, caps: genai::Caps, replaced_out: &mut u64, mut add: impl FnMut(i64, String, bool, String)) -> Result<Vec<String>, String> {
-    let mut refused = Vec::new();
+/// Ok: the spans refused inside the line (their count, and the first as lines: `genai::Refused`).
+fn parse(format: Format, line: &str, caps: genai::Caps, replaced_out: &mut u64, mut add: impl FnMut(i64, String, bool, String)) -> Result<genai::Refused, String> {
+    let mut refused = genai::Refused::default();
     match format {
         // `read_json`: a deep line needs no stack of the thread of the import (F65).
         Format::Magpie => match magpiedb::internals::read_json::<Span>(line.as_bytes()) {
@@ -320,14 +323,14 @@ fn parse(format: Format, line: &str, caps: genai::Caps, replaced_out: &mut u64, 
             }
             genai::check(&req, caps)?;
             *replaced_out += replaced;
-            let (spans, reasons) = genai::spans_with(req, &refused_before);
-            refused = reasons;
+            let (spans, mut reasons) = genai::spans_with(req, &refused_before);
             for s in spans {
                 match s.validate() {
                     Ok(()) => add(s.started_at, s.trace_id.clone(), false, json_of(&s)),
-                    Err(e) => refused.push(crate::redact::error(&e)),
+                    Err(e) => reasons.line(|| crate::redact::error(&e)),
                 }
             }
+            refused = reasons;
         }
         Format::Langsmith => {
             // The plain reader: a key of a run is a key (magpiedb json.rs).
@@ -450,9 +453,10 @@ pub fn import(store: &Store, inputs: Vec<Input>, opts: &Options, progress: &mut 
             });
             match parsed {
                 Ok(refused) => {
-                    p.skipped_lines += u64::from(found.is_empty() && !refused.is_empty());
-                    run.report.refused += refused.len() as u64;
-                    for reason in refused {
+                    p.skipped_lines += u64::from(found.is_empty() && refused.count > 0);
+                    run.report.refused += refused.count as u64;
+                    // The report keeps the first problems only (`MAX_PROBLEMS`, not above `Refused::KEEP`).
+                    for reason in refused.first {
                         run.problem(this, reason)?;
                     }
                 }

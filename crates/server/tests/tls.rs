@@ -170,3 +170,70 @@ async fn failed_handshakes_are_logged_once_a_minute() {
     assert!(lines[0].contains("a TLS handshake failed on the HTTP port: received fatal alert: UnknownCA") && lines[0].contains("at most once a minute"), "{err}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Can a client that trusts `root` finish a handshake with a server that has `chain` and `key`?
+async fn a_client_connects(chain: &Path, key: &Path, root: &Path) -> Result<(), String> {
+    use axum::serve::Listener;
+    let loaded = magpie_server::tls::load(chain, key)?;
+    let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = tcp.local_addr().unwrap();
+    let mut listener = magpie_server::tls::TlsListener::new(tcp, loaded.http.clone()).unwrap();
+    let server = tokio::spawn(async move { tokio::time::timeout(Duration::from_secs(10), listener.accept()).await.is_ok() });
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from_pem_file(root).unwrap()).unwrap();
+    let client = tokio_rustls::TlsConnector::from(Arc::new(ClientConfig::builder().with_root_certificates(roots).with_no_client_auth()));
+    let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let got = client.connect(ServerName::try_from("localhost").unwrap(), tcp).await.map(drop).map_err(|e| e.to_string());
+    let accepted = server.await.unwrap();
+    got.and_then(|()| if accepted { Ok(()) } else { Err("the server saw no handshake".into()) })
+}
+
+/// Only the server's own certificate (the first of the file) stops the start; another certificate of the file that
+/// is not valid now is a warning that names its place (review of the branch, M1). The case of an operator after an
+/// old cross-signed intermediate has expired (the AddTrust root of 2020): the leaf, its intermediate signed by the new
+/// root, and the same intermediate signed by an old root, expired. A client that trusts the new root connects, so the
+/// server must serve. Before, the earliest end of ALL certificates stopped the start, with "every client refuses it".
+#[tokio::test]
+async fn an_expired_extra_certificate_is_a_warning_not_a_stop() {
+    let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+    let dir = temp("cross-signed");
+    let d = dir.as_path();
+    let (now, day) = (now(), 86_400);
+    std::fs::write(d.join("ca.cnf"), "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n").unwrap();
+    std::fs::write(d.join("leaf.cnf"), "subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\n").unwrap();
+    openssl(d, &["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "root.key", "-out", "root.pem", "-days", "3650", "-subj", "/CN=magpie-test-new-root"]);
+    openssl(d, &["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "old.key", "-out", "old.pem", "-days", "3650", "-subj", "/CN=magpie-test-old-root"]);
+    // One intermediate key, signed twice: by the new root (valid), and by the old root (expired 30 days ago).
+    let old_end = now - 30 * day;
+    openssl(d, &["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "int.key", "-out", "int.csr", "-subj", "/CN=magpie-test-intermediate"]);
+    openssl(d, &["x509", "-req", "-in", "int.csr", "-CA", "root.pem", "-CAkey", "root.key", "-set_serial", "2", "-not_before", &asn1(now - 400 * day), "-not_after", &asn1(now + 3000 * day), "-extfile", "ca.cnf", "-out", "int.pem"]);
+    openssl(d, &["x509", "-req", "-in", "int.csr", "-CA", "old.pem", "-CAkey", "old.key", "-set_serial", "3", "-not_before", &asn1(now - 400 * day), "-not_after", &asn1(old_end), "-extfile", "ca.cnf", "-out", "int-old.pem"]);
+    let leaf_end = now + 300 * day;
+    openssl(d, &["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "leaf.key", "-out", "leaf.csr", "-subj", "/CN=localhost"]);
+    openssl(d, &["x509", "-req", "-in", "leaf.csr", "-CA", "int.pem", "-CAkey", "int.key", "-set_serial", "4", "-not_before", &asn1(now - day), "-not_after", &asn1(leaf_end), "-extfile", "leaf.cnf", "-out", "leaf.pem"]);
+    let read = |name: &str| std::fs::read_to_string(d.join(name)).unwrap();
+    for (name, pem, client_ok, place) in [
+        ("leaf, intermediate, expired copy", format!("{}{}{}", read("leaf.pem"), read("int.pem"), read("int-old.pem")), true, "certificate 3 of 3"),
+        ("leaf, expired copy, intermediate", format!("{}{}{}", read("leaf.pem"), read("int-old.pem"), read("int.pem")), true, "certificate 2 of 3"),
+        // Only the expired copy: a client refuses the chain; the server still starts (its own certificate is valid)
+        // and says which certificate clients refuse.
+        ("leaf, only the expired copy", format!("{}{}", read("leaf.pem"), read("int-old.pem")), false, "certificate 2 of 2"),
+    ] {
+        let chain = d.join("chain.pem");
+        std::fs::write(&chain, pem).unwrap();
+        let client = a_client_connects(&chain, &d.join("leaf.key"), &d.join("root.pem")).await;
+        assert_eq!(client.is_ok(), client_ok, "{name}: the client: {client:?}");
+        let mut cmd = server();
+        cmd.args(["--dir", d.join("store").to_str().unwrap(), "--tls-cert", chain.to_str().unwrap(), "--tls-key", d.join("leaf.key").to_str().unwrap(), "--durability", "none"]);
+        let started = common::start(cmd); // panics with the server's stderr when it does not start
+        let mut child = started.child;
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let err = started.err.join().unwrap();
+        assert!(err.contains(&format!("valid until {}", iso(leaf_end * 1000))), "{name}: the end of the leaf: {err}");
+        let warning = err.lines().find(|l| l.contains("WARNING") && l.contains(place)).unwrap_or_else(|| panic!("{name}: no warning about {place}: {err}"));
+        assert!(warning.contains(&format!("expired at {}", iso(old_end * 1000))) && warning.contains(chain.to_str().unwrap()), "{name}: {warning}");
+        assert!(!err.contains("every client refuses it"), "{name}: {err}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
