@@ -92,7 +92,25 @@ pub fn run(a: Args) -> Res<bool> {
     for (i, &clients) in steps.iter().enumerate() {
         let rate = rates.get(i).map(|r| *r as f64);
         let cfg = LoadCfg { proto, clients: clients as usize, batch_traces, secs: step_secs, rate, retries, tenant: None };
-        let r = rt.block_on(load::run(&target, &g, next.clone(), ledger.clone(), &cfg, Arc::new(AtomicBool::new(false)), Some(srv.pid)));
+        // the disk guard: a step stops early when the free disk falls under --min-free-gb (a guard, as in
+        // bench/scale; the step record says so); the steps after it do not run
+        let stop = Arc::new(AtomicBool::new(false));
+        let guard = {
+            let (stop, work) = (stop.clone(), work.clone());
+            rt.spawn(async move {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    if free_disk_bytes(&work).unwrap_or(u64::MAX) < min_free << 30 {
+                        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return true;
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                false
+            })
+        };
+        let mut r = rt.block_on(load::run(&target, &g, next.clone(), ledger.clone(), &cfg, stop.clone(), Some(srv.pid)));
+        let guard_stopped = stop.swap(true, std::sync::atomic::Ordering::Relaxed) && rt.block_on(guard).unwrap_or(false);
+        r["stopped_by_the_disk_guard"] = json!(guard_stopped);
         let alive = srv.alive();
         eprintln!(
             "magpie-proof ingest: step {} ({} clients): {} answers, not-ok share {:.3}; server alive {alive}",
@@ -106,6 +124,10 @@ pub fn run(a: Args) -> Res<bool> {
         if !alive {
             crashed = true;
             stopped_early = Some(json!({"after_step": i + 1, "why": "the server process ended"}));
+            break;
+        }
+        if records.last().is_some_and(|r| r["stopped_by_the_disk_guard"] == json!(true)) {
+            stopped_early = Some(json!({"after_step": i + 1, "why": format!("the free disk fell under {min_free} GB (the guard)")}));
             break;
         }
         if share > stop_share {
