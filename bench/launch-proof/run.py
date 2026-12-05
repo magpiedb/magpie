@@ -198,8 +198,9 @@ def load_sizes(path, sets):
 
 class Ctx:
     def __init__(self, run_dir, dry, sizes, sizes_path, plants=None, data_from=None, repo=REPO, docker_mode="as-is",
-                 quiet_wait_min=30.0, readings=None):
+                 quiet_wait_min=30.0, readings=None, prices=None):
         self.run = Path(run_dir)
+        self.prices = Path(prices).expanduser() if prices else None  # a folder of prices/fetch-aws.sh
         self.dry = dry
         self.sizes = sizes
         self.sizes_path = Path(sizes_path)
@@ -1055,6 +1056,9 @@ def cost_prepare(ctx, d):
 
 
 def cost_aws(ctx):
+    """--prices <folder of fetch-aws.sh> first, then <run>/prices/; a dry run falls back to the test fixture."""
+    if ctx.prices:
+        return ctx.prices / "aws-prices.json"
     p = ctx.run / "prices" / "aws-prices.json"
     if p.exists():
         return p
@@ -1475,7 +1479,8 @@ def cmd_run(a):
     if meta and meta.get("git", {}).get("commit") != git["commit"]:
         raise SystemExit(f"run.py: {run_dir} ran commit {meta['git']['commit'][:7]}, this checkout is {git['commit'][:7]}: use another --run-dir")
     plants = dict(p.split("=", 1) for p in a.plant or [])
-    ctx = Ctx(run_dir, a.dry, sizes, sizes_path, plants, a.data_from, docker_mode=a.docker, quiet_wait_min=a.quiet_wait_min)
+    ctx = Ctx(run_dir, a.dry, sizes, sizes_path, plants, a.data_from, docker_mode=a.docker, quiet_wait_min=a.quiet_wait_min,
+              prices=a.prices)
     rows = all_rows(ctx)
     windows = set(a.window or [])
     only = set(x for o in a.only or [] for x in o.split(",") if x)
@@ -1699,6 +1704,8 @@ def main(argv=None):
             p.add_argument("--plant", action="append", help="ID=KIND: lost, wrong, refused (magpie-proof rows), corrupt (any row: "
                            "a wrong answer written into its result file), missing (Z-cost: one input taken out)")
             p.add_argument("--data-from", help="a checkout whose data/real-* to clone (APFS clone: no disk used)")
+            p.add_argument("--prices", help="the folder prices/fetch-aws.sh wrote (aws-prices.json) for Z-cost; "
+                                            "default <run>/prices")
             p.add_argument("--docker", default="as-is", choices=("as-is", "start-and-quit"))
             p.add_argument("--publish", default="pass-loss", choices=("pass-loss", "pass", "none"),
                            help="which rows a non-dry run copies to results/launch-proof/<date>/ (after the scan for private text)")

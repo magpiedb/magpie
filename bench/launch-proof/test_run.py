@@ -563,6 +563,15 @@ class CostInputs(unittest.TestCase):
             self.assertIn("lost", run.proof_cmd(c, c.rowdir("L1-ingest-http-1k"), "ingest", []))
             self.assertNotIn("--plant", run.proof_cmd(c, c.rowdir("L10b-mask-server"), "ingest", []))
 
+    def test_prices_folder_is_what_cost_reads(self):
+        with tempfile.TemporaryDirectory() as t:
+            c = ctx_in(t, dry=False, prices=Path(t) / "prices-b")
+            argv = [str(x) for x in run.cost_steps(c, c.rowdir("Z-cost"))[0].argv]
+            self.assertEqual(argv[argv.index("--aws") + 1], str(Path(t) / "prices-b" / "aws-prices.json"))
+            self.assertNotIn("--fixture-ok", argv)
+            c2 = ctx_in(Path(t) / "x", dry=False)
+            self.assertEqual(run.cost_aws(c2), c2.run / "prices" / "aws-prices.json")
+
     def test_planted_missing_input_takes_one_out(self):
         with tempfile.TemporaryDirectory() as t:
             c = ctx_in(t, plants={"Z-cost": "missing"})

@@ -195,7 +195,7 @@ scale.points=...`) gets window `aws` and is NOT RUN on macOS; on Linux the orche
 
 | row | what | inputs | pass rule |
 |---|---|---|---|
-| Z-cost | what Magpie costs to run per company tier, next to each vendor's list price | `inputs.json` written by the orchestrator from the rows' results (only PASS rows; L4 also as LOSS): disk bytes per span (SC rows: L and A), ingest spans/s and server CPU per span (L1, L1b, L2), sustained (L4, L4b), memory (SC peak RSS), query latency (SC, L5), S3 requests (S3-minio), the EC2 test when `results/ec2-deploy-2026-12-05/cost-inputs.json` exists; `<run>/prices/aws-prices.json` (made by `prices/fetch-aws.sh <run>/prices` with an `aws login` session, us-east-1, the query and the date kept); `prices/vendors.json` (from the scale research, each with its link and read date). L5 is not an input (its base store is a bench profile, not a store of a tier's span size) | `cost.py` exits 0; it exits 1 and names each missing input |
+| Z-cost | what Magpie costs to run per company tier, next to each vendor's list price | `inputs.json` written by the orchestrator from the rows' results (only PASS rows; L4 also as LOSS): disk bytes per span (SC rows: L and A), ingest spans/s and server CPU per span (L1, L1b, L2), sustained (L4, L4b), memory (SC peak RSS), query latency (SC, L5), S3 requests (S3-minio), the EC2 test when `results/ec2-deploy-2026-12-05/cost-inputs.json` exists; `aws-prices.json` of `--prices <folder>` (else `<run>/prices/`), made by `prices/fetch-aws.sh <folder>` with an `aws login` session (us-east-1, the query and the date kept); `prices/vendors.json` (from the scale research, each with its link and read date). L5 is not an input (its base store is a bench profile, not a store of a tier's span size) | `cost.py` exits 0; it exits 1 and names each missing input |
 
 Every cell of the cost table has its source or "derived: <formula>"; an estimate is never shown as a measurement. A dry
 run's inputs carry `"fixture": true` and the table says DRY in every cell.
@@ -240,7 +240,8 @@ the cost table, Z-cost last):
 
 ```sh
 python3 -I bench/launch-proof/run.py run --data-from <a checkout with data/real-*> --window 0 --window 1 --window 2 \
-  --only L1c-sdk-batch-http,L1c-sdk-batch-grpc,L3-ingest-json-messages,L8c-bigtrace-50k,S3-minio,Z-cost
+  --only L1c-sdk-batch-http,L1c-sdk-batch-grpc,L3-ingest-json-messages,L8c-bigtrace-50k,S3-minio,Z-cost \
+  --prices ~/magpie-work-notes/launch-proof/prices-2026-12-05b
 ```
 
 `--window` and `--only` add up, and the setup rows the selected rows need come first (B0-build, B0b-stress-tree for
@@ -250,14 +251,11 @@ Before it:
 
 1. Gate 6: the harness (`t3/gate6-harness-acceptance`) and the memory work it measures must be on `main`; without
    them G6-pieces is NOT RUN.
-2. Prices for Z-cost: `bench/launch-proof/prices/fetch-aws.sh <run>/prices` with an `aws login` session (free
-   Price List API calls). `~/magpie-work-notes/2026-12-05/scale-1b/prices-candidates.tsv` is not enough: it has
-   on-demand prices of 19 instances of 3xlarge and larger only (of the script's list only `i4g.4xlarge` and
-   `i4i.4xlarge`), and no query records, which `cost.py` needs for every price. Missing (us-east-1, on demand, Linux,
-   shared): EC2 USD per hour of `t4g.small` to `t4g.xlarge`, `m7g.medium` to `m7g.4xlarge`, `c7g`, `r7g`, `m7i`,
-   `c7i`, `r7i` `large` to `4xlarge`, `i4g` and `i4i` `large` to `2xlarge`; EBS gp3 USD per GB-month; S3 Standard
-   storage USD per GB-month (first tier); S3 requests Tier1 (PUT, COPY, POST, LIST) and Tier2 (GET, SELECT) USD per
-   1,000.
+2. Prices for Z-cost: done. `bench/launch-proof/prices/fetch-aws.sh ~/magpie-work-notes/launch-proof/prices-2026-12-05b`
+   (2026-12-05, an `aws login` session, read-only Price List calls): 43 of 43 queries clear, `cost.py --check-aws`
+   PASS; the run reads it with `--prices`. The first fetch (`prices-2026-12-05`) refused `ebs-gp3`: AWS answered the
+   normal gp3 volume (0.08 USD per GB-month) and the Multi-AZ one (0.16); the query now also matches `usagetype
+   EBS:VolumeUsage.gp3`. (`scale-1b/prices-candidates.tsv` was not enough: 19 large instances and no query records.)
 3. Done, no longer needed: the doc-store levels stay as they are, 9/3 (the branch `t3/docstore-zstd-levels` is not
    merged and will not be; its A/B is the AWS run's, by the rule); the Docker VM setting (no row needs Docker); the disk-full fixes (4ac8f75).
 
