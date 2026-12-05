@@ -898,7 +898,7 @@ fn kind(name: &'static str, n: usize, bytes: usize, owner: String, own: impl Fn(
     Kind { name, spans, query, finds, today: true, over: false, stream: false, pool: false }
 }
 
-/// The kinds of F67 (the bytes of one scan batch by kind of text, `tests/scan_memory.rs`), the two shapes of F69, a
+/// The kinds of F67 (the bytes of one batch of the reference scan by kind of text), the two shapes of F69, a
 /// span of 30 MB (F35), and a segment where every candidate matches. One kind is made at a time: the texts of all
 /// of them are 200 MB.
 const KINDS: usize = 11;
@@ -1318,6 +1318,63 @@ fn a_scorer_keeps_its_matches_in_the_workspace() {
         let base = ws.used();
         let [held, after] = stream::held(&store, &*q, &ws).unwrap();
         assert_eq!((held - base, after), (bytes, base), "{word}: the scorer holds {what}, and nothing after it is dropped");
+    }
+}
+
+/// The scan of THE STORE (`Store::build`, scan.rs `ScanWeight`; the fast search of the store has no room). One
+/// segment of 6,000 documents with a pointer, 200 of them with the word.
+/// (1) Through the store: a count and a page read every text, find the 200 inside the workspace of the store, and
+/// give every byte back. (The query of a text is its two fields together, and Tantivy asks each field for a
+/// scorer: the scorer keeps the matches of the segment in the workspace, as
+/// `a_scorer_keeps_its_matches_in_the_workspace` says.)
+/// (2) The weight of the scan asked alone, in each way Tantivy asks a weight with no scorer (a count, a collector,
+/// each document, each document over a score): the answer goes to the caller as the texts are read, and NO list of
+/// the matches is kept; asked for a scorer, one is.
+#[test]
+fn the_scan_of_the_store_keeps_a_list_of_its_matches_only_for_a_scorer() {
+    let _one = alone();
+    let dir = Dir::new("no-list");
+    let store = open(&dir, false, 1 << 20);
+    let owned = fill(300, |k| format!("own{k}x "));
+    let mut spans = vec![hand_span("t", "owner".into(), 0, 1, &[(None, &owned)])];
+    for i in 0..5_999u64 {
+        let own = format!("s{i} {} every ", if i < 200 { "more" } else { "" });
+        spans.push(hand_span("t", format!("s{i}"), 1 + i as i64, 10 + i, &[(Some(1), &owned), (None, &own)]));
+    }
+    testing::BY_HAND.with_borrow_mut(|m| {
+        for (s, l) in &spans {
+            m.entry((s.trace_id.clone(), s.span_id.clone())).or_default().push_back([Some(l.clone()), None]);
+        }
+    });
+    store.write(spans.into_iter().map(|(s, _)| s)).unwrap();
+    store.commit().unwrap();
+    testing::BY_HAND.with_borrow_mut(|m| m.clear());
+    assert_eq!(store.segments().unwrap().iter().filter(|s| s.index == "spans").count(), 1, "one segment");
+    testing::state_budget(&store, 1); // the fast search has no room: the scan answers
+    let ws = testing::scan_workspace(&store);
+    let name = |n: &str| NAMES.iter().position(|x| *x == n).unwrap();
+    let (texts, kept) = (name("texts read as a stream"), name("results of a segment kept as a bit set"));
+    let f = Filter { text: Some(Text::words("more")), ..Default::default() };
+    // (1)
+    let before = ws.counts();
+    assert_eq!(store.count(&f).unwrap(), 200);
+    let page = store.search_query(&SearchQuery { filter: f.clone(), limit: 1_000, ..Default::default() }).unwrap();
+    assert_eq!(page.spans.len(), 200);
+    assert_eq!(ws.counts()[texts] - before[texts], 2 * 5_999, "a count and a page: each read every text with a pointer once");
+    assert_eq!(ws.used(), 0, "every byte of the scan went back");
+    assert!(ws.peak() > 0 && ws.peak() <= ws.limit(), "the scan ran inside the workspace of the store: {} of {}", ws.peak(), ws.limit());
+    // (2)
+    let q = stream::store_scan(&store, &f, 0).unwrap();
+    for way in [None, Some(Way::Collect), Some(Way::Each), Some(Way::Pruning), Some(Way::Scorer)] {
+        let before = ws.counts();
+        let found = match way {
+            None => stream::count(&store, &*q, 1).unwrap() as usize,
+            Some(way) => stream::docs(&store, &*q, way).unwrap().len(),
+        };
+        let now = ws.counts();
+        assert_eq!((found, now[texts] - before[texts]), (200, 5_999), "{way:?}");
+        assert_eq!(now[kept] - before[kept], u64::from(way == Some(Way::Scorer)), "{way:?} (None: a count): lists of the matches of a segment kept");
+        assert_eq!(ws.used(), 0, "{way:?}: every byte went back");
     }
 }
 

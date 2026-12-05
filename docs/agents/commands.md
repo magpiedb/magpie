@@ -139,7 +139,6 @@ results/d322/fail-first.sh <a scratch worktree of the branch, clean> <out dir>  
 python3 results/anu72-step3/plant-3a2.py <a copy of the repo> <out.json>   # the planted bugs of change 3a-2 (ONLY=3,14; RUNS=model_rebuild); about 3 minutes for each bug; never in the checkout you work in
 python3 results/anu72-step3/plant-3b1.py <a copy of the repo> <out.json>   # the planted bugs of change 3b-1 (reads through owners, the scan over pointers; ONLY=3,5); one to three minutes for each bug (runs: tests/owners.rs, the filtered export, the page of 50 rows); never in the checkout you work in
 OWNERS_OUT=$PWD/results/anu72-step3/owners-3b1-counts.json cargo test --release -p magpiedb --lib owners::tests::counts_of_the_shape_of_real_lmcache -- --ignored --nocapture   # change 3b-1: stored documents read, column visits, owner reads and blocks unpacked of get_span and the page of 50, on a store laid out by hand in the shape of real-lmcache and its control (counts, a few seconds)
-SCAN_MEMORY_OUT=$PWD/results/anu72-step3/scan-3b1-batch-bytes.json cargo test --release -p magpiedb --test scan_memory -- --ignored --nocapture   # change 3b-1: the bytes in use at the peak of a count with one scan batch, by kind of text (an allocator of its own; run it alone)
 ```
 
 ## Store inspection

@@ -946,26 +946,24 @@ pub mod testing {
     pub fn scan_search(store: &super::Store, on: bool) -> bool {
         store.scan.on.swap(on, std::sync::atomic::Ordering::Relaxed)
     }
+    /// The byte lease of the streaming scan of one store: its limit, what it holds, its counts.
+    pub fn scan_workspace(store: &super::Store) -> std::sync::Arc<crate::scan_stream::Workspace> {
+        store.scan.stream.clone()
+    }
     /// What the scan search of one store read since the store was opened: [stored spans, the bytes of their
     /// texts, the sum of `text_sum` of these texts]. Counts, not times. One scan is one part of a text condition
     /// on one field in one segment: a query with two words reads each span with two cut texts four times.
     pub fn scan_read(store: &super::Store) -> [u64; 3] {
         std::array::from_fn(|i| store.scan.read[i].load(std::sync::atomic::Ordering::Relaxed))
     }
-    /// The small indexes (batches) that the scan search of one store made since the last call of this, in the
-    /// order it searched them: [the bytes of the texts of the batch, how many texts]. The list is empty after
-    /// the call. A batch has at most 4 MB of text, or one text (`scan::BATCH_BYTES`). The FIRST call starts the list
-    /// (and gives nothing): a store keeps none until a test asks.
-    pub fn scan_batches(store: &super::Store) -> Vec<[u64; 2]> {
-        store.scan.batches.lock().unwrap().replace(Vec::new()).unwrap_or_default()
-    }
-    /// The most text bytes of one batch of the scan search of one store (`scan::BATCH_BYTES` when 0). Returns what
-    /// it was.
+    /// The text bytes after which a run of the scan search of one store ends and lets the scan lock go (0:
+    /// `scan_stream::RUN_BYTES`, 4 MiB; a run reads one text at least, and a text is never cut). Returns what it
+    /// was. (For the reference scan of the tests, scan_reference.rs: the most text bytes of one small index.)
     pub fn scan_batch_bytes(store: &super::Store, bytes: usize) -> usize {
         store.scan.batch_bytes.swap(bytes, std::sync::atomic::Ordering::Relaxed)
     }
-    /// The scan lock of one store (one batch in work at a time, 6.7): [the most batches in work at one time, turns
-    /// that had to wait for another batch, turns], since the store opened.
+    /// The scan lock of one store (one run of texts in work at a time, 6.7): [the most runs in work at one time,
+    /// turns that had to wait for another run, turns], since the store opened.
     pub fn scan_turns(store: &super::Store) -> [u64; 3] {
         std::array::from_fn(|i| store.scan.turns[i].load(std::sync::atomic::Ordering::Relaxed))
     }
@@ -3808,23 +3806,21 @@ pub struct Store {
     packed: Arc<PackedCache>,
 }
 
-/// The scan search of one store (scan.rs): if its test switch is on (`testing::SCAN_SEARCH`), what it read
-/// (`testing::scan_read`), and its lock: one batch in work at a time for the store (docs/DESIGN-PIECES.md 6.7,
-/// points 5 to 7).
+/// The scan search of one store (scan.rs, scan_stream.rs): if its test switch is on (`testing::SCAN_SEARCH`), its
+/// byte lease (S, gate 6), what it read (`testing::scan_read`), and its lock: one run of texts in work at a time for
+/// the store (docs/DESIGN-PIECES.md 6.7, points 5 to 7).
 #[derive(Default)]
 pub(crate) struct ScanState {
     pub on: AtomicBool,
+    /// The byte lease of the streaming scan of this store (scan_stream.rs; gate 6 step 4, D-g6s-5): 64 MiB.
+    pub stream: Arc<crate::scan_stream::Workspace>,
     pub read: [std::sync::atomic::AtomicU64; 3],
-    /// The small indexes that the scan made and searched: [the bytes of its texts, its texts]
-    /// (`testing::scan_batches`). None (every store of the product): no list is kept; the first call of the test
-    /// hook starts it. A list that only grows has no place in a store that runs for months (the review of 3b-1).
-    pub batches: Mutex<Option<Vec<[u64; 2]>>>,
-    /// The scan lock, first come first served: (the next ticket, the ticket whose batch is in work).
+    /// The scan lock, first come first served: (the next ticket, the ticket whose run is in work).
     turn: Mutex<(u64, u64)>,
     turned: Condvar,
-    /// `testing::scan_batch_bytes`: the most text bytes of a batch (0: `scan::BATCH_BYTES`).
+    /// `testing::scan_batch_bytes`: the text bytes after which a run ends (0: `scan_stream::RUN_BYTES`).
     pub batch_bytes: std::sync::atomic::AtomicUsize,
-    /// `testing::scan_turns`: [the most batches in work at one time, turns that waited for another batch, turns].
+    /// `testing::scan_turns`: [the most runs in work at one time, turns that waited for another run, turns].
     pub turns: [std::sync::atomic::AtomicU64; 3],
     in_work: std::sync::atomic::AtomicU64,
     /// `testing::scan_log`: when Some, the name of the thread of each turn, in the order of the turns.
@@ -3842,9 +3838,9 @@ impl ScanState {
         Arc::new(ScanState { on: AtomicBool::new(testing::SCAN_SEARCH.get()), ..Default::default() })
     }
 
-    /// Takes the scan lock of the store for ONE batch, in the order of the callers (a ticket): a worker that ends a
-    /// batch takes a new ticket for its next one, at the end of the queue. Waits only while another batch is in
-    /// work: the holder of the lock is a batch, which always ends. The lock goes when the `Turn` is dropped.
+    /// Takes the scan lock of the store for ONE run of texts, in the order of the callers (a ticket): a worker that
+    /// ends a run takes a new ticket for its next one, at the end of the queue. Waits only while another run is in
+    /// work: the holder of the lock is a run, which always ends. The lock goes when the `Turn` is dropped.
     pub(crate) fn turn(&self) -> Turn<'_> {
         let mut t = self.turn.lock().unwrap_or_else(|e| e.into_inner());
         let mine = t.0;
@@ -3871,7 +3867,7 @@ impl ScanState {
     }
 }
 
-/// One batch of the scan search in work: it holds the scan lock of its store until it is dropped.
+/// One run of the scan search in work: it holds the scan lock of its store until it is dropped.
 pub(crate) struct Turn<'a>(&'a ScanState);
 
 impl Drop for Turn<'_> {

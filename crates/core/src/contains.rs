@@ -43,7 +43,7 @@ pub(crate) fn limit_error(e: &tantivy::TantivyError) -> Option<Error> {
 /// No longer word has this word in it: a Han or kana character is always a word of its own, and a pair of
 /// characters (Thai, Korean, ...) is never part of a longer word. One such character alone is not closed: it is
 /// the start or the end of the pairs of its run. A closed word is looked up, with no walk of the word list.
-fn closed(word: &str) -> bool {
+pub(crate) fn closed(word: &str) -> bool {
     let mut cs = word.chars();
     cs.next().is_some_and(|c| is_cjk(c) || is_pair(c) && cs.next().is_some())
 }

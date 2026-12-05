@@ -52,7 +52,9 @@ mod prim;
 mod query;
 mod rollup;
 mod scan;
-#[doc(hidden)] pub mod scan_stream; // gate 6 step 4: the streaming scan; its test hooks are `scan_stream::testing`
+#[cfg(any(test, feature = "test-pieces-by-hand"))]
+mod scan_reference; // the scan of whole texts: the reference of the tests of the streaming scan, never in a release
+#[doc(hidden)] pub mod scan_stream; // gate 6: the streaming scan, the scan of the product; `scan_stream::testing` (its test hooks) only with the test feature `test-pieces-by-hand`
 mod score;
 mod score_agg;
 mod session;

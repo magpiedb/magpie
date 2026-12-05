@@ -531,12 +531,14 @@ fn sized(tag: &str, bytes: usize) -> String {
     t + " "
 }
 
-/// 6.7 point 5 with pointers: a batch of the scan is closed by the bytes of its texts, counted before a text goes
-/// into it; a text that would pass the limit closes the batch before it and is the first of the next; a text over
-/// the limit is a batch alone. With a limit of 300 bytes (`testing::scan_batch_bytes`), texts of 120, 100, 400,
-/// 90 and 90 bytes put together from owners: [220], [400], [180]. Never two batches in work in the store.
+/// 6.7 points 5 to 7 with pointers, for the streaming scan (gate 6): a scan holds the scan lock of the store for a
+/// RUN of texts, and lets it go when the run has read the limit of text bytes (`testing::scan_batch_bytes`; one
+/// text at least, a text is never cut). With a limit of 300 bytes, texts of 120, 100, 400, 90 and 90 bytes put
+/// together from owners: the runs [120, 100, 400] and [90, 90], so two turns of the lock for each part of the query;
+/// with the test switch the owner (650 bytes) is read too, a run alone: three turns. Never two runs in work in the
+/// store, and every answer is the control's.
 #[test]
-fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
+fn scan_runs_are_closed_by_text_bytes() -> Result<()> {
     let (stores, dirs) = two("batches", &manual())?;
     let sizes = [120usize, 100, 400, 90, 90];
     let own: Vec<String> = sizes.iter().enumerate().map(|(i, b)| sized(&format!("o{i}x"), b - 30)).collect();
@@ -552,23 +554,25 @@ fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
         st.commit()?;
     }
     testing::scan_batch_bytes(&stores[0], 300);
-    // The fast search (gate 4) has no room: every segment with a pointer falls back to the scan of change 3b-1.
+    // The fast search (gate 4) has no room: every segment with a pointer falls back to the scan.
     testing::state_budget(&stores[0], 1);
     for on in [false, true] {
         testing::scan_search(&stores[0], on);
-        testing::scan_batches(&stores[0]);
         for (t, n) in [(Text::words("p2x0"), 1), (Text::prefix("o4x"), 2), (Text::words("o0x1 p0x0"), 1)] {
+            let (turns, read) = (testing::scan_turns(&stores[0])[2], testing::scan_read(&stores[0]));
             assert_eq!(stores[0].count(&text(t.clone()))?, n, "{t:?}");
             assert_eq!(stores[1].count(&text(t.clone()))?, n, "{t:?}: the control");
             let parts = if matches!(&t, Text::Words(w) if w.contains(' ')) { 2 } else { 1 };
-            // With the switch on, every text with a piece is read: the owner (650 bytes, a batch alone) too.
-            let want = if on { vec![[650, 1], [220, 2], [400, 1], [180, 2]] } else { vec![[220, 2], [400, 1], [180, 2]] };
-            assert_eq!(testing::scan_batches(&stores[0]), want.repeat(parts), "switch {on}, {t:?}: [bytes, texts]");
+            // With the switch on, every text with a piece is read: the owner (650 bytes, a run alone) too.
+            let (runs, texts, bytes) = if on { (3, 6, 650 + 800) } else { (2, 5, 800) };
+            assert_eq!(testing::scan_turns(&stores[0])[2] - turns, runs * parts, "switch {on}, {t:?}: the runs of the scan");
+            let now = testing::scan_read(&stores[0]);
+            assert_eq!([now[0] - read[0], now[1] - read[1]], [texts * parts, bytes * parts], "switch {on}, {t:?}: [texts, bytes] read");
         }
     }
     testing::scan_search(&stores[0], false);
     let turns = testing::scan_turns(&stores[0]);
-    assert!(turns[0] == 1 && turns[1] == 0 && turns[2] >= 12, "one batch in work at a time, no wait: {turns:?}");
+    assert!(turns[0] == 1 && turns[1] == 0 && turns[2] >= 12, "one run in work at a time, no wait: {turns:?}");
     for st in stores {
         st.close()?;
     }
@@ -578,13 +582,14 @@ fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
     Ok(())
 }
 
-/// V5 in change 3b-1 (no reader budget yet: gate 4): a trace and hour whose map of owners is larger than the cache
-/// of the resolver (a cache of 1 KB, a map of 2,000 owners). One scan, nothing else running: it takes the scan
-/// lock at once (no turn waited) and ends, with the control's answer. Then a query on an old searcher over a
-/// commit: an export with a text condition made before a commit and read after it gives the lines of the commit it
-/// was made on.
+/// V5 of change 3b-1, for the streaming scan (gate 6): a trace and hour with 2,000 owners. One scan, nothing else
+/// running: it takes the scan lock at once (no turn waited), makes ONE map of the owners of the trace and hour from
+/// the columns of its 2,001 spans, and ends with the control's answer (a map with no room in the workspace, and a
+/// workspace under pressure: `tests/gate6_scan.rs`). Then a query on an old searcher over a commit, with a cache of
+/// the resolver of owners.rs (which reads the lines of an export) smaller than its map of owners (1 KB): an export
+/// with a text condition made before a commit and read after it gives the lines of the commit it was made on.
 #[test]
-fn scan_workspace_larger_than_budget() -> Result<()> {
+fn a_scan_of_a_trace_with_many_owners() -> Result<()> {
     let (stores, dirs) = two("workspace", &manual())?;
     let mut spans: Vec<Hand> = (0..2_000u64).map(|i| hand("t", &format!("O{i}"), 1_000 + i as i64, Some(lay(1 + i, &[(None, &format!("own{i} words "))], "")), None)).collect();
     spans.push(hand("t", "X", 5_000, Some(lay(9_000, &[(Some(2_000), "own1999 words "), (Some(8), "own7 words "), (None, "the end ")], "")), None));
@@ -593,14 +598,18 @@ fn scan_workspace_larger_than_budget() -> Result<()> {
         st.commit()?;
     }
     testing::OWNER_CACHE.set(Some(1 << 10));
-    // The fast search (gate 4) has no room: the segment falls back to the scan of change 3b-1.
+    // The fast search (gate 4) has no room: the segment falls back to the scan.
     testing::state_budget(&stores[0], 1);
     let f = text(Text::phrase("words own7 words the"));
-    let before = testing::owner_counts(&stores[0]);
+    let ws = testing::scan_workspace(&stores[0]);
+    let before = ws.counts();
     assert_eq!(stores[0].count(&f)?, 1);
     assert_eq!(stores[1].count(&f)?, 1);
-    assert_eq!(testing::owner_counts(&stores[0])[0] - before[0], 2_001, "the map visited the columns of every span of the hour once");
-    assert_eq!(testing::scan_turns(&stores[0])[1], 0, "the scan did not wait");
+    let name = |n: &str| magpiedb::scan_stream::NAMES.iter().position(|x| *x == n).unwrap();
+    let did = |n: &str| ws.counts()[name(n)] - before[name(n)];
+    assert_eq!((did("texts read as a stream"), did("maps of a trace and hour made"), did("maps with no room (owners found by a walk)")), (1, 1, 0), "one text with a pointer, one map");
+    assert_eq!(did("column visits for maps and walks"), 2_001, "the map visited the columns of every span of the hour once");
+    assert_eq!((ws.used(), testing::scan_turns(&stores[0])[1]), (0, 0), "the scan gave its bytes back, and did not wait");
     // an export made on the commit before, read after another commit
     let export = stores[0].export(&ExportQuery { filter: f.clone() })?;
     put(&stores[0], &[plain("t", "late", 6_000, "words own7 words the late one", "")], false, false)?;

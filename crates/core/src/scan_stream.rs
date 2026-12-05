@@ -1,19 +1,19 @@
-//! The STREAMING scan search of pieces (gate 6, step 4; the gate 6 design of 2026-12-04, sections 2.1, 2.4, 2.6): the
-//! scan of scan.rs with a byte budget. Same answers; the scan of today (scan.rs) is its reference in
-//! `tests/gate6_scan.rs`. NOT WIRED INTO A SEARCH YET: `Store::build` still makes `scan::Scan`. What integration
-//! changes is in `docs/gate6/scan-integration.patch`; until then the only way in is `testing` at the end of this file.
+//! The STREAMING scan search of pieces (gate 6, step 4; the gate 6 design of 2026-12-04, sections 2.1, 2.4, 2.6): THE
+//! scan of the store, with a byte budget. `scan::ScanWeight` calls it (`Part`) for the candidates of a segment that
+//! the fast search does not answer. Its reference in `tests/gate6_scan.rs` is the scan of whole texts
+//! (scan_reference.rs: the scan of the store until gate 6, in no build of the product now): the same answers.
 //!
-//! WHAT IS DIFFERENT FROM scan.rs. The scan of today puts the whole text of each candidate together as a `String`,
-//! puts the texts of a batch into a small index in memory and runs today's query on it: its memory follows the
-//! texts (F67: 115 MB for one text of 6 MB). Here, for each candidate:
+//! WHAT IS DIFFERENT FROM THE REFERENCE. The reference puts the whole text of each candidate together as a
+//! `String`, puts the texts of a batch into a small index in memory and runs today's query on it: its memory follows
+//! the texts (F67: 115 MB for one text of 6 MB). Here, for each candidate:
 //! - owner_stream.rs gives the bytes of the text in order, in parts, from blocks of the document store whose size
 //!   was reserved before they were unpacked (a block with no room is read as a stream: store_stream.rs);
 //! - `Words` makes the words of those bytes with the store's own tokenizer, a window of 32 KiB at a time;
 //! - `Matcher` tests the words against the requirements of the query part (`Need`), with a ring of counts as long
 //!   as the part has positions.
 //! No text, no list of words and no small index is held. What IS held is reserved from `Workspace`, the byte lease
-//! of the scan of one store (proposed: 64 MiB), before it is allocated; a reservation that does not fit takes the
-//! slower way that needs less (a stream for a block, a walk of the columns for a map), or is an error that names
+//! of the scan of one store (S: 64 MiB, `WORKSPACE`), before it is allocated; a reservation that does not fit takes
+//! the slower way that needs less (a stream for a block, a walk of the columns for a map), or is an error that names
 //! the workspace. Never a part of an answer.
 //!
 //! THE RULE OF A MATCH is the rule of the queries that `Store::build` makes (query.rs, contains.rs), stated on
@@ -22,19 +22,19 @@
 //! word that meets it at position P + offset. That is `TermQuery` (one requirement), `PhraseQuery::new_with_offset`
 //! (two words at one position are two requirements), `RegexQuery` and `RegexPhraseQuery` with the patterns of
 //! `contains::query`. The words and positions of the text are those of `tokenizer::analyzer()` on the whole text:
-//! the small index of scan.rs has the text as ONE value.
+//! the small index of the reference has the text as ONE value.
 //!
 //! THE WORD LIMIT of `contains` and `prefix` with several pieces (`contains::MAX_WORDS`) is not counted here: this
 //! matcher opens no pattern to a list of words, so it has no such limit of its own. Who asks before the scan
-//! decides: today's query is asked first for the segment (as in scan.rs), and from gate 5 on `expand::walk` counts
-//! the limit on the own words and W before any scan (D320). The scan of today can also refuse in the middle, when
-//! the small index of ONE BATCH has more words than the limit (a refusal that depends on which texts share a
-//! batch); this scan answers there. See D-g6s-3.
+//! decides: `expand::walk` counts the limit on the own words and W before any scan (gate 5, D320), and today's
+//! query is asked first for the segment (scan.rs `answer`). The reference can also refuse in the middle, when the
+//! small index of ONE BATCH has more words than the limit (a refusal that depends on which texts share a batch);
+//! this scan answers there. See D-g6s-3.
 //!
-//! ONE SCAN IN WORK FOR A STORE, as today: the scan lock of the store (`ScanState::turn`). A scan takes it for a
-//! run of texts (until it has read 4 MiB of text, `scan.rs` `BATCH_BYTES`; one text at least), and lets go of
-//! everything in its workspace before the lock goes: a waiting scan holds its place in the segment and the matches
-//! it found so far, nothing else.
+//! ONE SCAN IN WORK FOR A STORE: the scan lock of the store (`ScanState::turn`). A scan takes it for a run of texts
+//! (until it has read 4 MiB of text, `RUN_BYTES`; one text at least), and lets go of everything in its workspace
+//! before the lock goes: a waiting scan holds its place in the segment and the matches it found so far, nothing
+//! else.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
@@ -42,10 +42,11 @@ use std::sync::Arc;
 
 use tantivy::columnar::Column;
 use tantivy::fastfield::AliveBitSet;
-use tantivy::query::{BitSetDocSet, EnableScoring, Explanation, Query, Scorer, Weight};
+use tantivy::query::{BitSetDocSet, Scorer};
 use tantivy::tokenizer::{TextAnalyzer, TokenStream, Tokenizer};
-use tantivy::{BitSet, DocId, DocSet, Searcher, SeekDangerResult, SegmentReader, TERMINATED};
+use tantivy::{BitSet, DocId, DocSet, Searcher, SegmentReader, TERMINATED};
 
+use crate::contains::closed;
 use crate::span::{f, Fields};
 use crate::store::ScanState;
 use crate::tokenizer::WordTokenizer;
@@ -314,7 +315,7 @@ pub(crate) fn no_room(what: &str, bytes: usize, ws: &Workspace) -> Error {
     ))
 }
 
-fn error(e: Error) -> tantivy::TantivyError {
+pub(crate) fn error(e: Error) -> tantivy::TantivyError {
     match e {
         Error::Index(e) => e,
         e => tantivy::TantivyError::InternalError(e.to_string()),
@@ -537,14 +538,6 @@ pub(crate) struct Need {
     pub after: bool,
 }
 
-/// No longer word has this word in it (`contains::closed`, which is private there; integration makes that one
-/// `pub(crate)` and removes this copy): a Han or kana character is a word of its own, and a pair of characters of a
-/// pair script is never a part of a longer word.
-fn closed(word: &str) -> bool {
-    let mut cs = word.chars();
-    cs.next().is_some_and(|c| crate::tokenizer::is_cjk(c) || crate::tokenizer::is_pair(c) && cs.next().is_some())
-}
-
 /// The requirements of the words of a query part ((position, word) of `query::tokenize`; not empty), as
 /// `Store::build` and `contains::query` make its query. `inside`: None for a word or a phrase; `Some(true)` for
 /// `contains` (the first word may be the end of a longer word), `Some(false)` for `prefix`; for both the last word
@@ -679,7 +672,7 @@ impl Matcher {
 // ---------------------------------------------------------------------------------------------------------------
 // The query.
 
-/// The candidates of a segment (scan.rs `candidates`): the live spans with a pointer in the field; with the test
+/// The candidates of a segment: the live spans with a pointer in the field; with the test
 /// switch of the scan, with a cut text in the field. Asked from the two columns, a document at a time: no list.
 #[derive(Clone)]
 pub(crate) struct Cands {
@@ -867,55 +860,10 @@ impl Scorer for Merged {
     }
 }
 
-/// The streaming scan of one part of a text condition on one text field: what `scan::Scan` is, with a byte budget.
-pub(crate) struct StreamScan {
-    pub today: Box<dyn Query>,
-    pub needs: Arc<Needs>,
-    pub which: usize,
-    pub fields: Fields,
-    /// Of the store: the scan lock, the counts of what the scan read.
-    pub state: Arc<ScanState>,
-    /// The test switch `testing::SCAN_SEARCH`: every cut text is a candidate.
-    pub every: bool,
-    pub ws: Arc<Workspace>,
-}
-
-impl StreamScan {
-    pub(crate) fn new(today: Box<dyn Query>, needs: Vec<Need>, which: usize, fields: Fields, state: Arc<ScanState>, every: bool, ws: &Arc<Workspace>) -> StreamScan {
-        StreamScan { today, needs: Arc::new(Needs::new(needs)), which, fields, state, every, ws: ws.clone() }
-    }
-}
-
-impl Clone for StreamScan {
-    fn clone(&self) -> StreamScan {
-        StreamScan { today: self.today.box_clone(), needs: self.needs.clone(), which: self.which, fields: self.fields, state: self.state.clone(), every: self.every, ws: self.ws.clone() }
-    }
-}
-
-impl std::fmt::Debug for StreamScan {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "StreamScan({}, {:?})", ["input", "output"][self.which], self.today)
-    }
-}
-
-impl Query for StreamScan {
-    fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
-        Ok(Box::new(StreamWeight {
-            today: self.today.weight(scoring)?,
-            // The owners of a text are looked for in the segments of the searcher that the query runs on.
-            part: Part { needs: self.needs.clone(), which: self.which, fields: self.fields, searcher: scoring.searcher().cloned(), state: self.state.clone(), every: self.every, ws: self.ws.clone() },
-        }))
-    }
-}
-
-struct StreamWeight {
-    today: Box<dyn Weight>,
-    part: Part,
-}
-
 /// The streaming scan of one query part on one text field of the segments of one searcher: what a weight needs of
-/// it. `StreamWeight` is such a weight; after gates 4 and 5 the weight of scan.rs is (it asks the word limit and the
-/// fast search first, and gives the scorer of today's answer that it chose: `scorer`, `stream`).
+/// it. The weight of scan.rs is such a weight (it asks the word limit and the fast search first, and gives the
+/// scorer of today's answer that it chose: `scorer`, `count`, the three `for_each`); `StreamWeight` is one for the
+/// tests, with nothing in front of the scan.
 pub(crate) struct Part {
     pub needs: Arc<Needs>,
     pub which: usize,
@@ -998,7 +946,7 @@ impl Part {
             words.finish(&mut |position, word| matcher.token(needs, position, word))?;
             matcher.finish(needs);
         }
-        // What the scan of today counts for each text it puts together (`testing::scan_read`).
+        // What the scan counts for each text it reads (`testing::scan_read`): as the reference does.
         for (count, n) in self.state.read.iter().zip([1, len, sum]) {
             count.fetch_add(n, Relaxed);
         }
@@ -1042,57 +990,32 @@ impl Part {
         })?;
         Ok(Box::new(Merged::new(today, cands, found, boost)))
     }
-}
 
-/// The text that a scan reads under one turn of the scan lock, at least (one text is never cut): `scan.rs`
-/// `BATCH_BYTES` (`testing::scan_batch_bytes` sets another number for one store).
-const RUN_BYTES: u64 = 4 << 20;
+    // The ways Tantivy asks a weight with no scorer, for a segment with candidates (`today` as in `stream`, made
+    // with the boost 1): the answer goes to the caller as the texts are read, and no list of it is kept.
 
-impl Weight for StreamWeight {
-    // Today's query is asked first for a segment with candidates, as in scan.rs: a query that today's search refuses
-    // for the segment is refused here too, before a text is read.
-
-    fn scorer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
-        match self.part.first(seg)? {
-            None => self.today.scorer(seg, boost),
-            Some((cands, first)) => self.part.scorer(seg, cands, first, self.today.scorer(seg, boost)?, boost),
-        }
-    }
-
-    fn scorer_danger(&self, seg: &SegmentReader, target: DocId, boost: tantivy::Score) -> tantivy::Result<(SeekDangerResult, Box<dyn Scorer>)> {
-        let Some((cands, first)) = self.part.first(seg)? else { return self.today.scorer_danger(seg, target, boost) };
-        let mut scorer = self.part.scorer(seg, cands, first, self.today.scorer(seg, boost)?, boost)?;
-        let doc = scorer.doc();
-        let found = match doc.cmp(&target) {
-            std::cmp::Ordering::Less => scorer.seek_danger(target),
-            std::cmp::Ordering::Equal => SeekDangerResult::Found,
-            std::cmp::Ordering::Greater => SeekDangerResult::SeekLowerBound(doc),
-        };
-        Ok((found, scorer))
-    }
-
-    fn count(&self, seg: &SegmentReader) -> tantivy::Result<u32> {
-        let Some((cands, first)) = self.part.first(seg)? else { return self.today.count(seg) };
+    /// `Weight::count`: the live documents of the answer.
+    pub(crate) fn count(&self, seg: &SegmentReader, cands: &Cands, first: DocId, today: Box<dyn Scorer>) -> tantivy::Result<u32> {
         let (alive, mut n) = (seg.alive_bitset(), 0u32);
-        self.part.stream(seg, &cands, first, self.today.scorer(seg, 1.0)?, &mut |doc| {
+        self.stream(seg, cands, first, today, &mut |doc| {
             n += u32::from(alive.is_none_or(|a| a.is_alive(doc)));
             Ok(())
         })?;
         Ok(n)
     }
 
-    fn for_each(&self, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score)) -> tantivy::Result<()> {
-        let Some((cands, first)) = self.part.first(seg)? else { return self.today.for_each(seg, callback) };
-        self.part.stream(seg, &cands, first, self.today.scorer(seg, 1.0)?, &mut |doc| {
+    /// `Weight::for_each`.
+    pub(crate) fn for_each(&self, seg: &SegmentReader, cands: &Cands, first: DocId, today: Box<dyn Scorer>, callback: &mut dyn FnMut(DocId, tantivy::Score)) -> tantivy::Result<()> {
+        self.stream(seg, cands, first, today, &mut |doc| {
             callback(doc, 1.0);
             Ok(())
         })
     }
 
-    fn for_each_no_score(&self, seg: &SegmentReader, callback: &mut dyn FnMut(&[DocId])) -> tantivy::Result<()> {
-        let Some((cands, first)) = self.part.first(seg)? else { return self.today.for_each_no_score(seg, callback) };
+    /// `Weight::for_each_no_score`: in blocks of Tantivy's size.
+    pub(crate) fn for_each_no_score(&self, seg: &SegmentReader, cands: &Cands, first: DocId, today: Box<dyn Scorer>, callback: &mut dyn FnMut(&[DocId])) -> tantivy::Result<()> {
         let (mut block, mut n) = ([0 as DocId; tantivy::COLLECT_BLOCK_BUFFER_LEN], 0);
-        self.part.stream(seg, &cands, first, self.today.scorer(seg, 1.0)?, &mut |doc| {
+        self.stream(seg, cands, first, today, &mut |doc| {
             block[n] = doc;
             n += 1;
             if n == block.len() {
@@ -1107,27 +1030,140 @@ impl Weight for StreamWeight {
         Ok(())
     }
 
-    fn for_each_pruning(&self, threshold: tantivy::Score, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score) -> tantivy::Score) -> tantivy::Result<()> {
-        let Some((cands, first)) = self.part.first(seg)? else { return self.today.for_each_pruning(threshold, seg, callback) };
+    /// `Weight::for_each_pruning`.
+    pub(crate) fn for_each_pruning(&self, threshold: tantivy::Score, seg: &SegmentReader, cands: &Cands, first: DocId, today: Box<dyn Scorer>, callback: &mut dyn FnMut(DocId, tantivy::Score) -> tantivy::Score) -> tantivy::Result<()> {
         let mut threshold = threshold;
-        self.part.stream(seg, &cands, first, self.today.scorer(seg, 1.0)?, &mut |doc| {
+        self.stream(seg, cands, first, today, &mut |doc| {
             if 1.0 > threshold {
                 threshold = callback(doc, 1.0);
             }
             Ok(())
         })
     }
+}
 
-    fn explain(&self, seg: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
-        match self.scorer(seg, 1.0)?.seek(doc) == doc {
-            true => Ok(Explanation::new("the scan search of a text", 1.0)),
-            false => Err(tantivy::TantivyError::InvalidArgument(format!("doc {doc} does not match"))),
+/// The text that a scan reads under one turn of the scan lock, at least (one text is never cut):
+/// `testing::scan_batch_bytes` sets another number for one store.
+const RUN_BYTES: u64 = 4 << 20;
+
+/// The streaming scan ALONE, for the tests (`testing::query`): only in a build with the test feature
+/// `test-pieces-by-hand` and in the unit tests.
+#[cfg(any(test, feature = "test-pieces-by-hand"))]
+mod alone {
+    use std::sync::Arc;
+
+    use tantivy::query::{EnableScoring, Explanation, Query, Scorer, Weight};
+    use tantivy::{DocId, DocSet, SeekDangerResult, SegmentReader};
+
+    use super::{Need, Needs, Part, Workspace};
+    use crate::span::Fields;
+    use crate::store::ScanState;
+
+    /// The streaming scan of one part of a text condition on one text field ALONE, on a workspace that a test gives:
+    /// nothing in front of it (no count of the word limit, no fast search), so a test of the scan reads every candidate.
+    /// For the tests only (`testing::query`); the weight of the product is `scan::ScanWeight`, which calls the same
+    /// `Part`.
+    pub(crate) struct StreamScan {
+        pub today: Box<dyn Query>,
+        pub needs: Arc<Needs>,
+        pub which: usize,
+        pub fields: Fields,
+        /// Of the store: the scan lock, the counts of what the scan read.
+        pub state: Arc<ScanState>,
+        /// The test switch `testing::SCAN_SEARCH`: every cut text is a candidate.
+        pub every: bool,
+        pub ws: Arc<Workspace>,
+    }
+
+    impl StreamScan {
+        pub(crate) fn new(today: Box<dyn Query>, needs: Vec<Need>, which: usize, fields: Fields, state: Arc<ScanState>, every: bool, ws: &Arc<Workspace>) -> StreamScan {
+            StreamScan { today, needs: Arc::new(Needs::new(needs)), which, fields, state, every, ws: ws.clone() }
+        }
+    }
+
+    impl Clone for StreamScan {
+        fn clone(&self) -> StreamScan {
+            StreamScan { today: self.today.box_clone(), needs: self.needs.clone(), which: self.which, fields: self.fields, state: self.state.clone(), every: self.every, ws: self.ws.clone() }
+        }
+    }
+
+    impl std::fmt::Debug for StreamScan {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "StreamScan({}, {:?})", ["input", "output"][self.which], self.today)
+        }
+    }
+
+    impl Query for StreamScan {
+        fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+            Ok(Box::new(StreamWeight {
+                today: self.today.weight(scoring)?,
+                // The owners of a text are looked for in the segments of the searcher that the query runs on.
+                part: Part { needs: self.needs.clone(), which: self.which, fields: self.fields, searcher: scoring.searcher().cloned(), state: self.state.clone(), every: self.every, ws: self.ws.clone() },
+            }))
+        }
+    }
+
+    struct StreamWeight {
+        today: Box<dyn Weight>,
+        part: Part,
+    }
+
+    impl Weight for StreamWeight {
+        // Today's query is asked first for a segment with candidates: a query that today's search refuses
+        // for the segment is refused here too, before a text is read.
+
+        fn scorer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
+            match self.part.first(seg)? {
+                None => self.today.scorer(seg, boost),
+                Some((cands, first)) => self.part.scorer(seg, cands, first, self.today.scorer(seg, boost)?, boost),
+            }
+        }
+
+        fn scorer_danger(&self, seg: &SegmentReader, target: DocId, boost: tantivy::Score) -> tantivy::Result<(SeekDangerResult, Box<dyn Scorer>)> {
+            let Some((cands, first)) = self.part.first(seg)? else { return self.today.scorer_danger(seg, target, boost) };
+            let mut scorer = self.part.scorer(seg, cands, first, self.today.scorer(seg, boost)?, boost)?;
+            let doc = scorer.doc();
+            let found = match doc.cmp(&target) {
+                std::cmp::Ordering::Less => scorer.seek_danger(target),
+                std::cmp::Ordering::Equal => SeekDangerResult::Found,
+                std::cmp::Ordering::Greater => SeekDangerResult::SeekLowerBound(doc),
+            };
+            Ok((found, scorer))
+        }
+
+        fn count(&self, seg: &SegmentReader) -> tantivy::Result<u32> {
+            let Some((cands, first)) = self.part.first(seg)? else { return self.today.count(seg) };
+            self.part.count(seg, &cands, first, self.today.scorer(seg, 1.0)?)
+        }
+
+        fn for_each(&self, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score)) -> tantivy::Result<()> {
+            let Some((cands, first)) = self.part.first(seg)? else { return self.today.for_each(seg, callback) };
+            self.part.for_each(seg, &cands, first, self.today.scorer(seg, 1.0)?, callback)
+        }
+
+        fn for_each_no_score(&self, seg: &SegmentReader, callback: &mut dyn FnMut(&[DocId])) -> tantivy::Result<()> {
+            let Some((cands, first)) = self.part.first(seg)? else { return self.today.for_each_no_score(seg, callback) };
+            self.part.for_each_no_score(seg, &cands, first, self.today.scorer(seg, 1.0)?, callback)
+        }
+
+        fn for_each_pruning(&self, threshold: tantivy::Score, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score) -> tantivy::Score) -> tantivy::Result<()> {
+            let Some((cands, first)) = self.part.first(seg)? else { return self.today.for_each_pruning(threshold, seg, callback) };
+            self.part.for_each_pruning(threshold, seg, &cands, first, self.today.scorer(seg, 1.0)?, callback)
+        }
+
+        fn explain(&self, seg: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
+            match self.scorer(seg, 1.0)?.seek(doc) == doc {
+                true => Ok(Explanation::new("the scan search of a text", 1.0)),
+                false => Err(tantivy::TantivyError::InvalidArgument(format!("doc {doc} does not match"))),
+            }
         }
     }
 }
 
-/// The test hooks of the streaming scan: the only way to run it until it is wired into `Store::build`
-/// (`docs/gate6/scan-integration.patch`). For `tests/gate6_scan.rs`; nothing outside this repo may use them.
+/// The test hooks of the streaming scan: the scan alone on a workspace of the test (`query`), and its reference, the
+/// scan of whole texts (`reference`, scan_reference.rs). For `tests/gate6_scan.rs`. Only in a build with the test
+/// feature `test-pieces-by-hand` (the tests of this crate turn it on), never in a release.
+#[cfg(any(test, feature = "test-pieces-by-hand"))]
 pub mod testing {
     use std::collections::VecDeque;
     use std::sync::Arc;
@@ -1136,7 +1172,8 @@ pub mod testing {
     use tantivy::{DocSet, Term, TERMINATED};
 
     pub use super::{Workspace, NAMES};
-    use super::{needs_of, StreamScan};
+    use super::alone::StreamScan;
+    use super::needs_of;
     use crate::{Error, Filter, Result, Store, Text};
 
     /// How Tantivy is asked for the answer of each segment.
@@ -1219,8 +1256,8 @@ pub mod testing {
         Ok(q.box_clone())
     }
 
-    /// The query that the store makes for a filter (`Store::build`), with the streaming scan in the place of every
-    /// scan of today, on this workspace.
+    /// The query that the store makes for a filter (`Store::build`), with the streaming scan ALONE in the place of
+    /// every scan of the store (`StreamScan`: nothing in front of it), on this workspace.
     pub fn query(store: &Store, filter: &Filter, ws: &Arc<Workspace>) -> Result<Box<dyn Query>> {
         filter.check_depth()?;
         let built = store.build(filter)?;
@@ -1234,46 +1271,39 @@ pub mod testing {
     }
 
     /// The query with every narrowed level (`narrow::Narrow`, gate 4b) as today's query of the level, and every scan
-    /// with no count of the word limit in front of it (gate 5: `Scan::pattern`): the scans of its text parts answer,
-    /// and no way around them. The count of gate 5 answers "no span" from the own words and W of a segment, with no
-    /// text read; that holds for the pieces that the writer makes (a piece ends between two words), not for a store
-    /// laid out by hand with a piece cut inside a word, and the reference of a scan of whole texts is a scan of
-    /// whole texts.
-    fn plain(q: &dyn Query) -> Box<dyn Query> {
+    /// of the store as the reference scan of its part and field (scan_reference.rs): whole texts in a small index,
+    /// with nothing in front of it and no way around it. The count of gate 5 answers "no span" from the own words
+    /// and W of a segment, with no text read, and the fast search of gate 4 searches piece by piece; both hold for
+    /// the pieces that the writer makes (a piece ends between two words), not for a store laid out by hand with a
+    /// piece cut inside a word, and the reference of a scan of whole texts is a scan of whole texts.
+    fn plain(q: &dyn Query, counts: &crate::owners::Counts) -> Box<dyn Query> {
         if let Some(narrow) = q.downcast_ref::<crate::narrow::Narrow>() {
-            return plain(&*narrow.whole);
+            return plain(&*narrow.whole, counts);
         }
         if let Some(scan) = q.downcast_ref::<crate::scan::Scan>() {
-            let mut scan = scan.clone();
-            scan.pattern = None;
-            return Box::new(scan);
+            return Box::new(crate::scan_reference::Reference::of(scan, counts.clone()));
         }
         if let Some(b) = q.downcast_ref::<BooleanQuery>() {
-            let clauses = b.clauses().iter().map(|(occur, sub)| (*occur, plain(&**sub))).collect();
+            let clauses = b.clauses().iter().map(|(occur, sub)| (*occur, plain(&**sub, counts))).collect();
             return Box::new(BooleanQuery::with_minimum_required_clauses(clauses, b.get_minimum_number_should_match()));
         }
         q.box_clone()
     }
 
-    /// The query that the store makes for a filter with the scans of scan.rs in it, no narrowed level and no count
-    /// of the word limit in front of a scan (`plain`): the reference of the streaming scan. A test gives the fast
-    /// search of the store no room (`testing::state_budget(&store, 1)`), so the scan of scan.rs answers for every
-    /// text with a pointer. (Until
-    /// the streaming scan is wired in, the scans of the store's query are those; integration changes the body of
-    /// this function, and no test.)
+    /// The query that the store makes for a filter, with the reference scan in the place of every scan (`plain`):
+    /// the reference of the streaming scan. It reads the whole text of every candidate.
     pub fn reference(store: &Store, filter: &Filter) -> Result<Box<dyn Query>> {
-        let q = crate::store::testing::query(store, filter);
-        Ok(plain(&*q?))
+        Ok(plain(&*crate::store::testing::query(store, filter)?, &store.owner_counts))
     }
 
-    /// The first scan of field `which` (0 the input, 1 the output) of the query of a filter, alone: the scan of today
-    /// (`ws` None), or the streaming scan in its place. Then Tantivy asks the weight of the scan itself, not a
+    /// The first scan of field `which` (0 the input, 1 the output) of the query of a filter, alone: the reference
+    /// scan (`ws` None), or the streaming scan on this workspace. Then Tantivy asks the weight of the scan itself, not a
     /// weight around it.
     pub fn scan_alone(store: &Store, filter: &Filter, which: usize, ws: Option<&Arc<Workspace>>) -> Result<Box<dyn Query>> {
         fn find(q: &dyn Query, which: usize, stream: bool) -> Option<Box<dyn Query>> {
             let is = match stream {
                 true => q.downcast_ref::<StreamScan>().is_some_and(|s| s.which == which),
-                false => q.downcast_ref::<crate::scan::Scan>().is_some_and(|s| s.which == which),
+                false => q.downcast_ref::<crate::scan_reference::Reference>().is_some_and(|s| s.which == which),
             };
             if is {
                 return Some(q.box_clone());
@@ -1285,6 +1315,23 @@ pub mod testing {
             None => reference(store, filter)?,
         };
         find(&*q, which, ws.is_some()).ok_or_else(mismatch)
+    }
+
+    /// The scan of THE STORE for field `which` of the query of a filter, alone (scan.rs `Scan`, as `Store::build`
+    /// makes it: the count of the word limit and the fast search in front of the streaming scan, on the workspace of
+    /// the store). Then Tantivy asks the weight of the scan itself, not the weight of the two fields around it
+    /// (which asks each field for a scorer).
+    pub fn store_scan(store: &Store, filter: &Filter, which: usize) -> Result<Box<dyn Query>> {
+        fn find(q: &dyn Query, which: usize) -> Option<Box<dyn Query>> {
+            if q.downcast_ref::<crate::scan::Scan>().is_some_and(|s| s.which == which) {
+                return Some(q.box_clone());
+            }
+            if let Some(narrow) = q.downcast_ref::<crate::narrow::Narrow>() {
+                return find(&*narrow.whole, which);
+            }
+            q.downcast_ref::<BooleanQuery>()?.clauses().iter().find_map(|(_, sub)| find(&**sub, which))
+        }
+        find(&*crate::store::testing::query(store, filter)?, which).ok_or_else(mismatch)
     }
 
     /// The live documents that a query finds on the searcher of the store, as (segment, document) in order.

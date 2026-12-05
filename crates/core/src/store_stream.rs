@@ -25,11 +25,12 @@
 //!    bytes, all taken from the lease of the scan BEFORE they are allocated (the allocator given to zstd is
 //!    `Mem`). A document in such a block is reached from the start of the block, forward only.
 //!
-//! THE ZSTD LIBRARY. `magpiedb` has no dependency of its own on `zstd` today, and step 4 may not change a Cargo
-//! file. The five functions of the C library are declared here by name (`mod ffi`); they are in every build of the
-//! crate, because Tantivy's feature `zstd-compression` links `zstd-sys` (`cargo tree -p magpiedb -i zstd-sys`).
-//! Integration replaces `mod ffi` by the same calls through `zstd-safe` as a named dependency
-//! (`docs/gate6/scan-integration.patch`): no new code in the build, only a name for what is there.
+//! THE ZSTD LIBRARY. The five functions of the C library that the stream needs are declared here by name
+//! (`mod ffi`). The library is the one that the crate's own dependency `zstd` links (Cargo.toml: since store number
+//! 14, for packed.rs; before that only Tantivy's feature `zstd-compression` linked it). Four of the five are also in
+//! the bindings of that crate (`zstd::zstd_safe::zstd_sys`); `ZSTD_createDCtx_advanced`, which gives the stream the
+//! allocator that takes every byte from the lease, is in those bindings only with their feature `experimental`,
+//! which the build does not ask for. So the declarations stay here, next to the one place that calls them.
 //!
 //! NOT HERE: a stream for LZ4 blocks (a store with `Compression::Lz4`). Such a block that is larger than the room is
 //! refused with an error that names the limit; it is never a wrong answer.

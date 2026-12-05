@@ -3,7 +3,7 @@
 //! text and in parts (a piece, or a part of a piece); the text is never held whole, and no piece is copied.
 //!
 //! The rules of a text are those of owners.rs, and the tests compare the two byte for byte (`tests/gate6_scan.rs`:
-//! the count, the length and the sum of the texts that the scan of today puts together):
+//! the count, the length and the sum of the texts that the reference scan puts together with owners.rs):
 //! - a text with no pointer: every value of the field of its document, in order, then its end bytes;
 //! - a text with a pointer: its recipe (`r_in`, `r_out`), walked from the RUNS of the column, never as a list of
 //!   numbers. A number that the document owns (`p_in`, `p_out`: in either text) is a value of its own document; any

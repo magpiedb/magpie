@@ -250,7 +250,9 @@ impl<'a> Texts<'a> {
         Ok(with_texts(&self.fs, &d, &texts))
     }
 
-    /// The whole text `which` of the stored document `doc` of `seg`.
+    /// The whole text `which` of the stored document `doc` of `seg`, as one `String`: for the reference scan of the
+    /// tests only (scan_reference.rs). The scan of the product reads a text as a stream (owner_stream.rs).
+    #[cfg(any(test, feature = "test-pieces-by-hand"))]
     pub(crate) fn text<'d>(&mut self, seg: &SegmentReader, doc: DocId, d: &'d TantivyDocument, which: usize) -> Result<Cow<'d, str>> {
         match self.pointed(seg, doc)?[which] {
             false => Ok(self.fs.text(d, which)),

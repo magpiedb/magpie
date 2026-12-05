@@ -1,0 +1,24 @@
+# Failing first: the test tests/gate6_scan.rs::the_scan_of_the_store_keeps_a_list_of_its_matches_only_for_a_scorer of the gate 6 integration,
+# run on a scratch tree: the integration at 0f00a00 + docs/gate6/scan-integration.patch of d080bd6 applied as it is (the scan code of 87370ff is the same)
+# + the test file and its hook scan_stream::testing::store_scan. There the weight of scan.rs made a scorer (a list of the matches of the segment) for a count too.
+# Command: cargo test --release -p magpiedb --test gate6_scan the_scan_of_the_store_keeps -- --test-threads=2   (2026-12-05)
+     Running tests/gate6_scan.rs (<scratch-target>/release/deps/gate6_scan-8be76bfabd99f293)
+
+running 1 test
+
+thread 'the_scan_of_the_store_keeps_a_list_of_its_matches_only_for_a_scorer' (35147225) panicked at crates/core/tests/gate6_scan.rs:1376:9:
+assertion `left == right` failed: None (None: a count): lists of the matches of a segment kept
+  left: 1
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test the_scan_of_the_store_keeps_a_list_of_its_matches_only_for_a_scorer ... FAILED
+
+failures:
+
+failures:
+    the_scan_of_the_store_keeps_a_list_of_its_matches_only_for_a_scorer
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.49s
+
+error: test failed, to rerun pass `-p magpiedb --test gate6_scan`
+exit 101
