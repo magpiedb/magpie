@@ -15,7 +15,7 @@ Every command and every answer on this page was run on 2026-12-04 (macOS, Apple 
 
 ### Download
 
-From release 0.1.0 on, every release has `magpie-server` ready to run, and a Docker image. **Release 0.1.0 is not out yet: until it is, these links answer 404, so build it (next part).** The same archive and image, built from this repo, were run on 2026-12-04 ([`docs/RELEASE.md`](../RELEASE.md), "What was checked").
+From release 0.1.0 on, every release has `magpie-server` ready to run, and a Docker image. **Release 0.1.0 is not out yet: until it is, these links answer 404, so build it (next part).** The same archives and image, built from this repo the way the release builds them, were run on 2026-12-04 and 2026-12-05: macOS arm64, Linux arm64 (in CentOS 7) and the arm64 image ([`docs/RELEASE.md`](../RELEASE.md), "What was checked for `magpie-server`"). The other systems are built only by the release workflow.
 
 | your system | `P` |
 |---|---|

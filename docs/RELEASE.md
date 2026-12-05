@@ -245,7 +245,7 @@ Nothing was published, no tag was pushed, no workflow was run on GitHub. The two
 
 Not checked here: the Linux binaries and wheels (they are built only by the workflows), Windows (no build), the upload itself.
 
-## What was checked for `magpie-server` (2026-12-04, macOS arm64, branch of launch item 14a)
+## What was checked for `magpie-server` (2026-12-04 and 05, macOS arm64, branch of launch item 14a)
 
 Nothing was published, no tag was pushed, no workflow was run on GitHub: `server-release` has never run there. Every command below is in `.github/server-release.sh`, run on this Mac (Rust 1.99.1).
 
@@ -258,5 +258,7 @@ Nothing was published, no tag was pushed, no workflow was run on GitHub: `server
 | macOS arm64 | the commands of `docs/guide/quick-start.md`, "Download", on the local archive (`file://` for the GitHub link) | `shasum -a 256 -c`: OK; the folder holds `LICENSE`, `README.md`, `magpie-server`; `magpie-server --dir ./traces` from the `PATH` prints the start line of step 2 |
 | Linux arm64 | `build linux-arm64` on this Mac: `cargo zigbuild` 0.24.1, zig 0.17.1, target `aarch64-unknown-linux-gnu.2.17` | builds (aws-lc-sys and ring with zig too); 21,776,160 bytes, `file`: ELF aarch64, stripped; the only glibc version it names is 2.17. Archive: 9,339,167 bytes |
 | Linux arm64 | `smoke` of the archive's binary in `centos:7` (glibc 2.17, arm64, Docker) | passes, exit 0 (the same steps as above) |
+| arm64 image, the release way | `docker build --build-arg BINARY=release` with the Linux arm64 binary above in `dist/docker/linux-arm64/` (Docker Desktop 29.2.1, 4 CPUs, 6 GB) | builds in 4.5 s: the Rust stage is skipped, 21.8 MB of context. 44.5 MB to download (`docker image ls`, content size), 189 MB on disk. Layers: Debian 13 slim 110 MB, `ca-certificates` with `openssl` 12.8 MB, the server 21.8 MB, the health check. `image-test` passes, exit 0 (the same steps as the row below; a first try at 23:25 got "No such image" from Docker for an image that was there before and after: cause not found) |
+| arm64 image, from the sources | `docker build -t magpie-server:source-test .` (`rust:1-trixie`, then `debian:trixie-slim`) | builds; 46.5 MB to download, 200 MB on disk. `image-test` passes, exit 0: the user `magpie` (uid 10001), healthy, a trace stored and found by text and by the failed tool call, the viewer 200, `docker stop` exit 0, after `docker start` the trace is still in the volume, then TLS on port 8443 (`--http-addr 0.0.0.0:8443 --tls-cert ...`): healthy, `/healthz` ok over https, `docker stop` exit 0 |
 
 Not checked here: the Linux x64 and macOS x64 builds (the first proof is the dry run of `server-release` on GitHub), the amd64 image, the workflow on GitHub, the upload and the push.
