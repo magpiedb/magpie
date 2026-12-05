@@ -6944,7 +6944,7 @@ Not in it: S3 storage (at most 1.18 GB for about 10 minutes: under 0.0001 USD at
 - The first try of step 2 stopped before any server ran: a fault of the test script (its `PATH` had no `/usr/sbin`, so `useradd` was missing and systemd could not start the server as its user: status 217/USER). Fixed and run again on an empty prefix; `attempt-1-user-run.jsonl`.
 - Not tested here: a renewal of the role's keys; ECS, EKS; SSE-KMS; a versioned bucket; the read-only policy of section 7 alone; a writer and a reader on two machines (here the network between them was the machine itself); the cleanup during step 2; Q12 to Q23; `heavy` and the real data sets; a load of many hours. One run of each step: no spread is known.
 
-## F<number at merge>. `magpie-server` downloads: the release archives and the Docker image, built the release way, run on macOS arm64, macOS x64 (Rosetta 2), Linux arm64 (CentOS 7) and arm64 Docker
+## F96. `magpie-server` downloads: the release archives and the Docker image, built the release way, run on macOS arm64, macOS x64 (Rosetta 2), Linux arm64 (CentOS 7) and arm64 Docker
 
 Date: 2026-12-05. Branch `t3/server-release-downloads` merged with main at `5b8437f`. One Mac (Apple M5, Rust 1.99.1); Docker Desktop 29.2.1 with 4 CPUs and 6 GB. Every step is a command of `.github/server-release.sh`, the script that the workflow `server-release` runs (launch item 14a). Raw: `results/server-release-14a/recheck-5b8437f.txt`; the macOS x64 column and the fixes after the review: `results/server-release-14a/review-fixes.txt`.
 
