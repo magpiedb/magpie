@@ -90,7 +90,7 @@ PY
 rc=$(ab right STUB_BAD=)
 check "A/B, every answer right: exit 0 (got $rc)" '[ "$rc" = 0 ]'
 check "A/B, every answer right: a time for both pairs in summary.json" \
-  "python3 -c 'import json,sys; r=json.load(open(sys.argv[1]))[\"rows\"]; sys.exit(0 if len(r)==2 and all(x[\"median\"] is not None and x[\"answers_all_right\"] for x in r) else 1)' '$ROOT/ab-right/summary.json'"
+  "python3 -c 'import json,sys; r=json.load(open(sys.argv[1]))[\"rows\"]; sys.exit(0 if len(r)==2 and all(x[\"median\"] is not None and x[\"status\"] == \"right\" for x in r) else 1)' '$ROOT/ab-right/summary.json'"
 rc=$(ab wrong STUB_BAD=19/19 STUB_MODE=wrong)
 check "A/B, a wrong answer (Q4 of 19/19): the run stops with an exit code that is not 0 (got $rc)" '[ "$rc" != 0 ]'
 check "A/B, a wrong answer: no time for 19/19 in summary.json; 9/3 keeps its time" "no_time_for '$ROOT/ab-wrong' 19/19 9/3"

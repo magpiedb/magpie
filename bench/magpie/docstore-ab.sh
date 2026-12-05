@@ -31,8 +31,12 @@
 #      rest), then <name>.files.json (the bytes of the live files by index and kind, checked to add up to L), then
 #      Q1..Q8 once (MAGPIE_BENCH_RUNS=1, not timed: a time counts only with right answers), then the store is deleted
 #      (its path, nothing else). Its records go to <out>/runs/.
-#   3. <out>/summary.json and a table: per profile and pair the median and the best `ingest_seconds` over the
-#      rounds, the ratio of the medians to 9/3, L, and whether every answer of every round was right.
+#      A load whose answers are wrong, missing or unreadable, or whose result names other doc store levels than its
+#      pair (docstore-ab.py `answers`), is a FAIL (Rule 1): its records go to <out>/failed/, the summary gives that
+#      pair no time, and the run stops with exit 6.
+#   3. <out>/summary.json and a table (docstore-ab.py `summary`): per profile and pair the median and the best
+#      `ingest_seconds` over the rounds, the ratio of the medians to 9/3, L. Only a pair with every round right has
+#      a time; the script exits 7 (and never says ALL DONE) unless every pair is right.
 set -u
 OUT=${1:?a new output folder}
 ROUNDS=${2:-3}
@@ -44,6 +48,7 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 DATA=${DATA:-$REPO/data}
 REV=${REV:-HEAD}
 BINS=${BINS:-}
+TOOL=$REPO/bench/magpie/docstore-ab.py   # the checks: of this checkout, also for the binaries of another REV
 [ -e "$OUT" ] && { echo "$OUT exists: give a new folder" >&2; exit 2; }
 for p in "${PROFILES[@]}"; do [ -f "$DATA/$p/spans.ndjson" ] || { echo "no $DATA/$p/spans.ndjson" >&2; exit 2; }; done
 if [ "$PURGE" = 1 ] && ! sudo -n purge 2>/dev/null; then
@@ -90,53 +95,30 @@ for ((r = 1; r <= ROUNDS; r++)); do
       [ $rc = 0 ] || { say "STOP: the load failed"; exit 4; }
       node "$SRC/bench/fair-disk.mjs" rest "$store.ingest.json" > "$OUT/runs/$name.rest.log" 2>&1 || { say "STOP: rest failed"; exit 4; }
       # The bytes of the live files (the ones both meta.json name) by index and kind; their sum must be L.
-      python3 - "$store.ingest.json" > "$OUT/runs/$name.files.json" <<'PY' || { say "STOP: the live files do not add up to L"; exit 4; }
-import json, os, sys, collections
-ing = json.load(open(sys.argv[1]))
-by = {'spans': collections.Counter(), 'traces': collections.Counter()}
-for f in ing['rest']['published']['named_files']:
-    index = 'traces' if os.path.basename(os.path.dirname(f)) == 'traces' else 'spans'
-    by[index][os.path.basename(f).rsplit('.', 1)[-1]] += os.stat(f).st_size
-total = sum(sum(c.values()) for c in by.values())
-L = ing['snap']['published_file_bytes']['bytes']
-assert total == L, (total, L)
-json.dump({'L': L, 'by_index_and_kind': {k: dict(sorted(v.items())) for k, v in by.items()}}, sys.stdout, indent=1)
-PY
+      python3 "$TOOL" files "$store.ingest.json" > "$OUT/runs/$name.files.json" 2>> "$LOG" || { say "STOP: the live files do not add up to L"; exit 4; }
       (cd "$SRC/bench/magpie" && MAGPIE_BENCH_PIECES=$PIECES MAGPIE_BENCH_RUNS=1 "$OUT/bin/magpie-bench-s$s-t$t" query "$DATA/$p" "$store" "zstd$s-b1048576" "$p" "$OUT/answers/$name.json") \
         > "$OUT/runs/$name.query.log" 2>&1
-      say "ANSWERS $name rc=$?"
-      mv "$store.ingest.json" "$OUT/runs/$name.ingest.json" && rm -rf "$store"
+      qrc=$?
+      why=$(python3 "$TOOL" answers "$OUT/answers/$name.json" "$s" "$t" 2>&1); arc=$?
+      if [ $qrc != 0 ] || [ $arc != 0 ]; then
+        # Rule 1: a wrong answer is a FAIL, not a time. The records of this load go to failed/ (not a result), the
+        # summary gives its pair no time, and the run stops with an exit code that is not 0.
+        say "FAIL $name: query rc=$qrc; ${why:-the query failed}: no time for $pair"
+        mkdir -p "$OUT/failed"
+        for f in ingest.out time.txt rest.log files.json query.log; do [ -e "$OUT/runs/$name.$f" ] && mv "$OUT/runs/$name.$f" "$OUT/failed/"; done
+        [ -e "$OUT/answers/$name.json" ] && mv "$OUT/answers/$name.json" "$OUT/failed/$name.answers.json"
+        mv "$store.ingest.json" "$OUT/failed/$name.ingest.json"; rm -rf "$store"
+        python3 "$TOOL" summary "$OUT" "${PAIRS[*]}" "${PROFILES[*]}" "$ROUNDS" | tee -a "$LOG"
+        say "STOP: a wrong answer (summary.json has no time for $pair)"
+        exit 6
+      fi
+      say "ANSWERS $name right"
+      mv "$store.ingest.json" "$OUT/runs/$name.ingest.json" && rm -rf "$store" || { say "STOP: the store could not be put away"; exit 4; }
     done
   done
 done
 
-# 3. The table.
-python3 - "$OUT" "${PAIRS[*]}" "${PROFILES[*]}" <<'PY'
-import json, sys, statistics, os
-out, pairs, profiles = sys.argv[1], sys.argv[2].split(), sys.argv[3].split()
-rows, base = [], {}
-for p in profiles:
-    for pair in pairs:
-        s, t = pair.split('/')
-        secs, L, ok = [], set(), True
-        r = 1
-        while os.path.exists(f'{out}/runs/{p}-s{s}-t{t}-r{r}.ingest.json'):
-            ing = json.load(open(f'{out}/runs/{p}-s{s}-t{t}-r{r}.ingest.json'))
-            secs.append(ing['ingest_seconds'])
-            L.add(ing['snap']['published_file_bytes']['bytes'])
-            ans = json.load(open(f'{out}/answers/{p}-s{s}-t{t}-r{r}.json'))
-            ok &= all(v.get('status') == 'ok' for v in ans['queries'].values())
-            r += 1
-        med = statistics.median(secs) if secs else None
-        if pair == pairs[0]: base[p] = med
-        files = f'{out}/runs/{p}-s{s}-t{t}-r1.files.json'
-        rows.append({'profile': p, 'pair': pair, 'rounds': len(secs), 'ingest_seconds': secs, 'median': med, 'best': min(secs) if secs else None,
-                     'files_round_1': json.load(open(files)) if os.path.exists(files) else None,
-                     'median_ratio_to_first_pair': med / base[p] if med and base.get(p) else None, 'L_bytes': sorted(L), 'answers_all_right': ok})
-json.dump({'what': 'bench/magpie/docstore-ab.sh: bulk-load wall time (ingest_seconds) per (spans, traces) zstd level pair; ratio to the first pair of PAIRS', 'rows': rows},
-          open(f'{out}/summary.json', 'w'), indent=1)
-print(f"{'profile':14} {'pair':6} {'median s':>9} {'best s':>8} {'ratio':>6}  L bytes  answers")
-for x in rows:
-    print(f"{x['profile']:14} {x['pair']:6} {x['median'] or 0:9.1f} {x['best'] or 0:8.1f} {x['median_ratio_to_first_pair'] or 0:6.3f}  {x['L_bytes']}  {'right' if x['answers_all_right'] else 'WRONG'}")
-PY
+# 3. The table: every pair right in every round, or exit 7 (and no ALL DONE).
+python3 "$TOOL" summary "$OUT" "${PAIRS[*]}" "${PROFILES[*]}" "$ROUNDS" | tee -a "$LOG"
+[ "${PIPESTATUS[0]}" = 0 ] || { say "STOP: the summary failed, or a pair is not right in every round"; exit 7; }
 say "ALL DONE"
