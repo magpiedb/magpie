@@ -571,3 +571,133 @@ fn real_data_reopen_and_second_import() -> Result<()> {
     assert_eq!(results[0].1, results[1].1, "the word counts with pieces on are those with pieces off");
     Ok(())
 }
+
+/// A load of the trace `trace` of the store in `d` under `budget` (a reader opened for it), measured, and the counts of
+/// the store's packed reader before and after it.
+fn measured_trace(d: &std::path::Path, trace: &str, budget: usize) -> Result<(load_probe::Report, rec::Seen, [testing::PackedCounts; 2])> {
+    let st = Store::open(d, Options { read_only: true, ..Default::default() })?;
+    let before = testing::packed_counts(&st);
+    rec::reset();
+    let r = load_probe::reload(&st, trace, budget);
+    let seen = rec::seen();
+    let after = testing::packed_counts(&st);
+    drop(st);
+    Ok((r, seen, [before, after]))
+}
+
+/// M1 of the review of `b3fa5b3`: since store 14 the postings (`.idx`) are packed in blocks of 16 KiB (`packed.rs`).
+/// The first open of the word list of a reader reads 8 bytes, and the packed reader unpacks a whole block for them; a
+/// list over several blocks is put together in a new buffer of its length. One trace of about 450,000 small spans,
+/// mixed with 3,000 others, in 2 large segments (its list of documents covers several blocks of each) and 6 small
+/// ones (6 more cold word lists). Under every budget the load holds no more than it reserved, and a read of the
+/// list was put together from several blocks (the packed reader's own count).
+#[test]
+fn a_packed_read_is_reserved_before_it_is_made() -> Result<()> {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let d = dir("packed");
+    let st = Store::open(&d, Options { pieces: true, commit_interval: None, durability: Durability::None, writer_heap_bytes: 1 << 30, indexing_threads: 1, ..Default::default() })?;
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    let mut mine = 0usize;
+    for half in 0..2 {
+        let mut batch = Vec::with_capacity(20_000);
+        for i in half * 300_000..(half + 1) * 300_000usize {
+            let r = next();
+            batch.push(if r % 4 != 0 {
+                mine += 1;
+                Span::new("t", format!("s{i:06}"), "tool_call", i as i64)
+            } else {
+                Span::new(format!("f{}", r % 3_000), format!("s{i:06}"), "tool_call", i as i64)
+            });
+            if batch.len() == 20_000 {
+                st.write(std::mem::take(&mut batch))?;
+            }
+        }
+        st.write(batch)?;
+        st.commit()?;
+    }
+    for k in 0..6 {
+        st.write(chat("t", 700_000 + k * 100, 2, 50))?;
+        st.commit()?;
+    }
+    let segments = st.segments()?.iter().filter(|s| s.index == "spans").count();
+    st.close()?;
+    let (mut assembled, mut failed) = (false, Vec::new());
+    for budget in [64usize << 10, 256 << 10, 1 << 20, 32 << 20] {
+        let (r, seen, [before, after]) = measured_trace(&d, "t", budget)?;
+        eprintln!(
+            "{mine} spans of t in {segments} segments, budget {budget:>9}: {:<6} visited {:>6} phase {} | held at most {:>9}, reserved at most {:>9}, over {:>7} (phase {}) | packed blocks unpacked {}, reads put together {}",
+            r.outcome,
+            r.visited,
+            r.phase,
+            seen.peak,
+            seen.reserved,
+            seen.over.max(0),
+            if seen.over > 0 { phase_name(seen.over_phase) } else { "-" },
+            after.unpacked - before.unpacked,
+            after.assembled - before.assembled
+        );
+        assembled |= after.assembled > before.assembled;
+        if seen.over > 0 || r.reserved_peak > budget {
+            failed.push(format!("under {budget}: held {} bytes over its reservation (phase {}), reserved {}", seen.over, phase_name(seen.over_phase), r.reserved_peak));
+        }
+    }
+    std::fs::remove_dir_all(&d)?;
+    assert!(segments >= 3, "{segments} segments: the shape does not cover several cold word lists");
+    assert!(failed.is_empty(), "loads held more than they reserved:\n{}", failed.join("\n"));
+    assert!(assembled, "no read of the list was put together from several packed blocks: the shape does not cover a long list");
+    Ok(())
+}
+
+/// S2 of the review of `b3fa5b3` (its test R1): a long string (a span name, a span id, a tag) of ANOTHER trace in the
+/// same block of a column's dictionary as the strings of the loaded trace. The load unpacks that block too, and is
+/// not refused when it does not walk to that string. This holds because Tantivy cuts a string of a column at 65,535
+/// bytes (`tantivy-stacker-0.27.0/src/shared_arena_hashmap.rs` 312-313; `preflight::COLUMN_STRING`): a Tantivy that
+/// stops cutting makes a block of 4 MB, and this test fails.
+#[test]
+fn a_long_string_of_another_trace_stays_inside_the_reservation() -> Result<()> {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut failed = Vec::new();
+    for which in ["name", "span_id", "tag"] {
+        for n in [8usize << 10, 64 << 10, 1 << 20, 4 << 20] {
+            let mut spans = chat("t", 1_000, 6, 120);
+            for s in spans.iter_mut() {
+                s.name = "a-name".to_string();
+                s.tags = vec!["a-tag".to_string()];
+            }
+            let mut other = sp("u", "d-other", 5_000, "hello other", "");
+            other.name = "b-name".to_string();
+            match which {
+                "name" => other.name = format!("b{}", "x".repeat(n)),
+                "span_id" => other.span_id = format!("d{}", "x".repeat(n)),
+                _ => other.tags = vec![format!("b{}", "x".repeat(n))],
+            }
+            spans.push(other);
+            let d = make(&format!("long-{which}-{n}"), &Shape { name: "long", commits: vec![spans] })?;
+            for budget in [700usize << 10, 32 << 20] {
+                let (r, seen, _) = measured_trace(&d, "t", budget)?;
+                eprintln!(
+                    "another trace's {which} of {n:>8} bytes, budget {budget:>9}: {:<6} docs {:>2} phase {} | held at most {:>9}, reserved at most {:>9}, over {:>7}",
+                    r.outcome,
+                    r.docs,
+                    r.phase,
+                    seen.peak,
+                    seen.reserved,
+                    seen.over.max(0)
+                );
+                assert!(r.outcome == "loaded" || r.outcome == "limit", "{which} {n} under {budget}: {r:?}");
+                if seen.over > 0 || r.reserved_peak > budget {
+                    failed.push(format!("{which} of {n} bytes under {budget}: over by {} (phase {})", seen.over, phase_name(seen.over_phase)));
+                }
+            }
+            std::fs::remove_dir_all(&d)?;
+        }
+    }
+    assert!(failed.is_empty(), "loads held more than they reserved:\n{}", failed.join("\n"));
+    Ok(())
+}
