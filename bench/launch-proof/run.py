@@ -26,6 +26,7 @@ results/launch-proof/<date>/<id>/ after a scan for private text; a dry run never
 import argparse
 import datetime
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -1286,7 +1287,13 @@ def cost_inputs(ctx):
     d = rows / "S3-minio"
     r = load_json(d / "result.json")
     if (load_json(d / "status.json") or {}).get("status") == "PASS" and r and get(r, "measured", "s3"):
-        inp["s3"] = dict(r["measured"]["s3"], source=f"{d / 'result.json'}#/measured/s3")
+        # only the fields cost.py reads (it refuses an unknown field: magpie-proof s3 records more, e.g. gc, uploads)
+        cost = cost_module()
+        m = r["measured"]["s3"]
+        inp["s3"] = {"source": f"{d / 'result.json'}#/measured/s3"}
+        for part, schema in (("writer", cost.WRITER), ("reader", cost.READER)):
+            if isinstance(m.get(part), dict):
+                inp["s3"][part] = {k: v for k, v in m[part].items() if k in schema or k in cost.OPTIONAL}
     ec2 = ctx.repo / "results" / "ec2-deploy-2026-12-05" / "cost-inputs.json"
     if ec2.exists():
         inp["ec2"] = dict(load_json(ec2) or {}, source=str(ec2))
@@ -1302,6 +1309,14 @@ def machine_name():
         except (OSError, ValueError):
             pass
     return f"{platform.machine()}, {os.cpu_count()} cores"
+
+
+def cost_module():
+    """bench/launch-proof/cost.py as a module: its input schemas are the one copy of what the cost table reads."""
+    spec = importlib.util.spec_from_file_location("lp_cost", HERE / "cost.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
 
 
 def cost_prepare(ctx, d):

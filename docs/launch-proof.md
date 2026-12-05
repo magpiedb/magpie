@@ -179,8 +179,9 @@ server had acknowledged were not visible on the live server until a restart (the
 stop exited 1; a failed open left a tenant folder behind. The default `--max-open-tenants 100` stays below this
 limit. The tenant-limit `503` also has no `Retry-After` header (only `429` has one).
 
-D1-diskfull is expected to FAIL on `main` until branch `t3/disk-full-recovery` merges (on `main` a disk error is a
-`503 io` and writes do not come back by themselves): that FAIL is a finding, not a bug of the row.
+D1-diskfull runs on the full-disk fixes (F97, F98, ANU-86), merged into `main` at 4ac8f75 and into this branch at
+b77245a: it must PASS. Before that merge it failed as expected (a disk error was a `503 io` and writes did not come
+back by themselves).
 
 ### AWS (Linux arm64)
 
@@ -242,14 +243,14 @@ Must merge first:
    NOT RUN, and window 1 would measure a default that may change.
 2. The doc-store level (LAUNCH item 7, branch `t3/docstore-zstd-levels`): it changes the disk of every store, so C4
    and every SC row must run after it.
-3. The disk-full fixes (`t3/disk-full-recovery`): D1-diskfull FAILS on `main` until then.
-4. D322 (LAUNCH item 4): a refused delete by filter must not stop a store from opening.
-5. Not a merge, a setting: the Docker Desktop VM needs at least 8 CPUs and more than 6 GB for R2 and R4 (the server
+3. Done: the disk-full fixes and D322 (a refused delete by filter must not stop a store from opening) are on `main`
+   at 4ac8f75 and merged into this branch.
+4. Not a merge, a setting: the Docker Desktop VM needs at least 8 CPUs and more than 6 GB for R2 and R4 (the server
    lane asks 8 CPUs and 6g, `bench/lane.sh`); on 2026-12-05 this Mac's VM had 4 CPUs and 6.2 GB, and `run-fair.sh`
    refuses that with exit 2 ("the Docker VM has 4 CPUs, the lane asks 8"). Every pinned image of the race was on this
    Docker on 2026-12-05. A dry run asks a 2-CPU, 2g lane instead (answers only). The orchestrator quits a Docker it
    started before the next row that does not need it, and a timed quiet row is NOT RUN while Docker runs.
-6. For the cost table: `prices/aws-prices.json` (the owner runs `bench/launch-proof/prices/fetch-aws.sh` after
+5. For the cost table: `prices/aws-prices.json` (the owner runs `bench/launch-proof/prices/fetch-aws.sh` after
    `aws login`) and, when it lands, `results/ec2-deploy-2026-12-05/`.
 
 ## Claims this campaign checks, and wording found out of date

@@ -596,6 +596,24 @@ class CostInputs(unittest.TestCase):
             self.assertTrue(inp["fixture"])  # a dry run's inputs are never results
             self.assertEqual(inp["queries"][0]["p99_ms"], 3.0)
 
+    def test_s3_input_keeps_only_what_cost_reads(self):
+        with tempfile.TemporaryDirectory() as t:
+            c = ctx_in(t)
+            d = c.rowdir("S3-minio")
+            run.write_json(d / "status.json", {"status": "PASS"})
+            w = {"secs": 10.0, "bucket_bytes": 100, "uploaded_gb": 0.5, "requests": {"put": 5}, "requests_per_hour": {"put": 1800.0},
+                 "requests_per_gb_uploaded": {"put": 10.0}, "gc": {"runs": 0}, "uploads": 3, "note": "n"}
+            rd = {"queries": 2, "requests": {"get": 2}, "requests_per_query": {"get": 1.0}, "fetched_bytes": 4,
+                  "fetched_bytes_per_query": 2.0, "cold_first_query_ms": 1.0, "detail": {}}
+            run.write_json(d / "result.json", proof_result(measured={"s3": {"writer": w, "reader": rd}}))
+            s3 = run.cost_inputs(c)["s3"]
+            self.assertNotIn("gc", s3["writer"])
+            self.assertNotIn("uploads", s3["writer"])
+            self.assertNotIn("detail", s3["reader"])
+            self.assertEqual(s3["writer"]["note"], "n")
+            self.assertEqual(s3["writer"]["requests"], {"put": 5})
+            self.assertIn("S3-minio", s3["source"])
+
     def test_planted_missing_input_takes_one_out(self):
         with tempfile.TemporaryDirectory() as t:
             c = ctx_in(t, plants={"Z-cost": "missing"})
