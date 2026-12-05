@@ -1,0 +1,5 @@
+{"bug": "own-id-is-enough", "what": "S01: a manifest number taken by this writer's own id counts as this upload, whatever is in it", "tests": "lost", "exit": 1, "failed": ["a_lost_answer_is_not_an_upload"], "passed": 4}
+{"bug": "probe-no-read-back", "what": "S08: a lost answer of the start-up check stops the start (the test object is not read back)", "tests": "lost", "exit": 1, "failed": ["a_lost_answer_of_the_start_check"], "passed": 4}
+{"bug": "", "what": "control: the same build with no bug planted (must pass: exit 0)", "tests": "lost", "exit": 0, "failed": [], "passed": 5}
+{"bug": "escaped-prefix", "what": "S02: the prefix is written in another way as a key (% as %25), and a listing cuts it off by its length", "tests": "special", "exit": 1, "failed": ["a_prefix_with_special_characters"], "passed": 0}
+{"bug": "", "what": "control: the same build with no bug planted (must pass: exit 0)", "tests": "special", "exit": 0, "failed": [], "passed": 1}
