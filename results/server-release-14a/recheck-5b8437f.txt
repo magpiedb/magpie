@@ -1,0 +1,123 @@
+# Re-check of branch t3/server-release-downloads after the merge of main, on macOS arm64 (Apple M5, Rust 1.99.1, Docker Desktop 29.2.1 with 4 CPUs and 6 GB).
+# Script: every step is a command of .github/server-release.sh or cargo; heavy steps through a slot guard; Docker steps at load < 12. Paths shortened to <notes>, <tmp>.
+
+## steps (time, exit code)
+head 5b8437f9ffb387446dfe5ec7da570e9292f868a0
+14:37:20 start self-test (load { 6.44 7.19 7.48 })
+14:37:22 self-test exit 0
+14:37:22 start check (load { 6.17 7.12 7.45 })
+14:38:24 check exit 0
+14:38:24 start server-tests (load { 8.01 7.50 7.57 })
+14:43:43 server-tests exit 0
+14:43:43 start build-macos-arm64 (load { 14.28 9.06 8.08 })
+14:44:35 build-macos-arm64 exit 0
+14:44:35 start pack-macos-arm64 (load { 26.59 13.31 9.71 })
+14:44:37 pack-macos-arm64 exit 0
+14:44:37 start test-macos-arm64 (load { 26.59 13.31 9.71 })
+14:44:43 test-macos-arm64 exit 0
+14:44:43 start build-linux-arm64 (load { 23.43 13.07 9.67 })
+14:45:38 build-linux-arm64 exit 0
+14:45:38 start pack-linux-arm64 (load { 24.67 14.78 10.49 })
+14:45:40 pack-linux-arm64 exit 0
+14:54:15 start centos7-linux-arm64 (load { 11.39 15.50 13.14 })
+14:54:21 centos7-linux-arm64 exit 0
+14:54:21 start image-release-build (load { 10.79 15.31 13.08 })
+14:56:40 image-release-build exit 0
+WARNING: This output is designed for human readability. For machine-readable output, please use --format.
+IMAGE                             ID             DISK USAGE   CONTENT SIZE   EXTRA
+magpie-server:0.1.0-arm64-merge   b3d61df53fd0        192MB         45.8MB
+14:56:40 start image-release-test (load { 7.83 12.96 12.50 })
+14:57:01 image-release-test exit 0
+14:57:01 start image-source-build (load { 7.17 12.45 12.32 })
+15:05:19 image-source-build exit 0
+WARNING: This output is designed for human readability. For machine-readable output, please use --format.
+IMAGE                        ID             DISK USAGE   CONTENT SIZE   EXTRA
+magpie-server:source-merge   7e67ba6b4264        204MB         47.9MB
+15:05:19 start image-source-test (load { 9.34 9.66 10.55 })
+15:05:38 image-source-test exit 0
+15:05:38 done
+
+## server suite (cargo test --release -p magpie-server)
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.40s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.50s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.39s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.16s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.70s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 51.98s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.29s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.10s
+test result: ok. 31 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 10.09s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.48s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.29s
+test result: SKIPPED. 0 passed; 0 failed; 25 skipped: no MinIO binary. Set MINIO_BIN=<path> (how to get it: crates/server/README.md, "S3").
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.32s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.05s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.69s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.55s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.19s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.29s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+## pack
+server-release: <notes>/out/magpie-server-0.1.0-macos-arm64.tar.gz (9,715,848 bytes, sha256 e75268b3ceaa3a8995f90d7629ef53306c87e61f2514adb0499a04796515484a)
+server-release: <notes>/out/magpie-server-0.1.0-linux-arm64.tar.gz (10,626,111 bytes, sha256 c228741f23cdf8dc7857fbc8e4e9fc475965debb6c83d50f4fa83fa38589b09b)
+
+## test of the macOS arm64 archive (unpacked in a new temp folder)
+server-release: <notes>/out/magpie-server-0.1.0-macos-arm64.tar.gz: the layout, the binary's platform, strip and system version, no test feature: ok
+server-release: http://127.0.0.1:57268: healthz ok, trace stored, found by text and by the failed tool call, viewer 200
+server-release: smoke of <tmp>/magpie-server-0.1.0-macos-arm64/magpie-server passed (start, write, find, viewer, stop, restart with the data, stop; exit 0 each)
+
+## smoke of the Linux arm64 binary in centos:7 (glibc 2.17)
+server-release: http://127.0.0.1:35571: healthz ok, trace stored, found by text and by the failed tool call, viewer 200
+server-release: smoke of /old/magpie-server-0.1.0-linux-arm64/magpie-server passed (start, write, find, viewer, stop, restart with the data, stop; exit 0 each)
+
+## image-test, release image (BINARY=release)
+server-release: http://127.0.0.1:59551: healthz ok, trace stored, found by text and by the failed tool call, viewer 200
+server-release: image-test of magpie-server:0.1.0-arm64-merge passed (user magpie 10001, healthy, write, find, viewer, stop exit 0, restart with the data, TLS on port 8443 healthy)
+
+## image-test, image built from the sources
+server-release: http://127.0.0.1:55675: healthz ok, trace stored, found by text and by the failed tool call, viewer 200
+server-release: image-test of magpie-server:source-merge passed (user magpie 10001, healthy, write, find, viewer, stop exit 0, restart with the data, TLS on port 8443 healthy)
+
+## the self-test of the publish gate
+server-release: self-test with the version 0.1.0 of magpie-server
+  ok: the release tag and its 4 archives (passes)
+  ok: a branch (main), with good files (refused: this run is of refs/heads/main; publish=true needs the tag refs/tags/v0.1.0 (the version of magpie-server). No upload. A dry run: publish=false)
+  ok: a branch named like the tag (refused: this run is of refs/heads/v0.1.0; publish=true needs the tag refs/tags/v0.1.0 (the version of magpie-server). No upload. A dry run: publish=false)
+  ok: a tag of another version (refused: this run is of refs/tags/v9.9.9; publish=true needs the tag refs/tags/v0.1.0 (the version of magpie-server). No upload. A dry run: publish=false)
+  ok: the tag without v (refused: this run is of refs/tags/0.1.0; publish=true needs the tag refs/tags/v0.1.0 (the version of magpie-server). No upload. A dry run: publish=false)
+  ok: an empty ref (refused: this run is of ; publish=true needs the tag refs/tags/v0.1.0 (the version of magpie-server). No upload. A dry run: publish=false)
+  ok: a pre-release version (refused: the version '0.2.0-alpha.1' of magpie-server is not MAJOR.MINOR.PATCH: no upload)
+  ok: an empty version (refused: the version '' of magpie-server is not MAJOR.MINOR.PATCH: no upload)
+  ok: no folder (refused: no folder <tmp>/missing)
+  ok: pack writes the same bytes twice (passes)
+  ok: owner 0, no AppleDouble file, no extended header (passes)
+  ok: an archive missing (refused: <tmp>/no-linux-arm64 has no magpie-server-0.1.0-linux-arm64.tar.gz)
+  ok: an extra file (refused: <tmp>/extra has notes.txt, which is not a file of the release)
+  ok: a wrong sum (refused: SHA256SUMS: the sum of magpie-server-0.1.0-linux-arm64.tar.gz is wrong)
+  ok: SHA256SUMS without a line (refused: SHA256SUMS has no line for magpie-server-0.1.0-macos-x64.tar.gz)
+  ok: the archives of another version (refused: <tmp>/other-version has no magpie-server-0.1.0-linux-arm64.tar.gz)
+  ok: pack: an x64 binary as linux-arm64 (refused: server-release: <tmp>/wrong.bin is not a release binary of linux-arm64: the CPU in the ELF header is 0x3e, want 0xb7)
+  ok: check: an x64 binary as linux-arm64 (refused: magpie-server-0.1.0-linux-arm64.tar.gz: magpie-server: the CPU in the ELF header is 0x3e, want 0xb7)
+  ok: pack: a Mach-O binary as linux-x64 (refused: server-release: <tmp>/wrong.bin is not a release binary of linux-x64: not a 64-bit little-endian ELF file)
+  ok: check: a Mach-O binary as linux-x64 (refused: magpie-server-0.1.0-linux-x64.tar.gz: magpie-server: not a 64-bit little-endian ELF file)
+  ok: pack: an arm64 binary as macos-x64 (refused: server-release: <tmp>/wrong.bin is not a release binary of macos-x64: the CPU in the Mach-O header is 0x100000c, want 0x1000007)
+  ok: check: an arm64 binary as macos-x64 (refused: magpie-server-0.1.0-macos-x64.tar.gz: magpie-server: the CPU in the Mach-O header is 0x100000c, want 0x1000007)
+  ok: pack: a binary that needs glibc 2.28 (refused: server-release: <tmp>/wrong.bin is not a release binary of linux-x64: needs glibc 2.28; the release promises 2.17)
+  ok: check: a binary that needs glibc 2.28 (refused: magpie-server-0.1.0-linux-x64.tar.gz: magpie-server: needs glibc 2.28; the release promises 2.17)
+  ok: pack: a binary with no glibc version (musl or static) (refused: server-release: <tmp>/wrong.bin is not a release binary of linux-x64: needs no glibc version: not a glibc build)
+  ok: check: a binary with no glibc version (musl or static) (refused: magpie-server-0.1.0-linux-x64.tar.gz: magpie-server: needs no glibc version: not a glibc build)
+  ok: pack: a binary that was not stripped (refused: server-release: <tmp>/wrong.bin is not a release binary of linux-arm64: not stripped: it has a section .symtab)
+  ok: check: a binary that was not stripped (refused: magpie-server-0.1.0-linux-arm64.tar.gz: magpie-server: not stripped: it has a section .symtab)
+  ok: pack: a binary that needs macOS 13.0 (refused: server-release: <tmp>/wrong.bin is not a release binary of macos-arm64: needs macOS 13.0; the release promises 11.0)
+  ok: check: a binary that needs macOS 13.0 (refused: magpie-server-0.1.0-macos-arm64.tar.gz: magpie-server: needs macOS 13.0; the release promises 11.0)
+  ok: pack: a binary without a code signature (refused: server-release: <tmp>/wrong.bin is not a release binary of macos-arm64: no code signature (macOS kills an arm64 program without one))
+  ok: check: a binary without a code signature (refused: magpie-server-0.1.0-macos-arm64.tar.gz: magpie-server: no code signature (macOS kills an arm64 program without one))
+  ok: a binary built with a test feature (refused: magpie-server-0.1.0-linux-x64.tar.gz: magpie-server: built with a test feature of magpiedb (.github/release-check.sh))
+  ok: an extra file in the archive (refused: magpie-server-0.1.0-linux-arm64.tar.gz: an extra entry magpie-server-0.1.0-linux-arm64/notes.txt)
+  ok: the binary not executable (refused: magpie-server-0.1.0-linux-arm64.tar.gz: magpie-server-0.1.0-linux-arm64/magpie-server has type b'0' and mode 0o644, want b'0' and 0o755)
+server-release: self-test of the archives passed

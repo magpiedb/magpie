@@ -6851,3 +6851,30 @@ Date: 2026-12-05. Main at `36e3c9d` (S3 readiness F88 merged). A new private buc
 
 **Limits.** One region, one machine (a laptop over the internet, not a server inside AWS: a deployment test on EC2 with an instance role is a separate run); the fault tests are not run on AWS; time scale 4, so leases and waits are longer than the defaults; no timing is claimed. **Product limit found:** temporary keys in the environment (an AWS CLI `login` or SSO session, about 15 minutes) expire under a running server and every request then fails with `ExpiredToken`; use an instance or pod role (keys renew by themselves) or long-lived keys, as docs/S3.md section 8 says (S11 of the readiness review). A credential provider that renews keys from a profile is on ANU-81.
 
+
+## F<number at merge>. `magpie-server` downloads: the release archives and the Docker image, built the release way, run on macOS arm64, Linux arm64 (CentOS 7) and arm64 Docker
+
+Date: 2026-12-05. Branch `t3/server-release-downloads` merged with main at `5b8437f`. One Mac (Apple M5, Rust 1.99.1); Docker Desktop 29.2.1 with 4 CPUs and 6 GB. Every step is a command of `.github/server-release.sh`, the script that the workflow `server-release` runs (launch item 14a). Raw: `results/server-release-14a/recheck-5b8437f.txt`.
+
+**In plain words.** The server can ship as ready-made downloads and as an image. The macOS arm64 archive runs from a new folder; the Linux arm64 archive (built for glibc 2.17) runs in CentOS 7, a system of 2014; the arm64 image runs as a user without rights, passes its health check (also with TLS on another port) and keeps its data across a restart. Linux x64, macOS x64 and the amd64 image are built only by the workflow on GitHub, which has never run: they are not proved yet.
+
+| | macOS arm64 | Linux arm64 |
+|---|---|---|
+| binary, symbols stripped | 22,440,608 bytes | 23,686,368 bytes |
+| archive (`.tar.gz`: the binary, `LICENSE`, `README.md`) | 9,715,848 bytes | 10,626,111 bytes |
+| oldest system it needs (checked by `pack` in the file's header) | macOS 11.0, a code signature present | glibc 2.17: the only glibc version it names |
+| run from the archive: start, `/healthz`, write a trace (OTLP/JSON), find it by text and by the failed tool call, the viewer at `/`, SIGTERM, start again with the data, SIGTERM | pass, exit 0 each (`test`) | pass in `centos:7` (glibc 2.17), exit 0 each (`smoke`) |
+
+| arm64 image | the release way (`--build-arg BINARY=release`: the binary of the archive above) | built from the sources (`docker build .`) |
+|---|---|---|
+| download size (`docker image ls`, content size) | 45.8 MB | 47.9 MB |
+| on disk | 192 MB | 204 MB |
+| `image-test`: user `magpie` uid 10001; healthy; a trace stored and found; the viewer 200; `docker stop` exit 0; after `docker start` the trace is still in the volume; then `--http-addr 0.0.0.0:8443 --tls-cert ...`: healthy, `/healthz` ok over https, `docker stop` exit 0 | pass | pass |
+
+The release image's layers: Debian 13 slim 110 MB, `ca-certificates` with `openssl` 12.8 MB (on disk), the server 23.7 MB, the health check script.
+
+On the same merge: `cargo check --workspace --all-targets` with no error; `cargo test --release -p magpie-server` 143 passed, 0 failed, 2 ignored, and the 25 S3 tests SKIPPED (no MinIO binary on this Mac). The publish gate's self-test: 35 of 35 cases (`docs/RELEASE.md`, "What was checked for `magpie-server`").
+
+Before the merge (main at `11836ff`, 2026-12-04) the same steps passed with a smaller binary: macOS arm64 20,532,784 bytes, Linux arm64 21,776,160; images 44.5 and 46.5 MB. Main's changes of 2026-12-04 and 05 (the viewer v2 is now in the binary, among others) added 1.9 MB to each binary; not split by change.
+
+**Limits.** One machine. The Linux arm64 binary here was cross-built on macOS with `cargo zigbuild` 0.24.1 and zig 0.17.1; the workflow builds it with the same tools on an arm64 Linux runner. Not built here: Linux x64, macOS x64, the amd64 image (their first proof is a dry run of the workflow on GitHub, `docs/RELEASE.md` step 6). No upload and no push were made; the workflow itself never ran. The macOS binaries are not signed with an Apple Developer ID: a browser download is refused until its quarantine mark is removed (`crates/server/dist/README.md`). The server has no `--version` flag: the version is only in the archive's name and README. No time is claimed.
