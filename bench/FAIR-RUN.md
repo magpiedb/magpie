@@ -65,7 +65,7 @@ The data files of 2026-12-04 (sha256 of `spans.ndjson`): dev `0acdb033...d05d0a4
 
 ### How long (ESTIMATES from the untimed runs, not results)
 
-Wall time of each step (load, the at-rest stop and measure, the restart, the 8 runs of each query) on the shared machine of 2026-12-05. `dev` and `small` ran; `heavy` did NOT run: its column is the `small` time times 4.20 (its bytes over small's), a guess for planning only (OpenObserve's wait for its statistics, up to 21 min, does not scale). `real-wildchat` ran for the in-process engines; the server column is filled where it ran.
+Wall time of each step (load, the at-rest stop and measure, the restart, the 8 runs of each query) on the shared machine of 2026-12-05. `dev` and `small` ran; `heavy` did NOT run: its column is the `small` time times 4.20 (its bytes over small's), a guess for planning only (OpenObserve's wait for its statistics, up to 21 min, does not scale). `real-wildchat` ran for every engine (Postgres and ParadeDB stop at once on it: see the command).
 
 | step | dev | small | heavy (scaled, NOT run) | real-wildchat |
 |---|---:|---:|---:|---:|
@@ -91,26 +91,26 @@ Wall time of each step (load, the at-rest stop and measure, the restart, the 8 r
 | chdb:textindex | 2 s | 23 s | ~1.6 min | 15 s |
 | chdb:textindex-zstd3 | 2 s | 24 s | ~1.7 min | 16 s |
 | chdb:textindex-frozen | 2 s | 33 s | ~2.3 min | 24 s |
-| clickhouse:textindex-pos | 25 s | 9.8 min | ~41.1 min | - |
-| clickhouse:textindex | 23 s | 5.1 min | ~21.3 min | - |
-| clickhouse:mastra | 18 s | 8.6 min | ~36.1 min | - |
-| quickwit:default | 26 s | 4.7 min | ~19.8 min | - |
-| greptimedb:fulltext-sync | 22 s | 7.0 min | ~29.3 min | - |
-| greptimedb:fulltext | 17 s | 3.4 min | ~14.1 min | - |
-| postgres:gin | 15 s | 3.9 min | ~16.5 min | - |
-| postgres:gin-stored | 14 s | 5.5 min | ~23.0 min | - |
-| paradedb:bm25 | 15 s | 2.5 min | ~10.7 min | - |
-| elasticsearch:default | 66 s | 11.9 min | ~50.1 min | - |
-| elasticsearch:best_compression | 41 s | 3.4 min | ~14.1 min | - |
-| doris:inverted | 59 s | 76 s | ~5.3 min | - |
-| openobserve:fts | 1.6 min | 5.3 min | ~22.2 min | - |
+| clickhouse:textindex-pos | 25 s | 9.8 min | ~41.1 min | 46 s |
+| clickhouse:textindex | 23 s | 5.1 min | ~21.3 min | 1.8 min |
+| clickhouse:mastra | 18 s | 8.6 min | ~36.1 min | 3.6 min |
+| quickwit:default | 26 s | 4.7 min | ~19.8 min | 1.7 min |
+| greptimedb:fulltext-sync | 22 s | 7.0 min | ~29.3 min | 4.7 min |
+| greptimedb:fulltext | 17 s | 3.4 min | ~14.1 min | 7.5 min |
+| postgres:gin | 15 s | 3.9 min | ~16.5 min | 23 s |
+| postgres:gin-stored | 14 s | 5.5 min | ~23.0 min | 23 s |
+| paradedb:bm25 | 15 s | 2.5 min | ~10.7 min | 41 s |
+| elasticsearch:default | 66 s | 11.9 min | ~50.1 min | 8.2 min |
+| elasticsearch:best_compression | 41 s | 3.4 min | ~14.1 min | 18.2 min |
+| doris:inverted | 59 s | 76 s | ~5.3 min | 1.7 min |
+| openobserve:fts | 1.6 min | 5.3 min | ~22.2 min | 5.1 min |
 | latest: lancedb:default | 11 s | 34 s | ~2.4 min | 29 s |
-| latest: greptimedb:fulltext-sync | 25 s | 48 s | ~3.4 min | - |
+| latest: greptimedb:fulltext-sync | 25 s | 48 s | ~3.4 min | 5.8 min |
 | latest: greptimedb:fulltext | 25 s | 2.2 min | ~9.1 min | - |
 | latest: postgres:gin | 23 s | 4.2 min | ~17.8 min | - |
-| latest: postgres:gin-stored | 24 s | - | ~- | - |
+| latest: postgres:gin-stored | 24 s | 4.1 min | ~17.4 min | - |
 
-Sums of the steps (estimates; add a few minutes per invocation for the builds and the gate): pinned in-process: dev 2 min, small 36 min, heavy about 2.5 h (scaled), real-wildchat 25 min; pinned servers without Doris: dev 6 min, small 71 min, heavy about 5 h (scaled); the latest lane: about 8 min on small; Doris alone: under 2 min on small. The whole plan with `heavy` is about 10 to 11 hours on this lane; without `heavy` about 3 hours. `STEP_SECONDS` (4 h per step) is far above every step.
+Sums of the steps (estimates; add a few minutes per invocation for the builds and the gate): pinned in-process: dev 2 min, small 36 min, heavy about 2.5 h (scaled), real-wildchat 25 min; pinned servers (Doris included; Postgres and ParadeDB stop at once on real-wildchat): dev 7 min, small 72 min, heavy about 5 h (scaled), real-wildchat 55 min; the latest lane: 20 min without heavy, about 50 min more with it. The whole plan is about 12 hours with `heavy`, about 3.5 to 4 hours without it, on this lane. `STEP_SECONDS` (4 h per step) is far above every step.
 
 ### The command (both lanes, every data set of the plan)
 
@@ -162,7 +162,7 @@ Postgres and ParadeDB cannot load `real-wildchat`: 4 of its 454,445 spans hold t
 - `finish`, fail-closed: for each planned step, its exit code and fixed failure codes, the sha256 of its result file and the status of each query. `publishable: true` only when every planned step exited 0 and its result file passes `checkResult`:
   - the result belongs to THIS run and step: `fair_run.run_id` and `fair_run.config_sha256` are the manifest's (an old file of the same name is refused), and its engine, profile and variant are the planned ones;
   - the load: an ingest time, and the raw bytes of the hashed `spans.ndjson`;
-  - every expected query is there: Q1..Q8, and Magpie's Q12..Q23 (not on a real data set); `ok`, or `unsupported` only where `ALLOWED_UNSUPPORTED` says (LanceDB Q6); each ok query has a cold time and exactly 7 warm times, finite and not negative; Magpie ran 8 repetitions (`runs_per_query`, `runs_per_query_extra`);
+  - every expected query is there: Q1..Q8, and Magpie's Q12..Q23 (not on a real data set); `ok`, or `unsupported` only where `ALLOWED_UNSUPPORTED` says (LanceDB Q6), or `ALLOWED_UNSUPPORTED_IF` on a data set where its condition holds (OpenObserve Q7 where the truth's Q7 count is 0: no span has an error, so its schema has no `error` field and its SQL refuses the filter); each ok query has a cold time and exactly 7 warm times, finite and not negative; Magpie ran 8 repetitions (`runs_per_query`, `runs_per_query_extra`);
   - the disk contract: the first snapshot at rest with its lifecycle record (load process exited; a server's container stopped, the container of this result, and its shutdown clean: `UNCLEAN_SHUTDOWN` otherwise, see "Disk"), an `after-queries` snapshot, every snapshot complete with its real sizes, L either a size with its exact flag and method or null with a reason; the sizes only in the snapshot (top-level copies, where a file has them, must be equal: `HEADLINE_MISMATCH`);
   - `durability` with its note; the cache evidence of its engine (`CACHE_EVIDENCE`: every named key, each value read back as asked, a hit counter that did not move; an empty object is no evidence); the runtime record (a server: the container id, image id, repo digests, the Docker daemon's id, and the memory, swap and CPU limits of the lane as Docker applied them; an engine in process: the peak RSS); the version of the plan (review TM2: a server's `image_ref` and LanceDB's package version must be the ones `plannedVersions` built from the lane; else `VERSION_NOT_PLANNED`);
   - for a real data set or `PRIVATE=1`, no needle of the truth in a result file (a common word can give a false alarm: then check the file by hand);
@@ -296,6 +296,8 @@ Seen in the untimed runs of 2026-12-05 ("Before the timed window" above): every 
 - Quickwit: after the restart of `rest`, `readyz` (and `/api/v1/cluster`) said ready at once while every search failed for 0.8 s with "no available searcher nodes in the cluster": all 64 query runs of the step failed. `run.sh` now waits until a count of all spans answers the truth's count after both starts. Quickwit answers that count from split metadata: in a probe no cache counter and no leaf-search counter moved during it, so the first timed query is still the cold one.
 - GreptimeDB `fulltext-sync`: the legacy size walk crashed with ENOENT when the running server deleted a file during the walk (the shared `pathBytes` had the same race; a churn test made the old helper crash after 40 walks). Both count a file that is gone as 0 now.
 - OpenObserve: the open-source v1.2.0 image has no `streaming_aggregation_enabled` in its config answer (the field is `#[cfg(feature = "enterprise")]`), so the cache check stopped the step. The harness records the build type and the key where present; for an open-source build the cache counters (0 before and after) and the container env are the evidence (`CACHE_EVIDENCE`).
+
+On `real-wildchat` (2026-12-05) one more showed: OpenObserve refused Q7 ("unknown field 'error'"): no span of that data set has an error (all 454,445 null; the truth's Q7 count is 0), and OpenObserve keeps no field that only held nulls. Q7 is now `unsupported` on purpose there (read from the engine's schema before any timer), allowed by the gate only where the truth's Q7 count is 0.
 
 The list as written before the runs:
 
