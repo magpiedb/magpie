@@ -371,7 +371,7 @@ fn peak_with_16(extra: &[&str], prepare: &(dyn Fn(u8) -> Client + Sync)) -> (u64
     (peak, answers)
 }
 
-/// The memory of the server with 16 exports at once (ANU-87; D-anu87): the full SDK batch (protobuf, JSON, gRPC),
+/// The memory of the server with 16 exports at once (ANU-87; D341): the full SDK batch (protobuf, JSON, gRPC),
 /// bodies at the new limit of 64 MiB, and small requests that map to the new `--max-mapped-bytes` (and to the old 64
 /// MiB). One JSON line per case: the peak footprint in bytes and the answers. Not a timed run, but heavy (about 5 GB
 /// sent, and stored; the server of the mapped cases peaks near 6 GB): run it alone, by hand:

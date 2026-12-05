@@ -7323,7 +7323,7 @@ More tests: `a_merge_that_has_ended_gives_its_room_back` (`merge.rs`, the rule a
 - No `statvfs` (Windows), or a volume that reports a size of 0: no reserve.
 - The number of spans that a store takes before a disk is full is not the same in two runs (it depends on when the commits land): no test asserts it.
 
-## F-anu87. An OpenTelemetry SDK's full batch of model calls is taken with the default flags: the body limit is 64 MiB, the OTLP spec's default; a body over the limit is read to its end over HTTP, so its client gets the 413
+## F99. An OpenTelemetry SDK's full batch of model calls is taken with the default flags: the body limit is 64 MiB, the OTLP spec's default; a body over the limit is read to its end over HTTP, so its client gets the 413
 
 ANU-87, 2026-12-05, branch `t3/anu87-sdk-batch` from `main` `4ac8f75`. Seen first by the launch proof (branch `t3/launch-proof-campaign`, rows L1c and L1d of its `docs/launch-proof.md`).
 
@@ -7339,7 +7339,7 @@ ANU-87, 2026-12-05, branch `t3/anu87-sdk-batch` from `main` `4ac8f75`. Seen firs
 | The SDK configuration spec: `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` 512, `OTEL_BSP_MAX_QUEUE_SIZE` 2048 | 512 spans per export |
 | The Collector's batch processor (its README; deprecated for traces): `send_batch_size` 8192, `send_batch_max_size` 0 (no limit) | 8,192 spans |
 
-So a Collector with its own defaults refuses this batch too (it is above 20 MiB and 4 MiB). The spec's default takes it, and a client that follows the spec never sends more than 64 MiB. Chosen: 64 MiB (D-anu87).
+So a Collector with its own defaults refuses this batch too (it is above 20 MiB and 4 MiB). The spec's default takes it, and a client that follows the spec never sends more than 64 MiB. Chosen: 64 MiB (D341).
 
 **Counted** (`tests/budget_alloc.rs`, a counting allocator, release build; `results/anu87-sdk-batch/budget-alloc.txt`): the same spans, built by the test's own JSON writer.
 

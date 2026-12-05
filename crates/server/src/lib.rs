@@ -48,15 +48,15 @@ const _: () = assert!(MAX_REASONS <= genai::Refused::KEEP);
 pub const MAX_SPANS: u64 = 100_000;
 /// `--max-list-items`: the most items of one list of a request (D271).
 pub const MAX_LIST_ITEMS: u64 = 10_000;
-/// `--max-body-bytes`: 64 MiB, the default limit that the OTLP spec recommends for a request, on both doors (D-anu87).
+/// `--max-body-bytes`: 64 MiB, the default limit that the OTLP spec recommends for a request, on both doors (D341).
 /// An SDK's full batch (512 spans) of model calls of 50 KB each is about 26 MB; the old 16 MiB refused it, and the
 /// client does not send a 413 again: the batch was lost.
 pub const MAX_BODY: usize = 64 << 20;
-/// `--max-mapped-bytes`, left out: this many times `--max-body-bytes` (D261, D-anu87). An ordinary batch maps to about
+/// `--max-mapped-bytes`, left out: this many times `--max-body-bytes` (D261, D341). An ordinary batch maps to about
 /// its own size; twice leaves a whole body of room for the copies of resources. Not 4: 16 requests of 256 MiB each.
 pub const MAPPED_PER_BODY: u64 = 2;
 /// An HTTP body over the limit by at most this many bytes (or by `--max-body-bytes`, if larger) is still read and
-/// dropped after its 413, within `--body-timeout` (`Drain`, D-anu87): a client that sends its whole body before it reads
+/// dropped after its 413, within `--body-timeout` (`Drain`, D341): a client that sends its whole body before it reads
 /// the answer then gets the 413. A larger body: the connection closes, and such a client may see no answer.
 pub const DRAIN_BYTES: u64 = 64 << 20;
 
@@ -208,7 +208,7 @@ pub(crate) async fn read_body(headers: &HeaderMap, body: axum::body::Body, max: 
     Ok(Bytes::from(buf))
 }
 
-/// The rest of an HTTP/1 body over the limit, read and dropped after the 413 is sent (D-anu87). hyper reads no more of a
+/// The rest of an HTTP/1 body over the limit, read and dropped after the 413 is sent (D341). hyper reads no more of a
 /// body that nobody reads and closes the connection after the answer; the client, still sending, then gets a reset
 /// (`EPIPE`, `ECONNRESET`), and a client that reads the answer only after it has sent its whole body may never see the
 /// 413 (the launch proof's reqwest client: no answer in 3 of 13). So the rest is read in its own task, with no place and no
@@ -645,7 +645,7 @@ async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Re
                 let req = ExportTraceServiceRequest::decode(&body[..]).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {e}")))?;
                 otlp_json::Read { req, ..Default::default() }
             };
-            // The texts are copied out: the body is not needed for the mapping and the write (D-anu87; gRPC drops
+            // The texts are copied out: the body is not needed for the mapping and the write (D341; gRPC drops
             // its message in tonic before `export`).
             drop(body);
             ingest(store, read, caps)

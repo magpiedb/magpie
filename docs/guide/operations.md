@@ -497,11 +497,11 @@ Each limit is a flag: [`crates/server/README.md`, "Run it"](../../crates/server/
 | memory of one open store, no data | about 7 MB | F25, `results/tenants-*.json` |
 | memory of one open store after small writes | 11 to 25 MB | F25, `results/tenants-*.json` |
 | the most open stores in one process on a Mac | 292 (the 293rd failed: macOS stops a process at 6,144 threads) | F25 |
-| the server, 16 OTLP writes at once, each an SDK's full batch (512 spans of 50 KB, 26 MB) | 1.0 to 1.3 GB peak (HTTP JSON, gRPC, HTTP protobuf) | F-anu87, `results/anu87-sdk-batch/` |
-| the server, 16 OTLP writes at once at the body limit (64 MiB) | 2.0 GB (JSON) to 2.7 GB (protobuf) peak | F-anu87 |
+| the server, 16 OTLP writes at once, each an SDK's full batch (512 spans of 50 KB, 26 MB) | 1.0 to 1.3 GB peak (HTTP JSON, gRPC, HTTP protobuf) | F99, `results/anu87-sdk-batch/` |
+| the server, 16 OTLP writes at once at the body limit (64 MiB) | 2.0 GB (JSON) to 2.7 GB (protobuf) peak | F99 |
 
 - The write path of one store: a writer heap of 256 MB and a write queue of 256 MB. The store keeps its write memory to about 2 to 3 times the queue plus the heap. That is a rule of the code, not a measured peak.
 - A tenant store gets 32 MB + 32 MB, so about 100 to 130 MB at most while it takes writes (by the same rule; not measured). Keep `--max-open-tenants` under the thread limit of your system.
 - Merges in the background use memory that these limits do not cover.
-- The memory of the requests in flight has its own budget: `--ingest-memory-mb` (512) for the decodes of writes. The bodies (at most 16 at once, each at most `--max-body-bytes`) and the mapped spans are not in it: on a small machine, lower `--max-body-bytes` and `--max-mapped-bytes`. Queries have no memory budget yet ([limits.md](limits.md#server)).
+- The memory of the requests in flight has its own budget: `--ingest-memory-mb` (512) for the decodes of writes. The bodies (at most 16 at once, each at most `--max-body-bytes`) and the mapped spans are not in it: 16 full SDK batches of 50 KB model calls at once take about 1.3 GB, and 16 bodies of 64 MiB about 2.7 GB (F99). On a small machine (or a container with 1 GB of memory), lower the SDK's batch (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, for example 128) together with `--max-body-bytes` and `--max-mapped-bytes`: a `--max-body-bytes` below the SDK's full batch refuses that batch with `413`, and the SDK does not send it again. Queries have no memory budget yet ([limits.md](limits.md#server)).
 - Memory of an import: `--memory-mb`, with measured peaks in [`crates/server/README.md`, "Import old traces"](../../crates/server/README.md#import-old-traces).

@@ -242,7 +242,7 @@ fn the_json_count_is_not_below_the_decode() {
         ("array attributes: 1 array of 100 ints, 15 MiB", int_array_100_span, 15 << 20),
         ("array attributes: 10 arrays of 3 strings, 16 MiB", str_arrays_span, (16 << 20) - 8192),
         // ANU-87: an SDK's full batch of model calls of 50 KB (512 spans), and the same spans up to the body limit of
-        // 64 MiB (D-anu87): both fit the default budget, as JSON and as protobuf.
+        // 64 MiB (D341): both fit the default budget, as JSON and as protobuf.
         ("GenAI messages, 50 KB spans, 24 MiB (an SDK batch of 512 spans of 50,000 bytes of text)", messages_span, 512 * 50_000),
         ("GenAI messages, 50 KB spans, 64 MiB", messages_span, (64 << 20) - (128 << 10)),
     ] {
