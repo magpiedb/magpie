@@ -94,8 +94,13 @@ pub mod testing {
     }
 
     /// Deletes every object under the prefix of `b`: the cleanup of a test run on a bucket that was there
-    /// before. Returns how many objects it deleted.
+    /// before. Returns how many objects it deleted. Refuses a `Bucket` with no prefix, before any request:
+    /// "everything under the prefix" would be every object of the bucket (a test run with `S3_TEST_PREFIX=/`
+    /// once deleted the objects of someone else that way, F88).
     pub fn delete_all_under(b: &crate::Bucket) -> crate::Res<usize> {
+        if b.has_no_prefix() {
+            return Err(format!("{}: this bucket has no prefix: a cleanup of everything under it would delete every object of the bucket. Refused.", b.url).into());
+        }
         let keys: Vec<String> = b.list("")?.into_iter().map(|o| o.key).collect();
         b.delete(&keys)?;
         Ok(keys.len())
@@ -206,6 +211,8 @@ pub struct Bucket {
     pub url: String,
     rt: Option<tokio::runtime::Runtime>,
     wire: Arc<Wire>,
+    /// The environment has no credentials: `object_store` then asks the machine for its role.
+    asks_the_machine: bool,
 }
 
 impl Drop for Bucket {
@@ -259,6 +266,35 @@ fn root_of(url: &str, prefix: &str) -> Res<Key> {
     Ok(key)
 }
 
+/// What is wrong with the AWS variables, by the fixed texts of `object_store`'s builder (`aws/builder.rs`,
+/// `config.rs`). A fixed text of this crate: never a value of a variable.
+fn config_fault(text: &str) -> &'static str {
+    if text.contains("Missing SecretAccessKey") {
+        "AWS_ACCESS_KEY_ID is set and AWS_SECRET_ACCESS_KEY is not"
+    } else if text.contains("Missing AccessKeyId") {
+        "AWS_SECRET_ACCESS_KEY is set and AWS_ACCESS_KEY_ID is not"
+    } else if text.contains("as boolean") {
+        "a variable that must be true or false holds another value (AWS_ALLOW_HTTP, AWS_VIRTUAL_HOSTED_STYLE_REQUEST, AWS_UNSIGNED_PAYLOAD, AWS_SKIP_SIGNATURE, AWS_S3_EXPRESS, AWS_IMDSV1_FALLBACK, AWS_SSE_BUCKET_KEY_ENABLED)"
+    } else if text.contains("as Duration") || text.contains("as usize") || text.contains("as u32") {
+        "a variable that must be a time or a number holds another value (AWS_TIMEOUT, AWS_CONNECT_TIMEOUT and the like)"
+    } else if text.contains("ncryption") {
+        "the encryption variables do not fit (AWS_SERVER_SIDE_ENCRYPTION, AWS_SSE_KMS_KEY_ID, AWS_SSE_CUSTOMER_KEY_BASE64)"
+    } else if text.contains("url") || text.contains("Url") || text.contains("URL") {
+        "an endpoint is no URL (--s3-endpoint, AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_S3)"
+    } else {
+        "one of the AWS_ variables has a value that cannot be used"
+    }
+}
+
+/// True: the environment names credentials in one of the ways that `object_store` reads before it asks the
+/// machine (keys, a web identity, the two container forms). `set`: is this variable set and not empty?
+fn credentials_in(set: impl Fn(&str) -> bool) -> bool {
+    (set("AWS_ACCESS_KEY_ID") && set("AWS_SECRET_ACCESS_KEY"))
+        || (set("AWS_WEB_IDENTITY_TOKEN_FILE") && set("AWS_ROLE_ARN"))
+        || set("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")
+        || set("AWS_CONTAINER_CREDENTIALS_FULL_URI")
+}
+
 /// Directory buckets (S3 Express One Zone) are refused (S14): they have their own endpoints, sign in with
 /// sessions and list in another way, and no test of Magpie ran on one. Every directory bucket has a name of the
 /// form `<name>--<zone id>--x-s3` (AWS, "Directory bucket naming rules"); `AWS_S3_EXPRESS` turns the mode of
@@ -291,9 +327,20 @@ impl Bucket {
         }
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).thread_name("magpie-s3").enable_all().build()?;
         let url = if prefix.is_empty() { format!("s3://{bucket}") } else { format!("s3://{bucket}/{prefix}") };
-        // An error of the builder names a setting, never a key's value; it is still cut to a fixed text.
-        let s3 = b.build().map_err(|e| format!("the S3 client could not be made from the AWS variables of the environment ({})", redact::s3("configure", &e).kind))?;
-        Ok(Arc::new(Bucket { s3: Arc::new(s3), root, prefix_len: prefix.len(), url, rt: Some(rt), wire }))
+        // An error of the builder can hold a value of a variable: only a fixed text of this crate is shown.
+        let s3 = b.build().map_err(|e| format!("the S3 client could not be made from the AWS variables of the environment: {}", config_fault(&e.to_string())))?;
+        let asks_the_machine = !credentials_in(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
+        Ok(Arc::new(Bucket { s3: Arc::new(s3), root, prefix_len: prefix.len(), url, rt: Some(rt), wire, asks_the_machine }))
+    }
+
+    /// A list is the first request of every start. With no credentials in the environment, `object_store` first
+    /// asks the machine for its role (the instance metadata service), and a failure there looks like a failure
+    /// of the list ("could not connect"). Say so: it is the most likely mistake of a first run.
+    fn with_hint(&self, f: S3Failure) -> Box<dyn std::error::Error + Send + Sync> {
+        if self.asks_the_machine && f.status.is_none() {
+            return format!("{f}. The environment has no credentials (AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or the variables of a role), so the role of this machine was asked for first: the request may have failed there. Set the two variables, or run where a role sets its own.").into();
+        }
+        Box::new(f)
     }
 
     /// Runs a request of `s3()` to its end on the calling thread.
@@ -311,6 +358,11 @@ impl Bucket {
         self.key(&format!("manifest/{n:020}.json"))
     }
 
+    /// True: the store is at the top of the bucket.
+    pub fn has_no_prefix(&self) -> bool {
+        self.root.as_ref().is_empty()
+    }
+
     /// The requests that this `Bucket` sent so far, each try counted (`wire`).
     pub fn wire(&self) -> &Arc<Wire> {
         &self.wire
@@ -324,7 +376,7 @@ impl Bucket {
             "probe" => "LIST probe",
             _ => "LIST",
         };
-        let listed: Vec<_> = self.block(self.s3.list(Some(&self.key(dir))).try_collect()).map_err(redact::on(what))?;
+        let listed: Vec<_> = self.block(self.s3.list(Some(&self.key(dir))).try_collect()).map_err(|e| self.with_hint(redact::s3(what, &e)))?;
         let root = self.root.as_ref();
         let mut out = Vec::with_capacity(listed.len());
         for o in listed {
@@ -554,6 +606,36 @@ mod tests {
             let b = Bucket::open(url, Some("http://127.0.0.1:9")).unwrap();
             let e = testing::delete_all_under(&b).expect_err(url).to_string();
             assert!(e.contains("no prefix") && !e.contains("S3 request failed"), "{url}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_aws_variable_is_named_and_its_value_is_not_shown() {
+        // The texts of `object_store` 0.14.2 (`aws/builder.rs`, `config.rs`), with a value that must not show.
+        for (text, names) in [
+            ("Generic S3 error: Missing SecretAccessKey", "AWS_SECRET_ACCESS_KEY is not"),
+            ("Generic S3 error: Missing AccessKeyId", "AWS_ACCESS_KEY_ID is not"),
+            ("Generic Config error: failed to parse \"canary-value\" as boolean", "AWS_ALLOW_HTTP"),
+            ("Generic Config error: failed to parse \"canary-value\" as Duration", "AWS_TIMEOUT"),
+            ("Generic S3 error: Unable parse source url. Url: canary-value, Error: relative URL without a base", "AWS_ENDPOINT_URL"),
+            ("Generic S3 error: Invalid encryption type: canary-value. Valid values are ...", "AWS_SERVER_SIDE_ENCRYPTION"),
+            ("something new with canary-value", "one of the AWS_ variables"),
+        ] {
+            let shown = config_fault(text);
+            assert!(shown.contains(names) && !shown.contains("canary"), "{text:?} gave {shown:?}");
+        }
+    }
+
+    #[test]
+    fn credentials_in_the_environment_are_seen_as_object_store_reads_them() {
+        let with = |names: &'static [&'static str]| credentials_in(move |n| names.contains(&n));
+        assert!(with(&["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]));
+        assert!(with(&["AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN"]));
+        assert!(with(&["AWS_CONTAINER_CREDENTIALS_RELATIVE_URI"]) && with(&["AWS_CONTAINER_CREDENTIALS_FULL_URI"]));
+        // Half a pair, a profile, a token alone: the machine is asked.
+        for names in [&[][..], &["AWS_ACCESS_KEY_ID"], &["AWS_SECRET_ACCESS_KEY"], &["AWS_ROLE_ARN"], &["AWS_PROFILE"], &["AWS_SESSION_TOKEN"]] {
+            let names: Vec<&'static str> = names.to_vec();
+            assert!(!credentials_in(|n| names.contains(&n)), "{names:?}");
         }
     }
 

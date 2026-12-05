@@ -184,12 +184,22 @@ impl Env {
     /// process is started, and no key is set: the servers and this process read the AWS variables of the caller.
     fn external(bucket: String, planted: Option<String>) -> Res<Env> {
         let endpoint = std::env::var("S3_TEST_ENDPOINT").ok().filter(|e| !e.is_empty());
-        let root = std::env::var("S3_TEST_PREFIX").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| format!("magpie-s3-tests-{}-{}", magpie_s3::now_ms(), std::process::id()));
-        let env = Env { endpoint, bucket, root: format!("{}/", root.trim_matches('/')), work: work_dir()?, minio: None, planted };
+        // The run deletes everything under its prefix at its end. So the prefix must name a folder of the bucket
+        // (never the bucket itself: `/` once deleted the objects of someone else, F88), and nothing may be under
+        // it yet (it would be deleted with the rest).
+        let root = match std::env::var("S3_TEST_PREFIX") {
+            Ok(given) => {
+                let root = given.trim_matches('/').to_string();
+                ensure!(!root.is_empty(), "S3_TEST_PREFIX={given:?} names no prefix. The run deletes everything under its prefix at its end: with no prefix that is every object of the bucket. Give a prefix that is new, or leave the variable out (the run then makes a new one).");
+                root
+            }
+            Err(_) => format!("magpie-s3-tests-{}-{}", magpie_s3::now_ms(), std::process::id()),
+        };
+        let env = Env { endpoint, bucket, root: format!("{root}/"), work: work_dir()?, minio: None, planted };
         // One real request before the first test: a wrong key, region or bucket shows here, with the error of
         // the service, and not as 13 tests that fail.
-        let probe = env.bucket("first-look")?;
-        probe.manifests().map_err(|e| format!("the bucket of S3_TEST_BUCKET cannot be listed: {e}"))?;
+        let under = env.bucket("")?.list("").map_err(|e| format!("the bucket of S3_TEST_BUCKET cannot be listed: {e}"))?;
+        ensure!(under.is_empty(), "the prefix of the run (S3_TEST_PREFIX, {root:?}) holds {} objects already. The run deletes everything under its prefix at its end: give a prefix that is new.", under.len());
         Ok(env)
     }
 
@@ -217,6 +227,7 @@ impl Env {
     /// Deletes every object under the prefix of the run. Only for a bucket that was there before: the MinIO of
     /// the tests goes with its folder. Returns how many objects it deleted.
     fn sweep(&self) -> Res<usize> {
+        ensure!(!self.root.trim_matches('/').is_empty(), "the run has no prefix of its own: nothing is deleted");
         let mut deleted = 0;
         for round in 0..20 {
             // What a server that was killed had sent can still arrive: look again until nothing is left.
