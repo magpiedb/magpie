@@ -145,6 +145,20 @@ Postgres and ParadeDB cannot load `real-wildchat`: 4 of its 454,445 spans hold t
 - Resume: run only the steps that did not pass, into a NEW results folder: `RESULTS=$PWD/results/fair-resume-<date> ONLY="<harness:variant> ..." bench/run-fair.sh <profile> <part>`. The stopped part's manifest stays NOT publishable (its `NOT_RUN` steps). A table may join the two folders only when both ran back to back in one quiet session (F21); otherwise run the whole part again.
 - The gate stopped the run (`NOT QUIET` in the log): something else runs. Find it, stop it, and start the part again.
 
+## On one EC2 machine (Linux), 2026-12-05
+
+The race can run on a dedicated cloud machine instead of the laptop (Anurag's yes of 2026-12-05): `bench/ec2/fair.sh` (the safe setup of `bench/ec2/aws.sh`, F95): us-east-1, ONE on-demand m7gd.4xlarge (16 vCPU Graviton3, 64 GiB, 950 GB local NVMe), no inbound port (Systems Manager only), a role that reads `fair-aws/<run>/in/` and writes `fair-aws/<run>/out/` of the test bucket and nothing else, terminate on shutdown and a 10-hour dead-man switch, `down` deletes everything and writes its proof. `bench/ec2/fair-user-data.sh` gives the machine the laptop's tools (Node 24.11.0 with SQLite 3.50.4, pnpm 10.33.0, uv 0.11.29, Python 3.12 for chDB, rustc 1.99.1), Docker (native, its data on the NVMe disk, `vm.max_map_count` 2000000 for Elasticsearch and Doris), the code as a git bundle (no GitHub token on the machine), the data sets (`bench/gen.mjs` with the macOS word list: the same bytes as the laptop's, checked by sha256; real-wildchat through the private bucket, deleted at the end) and every pinned image by digest (the same linux/arm64 images as on the Mac).
+
+What changes on Linux (`bench/fair-host.mjs`, fail closed; tests LX in `bench/fair-test.mjs`):
+
+- The power check: no battery at all (`/sys/class/power_supply` must be readable and hold no supply of type Battery): a server. A Linux laptop is refused.
+- The gate reads `/proc/loadavg` and `MemAvailable` of `/proc/meminfo`; the rule is the same (a timed step starts under a 1-minute load of 2).
+- Docker is a service there, not a VM: the in-process part needs no container running (`docker ps -q` empty, and a `docker ps` that fails is refused) instead of Docker off. The docker part needs the same, as on the Mac.
+- The manifest names the machine: `host.machine` (the EC2 instance type, the Mac model), `host.platform`, `host.power`.
+- The result notes say what is true where the run was: a Docker engine's fsync is the host kernel's on a bind mount of the local disk (no VM, no virtiofs); SQLite's `fullfsync`, DuckDB's `fsync_mode=FULL`, Rust's `sync_data` and Magpie's syncs are `fsync`/`fdatasync` on Linux (`F_FULLFSYNC` exists only on macOS).
+- The server lane is the harness default, `SERVER_MEM=6g SERVER_CPUS=8` per container, on a machine of 16 vCPU and 64 GiB: no VM sits between Docker and the machine. The in-process engines run with no cap, as on the laptop. Embedded and server engines stay two groups.
+- Results: `results/fair/<machine>-<date>/` (pinned lane), `results/fair-latest/<machine>-<date>/`, `results/fair-doris/<machine>-<date>/`. A run on one machine type compares only with runs on the same type, back to back (F21).
+
 ## How a run is kept clean (`bench/run-fair.sh`)
 
 - **Builds first.** Magpie, Tantivy and the chDB venv are built before the first step; the harnesses then skip their own build (`FAIR_PREBUILT=1`). DuckDB's `INSTALL fts` runs before its load timer; `LOAD fts` is timed.

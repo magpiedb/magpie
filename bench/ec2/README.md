@@ -20,3 +20,7 @@ node bench/ec2/summary.mjs $NOTES/out $NOTES/state.env > summary.json
   `/v1/export` against the data), `mapping.mjs` (what the GenAI mapping makes of a data span).
 - `wire` of a server on EC2 also counts the requests for the role's keys (`crates/s3/AGENTS.md`).
 - A new AWS account can refuse the first launch with `PendingVerification`: `aws.sh launch` tries again.
+
+## The fair race on EC2 (`fair.sh`, 2026-12-05)
+
+`bench/ec2/fair.sh` runs `bench/run-fair.sh` on ONE m7gd.4xlarge with the same safe setup (bench/FAIR-RUN.md "On one EC2 machine"): `BRANCH=<branch> [EXTRA_REFS=<more branches>] bench/ec2/fair.sh up`, `wait-ssm`, `ssm '<shell>'`, `push <name> <file>` (a new bundle or a job script for the machine), `fetch <dir>`, `cost`, and ALWAYS `down` (deletes the instance, profile, role, security group and every object of the run's prefix, also the private data set, and writes `cleanup-proof.txt`). The first boot (`fair-user-data.sh`) sets a 10-hour dead-man switch.
