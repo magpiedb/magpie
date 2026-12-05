@@ -92,6 +92,7 @@ pub(crate) struct Loaded {
     /// The count of the step of publication: what the load holds when it returns, and what its summary takes while
     /// it is made. Publication must hold no more (the tests compare with this, not with `peak`: a check of the second
     /// pass asks for room for a moment that publication does not use).
+    #[cfg_attr(not(test), allow(dead_code))] // read by the unit tests only: a build without them must not warn
     pub publish: usize,
 }
 

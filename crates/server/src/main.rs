@@ -12,12 +12,22 @@ use magpie_server::{genai, import, serve, Server};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+/// The one line after the reason of a wrong flag (user review F8: the whole usage after it hid the reason).
+const HINT: &str = "Run `magpie-server --help` for every flag.";
+
+/// `--version`: the build, and the store format it reads and writes.
+fn version() -> String {
+    format!("magpie-server {} (store format {}, GenAI mapping v{})", env!("CARGO_PKG_VERSION"), magpiedb::internals::SCHEMA_VERSION, genai::MAPPING_VERSION)
+}
+
 const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-dir <directory>
                      | --s3 <s3://bucket/prefix> --read-only --cache-dir <directory>
   [--auth keys --keys-file <path>]  API keys on every request; the key decides the tenant (required: --auth, with
                                     --tenants-dir)
   [--auth trusted-header]        tenants: trust x-magpie-tenant (only behind a proxy that authenticates callers)
-  [--tls-cert <pem> --tls-key <pem>]  TLS on both ports
+  [--tls-cert <pem> --tls-key <pem>]  TLS on both ports. The server's certificate (the first of the file) not valid
+                                 now stops the start; one that ends within 30 days (or a third of its time), or
+                                 another certificate of the file that is not valid, gets a warning
   [--no-ui]                      do not serve the read-only web viewer at / (default: served on the HTTP port)
   [--max-open-tenants 100]       tenants: stores open at once; the one used longest ago closes first
   [--tenant-idle-secs 300]       tenants: a store not used this long closes
@@ -34,16 +44,16 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--max-body-bytes 16777216]    largest request body, before and after gzip decoding
   [--header-timeout 30s]         HTTP: the headers of a request must arrive in this time; an idle keep-alive
                                  connection is closed after it (ms, s, m, h or d)
-  [--body-timeout 60s]           a request body must arrive in this time after its headers (HTTP: 408; gRPC: the
-                                 whole export, CANCELLED)
+  [--body-timeout 60s]           a request body must arrive in this time after its headers (OTLP over HTTP: 503
+                                 with Retry-After; other routes: 408; gRPC: the whole export, DEADLINE_EXCEEDED)
   [--max-connections 1024]       connections at a time, on each port; the next one waits until one closes
   [--grpc-max-connection-age 10m]  a gRPC connection is asked to close (GOAWAY) after this time; the requests in
                                  progress end, clients open a new one (a gRPC connection must send its first
                                  request within --header-timeout)
   [--allowed-host <name>]        answer requests sent to this host name too (Host, gRPC :authority); again for
-                                 more. With no keys on a loopback address the server answers only to localhost
-                                 and loopback addresses; this flag turns that check on for any address (README:
-                                 Host names)
+                                 more. With no keys on a loopback address the server answers only to localhost and
+                                 IP addresses; with no keys this flag turns that check on for any address. With
+                                 keys there is no check (README: Host names)
   [--ingest-memory-mb 512]       what the decodes of the writes in flight may take at once; a request that
                                  alone would take more: 413 / RESOURCE_EXHAUSTED (README: Limits)
   [--max-list-items 10000]       most items of one list of a request (OTLP attributes, events, links, values; a
@@ -84,12 +94,15 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
                                  that live ingest gives it
          [--mask <json file>]    the mask policy of the server, so old traces are masked as live ingest masks them
          [--pieces]              keep a repeated piece of a long text once (a pointer), as the server's --pieces
+   or: magpie-server --version   the build and the store format it reads
    or: magpie-server mask-test --mask <json file>
                                  reads a text on the standard input and prints it masked (stdout) and the count of
                                  matches per rule (stderr, JSON). Stores nothing";
 
 /// How often the key file is read again.
 const KEYS_RELOAD: Duration = Duration::from_secs(2);
+/// How often a running server looks at the dates of its TLS certificate.
+const CERT_CHECK: Duration = Duration::from_secs(3600);
 /// Retention: how often the stores of tenants with no requests are opened, so they drop their old spans too.
 const RETENTION_VISIT: Duration = Duration::from_secs(3600);
 
@@ -146,6 +159,9 @@ struct Args {
     ui: bool,
 }
 
+/// What `--http-addr` and `--grpc-addr` take (a host name is not looked up).
+const ADDR: &str = "must be an IP address and a port, such as 127.0.0.1:4318 or 0.0.0.0:4318 (not a host name)";
+
 /// Flags that take no value.
 const SWITCHES: [&str; 4] = ["--read-only", "--s3-take-over", "--pieces", "--no-ui"];
 
@@ -157,13 +173,18 @@ fn span(s: &str) -> Result<Duration, String> {
     }
 }
 
-/// `(flag, value)` pairs, from `--flag value` or `--flag=value`. `-h`/`--help` prints the usage and exits.
+/// `(flag, value)` pairs, from `--flag value` or `--flag=value`. `-h`/`--help` prints the usage and exits;
+/// `-V`/`--version` the version.
 fn flags(args: impl Iterator<Item = String>) -> Result<Vec<(String, String)>, String> {
     let mut it = args;
     let mut out = Vec::new();
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             println!("{USAGE}");
+            std::process::exit(0);
+        }
+        if arg == "-V" || arg == "--version" {
+            println!("{}", version());
             std::process::exit(0);
         }
         out.push(match arg.split_once('=') {
@@ -349,7 +370,14 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
     // The store first: a second writer on the directory (a running server) is refused here, before any work.
     let store = match Store::open(&a.dir, Options { prices, mask, pieces: a.pieces, ..import::store_options(a.memory, a.durability) }) {
         Ok(s) => s,
-        Err(e) => return fail(format!("cannot open store {}: {e}. (A server on the same store must be stopped for an import.)", a.dir.display())),
+        Err(e) => {
+            // The hint about a server only when a writer holds the store (user review F8: it came after every
+            // reason, with two dots).
+            let e = e.to_string();
+            let held = e.contains("another writer has this store open");
+            let hint = if held { " A server on the same store must be stopped for an import." } else { "" };
+            return fail(format!("cannot open store {}: {}.{hint}", a.dir.display(), e.trim_end_matches('.')));
+        }
     };
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut opts = import::Options::new(a.format, a.memory, &a.temp);
@@ -463,8 +491,8 @@ fn parse_args() -> Result<Args, String> {
             }
             "--max-open-tenants" => a.max_open = value.parse().map_err(|e| bad(&e))?,
             "--tenant-idle-secs" => a.idle = Duration::from_secs(value.parse().map_err(|e| bad(&e))?),
-            "--http-addr" => a.http = value.parse().map_err(|e| bad(&e))?,
-            "--grpc-addr" => a.grpc = value.parse().map_err(|e| bad(&e))?,
+            "--http-addr" => a.http = value.parse().map_err(|_| bad(&ADDR))?,
+            "--grpc-addr" => a.grpc = value.parse().map_err(|_| bad(&ADDR))?,
             "--max-body-bytes" => a.max_body = value.parse().map_err(|e| bad(&e))?,
             "--max-spans-per-request" => a.max_spans = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
             "--max-list-items" => a.max_list = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
@@ -593,7 +621,7 @@ async fn main() -> ExitCode {
         return match keygen(std::env::args().skip(2)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("magpie-server: {e}\n{USAGE}");
+                eprintln!("magpie-server: {e}\n{HINT}");
                 ExitCode::from(2)
             }
         };
@@ -611,7 +639,7 @@ async fn main() -> ExitCode {
         return match import_args(std::env::args().skip(2)) {
             Ok(a) => import_cmd(a).await,
             Err(e) => {
-                eprintln!("magpie-server: {e}\n{USAGE}");
+                eprintln!("magpie-server: {e}\n{HINT}");
                 ExitCode::from(2)
             }
         };
@@ -619,7 +647,7 @@ async fn main() -> ExitCode {
     let a = match parse_args() {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("magpie-server: {e}\n{USAGE}");
+            eprintln!("magpie-server: {e}\n{HINT}");
             return ExitCode::from(2);
         }
     };
@@ -644,6 +672,28 @@ async fn main() -> ExitCode {
             }
         },
     };
+    // The dates of the certificate (D-ur-5): the server's own (the first of the file) not valid now stops the start;
+    // ending soon is a warning. Any other certificate of the file only warns (review of the branch, M1).
+    if let (Some(t), Some((cert, _))) = (&tls, &a.tls) {
+        for w in tls::others(&t.others, &cert.display().to_string(), tls::now()) {
+            eprintln!("magpie-server: {w}");
+        }
+        match t.valid {
+            None => eprintln!("magpie-server: WARNING: the dates of the TLS certificate {} could not be read: the server cannot warn before it expires", cert.display()),
+            Some(v) => match tls::judge(v, tls::now()) {
+                Err(e) => {
+                    eprintln!("magpie-server: {}: {e}", cert.display());
+                    return ExitCode::FAILURE;
+                }
+                Ok(warning) => {
+                    eprintln!("magpie-server: TLS certificate {}: valid until {}", cert.display(), import::iso(v.until.saturating_mul(1000)));
+                    if let Some(w) = warning {
+                        eprintln!("magpie-server: {w}");
+                    }
+                }
+            },
+        }
+    }
     let prices = match a.prices.as_deref().map(magpie_server::prices).transpose() {
         Ok(p) => p,
         Err(e) => {
@@ -727,6 +777,36 @@ async fn main() -> ExitCode {
                     Ok(Ok(Some(n))) => eprintln!("magpie-server: key file changed, {n} keys"),
                     Ok(Err(e)) => eprintln!("magpie-server: {e}. The keys from before stay in use."),
                     _ => {}
+                }
+            }
+        });
+    }
+    if let (Some(t), Some((cert, _))) = (&tls, &a.tls) {
+        // The certificates are read at the start only: say it while it runs too. The server's own: when it ends soon
+        // (once a day) and when it has ended (once an hour). The others of the file: once a day.
+        let (leaf, others, file) = (t.valid, t.others.clone(), cert.display().to_string());
+        tokio::spawn(async move {
+            let mut last: Option<(std::time::Instant, bool)> = None;
+            let mut last_others: Option<std::time::Instant> = None;
+            loop {
+                tokio::time::sleep(CERT_CHECK).await;
+                let lines = tls::others(&others, &file, tls::now());
+                if !lines.is_empty() && last_others.is_none_or(|t| t.elapsed() >= Duration::from_secs(86_400)) {
+                    for l in &lines {
+                        eprintln!("magpie-server: {l}");
+                    }
+                    last_others = Some(std::time::Instant::now());
+                }
+                let Some(v) = leaf else { continue };
+                let (line, expired) = match tls::judge(v, tls::now()) {
+                    Ok(None) => continue,
+                    Ok(Some(w)) => (w, false),
+                    Err(e) => (format!("ERROR: {e}"), true),
+                };
+                let every = if expired { CERT_CHECK } else { Duration::from_secs(86_400) };
+                if last.is_none_or(|(t, was)| was != expired || t.elapsed() >= every) {
+                    eprintln!("magpie-server: {line}");
+                    last = Some((std::time::Instant::now(), expired));
                 }
             }
         });
@@ -815,7 +895,7 @@ async fn main() -> ExitCode {
                 serve::http(serve::Capped::new(http, a.max_connections), http_srv.http(), a.header_timeout, stopped()).await;
                 Ok(())
             }
-            Some(config) => match TlsListener::capped(http, config, a.max_connections) {
+            Some(config) => match TlsListener::capped(http, config, a.max_connections, "HTTP") {
                 Ok(l) => {
                     serve::http(l, http_srv.http(), a.header_timeout, stopped()).await;
                     Ok(())
@@ -834,7 +914,7 @@ async fn main() -> ExitCode {
                 serve::grpc(serve::Capped::new(grpc, a.max_connections), router, a.header_timeout, a.grpc_max_age, stopped()).await;
                 Ok(())
             }
-            Some(config) => match TlsListener::capped(grpc, config, a.max_connections) {
+            Some(config) => match TlsListener::capped(grpc, config, a.max_connections, "gRPC") {
                 Ok(l) => {
                     serve::grpc(l, router, a.header_timeout, a.grpc_max_age, stopped()).await;
                     Ok(())

@@ -1,0 +1,30 @@
+---- prim::tests::every_primitive_is_charged_its_work stdout ----
+
+thread 'prim::tests::every_primitive_is_charged_its_work' (76979770) panicked at crates/core/src/prim.rs:645:9:
+the open of a blockwise-linear column of 59 blocks charged 123 steps, its work is 300
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+---- the_dictionary_of_trace_ids_is_charged_its_work stdout ----
+
+thread 'the_dictionary_of_trace_ids_is_charged_its_work' (76981701) panicked at crates/core/tests/fuel.rs:123:5:
+KEYS charged 1873 steps for a walk of 20001 entries and 240004 key bytes
+TEXT charged 4076 steps, the work of the largest block is 8024
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+---- no_read_before_its_charge stdout ----
+
+thread 'no_read_before_its_charge' (76981700) panicked at crates/core/tests/fuel.rs:154:5:
+299 reads before their charge, the first:
+fuel 2197: 2 reads of Offsets, 0 paid
+fuel 2197: 3 reads of Head, 0 paid
+fuel 4194: 1 reads of Directory, 0 paid
+fuel 4194: 4 reads of Offsets, 0 paid
+fuel 4194: 3 reads of Head, 0 paid
+fuel 6191: 1 reads of Directory, 0 paid
+
+
+failures:
+    no_read_before_its_charge
+    the_dictionary_of_trace_ids_is_charged_its_work
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.28s
+
+error: test failed, to rerun pass `-p magpiedb --test fuel`

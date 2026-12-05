@@ -56,6 +56,21 @@ def filled():
 
 
 class StoreTest(unittest.TestCase):
+    def test_a_lone_surrogate_is_stored_as_the_replacement_character(self):
+        # User review F1: a str with half of a UTF-16 surrogate pair (from a JS client, or `surrogatepass`): json.dumps
+        # writes it as an escape. Before, the whole call was refused ("expected an array of span objects: unexpected
+        # end of hex escape"). Now the half is U+FFFD and every span of the call is stored.
+        with Store.open(new_dir(), **QUIET) as s:
+            many = [{"traceId": "cut", "spanId": f"s{i}", "kind": "model_generation", "startedAt": i, "input": f"ok {i}"} for i in range(21)]
+            many[7]["input"] = "Your parcel is on its way now \ud83d"
+            many[8]["attributes"] = {"note": "bad \ud800 text", "k\udc00": "\ud83d\ude00"}
+            self.assertEqual(s.write(many), 21)
+            s.commit()
+            got = {x["spanId"]: x for x in s.get_trace("cut")}
+            self.assertEqual(len(got), 21)
+            self.assertEqual(got["s7"]["input"], "Your parcel is on its way now \ufffd")
+            self.assertEqual(got["s8"]["attributes"], {"note": "bad \ufffd text", "k\ufffd": "\U0001F600"})
+
     def test_open_write_commit_counts_get_trace_returns_every_field(self):
         with filled() as s:
             self.assertEqual(s.span_count(), 7)

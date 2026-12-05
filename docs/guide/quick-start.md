@@ -39,7 +39,7 @@ magpie-server: store ./traces, 0 spans; no API keys; no price table; no mask pol
 - `./traces` is the store: one folder that holds all the data. The server makes it.
 - Port 4318 takes OTLP over HTTP and the query API. Port 4317 takes OTLP over gRPC.
 - By default the server listens on `127.0.0.1` only, and has no API keys. Before you open it to other machines, read [operations.md](operations.md).
-- The server also serves a read-only viewer at `http://127.0.0.1:4318/`.
+- The server also serves a read-only viewer at `http://127.0.0.1:4318/` ([the viewer](#the-viewer), below).
 - Ctrl-C stops the server. It closes the store. The data stays in `./traces`.
 
 ## 3. Send a trace
@@ -142,6 +142,17 @@ curl -s localhost:4318/v1/traces/5b8efff798038103d269b633813fc60c | head -c 300;
 Every query type, with examples: [queries.md](queries.md).
 
 <!-- check: stop -->
+
+## The viewer
+
+Open `http://127.0.0.1:4318/` in a browser (the server of step 2). With the trace of step 3:
+
+- The list shows 1 trace, `chat gpt-4o`, with a red dot: one of its steps failed. Above the table, the numbers of the traces in the list: failed, typical time, the slow 1 in 20, tokens, cost, and bars of the traces in time.
+- Type `"refund policy"` in the search box and press Enter: "1 match your search", and the phrase is marked yellow. The box also takes `refu*` (a word that starts so), `*fund*` (a piece of a word), `model:gpt-4o`, `user:user-7` and `is:error`. `+ Filter` adds the same as chips; the chip on the left picks a time range.
+- Click the trace: its steps as a tree on a time axis (the failed tool call is red), and the selected step: its input and answer (tab Messages), the step as JSON (Raw), every field and attribute (Attributes). The box "Find in this span" marks every hit; Enter goes to the next one.
+- "Sessions" at the top lists the conversations. The top right shows the size of the store; the round switch there picks light or dark (default: as your system).
+
+The viewer only reads: it calls the query API, never a route that writes. With `--auth keys` it asks for a key with the `read` right and keeps it in that browser tab only. `--no-ui` turns it off. More: the server README, ["Viewer"](../../crates/server/README.md#viewer).
 
 ## 5. Or: the library in your app
 

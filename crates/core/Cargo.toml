@@ -1,12 +1,28 @@
 [package]
 name = "magpiedb"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "Embedded store for AI-agent traces: full-text search, whole-trace queries and sums in one engine."
-exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md"]  # instruction files for coding agents: not part of the package
+readme = "README.md"
+keywords = ["tracing", "observability", "llm", "agents", "full-text-search"]
+categories = ["database-implementations", "development-tools::debugging"]
+# Not in the package: the instruction files for coding agents, the tests and the build script. The tests need the
+# files of the repo (`testdata/stores`) and a dev-dependency of the crate on itself with a test feature, which
+# `cargo publish` takes out: from the package they could not run. The build script (`build.rs`) sets the cfg
+# `magpiedb_repo`, without which the crate refuses its test features (below): out of the package, a build from
+# crates.io never has it (D340). `cargo package --list -p magpiedb` shows what goes in; `.github/package-check.sh`
+# builds against the package as a user of crates.io would.
+exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md", "tests/", "/build.rs"]
 
 [features]
+# The three features below are for the tests of this repository only. Cargo cannot leave a feature out of the
+# published package, so the crate refuses each of them unless the cfg `magpiedb_repo` is set (`compile_error!` in
+# `src/lib.rs`), and only `build.rs`, which is not in the package, sets it (D340). A user of crates.io who turns one
+# on gets a compile error, never test behaviour.
+#
 # For runs of whole test suites only, never in a release (`.github/release-check.sh` refuses a library built with
 # it): `Options::default().pieces` is true and every store cuts its long texts (`testing::PIECES_DEFAULT`).
 pieces-default = []
@@ -19,18 +35,29 @@ test-record-blocks = []
 # The tests of this crate turn it on (the dev-dependency on the crate itself, below).
 test-pieces-by-hand = []
 
+# `magpiedb_repo` is set by `build.rs` in the repository only (above). Declared here, so that a build of the
+# package, which has no build script, does not warn about it.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(magpiedb_repo)"] }
+
 [dependencies]
 tantivy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror = "2"
 crc32fast = "1"
+# The packed postings and positions files (packed.rs, D-s2-1). Already in the tree, with the same features (tantivy
+# uses it for its doc store): no new crate and no new feature.
+zstd = { version = "0.14", default-features = false }
 base64 = "0.23"
 libc = "0.2"
 # Masking of private data at write time (mask.rs). Already in the tree (tantivy uses it).
 regex = "1"
 # The table behind std's HashMap, already in the tree (tantivy uses it): `store::Big` keeps places by hash in it.
 hashbrown = { version = "0.17", default-features = false }
+# The automaton of a pattern for the fast search of `contains` and `prefix` (fast.rs `Within`): the crate that
+# Tantivy's `RegexQuery` uses, already in the tree at this version (tantivy 0.27 asks for "0.5").
+tantivy-fst = "0.5"
 
 [dev-dependencies]
 # The TESTS of this crate build `serde_json` with `raw_value` on, on purpose. Cargo turns a feature on for every

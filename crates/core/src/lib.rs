@@ -15,6 +15,16 @@
 //! # Ok::<(), magpiedb::Error>(())
 //! ```
 
+// The test features build only in the repository (D340): `build.rs`, which is not in the published package, sets
+// `magpiedb_repo`. A user of crates.io who turns one on gets this error, never test behaviour
+// (`.github/package-check.sh`).
+#[cfg(all(feature = "pieces-default", not(magpiedb_repo)))]
+compile_error!("the feature `pieces-default` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
+#[cfg(all(feature = "test-record-blocks", not(magpiedb_repo)))]
+compile_error!("the feature `test-record-blocks` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
+#[cfg(all(feature = "test-pieces-by-hand", not(magpiedb_repo)))]
+compile_error!("the feature `test-pieces-by-hand` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
+
 mod contains;
 mod cut;
 mod dir;
@@ -22,16 +32,20 @@ mod door;
 #[cfg(test)]
 mod disk;
 mod export;
+mod fast;
 #[cfg(any(test, feature = "test-pieces-by-hand"))]
 mod hand;
 mod json;
 mod load;
 mod mask;
 mod merge;
+mod narrow;
 mod owners;
+mod packed;
 mod plan;
 mod percentile;
 mod prices;
+mod prim;
 mod query;
 mod rollup;
 mod scan;
@@ -93,6 +107,13 @@ pub mod internals {
         crate::json::read(text)
     }
 
+    /// `read_json`, and the count of lone halves of UTF-16 surrogate pairs (a text cut inside an emoji: `"\ud83d"`)
+    /// that were read as U+FFFD. Every reader here (`read_json`, `plain_json`, `items`) reads them so (D-ur-1); the
+    /// server tells an OTLP client the count.
+    pub fn read_json_counted<T: serde::de::DeserializeOwned + Send>(text: &[u8]) -> serde_json::Result<(T, u64)> {
+        crate::json::read_counted(text)
+    }
+
     /// The same reader for a field of a struct of this repo that must hold JSON of a client as a `Value`:
     /// `#[serde(deserialize_with = "magpiedb::internals::plain_value")]`, or called from a function of that kind.
     pub fn plain_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<serde_json::Value, D::Error> {
@@ -119,6 +140,10 @@ pub mod internals {
         }
         Err(err)
     }
+
+    /// The format number of the stores that this build reads and writes (`store.json` `compat`, the door): for a
+    /// `--version` of a tool, and for a test that must not hold a copy of the number.
+    pub const SCHEMA_VERSION: u32 = crate::span::SCHEMA_VERSION;
 
     /// The name of the file that marks a folder as a download that did not finish: `Store::open` refuses it.
     pub use crate::store::UNFINISHED_DOWNLOAD;
@@ -148,6 +173,34 @@ pub mod internals {
     /// value is dropped; `Store::open` takes it by itself.
     pub fn writer_lock(dir: &std::path::Path) -> crate::Result<impl Sized> {
         crate::store::WriterLock::acquire(dir)
+    }
+
+    /// One index folder of a store (the store folder, or its `traces/`) as a Tantivy index, through the folder that
+    /// reads and writes its packed `.idx` and `.pos` files (packed.rs, D-s2-1), with the store's tokenizer. For tests
+    /// and tools of this repo that look into the files: `tantivy::Index::open_in_dir` on a store folder reads the
+    /// packed bytes as Tantivy's and fails. It asks the door of the store first (door.rs: the mark of a download, the
+    /// record, both commit payloads, the names in `wal/`), as every open of a store does, and refuses a store of
+    /// another number, or a folder that is no store, before Tantivy reads a file. It does not take the writer lock: a
+    /// caller that writes (a merge) holds `writer_lock` first.
+    pub fn open_index(dir: impl AsRef<std::path::Path>) -> crate::Result<tantivy::Index> {
+        let dir = dir.as_ref();
+        let root = store_folder_of(dir);
+        if let crate::door::Look::Empty = crate::door::look(root, false)? {
+            return Err(crate::Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", root.display()))));
+        }
+        let folder = tantivy::directory::MmapDirectory::open(dir).map_err(tantivy::TantivyError::from)?;
+        let index = tantivy::Index::open(crate::packed::Packed::new(folder, &crate::packed::Cache::new(crate::packed::CACHE_BYTES)))?;
+        index.tokenizers().register(crate::tokenizer::NAME, crate::tokenizer::field_analyzer());
+        Ok(index)
+    }
+
+    /// The store folder of an index folder: the folder above `traces/` when that one has the record of a store, else
+    /// the folder itself.
+    fn store_folder_of(dir: &std::path::Path) -> &std::path::Path {
+        match dir.parent() {
+            Some(up) if dir.file_name().is_some_and(|n| n == crate::store::TRACES_DIR) && up.join(crate::door::RECORD).exists() => up,
+            _ => dir,
+        }
     }
 
     /// The schema of both indexes of a store, with every field. The bench puts its own fields after these (and

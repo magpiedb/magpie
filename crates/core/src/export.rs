@@ -673,7 +673,7 @@ mod tests {
         st.write(vec![s.clone()]).unwrap();
         st.commit().unwrap();
         st.close().unwrap();
-        let index = tantivy::Index::open_in_dir(d.join("traces")).unwrap();
+        let index = crate::internals::open_index(d.join("traces")).unwrap();
         index.tokenizers().register(crate::tokenizer::NAME, crate::tokenizer::field_analyzer());
         let fs = Fields::new(&index.schema()).unwrap();
         let payload = index.load_metas().unwrap().payload.expect("a commit of the store");

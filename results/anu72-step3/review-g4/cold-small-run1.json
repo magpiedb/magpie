@@ -1,0 +1,82 @@
+{
+  "COLD_OFF": {
+    "fast counts": [],
+    "first pass after a close and an open us": 56.34375,
+    "first pass after a merge us": 40.10066666666667,
+    "first pass after a read-only refresh us": 36.33683333333333,
+    "four calls at once, us a query (wall time / all counts)": 17.763020833333332,
+    "span segments before and after the merge, and of them new": [
+      4,
+      4,
+      1
+    ],
+    "then warm us": 24.28125,
+    "then warm us, after the merge": 24.14933333333333,
+    "warm us": 22.875
+  },
+  "COLD_ON": {
+    "fast counts": [
+      [
+        "parts of the reader state made",
+        7
+      ],
+      [
+        "segments answered by the direct path (gate 4b)",
+        22
+      ],
+      [
+        "candidates tested by the direct path",
+        226
+      ],
+      [
+        "of them, an answer",
+        70
+      ],
+      [
+        "of them, no answer",
+        156
+      ],
+      [
+        "candidates with a pointer tested by holds",
+        64
+      ],
+      [
+        "positions read by the direct path",
+        286
+      ],
+      [
+        "cursors opened by the direct path",
+        368
+      ],
+      [
+        "steps spent by the direct path",
+        1443522
+      ],
+      [
+        "columns of the pieces opened (at the open: a kept part made, or a column for one query)",
+        28
+      ],
+      [
+        "kept parts of columns found (no open)",
+        78
+      ],
+      [
+        "positions files opened (at the open)",
+        3
+      ]
+    ],
+    "first pass after a close and an open us": 76.84033333333333,
+    "first pass after a merge us": 90.70483333333334,
+    "first pass after a read-only refresh us": 44.10766666666667,
+    "four calls at once, us a query (wall time / all counts)": 33.91319583333333,
+    "span segments before and after the merge, and of them new": [
+      4,
+      4,
+      1
+    ],
+    "then warm us": 21.01391666666667,
+    "then warm us, after the merge": 44.57991666666666,
+    "warm us": 23.3125
+  },
+  "answers the same": true
+}

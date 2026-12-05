@@ -519,3 +519,177 @@ async fn a_filter_nested_too_deep_gets_400() {
     }
     e.finish();
 }
+
+/// One span of OTLP/JSON as text. `trace` and `start` are JSON values (a text with its quotes); `extra` is more
+/// fields; `attrs` the items of its attributes.
+fn json_span(trace: &str, id: usize, start: &str, extra: &str, attrs: &str) -> String {
+    format!(r#"{{"traceId":{trace},"spanId":"{:016x}","name":"chat m","kind":3,"startTimeUnixNano":{start}{extra},"attributes":[{attrs}]}}"#, id + 1)
+}
+
+/// A request of 21 spans of one trace, each with the word `word` in its output: `odd(i)` is the text of span `i`
+/// when it gives one.
+fn odd_batch(trace: u8, word: &str, odd: impl Fn(usize, &dyn Fn(&str, &str, &str, &str) -> String) -> Option<String>) -> Vec<u8> {
+    let spans: Vec<String> = (0..21)
+        .map(|i| {
+            let tr = format!("\"{}\"", hexid(trace, 16));
+            let start = format!("\"{}\"", T0 + i as u64 * 1_000_000);
+            let word_attr = format!(r#"{{"key":"gen_ai.completion","value":{{"stringValue":"{word} {i}"}}}}"#);
+            let build = |t: &str, s: &str, extra: &str, attrs: &str| {
+                let t = if t.is_empty() { tr.as_str() } else { t };
+                let s = if s.is_empty() { start.as_str() } else { s };
+                let attrs = if attrs.is_empty() { word_attr.clone() } else { format!("{word_attr},{attrs}") };
+                json_span(t, i, s, extra, &attrs)
+            };
+            odd(i, &build).unwrap_or_else(|| build("", "", "", ""))
+        })
+        .collect();
+    format!(r#"{{"resourceSpans":[{{"resource":{{"attributes":[{{"key":"service.name","value":{{"stringValue":"odd"}}}}]}},"scopeSpans":[{{"scope":{{"name":"t"}},"spans":[{}]}}]}}]}}"#, spans.join(",")).into_bytes()
+}
+
+/// One odd value in an OTLP/JSON request touches only its own span (user review F1). Before, each of these was a
+/// `400` for the WHOLE request, and OTLP clients do not send a `400` again: the real JS `http/json` exporter lost
+/// all 21 spans of a batch with one text cut inside an emoji, while its protobuf exporter stored all 21. Now: a
+/// lone UTF-16 surrogate is U+FFFD and the answer counts it; `"NaN"`, `"Infinity"`, `"-Infinity"` and a number as a
+/// text are the double (the proto3 JSON mapping; stored as protobuf stores it); a value that is wrong for its field
+/// (an id that is not hex, a time that is no 64-bit count of nanoseconds, ...) refuses that one span, and the
+/// answer names the span and the field, never the value.
+#[tokio::test]
+async fn one_odd_value_in_otlp_json_touches_only_its_span() {
+    let e = env("odd-json", 16 << 20);
+    let ee = &e;
+    let send = |body: Vec<u8>| async move { ee.otlp(body, "application/json", false).await };
+    let words = |w: &str| json!({"filter": {"text": {"words": w}}});
+    let answer = |r: &(StatusCode, Option<String>, Vec<u8>)| String::from_utf8_lossy(&r.2).into_owned();
+
+    // (a) Texts cut inside an emoji, as JSON.stringify writes them: lone halves become U+FFFD and are counted; a
+    // whole pair stays.
+    let body = odd_batch(0x61, "surrogate", |i, b| match i {
+        7 => Some(b("", "", "", r#"{"key":"gen_ai.prompt","value":{"stringValue":"Your parcel is on its way now \ud83d"}}"#)),
+        8 => Some(b("", "", r#","status":{"code":2,"message":"cut \ude00"}"#, r#"{"key":"emoji","value":{"stringValue":"\ud83d\ude00"}}"#)),
+        _ => None,
+    });
+    let r = send(body).await;
+    assert_eq!(r.0, StatusCode::OK, "{}", answer(&r));
+    let resp: Value = serde_json::from_slice(&r.2).unwrap();
+    assert_eq!(resp["partialSuccess"]["rejectedSpans"], "0", "{resp}");
+    let msg = resp["partialSuccess"]["errorMessage"].as_str().unwrap();
+    assert!(msg.contains("2 characters") && msg.contains("U+FFFD"), "{msg}");
+    e.store.commit().unwrap();
+    assert_eq!(e.post("/v1/count", words("surrogate")).await.1["count"], 21);
+    let (_, t) = e.get(&format!("/v1/traces/{}", hexid(0x61, 16))).await;
+    let by_id = |id: usize| t["spans"].as_array().unwrap().iter().find(|s| s["spanId"] == format!("{id:016x}")).unwrap().clone();
+    assert_eq!(by_id(8)["input"], "Your parcel is on its way now \u{FFFD}");
+    assert_eq!((&by_id(9)["error"], &by_id(9)["attributes"]["emoji"]), (&json!("cut \u{FFFD}"), &json!("\u{1F600}")));
+
+    // (b) The doubles that JSON has no number for, as the proto3 JSON mapping writes them (the Go Collector
+    // writes NaN so), and a number as a text: stored as the same span over protobuf is stored.
+    let doubles = r#"{"key":"cache.hit_ratio","value":{"doubleValue":"NaN"}},{"key":"x.inf","value":{"doubleValue":"Infinity"}},{"key":"x.ninf","value":{"doubleValue":"-Infinity"}},{"key":"x.text","value":{"doubleValue":"0.25"}}"#;
+    let r = send(odd_batch(0x62, "doubles", |i, b| (i == 7).then(|| b("", "", "", doubles)))).await;
+    assert_eq!((r.0, answer(&r).as_str()), (StatusCode::OK, "{}"));
+    let mut sp = span(0x63, 8, None, "chat m", 0, vec![kv("cache.hit_ratio", Av::DoubleValue(f64::NAN)), kv("x.inf", Av::DoubleValue(f64::INFINITY)), kv("x.ninf", Av::DoubleValue(f64::NEG_INFINITY)), kv("x.text", Av::DoubleValue(0.25))]);
+    sp.end_time_unix_nano = 0;
+    assert_eq!(e.otlp(request(vec![sp]).encode_to_vec(), "application/x-protobuf", false).await.0, StatusCode::OK);
+    e.store.commit().unwrap();
+    assert_eq!(e.post("/v1/count", words("doubles")).await.1["count"], 21);
+    let attrs = |trace: u8, span_id: String| async move {
+        let (_, t) = ee.get(&format!("/v1/traces/{}", hexid(trace, 16))).await;
+        let s = t["spans"].as_array().unwrap().iter().find(|s| s["spanId"] == span_id).unwrap().clone();
+        ["cache.hit_ratio", "x.inf", "x.ninf", "x.text"].map(|k| s["attributes"][k].clone())
+    };
+    let (json_attrs, proto_attrs) = (attrs(0x62, format!("{:016x}", 8)).await, attrs(0x63, hexid(8, 8)).await);
+    assert_eq!(json_attrs, [json!("NaN"), json!("Infinity"), json!("-Infinity"), json!(0.25)]);
+    assert_eq!(json_attrs, proto_attrs, "the same as over protobuf");
+
+    // (c) Ids and times that are wrong for their field, and other values of the wrong kind: that span is refused,
+    // named by its number and its field; the other 20 spans are stored. The value is never in the answer.
+    let cases: [(&str, &str, &str, &str, &str, &str); 13] = [
+        // (trace, start, extra fields, attributes, the field named, the value that must not show)
+        (r#""zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz""#, "", "", "", "traceId", "zzzz"),
+        (r#""AQIDBAUGBwgJCgsMDQ4PEA==""#, "", "", "", "traceId", "AQID"), // a base64 id: OTLP/JSON ids are hex
+        ("", "", r#","parentSpanId":"qq""#, "", "parentSpanId", "qq"),
+        ("", r#""32503680000000000000""#, "", "", "startTimeUnixNano", "3250368"), // above 2^64
+        ("", "-5", "", "", "startTimeUnixNano", "-5"),
+        ("", r#""1.5e18""#, "", "", "startTimeUnixNano", "1.5e"),
+        ("", "", r#","endTimeUnixNano":"soon""#, "", "endTimeUnixNano", "soon"),
+        ("", "", r#","events":[{"name":"e","timeUnixNano":"99999999999999999999"}]"#, "", "events[0].timeUnixNano", "9999"),
+        ("", "", "", r#"{"key":"n","value":{"intValue":"1.5"}}"#, "attributes[1].value.intValue", "1.5"),
+        ("", "", "", r#"{"key":"b","value":{"bytesValue":"not base64!"}}"#, "attributes[1].value.bytesValue", "base64!"),
+        ("", "", "", r#"{"key":"t","value":{"boolValue":"yes"}}"#, "attributes[1].value.boolValue", "yes"),
+        ("", "", "", r#"{"key":"d","value":{"doubleValue":"many"}}"#, "attributes[1].value.doubleValue", "many"),
+        ("", "", "", r#"{"key":"l","value":{"arrayValue":{"values":[{"stringValue":"ok"},{"doubleValue":"lots"}]}}}"#, "attributes[1].value.arrayValue.values[1].doubleValue", "lots"),
+    ];
+    for (n, (trace, start, extra, attrs, field, value)) in cases.into_iter().enumerate() {
+        let word = format!("badfield{n}");
+        let r = send(odd_batch(0x70 + n as u8, &word, |i, b| (i == 7).then(|| b(trace, start, extra, attrs)))).await;
+        assert_eq!(r.0, StatusCode::OK, "{field}: {}", answer(&r));
+        let resp: Value = serde_json::from_slice(&r.2).unwrap();
+        assert_eq!(resp["partialSuccess"]["rejectedSpans"], "1", "{field}: {resp}");
+        let msg = resp["partialSuccess"]["errorMessage"].as_str().unwrap();
+        assert!(msg.starts_with(&format!("1 span(s) refused. span 7: {field} is not ")), "{field}: {msg}");
+        assert!(!msg.contains(value), "the answer quotes the request ({value}): {msg}");
+        e.store.commit().unwrap();
+        assert_eq!(e.post("/v1/count", words(&word)).await.1["count"], 20, "{field}");
+    }
+    // Accepted: the enum names of proto3 JSON, an int as a number, bytes as base64, null for any field.
+    let accepted = r#","kind":"SPAN_KIND_CLIENT","status":{"code":"STATUS_CODE_ERROR","message":"failed"},"parentSpanId":null,"links":[{"traceId":"not read"}],"flags":"x""#;
+    let r = send(odd_batch(0x64, "goodforms", |i, b| (i == 16).then(|| b("", "", accepted, r#"{"key":"n","value":{"intValue":7}},{"key":"b","value":{"bytesValue":"3q0="}},{"key":"z","value":null}"#)))).await;
+    assert_eq!((r.0, answer(&r).as_str()), (StatusCode::OK, "{}"));
+    e.store.commit().unwrap();
+    assert_eq!(e.post("/v1/count", words("goodforms")).await.1["count"], 21);
+    let (_, t) = e.get(&format!("/v1/traces/{}", hexid(0x64, 16))).await;
+    let s16 = t["spans"].as_array().unwrap().iter().find(|s| s["spanId"] == format!("{:016x}", 17)).unwrap().clone();
+    assert_eq!((&s16["status"], &s16["error"], &s16["attributes"]["n"], &s16["attributes"]["b"], &s16["attributes"]["z"]), (&json!("error"), &json!("failed"), &json!(7), &json!("dead"), &Value::Null));
+
+    // (d) A wrong value of a resource refuses the spans of that resource only.
+    let good = json_span(&format!("\"{}\"", hexid(0x65, 16)), 1, &format!("\"{T0}\""), "", r#"{"key":"gen_ai.completion","value":{"stringValue":"resourcecase"}}"#);
+    let body = format!(
+        r#"{{"resourceSpans":[{{"resource":{{"attributes":[{{"key":"r","value":{{"doubleValue":"several"}}}}]}},"scopeSpans":[{{"spans":[{good},{good}]}}]}},{{"resource":{{}},"scopeSpans":[{{"spans":[{}]}}]}}]}}"#,
+        good.replace(&format!("{:016x}", 2), &format!("{:016x}", 9))
+    );
+    let r = send(body.into_bytes()).await;
+    let resp: Value = serde_json::from_slice(&r.2).unwrap();
+    assert_eq!((r.0, &resp["partialSuccess"]["rejectedSpans"]), (StatusCode::OK, &json!("2")), "{resp}");
+    let msg = resp["partialSuccess"]["errorMessage"].as_str().unwrap();
+    assert!(msg.contains("span 0: resource.attributes[0].value.doubleValue") && msg.contains("span 1: resource") && !msg.contains("several"), "{msg}");
+    e.store.commit().unwrap();
+    assert_eq!(e.post("/v1/count", words("resourcecase")).await.1["count"], 1);
+
+    // (e) A frame that is not OTLP is still a 400 for the request, with the place and no value: a span, a scope span
+    // or a resource span that is not an object (`null` too), a request that is not an object, a list that is no list.
+    for (body, says) in [
+        (r#"{"resourceSpans":[{"scopeSpans":[{"spans":[{},"secret"]}]}]}"#, "spans[1] is not an object"),
+        (r#"{"resourceSpans":[{"scopeSpans":[{"spans":[null]}]}]}"#, "spans[0] is not an object"),
+        (r#"{"resourceSpans":[{"scopeSpans":[null]}]}"#, "scopeSpans[0] is not an object"),
+        (r#"{"resourceSpans":["secret"]}"#, "resourceSpans[0] is not an object"),
+        (r#"["secret"]"#, "the request is not an object"),
+        (r#"{"resourceSpans":"secret"}"#, "a value of the wrong type"),
+    ] {
+        let r = send(body.as_bytes().to_vec()).await;
+        let text = answer(&r);
+        assert_eq!(r.0, StatusCode::BAD_REQUEST, "{body}: {text}");
+        assert!(text.contains(says) && !text.contains("secret"), "{body}: {text}");
+    }
+    e.finish();
+}
+
+/// A key of the frame of an OTLP/JSON request that comes twice in one object (`resourceSpans`, `scopeSpans`, `spans`)
+/// refuses the request, as the reader of `main` did (review of the branch, m2). Before this, the last list won and
+/// the spans of the first were gone with a 200 and no word. No encoder writes a key twice.
+#[tokio::test]
+async fn a_frame_key_that_comes_twice_refuses_the_request() {
+    let e = env("twice", 1 << 20);
+    let span = |name: &str| format!(r#"{{"traceId":"{}","spanId":"{}","name":"{name}","startTimeUnixNano":"{T0}"}}"#, hexid(0x31, 16), hexid(1, 8));
+    for (key, body) in [
+        ("spans", format!(r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{}],"spans":[{}]}}]}}]}}"#, span("secret"), span("other"))),
+        ("scopeSpans", format!(r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{}]}}],"scopeSpans":[]}}]}}"#, span("secret"))),
+        ("resourceSpans", format!(r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{}]}}]}}],"resourceSpans":[]}}"#, span("secret"))),
+    ] {
+        let (status, _, answer) = e.otlp(body.into_bytes(), "application/json", false).await;
+        let text = String::from_utf8_lossy(&answer);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{key}: {text}");
+        assert!(text.contains(&format!("duplicate field `{key}`")) && !text.contains("secret"), "{key}: {text}");
+    }
+    e.store.commit().unwrap();
+    assert_eq!(e.store.span_count(), 0);
+    e.finish();
+}
