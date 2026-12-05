@@ -1,0 +1,873 @@
+[
+ {
+  "step": "gate 6 writer budget",
+  "n": "g1",
+  "bug": "growth not charged: a BVec grows with no charge (the destination is not reserved)",
+  "edits": [
+   {
+    "file": "crates/core/src/piece_memory.rs",
+    "code": "        if let Err(e) = self.lease.grow(vec_bytes::<T>(cap), why) {\n            if cap == need {",
+    "planted": "        if let Err(e) = self.lease.grow(0, why) {\n            if cap == need {"
+   },
+   {
+    "file": "crates/core/src/piece_memory.rs",
+    "code": "        new.append(&mut self.vec);\n        self.vec = new; // the old buffer is freed here\n        self.lease.shrink(old);",
+    "planted": "        new.append(&mut self.vec);\n        self.vec = new; // the old buffer is freed here\n        self.lease.shrink(old.min(self.lease.bytes()));"
+   }
+  ],
+  "runs": [
+   "alloc",
+   "unit",
+   "writer"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc": [
+    "a_refused_growth_changes_nothing",
+    "full_growth_is_charged_before_it_is_made",
+    "racing_admissions_stay_inside_every_limit"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_alloc.rs:104:5: (100, 0) -> 250",
+   "crates/core/tests/gate6_alloc.rs:56:5: the old and the new buffer are charged together at a growth",
+   "crates/core/tests/gate6_alloc.rs:233:5: the race reached both limits"
+  ],
+  "code_at": "3942523"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g2",
+  "bug": "a release twice: a lease that shrinks gives the bytes back twice",
+  "edits": [
+   {
+    "file": "crates/core/src/piece_memory.rs",
+    "code": "        self.account.give_back(less);\n        self.bytes -= less;",
+    "planted": "        self.account.give_back(less);\n        self.account.give_back(less.min(self.account.reserved()));\n        self.bytes -= less;"
+   }
+  ],
+  "runs": [
+   "alloc",
+   "unit",
+   "writer"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc": [
+    "(exit 101: \"ing cleanup\\nthread caused non-unwinding panic. aborting.\\nerror: test failed, to rerun pass `-p magpiedb --test gate6_alloc`\\n\\nCaused by:\\n  process didn't exit successfully: `/tmp/g6w-target-scratch/release/deps/gate6_alloc-6d5ee106c6485cd6 --test-threads=2` (signal: 6, SIGABRT: process abort signal)\\n\")"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_alloc.rs:104:5: (100, 816) -> 250",
+   "crates/core/src/piece_memory.rs:298:9: account tight: gave back 2048 bytes of 1232",
+   "/rustc/58cf8f9c35b355199727627d07ae34a4e2846d67/library/core/src/panicking.rs:233:5: panic in a destructor during cleanup"
+  ],
+  "code_at": "3942523"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g3",
+  "bug": "a refusal above keeps a half charge below: the sublimit keeps the bytes the parent refused",
+  "edits": [
+   {
+    "file": "crates/core/src/piece_memory.rs",
+    "code": "                if let Err(e) = p.admit(bytes, why) {\n                    self.take_back(bytes);",
+    "planted": "                if let Err(e) = p.admit(bytes, why) {"
+   }
+  ],
+  "runs": [
+   "alloc",
+   "unit",
+   "writer"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc": [
+    "a_refused_growth_changes_nothing",
+    "full_growth_is_charged_before_it_is_made",
+    "racing_admissions_stay_inside_every_limit"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_alloc.rs:124:5: assertion `left == right` failed",
+   "crates/core/tests/gate6_alloc.rs:33:5: growth of BVec, BString, BMap, BTable: an allocation took the bytes in use 64 over the reservation (Seen { live: 10792723, peak: 12300051, ph_live: [1617603, 0, 0, 0, 0, 0, 0, 9175120], ph_peak: [1617603, 0, 0, 0, 0, 0, 0, 10682448], over: ",
+   "crates/core/tests/gate6_alloc.rs:232:5: assertion `left == right` failed"
+  ],
+  "code_at": "3942523"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g4",
+  "bug": "the charge goes back before the buffer is freed (the lease drops first)",
+  "edits": [
+   {
+    "file": "crates/core/src/piece_memory.rs",
+    "code": "        let old = vec_bytes::<T>(self.vec.capacity());\n",
+    "planted": "        let old = vec_bytes::<T>(self.vec.capacity());\n        let early = old.min(self.lease.bytes());\n        self.lease.shrink(early);\n"
+   },
+   {
+    "file": "crates/core/src/piece_memory.rs",
+    "code": "        new.append(&mut self.vec);\n        self.vec = new; // the old buffer is freed here\n        self.lease.shrink(old);",
+    "planted": "        new.append(&mut self.vec);\n        self.vec = new; // the old buffer is freed here\n        self.lease.shrink(old - early);"
+   }
+  ],
+  "runs": [
+   "alloc",
+   "unit",
+   "writer"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc": [
+    "a_refused_growth_changes_nothing",
+    "full_growth_is_charged_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_alloc.rs:111:5: assertion `left == right` failed: a refusal keeps the buffer, its items and its charge",
+   "crates/core/tests/gate6_alloc.rs:56:5: the old and the new buffer are charged together at a growth"
+  ],
+  "code_at": "3942523"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g5",
+  "bug": "a map made again is charged for its new room only after it is made",
+  "edits": [
+   {
+    "file": "crates/core/src/piece_memory.rs",
+    "code": "    fn remake(&mut self, cap: usize) {\n        let mut new = HashMap::with_capacity_and_hasher(cap, self.map.hasher().clone());",
+    "planted": "    fn remake(&mut self, cap: usize) {\n        self.lease.shrink(map_bytes::<K, V>(cap));\n        let mut new = HashMap::with_capacity_and_hasher(cap, self.map.hasher().clone());\n        self.lease.late(map_bytes::<K, V>(cap));"
+   }
+  ],
+  "runs": [
+   "alloc",
+   "unit",
+   "writer"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc": [
+    "full_growth_is_charged_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_alloc.rs:33:5: growth of BVec, BString, BMap, BTable: an allocation took the bytes in use 5357584 over the reservation (Seen { live: 10792389, peak: 12299717, ph_live: [1617333, 0, 0, 0, 0, 0, 0, 9175056], ph_peak: [1617333, 0, 0, 0, 0, 0, 0, 10682384], o"
+  ],
+  "code_at": "3942523"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g6",
+  "bug": "W of a text is not charged (its string is made with no reservation)",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "            lease.grow(pm::block(w.1 + w.0 - 1), Why::Plan)?;",
+    "planted": "            lease.grow(0, Why::Plan)?;"
+   }
+  ],
+  "runs": [
+   "alloc",
+   "unit",
+   "writer"
+  ],
+  "caught": true,
+  "caught_by": {
+   "writer": [
+    "pressure_at_every_reserve_point"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_writer.rs:544:13: refusal at 1 (all false): 27869 bytes over the reservation"
+  ],
+  "code_at": "3942523"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g8",
+  "bug": "a new word of the cache is not charged for its id in the hash table",
+  "edits": [
+   {
+    "file": "crates/core/src/plan/budget.rs",
+    "code": "                    find.room(1, Why::Words, |&x| {",
+    "planted": "                    find.room(1, Why::Test, |&x| {"
+   },
+   {
+    "file": "crates/core/src/piece_memory.rs",
+    "code": "    pub fn room(&mut self, more: usize, why: Why, hash: impl Fn(&T) -> u64) -> Result<(), Refused> {\n        if self.table.capacity() - self.table.len() >= more {",
+    "planted": "    pub fn room(&mut self, more: usize, why: Why, hash: impl Fn(&T) -> u64) -> Result<(), Refused> {\n        if why == Why::Test {\n            if self.table.capacity() == self.table.len() {\n                let cap = grown(self.made, self.table.len() + 1);\n                let mut new = hashbrown::HashTable::with_capacity(cap);\n                for x in self.table.drain() {\n                    let h = hash(&x);\n                    new.insert_unique(h, x, |_| unreachable!());\n                }\n                self.table = new;\n                self.made = cap;\n            }\n            return Ok(());\n        }\n        if self.table.capacity() - self.table.len() >= more {"
+   }
+  ],
+  "runs": [
+   "alloc",
+   "unit",
+   "writer"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc": [
+    "full_growth_is_charged_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_alloc.rs:33:5: growth of BVec, BString, BMap, BTable: an allocation took the bytes in use 1753112 over the reservation (Seen { live: 10792389, peak: 12299717, ph_live: [1617333, 0, 0, 0, 0, 0, 0, 9175056], ph_peak: [1617333, 0, 0, 0, 0, 0, 0, 10682384], o"
+  ],
+  "code_at": "3942523"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g11",
+  "bug": "a table with no room learns anyway past its room (no stop place), so its maps grow uncharged",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "            tables.stop = tables.stop.or(first_own);",
+    "planted": "            let _ = first_own;"
+   },
+   {
+    "file": "crates/core/src/piece_memory.rs",
+    "code": "    pub fn insert(&mut self, k: K, v: V, why: Why) -> Result<Option<V>, Refused> {\n        if self.map.capacity() == self.map.len() && !self.map.contains_key(&k) {\n            self.room(1, why)?;\n        }",
+    "planted": "    pub fn insert(&mut self, k: K, v: V, why: Why) -> Result<Option<V>, Refused> {\n        if self.map.capacity() == self.map.len() && !self.map.contains_key(&k) && self.room(1, why).is_err() {\n            return Ok(self.map.insert(k, v));\n        }"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model",
+   "alloc"
+  ],
+  "caught": true,
+  "caught_by": {
+   "writer": [
+    "pressure_at_every_reserve_point"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_writer.rs:544:13: refusal at 1 (all true): 12712 bytes over the reservation"
+  ],
+  "code_at": "3942523"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g12",
+  "bug": "a trial with no room for its words is kept with no words (W and the stitches of the kept text are lost)",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "            Err(_) => {\n                bw.budget().count(5, 1);\n                return None;\n            }",
+    "planted": "            Err(_) => {\n                bw.budget().count(5, 1);\n                bw.empty();\n                lease.set(0, Why::Keep).expect(\"back\");\n                prep = Some(Words { w: None, preview: None });\n            }"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "writer": [
+    "a_refused_trial_is_a_changed_text"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/plan/budget.rs:217:21: no entry found for key"
+  ],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g13",
+  "bug": "an error inside apply keeps the word cache of its batch (F69's limits: the code before)",
+  "edits": [
+   {
+    "file": "crates/core/src/store.rs",
+    "code": "                            // Gate 6 (F69): the caches of the batch go with the error, not with the store.\n                            self.batch_words.empty();\n",
+    "planted": "                            // Gate 6 (F69): the caches of the batch go with the error, not with the store.\n"
+   }
+  ],
+  "runs": [
+   "writer"
+  ],
+  "caught": true,
+  "caught_by": {
+   "writer": [
+    "f69_an_error_keeps_no_cache"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_writer.rs:309:5: after an error the writer thread still holds 11.4 MB of the batch"
+  ],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g14",
+  "bug": "the published tables of a load are not charged to W (attach gives the window back first)",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "        let need = self.charged();\n        if window.bytes() < need {",
+    "planted": "        let need = self.charged();\n        window.shrink(window.bytes());\n        if window.bytes() < need {"
+   }
+  ],
+  "runs": [
+   "writer",
+   "pointers"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g15",
+  "bug": "eviction for room takes a trace that a pending write holds (its cached facts go in the middle of a commit)",
+  "edits": [
+   {
+    "file": "crates/core/src/store.rs",
+    "code": "        let may = |id: &String, c: &Cached| c.facts.tables.is_some() && !pending.contains_key(id);",
+    "planted": "        let may = |_: &String, _: &Cached| { let _ = pending; true };"
+   }
+  ],
+  "runs": [
+   "writer",
+   "pointers",
+   "model"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "d1",
+  "bug": "D170 bug 1 again: the words of a piece keep only its first STITCH positions for the stitches",
+  "edits": [
+   {
+    "file": "crates/core/src/plan/budget.rs",
+    "code": "            if pos < STITCH || pos + STITCH >= positions {",
+    "planted": "            if pos < STITCH {"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "unit": [
+    "plan::tests::a_full_cache_is_emptied",
+    "plan::tests::the_plan_is_the_reference"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/plan.rs:1362:13: assertion `left == right` failed: text 0",
+   "crates/core/src/plan.rs:1327:25: assertion `left == right` failed: seed 1, batch 2, item 0, text 0: the plans differ"
+  ],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "d2",
+  "bug": "D170 bug 2 again: the last STITCH positions of a piece are one too few",
+  "edits": [
+   {
+    "file": "crates/core/src/plan/budget.rs",
+    "code": "            if pos < STITCH || pos + STITCH >= positions {",
+    "planted": "            if pos < STITCH || pos + STITCH > positions {"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "unit": [
+    "plan::tests::a_full_cache_is_emptied",
+    "plan::tests::the_plan_is_the_reference"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/plan.rs:1362:13: assertion `left == right` failed: text 0",
+   "crates/core/src/plan.rs:1327:25: assertion `left == right` failed: seed 1, batch 2, item 0, text 0: the plans differ"
+  ],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "d3",
+  "bug": "D170 bug 3 again: the own words get no mark (W has the words of the own pieces too)",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "                bw.mark(id, mark);\n",
+    "planted": "                let _ = (id, mark);\n"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "unit": [
+    "plan::tests::a_full_cache_is_emptied",
+    "plan::tests::the_plan_is_the_reference"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/plan.rs:1364:13: assertion `left == right` failed: text 0: W",
+   "crates/core/src/plan.rs:1325:25: assertion `left == right` failed: seed 1, batch 2, item 0, text 0: W differs"
+  ],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "d4",
+  "bug": "D170 bug 4 again: the same piece again in one text is taken by its identity alone",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "                if bytes(j as usize) == bytes(i) {",
+    "planted": "                if true {"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "unit": [
+    "plan::tests::the_plan_is_the_reference"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/plan.rs:1327:25: assertion `left == right` failed: seed 1, batch 1, item 2, text 0: the plans differ"
+  ],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "d5",
+  "bug": "D170 bug 5 again: a stitch takes words only from the piece after the seam",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "    for k in [i - 1, i] {",
+    "planted": "    for k in [i] {"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "unit": [
+    "plan::tests::a_full_cache_is_emptied",
+    "plan::tests::the_plan_is_the_reference"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/plan.rs:1327:25: assertion `left == right` failed: seed 1, batch 2, item 0, text 0: the plans differ",
+   "crates/core/src/plan.rs:1362:13: assertion `left == right` failed: text 0"
+  ],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "d6",
+  "bug": "D170 bug 6 again: the positions of a piece are the position after it in the text, not its count",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "cut.pieces[i].1 - first_pos(cut, i))?;",
+    "planted": "cut.pieces[i].1)?;"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "unit": [
+    "plan::tests::a_full_cache_is_emptied",
+    "plan::tests::the_plan_is_the_reference"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/plan.rs:1362:13: assertion `left == right` failed: text 0",
+   "crates/core/src/plan.rs:1327:25: assertion `left == right` failed: seed 1, batch 4, item 1, text 0: the plans differ"
+  ],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "d7",
+  "bug": "D170 bug 7 again: the mark of W is not new (the second pass takes the marks of the first)",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "        let mark = bw.next_stamp();",
+    "planted": "        let mark = if pass == 0 { bw.next_stamp() } else { bw.next_stamp() - 1 };"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "unit": [
+    "plan::tests::the_plan_is_the_reference"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/plan.rs:1325:25: assertion `left == right` failed: seed 1, batch 2, item 0, text 0: W differs"
+  ],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "d8",
+  "bug": "D170 bug 8 again: a word met twice in a piece is counted twice in its record (no stamp per piece)",
+  "edits": [
+   {
+    "file": "crates/core/src/plan/budget.rs",
+    "code": "            if *m != *stamp {\n                *m = *stamp;\n                words.room(1, Why::Words)?;",
+    "planted": "            if true {\n                *m = *stamp;\n                words.room(1, Why::Words)?;"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "c1",
+  "bug": "3c bug 1 again: a text is kept when only its entries agree: no hash of the text",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "    if old.1 == 0 || table.texts.get(&old.0) != Some(&cut.hash) {",
+    "planted": "    if old.1 == 0 || !table.texts.contains_key(&old.0) {"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "unit": [
+    "plan::tests::failed_keep_has_no_side_effects"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/plan.rs:1393:9: another hash of the text"
+  ],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "c5a",
+  "bug": "3c bug 5a again: a kept text gets only its numbers, not its values again",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "    planned.counts.seams = seams;\n    planned\n}",
+    "planted": "    planned.counts.seams = seams;\n    Planned { values: planned.values.iter().map(|_| None).collect(), ..planned }\n}"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "unit": [
+    "plan::tests::failed_keep_has_no_side_effects"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/plan.rs:1400:9: assertion `left == right` failed: the same part of the document"
+  ],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "c5b",
+  "bug": "3c bug 5b again: a kept text gets no W and no stitches",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "    planned.counts.seams = seams;\n    planned\n}",
+    "planted": "    planned.counts.seams = seams;\n    Planned { words: None, stitches: None, ..planned }\n}"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "pointers": [
+    "a_retry_keeps_every_text",
+    "a_second_import_rebuilds_no_hour",
+    "the_parent_pattern"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/pointers.rs:565:9: child0: own pieces, pointers, W, a stitch"
+  ],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "c8",
+  "bug": "3c bug 8 again: the old text in memory is not compared",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "        if batch == here.batch && here.texts.get(item as usize).and_then(|t| t[which as usize].as_deref()) != Some(cut.text.as_str()) {",
+    "planted": "        if false && batch == here.batch && here.texts.get(item as usize).and_then(|t| t[which as usize].as_deref()) != Some(cut.text.as_str()) {"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "pointers": [
+    "a_copy_that_differs_in_one_batch_is_not_kept"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/pointers.rs:1076:5: assertion `left == right` failed: the same hash, other bytes in one batch: not kept: [2, 0, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 3918, 0, 0, 0, 0, 0, 0, 0, 0, 0]"
+  ],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "c12",
+  "bug": "the seams of a trial: a pair of pointers is glued whatever the table says (the read-only seams of the trial)",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "            || (!own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1 && table.entries.get(&number[i - 1]).is_some_and(|e| e.glued));",
+    "planted": "            || (!own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1);"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "aa31470"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g7",
+  "bug": "the stitches are charged for the seams found before the table changed in a plan, not for every pair that can be one",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "            lease.grow(pm::vec_bytes::<Token>(tokens).saturating_add(bytes), Why::Plan)?;",
+    "planted": "            lease.grow(pm::vec_bytes::<Token>(tokens / 4).saturating_add(bytes / 4), Why::Plan)?;"
+   }
+  ],
+  "runs": [
+   "alloc",
+   "unit",
+   "writer"
+  ],
+  "caught": true,
+  "caught_by": {
+   "writer": [
+    "a_refusal_inside_the_words_of_one_batch",
+    "a_refused_trial_is_a_changed_text",
+    "a_tiny_budget_holds_and_answers_the_same",
+    "pressure_at_every_reserve_point",
+    "seams_everywhere_and_a_long_word_are_charged_first"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_writer.rs:661:9: assertion `left == right` failed: refusal at 1: a charge after its allocation",
+   "crates/core/tests/gate6_writer.rs:600:5: assertion `left == right` failed: a charge after its allocation",
+   "crates/core/tests/gate6_writer.rs:488:5: assertion `left == right` failed",
+   "crates/core/tests/gate6_writer.rs:545:13: assertion `left == right` failed: refusal at 1 (all false): a charge after its allocation",
+   "crates/core/tests/gate6_writer.rs:713:5: 11176 bytes over the reservation"
+  ],
+  "code_at": "6ba42d2"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g9",
+  "bug": "the analyzer is charged for a fixed base only, not for the words of its largest piece",
+  "edits": [
+   {
+    "file": "crates/core/src/plan/budget.rs",
+    "code": "        let tool = TOOL_BASE.saturating_add(bytes.len().saturating_mul(TOOL_PER_BYTE));",
+    "planted": "        let tool = TOOL_BASE;"
+   }
+  ],
+  "runs": [
+   "alloc",
+   "unit",
+   "writer"
+  ],
+  "caught": true,
+  "caught_by": {
+   "writer": [
+    "seams_everywhere_and_a_long_word_are_charged_first"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_writer.rs:712:5: the word cache took room for the analyzer's buffers of the long word: 151120"
+  ],
+  "code_at": "6ba42d2"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g10",
+  "bug": "an own-text fallback keeps the cache of the text: its records stay under numbers the text did not take",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "            Err(_) => {\n                bw.empty();\n                bw.budget().count(2, 1);",
+    "planted": "            Err(_) => {\n                bw.budget().count(2, 1);"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "writer": [
+    "a_refusal_inside_the_words_of_one_batch"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_writer.rs:665:51: refusal at 54: span \"s2\" of trace \"g\" (start 12), input: I2: W has 1079 words, the pointer pieces give 1172 ([\"gaw0\", \"gaw1\", \"gaw10\"] .. / [\"gaw0\", \"gaw1\", \"gaw10\"] ..)"
+  ],
+  "code_at": "6ba42d2"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g14b",
+  "bug": "the published tables of a load are never charged to W: their maps keep the leases of the load (unmetered), and the window goes back",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "            let mine = window.split(m.bytes());\n            *m = mine; // the old lease drops: its bytes go back to the unmetered account",
+    "planted": "            let mine = window.split(m.bytes());\n            drop(mine); // planted: the map keeps its unmetered lease"
+   }
+  ],
+  "runs": [
+   "writer",
+   "pointers"
+  ],
+  "caught": true,
+  "caught_by": {
+   "writer": [
+    "pressure_at_every_reserve_point"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_writer.rs:544:13: refusal at 1 (all false): 9216 bytes over the reservation"
+  ],
+  "code_at": "6ba42d2"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "c12b",
+  "bug": "the seams of a trial: two pointers that follow each other are glued whatever the table says (a kept text loses the stitch where one text of its owner ends and the next begins)",
+  "edits": [
+   {
+    "file": "crates/core/src/plan.rs",
+    "code": "            || (!own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1 && table.entries.get(&number[i - 1]).is_some_and(|e| e.glued));",
+    "planted": "            || (!own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1);"
+   }
+  ],
+  "runs": [
+   "writer",
+   "unit",
+   "pointers"
+  ],
+  "caught": true,
+  "caught_by": {
+   "writer": [
+    "a_kept_text_keeps_the_seam_between_two_texts"
+   ]
+  },
+  "failed_at": [],
+  "code_at": "6ba42d2"
+ },
+ {
+  "step": "gate 6 writer budget",
+  "n": "g16",
+  "bug": "the word cache keeps a record of a piece that was refused halfway (its words so far)",
+  "edits": [
+   {
+    "file": "crates/core/src/plan/budget.rs",
+    "code": "            let m = &mut mark.as_mut_slice()[id as usize];\n            if *m != *stamp {\n                *m = *stamp;\n                words.room(1, Why::Words)?;",
+    "planted": "            let m = &mut mark.as_mut_slice()[id as usize];\n            if *m != *stamp {\n                *m = *stamp;\n                if words.room(1, Why::Words).is_err() {\n                    break;\n                }"
+   }
+  ],
+  "runs": [
+   "unit",
+   "pointers",
+   "writer",
+   "model"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "6ba42d2"
+ }
+]
