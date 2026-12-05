@@ -19,7 +19,6 @@ STORE = "crates/core/src/store.rs"
 QUERY = "crates/core/src/query.rs"
 CONTAINS = "crates/core/src/contains.rs"
 BLOCKS = "crates/core/src/store_stream.rs"
-CARGO = "crates/core/Cargo.toml"
 OWNERS = "crates/core/tests/owners.rs"
 PIECES = "crates/core/tests/pieces.rs"
 
@@ -152,21 +151,19 @@ fn closed(word: &str) -> bool {
     (PIECES, "    testing::scan_search(&st, true);\n    testing::scan_batches(&st);\n", "    testing::scan_search(&st, true);\n    testing::scan_reference(&st, true); // the batches of the scan of scan.rs, the reference of the streaming scan\n    testing::scan_batches(&st);\n"),
     (PIECES, "    // an answered query: the three texts are in three small indexes, each with 6,000 of the words\n    testing::scan_batches(&st);\n",
      "    testing::scan_reference(&st, true); // the small indexes of the scan of scan.rs, the reference of the streaming scan\n    // an answered query: the three texts are in three small indexes, each with 6,000 of the words\n    testing::scan_batches(&st);\n"),
-    # 7. The zstd library has a name in the manifest (D-g6s-11): nothing new in the build.
-    (CARGO, """hashbrown = { version = "0.17", default-features = false }
-""", """hashbrown = { version = "0.17", default-features = false }
-# The zstd library, already in the tree (tantivy's feature `zstd-compression` links it): `store_stream.rs` reads a
-# block of the document store that has no room as a zstd stream, through five C functions that it declares itself
-# (the bindings of this crate have `ZSTD_createDCtx_advanced` only with its feature `experimental`, which is not
-# asked for). No feature: this line adds nothing to the build but the name.
-zstd-sys = { version = "2", default-features = false }
-"""),
-    (BLOCKS, """mod ffi {
-    use std::ffi::c_void;
-""", """mod ffi {
-    use std::ffi::c_void;
-
-    use zstd_sys as _; // the library that has these functions: a dependency by name (crates/core/Cargo.toml)
+    # 7. The note on the zstd library in store_stream.rs says what is true on main since store number 14: the crate
+    #    names `zstd` itself (for packed.rs). No change of a Cargo file is needed.
+    (BLOCKS, """//! THE ZSTD LIBRARY. `magpiedb` has no dependency of its own on `zstd` today, and step 4 may not change a Cargo
+//! file. The five functions of the C library are declared here by name (`mod ffi`); they are in every build of the
+//! crate, because Tantivy's feature `zstd-compression` links `zstd-sys` (`cargo tree -p magpiedb -i zstd-sys`).
+//! Integration replaces `mod ffi` by the same calls through `zstd-safe` as a named dependency
+//! (`docs/gate6/scan-integration.patch`): no new code in the build, only a name for what is there.
+""", """//! THE ZSTD LIBRARY. The five functions of the C library that the stream needs are declared here by name
+//! (`mod ffi`). The library is the one that the crate's own dependency `zstd` links (Cargo.toml: since store number
+//! 14, for packed.rs; before that only Tantivy's feature `zstd-compression` linked it). Four of the five are also in
+//! the bindings of that crate (`zstd::zstd_safe::zstd_sys`); `ZSTD_createDCtx_advanced`, which gives the stream the
+//! allocator that takes every byte from the lease, is in those bindings only with their feature `experimental`,
+//! which the build does not ask for. So the declarations stay here, next to the one place that calls them.
 """),
 ]
 
