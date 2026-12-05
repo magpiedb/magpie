@@ -236,7 +236,15 @@ const caches_checked = {
     'not a value read from the server. The cache counters of GET /node/status were 0 before the queries and after them.',
 };
 
-const queries = await runQueries(Q);
+// Q7 filters on `error is not null`. OpenObserve keeps no field that only ever held null: when no span of the data set has
+// an error (real-wildchat: all 454,445 null, truth q7_traces 0), the stream schema has no `error` field and its SQL
+// refuses the query ("unknown field 'error'", code 20004; untimed run of 2026-12-05). Read from the engine before any
+// timer: then Q7 is unsupported on purpose (bench/AGENTS.md: never answered in the client), and the gate allows that only
+// where the truth's Q7 count is 0 (bench/fair-manifest.mjs ALLOWED_UNSUPPORTED_IF).
+const schemaFields = ((await call('/api/default/streams/spans/schema?type=logs', 'GET')).schema ?? []).map(f => f.name);
+if (!schemaFields.includes('traceid')) throw new Error(`openobserve: the stream schema was not read (fields: ${schemaFields.length})`); // fail closed
+const unsupported = schemaFields.includes('error') ? {} : { Q7: 'the stream schema has no field "error" (no span of this data set holds an error; OpenObserve keeps no all-null field) and its SQL refuses `error is not null`' };
+const queries = await runQueries(Q, { unsupported });
 caches_checked.counters_after_queries = checkSettings(NO_ENTRIES, await cacheCounters(), 'openobserve GET /node/status after the queries');
 const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 const after_queries = snapshot({ phase: 'after-queries', roots: [ooData], rules: RULES,

@@ -21,6 +21,9 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 export const QUERY_IDS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8'];
 // A query a harness declares unsupported on purpose (bench/AGENTS.md): only these. Any other 'unsupported' is a FAIL.
 export const ALLOWED_UNSUPPORTED = { lancedb: ['Q6'] };
+// Allowed only on a data set where the condition holds (the truth of that data set, ctx.truth): OpenObserve Q7 when no
+// span has an error (its schema then has no `error` field and its SQL refuses the filter: bench/openobserve/run.mjs).
+export const ALLOWED_UNSUPPORTED_IF = { openobserve: { Q7: truth => truth?.q7_traces === 0 } };
 const INPUTS = ['spans.ndjson', 'truth.json', 'q4-ref.ndjson', 'extra.ndjson', 'truth-extra.json'];
 // The files a run reads besides the data: shared code, harnesses, configs, locks. Folders of stores, builds and
 // virtual environments are skipped.
@@ -198,7 +201,10 @@ export const checkResult = (r, harness, ctx = {}) => {
   for (const id of expected) {
     const q = r.queries?.[id];
     if (!q) { codes.push(`QUERY_${id}_MISSING`); continue; }
-    if (q.status === 'unsupported') { if (!(ALLOWED_UNSUPPORTED[harness] ?? []).includes(id)) codes.push(`UNSUPPORTED_NOT_ALLOWED_${id}`); continue; }
+    if (q.status === 'unsupported') {
+      if (!(ALLOWED_UNSUPPORTED[harness] ?? []).includes(id) && !(ALLOWED_UNSUPPORTED_IF[harness]?.[id]?.(ctx.truth) === true)) codes.push(`UNSUPPORTED_NOT_ALLOWED_${id}`);
+      continue;
+    }
     if (q.status !== 'ok' || q.ok !== true) { codes.push(`QUERY_${id}_FAIL`); continue; }
     if (!time(q.cold_ms) || !Array.isArray(q.warm_ms) || q.warm_ms.length !== RUNS - 1 || !q.warm_ms.every(time)) codes.push(`QUERY_${id}_TIMES`);
   }
@@ -274,7 +280,8 @@ export const finish = (profile, dir, opts = {}) => {
   // phrase), 3 characters or more. A common word can also be in the prose of a file: then the code is a false alarm,
   // and a person checks the file by hand (fail-closed).
   const truth = path.join(ROOT, 'data', profile, 'truth.json');
-  const needles = m.private && fs.existsSync(truth) ? Object.values(JSON.parse(fs.readFileSync(truth, 'utf8')).needles ?? {}).map(String).filter(w => w.length >= 3) : [];
+  const truthJson = fs.existsSync(truth) ? JSON.parse(fs.readFileSync(truth, 'utf8')) : null; // for ALLOWED_UNSUPPORTED_IF
+  const needles = m.private && truthJson ? Object.values(truthJson.needles ?? {}).map(String).filter(w => w.length >= 3) : [];
   const steps = m.planned.map(step => {
     const [harness, variant] = step.split(':');
     const rec = byStep.get(step);
@@ -290,7 +297,7 @@ export const finish = (profile, dir, opts = {}) => {
     out.result_sha256 = sha256File(p).sha256;
     out.statuses = Object.fromEntries(Object.entries(r.queries ?? {}).map(([k, q]) => [k, q.status ?? null]));
     out.codes.push(...checkResult(r, harness, { profile, variant, needles, run_id: m.run_id, config_sha256: m.config_sha256,
-      raw_bytes: m.inputs?.['spans.ndjson']?.bytes, lane: m.server_lane, versions: m.versions ?? {} }));
+      raw_bytes: m.inputs?.['spans.ndjson']?.bytes, lane: m.server_lane, versions: m.versions ?? {}, truth: truthJson }));
     return out;
   });
   // The inputs must be the files hashed at the start (a cheap check: size and mtime), and every input the plan needs

@@ -384,6 +384,13 @@ const throwsAny = f => { try { f(); return false; } catch { return true; } };
 // RB3: a gate that accepts no evidence is no gate.
 {
   const cut = (f, h = 'sqlite', c = ctx()) => { const r = valid(h); f(r); return codesOf(r, h, c); };
+  // OO7 (2026-12-05): OpenObserve Q7 may be unsupported only on a data set where no span has an error (truth q7_traces 0:
+  // its schema then has no `error` field and its SQL refuses the filter); anywhere else, or for another engine, refused.
+  const q7u = (h, truth) => cut(r => { r.queries.Q7 = { ok: false, status: 'unsupported', cold_ms: null, warm_ms: [], note: 'not supported: x' }; }, h, ctx({ truth }))
+    .includes('UNSUPPORTED_NOT_ALLOWED_Q7');
+  expect(!q7u('openobserve', { q7_traces: 0 }), '[red on 8138007] OO7: OpenObserve Q7 unsupported where the truth has no Q7 trace (no span has an error) is allowed');
+  expect(q7u('openobserve', { q7_traces: 5 }) && q7u('openobserve', undefined) && q7u('elasticsearch', { q7_traces: 0 }),
+    'CONTROL OO7: refused where the truth has Q7 traces, without a truth, or for another engine');
   // OO (2026-12-05): the open-source build of OpenObserve v1.2.0 has no streaming_aggregation_enabled in its config answer
   // (enterprise only): null with build_type opensource passes with the counters and the env; any other build, or true, is refused.
   const oo = server => cut(r => { r.caches_checked.server = server; }, 'openobserve').includes('NO_CACHE_EVIDENCE');
