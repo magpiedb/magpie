@@ -335,7 +335,7 @@ curl -s localhost:4318/v1/count -d '{}'
 
 ## S3
 
-`--s3 s3://<bucket>/<prefix>` keeps the store in a bucket too. **Tested only with MinIO on this machine. It is not tested on Amazon S3 yet**, and no time or cost is measured ([limits.md](limits.md#s3)).
+`--s3 s3://<bucket>/<prefix>` keeps the store in a bucket too. **Tested only with MinIO on this machine. It is not tested on Amazon S3 yet**, and no time or cost is measured ([limits.md](limits.md#s3)). The faults of a real service (a lost answer, `503 SlowDown`, a slow bucket) are tested with a proxy that makes them on purpose (`docs/FINDINGS.md` F88). What to set up on AWS: [On Amazon S3](#on-amazon-s3) below.
 
 The keys and the region come from the usual AWS variables:
 
@@ -378,11 +378,59 @@ curl -s localhost:4320/v1/count -d '{}'
 
 - For a service that is not AWS (MinIO, others): `--s3-endpoint http://host:9000`.
 - **One writer per prefix.** A second writer is refused while the first one's lease (60 s) is fresh. `--s3-take-over` starts it anyway; the old writer then refuses writes (`503`, "fenced").
-- **What can be lost:** if the writer's disk is lost, the writes after its last upload are lost (about 10 s with the defaults). If only the process dies, nothing is lost: start it again on the same folder.
-- A read-only server is behind the writer by up to the upload interval plus 5 s.
+- **What can be lost:** if the writer's disk is lost, the writes after its last upload are lost (about 10 s with the defaults, **while the bucket can be reached**). If only the process dies, nothing is lost: start it again on the same folder.
+- **While the bucket cannot be reached, the writer goes on taking writes**, and the bucket falls behind for as long as that lasts. `GET /v1/storage` says how far: `walSeq` is the last write in the bucket, `localWalSeq` the last one on the disk, `notUploadedForMs` how long the oldest commit that is not in the bucket has waited (`null`: nothing waits), `lastError` why. Watch `notUploadedForMs`. After the lease (60 s) another writer may start from the bucket; the first one is then fenced, and its writes since its last upload are in its folder only.
+- A read-only server is behind the writer by up to the upload interval plus 5 s. When its look at the bucket fails, it goes on answering from what it has: `lastRefreshAgeMs` and `lastRefreshError` in its `GET /v1/storage` say since when and why.
+- **`--s3-refresh` of a read-only server must be at most half of the writer's `--s3-gc-grace`** (5 s against 30 min with the defaults). With more, it does not start: the writer's cleanup could delete a file under it.
 - An empty `--dir` with a store in the bucket: the writer downloads the store and goes on.
 - The server checks at start that the bucket refuses a second create of one object (`If-None-Match`). Without that it does not start.
+- An error of the S3 service is shown as its kind, its HTTP status and its error code only, for example `S3 request failed (PUT seg): no permission, HTTP 403 AccessDenied`: never a URL, a key id or the body of the answer.
 - Every flag and every case of folder against bucket: [`crates/server/README.md`, "S3"](../../crates/server/README.md#s3). The design: [`docs/S3.md`](../S3.md).
+
+### On Amazon S3
+
+Read from the AWS documentation and from the code. **Not run on AWS yet.** The whole list, with a link to the AWS page for each point: [`docs/S3.md`, section 7](../S3.md#7-amazon-s3-what-to-set-up-and-what-is-not-supported).
+
+**The bucket.** A general purpose bucket, storage class S3 Standard, with its default encryption (SSE-S3). Block Public Access on. `AWS_REGION` must be the region of the bucket: it is never looked up, and without it `us-east-1` is taken.
+
+**Credentials.** Keys in the environment (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`), or a role: of an EC2 instance, of an ECS task, of an EKS service account. Keys in the environment win over a role and are never renewed. **A profile or an `aws sso login` alone does not work**: the server does not read `~/.aws`. From a profile:
+
+<!-- check: skip -->
+```sh
+eval "$(aws configure export-credentials --profile my-profile --format env)"
+```
+
+**The least permissions of a writer** (bucket `BUCKETNAME`, prefix `PREFIX`). A read-only server needs only the first statement for `PREFIX/manifest/*` and `s3:GetObject` on `manifest/*` and `seg/*`.
+
+<!-- check: skip -->
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::BUCKETNAME",
+      "Condition": { "StringLike": { "s3:prefix": ["PREFIX/manifest/*", "PREFIX/seg/*", "PREFIX/probe/*"] } } },
+    { "Effect": "Allow", "Action": "s3:GetObject",
+      "Resource": ["arn:aws:s3:::BUCKETNAME/PREFIX/manifest/*", "arn:aws:s3:::BUCKETNAME/PREFIX/seg/*", "arn:aws:s3:::BUCKETNAME/PREFIX/probe/*"] },
+    { "Effect": "Allow", "Action": ["s3:PutObject", "s3:DeleteObject"],
+      "Resource": ["arn:aws:s3:::BUCKETNAME/PREFIX/manifest/*", "arn:aws:s3:::BUCKETNAME/PREFIX/seg/*", "arn:aws:s3:::BUCKETNAME/PREFIX/probe/*"] },
+    { "Effect": "Allow", "Action": "s3:AbortMultipartUpload", "Resource": "arn:aws:s3:::BUCKETNAME/PREFIX/seg/*" }
+  ]
+}
+```
+
+With SSE-KMS as the bucket's default encryption: also `kms:GenerateDataKey` and `kms:Decrypt` (a reader: `kms:Decrypt`) on the one key, and the key policy must allow the role.
+
+**Lifecycle rules.**
+
+- **Never** a rule that expires or moves current objects under the store's prefix (for example "delete everything after 30 days", or a move to Glacier). A file of the store is written once and read for as long as the index needs it. Such a rule deletes live data.
+- **Add** a rule that gives up unfinished multipart uploads after 1 to 7 days (`AbortIncompleteMultipartUpload`). A writer that is killed in the middle of a big file leaves parts that cost money, and Magpie's cleanup cannot see them.
+- With versioning on, a delete only hides an object: the old version stays and is billed, also data that you deleted for privacy. Add a rule that expires noncurrent versions.
+
+**Not supported:** directory buckets (S3 Express One Zone; refused at the start), Object Lock with a default retention (the server does not start), access points, archive storage classes for the store's objects.
+
+**Limits:** one file of the store can be at most about 97.6 GiB (10,000 parts of 10 MiB). A prefix can be any text up to 800 bytes with no empty part, no part `.` or `..` and no control character; the keys in the bucket are exactly `<prefix>/manifest/...`, `<prefix>/seg/...` and `<prefix>/probe/...`.
+
+**The first day:** `wire` in `GET /v1/storage` counts every request to the service (each try, by the kinds of the price list). Read it before you guess the bill. One whole test run against your own bucket, with a cleanup: `scripts/s3-real-run.sh --help`.
 
 ## Durability
 
