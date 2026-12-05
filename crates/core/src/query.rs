@@ -1457,6 +1457,9 @@ impl Store {
                 // with no such span: today's query alone. `error` is never cut.
                 // The fast search of pieces (fast.rs, gate 4): the same part for both text fields.
                 let fast = crate::fast::Part::new(&words, inside, ask.clone()).map(std::sync::Arc::new);
+                // The same part for the streaming scan (scan_stream.rs, gate 6): what answers a text with a pointer
+                // when the fast search does not.
+                let needs = std::sync::Arc::new(crate::scan_stream::Needs::new(crate::scan_stream::needs_of(&words, inside)));
                 // `text` (two fields): one word or a phrase can take the direct path; a `contains` or `prefix` cannot.
                 if fields.len() == 2 {
                     match (&fast, inside) {
@@ -1475,7 +1478,7 @@ impl Store {
                                 (Some(q), Some(inside)) => Some(std::sync::Arc::new(crate::expand::Pattern::new(&words, inside, q).map_err(Error::Index)?)),
                                 _ => None,
                             };
-                            Box::new(crate::scan::Scan { today, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone(), fast: fast.clone(), pattern, ask: ask.clone() })
+                            Box::new(crate::scan::Scan { today, which, fields: *fs, state: self.scan.clone(), every: scan, fast: fast.clone(), pattern, ask: ask.clone(), needs: needs.clone() })
                         }
                         None => today(*fld)?,
                     })

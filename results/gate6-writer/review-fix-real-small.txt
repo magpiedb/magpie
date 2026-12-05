@@ -1,0 +1,12 @@
+head 70ea57e; env GATE6_REAL=/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/data/small:on:/tmp/g6w2-real-store:/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/results/gate6-writer/real/small-on-review-fix.json cargo test --release -p magpiedb --test gate6_writer -- --ignored --exact real_load --nocapture
+    Finished `release` profile [optimized] target(s) in 0.50s
+     Running tests/gate6_writer.rs (/tmp/g6w2-target/release/deps/gate6_writer-83846994061e97b4)
+
+running 1 test
+test real_load has been running for over 60 seconds
+{"commits":17,"data":"small","note":"recorder blocks have a 16-byte header each; phys_footprint includes it. Not a timed run.","phase_load_peak_bytes":0,"phase_writer_over_reserved_bytes":-2288,"phase_writer_peak_bytes":61617606,"phys_footprint_lifetime_max":407635120,"phys_footprint_now":261260464,"piece_counts":[914622,191788,1018985,285773,49596,0,157979,157979,191780,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"pieces":true,"process_peak_bytes_recorder":299924927,"raw_bytes":1132541551,"resident_now":530628608,"spans":809982,"tantivy_threads_peak_bytes":89902770,"w":{"forced":0,"high":102323042,"late":0,"limit":134217728,"notes":[0,0,0,0,0,0,0,81293,688899072,0,0,0,0,0,0,0],"refusals":[0,0,0,0,0,0,0],"reserved_at_close":0,"words_high":1091904,"words_limit":16777216,"words_refusals":[0,0,0,0,0,0,0]},"writer_thread_docs_peak_bytes":24574786,"writer_thread_peak_bytes":186066348,"writer_thread_peak_bytes_without_docs":171279370}
+test real_load ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 122.28s
+
+exit=0

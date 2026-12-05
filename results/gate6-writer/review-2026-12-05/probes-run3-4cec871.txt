@@ -1,0 +1,35 @@
+slot.sh: waiting for a free heavy-job slot (load 7, limit 40, 6 slots)
+warning: field `publish` is never read
+  --> crates/core/src/load.rs:95:9
+   |
+83 | pub(crate) struct Loaded {
+   |                   ------ field in this struct
+...
+95 |     pub publish: usize,
+   |         ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (lib) generated 1 warning
+   Compiling magpiedb v0.1.0 (/private/tmp/review-g6w/crates/core)
+    Finished `release` profile [optimized] target(s) in 2.46s
+     Running tests/review_g6w.rs (/tmp/review-g6w-target/release/deps/review_g6w-175e1454a7e815b8)
+
+running 2 tests
+test r5_a_replay_under_pressure_opens_and_answers_the_same ... R5: replay with W Some(229376), refusals from 0: opened, reads the control's; notes [0, 0, 0, 0, 1, 0, 0, 0, 0, 0], late 0, W high 75792
+R5: replay with W Some(65536), refusals from 0: opened, reads the control's; notes [0, 0, 0, 1, 2, 0, 0, 0, 0, 0], late 0, W high 65104
+R5: replay with W None, refusals from 1: opened, reads the control's; notes [0, 44, 0, 0, 0, 0, 0, 0, 0, 0], late 0, W high 0
+R5: replay with W None, refusals from 3: opened, reads the control's; notes [10, 34, 0, 0, 0, 0, 0, 0, 0, 0], late 0, W high 5056
+R5: replay with W None, refusals from 10: opened, reads the control's; notes [8, 34, 0, 0, 0, 0, 0, 0, 0, 0], late 0, W high 8672
+R5: replay with W None, refusals from 40: opened, reads the control's; notes [2, 34, 1, 0, 0, 0, 0, 0, 0, 0], late 0, W high 16498
+R5: replay with W None, refusals from 150: opened, reads the control's; notes [3, 14, 0, 1, 0, 0, 0, 0, 0, 0], late 0, W high 75248
+R5: replay with W None, refusals from 600: opened, reads the control's; notes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], late 0, W high 116326
+R5: 8 replays under pressure opened and answered as the control; the counts of the budget over all: [23, 160, 1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+ok
+test r6_what_w_reserves_for_a_small_trace ... R6: 4000 small traces (4000 texts planned, 7905 new pieces): W reserves 30208000 (7552 a trace), the phase holds 13056000 (3264 a trace): in use / reserved 0.43; the word cache holds 0
+R6: at this rate W (134217728 bytes) is at three quarters with 13329 such traces
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 8.04s
+
+exit 0

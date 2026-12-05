@@ -81,7 +81,7 @@ pub fn run(dir: &Path, keep_share: f64, steps: u64, rewrite_dead: bool) -> Resul
     }
     // The rule we did not choose, to compare: write the segment that crosses the cutoff again when a third of it is dead.
     testing::REWRITE_RETIRING.store(rewrite_dead, Relaxed);
-    let opts = || Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let opts = || Options { durability: Durability::None, commit_interval: None, pieces: crate::pieces(), ..Options::default() };
     let mut st = Store::open(dir, opts()).map_err(e)?;
     let segs = st.segments().map_err(e)?;
     let spans: Vec<&SegmentInfo> = segs.iter().filter(|s| s.index == "spans").collect();

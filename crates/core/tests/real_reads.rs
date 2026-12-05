@@ -14,7 +14,7 @@
 //!   span have, so the spans with them are candidates of the scan), at three ranks by document count, as `words`,
 //!   `prefix` and `contains`, and a phrase of two words of a span with a pointer. For each: the peak of the bytes
 //!   in use while one `count` runs, above the bytes in use before it (an allocator of its own counts them: this
-//!   file has one test), the spans and the text bytes the scan read, its batches. The query is a word of the data
+//!   file has one test), the spans and the text bytes the scan read. The query is a word of the data
 //!   set: only its kind and its length go into the file (no hash: a hash of one word can be found again by trying
 //!   words).
 //!
@@ -234,7 +234,6 @@ fn reads() -> Result<()> {
             queries.push(("phrase, two words of a span with a pointer".into(), Text::phrase(format!("{} {}", pair[0], pair[1]))));
         }
     }
-    let _ = testing::scan_batches(&st); // starts the list of batches
     let mut scans = Vec::new();
     for (what, q) in queries {
         let shown = match &q {
@@ -246,13 +245,10 @@ fn reads() -> Result<()> {
         let n = st.count(&Filter { text: Some(q), ..Default::default() })?;
         let peak = PEAK.load(Relaxed) - base;
         let after = testing::scan_read(&st);
-        let batches = testing::scan_batches(&st);
         scans.push(json!({
             "query": what, "chars": shown.chars().count(), "spans_found": n,
             "peak_bytes_above_before": peak, "peak_mb": peak as f64 / 1_048_576.0,
             "scan_spans_read": after[0] - before[0], "scan_text_bytes_read": after[1] - before[1],
-            "batches": batches.len(), "largest_batch_text_bytes": batches.iter().map(|b| b[0]).max().unwrap_or(0),
-            "largest_batch_texts": batches.iter().map(|b| b[1]).max().unwrap_or(0),
         }));
     }
     let v = json!({

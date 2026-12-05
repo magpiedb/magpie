@@ -1,0 +1,15 @@
+head 8ecb59e; the review's probes (r3_ r6_), the file copied into crates/core/tests for the run
+    Finished `release` profile [optimized] target(s) in 0.05s
+     Running tests/review_g6w_probes.rs (/tmp/g6w2-target/release/deps/review_g6w_probes-0a5dd90c7facaefc)
+
+running 2 tests
+test r3_a_commit_for_room_after_every_call ... R3: after the first call and its commit W holds 510720 of 1048576 (12 traces)
+R3: 25 calls to the same 12 traces: commits asked for room 25, traces evicted for room 0, loads refused for room 0, tables stopped 12, texts whole for room 0; W 960768 of 1048576
+ok
+test r6_what_w_reserves_for_a_small_trace ... R6: 4000 small traces (4000 texts planned, 7905 new pieces): W reserves 30208000 (7552 a trace), the phase holds 13056000 (3264 a trace): in use / reserved 0.43; the word cache holds 0
+R6: at this rate W (134217728 bytes) is at three quarters with 13329 such traces
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 7.12s
+
+exit=0

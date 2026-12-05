@@ -5,6 +5,10 @@
 //! the open, in the part's lease, and go with it. Here a folder over the local files gives an owned copy for each
 //! read, as S3 does (a `.fast` file is not packed: `Store::open_on` puts its folders under `packed::Packed`, which
 //! passes it to them); this file has its own allocator (it follows that one buffer), so it has one test.
+//!
+//! The gate 6 integration: the seven kept numeric columns of the pieces (`COLS`) hold a copy each too
+//! (`open_u64_lenient` reads the whole column: tantivy-columnar 0.27 `dynamic_column.rs`). The allocator also follows
+//! every owned read of a `.fast` file (`ALL`), and the test's parts (2) to (4) check them against the part's lease.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
@@ -32,7 +36,7 @@ fn sp(trace: &str, id: &str, at: i64, input: &str, user: &str) -> Span {
 }
 
 /// The spans of `tests/ids.rs`: traces `t<k>` of user `u` (an owner of a long input and spans that point to it),
-/// then `fill` traces of user `v` with 66-byte ids that share no prefix.
+/// then `fill` traces of user `v` with 66-byte ids that share no prefix (here at times with no order).
 fn commit_spans(traces: std::ops::Range<usize>, fill: usize, tag: &str) -> Vec<Span> {
     let long = ws("c", 1_200);
     let mut out = Vec::new();
@@ -48,7 +52,9 @@ fn commit_spans(traces: std::ops::Range<usize>, fill: usize, tag: &str) -> Vec<S
     for i in 0..fill {
         let h = (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let id = format!("{tag}{h:016x}{:016x}{:016x}{:016x}", h.rotate_left(17) ^ 0xA5A5, h.rotate_left(31).wrapping_mul(3), !h);
-        out.push(sp(&id, "s", 500_000 + i as i64, "short words", "v"));
+        // Times with no order, inside 22 hours: a column `started_at` of about 27 bits a span (the gate 6
+        // integration: the copy that a kept numeric column holds must be more than its preflight reserves).
+        out.push(sp(&id, "s", 500_000 + ((h >> 37) % 80_000_000) as i64, "short words", "v"));
     }
     out
 }
@@ -61,6 +67,30 @@ static TRACK_LEN: AtomicUsize = AtomicUsize::new(0);
 static TRACK_PTR: AtomicUsize = AtomicUsize::new(0);
 static TRACK_LIVE: AtomicUsize = AtomicUsize::new(0);
 
+/// Every owned read of a `.fast` file made while `ALL` is on: the address and the size of its buffer, cleared when
+/// it is freed. `HELD`: how many are followed now (0: the allocator looks at nothing).
+static ALL: AtomicBool = AtomicBool::new(false);
+static HELD: AtomicUsize = AtomicUsize::new(0);
+static PTRS: [AtomicUsize; 64] = [const { AtomicUsize::new(0) }; 64];
+static LENS: [AtomicUsize; 64] = [const { AtomicUsize::new(0) }; 64];
+
+/// Follows one buffer of an owned read.
+fn follow(ptr: usize, len: usize) {
+    HELD.fetch_add(1, Relaxed);
+    for (p, l) in PTRS.iter().zip(&LENS) {
+        if p.compare_exchange(0, ptr, Relaxed, Relaxed).is_ok() {
+            l.store(len, Relaxed);
+            return;
+        }
+    }
+    panic!("more than 64 owned reads of .fast files alive at once");
+}
+
+/// The bytes of the followed buffers that are alive.
+fn followed() -> usize {
+    PTRS.iter().zip(&LENS).filter(|(p, _)| p.load(Relaxed) != 0).map(|(_, l)| l.load(Relaxed)).sum()
+}
+
 struct Follow;
 unsafe impl std::alloc::GlobalAlloc for Follow {
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
@@ -70,12 +100,29 @@ unsafe impl std::alloc::GlobalAlloc for Follow {
         if TRACK_PTR.compare_exchange(ptr as usize, 0, Relaxed, Relaxed).is_ok() {
             TRACK_LIVE.store(0, Relaxed);
         }
+        if HELD.load(Relaxed) > 0 {
+            for (p, l) in PTRS.iter().zip(&LENS) {
+                if p.load(Relaxed) == ptr as usize && p.compare_exchange(ptr as usize, 0, Relaxed, Relaxed).is_ok() {
+                    l.store(0, Relaxed);
+                    HELD.fetch_sub(1, Relaxed);
+                    break;
+                }
+            }
+        }
         unsafe { std::alloc::System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, n: usize) -> *mut u8 {
         let out = unsafe { std::alloc::System.realloc(ptr, layout, n) };
         if !out.is_null() && TRACK_PTR.compare_exchange(ptr as usize, out as usize, Relaxed, Relaxed).is_ok() {
             TRACK_LIVE.store(n, Relaxed);
+        }
+        if !out.is_null() && HELD.load(Relaxed) > 0 {
+            for (p, l) in PTRS.iter().zip(&LENS) {
+                if p.load(Relaxed) == ptr as usize && p.compare_exchange(ptr as usize, out as usize, Relaxed, Relaxed).is_ok() {
+                    l.store(n, Relaxed);
+                    break;
+                }
+            }
         }
         out
     }
@@ -112,6 +159,8 @@ impl FileHandle for OwnedFile {
             assert_eq!(TRACK_PTR.load(Relaxed), 0, "one read of the whole column at a time");
             TRACK_PTR.store(out.as_ptr() as usize, Relaxed);
             TRACK_LIVE.store(out.capacity(), Relaxed);
+        } else if self.fast && out.capacity() > 0 && ALL.load(Relaxed) {
+            follow(out.as_ptr() as usize, out.capacity());
         }
         Ok(OwnedBytes::new(out))
     }
@@ -151,10 +200,18 @@ fn trace_ids(st: &Store) -> Option<(&'static str, usize, usize)> {
     testing::state_parts(st).into_iter().find(|p| p.0 == "trace ids")
 }
 
+/// The kept numeric columns of the pieces (`COLS`).
+fn columns(st: &Store) -> Option<(&'static str, usize, usize)> {
+    testing::state_parts(st).into_iter().find(|p| p.0 == "columns")
+}
+
 /// T33. One segment of 20,000 other traces (a column of trace ids of about 0.7 MB). Read through the owned folder:
 /// (1) a failed read of the column is the query's error, and nothing is kept; (2) with a budget smaller than the
 /// column, no column is kept and no buffer of it lives on (the whole answer answers); (3) with room, the part's
-/// lease and estimate are at least the buffer it keeps, and the buffer goes when the part goes.
+/// lease and estimate are at least the buffer it keeps, and the buffer goes when the part goes. The gate 6
+/// integration, for the seven kept numeric columns (`COLS`, kept from part (2) on): each open read a copy of its whole
+/// column (the sum of the seven files), the part keeps them, and its lease and estimate hold its preflight and those
+/// copies (before, the part reserved nothing for them); they go when the part goes.
 #[test]
 fn an_owned_read_of_the_column_of_trace_ids_is_reserved() -> Result<()> {
     let dirs = [dir("pieces"), dir("control")];
@@ -174,6 +231,13 @@ fn an_owned_read_of_the_column_of_trace_ids_is_reserved() -> Result<()> {
     let bytes = handle.num_bytes().get_bytes() as usize;
     assert!(bytes > 256 << 10, "a column of more than 256 KiB: {bytes}");
     TRACK_LEN.store(bytes, Relaxed);
+    // The files of the seven kept numeric columns.
+    let mut files = 0;
+    for name in ["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "started_at"] {
+        let hs = searcher.segment_reader(0).fast_fields().dynamic_column_handles(name)?;
+        assert_eq!(hs.len(), 1, "one column {name}");
+        files += hs[0].num_bytes().get_bytes() as usize;
+    }
     let st = Store::open_on(Owned(MmapDirectory::open(&dirs[0]).unwrap(), true), Owned(MmapDirectory::open(dirs[0].join("traces")).unwrap(), false))?;
     testing::narrow_fuel(&st, 1 << 32);
     testing::state_parts(&st);
@@ -191,12 +255,19 @@ fn an_owned_read_of_the_column_of_trace_ids_is_reserved() -> Result<()> {
     let limit = bytes / 2;
     testing::state_budget(&st, limit);
     ON.store(true, Relaxed);
+    ALL.store(true, Relaxed);
     let got = st.count(&f);
     ON.store(false, Relaxed);
     assert_eq!(got?, want);
     let live = TRACK_LIVE.load(Relaxed);
     assert!(trace_ids(&st).is_none() && live == 0, "with a budget of {limit} bytes a column of {bytes} was kept (its buffer: {live} bytes)");
     assert!(testing::state_used(&st) <= limit, "the reader state holds {} bytes, over its budget of {limit}", testing::state_used(&st));
+    // The seven numeric columns are kept (they fit), with the copy that each open read: reserved in the part.
+    let cols = columns(&st).expect("the columns of the pieces are kept");
+    let copies = followed();
+    eprintln!("owned columns of the pieces: {files} bytes in the seven files, {copies} bytes of owned reads kept, lease {}, estimate {}", cols.1, cols.2);
+    assert_eq!(copies, files, "the kept columns hold the buffers that their opens read");
+    assert!(cols.1 >= 7 * testing::LOOK_BYTES + copies && cols.2 >= 7 * testing::LOOK_BYTES + copies, "the part reserves {} bytes (estimate {}) and keeps copies of {copies} bytes after a preflight of {}", cols.1, cols.2, 7 * testing::LOOK_BYTES);
     // (3) Room enough: the part's lease and estimate hold the buffer it keeps; the buffer goes with the part.
     testing::state_budget(&st, 0);
     ON.store(true, Relaxed);
@@ -208,8 +279,11 @@ fn an_owned_read_of_the_column_of_trace_ids_is_reserved() -> Result<()> {
     eprintln!("owned column of trace ids: {bytes} bytes in the file, {live} bytes kept, lease {}, estimate {}", kept.1, kept.2);
     assert_eq!(live, bytes, "the kept column holds the buffer that its open read");
     assert!(kept.1 >= live && kept.2 >= live, "the part reserves {} bytes (estimate {}) and keeps a buffer of {live}", kept.1, kept.2);
+    assert_eq!(followed(), files, "the call kept no other owned read");
     testing::state_budget(&st, 1);
+    ALL.store(false, Relaxed);
     assert_eq!(TRACK_LIVE.load(Relaxed), 0, "the buffer goes with the part");
+    assert_eq!(followed(), 0, "the copies go with the part");
     st.close()?;
     drop(handles);
     drop(searcher);

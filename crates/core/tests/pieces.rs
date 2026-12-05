@@ -1686,15 +1686,16 @@ fn sized(i: u64, bytes: usize) -> String {
     t + &end
 }
 
-/// A small index of the scan (a batch) is closed by the bytes of its texts, counted before a text goes into it
-/// (docs/DESIGN-PIECES.md version 7, 6.7 point 5). A text is taken into the batch only when the bytes with it stay
-/// at or under 4 MB. A text that would pass 4 MB closes the batch BEFORE it and is the first text of the next
-/// one. A text over 4 MB is a batch alone. Inputs of 3, 2, 5, 2 and 2 MiB in one segment: [3], [2], [5], [2, 2].
-/// One output of 5 MiB, the first cut output of the segment: one batch, and no empty batch before it.
-/// (The first code closed a batch after the text that reached the limit: 3 MiB and 2 MiB were one batch of
-/// 5 MiB. A second review found it; every answer was right, the memory of a batch was not bounded as said.)
+/// Large texts through the scan (docs/DESIGN-PIECES.md 6.7 point 5; since gate 6 the streaming scan, which holds no
+/// text): inputs of 3, 2, 5, 2 and 2 MiB in one segment and one output of 5 MiB. A run of texts under the scan lock
+/// ends when it has read 4 MiB (one text at least, a text is never cut): the runs of the input are [3, 2], [5],
+/// [2, 2], and the output is one run. Every mode finds a word at the start and at the very end of each text, in
+/// each run, and reads each text whole.
+/// (History: the scan of whole texts, the reference of the tests now, closed a small index after the text that
+/// reached the limit. A second review found it; every answer was right, the memory of a batch was not bounded as
+/// said.)
 #[test]
-fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
+fn the_scan_reads_large_texts_in_runs() -> Result<()> {
     const MIB: usize = 1 << 20;
     let d = dir("scan-batches");
     let st = Store::open(&d, Options { pieces: true, ..manual() })?;
@@ -1706,21 +1707,19 @@ fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
     st.commit()?;
     assert_eq!(st.segments()?.iter().filter(|s| s.index == "spans").count(), 1, "the five texts must be in one segment");
     testing::scan_search(&st, true);
-    testing::scan_batches(&st);
     let m = MIB as u64;
-    // the batches of the input, then the one of the output
-    let want = vec![[3 * m, 1], [2 * m, 1], [5 * m, 1], [4 * m, 2], [5 * m, 1]];
-    // every mode: the batches do not depend on the query
+    // every mode: the runs do not depend on the query
     for (t, found) in [(Text::words("first0"), 1), (Text::phrase("w1 w2"), 0), (Text::contains("ast2"), 1), (Text::prefix("last"), 5), (Text::words("first3 last3"), 1)] {
+        let (turns, read) = (testing::scan_turns(&st)[2], testing::scan_read(&st));
         assert_eq!(st.count(&text(t.clone()))?, found, "{t:?}");
-        let batches = testing::scan_batches(&st);
         // (the second part of a query of two parts is asked too: both parts have a span in the segment)
         let parts = if matches!(&t, Text::Words(w) if w.contains(' ')) { 2 } else { 1 };
-        assert_eq!(batches, want.repeat(parts), "{t:?}: the batches of the scan, [bytes, texts]");
-        assert!(batches.iter().all(|b| b[0] <= 4 * m || b[1] == 1), "a batch over 4 MB with more than one text: {batches:?}");
+        let now = testing::scan_read(&st);
+        assert_eq!([now[0] - read[0], now[1] - read[1]], [6 * parts, 19 * m * parts], "{t:?}: [texts, bytes] read: each text once for each part");
+        assert_eq!(testing::scan_turns(&st)[2] - turns, 4 * parts, "{t:?}: the runs of the scan: three of the input, one of the output");
     }
     testing::scan_search(&st, false);
-    // The answers, by both searches: a word at the start and at the very end of each text, in each batch.
+    // The answers, by both searches: a word at the start and at the very end of each text, in each run.
     let count = |t: Text| both(&st, &text(t)).unwrap();
     for i in 0..5 {
         assert_eq!((count(Text::words(format!("first{i}"))), count(Text::words(format!("last{i}"))), count(Text::contains(format!("ast{i}"))), count(Text::words(format!("first{i} last{i}")))), (1, 1, 1, 1), "text {i}");
@@ -1732,13 +1731,13 @@ fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
     Ok(())
 }
 
-/// The limit of 16,384 words for the pieces of a `contains` text is the limit of the segment, also when the scan
-/// reads the segment in several small indexes that are each under it. Three texts of 2.5 MiB in one segment
-/// (three batches), each with 3,000 words `a<i>a` that only it has: `contains("a a")` matches 9,000 words with
-/// its first piece and 9,000 with its last. Today's search refuses it; the scan search refuses it by the same
-/// error, and gives no answer of its own.
+/// The limit of 16,384 words for the pieces of a `contains` text is the limit of the segment, whatever the scan
+/// reads: it is counted on the words of the whole texts of the segment before a text is read (gate 5). Three texts
+/// of 2.5 MiB in one segment, each with 3,000 words `a<i>a` that only it has: `contains("a a")` matches 9,000 words
+/// with its first piece and 9,000 with its last. Today's search refuses it; the search of a store with pieces
+/// refuses it by the same error, gives no answer of its own, and reads no text.
 #[test]
-fn scan_keeps_the_word_limit_across_batches() -> Result<()> {
+fn scan_keeps_the_word_limit_of_the_segment() -> Result<()> {
     let d = dir("scan-limit");
     let st = Store::open(&d, Options { pieces: true, ..manual() })?;
     let spans: Vec<Span> = (0..3)
@@ -1751,17 +1750,18 @@ fn scan_keeps_the_word_limit_across_batches() -> Result<()> {
     st.write(spans)?;
     st.commit()?;
     assert_eq!(st.segments()?.iter().filter(|s| s.index == "spans").count(), 1);
-    // an answered query: the three texts are in three small indexes, each with 6,000 of the words
-    testing::scan_batches(&st);
+    // answered queries: by today's search, and by the scan of the three texts (the test switch)
     assert_eq!(both(&st, &text(Text::words("a4000a"))), Ok(1));
-    assert_eq!(testing::scan_batches(&st), vec![[5 << 19, 1]; 3]);
     assert_eq!(both(&st, &text(Text::contains("4000a a4000"))), Ok(1), "two pieces that match few words");
     let refused = both(&st, &text(Text::contains("a a"))).expect_err("18,000 words for two pieces: over the limit of the segment");
     assert!(refused.contains("more than 16384 different words in one segment"), "{refused}");
-    // the scan made no small index for the refused query: today's query is asked first
-    testing::scan_batches(&st);
+    // the scan read no text for the refused query: the limit is asked first
+    let read = testing::scan_read(&st);
     testing::scan_search(&st, true);
-    assert!(st.count(&text(Text::contains("a a"))).is_err() && testing::scan_batches(&st).is_empty());
+    assert!(st.count(&text(Text::contains("a a"))).is_err());
+    assert_eq!(testing::scan_read(&st), read, "a refused query reads no text");
+    assert_eq!(st.count(&text(Text::contains("4000a a4000")))?, 1);
+    assert_eq!(testing::scan_read(&st)[0] - read[0], 3, "an answered one reads the three texts");
     testing::scan_search(&st, false);
     st.close()?;
     std::fs::remove_dir_all(&d)?;

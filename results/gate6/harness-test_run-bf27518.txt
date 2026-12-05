@@ -1,0 +1,140 @@
+test_a_complete_pair_is_not_run_again (__main__.Attempts.test_a_complete_pair_is_not_run_again) ... ok
+test_a_dependent_pair_is_stale_when_its_source_changes (__main__.Attempts.test_a_dependent_pair_is_stale_when_its_source_changes) ... ok
+test_a_harness_change_after_the_last_side_fails_the_pair (__main__.Attempts.test_a_harness_change_after_the_last_side_fails_the_pair) ... gate6: S-r1 failed: {'off': [], 'on': ['HARNESS_CHANGED /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/g6-att-0pgqp1mi/frozen.sh']} (checkpoint /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/g6-att-0pgqp1mi/work/checkpoints/S-r1.json); fix it, then run again (complete pairs are kept)
+ok
+test_a_harness_change_between_the_sides_fails_the_pair (__main__.Attempts.test_a_harness_change_between_the_sides_fails_the_pair) ... gate6: S-r1 failed: {'off': [], 'on': ['HARNESS_CHANGED /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/g6-att-a17kkpq1/frozen.sh']} (checkpoint /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/g6-att-a17kkpq1/work/checkpoints/S-r1.json); fix it, then run again (complete pairs are kept)
+ok
+test_an_interrupted_attempt_leaves_no_pointer_and_runs_again (__main__.Attempts.test_an_interrupted_attempt_leaves_no_pointer_and_runs_again) ... ok
+test_an_interruption_before_the_pointer_keeps_the_old_pointer (__main__.Attempts.test_an_interruption_before_the_pointer_keeps_the_old_pointer) ... ok
+test_changed_evidence_makes_the_pair_invalid (__main__.Attempts.test_changed_evidence_makes_the_pair_invalid) ... ok
+test_only_stores_are_deleted (__main__.Attempts.test_only_stores_are_deleted) ... ok
+test_a_built_manifest_has_every_key_of_the_schema (__main__.Frozen.test_a_built_manifest_has_every_key_of_the_schema) ... ok
+test_a_changed_case_with_the_same_id_is_refused (__main__.Frozen.test_a_changed_case_with_the_same_id_is_refused) ... gate6: the case file of small changed after prepare (/var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/g6-frz-jut41vz3/cases.json)
+ok
+test_a_changed_input_is_refused (__main__.Frozen.test_a_changed_input_is_refused) ... gate6: input p/spans.ndjson changed since prepare (content)
+ok
+test_a_changed_manifest_is_refused (__main__.Frozen.test_a_changed_manifest_is_refused) ... gate6: /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/g6-frz-2n3o2mgh/m.json: its sha256 is not the one prepare wrote (/var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/g6-frz-2n3o2mgh/m.json.sha256): the manifest changed
+ok
+test_a_changed_script_between_rounds_is_refused (__main__.Frozen.test_a_changed_script_between_rounds_is_refused) ... gate6: bench/gate6/rules.json changed after prepare: a changed harness is another run (prepare again)
+ok
+test_a_result_of_other_cases_is_refused (__main__.Frozen.test_a_result_of_other_cases_is_refused) ... ok
+test_every_rule_is_in_the_acceptance_document (__main__.Frozen.test_every_rule_is_in_the_acceptance_document) ... ok
+test_the_report_reads_the_frozen_rules_of_the_manifest (__main__.Frozen.test_the_report_reads_the_frozen_rules_of_the_manifest) ... ok
+test_the_report_refuses_a_changed_manifest_unless_diagnostic (__main__.Frozen.test_the_report_refuses_a_changed_manifest_unless_diagnostic) ... gate6: /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/g6-frz-odfpf_aj/work/manifest.json: its sha256 is not the one prepare wrote: the evidence is not checked (use --diagnostic for a labelled diagnostic report)
+ok
+test_a_cargo_build_of_a_session_on_a_real_process_list_is_busy (__main__.Machine.test_a_cargo_build_of_a_session_on_a_real_process_list_is_busy) ... ok
+test_a_helper_session_running_a_job_is_busy (__main__.Machine.test_a_helper_session_running_a_job_is_busy) ... ok
+test_a_process_started_during_a_step_invalidates_it (__main__.Machine.test_a_process_started_during_a_step_invalidates_it) ... ok
+test_a_real_process_named_cargo_is_seen (__main__.Machine.test_a_real_process_named_cargo_is_seen) ... ok
+test_a_real_process_started_during_a_step_is_seen (__main__.Machine.test_a_real_process_started_during_a_step_is_seen) ... ok
+test_a_step_shorter_than_the_interval_is_checked_before_and_after (__main__.Machine.test_a_step_shorter_than_the_interval_is_checked_before_and_after) ... ok
+test_fails_closed_when_the_process_list_cannot_be_read (__main__.Machine.test_fails_closed_when_the_process_list_cannot_be_read) ... ok
+test_idle_sessions_and_their_watchdog_shells_are_not_jobs_on_a_real_process_list (__main__.Machine.test_idle_sessions_and_their_watchdog_shells_are_not_jobs_on_a_real_process_list) ... ok
+test_many_busy_processes_do_not_hide_a_new_process_in_the_record (__main__.Machine.test_many_busy_processes_do_not_hide_a_new_process_in_the_record) ... ok
+test_measure_refuses_to_start_on_a_busy_machine (__main__.Machine.test_measure_refuses_to_start_on_a_busy_machine) ... gate6: pre-flight refused: BUSY: pid 99: process cargo
+ok
+test_quiet_machine_passes (__main__.Machine.test_quiet_machine_passes) ... ok
+test_refuses_a_build_a_test_a_benchmark_or_a_data_tool (__main__.Machine.test_refuses_a_build_a_test_a_benchmark_or_a_data_tool) ... ok
+test_refuses_a_process_that_uses_much_cpu (__main__.Machine.test_refuses_a_process_that_uses_much_cpu) ... ok
+test_refuses_battery_disk_and_load (__main__.Machine.test_refuses_battery_disk_and_load) ... ok
+test_the_machine_is_watched_while_a_step_runs (__main__.Machine.test_the_machine_is_watched_while_a_step_runs) ... ok
+test_the_preflight_command_exits_4_on_a_busy_machine (__main__.Machine.test_the_preflight_command_exits_4_on_a_busy_machine) ... ok
+test_this_process_and_a_steps_own_group_are_not_busy (__main__.Machine.test_this_process_and_a_steps_own_group_are_not_busy) ... ok
+test_deletes_only_a_folder_it_made (__main__.PathSafety.test_deletes_only_a_folder_it_made) ... ok
+test_kept_results_are_the_small_files_only (__main__.PathSafety.test_kept_results_are_the_small_files_only) ... ok
+test_make_owned_never_takes_over_a_folder (__main__.PathSafety.test_make_owned_never_takes_over_a_folder) ... ok
+test_prepare_refuses_a_work_folder_in_the_checkout_or_not_empty (__main__.PathSafety.test_prepare_refuses_a_work_folder_in_the_checkout_or_not_empty) ... ok
+test_refuses_a_folder_without_its_token_or_with_another_runs (__main__.PathSafety.test_refuses_a_folder_without_its_token_or_with_another_runs) ... ok
+test_refuses_a_symlink_out_of_the_work_folder (__main__.PathSafety.test_refuses_a_symlink_out_of_the_work_folder) ... ok
+test_refuses_outside_the_work_folder (__main__.PathSafety.test_refuses_outside_the_work_folder) ... ok
+test_refuses_the_work_folder_itself (__main__.PathSafety.test_refuses_the_work_folder_itself) ... ok
+test_a_data_set_without_truth_has_no_q1_q8_and_its_row_is_blocked (__main__.Plan.test_a_data_set_without_truth_has_no_q1_q8_and_its_row_is_blocked) ... ok
+test_every_measured_store_gets_its_logical_check (__main__.Plan.test_every_measured_store_gets_its_logical_check) ... ok
+test_every_stage_of_the_matrix_is_planned (__main__.Plan.test_every_stage_of_the_matrix_is_planned) ... ok
+test_every_written_path_is_in_the_work_folder (__main__.Plan.test_every_written_path_is_in_the_work_folder) ... ok
+test_readers_of_a_kept_store_name_their_source (__main__.Plan.test_readers_of_a_kept_store_name_their_source) ... ok
+test_rounds_alternate_and_both_sides_run (__main__.Plan.test_rounds_alternate_and_both_sides_run) ... ok
+test_the_runtime_option_is_the_only_switch (__main__.Plan.test_the_runtime_option_is_the_only_switch) ... ok
+test_the_sentinel_uses_its_kinds_and_the_oracle (__main__.Plan.test_the_sentinel_uses_its_kinds_and_the_oracle) ... ok
+test_a_failed_data_set_makes_its_absolute_rules_invalid_too (__main__.ReportRows.test_a_failed_data_set_makes_its_absolute_rules_invalid_too) ... ok
+test_a_failed_pair_of_a_data_set_makes_its_rules_invalid (__main__.ReportRows.test_a_failed_pair_of_a_data_set_makes_its_rules_invalid) ... ok
+test_a_row_takes_its_own_rounds_only (__main__.ReportRows.test_a_row_takes_its_own_rounds_only) ... ok
+test_an_input_that_changes_during_a_stage_makes_the_run_invalid (__main__.ReportRows.test_an_input_that_changes_during_a_stage_makes_the_run_invalid) ... gate6: input small/spans.ndjson is gone: the whole run is INVALID (checkpoints/invalid-run.json)
+ok
+test_every_required_kind_is_a_row_or_blocked (__main__.ReportRows.test_every_required_kind_is_a_row_or_blocked) ... ok
+test_the_required_kinds_are_the_kinds_of_the_case_generator (__main__.ReportRows.test_the_required_kinds_are_the_kinds_of_the_case_generator) ... ok
+test_a_reduced_protocol_is_diagnostic (__main__.SentinelAndProtocol.test_a_reduced_protocol_is_diagnostic) ... ok
+test_a_saved_sentinel_pass_over_changed_evidence_is_not_trusted (__main__.SentinelAndProtocol.test_a_saved_sentinel_pass_over_changed_evidence_is_not_trusted) ... gate6: no passed sentinel (['A-small-r1: not complete or not valid']): run `sentinel` first; after a loss, fix it (or run with --after-sentinel-loss: the run is then DIAGNOSTIC)
+ok
+test_extend_adds_rounds_to_an_open_row_only_and_is_append_only (__main__.SentinelAndProtocol.test_extend_adds_rounds_to_an_open_row_only_and_is_append_only) ... gate6: C2-real-wildchat-: no OPEN rule rests on this row (OPEN rows: []); more rounds are only for a straddling row
+gate6: extension 001.json changed after it was written
+ok
+test_measure_refuses_without_a_passed_sentinel (__main__.SentinelAndProtocol.test_measure_refuses_without_a_passed_sentinel) ... gate6: no passed sentinel (['A-small-r1: not complete or not valid']): run `sentinel` first; after a loss, fix it (or run with --after-sentinel-loss: the run is then DIAGNOSTIC)
+gate6: no passed sentinel (['A-small-r1: not complete or not valid']): run `sentinel` first; after a loss, fix it (or run with --after-sentinel-loss: the run is then DIAGNOSTIC)
+ok
+test_the_sentinel_decides_on_its_ratios (__main__.SentinelAndProtocol.test_the_sentinel_decides_on_its_ratios) ... ok
+test_a_failed_import_keeps_its_timer_logs (__main__.SideChecks.test_a_failed_import_keeps_its_timer_logs) ... ok
+test_a_measured_load_needs_its_export_digest (__main__.SideChecks.test_a_measured_load_needs_its_export_digest) ... ok
+test_concurrent_calls_must_each_be_checked (__main__.SideChecks.test_concurrent_calls_must_each_be_checked) ... ok
+test_each_reimport_pass_must_be_the_oracle_export (__main__.SideChecks.test_each_reimport_pass_must_be_the_oracle_export) ... ok
+test_every_session_family_must_have_its_checked_cases (__main__.SideChecks.test_every_session_family_must_have_its_checked_cases) ... ok
+test_off_and_on_must_agree_after_a_refresh (__main__.SideChecks.test_off_and_on_must_agree_after_a_refresh) ... ok
+test_the_aggregate_kind_must_ask_for_sums (__main__.SideChecks.test_the_aggregate_kind_must_ask_for_sums) ... ok
+test_verify_checks_the_inputs_first (__main__.SideChecks.test_verify_checks_the_inputs_first) ... gate6: input p/spans.ndjson changed since prepare (content)
+ok
+test_a_slot_held_by_a_live_process_refuses_the_window (__main__.SlotHold.test_a_slot_held_by_a_live_process_refuses_the_window) ... ok
+test_a_slot_lost_or_taken_during_the_window_invalidates_the_step (__main__.SlotHold.test_a_slot_lost_or_taken_during_the_window_invalidates_the_step) ... ok
+test_a_slot_of_a_holder_that_is_gone_is_refused_and_never_taken_over (__main__.SlotHold.test_a_slot_of_a_holder_that_is_gone_is_refused_and_never_taken_over) ... ok
+test_a_slot_that_appears_during_the_start_is_refused_and_left_alone (__main__.SlotHold.test_a_slot_that_appears_during_the_start_is_refused_and_left_alone) ... ok
+test_the_window_holds_every_slot_and_releases_only_its_own (__main__.SlotHold.test_the_window_holds_every_slot_and_releases_only_its_own) ... ok
+test_the_window_needs_a_slot_folder (__main__.SlotHold.test_the_window_needs_a_slot_folder) ... ok
+test_a_process_left_behind_is_a_failure_and_is_stopped (__main__.Steps.test_a_process_left_behind_is_a_failure_and_is_stopped) ... ok
+test_a_step_over_its_cap_fails_and_its_group_is_gone (__main__.Steps.test_a_step_over_its_cap_fails_and_its_group_is_gone) ... ok
+test_exit_code_is_the_commands_own (__main__.Steps.test_exit_code_is_the_commands_own) ... ok
+test_parse_time (__main__.Steps.test_parse_time) ... ok
+test_the_callers_environment_does_not_leak (__main__.Steps.test_the_callers_environment_does_not_leak) ... ok
+test_the_slot_wrapper_is_outside_the_clock_and_keeps_the_exit_code (__main__.Steps.test_the_slot_wrapper_is_outside_the_clock_and_keeps_the_exit_code) ... ok
+test_paired_rounds (__main__.Verdicts.test_paired_rounds) ... ok
+
+----------------------------------------------------------------------
+Ran 82 tests in 9.397s
+
+OK
+{"report": "/var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/g6-frz-odfpf_aj/work/r.md", "overall": "NOT PASS", "rules": 874, "rows": 333}
+{
+ "at": "2026-12-05T13:51:34+00:00",
+ "ac_power": true,
+ "power_line": "Now drawing from 'AC Power'",
+ "free_bytes": 1000000000000,
+ "need_bytes": 10,
+ "loadavg": [
+  0.5,
+  0.5,
+  0.5
+ ],
+ "max_load": 2.0,
+ "load_checked": true,
+ "cpu_limit": 30.0,
+ "busy": [
+  {
+   "pid": 99,
+   "name": "cargo",
+   "cpu": 0.0,
+   "why": "process cargo"
+  }
+ ],
+ "top_cpu": [
+  {
+   "name": "cargo",
+   "cpu": 0.0
+  }
+ ],
+ "problems": [
+  {
+   "code": "BUSY",
+   "detail": "pid 99: process cargo"
+  }
+ ]
+}
+{"extension": "001.json", "pairs": ["C2-real-wildchat-r6", "C2-real-wildchat-r7"]}
+exit 0

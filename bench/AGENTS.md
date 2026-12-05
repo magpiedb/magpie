@@ -11,6 +11,7 @@ bench/node/run.mjs  the 8 queries through the Node package (checks only, writes 
 bench/python/run.py the 8 queries through the Python package (checks only, writes nothing to results/)
 bench/scale/        scale test: data generated in process, answers checked
 bench/import/       the proof of `magpie-server import`: shuffle, import, 8 checks, every span equal, files per moment, peak memory; F40
+bench/gate6/        the gate 6 window (README.md there: `PIECES` 0 or 1 only, the `g6-*` timers, the private case files, row K)
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES.md
@@ -21,7 +22,7 @@ bench/fair-host.mjs the machine (macOS, Linux): power, load, memory, type; bench
 bench/fair-quiet.mjs the quiet gate before each step: waits while the 1-minute load is 12+ or free memory 40% or less (the laptop has hung under load)
 bench/lane.sh       every harness: its own mktemp run root, containers removed by cidfile id, the at-rest step; the server lane; bench/lanes/ the latest-stable lane (configured)
 bench/run-fair.sh   the fair re-run of every engine, one at a time (bench/FAIR-RUN.md)
-                    (the old runners run-all.sh, run-round2.sh, run-round3.sh were removed on 2026-12-04, last in 52c9417: to rerun an old FINDINGS section, check out the commit named in it)
+                    (the old runners run-all.sh, run-round2.sh, run-round3.sh: removed, last in 52c9417)
 bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements.txt)
 ```
 

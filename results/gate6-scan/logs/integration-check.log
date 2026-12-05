@@ -1,0 +1,12 @@
+slot.sh: waiting for a free heavy-job slot (load 6, limit 24, 4 slots)
+   Compiling magpiedb v0.1.0 (/private/tmp/g6s/integ/crates/core)
+    Checking magpie-s3 v0.1.0 (/private/tmp/g6s/integ/crates/s3)
+    Checking magpie-scale v0.1.0 (/private/tmp/g6s/integ/bench/scale)
+    Checking magpie-server v0.1.0 (/private/tmp/g6s/integ/crates/server)
+    Checking magpie-bench v0.1.0 (/private/tmp/g6s/integ/bench/magpie)
+    Checking magpie-tenants v0.1.0 (/private/tmp/g6s/integ/bench/tenants)
+    Checking magpie-node v0.1.0 (/private/tmp/g6s/integ/bindings/node)
+    Checking magpie-python v0.1.0 (/private/tmp/g6s/integ/bindings/python)
+    Checking magpie-stress v0.1.0 (/private/tmp/g6s/integ/stress)
+    Finished `release` profile [optimized] target(s) in 14.89s
+exit=0

@@ -1,0 +1,59 @@
+     Running unittests src/lib.rs (/tmp/g6l-target-b/release/deps/magpiedb-bd6fdbc5caa61240)
+test result: ok. 91 passed; 0 failed; 17 ignored; 0 measured; 0 filtered out; finished in 57.01s
+     Running tests/bigtrace_work.rs (/tmp/g6l-target-b/release/deps/bigtrace_work-cdd0f53ccf448df9)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.03s
+     Running tests/build_check.rs (/tmp/g6l-target-b/release/deps/build_check-e8285c8296af30fe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+     Running tests/compat.rs (/tmp/g6l-target-b/release/deps/compat-08bbd0aab02b03d1)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.12s
+     Running tests/copies.rs (/tmp/g6l-target-b/release/deps/copies-838b3edcaf4ca578)
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 25.91s
+     Running tests/delete.rs (/tmp/g6l-target-b/release/deps/delete-c04eda2d361b1908)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.09s
+     Running tests/depth.rs (/tmp/g6l-target-b/release/deps/depth-e121d18f8bf93b0d)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.38s
+     Running tests/door.rs (/tmp/g6l-target-b/release/deps/door-4b4d5a45251e458a)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.33s
+     Running tests/export.rs (/tmp/g6l-target-b/release/deps/export-e9b1bbe326dc0dac)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 113.75s
+     Running tests/fixtures.rs (/tmp/g6l-target-b/release/deps/fixtures-b77424aeb4c81409)
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.49s
+     Running tests/gate6_load.rs (/tmp/g6l-target-b/release/deps/gate6_load-f502197154ce1b47)
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 115.50s
+     Running tests/languages.rs (/tmp/g6l-target-b/release/deps/languages-63a5f883bb775c99)
+test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 11.52s
+     Running tests/mask.rs (/tmp/g6l-target-b/release/deps/mask-7d75b8257fbdef69)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 74.69s
+     Running tests/model.rs (/tmp/g6l-target-b/release/deps/model-b69561df67a670c1)
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 901.30s
+     Running tests/owners.rs (/tmp/g6l-target-b/release/deps/owners-2e51352e84909eff)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.45s
+     Running tests/pieces.rs (/tmp/g6l-target-b/release/deps/pieces-75a9c1bc4d0c31b1)
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 762.65s
+     Running tests/pointers.rs (/tmp/g6l-target-b/release/deps/pointers-3fbc46477de0c040)
+test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 72.56s
+     Running tests/previews.rs (/tmp/g6l-target-b/release/deps/previews-aec7cf00e84589de)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 50.41s
+     Running tests/purge.rs (/tmp/g6l-target-b/release/deps/purge-40d4f40695580e35)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 187.60s
+     Running tests/real_reads.rs (/tmp/g6l-target-b/release/deps/real_reads-e0c5d75753b8c889)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/rebuild.rs (/tmp/g6l-target-b/release/deps/rebuild-7477a560874cc768)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 114.30s
+     Running tests/record_memory.rs (/tmp/g6l-target-b/release/deps/record_memory-71aac86e2764770d)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.78s
+     Running tests/references.rs (/tmp/g6l-target-b/release/deps/references-48b8cf6c68fd787e)
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.91s
+     Running tests/scan_memory.rs (/tmp/g6l-target-b/release/deps/scan_memory-40894ab2010481b6)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/scan_reads.rs (/tmp/g6l-target-b/release/deps/scan_reads-d267da59b74dd9df)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/scores.rs (/tmp/g6l-target-b/release/deps/scores-6b3d25026a9a2ce7)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.19s
+     Running tests/second_writer.rs (/tmp/g6l-target-b/release/deps/second_writer-d8d7e5708f405295)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.16s
+     Running tests/smoke.rs (/tmp/g6l-target-b/release/deps/smoke-5fe6f2c7c6eb2010)
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 183.84s
+     Running tests/usage.rs (/tmp/g6l-target-b/release/deps/usage-70ce7843060befde)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.07s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s

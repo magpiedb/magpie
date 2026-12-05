@@ -308,7 +308,7 @@ After each gate every test is green. Timed runs: a quiet machine, AC power, back
 
 ### Gate F. The fixtures
 
-**Built (2026-12-03, F76, D255).** Today the fixtures are `testdata/stores/v13-clean`, `v13-damaged` and `v13-newer`: schema 13 made them again with the same expected answers (D282); the `v12-*` names below are those of the first build. The differences:
+**Built (2026-12-03, F76, D255).** Today the fixtures are `testdata/stores/v14-clean`, `v14-damaged` and `v14-newer`: store format 14 (disk stage 2, D-s2-7, F87) made them again with the same expected answers, as schema 13 did before it (D282); the `v12-*` names below are those of the first build. The differences:
 
 - **Three fixtures, as the brief of the gate lists them:** `testdata/stores/v12-clean`; `v12-damaged`, which is `tail` and `apart` of A4 in one (the same writes as `clean`, stopped between the two commits of the last commit, with records in the log that no commit of the span index holds, and a cut record at the end of its last log file); and `v12-newer` (`clean` with 4294967295 in its record and in both payloads, a number no build reaches, and a file in its spool). Every open path refuses `newer` and changes no byte: the core (`tests/fixtures.rs`), `magpie-server --dir`, `import` and a tenant of `--tenants-dir` (`crates/server/tests/compat.rs`), and the S3 writer on the folder (`tests/s3.rs`).
 - **The content of A4,** with one difference: the delete by user id matched, so it is committed when its call returns (L3) and the tail after it holds spans, scores and the delete by filter that matched nothing.

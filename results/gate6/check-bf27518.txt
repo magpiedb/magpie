@@ -1,0 +1,11 @@
+    Checking magpiedb v0.1.0 (<repo>/crates/core)
+    Checking magpie-s3 v0.1.0 (<repo>/crates/s3)
+    Checking magpie-tenants v0.1.0 (<repo>/bench/tenants)
+    Checking magpie-bench v0.1.0 (<repo>/bench/magpie)
+    Checking magpie-server v0.1.0 (<repo>/crates/server)
+    Checking magpie-python v0.1.0 (<repo>/bindings/python)
+    Checking magpie-stress v0.1.0 (<repo>/stress)
+    Checking magpie-node v0.1.0 (<repo>/bindings/node)
+    Checking magpie-scale v0.1.0 (<repo>/bench/scale)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.30s
+exit 0

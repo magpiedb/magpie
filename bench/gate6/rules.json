@@ -1,0 +1,25 @@
+{
+  "schema": "magpie-gate6-rules/2",
+  "frozen": "2026-12-05",
+  "source": "docs/gate6/acceptance.md (section 2); docs/DESIGN-PIECES.md Gates 4-6 and section 14; the gate 6 design of 2026-12-04, sections 3 and 4; G6-DEFAULT (row K): the review of 6454718 of 2026-12-05, section 3",
+  "statistic": "paired rounds: one ratio pieces on / off per round (row K, G6-DEFAULT: this build / the base build, pieces off on both sides); PASS when every round is at or under the line, FAIL when every round is over it, OPEN when the rounds straddle the line (then more paired rounds in the same window, never a chosen best run). The median of the rounds is shown, not used to decide.",
+  "rules": [
+    {"id": "G6-CORRECT", "what": "every answer, error, text, cursor and export of every timed and checked call equals its oracle; each run of a call gives the same answer; every option and binary assertion holds", "kind": "check", "scope": "all rows"},
+    {"id": "G6-WILDCHAT-LOAD", "what": "load time of real-wildchat", "kind": "ratio", "line": 1.2, "metric": "ingest_seconds", "scope": "B real-wildchat"},
+    {"id": "G6-LOAD-PEAK", "what": "peak memory (phys_footprint) of the load process", "kind": "ratio", "line": 1.25, "metric": "peak_memory_footprint_bytes", "scope": "B, each of the seven data sets"},
+    {"id": "G6-WORD", "what": "a word search (text: words) in count, newest 50 and threaded count", "kind": "ratio", "line": 1.2, "metric": "sum of the per-query medians of the warm runs", "scope": "C kinds word, word_common, word_miss, and_kind, or_words, not_kind; every data set"},
+    {"id": "G6-KIND3", "what": "every search kind of gates 4 and 5 in count, newest 50 and threaded count", "kind": "ratio", "line": 3.0, "metric": "sum of the per-query medians of the warm runs", "scope": "C every kind on the real-* data sets"},
+    {"id": "G6-TRACE-PHRASE", "what": "a phrase with a trace id (gate 4c)", "kind": "ratio", "line": 1.5, "metric": "sum of the per-query medians of the warm runs", "scope": "C kind phrase_trace; the real-* data sets (reported on small and heavy)"},
+    {"id": "G6-USER-PHRASE", "what": "a phrase with a user id (gate 4c)", "kind": "ratio", "line": 3.0, "metric": "sum of the per-query medians of the warm runs", "scope": "C kind phrase_user; the real-* data sets (reported on small and heavy)"},
+    {"id": "G6-DEPTH", "what": "segments that cover one moment (spans.depth_mean) of the 10 M store with pieces, canonical layout (one indexing thread, time order)", "kind": "absolute", "line": 1.0, "metric": "depth_mean", "scope": "H canonical, the on side; off and depth_max shown"},
+    {"id": "G6-BYTES", "what": "the store at rest is smaller with pieces: W (every file) and L (published segment files)", "kind": "ratio_below", "line": 1.0, "metric": "folder_file_bytes and published_file_bytes at rest", "scope": "B, each of the seven data sets"},
+    {"id": "G6-3D-WHOLE", "what": "trace hours that end whole after the second import of small", "kind": "absolute", "line": 0.05, "metric": "hours.after_the_second_import.whole_share", "scope": "G small, the on side"},
+    {"id": "G6-3D-TIME", "what": "time of the second import of the same file into the same store", "kind": "ratio", "line": 1.5, "metric": "timing.import_the_same_file_again", "scope": "G small"},
+    {"id": "G6-GETSPAN", "what": "get_span of a tiny, a typical and the largest trace", "kind": "ratio", "line": 2.0, "metric": "median of the warm runs", "scope": "D get_span, every data set"},
+    {"id": "G6-BUDGET", "what": "W/R/S byte budgets proven by an allocator ledger, no uncharged gap", "kind": "proof", "scope": "steps 1-4 of the design; BLOCKED until their ledger exists"},
+    {"id": "G6-LOST-SHARING", "what": "store bytes per raw text byte for the three runs that lose sharing (restart, small cache, trace over the cache)", "kind": "measured", "scope": "F; no line: measured before the default is chosen"},
+    {"id": "G6-SCAN", "what": "scan fallback on real workloads: every use is investigated", "kind": "measured", "scope": "C scan_read_delta on real-* data sets"},
+    {"id": "G6-DEFAULT", "what": "the default path (pieces off) is not slower and not larger in memory than on the base commit: this build against the build of main before gate 6 (60ff0c8), the same commands, five paired rounds in turns", "kind": "ratio", "line": 1.05, "metric": "ingest_seconds and peak_memory_footprint_bytes of each load (bulk and live); sum of the per-query medians of the warm runs (Q1-Q8, and Q12-Q23 on small and heavy). The sum of the best warm run of each query is shown per round, not used to decide", "scope": "K: the load of each of the seven data sets; Q1-Q8 where a truth exists, Q12-Q23 on small and heavy; the live load of small. BLOCKED without a base build"},
+    {"id": "G6-COVERAGE", "what": "every row of the run matrix A-K ran, completed and was checked", "kind": "check", "scope": "all rows"}
+  ]
+}

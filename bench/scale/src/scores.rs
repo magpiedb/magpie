@@ -47,7 +47,7 @@ fn timed<T>(f: impl Fn() -> Result<T, Error>) -> Result<(T, f64, Vec<f64>), Stri
 
 pub fn run(dir: &Path, n: u64) -> Result<Value, String> {
     let e = |e: Error| e.to_string();
-    let st = Store::open(dir, Options { durability: Durability::None, commit_interval: None, ..Options::default() }).map_err(e)?;
+    let st = Store::open(dir, Options { durability: Durability::None, commit_interval: None, pieces: crate::pieces(), ..Options::default() }).map_err(e)?;
     let traces_in_store = st.trace_count();
     // The traces, newest first, page by page.
     let mut traces: Vec<TraceRef> = Vec::new();

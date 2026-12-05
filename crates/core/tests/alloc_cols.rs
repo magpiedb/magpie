@@ -188,5 +188,34 @@ fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
     assert!(cards.contains(&0) && cards.contains(&1) && cards.contains(&2), "full, optional and multi-valued kept columns were seen: {cards:?}");
     st.close()?;
     std::fs::remove_dir_all(&d)?;
+    // The gate 6 integration (finding 1 of the re-check of gate 4): trace ids in TIME ORDER (a counter here; UUIDv7
+    // and X-Ray ids are such), 200,000 spans in one segment, the spans of 8 traces mixed. The ordinals rise with the
+    // documents, so Tantivy takes the blockwise-linear codec for them, and the open makes a record for each block of
+    // 512 ordinals: more than the fixed 9,216 bytes that the direct path reserved for this open before D302
+    // (`OLD_FIXED`). The estimate of the preflight, which the kept column (D302) and the whole answer reserve, must
+    // cover it. A store of its own: one more commit in the store above makes its small segments merge.
+    const OLD_FIXED: usize = 9_216;
+    let d = std::env::temp_dir().join(format!("magpie-alloc-cols-ordered-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let st = Store::open(&d, Options { pieces: true, commit_interval: None, durability: Durability::None, ..Default::default() })?;
+    st.write((0..200_000u64).map(|i| sp(&format!("r{:010}", i / 64 * 8 + i % 8), &format!("s{i}"), 70_000_000 + i as i64, "few", false)).collect::<Vec<_>>())?;
+    st.commit()?;
+    assert_eq!(testing::preflight(&st)?.iter().map(|l| l.0).max(), Some(0), "one segment");
+    let mut probe = testing::probe_ids(&st, 0);
+    assert_eq!(probe.terms()?, 25_000);
+    let (res, pre) = allocated_by(|| probe.look());
+    let Ok(bytes) = res else { panic!("the preflight declined the column of trace ids in time order") };
+    let mut used = 0;
+    for _ in 0..3 {
+        let (res, n) = allocated_by(|| probe.open());
+        res?;
+        used = used.max(n);
+    }
+    eprintln!("200,000 spans, 25,000 trace ids in time order: the preflight allocated {pre} bytes, the open {used} (the old fixed reservation: {OLD_FIXED}), its estimate {bytes}");
+    assert!(pre <= testing::LOOK_BYTES, "the preflight allocated {pre} bytes, over its reservation {}", testing::LOOK_BYTES);
+    assert!(used > OLD_FIXED && used <= bytes, "ids in time order: the open of their column allocated {used} bytes (the old fixed reservation: {OLD_FIXED}), its estimate is {bytes}");
+    drop(probe);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
     Ok(())
 }

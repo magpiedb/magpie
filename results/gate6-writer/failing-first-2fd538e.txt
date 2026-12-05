@@ -1,0 +1,48 @@
+   Compiling magpiedb v0.1.0 (/private/tmp/g6w-scratch/crates/core)
+warning: field `publish` is never read
+  --> crates/core/src/load.rs:95:9
+   |
+83 | pub(crate) struct Loaded {
+   |                   ------ field in this struct
+...
+95 |     pub publish: usize,
+   |         ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 17.15s
+     Running tests/gate6_writer.rs (/tmp/g6w-target/release/deps/gate6_writer-e89dae9d37b18786)
+
+running 3 tests
+test f69_an_error_keeps_no_cache ... after the error the writer thread holds 23.9 MB more than before the write (at its most 27.7 MB)
+
+thread 'f69_an_error_keeps_no_cache' (2840862) panicked at crates/core/tests/gate6_writer.rs:303:5:
+after an error the writer thread still holds 23.9 MB of the batch
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test f69_many_pieces_with_few_words ... a text of 1200188 bytes has 4490 pieces
+f69-many pieces false: writer thread 5.3 MB at its most, process 271.4 MB, W high None, words high None, over -9223372036854775808, late 0, notes [], export (14958709993537911820, 100, 240056858), counts [100, 100, 100, 0]
+f69-many pieces true: writer thread 268.2 MB at its most, process 653.3 MB, W high None, words high None, over -9223372036854775808, late 0, notes [], export (14958709993537911820, 100, 240056858), counts [100, 100, 100, 0]
+
+thread 'f69_many_pieces_with_few_words' (2841397) panicked at crates/core/tests/gate6_writer.rs:164:5:
+many pieces with few words: with pieces on the writer thread held 262.9 MB more than with pieces off, over W (134.2 MB) and the slack (33.6 MB)
+FAILED
+test f69_one_text_of_five_million_words ... f69-one pieces false: writer thread 5.1 MB at its most, process 1249.4 MB, W high None, words high None, over -9223372036854775808, late 0, notes [], export (12154957256718282937, 1, 60000337), counts [0, 0, 1, 0]
+f69-one pieces true: writer thread 823.5 MB at its most, process 1167.8 MB, W high None, words high None, over -9223372036854775808, late 0, notes [], export (12154957256718282937, 1, 60000337), counts [0, 0, 1, 0]
+
+thread 'f69_one_text_of_five_million_words' (2884729) panicked at crates/core/tests/gate6_writer.rs:164:5:
+one text of five million words: with pieces on the writer thread held 818.4 MB more than with pieces off, over W (134.2 MB) and the slack (33.6 MB)
+FAILED
+
+failures:
+
+failures:
+    f69_an_error_keeps_no_cache
+    f69_many_pieces_with_few_words
+    f69_one_text_of_five_million_words
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 4 filtered out; finished in 442.33s
+
+error: test failed, to rerun pass `-p magpiedb --test gate6_writer`
+exit=101

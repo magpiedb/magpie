@@ -1,0 +1,94 @@
+# Failing first: three tests of the gate 6 integration (item 6), run on a scratch tree: the working tree of the integration (87370ff + the one scan, step 5)
+# WITHOUT the three fixes: crates/core/src/fast.rs, narrow.rs and piece_memory.rs are those of 87370ff. Synthetic data only. 2026-12-05.
+# Command: cargo test --release -p magpiedb --no-fail-fast --test ids --test ids_owned --test gate6_writer -- --test-threads=2 --nocapture the_whole_answer_reserves an_owned_read w_counts_what
+# (1) gate6_writer: W counted 16 buckets for every table under 15 entries (the review of gate 6 steps 1 and 2, M3).
+# (2) ids: the whole answer of gate 4 decoded trace ids with no reservation. (3) ids_owned: the seven kept numeric columns kept their owned copies with no reservation.
+     Running tests/gate6_writer.rs (<scratch-target>/release/deps/gate6_writer-83846994061e97b4)
+
+running 1 test
+1000 small traces (1000 texts planned, 1848 new pieces): W reserves 7552000 (7552 a trace), the phase holds 3264000 (3264 a trace): in use / reserved 0.43
+
+thread 'w_counts_what_the_tables_of_a_small_trace_hold' (35298112) panicked at crates/core/tests/gate6_writer.rs:1012:5:
+W reserves 7552 bytes for the tables of a trace of one small span
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test w_counts_what_the_tables_of_a_small_trace_hold ... FAILED
+
+failures:
+
+failures:
+    w_counts_what_the_tables_of_a_small_trace_hold
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.26s
+
+error: test failed, to rerun pass `-p magpiedb --test gate6_writer`
+     Running tests/ids.rs (<scratch-target>/release/deps/ids-ec13b67572b88210)
+
+running 1 test
+the whole answer tested 6 spans with the default search budget, 2 with 64 KiB (a zstd context: 95984 bytes); the phrase "cw880 cw881 cw882 cw883 cw884 cw885 cw886 cw887 cw888 cw889 cw890 cw891" is in 15 spans
+
+thread 'the_whole_answer_reserves_the_decode_of_a_trace_id' (35298188) panicked at crates/core/tests/ids.rs:416:5:
+assertion `left == right` failed: a search budget of 64 KiB has no room for the zstd context of one decode (95984 bytes), and the whole answer tested 2 spans: it decoded ids with no reservation
+  left: 2
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test the_whole_answer_reserves_the_decode_of_a_trace_id ... FAILED
+
+failures:
+
+failures:
+    the_whole_answer_reserves_the_decode_of_a_trace_id
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.32s
+
+error: test failed, to rerun pass `-p magpiedb --test ids`
+     Running tests/ids_owned.rs (<scratch-target>/release/deps/ids_owned-aaa34009b67d2da9)
+
+running 1 test
+owned columns of the pieces: 67834 bytes in the seven files, 67834 bytes of owned reads kept, lease 65664, estimate 65664
+
+thread 'an_owned_read_of_the_column_of_trace_ids_is_reserved' (35298288) panicked at crates/core/tests/ids_owned.rs:270:5:
+the part reserves 65664 bytes (estimate 65664) and keeps copies of 67834 bytes after a preflight of 57344
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test an_owned_read_of_the_column_of_trace_ids_is_reserved ... FAILED
+
+failures:
+
+failures:
+    an_owned_read_of_the_column_of_trace_ids_is_reserved
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.27s
+
+error: test failed, to rerun pass `-p magpiedb --test ids_owned`
+error: 3 targets failed:
+    `-p magpiedb --test gate6_writer`
+    `-p magpiedb --test ids`
+    `-p magpiedb --test ids_owned`
+exit 101
+
+# The same command on the integration with the fixes (exit 0):
+     Running tests/gate6_writer.rs (target/release/deps/gate6_writer-83846994061e97b4)
+
+running 1 test
+1000 small traces (1000 texts planned, 1848 new pieces): W reserves 1865216 (1865 a trace), the phase holds 1657344 (1657 a trace): in use / reserved 0.89
+test w_counts_what_the_tables_of_a_small_trace_hold ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.22s
+
+     Running tests/ids.rs (target/release/deps/ids-ec13b67572b88210)
+
+running 1 test
+the whole answer tested 6 spans with the default search budget, 0 with 64 KiB (a zstd context: 95984 bytes); the phrase "cw880 cw881 cw882 cw883 cw884 cw885 cw886 cw887 cw888 cw889 cw890 cw891" is in 15 spans
+test the_whole_answer_reserves_the_decode_of_a_trace_id ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.33s
+
+     Running tests/ids_owned.rs (target/release/deps/ids_owned-aaa34009b67d2da9)
+
+running 1 test
+owned columns of the pieces: 67834 bytes in the seven files, 67834 bytes of owned reads kept, lease 133498, estimate 133498
+owned column of trace ids: 731357 bytes in the file, 731357 bytes kept, lease 741597, estimate 741597
+test an_owned_read_of_the_column_of_trace_ids_is_reserved ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.27s
+
+exit 0
