@@ -533,7 +533,7 @@ fn pressure_at_every_reserve_point() -> Result<()> {
                 continue;
             }
             let d = dir(&format!("every-{k}-{all}"));
-            pm::set_test_refusal("writer", Some((*k, all)));
+            pm::set_test_refusal("writer", Some((*k, if all { 0 } else { 1 })));
             let got = open(&d, small_cache(true));
             pm::set_test_refusal("writer", None);
             let (st, accounts) = got?;
@@ -590,9 +590,9 @@ fn a_refused_trial_is_a_changed_text() -> Result<()> {
     let (st, accounts) = open(&d, manual(true))?;
     let [w, words] = accounts.expect("a writer with gate 6 has its accounts");
     mark();
-    calls(&st, &|| words.refuse_from_now(1, true))?;
+    calls(&st, &|| words.refuse_from_now(1, 0))?;
     let s = seen();
-    words.refuse_from_now(0, false);
+    words.refuse_from_now(0, 0);
     let n = w.notes();
     eprintln!("refused trials: notes {n:?}, piece counts {:?}", &testing::piece_counts(&st)[15..24]);
     assert!(n[5] > 0, "trials failed for room: {n:?}");
@@ -610,7 +610,8 @@ fn a_refused_trial_is_a_changed_text() -> Result<()> {
     Ok(())
 }
 
-/// Gate 6 (D-g6w-4): one refusal of the word cache at each of its admissions in turn, inside one batch of two chats.
+/// Gate 6 (D-g6w-4): one refusal of the word cache at each of its admissions in turn, and two in a row, inside one
+/// batch of two chats and a trace made for it.
 /// A text whose words are refused becomes own text (the first text with a pointer finds the cache empty: no second
 /// try) and the cache forgets the records of its numbers, which move; or the cache is emptied and asked again. The
 /// later calls of the chat point to that text: a stale record of a moved number would give them wrong W and stitches
@@ -646,24 +647,25 @@ fn a_refusal_inside_the_words_of_one_batch() -> Result<()> {
     st.close()?;
     std::fs::remove_dir_all(&d)?;
     let mut fallbacks = [0u64; 16];
-    for k in 1..=total.min(400) {
-        let d = dir(&format!("words-{k}"));
-        pm::set_test_refusal("words", Some((k, false)));
+    // One refusal, and two in a row (a growth and its retry with exactly the room it needs both refused).
+    for (k, count) in (1..=total.min(400)).flat_map(|k| [(k, 1), (k, 2)]) {
+        let d = dir(&format!("words-{k}-{count}"));
+        pm::set_test_refusal("words", Some((k, count)));
         let got = open(&d, manual(true));
         pm::set_test_refusal("words", None);
         let (st, accounts) = got?;
         let [w, _] = accounts.expect("accounts");
         mark();
-        st.write(batch.clone()).unwrap_or_else(|e| panic!("refusal at {k}: {e}"));
+        st.write(batch.clone()).unwrap_or_else(|e| panic!("refusal at {k} ({count}): {e}"));
         st.commit()?;
         let s = seen();
-        assert!(s.over[WRITER] <= 0, "refusal at {k}: {} bytes over the reservation", s.over[WRITER]);
-        assert_eq!(w.late(), 0, "refusal at {k}: a charge after its allocation");
+        assert!(s.over[WRITER] <= 0, "refusal at {k} ({count}): {} bytes over the reservation", s.over[WRITER]);
+        assert_eq!(w.late(), 0, "refusal at {k} ({count}): a charge after its allocation");
         for (f, n) in fallbacks.iter_mut().zip(w.notes()) {
             *f += n;
         }
-        invariants::check(&st).unwrap_or_else(|e| panic!("refusal at {k}: {e}"));
-        same_reads(&format!("refusal of the words at {k}"), &reads(&st)?, &want);
+        invariants::check(&st).unwrap_or_else(|e| panic!("refusal at {k} ({count}): {e}"));
+        same_reads(&format!("refusal of the words at {k} ({count})"), &reads(&st)?, &want);
         st.close()?;
         std::fs::remove_dir_all(&d)?;
     }

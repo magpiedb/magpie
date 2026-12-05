@@ -126,7 +126,7 @@ fn a_refused_growth_changes_nothing() {
     a.grow(1_000, Why::Words).unwrap();
     assert_eq!((words.reserved(), w.reserved(), words.high(), w.high()), (6_000, 6_000, 6_000, 9_000));
     // A sublimit made again (a test hook refuses its second admission and every one after it).
-    pm::set_test_refusal("hooked", Some((2, true)));
+    pm::set_test_refusal("hooked", Some((2, 0)));
     let hooked = w.sub("hooked", 1_000);
     pm::set_test_refusal("hooked", None);
     let first = hooked.lease(10, Why::Test).unwrap();

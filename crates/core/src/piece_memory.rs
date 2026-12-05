@@ -133,10 +133,10 @@ pub struct Account {
     forced: AtomicU64,
     /// Counts of the owner of the account, by its own numbering (`note`, `notes`): what it did for room.
     notes: [AtomicU64; NOTES],
-    /// Test hook: refuse the admission number `refuse_at` and, when `refuse_all`, every one after it (0: never).
-    /// The admissions are counted in `asked` (also the ones of a sublimit that reach this account).
+    /// Test hook: refuse the admission number `refuse_at` and the `refuse_count - 1` after it (0: every one after it);
+    /// `refuse_at` 0: never. The admissions are counted in `asked` (also the ones of a sublimit that reach this account).
     refuse_at: AtomicU64,
-    refuse_all: AtomicU64,
+    refuse_count: AtomicU64,
     asked: AtomicU64,
 }
 
@@ -181,7 +181,7 @@ impl Account {
             forced: AtomicU64::new(0),
             notes: [const { AtomicU64::new(0) }; NOTES],
             refuse_at: AtomicU64::new(0),
-            refuse_all: AtomicU64::new(0),
+            refuse_count: AtomicU64::new(0),
             asked: AtomicU64::new(0),
         }
     }
@@ -238,11 +238,12 @@ impl Account {
     pub fn notes(&self) -> [u64; NOTES] {
         std::array::from_fn(|i| self.notes[i].load(Relaxed))
     }
-    /// Test hook: refuse the `at`-th admission from now on (1: the next one) and, with `all`, every one after it.
-    /// 0: refuse nothing.
-    pub fn refuse_from_now(&self, at: u64, all: bool) {
+    /// Test hook: refuse `count` admissions in a row from the `at`-th from now on (1: the next one); `count` 0: every
+    /// one from there on. `at` 0: refuse nothing. (Two in a row refuse a growth and its retry with exactly the room it
+    /// needs.)
+    pub fn refuse_from_now(&self, at: u64, count: u64) {
         self.asked.store(0, Relaxed);
-        self.refuse_all.store(all as u64, Relaxed);
+        self.refuse_count.store(count, Relaxed);
         self.refuse_at.store(at, Relaxed);
     }
 
@@ -255,7 +256,8 @@ impl Account {
         let at = self.refuse_at.load(Relaxed);
         if at > 0 {
             let n = self.asked.fetch_add(1, Relaxed) + 1;
-            if n == at || (n > at && self.refuse_all.load(Relaxed) == 1) {
+            let count = self.refuse_count.load(Relaxed);
+            if n >= at && (count == 0 || n < at + count) {
                 return Err(self.refuse(bytes, why));
             }
         }
@@ -827,7 +829,7 @@ impl<T> BTable<T> {
 // an account is made (a store makes its accounts in `open`, on the thread that opens it).
 thread_local! {
     static LIMITS: RefCell<Vec<(&'static str, usize)>> = const { RefCell::new(Vec::new()) };
-    static REFUSALS: RefCell<Vec<(&'static str, u64, bool)>> = const { RefCell::new(Vec::new()) };
+    static REFUSALS: RefCell<Vec<(&'static str, u64, u64)>> = const { RefCell::new(Vec::new()) };
     static CAPTURE: RefCell<Option<Vec<Arc<Account>>>> = const { RefCell::new(None) };
 }
 
@@ -839,12 +841,12 @@ pub fn set_test_limit(name: &'static str, limit: Option<usize>) {
     });
 }
 
-/// Test hook: accounts named `name` made on this thread from now on refuse their admission number `at` (and every
-/// one after it with `all`). None: no refusal.
-pub fn set_test_refusal(name: &'static str, refusal: Option<(u64, bool)>) {
+/// Test hook: accounts named `name` made on this thread from now on refuse `count` admissions in a row from their
+/// admission number `at` (`count` 0: every one from there on; `Account::refuse_from_now`). None: no refusal.
+pub fn set_test_refusal(name: &'static str, refusal: Option<(u64, u64)>) {
     REFUSALS.with_borrow_mut(|l| {
         l.retain(|(n, ..)| *n != name);
-        l.extend(refusal.map(|(at, all)| (name, at, all)));
+        l.extend(refusal.map(|(at, count)| (name, at, count)));
     });
 }
 
@@ -863,8 +865,8 @@ fn test_limit(name: &str) -> Option<usize> {
 }
 
 fn hooked(a: &Arc<Account>) {
-    if let Ok(Some((_, at, all))) = REFUSALS.try_with(|l| l.borrow().iter().find(|(n, ..)| *n == a.name).copied()) {
-        a.refuse_from_now(at, all);
+    if let Ok(Some((_, at, count))) = REFUSALS.try_with(|l| l.borrow().iter().find(|(n, ..)| *n == a.name).copied()) {
+        a.refuse_from_now(at, count);
     }
     let _ = CAPTURE.try_with(|c| {
         if let Some(v) = c.borrow_mut().as_mut() {
