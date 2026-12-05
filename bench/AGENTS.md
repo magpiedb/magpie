@@ -19,6 +19,7 @@ bench/fair-disk.mjs the disk contract: three sizes (W files, A allocated, L publ
 bench/fair-step.mjs one step in its own process group with a time limit; bench/fair-manifest.mjs the manifest of a run
 bench/lane.sh       every harness: its own mktemp run root, containers removed by cidfile id, the at-rest step; the server lane; bench/lanes/ the latest-stable lane (configured)
 bench/run-fair.sh   the fair re-run of every engine, one at a time (bench/FAIR-RUN.md)
+                    (the old runners run-all.sh, run-round2.sh, run-round3.sh were removed on 2026-12-04, last in 52c9417: to rerun an old FINDINGS section, check out the commit named in it)
 bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements.txt)
 ```
 

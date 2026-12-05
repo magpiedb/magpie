@@ -1,0 +1,42 @@
+# Changelog
+
+One version line for every package of a release: the Rust crate `magpiedb`, the npm package `magpiedb` (and its `magpiedb-<platform>` packages), the PyPI package `magpiedb`, and `magpie-server`. How to make a release: [docs/RELEASE.md](docs/RELEASE.md).
+
+## 0.1.0 (not released yet)
+
+The first release. Written from `main` at `40a6e05` (2026-12-04); before the tag, add what merged after it and set the date.
+
+### The engine (`magpiedb`, Rust crate)
+
+- An embedded store for AI-agent traces: one folder, one writer process, any number of read-only readers. Built on Tantivy 0.27.
+- Spans with input, output, error, attributes, events, tokens and cost; `write`, and `upsert` to replace a span (a span written at its start and again at its end).
+- Full-text search over input and output: `words`, `phrase`, `contains`, `prefix`; `errorText` for the error message.
+- Whole-trace queries (`find_traces`): conditions on the trace, its root span, any span and any score, with `and`, `or`, `not`.
+- Sums (`aggregate`): group by a field, an attribute or a time bucket, a second key for time series, exact sums of tokens, cost, duration and errors, exact and approximate percentiles.
+- Scores on traces, spans and sessions, and sums of scores (`aggregate_scores`).
+- Sessions, cursor paging with no offset, previews of input and output, export as JSON Lines.
+- Retention (`drop_before`, and the option `retention` for a drop every 10 minutes), deletes for privacy (by user, session, trace ids or filter) and `purge_deleted`.
+- Masking of private data before the write log (built-in and own rules), and cost from a price table at write time.
+- A write log with three durability levels (`none`, `os`, `disk`).
+- Store format 14. The word lists and word places (`.idx`, `.pos`) are packed in blocks of 16 KiB (zstd level 1, a checksum for each block): a store is about 9% smaller, with the same answers; a damaged block is an error, never another answer. On macOS a new segment file gives back the disk blocks that the file system kept past its end (about 35 MB less allocated disk on a store of 500 MB). Every open reads the compatibility number of the store (`store.json` and the commit payloads) and refuses another number before it changes a byte.
+
+### Node package (`magpiedb` on npm)
+
+- The engine for Node.js (napi-rs). Every call returns a Promise and runs on a worker thread. Types in `index.d.ts`.
+- Prebuilt binaries for macOS arm64 and x64, and Linux x64 and arm64 (glibc 2.17 or newer), one `magpiedb-<platform>` package each.
+
+### Python package (`magpiedb` on PyPI)
+
+- The engine for Python (pyo3). One abi3 wheel per platform for CPython 3.9 and newer; calls release the GIL. Types in `__init__.pyi`.
+- Wheels for macOS arm64 and x64, and Linux x64 and arm64 (manylinux); a source package for other systems (needs Rust).
+
+### `magpie-server` (from source or the Dockerfile; not on crates.io)
+
+- Takes OpenTelemetry traces over OTLP (HTTP with protobuf or JSON, and gRPC), maps the GenAI conventions to spans, and serves the JSON query API.
+- Tenants (one store each), API keys with read and write rights, TLS, a read-only web viewer, masking, price tables, retention, and `import` of old traces (Magpie JSON, OTLP, LangSmith).
+- S3 mode (a writer uploads its commits; read-only servers read through a local cache). Tested on a local MinIO only, not on real Amazon S3.
+
+### Limits
+
+- No prebuilt binary for Windows or for Linux with musl (Alpine).
+- Every measurement in `docs/FINDINGS.md` is from one machine; its limits are written next to each result.

@@ -250,7 +250,7 @@ Only after "go on" a writer does what changes files: `refuse_damaged`, `empty_sp
 - **Three stores of the release format**, in `testdata/stores/v<R>-<case>/`: `clean` (closed clean); `tail` (stopped with records in the log); `apart` (stopped between the two commits, with `testing::ABORT_BETWEEN_COMMITS`).
 - **What is in each:** every field of `Span` and `Score`; text of the languages of `tests/languages.rs`; a span of 64 levels; a cost above 2 million dollars; **copies of one span id with different text, with one start and with two starts**; an `upsert`; scores on a trace, a span and a session; a deleted trace that is not purged. In `tail`: spans, scores, a delete by user id, and **a delete by filter that matched nothing**.
 - **Next to each:** `expected.jsonl` (every live span and score after the tail is applied, as the export writes them), `expected-traces.jsonl` (each trace as `find_traces` gives it with `preview_chars` 200 and 201), and `seed.json`.
-- **How made:** `crates/core/examples/make_fixture.rs`, run with the RELEASE build at the release tag, from the generator of the model test with a fixed seed. No real data: the test `fixtures_are_what_their_seed_makes` makes the expected files again from the seed and compares the bytes.
+- **How made:** `make_the_fixtures`, an ignored test of `crates/core/tests/fixtures.rs` (the command is at its top), run with the RELEASE build at the release tag, from fixed made-up writes (`seed.json` names the case; the first plan, the generator of the model test, was not built: gate F). No real data: the test `fixtures_are_what_their_seed_makes` makes the expected files again and compares the bytes.
 - **Never changed:** `testdata/stores/SHA256SUMS` and the test `fixtures_are_not_changed`.
 - **Size:** a few hundred spans each. **Not measured**; the maker fails above 300 KB for one fixture.
 - **The test that every later build must pass: `a_later_build_keeps_the_release_fixtures`.** For each fixture, on a copy: the build ends with an open store, by a plain open or by whatever upgrade it has, with no step of a person. Its spans and scores are `expected.jsonl` as a multiset. Its traces are `expected-traces.jsonl`. In release 1 that is a plain open. **An expected answer is changed only by a decision in `docs/PLAN.md`, never to make the test pass.**
@@ -308,7 +308,7 @@ After each gate every test is green. Timed runs: a quiet machine, AC power, back
 
 ### Gate F. The fixtures
 
-**Built (2026-12-03, F76, D255).** The differences:
+**Built (2026-12-03, F76, D255).** Today the fixtures are `testdata/stores/v13-clean`, `v13-damaged` and `v13-newer`: schema 13 made them again with the same expected answers (D282); the `v12-*` names below are those of the first build. The differences:
 
 - **Three fixtures, as the brief of the gate lists them:** `testdata/stores/v12-clean`; `v12-damaged`, which is `tail` and `apart` of A4 in one (the same writes as `clean`, stopped between the two commits of the last commit, with records in the log that no commit of the span index holds, and a cut record at the end of its last log file); and `v12-newer` (`clean` with 4294967295 in its record and in both payloads, a number no build reaches, and a file in its spool). Every open path refuses `newer` and changes no byte: the core (`tests/fixtures.rs`), `magpie-server --dir`, `import` and a tenant of `--tenants-dir` (`crates/server/tests/compat.rs`), and the S3 writer on the folder (`tests/s3.rs`).
 - **The content of A4,** with one difference: the delete by user id matched, so it is committed when its call returns (L3) and the tail after it holds spans, scores and the delete by filter that matched nothing.
@@ -316,7 +316,7 @@ After each gate every test is green. Timed runs: a quiet machine, AC power, back
 - **The expected answers of `clean` and `damaged` are the same bytes** (the crash loses no accepted write), and the test checks it.
 - **Measured:** the bytes of each fixture (F76).
 
-- **Built (the plan):** `make_fixture.rs`; the three tests; a line in the release steps: "make the fixtures at the tag, commit them, never change them". Before the tag, the tests run on fixtures of the current commit that are made in the test run.
+- **Built:** the maker `make_the_fixtures`; the three tests; the release step (`docs/agents/commands.md`): make the fixtures at the tag, commit them, never change them after. Before release 1 the tests run on the checked-in fixtures of the current format; these are made again only when `SCHEMA_VERSION` changes, by a decision in `docs/PLAN.md` (D255).
 - **Tests:** `fixtures_are_what_their_seed_makes`, `fixtures_are_not_changed`, `a_later_build_keeps_the_release_fixtures`.
 - **Planted bugs:** the maker leaves out the copies with different content; `expected-traces.jsonl` is made with `preview_chars` 200 only; the test compares counts.
 - **Measured:** the bytes of each fixture.

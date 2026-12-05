@@ -1,0 +1,11 @@
+samples of work: 6762 (left out, waiting threads: 74190)
+   8.8%       8.4 us  column opens (finding a column by name in the columnar, its codec, its dictionary)
+   1.3%       1.3 us  word-list lookups (term infos, FST)
+  82.8%      78.6 us  cursors: postings and positions decode, seek, walk
+   0.3%       0.3 us  the direct path, other (narrow.rs)
+   0.5%       0.5 us  gate 4's whole answer (ScanWeight, FastWeight, cells, B, D)
+   4.8%       4.5 us  Tantivy's query machinery (weights, scorers, collectors)
+   0.8%       0.7 us  magpie: building the query (Store::build, Part::new)
+   0.5%       0.4 us  the search threads and the loop (count, executor)
+   0.2%       0.2 us  other (allocation, the thread start, ...)
+# LOOP END counts=120000 mean_us=95.0 per count: []

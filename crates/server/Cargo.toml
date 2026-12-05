@@ -1,8 +1,9 @@
 [package]
 name = "magpie-server"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Takes OpenTelemetry traces over OTLP (HTTP and gRPC), writes them to one Magpie store or one per tenant, serves a JSON query API."
 publish = false
 exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md"]  # instruction files for coding agents: not part of the package

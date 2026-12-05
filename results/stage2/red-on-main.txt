@@ -1,0 +1,20 @@
+The tests of stage 2, run on main BEFORE the change (F-stage2, section 4). The logs were in /tmp/magpie-s2 and were lost when the laptop restarted (2026-12-04 14:33); the lines below were copied from them at the time.
+Code: main at e0574f3, with crates/core/tests/packed.rs of this branch copied in (the two tests that call functions main
+does not have left out, and the line that reads testing::packed_counts), zstd added to the dev-dependencies of crates/core
+for the test's own reader of the layout, and the test module of dir.rs (without its packed half: main has no packed folder).
+
+cargo test --release -p magpiedb --lib dir::            rc=101
+  an_ended_segment_file_gives_back_its_slack FAILED: s.term: 13209600 bytes allocated for 4194000 bytes of file (at most 4259840)
+
+cargo test --release -p magpiedb --test packed          rc=101: 1 passed, 4 failed
+  every_postings_file_is_packed_and_reads_back     FAILED: <store>/<segment>.idx: not a packed file of the layout: head
+  a_replay_writes_packed_files                     FAILED: <store copy>/<segment>.idx: not a packed file of the layout: head
+  damage_is_an_error_never_another_answer          FAILED: byte 43260 of 216305, read_only true: another answer
+                                                           byte 43260 of 216305, read_only false: another answer
+                                                           byte 108152 of 216305, read_only true: another answer (and more)
+  a_store_of_schema_13_is_refused_and_not_changed  FAILED: the test makes a store of schema 13 by unpacking a store of this
+                                                   build: on main there is no packed file to unpack ("head"); not a test of main
+  a_file_left_one_byte_longer_by_a_crash_is_never_read_and_goes   ok: a control, main already deletes unpublished files
+
+Also (one-off, not committed): main's real fixture testdata/stores/v13-clean against this build: a writer, a read-only open
+and open_on each refuse it ("format version 13, and this build of magpiedb reads format version 14"), no byte changed.

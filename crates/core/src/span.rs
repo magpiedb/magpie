@@ -761,7 +761,9 @@ fn before_pieces() -> SchemaBuilder {
 /// the five fields that only a range reads are columns with no terms (D210, F72).
 /// 13: no word list for two id fields that no query reads as terms: `parent_span_id` is stored only,
 /// `tr_root_span_id` a column only (D282, F80).
-pub(crate) const SCHEMA_VERSION: u32 = 13;
+/// 14: the postings (`.idx`) and positions (`.pos`) files of both indexes are packed: blocks of 16 KiB, each zstd
+/// level 1 or raw, with a checked table (packed.rs, D-s2-1). The schema is the schema of 13.
+pub(crate) const SCHEMA_VERSION: u32 = 14;
 
 impl Fields {
     pub fn new(s: &Schema) -> Result<Fields> {

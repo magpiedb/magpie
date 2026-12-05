@@ -1,4 +1,0 @@
-real-swe-smith whole stream zstd -9 --long=31:  46078627
-real-swe-smith whole stream zstd -19 --long=31:  34725855
-real-wildchat whole stream zstd -9 --long=31:  148831285
-real-wildchat whole stream zstd -19 --long=31:  122414906

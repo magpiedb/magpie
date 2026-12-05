@@ -735,23 +735,6 @@ fn verify(st: &Store, ids: &[String], expect: &(dyn Fn(usize) -> Exp + Sync), to
 }
 
 // ---------- 1. crash ----------
-/// Segment ids that have files on disk but are not in meta.json: a kill hit a flush or a merge.
-#[allow(dead_code)]
-fn orphan_segments(dir: &Path) -> usize {
-    let meta: Value = fs::read(dir.join("meta.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
-    let live: HashSet<String> = meta["segments"].as_array().into_iter().flatten()
-        .filter_map(|x| x["segment_id"].as_str()).map(|x| x.replace('-', "")).collect();
-    let mut o = HashSet::new();
-    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let n = e.file_name().to_string_lossy().to_string();
-        let stem = n.split('.').next().unwrap_or("");
-        if stem.len() == 32 && stem.chars().all(|c| c.is_ascii_hexdigit()) && !live.contains(stem) {
-            o.insert(stem.to_owned());
-        }
-    }
-    o.len()
-}
-
 #[derive(Clone)]
 enum Op {
     Write(Vec<Span>),
