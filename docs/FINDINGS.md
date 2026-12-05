@@ -6330,7 +6330,7 @@ Suites of this round, on the merge with `main` `e2e8c47` and the fixes (logs wit
 
 ## F91. The stored documents of both indexes at zstd 19: on the product path L is 9,790,222 bytes smaller on `small` and 18,311,843 on `real-wildchat` (99.6% and 99.3% of the offline rewrite of F82), every checked answer is the same, and a load does about three times the CPU work (busy machine, to re-run in the quiet window); the level waits for a quiet-window A/B of the load wall time
 
-Decisions D-ds-1 to D-ds-4. Raw numbers: `results/docstore-levels.json` (counts, bytes, instructions and hashes; no text of a data set; it names this section `F91`, its name before the number). Code base of the runs: `5feeb1e` (schema 12) with the change of this section; the bytes of the `.store` files do not depend on the word lists that schema 13 took away (D282), but the runs were not made again on schema 13 (see "Limits").
+Decisions D-ds-1 to D-ds-4. Raw numbers: `results/docstore-levels.json` (counts, bytes, instructions and hashes; no text of a data set; it names this section `F91`, its name before the number). Code base of the runs: `5feeb1e` (schema 12) with the change of this section, and again after the merge of stage 2 (schema 14, `dde97ef`): "With stage 2" below, `results/docstore-levels-stage2.json`.
 
 **What a merge does with the blocks of a doc store** (Tantivy 0.27 source, and `crates/core/tests/doc_store.rs`). A block on disk is a u32 (its bytes before compression) and one zstd frame (`store/compression_zstd_block.rs`). The footer of a `.store` file names the kind of compressor only (`store/footer.rs` 23; `Decompressor::Zstd` has no level, `store/decompressors.rs` 17-28). A merge (`store/plugin.rs` 75-93) STACKS a segment that has no deletes, at least 6 blocks and the same kind of compressor: its compressed blocks are copied byte for byte (`StoreWriter::stack`, `store/writer.rs` 126-131; the open block is flushed short before). Every other segment (deletes, fewer than 6 blocks; and every segment of a store sorted by trace, lines 47-74) is read document by document and compressed again with the writer's level and block size. The tests: a segment of level 9 with 6 blocks or more is in the merged file byte for byte, a segment of level 9 with fewer than 6 blocks comes out at level 19, a segment with one deleted span comes out all at level 19, and every span reads back from the mixed file. A level change therefore applies to new segments and to the segments that a merge reads again; old blocks keep their level. No setting of 0.27 makes a merge compress every block again (`StorePlugin` is built in): that needs a fork (D-ds-3).
 
@@ -6360,6 +6360,28 @@ Loads with `MAGPIE_BENCH_PIECES=1`, the bench `ingest` (one commit per 64 MiB of
 - Against the offline rewrite of the research (F82, D: 9,827,217 / 18,449,429): the product saves 99.6% and 99.3% of it. The difference is the rewrite's repack, measured here as "a rewrite of every live segment in one pass" (`store_blocks` with `DISK_REPACK`): at level 19 it would make the span `.store` files 57,671 and 121,299 bytes smaller (0.04% / 0.07%; 0 short blocks on `small`, 8 of 726 on `real-wildchat`) and the traces `.store` files 207,900 and 493,450 bytes (1.1% / 1.6%, with the deleted summaries dropped). The file footers of the directory (a few dozen bytes a file) are not in those counts.
 - In F82's arithmetic for `real-wildchat` (room 1,742,942 bytes under the 5% target with D in full), the product's D at 19/19 leaves 1,605,356 bytes of room, and spans 18 / traces 19 leaves 1,345,573. Level 15 leaves none: it saves 30% (`real-wildchat`) and 31% (`small`) of level 19. Spans 18 saves 98.6% and 95.7% of it.
 - Allocated bytes A (`du`): `small` 551,739,392 → 542,240,768, `real-wildchat` 613,580,800 → 595,636,224 (F83 has why A is over L on this Mac).
+
+### With stage 2 (schema 14, packed `.idx` and `.pos`)
+
+The same loads again after the merge of main (`dde97ef`: stage 2, F87), one per pair, with `bench/magpie/docstore-ab.sh` (1 round, `PURGE=0`, through the slot wrapper on a busy machine; the bytes are exact, its times are NOT results). L is the files both `meta.json` name; each load's live files were added up by index and kind and checked to equal L. Q1..Q8 right on all eight stores. `results/docstore-levels-stage2.json`.
+
+| `small` | L | change of L | spans `.store` | traces `.store` | `.idx` + `.pos` (packed) | the other files |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 9/3 | 463,699,694 | | 166,013,350 | 20,136,045 | 208,129,674 | 69,420,625 |
+| 15/15 | 460,686,921 | −3,012,773 | 163,593,960 | 19,542,308 | 208,129,871 | 69,420,782 |
+| 18/19 | 454,336,415 | −9,363,279 | 157,485,606 | 19,301,451 | 208,129,035 | 69,420,323 |
+| 19/19 | 453,916,917 | **−9,782,777** | 157,068,217 | 19,299,960 | 208,129,141 | 69,419,599 |
+
+| `real-wildchat` | L | change of L | spans `.store` | traces `.store` | `.idx` + `.pos` (packed) | the other files |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 9/3 | 525,223,927 | | 196,215,054 | 34,116,972 | 212,124,384 | 82,767,517 |
+| 15/15 | 519,769,405 | −5,454,522 | 193,509,582 | 31,365,266 | 212,124,625 | 82,769,932 |
+| 18/19 | 507,200,376 | −18,023,551 | 181,193,494 | 31,114,548 | 212,124,167 | 82,768,167 |
+| 19/19 | 506,912,128 | **−18,311,799** | 180,910,310 | 31,108,566 | 212,124,969 | 82,768,283 |
+
+- The span `.store` files have the same length to the byte as in the loads on `5feeb1e`, at every pair: stage 2 does not touch the doc store. The change of L of each pair is within 28,509 bytes of the one measured on `5feeb1e`: the traces `.store` files and the other files move by a few kilobytes between loads (the merges of the summaries).
+- Against Quickwit's L of F82 (472,542,441 on `small`, 491,523,679 on `real-wildchat`; measured there, not here): `small` is 1.87% under at 9/3 and 3.94% under at 19/19; `real-wildchat` is 6.86% over at 9/3, 5.75% at 15/15, 3.19% at 18/19 and 3.13% at 19/19.
+- W is L plus 57,141 to 60,000 bytes of metadata; A (allocated) is within 0.05% of W on these stores.
 
 ### Write cost
 
@@ -6422,7 +6444,7 @@ The bytes to decompress do not change (the same blocks); the work to decompress 
 - The release fixtures (`testdata/stores/v12-*` before the rebase, `v13-*` after it; both made at levels 9 and 3) give every expected answer (`a_later_build_keeps_the_release_fixtures`).
 - No compatibility number (D-ds-2): the door reads `SCHEMA_VERSION` only, and the level is in no place a build checks.
 - A second copy of the old rule was in `tests/previews.rs` (`the_traces_index_keeps_small_blocks` had level 3): it failed in the first core suite and has the new level now.
-- Suites. On `5feeb1e` with the change: core 367 passed (26 ignored), core with `--features pieces-default` 367 passed, server 113 passed, all exit 0 (the core suites after the fix of `tests/previews.rs`), the five `dev` checks above exit 0, `python3 docs/agents/check-split.py` exit 0 (five rule lines reworded on purpose are in its `ALLOW`). After the rebase on `bd153b3` (schema 13): `cargo check --workspace --all-targets` exit 0, core 368 passed, 0 failed. NOT RUN on the pushed base `512b16c` (release packaging; no change to the engine code): the shared slot queue gave no slot in 2 hours.
+- Suites. On `5feeb1e` with the change: core 367 passed (26 ignored), core with `--features pieces-default` 367 passed, server 113 passed, all exit 0 (the core suites after the fix of `tests/previews.rs`), the five `dev` checks above exit 0, `python3 docs/agents/check-split.py` exit 0 (five rule lines reworded on purpose are in its `ALLOW`). After the rebase on `bd153b3` (schema 13): `cargo check --workspace --all-targets` exit 0, core 368 passed, 0 failed. On `14dd07c` (the same engine code on `512b16c`): core 368 passed, core with `pieces-default` 368 passed, server 113 passed, the five `dev` checks, the split check and a smoke run of `docstore-ab.sh` on `dev`, all exit 0. After the merge of stage 2 (`dde97ef`): `cargo check --workspace --all-targets` exit 0, core 437 passed (29 ignored), core with `pieces-default` 437 passed, server 143 passed (15 ignored), the five `dev` checks exit 0, the split check exit 0 (logs: `~/magpie-work-notes/2026-12-05/docstore/run-dde97ef/`).
 
 ### The level: not decided
 
@@ -6441,11 +6463,11 @@ bench/magpie/docstore-ab.sh /tmp/docstore-ab-<date> 3      # 3 rounds; about an 
 - After each load (not timed): `bench/fair-disk.mjs rest` (W, A, L), Q1..Q8 once (`MAGPIE_BENCH_RUNS=1`; a time counts only with right answers), then the store is deleted by its path.
 - Rounds: the order of the pairs turns by one place each round; `small` then `real-wildchat` in each round.
 - Read: `<out>/summary.json` and the table it prints: per data set and pair the median and the best `ingest_seconds`, the ratio of the medians to 9/3, L, and whether every answer of every round was right. `<out>/run.log` has the load line of every step: a step with a high load or compilers is not quiet.
-- A smoke run of the script (`PROFILES=dev PAIRS="9/3 19/19" PURGE=0`, 1 round, on the busy machine through the slot wrapper; its times are not results): OPEN, it waits for a slot.
+- A smoke run of the script (`PROFILES=dev PAIRS="9/3 19/19" PURGE=0`, 1 round, on the busy machine through the slot wrapper; its times are not results): exit 0, the answers right; and the full script on `small` and `real-wildchat` with the four pairs, 1 round, `PURGE=0`: exit 0, eight right answer sets (the bytes of "With stage 2").
 
 ### Limits
 
 - One machine (Mac, arm64), shared with other work: CPU seconds are noisy (see above); instructions were read for the whole load process. No timed run: no wall time of a load or a query is a result here.
 - Two data sets (`small`: made-up text; `real-wildchat`: real chats). Loads with pieces on, bulk import order of the bench (not time order).
-- The loads were made on `5feeb1e` (schema 12). Schema 13 (D282) took away two word lists, no stored field. A load of `small` on schema 13 to show the same `.store` bytes is OPEN (no slot).
+- The first loads were made on `5feeb1e` (schema 12); the byte tables of "With stage 2" on `dde97ef` (schema 14). The write cost and the read cost were not counted again on schema 14.
 - The scratch build differs from this branch in one line (the traces level from a variable); the `main` rows are main's own binary.

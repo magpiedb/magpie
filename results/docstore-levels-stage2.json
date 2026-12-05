@@ -1,0 +1,353 @@
+{
+ "what": "F91 with stage 2 (schema 14): the live-store bytes of the doc store level pairs (spans, traces) on small and real-wildchat, one load each with pieces on (bench/magpie/docstore-ab.sh, 1 round, PURGE=0). L = the files both meta.json name (bench/fair-disk.mjs rest), by index and kind (checked to add up to L). Bytes, counts and hashes only: the machine was busy, so no time is in this file.",
+ "base": "dde97ef96483019375efca7665e253643b9420cd",
+ "pieces": 1,
+ "data": {
+  "small": {
+   "spans_ndjson_bytes": 1132541551,
+   "spans_ndjson_sha256": "52685f776eded145a9ceef9c7269927b6b57158027bd4cecaa2f7a538abaf2d9"
+  },
+  "real-wildchat": {
+   "spans_ndjson_bytes": 899301207,
+   "spans_ndjson_sha256": "42b092e6de04ba1cce1ee79a1c8e5841a79cdfa3f62ee7086a7df9ba9d020bb3"
+  }
+ },
+ "rows": [
+  {
+   "profile": "small",
+   "spans_zstd_level": 9,
+   "traces_zstd_level": 3,
+   "binary_sha256": "a4f94b71e61d6f981e577cd6d273db9c51ff94ae3f5e799fd445fde5b5d780fa",
+   "spans": 809982,
+   "commits": 17,
+   "span_segments": 3,
+   "pieces": true,
+   "L_published_file_bytes": 463699694,
+   "W_folder_file_bytes": 463756835,
+   "A_allocated_bytes": 463863808,
+   "live_file_bytes_by_index_and_kind": {
+    "spans": {
+     "fast": 30449419,
+     "fieldnorm": 297,
+     "idx": 135470092,
+     "pos": 71714275,
+     "store": 166013350,
+     "term": 27587676
+    },
+    "traces": {
+     "del": 12052,
+     "fast": 4932209,
+     "fieldnorm": 297,
+     "idx": 944526,
+     "pos": 781,
+     "store": 20136045,
+     "term": 6438675
+    }
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   }
+  },
+  {
+   "profile": "small",
+   "spans_zstd_level": 15,
+   "traces_zstd_level": 15,
+   "binary_sha256": "8de3c6f8a7dd9bc787d78475e8ee6f94e3a3492167973234b9f67d5a7e433981",
+   "spans": 809982,
+   "commits": 17,
+   "span_segments": 3,
+   "pieces": true,
+   "L_published_file_bytes": 460686921,
+   "W_folder_file_bytes": 460744064,
+   "A_allocated_bytes": 460849152,
+   "live_file_bytes_by_index_and_kind": {
+    "spans": {
+     "fast": 30449419,
+     "fieldnorm": 297,
+     "idx": 135470092,
+     "pos": 71714275,
+     "store": 163593960,
+     "term": 27587676
+    },
+    "traces": {
+     "del": 12052,
+     "fast": 4932366,
+     "fieldnorm": 297,
+     "idx": 944723,
+     "pos": 781,
+     "store": 19542308,
+     "term": 6438675
+    }
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   }
+  },
+  {
+   "profile": "small",
+   "spans_zstd_level": 18,
+   "traces_zstd_level": 19,
+   "binary_sha256": "a6695c7365d2a125877aaa76b2f9c607249bbc9572be337043727512746d766a",
+   "spans": 809982,
+   "commits": 17,
+   "span_segments": 3,
+   "pieces": true,
+   "L_published_file_bytes": 454336415,
+   "W_folder_file_bytes": 454393558,
+   "A_allocated_bytes": 454496256,
+   "live_file_bytes_by_index_and_kind": {
+    "spans": {
+     "fast": 30449419,
+     "fieldnorm": 297,
+     "idx": 135470092,
+     "pos": 71714275,
+     "store": 157485606,
+     "term": 27587676
+    },
+    "traces": {
+     "del": 12051,
+     "fast": 4931909,
+     "fieldnorm": 297,
+     "idx": 943887,
+     "pos": 781,
+     "store": 19301451,
+     "term": 6438674
+    }
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   }
+  },
+  {
+   "profile": "small",
+   "spans_zstd_level": 19,
+   "traces_zstd_level": 19,
+   "binary_sha256": "9fcdacce6ef9cdba11a662eefa8e1bb7022fb8bb05007c596bc452db4e4dfa63",
+   "spans": 809982,
+   "commits": 17,
+   "span_segments": 3,
+   "pieces": true,
+   "L_published_file_bytes": 453916917,
+   "W_folder_file_bytes": 453974060,
+   "A_allocated_bytes": 454074368,
+   "live_file_bytes_by_index_and_kind": {
+    "spans": {
+     "fast": 30449419,
+     "fieldnorm": 297,
+     "idx": 135470092,
+     "pos": 71714275,
+     "store": 157068217,
+     "term": 27587676
+    },
+    "traces": {
+     "del": 12052,
+     "fast": 4931184,
+     "fieldnorm": 297,
+     "idx": 943993,
+     "pos": 781,
+     "store": 19299960,
+     "term": 6438674
+    }
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   }
+  },
+  {
+   "profile": "real-wildchat",
+   "spans_zstd_level": 9,
+   "traces_zstd_level": 3,
+   "binary_sha256": "a4f94b71e61d6f981e577cd6d273db9c51ff94ae3f5e799fd445fde5b5d780fa",
+   "spans": 454445,
+   "commits": 14,
+   "span_segments": 7,
+   "pieces": true,
+   "L_published_file_bytes": 525223927,
+   "W_folder_file_bytes": 525283925,
+   "A_allocated_bytes": 525512704,
+   "live_file_bytes_by_index_and_kind": {
+    "spans": {
+     "fast": 18259872,
+     "fieldnorm": 693,
+     "idx": 91003114,
+     "pos": 120264418,
+     "store": 196215054,
+     "term": 49375894
+    },
+    "traces": {
+     "del": 15617,
+     "fast": 6546660,
+     "fieldnorm": 594,
+     "idx": 855432,
+     "pos": 1420,
+     "store": 34116972,
+     "term": 8568187
+    }
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   }
+  },
+  {
+   "profile": "real-wildchat",
+   "spans_zstd_level": 15,
+   "traces_zstd_level": 15,
+   "binary_sha256": "8de3c6f8a7dd9bc787d78475e8ee6f94e3a3492167973234b9f67d5a7e433981",
+   "spans": 454445,
+   "commits": 14,
+   "span_segments": 7,
+   "pieces": true,
+   "L_published_file_bytes": 519769405,
+   "W_folder_file_bytes": 519829405,
+   "A_allocated_bytes": 520069120,
+   "live_file_bytes_by_index_and_kind": {
+    "spans": {
+     "fast": 18259872,
+     "fieldnorm": 693,
+     "idx": 91003114,
+     "pos": 120264418,
+     "store": 193509582,
+     "term": 49375894
+    },
+    "traces": {
+     "del": 15615,
+     "fast": 6549174,
+     "fieldnorm": 594,
+     "idx": 855673,
+     "pos": 1420,
+     "store": 31365266,
+     "term": 8568090
+    }
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   }
+  },
+  {
+   "profile": "real-wildchat",
+   "spans_zstd_level": 18,
+   "traces_zstd_level": 19,
+   "binary_sha256": "a6695c7365d2a125877aaa76b2f9c607249bbc9572be337043727512746d766a",
+   "spans": 454445,
+   "commits": 14,
+   "span_segments": 7,
+   "pieces": true,
+   "L_published_file_bytes": 507200376,
+   "W_folder_file_bytes": 507260376,
+   "A_allocated_bytes": 507486208,
+   "live_file_bytes_by_index_and_kind": {
+    "spans": {
+     "fast": 18259872,
+     "fieldnorm": 693,
+     "idx": 91003114,
+     "pos": 120264418,
+     "store": 181193494,
+     "term": 49375894
+    },
+    "traces": {
+     "del": 15617,
+     "fast": 6547568,
+     "fieldnorm": 594,
+     "idx": 855215,
+     "pos": 1420,
+     "store": 31114548,
+     "term": 8567929
+    }
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   }
+  },
+  {
+   "profile": "real-wildchat",
+   "spans_zstd_level": 19,
+   "traces_zstd_level": 19,
+   "binary_sha256": "9fcdacce6ef9cdba11a662eefa8e1bb7022fb8bb05007c596bc452db4e4dfa63",
+   "spans": 454445,
+   "commits": 14,
+   "span_segments": 7,
+   "pieces": true,
+   "L_published_file_bytes": 506912128,
+   "W_folder_file_bytes": 506972128,
+   "A_allocated_bytes": 507199488,
+   "live_file_bytes_by_index_and_kind": {
+    "spans": {
+     "fast": 18259872,
+     "fieldnorm": 693,
+     "idx": 91003114,
+     "pos": 120264418,
+     "store": 180910310,
+     "term": 49375894
+    },
+    "traces": {
+     "del": 15616,
+     "fast": 6547683,
+     "fieldnorm": 594,
+     "idx": 856017,
+     "pos": 1420,
+     "store": 31108566,
+     "term": 8567931
+    }
+   },
+   "answers_one_run": {
+    "Q1": "ok",
+    "Q2": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   }
+  }
+ ]
+}
