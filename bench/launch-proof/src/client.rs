@@ -37,8 +37,11 @@ struct Status {
 /// The first word of a server message, as a class: `BUSY`, `TOO_MANY_SPANS`, `io`, `body` ... (D262: the server's
 /// messages never quote the request, but only the class is kept anyway).
 pub fn word(msg: &str) -> String {
-    let w: String = msg.split([':', ' ', ',', ';']).next().unwrap_or("").chars().filter(|c| c.is_ascii_alphabetic() || *c == '_').take(32).collect();
-    if w.is_empty() { "-".into() } else { w }
+    // the first word with a letter: "100 tenant stores are open ..." is class "tenant", not "-"
+    msg.split([':', ' ', ',', ';'])
+        .map(|p| p.chars().filter(|c| c.is_ascii_alphabetic() || *c == '_').take(32).collect::<String>())
+        .find(|w| w.chars().any(|c| c.is_ascii_alphabetic()))
+        .unwrap_or_else(|| "-".into())
 }
 
 #[derive(Clone)]
@@ -187,5 +190,7 @@ mod tests {
         assert_eq!(super::word("io: No space left on device (os error 28)"), "io");
         assert_eq!(super::word("TOO_MANY_SPANS: the request has 9 spans"), "TOO_MANY_SPANS");
         assert_eq!(super::word(""), "-");
+        assert_eq!(super::word("100 tenant stores are open and all in use; try again"), "tenant");
+        assert_eq!(super::word("42"), "-");
     }
 }

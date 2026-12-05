@@ -1277,7 +1277,10 @@ def machine_name():
 
 
 def cost_prepare(ctx, d):
-    write_json(d / "inputs.json", cost_inputs(ctx))
+    inp = cost_inputs(ctx)
+    if ctx.plant("Z-cost") == "missing":
+        inp["s3"] = None  # planted: a missing input must fail the cost table
+    write_json(d / "inputs.json", inp)
     return None
 
 
@@ -1902,7 +1905,8 @@ def main(argv=None):
             p.add_argument("--commands", action="store_true", help="print each row's exact commands")
         if name == "run":
             p.add_argument("--again", action="append", help="run these rows again (the old folder is kept beside)")
-            p.add_argument("--plant", action="append", help="ID=KIND: lost, wrong, refused (magpie-proof rows) or corrupt (any row)")
+            p.add_argument("--plant", action="append", help="ID=KIND: lost, wrong, refused (magpie-proof rows), corrupt (any row: "
+                           "a wrong answer written into its result file), missing (Z-cost: one input taken out)")
             p.add_argument("--data-from", help="a checkout whose data/real-* to clone (APFS clone: no disk used)")
             p.add_argument("--docker", default="as-is", choices=("as-is", "start-and-quit"))
             p.add_argument("--quiet-wait-min", type=float, default=30.0)

@@ -19,6 +19,7 @@ if [ "$E" = io-sstable ]; then
   exec ./target-sstable/release/tantivy-deep io "../../data/$P" index "$OUT" "$P" "$@"
 fi
 cargo build --release
-./target/release/tantivy-deep "$E" "../../data/$P" index "$OUT" "$P" "$@"
+T=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')   # CARGO_TARGET_DIR when set
+"$T/release/tantivy-deep" "$E" "../../data/$P" index "$OUT" "$P" "$@"
 # groupby: DuckDB computes the same answers, compares them, and adds its times to the same result file
 if [ "$E" = groupby ]; then node groupby-duckdb.mjs "../../data/$P" "$OUT"; fi

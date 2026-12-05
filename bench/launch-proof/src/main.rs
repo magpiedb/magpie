@@ -10,11 +10,13 @@ mod common;
 mod diskfull;
 mod gen;
 mod ingest;
+mod killsoak;
 mod load;
 mod readback;
 mod s3;
 mod server;
 mod storebytes;
+mod tenants;
 mod underload;
 
 use std::process::ExitCode;
@@ -32,6 +34,10 @@ const USAGE: &str = "usage: magpie-proof <command> --flag value ...
   s3           S3 mode on a local MinIO: a writer under load, every accepted span read back from a read-only server on
                the bucket, S3 requests per hour, per GB and per query --minio <binary> [--secs 600 --rate 120
                --clients 8 --writer-args \"\" --reader-args \"\" --queries 100]
+  tenants      how many tenants one server takes (steps of new tenants), where it slows, refuses or breaks; every tenant read back
+               [--steps 10,100,300,1000,3000 --max-open 100 --proto http|http-json|grpc --plant-cross 0|1]
+  killsoak     load with kill -9 of the server at random times and a restart each time: no acked write lost
+               [--secs 3600 --kill-min-secs 30 --kill-max-secs 120 --clients 8 --rate 0 --server-args \"--durability disk\"]
   (each command: --server <magpie-server> --work <new dir> --out <result.json> [--label TEXT] [--plant none|lost|wrong|refused])
 See docs/launch-proof.md for every command and flag.";
 
@@ -57,6 +63,8 @@ fn main() -> ExitCode {
         "bigtrace" => bigtrace::run(args),
         "diskfull" => diskfull::run(args),
         "s3" => s3::run(args),
+        "tenants" => tenants::run(args),
+        "killsoak" => killsoak::run(args),
         _ => Err(common::Stop::Usage(format!("unknown command {cmd:?}\n{USAGE}"))),
     };
     match r {

@@ -549,6 +549,16 @@ class CostInputs(unittest.TestCase):
             self.assertTrue(inp["fixture"])  # a dry run's inputs are never results
             self.assertEqual(inp["queries"][0]["p99_ms"], 3.0)
 
+    def test_planted_missing_input_takes_one_out(self):
+        with tempfile.TemporaryDirectory() as t:
+            c = ctx_in(t, plants={"Z-cost": "missing"})
+            d = c.rowdir("Z-cost")
+            run.cost_prepare(c, d)
+            self.assertIsNone(run.load_json(d / "inputs.json")["s3"])
+            c2 = ctx_in(Path(t) / "b")
+            run.cost_prepare(c2, c2.rowdir("Z-cost"))
+            self.assertIn("s3", run.load_json(c2.rowdir("Z-cost") / "inputs.json"))
+
 
 class Publish(unittest.TestCase):
     def test_private_text_is_refused(self):
