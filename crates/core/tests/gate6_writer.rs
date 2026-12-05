@@ -718,6 +718,61 @@ fn seams_everywhere_and_a_long_word_are_charged_first() -> Result<()> {
     Ok(())
 }
 
+/// The filler of the markers: random short words of a set of 24, at least `bytes` bytes.
+fn filler(seed: u64, bytes: usize) -> String {
+    let mut x = seed | 1;
+    let mut s = String::new();
+    while s.len() < bytes {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        s.push_str(&format!("k{} ", x % 24));
+    }
+    s
+}
+
+/// 3.6 under gate 6 (D-g6w-5): the trial makes the seams as `keep` finds them, also where a kept text's pointers run
+/// from the last piece of one text of its owner into the first piece of the next (two numbers that follow each
+/// other and are not glued: they are of two texts). Span 0's input is one piece that ends where the cutter must cut
+/// (a filler and a marker found by asking the cutter), its output follows; span 1's text is the two, so its recipe is
+/// n, n + 1, ... with a stitch at that seam; then span 1 is sent again, the same text (kept). Every read is the
+/// control's and the invariants hold (I3: the stitch of every seam).
+#[test]
+fn a_kept_text_keeps_the_seam_between_two_texts() -> Result<()> {
+    let _one = one();
+    let before = filler(7, 400);
+    let after = filler(9, 400);
+    let m = (1..1_000_000u64)
+        .map(|seed| filler(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 36).trim_end().to_string())
+        .find(|m| internals::Cutter::new(internals::TARGET).cut(&format!("{before}{m} {after}")).pieces.first().is_some_and(|p| p.0 == before.len() + m.len()))
+        .expect("a marker");
+    let (a, b) = (format!("{before}{m}"), format!(" {after}"));
+    let calls = |st: &Store| -> Result<()> {
+        st.write(vec![sp("k", "s0", 10, &a, &b), sp("k", "s1", 11, &format!("{a}{b}"), "")])?;
+        st.commit()?;
+        st.upsert(vec![sp("k", "s1", 11, &format!("{a}{b}"), "")])?;
+        st.commit()?;
+        Ok(())
+    };
+    let dc = dir("seam-control");
+    let c = Store::open(&dc, manual(false))?;
+    calls(&c)?;
+    let want = reads(&c)?;
+    c.close()?;
+    std::fs::remove_dir_all(&dc)?;
+    let d = dir("seam");
+    let (st, _) = open(&d, manual(true))?;
+    calls(&st)?;
+    let kept = testing::piece_counts(&st)[20];
+    let seen_inv = invariants::check(&st).map_err(Error::InvalidQuery)?;
+    eprintln!("a kept seam: texts kept {kept}, invariants saw {seen_inv:?}");
+    assert!(kept >= 1 && seen_inv[4] >= 1, "the text was kept, and it has a stitch: kept {kept}, {seen_inv:?}");
+    same_reads("a kept text with a seam between two texts", &reads(&st)?, &want);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
 /// A span line of the data sets (`bench/magpie/src/main.rs`, `In`).
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

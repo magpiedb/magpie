@@ -72,6 +72,12 @@ BUGS = [
          "                            // Gate 6 (F69): the caches of the batch go with the error, not with the store.\n")]),
     ("g14", "the published tables of a load are not charged to W (attach gives the window back first)", ["writer", "pointers"], [
         (PLAN, "        let need = self.charged();\n        if window.bytes() < need {", "        let need = self.charged();\n        window.shrink(window.bytes());\n        if window.bytes() < need {")]),
+    ("g14b", "the published tables of a load are never charged to W: their maps keep the leases of the load (unmetered), and the window goes back", ["writer", "pointers"], [
+        (PLAN, "            let mine = window.split(m.bytes());\n            *m = mine; // the old lease drops: its bytes go back to the unmetered account",
+         "            let mine = window.split(m.bytes());\n            drop(mine); // planted: the map keeps its unmetered lease")]),
+    ("c12b", "the seams of a trial: two pointers that follow each other are glued whatever the table says (a kept text loses the stitch where one text of its owner ends and the next begins)", ["writer", "unit", "pointers"], [
+        (PLAN, "            || (!own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1 && table.entries.get(&number[i - 1]).is_some_and(|e| e.glued));",
+         "            || (!own(is[i - 1]) && !own(is[i]) && number[i] == number[i - 1] + 1);")]),
     ("g15", "eviction for room takes a trace that a pending write holds (its cached facts go in the middle of a commit)", ["writer", "pointers", "model"], [
         (STORE, "        let may = |id: &String, c: &Cached| c.facts.tables.is_some() && !pending.contains_key(id);",
          "        let may = |_: &String, _: &Cached| { let _ = pending; true };")]),
