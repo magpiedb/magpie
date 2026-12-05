@@ -830,8 +830,11 @@ fn killed_writer_restarts_from_bucket(env: &Env) -> Res<Value> {
     let reported = w.storage()?["walSeq"].as_u64().unwrap_or(0);
     w.kill();
     // Without --s3-take-over the lease of the dead writer still holds.
-    let refused = Srv::writer(env, "killed-w2", p, &env.dir("killed-2"), &["--s3-lease", "4s"]).err().ok_or("a new writer started while the lease was fresh")?;
-    ensure!(refused.contains("another writer may hold"), "the refusal does not say why: {refused}");
+    // (With flags that are right: before, this start had the default upload interval of 10 s, which a lease of
+    // 4 s refuses. It ended on that flag, and the check below found its words in the usage text that a flag error
+    // printed then: the lease was never asked. Seen when the usage text went out of flag errors, F90.)
+    let refused = Srv::writer(env, "killed-w2", p, &env.dir("killed-2"), &["--s3-upload-interval", "300ms", "--s3-lease", "4s"]).err().ok_or("a new writer started while the lease was fresh")?;
+    ensure!(refused.contains("another writer may hold") && refused.contains("the lease is") && !refused.contains("--s3-upload-interval must"), "the refusal does not say why: {refused}");
     let w2 = Srv::writer(env, "killed-w2", p, &env.dir("killed-2"), &["--s3-take-over", "--s3-upload-interval", "100ms", "--s3-lease", "4s"])?;
     ensure!(w2.output().contains("was empty: the store is downloaded"), "the new writer did not say that it downloaded the store: {}", w2.output());
     // S: the write number of the manifest that the new writer started from. (Not read from the bucket right after
@@ -2159,7 +2162,8 @@ fn an_error_of_the_service_shows_no_url_and_no_key_id(env: &Env) -> Res<Value> {
     for (method, part, status, code, want) in [
         ("PUT", "/seg/", 403, "SignatureDoesNotMatch", "S3 request failed (PUT seg): no permission, HTTP 403 SignatureDoesNotMatch"),
         ("PUT", MANIFEST, 400, "ExpiredToken", "S3 request failed (PUT manifest): an error answer, HTTP 400 ExpiredToken"),
-        ("GET", "list-type=2", 403, "InvalidAccessKeyId", "S3 request failed (LIST manifest): no permission, HTTP 403 InvalidAccessKeyId"),
+        // The cleanup lists three folders; the fault can meet any of them first.
+        ("GET", "list-type=2", 403, "InvalidAccessKeyId", "): no permission, HTTP 403 InvalidAccessKeyId"),
     ] {
         let rule = proxy.add(Rule::on(method, part, refuse(status, code)));
         let before = w.storage()?["walSeq"].as_u64().unwrap_or(0);
@@ -2167,7 +2171,7 @@ fn an_error_of_the_service_shows_no_url_and_no_key_id(env: &Env) -> Res<Value> {
         wait_for(&format!("the status to show the {code} error"), 60, || Ok(w.storage()?["lastError"].as_str().is_some_and(|e| e.contains(code))))?;
         let s = w.storage()?;
         let e = s["lastError"].as_str().unwrap_or_default().to_string();
-        ensure!(e.contains(want), "lastError is {e:?}; expected it to hold {want:?}");
+        ensure!(e.contains(want) && e.contains(&format!("S3 request failed ({} ", if part == "list-type=2" { "LIST" } else { method })), "lastError is {e:?}; expected it to hold {want:?}");
         clean("the status of the writer", &s.to_string())?;
         ensure!(proxy.fired(rule) > 0, "the fault was not made");
         proxy.clear();
