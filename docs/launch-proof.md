@@ -328,6 +328,12 @@ What some rows showed (dry, busy machine; counts are checks, not speeds):
   300 reads at once got 300 answers OK in 1.5 s (server threads after: 5,897), so no `503 THREADS`. Every other
   check passed: no folder left, stop exit 0, every span back after a restart. See "The `503 THREADS` gap" below.
 
+### The trimmed plan, dry: `dry-trim`, commit 6095dc9, 2026-12-05
+
+The quiet-run call of "Window plan" with `--dry` (dry sizes: the scale points are 20K and 60K spans): 20 PASS
+(B0-build, B0b-stress-tree, B1-data; L1, L1b, L2, L4, L4b, L5-q1, L6, L10, L10b; SC-20K-1K, SC-60K-1K, SC-20K-25K,
+SC-20K-50K; L1c (2), L3, L8c, S3-minio, Z-cost), G6-pieces NOT RUN (the gate 6 harness is not merged), 0 FAIL, exit 0.
+
 ### Planted faults: `dry-plants` and `dry-zcost`
 
 A planted fault must turn its row into FAIL (a planted kind each row type can have). Each ran on a copy (`cp -c -R`) of
