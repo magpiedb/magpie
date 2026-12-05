@@ -7,7 +7,7 @@ PROFILE=${1:?profile}; VARIANT=${2:-default}
 [ "$VARIANT" = default ] || { echo "unknown variant $VARIANT" >&2; exit 1; }
 DIR=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$DIR/../.." && pwd)
 . "$DIR/../lane.sh"
-IMAGE=${QUICKWIT_IMAGE:-quickwit/quickwit:v0.9.3}
+IMAGE=${QUICKWIT_IMAGE:-quickwit/quickwit:v0.9.3@sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd}
 # The store = the data_dir /quickwit/qwdata, in the run root made below. State file and lane record are
 # siblings, outside it. Quickwit logs to stdout (docker logs), not into the data_dir.
 export IMAGE
@@ -52,16 +52,16 @@ INDEXED=$(sed -nE 's/^Indexed ([0-9,]+) documents in .*/\1/p' "$LOG" | tr -d ,)
 DISK=$(( $(du -sk "$STORE/indexes/spans" | cut -f1) * 1024 ))   # the legacy disk_bytes, as before
 SPLITS=$(ls "$STORE/indexes/spans" | grep -c '\.split$')
 
-# 2. query in a new server process; wait until every span is searchable (at most 120 s, then fail: no endless wait).
+# Ready for the timed queries, after BOTH starts (bench/quickwit/wait.mjs, at most 120 s): every span searchable (a count
+# of all spans answers the truth's count, from split metadata), then a searcher in the pool (the same count with a start
+# time after all data: no split opened, but jobs assigned). readyz is not enough: after the restart of `rest` it said
+# ready while every search failed for 0.8 s, and all 64 query runs of the dev step failed (2026-12-05).
+wait_searchable() { node "$DIR/wait.mjs" "http://127.0.0.1:7280" "$WANT" 120 || exit 1; }
+
+# 2. query in a new server process; wait until every span is searchable.
 start_server
 lane_record "$CID" "$LANE_FILE"   # the server that is measured at rest and queried (every container of the run has the same limits)
-GOT=
-for _ in $(seq 1 600); do
-  GOT=$(curl -s -XPOST 127.0.0.1:7280/api/v1/spans/search -H 'content-type: application/json' -d '{"query":"*","max_hits":0}' | node -p 'JSON.parse(require("fs").readFileSync(0)).num_hits' 2>/dev/null || true)
-  [ "$GOT" = "$WANT" ] && break
-  sleep 0.2
-done
-[ "$GOT" = "$WANT" ] || { echo "searchable spans: '$GOT', truth says $WANT" >&2; exit 1; }
+wait_searchable
 T2=$(now)
 
 # 3. the state file with L (the published splits, read from the server), then the disk at rest: the server stopped
@@ -69,4 +69,5 @@ T2=$(now)
 node "$DIR/query.mjs" load "$PROFILE" "$VARIANT" "$T0" "$T1" "$T2" "$DISK" "$SPLITS"
 fair_rest "$DIR" "$CID"
 wait_ready
+wait_searchable   # outside every timer; what it reads is in query.mjs SETTINGS
 node "$DIR/query.mjs" query "$PROFILE" "$VARIANT"   # its exit status (1 = a wrong answer) is the script's

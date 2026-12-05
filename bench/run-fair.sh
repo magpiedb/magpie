@@ -20,6 +20,8 @@
 # so it goes to data/<profile>/run-fair-raw.log (git-ignored, never results/); the log in $RESULTS gets only the step
 # lines, and the sha256 and byte count of each step's output.
 # ONLY="sqlite duckdb:fts-art": plan only these harnesses (or harness:variant); the manifest records ONLY.
+# FAIR_UNTIMED=1: an untimed check of answers (the manifest records it; never publishable, code UNTIMED); the in-process
+# part then runs with Docker on too.
 # KEEP_STORES=1 keeps each step's run root (default: removed after its step, so disk use stays at one store); remove a kept
 # one by hand (its path is in the log).
 # LANE=latest: the "latest stable" lane of bench/lanes/latest.env (other images and packages, results in
@@ -42,6 +44,17 @@ case "$LANE" in
   *) echo "LANE must be pinned or latest" >&2; exit 2 ;;
 esac
 export LANE
+# An untimed run (FAIR_UNTIMED=1) never writes into results/ (review F3 of 926e036): its result files would replace timed
+# ones of the same name there, and bench/report.mjs reads no manifest. It needs its own RESULTS, outside results/ (the
+# path resolved, links followed, so results/../results or a link into it is refused too).
+if [ "${FAIR_UNTIMED:-0}" = 1 ]; then
+  [ -n "${RESULTS:-}" ] || { echo "FAIR_UNTIMED=1 needs RESULTS=<an absolute folder outside results/>" >&2; exit 2; }
+  node -e 'const p = require("path"), fs = require("fs");
+    const real = x => { let a = p.resolve(x); const rest = []; while (!fs.existsSync(a)) { rest.unshift(p.basename(a)); a = p.dirname(a); } return p.join(fs.realpathSync(a), ...rest); };
+    const r = real(process.argv[1]), res = real(process.argv[2]);
+    process.exit(r === res || r.startsWith(res + p.sep) ? 1 : 0);' "$RESULTS" "$ROOT/results" \
+    || { echo "FAIR_UNTIMED=1: RESULTS ($RESULTS) is under results/: use a folder outside it" >&2; exit 2; }
+fi
 export RESULTS=${RESULTS:-$DEFAULT_RESULTS}
 case "$RESULTS" in /*) ;; *) echo "RESULTS must be an absolute path" >&2; exit 2 ;; esac
 mkdir -p "$RESULTS"
@@ -136,12 +149,30 @@ after_step() { # $1 = harness:variant, $2 = the report file
 }
 step() { # $1 = harness:variant
   h=${1%%:*}; v=${1#*:}
+  # The quiet gate (bench/fair-quiet.mjs): no engine start and no load while the 1-minute load is 12 or more or the
+  # free memory 40% or less; it waits, one line per check in the log, and stops the run after FAIR_QUIET_MAX_WAIT.
+  # It reads the load twice: here, before a heavy-job slot is asked for (no slot is held while it waits), and again
+  # inside the slot, just before the step (below): a slot can come free minutes after this check.
+  node bench/fair-quiet.mjs wait --log "$LOG" --step "$1" || stop_run "the machine was not quiet before step $1 (bench/fair-quiet.mjs)"
   echo "=== $1 | start $(date +%T) load $(sysctl -n vm.loadavg)" | tee -a "$LOG"
   OUT=$(mktemp)
   REPORT=$(mktemp)
   # A clean environment for the step (bench/fair-step.mjs ENV_ALLOW, review RB2): nothing else from this shell reaches it.
-  FAIR_ROOT_REPORT=$REPORT node bench/fair-step.mjs --seconds "$STEP_SECONDS" --out "$OUT" --record "$STEPS" --step "$1" -- "bench/$h/run.sh" "$P" "$v"
+  # FAIR_HEAVY_WRAP (optional, recorded in the manifest): a command every heavy job of the runner (each build, each
+  # step's supervisor) runs under, e.g. a shared heavy-job slot of this Mac ($HOME/magpie-work-notes/slot.sh,
+  # 2026-12-04); it must run its arguments and pass their exit code on. Unset in a timed window: nothing else runs then.
+  # `env PATH="$PATH"` after it: the wrapper's own shell must not change the tools a step runs (slot.sh is zsh, and
+  # ~/.zshenv put Homebrew's Node 25 before the runner's Node 24 on 2026-12-04: another SQLite, and the manifest's
+  # `tools` would name the runner's).
+  # shellcheck disable=SC2086
+  FAIR_ROOT_REPORT=$REPORT ${FAIR_HEAVY_WRAP:-} env PATH="$PATH" node bench/fair-quiet.mjs wait --log "$LOG" --step "$1" -- \
+    node bench/fair-step.mjs --seconds "$STEP_SECONDS" --out "$OUT" --record "$STEPS" --step "$1" -- "bench/$h/run.sh" "$P" "$v"
   s=$?
+  # No record of the step: it never started (the second gate gave up, or the wrapper failed). Stop before the next.
+  if ! grep -q "\"step\":\"$1\"" "$STEPS" 2>/dev/null; then
+    rm -f "$OUT" "$REPORT"
+    stop_run "step $1 did not start (exit $s: the machine was not quiet inside the heavy-job slot, or FAIR_HEAVY_WRAP failed)"
+  fi
   if [ "$PRIVATE" = 1 ]; then
     { echo "=== $1"; cat "$OUT"; } >> "$RAW"
     echo "=== output: sha256 $(shasum -a 256 < "$OUT" | cut -c1-16), $(wc -c < "$OUT" | tr -d ' ') bytes; the text is in $RAW, not in results/" | tee -a "$LOG"
@@ -176,12 +207,20 @@ finish() { # the status of the manifest check itself, not of a pipe (docs/agents
 }
 
 nodocker() {
-  if docker_up; then echo "Docker is running: quit Docker Desktop for the in-process engines (its VM takes RAM and CPU)" >&2; exit 2; fi
+  # FAIR_UNTIMED=1: a check of answers only (the manifest says so and is never publishable, code UNTIMED); then a Docker
+  # that another session uses may stay on (2026-12-05: an image build ran during the untimed prep).
+  if docker_up; then
+    if [ "${FAIR_UNTIMED:-0}" = 1 ]; then echo "Docker is running: allowed for an untimed run (FAIR_UNTIMED=1; never publishable)" | tee -a "$LOG"
+    else echo "Docker is running: quit Docker Desktop for the in-process engines (its VM takes RAM and CPU)" >&2; exit 2; fi
+  fi
   # Builds and installs first, so no build runs between two timed steps (the harnesses skip theirs: FAIR_PREBUILT=1).
   echo "=== builds | $(date +%T)" | tee -a "$LOG"
-  (CARGO_BUILD_JOBS=4 cargo build --release -p magpie-bench) >> "$RAW" 2>&1 || { echo "build of bench/magpie failed, see $RAW" >&2; exit 2; }
-  (cd bench/tantivy && cargo build --release) >> "$RAW" 2>&1 || { echo "build of bench/tantivy failed, see $RAW" >&2; exit 2; }
-  (cd bench/chdb && { [ -x .venv/bin/python ] || { uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt; }; }) >> "$RAW" 2>&1 || { echo "chdb venv failed, see $RAW" >&2; exit 2; }
+  # shellcheck disable=SC2086
+  (CARGO_BUILD_JOBS=4 ${FAIR_HEAVY_WRAP:-} env PATH="$PATH" cargo build --release -p magpie-bench) >> "$RAW" 2>&1 || { echo "build of bench/magpie failed, see $RAW" >&2; exit 2; }
+  # shellcheck disable=SC2086
+  (cd bench/tantivy && ${FAIR_HEAVY_WRAP:-} env PATH="$PATH" cargo build --release) >> "$RAW" 2>&1 || { echo "build of bench/tantivy failed, see $RAW" >&2; exit 2; }
+  # shellcheck disable=SC2086
+  (cd bench/chdb && { [ -x .venv/bin/python ] || { uv venv .venv && ${FAIR_HEAVY_WRAP:-} env PATH="$PATH" uv pip install --python .venv/bin/python -r requirements.txt; }; }) >> "$RAW" 2>&1 || { echo "chdb venv failed, see $RAW" >&2; exit 2; }
   [ -d node_modules/@duckdb/node-api ] || { echo "pnpm install --frozen-lockfile first (root package.json, pnpm-lock.yaml)" >&2; exit 2; }
   export FAIR_PREBUILT=1
   for s in $PLANNED; do case " $NATIVE_W " in *" $s "*) step "$s" ;; esac; done
@@ -189,6 +228,13 @@ nodocker() {
 
 docker_part() {
   docker_freeze
+  # A timed run needs Docker to itself (review F1 of 926e036): another session's container takes CPU and memory from a
+  # rival's timed step. Its own containers are gone after each step (after_step), so none may run at the start. A Docker
+  # that cannot be asked is refused too. An untimed check of answers may share Docker.
+  if [ "${FAIR_UNTIMED:-0}" != 1 ]; then
+    others=$(docker ps -q) || { echo "docker ps failed: no proof that no other container runs" >&2; exit 2; }
+    [ -z "$others" ] || { echo "$(echo $others | wc -w | tr -d ' ') other container(s) run on this Docker: a timed run needs Docker to itself (Rule 2)" | tee -a "$LOG" >&2; exit 2; }
+  fi
   # The lane must fit the Docker VM (bench/lane.sh): a limit above the VM is refused by Docker, so check it here first.
   vm=$(docker info -f '{{.NCPU}} {{.MemTotal}}')
   set -- $vm
@@ -196,6 +242,14 @@ docker_part() {
   memb=$(node -e 'const m=/^(\d+)([gm])$/.exec(process.argv[1]); console.log(Number(m[1]) * (m[2] === "g" ? 1024 : 1) * 1048576)' "$mem")
   node -e 'process.exit(Number(process.argv[1]) >= Number(process.argv[2]) ? 0 : 1)' "$1" "$cpus" || { echo "the Docker VM has $1 CPUs, the lane asks $cpus" >&2; exit 2; }
   node -e 'process.exit(Number(process.argv[1]) > Number(process.argv[2]) ? 0 : 1)' "$2" "$memb" || { echo "the Docker VM has $2 bytes, the lane asks $mem per container" >&2; exit 2; }
+  # Every image of the plan (the lane's pins, bench/fair-manifest.mjs images) is on this Docker before the first step: a
+  # step never pulls. A pull is network time in a step, and on this Mac it once hung on Docker's credential helper
+  # (`docker-credential-desktop get`, 2026-12-04). The pull commands: bench/FAIR-RUN.md "Before the timed window".
+  # shellcheck disable=SC2086
+  imgs=$(node bench/fair-manifest.mjs images $PLANNED) || { echo "the images of the plan cannot be listed" >&2; exit 2; }
+  for i in $imgs; do
+    docker image inspect "$i" >/dev/null 2>&1 || { echo "image $i is not on this Docker: pull it first (bench/FAIR-RUN.md \"Before the timed window\")" | tee -a "$LOG" >&2; exit 2; }
+  done
   for s in $PLANNED; do
     case " $SERVER_W " in *" $s "*) step "$s" ;; esac
   done

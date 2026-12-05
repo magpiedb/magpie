@@ -86,7 +86,10 @@ if (process.argv[1] && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.re
   const r = await runStep({ seconds: Number(opt.seconds), out: opt.out, cmd, args, ...(opt['grace-ms'] ? { graceMs: Number(opt['grace-ms']) } : {}) });
   if (opt.record) {
     const [harness, variant] = (opt.step ?? '').split(':');
-    fs.appendFileSync(opt.record, JSON.stringify({ step: opt.step, harness, variant, run_id: process.env.FAIR_RUN_ID ?? null, ...r }) + '\n');
+    // The reading of the quiet gate that let this step start (bench/fair-quiet.mjs wait -- ...): the manifest refuses a timed
+    // step that started at a load of its limit or more, or with no reading (review F1 of 926e036).
+    const gate = process.env.FAIR_GATE_LOAD != null ? { load: Number(process.env.FAIR_GATE_LOAD), free: Number(process.env.FAIR_GATE_FREE), max_load: Number(process.env.FAIR_GATE_MAX_LOAD) } : null;
+    fs.appendFileSync(opt.record, JSON.stringify({ step: opt.step, harness, variant, run_id: process.env.FAIR_RUN_ID ?? null, gate, ...r }) + '\n');
   }
   if (r.code !== 'OK') console.error(`step ${opt.step ?? cmd}: ${r.code} (exit ${r.exit}) after ${r.seconds} s${r.left_behind ? `, ${r.left_behind} process(es) of its group were left behind and stopped` : ''}`);
   process.exit(r.exit);

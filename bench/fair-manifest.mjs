@@ -16,18 +16,22 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DISK_CONTRACT, STOP_SECONDS, atRest } from './fair-disk.mjs';
+import { GATE_DEFAULTS } from './fair-quiet.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 export const QUERY_IDS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8'];
 // A query a harness declares unsupported on purpose (bench/AGENTS.md): only these. Any other 'unsupported' is a FAIL.
 export const ALLOWED_UNSUPPORTED = { lancedb: ['Q6'] };
+// Allowed only on a data set where the condition holds (the truth of that data set, ctx.truth): OpenObserve Q7 when no
+// span has an error (its schema then has no `error` field and its SQL refuses the filter: bench/openobserve/run.mjs).
+export const ALLOWED_UNSUPPORTED_IF = { openobserve: { Q7: truth => truth?.q7_traces === 0 } };
 const INPUTS = ['spans.ndjson', 'truth.json', 'q4-ref.ndjson', 'extra.ndjson', 'truth-extra.json'];
 // The files a run reads besides the data: shared code, harnesses, configs, locks. Folders of stores, builds and
 // virtual environments are skipped.
 const SKIP = new Set(['.data', 'index', 'target', '.venv', 'node_modules', '__pycache__']);
 const HARNESSES = ['magpie/run.sh', 'magpie/Cargo.toml', 'magpie/src/main.rs', 'sqlite', 'duckdb', 'tantivy', 'lancedb', 'chdb', 'clickhouse', 'quickwit',
   'greptimedb', 'postgres', 'paradedb', 'elasticsearch', 'doris', 'openobserve', 'lanes'];
-const SHARED = ['bench/fair.mjs', 'bench/fair.py', 'bench/fair-disk.mjs', 'bench/fair-step.mjs', 'bench/fair-manifest.mjs', 'bench/lane.sh',
+const SHARED = ['bench/fair.mjs', 'bench/fair.py', 'bench/fair-disk.mjs', 'bench/fair-step.mjs', 'bench/fair-quiet.mjs', 'bench/fair-manifest.mjs', 'bench/lane.sh',
   'bench/run-fair.sh', 'bench/q4-ref.mjs', 'bench/report.mjs', 'package.json', 'pnpm-lock.yaml', 'Cargo.lock'];
 
 const sha256File = f => {
@@ -72,6 +76,9 @@ export const configHashes = () => {
 // LanceDB package: the exact version the lane's checked-in package.json pins (the repo's; the latest lane: the one in
 // its LANCEDB_LANE_DIR), never the installed one (review FM1: a stale install must not validate itself); null when that
 // pin is not one exact version (begin then refuses a plan with LanceDB). The gate compares every result with it.
+// The digest of a pin `<repo>:<tag>@sha256:<64 hex>` (every server image of both lanes, 2026-12-04: a tag can be pushed
+// again, a digest cannot), else null. Docker refuses to run an image whose content is not that digest.
+export const digestOf = ref => /@(sha256:[0-9a-f]{64})$/.exec(ref ?? '')?.[1] ?? null;
 export const plannedVersions = (lane = 'pinned') => {
   const env = lane === 'latest' ? Object.fromEntries([...fs.readFileSync(path.join(ROOT, 'bench/lanes/latest.env'), 'utf8').matchAll(/^(\w+)=(.*)$/gm)].map(m => [m[1], m[2]])) : {};
   const images = {};
@@ -109,6 +116,11 @@ export const begin = (profile, dir, planned, { dataDir = path.join(ROOT, 'data',
     server_lane: { SERVER_MEM: process.env.SERVER_MEM ?? '6g', SERVER_CPUS: process.env.SERVER_CPUS ?? '8' }, // the defaults of bench/lane.sh
     versions,
     keep_stores: process.env.KEEP_STORES === '1',
+    untimed: process.env.FAIR_UNTIMED === '1', // a check of answers only (bench/run-fair.sh): never publishable
+    heavy_wrap: process.env.FAIR_HEAVY_WRAP || null, // a command each build and step ran under (bench/run-fair.sh), e.g. a heavy-job slot
+    // bench/fair-quiet.mjs: the limits of this run; a timed run with other limits than GATE_DEFAULTS is not publishable
+    quiet_gate: { max_load: Number(process.env.FAIR_MAX_LOAD ?? GATE_DEFAULTS.max_load), timed_max_load: Number(process.env.FAIR_TIMED_MAX_LOAD ?? GATE_DEFAULTS.timed_max_load),
+      min_free_pct: Number(process.env.FAIR_MIN_FREE ?? GATE_DEFAULTS.min_free_pct) },
     required_inputs: required, inputs, config_sha256: configHash, configs, planned,
   };
   fs.mkdirSync(dir, { recursive: true });
@@ -144,7 +156,9 @@ export const CACHE_EVIDENCE = {
     && c.counters_after_queries?.request_cache_hits === c.counters_before_queries.request_cache_hits
     && c.counters_after_queries?.query_cache_hits === c.counters_before_queries.query_cache_hits,
   doris: c => keys(c, ['enable_sql_cache', 'enable_query_cache', 'enable_condition_cache', 'enable_inverted_index_query_cache'], isFalse),
-  openobserve: c => c?.server?.streaming_aggregation_enabled === false
+  // the server's switch where the build has it; an open-source build has no such field (enterprise only at v1.2.0), and
+  // then the counters (0 before and after the queries) and the env are the evidence (bench/openobserve/run.mjs)
+  openobserve: c => (c?.server?.streaming_aggregation_enabled === false || (c?.server?.streaming_aggregation_enabled === null && c?.server?.build_type === 'opensource'))
     && ['counters_before_queries', 'counters_after_queries'].every(k => keys(c?.[k], ['result_cache_items', 'aggregation_cache_items', 'inverted_index_result_cache_files'], is0))
     && keys(c?.container_env, ['ZO_RESULT_CACHE_ENABLED', 'ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED', 'ZO_FEATURE_QUERY_STREAMING_AGGS'], isFalse),
 };
@@ -190,7 +204,10 @@ export const checkResult = (r, harness, ctx = {}) => {
   for (const id of expected) {
     const q = r.queries?.[id];
     if (!q) { codes.push(`QUERY_${id}_MISSING`); continue; }
-    if (q.status === 'unsupported') { if (!(ALLOWED_UNSUPPORTED[harness] ?? []).includes(id)) codes.push(`UNSUPPORTED_NOT_ALLOWED_${id}`); continue; }
+    if (q.status === 'unsupported') {
+      if (!(ALLOWED_UNSUPPORTED[harness] ?? []).includes(id) && !(ALLOWED_UNSUPPORTED_IF[harness]?.[id]?.(ctx.truth) === true)) codes.push(`UNSUPPORTED_NOT_ALLOWED_${id}`);
+      continue;
+    }
     if (q.status !== 'ok' || q.ok !== true) { codes.push(`QUERY_${id}_FAIL`); continue; }
     if (!time(q.cold_ms) || !Array.isArray(q.warm_ms) || q.warm_ms.length !== RUNS - 1 || !q.warm_ms.every(time)) codes.push(`QUERY_${id}_TIMES`);
   }
@@ -222,8 +239,11 @@ export const checkResult = (r, harness, ctx = {}) => {
     if (typeof c?.image_id !== 'string' || typeof c?.id !== 'string' || !Array.isArray(c?.repo_digests) || !c.docker_vm?.id
       || Object.entries(want).some(([k, v]) => c[k] !== v)) codes.push('NO_RUNTIME');
   } else if (!int(r.runtime?.memory?.query_peak_rss_bytes)) codes.push('NO_RUNTIME');
-  // The image or package version is the plan's (review TM2): never one a calling shell gave.
+  // The image or package version is the plan's (review TM2): never one a calling shell gave. A pin with a digest
+  // (2026-12-04) also needs that digest in the repo digests Docker reported for the image that ran.
+  const pinned = digestOf(ctx.versions?.images?.[harness]);
   if (ctx.versions && (SERVERS.includes(harness) ? r.runtime?.container?.image_ref !== ctx.versions.images?.[harness]
+      || (pinned && !(r.runtime?.container?.repo_digests ?? []).some(d => typeof d === 'string' && d.endsWith(`@${pinned}`)))
     : harness === 'lancedb' && r.packages?.['@lancedb/lancedb'] !== ctx.versions.lancedb)) codes.push('VERSION_NOT_PLANNED');
   if (ctx.run_id !== undefined && (r.fair_run?.run_id !== ctx.run_id || r.fair_run?.config_sha256 !== ctx.config_sha256)) codes.push('STALE_RESULT');
   const text = JSON.stringify(r);
@@ -251,7 +271,14 @@ export const finish = (profile, dir, opts = {}) => {
   // Records that are not a planned step: the runner's own checks. Every check the plan needs must be there and passed
   // (review RB3: an absent record is not a clean one); any other failed runner record counts too.
   const runner = own.filter(r => !m.planned.includes(r.step)).map(r => ({ step: r.step, code: r.code }));
+  // A timed run on a quiet machine only (review F1 of 926e036): no heavy-job wrapper (it means other sessions run), and the
+  // gate's timed limits as GATE_DEFAULTS (a load under 2, free memory over 40%); each step's own reading is checked below.
+  const qg = m.quiet_gate;
+  const gateChanged = !qg || qg.timed_max_load !== GATE_DEFAULTS.timed_max_load || qg.min_free_pct !== GATE_DEFAULTS.min_free_pct;
   const runnerBad = [
+    ...(m.untimed ? [{ step: 'run', code: 'UNTIMED' }] : []),
+    ...(!m.untimed && m.heavy_wrap ? [{ step: 'run', code: 'HEAVY_WRAP' }] : []),
+    ...(!m.untimed && gateChanged ? [{ step: 'run', code: 'QUIET_GATE_CHANGED' }] : []),
     ...requiredRunnerChecks(m).flatMap(({ step, ok }) => {
       const got = runner.filter(r => r.step === step);
       return !got.length ? [{ step, code: 'MISSING_RUNNER_CHECK' }] : got.filter(r => !ok.includes(r.code));
@@ -262,7 +289,8 @@ export const finish = (profile, dir, opts = {}) => {
   // phrase), 3 characters or more. A common word can also be in the prose of a file: then the code is a false alarm,
   // and a person checks the file by hand (fail-closed).
   const truth = path.join(ROOT, 'data', profile, 'truth.json');
-  const needles = m.private && fs.existsSync(truth) ? Object.values(JSON.parse(fs.readFileSync(truth, 'utf8')).needles ?? {}).map(String).filter(w => w.length >= 3) : [];
+  const truthJson = fs.existsSync(truth) ? JSON.parse(fs.readFileSync(truth, 'utf8')) : null; // for ALLOWED_UNSUPPORTED_IF
+  const needles = m.private && truthJson ? Object.values(truthJson.needles ?? {}).map(String).filter(w => w.length >= 3) : [];
   const steps = m.planned.map(step => {
     const [harness, variant] = step.split(':');
     const rec = byStep.get(step);
@@ -271,6 +299,13 @@ export const finish = (profile, dir, opts = {}) => {
     if (!rec) { out.codes.push('NOT_RUN'); return out; }
     if (rec.code === 'SKIPPED') { out.codes.push('SKIPPED'); return out; }
     if (rec.code !== 'OK') out.codes.push(rec.code);
+    // The load the gate read just before this step started (bench/fair-step.mjs `gate`): a timed step needs one under the
+    // timed limit; a step with no reading is not shown to have started on a quiet machine.
+    if (!m.untimed) {
+      out.gate = rec.gate ?? null;
+      if (!rec.gate || !Number.isFinite(rec.gate.load)) out.codes.push('NO_GATE_RECORD');
+      else if (!(rec.gate.load < GATE_DEFAULTS.timed_max_load)) out.codes.push('BUSY_AT_START');
+    }
     const p = path.join(dir, file);
     if (!fs.existsSync(p)) { out.codes.push('MISSING_RESULT'); return out; }
     let r;
@@ -278,7 +313,7 @@ export const finish = (profile, dir, opts = {}) => {
     out.result_sha256 = sha256File(p).sha256;
     out.statuses = Object.fromEntries(Object.entries(r.queries ?? {}).map(([k, q]) => [k, q.status ?? null]));
     out.codes.push(...checkResult(r, harness, { profile, variant, needles, run_id: m.run_id, config_sha256: m.config_sha256,
-      raw_bytes: m.inputs?.['spans.ndjson']?.bytes, lane: m.server_lane, versions: m.versions ?? {} }));
+      raw_bytes: m.inputs?.['spans.ndjson']?.bytes, lane: m.server_lane, versions: m.versions ?? {}, truth: truthJson }));
     return out;
   });
   // The inputs must be the files hashed at the start (a cheap check: size and mtime), and every input the plan needs
@@ -307,7 +342,10 @@ export const finish = (profile, dir, opts = {}) => {
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
   const [cmd, profile, dir, ...rest] = process.argv.slice(2);
-  if (cmd === 'begin') { const m = begin(profile, path.resolve(dir), rest); console.log(m.config_sha256); }
+  // images <step>...: the image of each planned server step, from the lane (LANE), one per line, each once. The runner
+  // checks that every one is on its Docker before the first step (bench/run-fair.sh docker_part).
+  if (cmd === 'images') { const v = plannedVersions(process.env.LANE ?? 'pinned'); console.log([...new Set(process.argv.slice(3).map(s => v.images[s.split(':')[0]]).filter(Boolean))].join('\n')); }
+  else if (cmd === 'begin') { const m = begin(profile, path.resolve(dir), rest); console.log(m.config_sha256); }
   else if (cmd === 'record') record(path.resolve(dir), profile, rest[0], rest[1]);
   else if (cmd === 'finish') {
     const m = finish(profile, path.resolve(dir));
@@ -315,5 +353,5 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
       m.summary.inputs_not_hashed.length && `inputs not hashed at the start: ${m.summary.inputs_not_hashed}`, m.summary.config_changed && 'harness or config files changed during the run'].filter(Boolean).join(', ');
     console.log(`manifest ${manifestFile(dir, profile)}: ${m.summary.ok}/${m.summary.planned} steps ok${m.summary.publishable ? ', publishable' : `, NOT publishable: ${why}`}`);
     process.exitCode = m.summary.publishable ? 0 : 1;
-  } else { console.error('usage: node bench/fair-manifest.mjs begin|finish <profile> <results dir> [planned steps...]'); process.exit(2); }
+  } else { console.error('usage: node bench/fair-manifest.mjs begin|finish <profile> <results dir> [planned steps...] | images <planned steps...>'); process.exit(2); }
 }

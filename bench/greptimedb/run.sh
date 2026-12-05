@@ -13,7 +13,7 @@ case "$VARIANT" in
 esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lane.sh"
-IMAGE=${GREPTIMEDB_IMAGE:-greptime/greptimedb:v1.3.1}
+IMAGE=${GREPTIMEDB_IMAGE:-greptime/greptimedb:v1.3.1@sha256:a10181273b9400a30fbad6f5043b3d08e388c7d4ee30a7570e5f0241496e9ee1}
 # One store per variant (bench/fair-disk.mjs variantPaths) = storage.data_home /greptimedb_data (data/, wal/, metadata/ and the
 # log files in logs/ below it by default). State file and lane record are siblings, outside it.
 export IMAGE
