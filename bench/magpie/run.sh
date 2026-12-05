@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# usage: bench/magpie/run.sh <dev|small|heavy> [lz4|zstd|zstd-cluster|zstd-t4] [live]  (live: zstd | zstd-cluster)
+# usage: bench/magpie/run.sh <dev|small|heavy|real-*> [variant] [live]
+# variant: zstd<level>-b<block bytes>[-one] | lz4 | zstd | zstd-cluster | zstd-t4. No variant (or ""): the default of the
+# core, as `magpie-bench default-variant` names it (D-ds-4; LZ4 before).
 # Not live: ingest, Q1..Q8, then the extra load and Q12..Q23 (bench/SPEC.md). Live, and the real-* profiles: Q1..Q8 only.
 # RESULTS=<absolute dir> writes the result file there instead of results/ (for runs that are not results).
 # MASK=<mask policy file> (ANU-46): the loads mask with it. The store and the result file then have "-mask" in their
@@ -24,7 +26,7 @@ if [ -n "${MASK:-}" ]; then
 fi
 cd "$(dirname "$0")"
 P=${1:?profile}
-V=${2:-lz4}
+V=${2:-}   # empty: the default of the core, asked from the binary below
 MODE=${3:-}
 OUT=${RESULTS:-../../results}
 # The real-text profiles (bench/real) have no extra data: Q1..Q8 only.
@@ -48,6 +50,7 @@ export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
 # bench/run-fair.sh builds before the first step (FAIR_PREBUILT=1): no build between two timed steps.
 [ "${FAIR_PREBUILT:-0}" = 1 ] || cargo build --release -p magpie-bench
 BIN=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/release/magpie-bench
+[ -n "$V" ] || V=$("$BIN" default-variant) || { echo "magpie-bench default-variant failed" >&2; exit 2; }
 mkdir -p "$OUT"
 HERE=$PWD
 . "$HERE/../lane.sh"

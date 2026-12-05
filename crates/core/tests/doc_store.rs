@@ -10,9 +10,11 @@
 //!
 //! A merge (Tantivy 0.27 `store/plugin.rs` lines 75-93): a segment with no deletes and at least 6 blocks, of the
 //! same compressor kind (zstd is one kind, whatever the level), is STACKED: its compressed blocks are copied as they
-//! are, so they keep their level and their size. Every other segment (deletes, fewer than 6 blocks, another kind,
-//! or a store sorted by trace, lines 47-74) is read document by document and compressed again with the writer's
-//! settings. No setting of Tantivy 0.27 makes a merge compress every block again: `StorePlugin` is built in.
+//! are, so they keep their level and their size. Every other segment (deletes, fewer than 6 blocks, another kind) is
+//! read document by document and compressed again with the writer's settings. A store sorted by trace compresses
+//! again only when the merge reorders its documents (lines 47-74); sorted segments with disjoint, ordered trace ranges
+//! get the plain concatenated mapping (`indexer/merger.rs` 512-520) and follow the rule above. No setting of Tantivy
+//! 0.27 makes a merge compress every block again: `StorePlugin` is built in.
 //!
 //! The ignored test `q4_block_reads` is a measuring tool: the doc store blocks that the 20 traces of Q4 read.
 //!

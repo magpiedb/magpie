@@ -104,8 +104,9 @@ fn to_span_v(i: &In, full: bool) -> Span {
 fn doc_store(variant: &str) -> (Compression, usize) {
     // `lz4` and `zstd` keep the settings of the result files made with these names (zstd 3 and 16 KB blocks were
     // the default of the core until F50). The default of the core now is the variant `zstd19-b1048576` (D-ds-1; it was
-    // `zstd9-b1048576` from F50 to F-docstore). A variant sets the stored spans only: the traces index has its own
-    // fixed level and blocks (`TRACES_DOC_STORE` in the core: zstd 19 and 16 KB blocks since D-ds-1, zstd 3 before).
+    // `zstd9-b1048576` from F50 to F-docstore; `default_variant` names it). A variant sets the stored spans only: the
+    // traces index has the level of the build (the second of `DOC_STORE_LEVELS` in the core; 3 before D-ds-1) and 16 KB
+    // blocks. The result names both as the store's meta.json says (`doc_store_note`).
     match one_segment(variant).0 {
         "lz4" => (Compression::Lz4, 16_384),
         "zstd" | "zstd-cluster" | "zstd-t4" => (Compression::Zstd(3), 16_384),
@@ -114,6 +115,40 @@ fn doc_store(variant: &str) -> (Compression, usize) {
             _ => panic!("unknown variant {v}"),
         },
     }
+}
+
+/// The variant of the default doc store settings of the core (`Options::default()`): `run.sh` with no variant loads
+/// with it (`magpie-bench default-variant`), so the bench follows the core when its level pair changes (D-ds-4).
+fn default_variant() -> String {
+    let d = Options::default();
+    match d.compression {
+        Compression::Zstd(level) => format!("zstd{level}-b{}", d.docstore_block_bytes),
+        Compression::Lz4 => "lz4".to_string(),
+    }
+}
+
+/// The doc store settings that the store on disk was written with, from the `index_settings` of its two `meta.json`
+/// (the spans in the store folder, the summaries in `traces/`), not from the variant: the traces level is a constant
+/// of the build (`DOC_STORE_LEVELS`), and a build of another level pair (bench/magpie/docstore-ab.sh) must report its
+/// own. The text, e.g. `zstd level 9, blocks of 1048576 bytes; traces index zstd 3, blocks of 16384 bytes`, is checked
+/// by `docstore-ab.py` against the pair of the build; the value is the two `index_settings` as they are.
+fn doc_store_note(dir: &Path) -> (String, Value) {
+    let settings = |d: &Path| -> Value {
+        let meta: Value = serde_json::from_slice(&fs::read(d.join("meta.json")).expect("the meta.json of an index of the store")).expect("meta.json is JSON");
+        meta["index_settings"].clone()
+    };
+    let (spans, traces) = (settings(dir), settings(&dir.join("traces")));
+    let kind = |s: &Value| -> String {
+        let c = s["docstore_compression"].as_str().unwrap_or("?");
+        match c.strip_prefix("zstd(compression_level=").and_then(|l| l.strip_suffix(')')) {
+            Some(level) => format!("zstd level {level}"),
+            None if c == "lz4" => "LZ4".to_string(),
+            None => c.to_string(),
+        }
+    };
+    let text = format!("{}, blocks of {} bytes; traces index {}, blocks of {} bytes (from the meta.json of both indexes)",
+        kind(&spans), spans["docstore_blocksize"], kind(&traces).replace("zstd level", "zstd"), traces["docstore_blocksize"]);
+    (text, json!({ "spans": spans, "traces": traces }))
 }
 
 /// A variant that ends with `-one` (`zstd19-b1048576-one`; F72, D212): after each load (`ingest`, `live`, `extra`) the
@@ -828,8 +863,12 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
     }).to_string()]);
     let dur = ing["durability"].as_str().map(str::to_string).unwrap_or_else(|| std::env::var("MAGPIE_DURABILITY").unwrap_or_default());
     let (tier, tier_note) = durability_fields(&dur);
+    // The doc store as written on disk (both meta.json), not as the variant names it: the traces level is the build's.
+    let doc_note = doc_store_note(dir);
+    let variant_of_store = one_segment(variant).0.to_string();
     let result = json!({
         "engine": "magpie", "variant": label, "profile": profile, "version": env!("CARGO_PKG_VERSION"),
+        "doc_store": doc_note.1,
         "settings": format!(
             "embedded Rust library magpiedb (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: {}, {} commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: {} (variant {variant}), heap {} bytes (core default). Doc store: {}. Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): {:.2} ms. Peak RSS of the ingest process: {} bytes.",
             if is_live { format!("LIVE: {} traces open at once, round-robin; every span Store::upsert-ed twice (start version, then end version 2 spans later in its trace); commit every {} upserts; then one score per 10th trace, commit, overwrite half, commit", ing["window"], ing["commit_every"]) }
@@ -838,12 +877,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
             format!("{} indexing thread(s), cluster_by_trace={}{}", if one_segment(variant).0 == "zstd-t4" { 4 } else { 1 }, one_segment(variant).0 == "zstd-cluster",
                 if one_segment(variant).1 { "; after each load both indexes merged into one segment (variant -one, not in the ingest time)" } else { "" }),
             ing["writer_heap_bytes"],
-            match doc_store(variant) {
-                (Compression::Lz4, _) => "LZ4, 16 KB blocks".to_string(),
-                (Compression::Zstd(3), 16_384) => "zstd level 3, 16 KB blocks; traces index zstd 19, 16 KB blocks".to_string(),
-                (Compression::Zstd(19), 1_048_576) => "zstd level 19, 1 MB blocks (default); traces index zstd 19, 16 KB blocks".to_string(),
-                (Compression::Zstd(level), bytes) => format!("zstd level {level}, blocks of {bytes} bytes; traces index zstd 19, 16 KB blocks"),
-            },
+            if variant_of_store == default_variant() { format!("{} (the default of this build)", doc_note.0) } else { doc_note.0.clone() },
             open_ms, ing["peak_rss_bytes"]),
         "ingest_seconds": ing["ingest_seconds"], "ingest_spans_per_sec": ing["ingest_spans_per_sec"],
         "live": if is_live { json!({
@@ -1190,6 +1224,10 @@ fn main() -> magpiedb::Result<()> {
     let a: Vec<String> = std::env::args().collect();
     match a.get(1).map(String::as_str) {
         Some("ingest") => ingest(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
+        Some("default-variant") => {
+            println!("{}", default_variant());
+            Ok(())
+        }
         Some("live") => live(Path::new(&a[2]), Path::new(&a[3]), &a[4], 200, 2000),
         Some("reimport") => reimport(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("hours") => hours(Path::new(&a[2])),
@@ -1206,7 +1244,7 @@ fn main() -> magpiedb::Result<()> {
             Ok(())
         }
         Some("query-extra") => query_extra(Path::new(&a[2]), Path::new(&a[3]), &a[4], Path::new(&a[6])),
-        _ => panic!("usage: ingest <data> <store> <variant> | live <data> <store> <variant> | query <data> <store> <variant> <profile> <out.json> | extra <data> <store> <variant> | query-extra <data> <store> <variant> <profile> <out.json>"),
+        _ => panic!("usage: default-variant | ingest <data> <store> <variant> | live <data> <store> <variant> | query <data> <store> <variant> <profile> <out.json> | extra <data> <store> <variant> | query-extra <data> <store> <variant> <profile> <out.json>"),
     }
 }
 
@@ -1284,6 +1322,41 @@ mod disk_tests {
         assert_eq!(ing["load_pid"], json!(std::process::id()), "the rest plan names the load process, so `rest` can wait for its exit");
         let named = ing["rest"]["published"]["named_files"].as_array().expect("a rest plan with the named files");
         assert!(!named.is_empty() && named.iter().all(|f| Path::new(f.as_str().unwrap()).is_file()));
+    }
+
+    /// Review of the doc store branch (P2): `run.sh` with no variant loads with `magpie-bench default-variant`, and that
+    /// variant gives back exactly the doc store settings of `Options::default()`.
+    #[test]
+    fn the_default_variant_is_the_default_of_the_core() {
+        let d = Options::default();
+        assert_eq!(doc_store(&default_variant()), (d.compression, d.docstore_block_bytes), "{}", default_variant());
+    }
+
+    /// Review of the doc store branch (P2): the result names the doc store levels that the store was written with, read
+    /// from its two meta.json, not the traces level of one build. A store of a build with traces at 3 (its meta.json
+    /// says so) is named with traces 3.
+    #[test]
+    fn the_doc_store_note_is_read_from_the_store() {
+        let own = own_dir("note");
+        let base = own.path();
+        let data = tiny_data(base);
+        let dir = base.join("store");
+        ingest(&data, &dir, "zstd9-b1048576").unwrap();
+        let level = |p: &Path| -> String {
+            let m: Value = serde_json::from_slice(&fs::read(p).unwrap()).unwrap();
+            m["index_settings"]["docstore_compression"].as_str().unwrap().trim_start_matches("zstd(compression_level=").trim_end_matches(')').to_string()
+        };
+        let (text, v) = doc_store_note(&dir);
+        let traces = level(&dir.join("traces").join("meta.json"));
+        assert_eq!(text, format!("zstd level 9, blocks of 1048576 bytes; traces index zstd {traces}, blocks of 16384 bytes (from the meta.json of both indexes)"));
+        assert_eq!(v["traces"]["docstore_compression"], json!(format!("zstd(compression_level={traces})")));
+        // The store as a 9/3 build leaves it: its traces meta.json says level 3.
+        let meta = dir.join("traces").join("meta.json");
+        let mut m: Value = serde_json::from_slice(&fs::read(&meta).unwrap()).unwrap();
+        m["index_settings"]["docstore_compression"] = json!("zstd(compression_level=3)");
+        fs::write(&meta, serde_json::to_vec(&m).unwrap()).unwrap();
+        let (text, _) = doc_store_note(&dir);
+        assert!(text.contains("; traces index zstd 3, blocks of 16384 bytes"), "{text}");
     }
 
     /// Review RB1: a load never deletes a folder it did not make. A folder that exists (a store of another run, a kept
