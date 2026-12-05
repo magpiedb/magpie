@@ -122,11 +122,15 @@ for p in dev small heavy real-wildchat; do bench/run-fair.sh $p nodocker || brea
 for p in dev small heavy real-wildchat; do LANE=latest ONLY=lancedb bench/run-fair.sh $p nodocker || break; done
 # Docker Desktop ON, resources as in check 5; with the 4-CPU lane add: SERVER_MEM=5g SERVER_CPUS=4
 S="clickhouse quickwit greptimedb postgres paradedb elasticsearch openobserve"
-for p in dev small heavy real-wildchat; do ONLY="$S" bench/run-fair.sh $p docker || break; done
-for p in dev small heavy real-wildchat; do LANE=latest ONLY="postgres greptimedb" bench/run-fair.sh $p docker || break; done
+for p in dev small heavy; do ONLY="$S" bench/run-fair.sh $p docker || break; done
+ONLY="clickhouse quickwit greptimedb elasticsearch openobserve" bench/run-fair.sh real-wildchat docker   # no Postgres, no ParadeDB: below
+for p in dev small heavy; do LANE=latest ONLY="postgres greptimedb" bench/run-fair.sh $p docker || break; done
+LANE=latest ONLY=greptimedb bench/run-fair.sh real-wildchat docker
 for p in dev small heavy real-wildchat; do RESULTS=$PWD/results/fair-doris ONLY=doris bench/run-fair.sh $p docker; done   # never publishable today
 # Quit Docker Desktop when no other session needs it. Tables: RESULTS=$PWD/results/fair node bench/report.mjs small
 ```
+
+Postgres and ParadeDB cannot load `real-wildchat`: 4 of its 454,445 spans hold the character U+0000 (`grep -c '\\u0000' data/real-wildchat/spans.ndjson`), which a Postgres text value cannot hold (error 22021, "invalid byte sequence for encoding UTF8: 0x00"; seen in the untimed run of 2026-12-05). Changing the text for one engine would break "the same data", so they are left out of that data set (`small` and `heavy` have no such character; `real-swe-smith` has 260 spans with it).
 
 `|| break`: a profile that fails stops the larger ones after it (read its manifest first). Each invocation writes `$RESULTS/manifest-<profile>-<part>.json` and `steps-<profile>-<part>.ndjson`; a second invocation of the same profile and part in the same folder overwrites them.
 
@@ -315,6 +319,7 @@ The list as written before the runs:
 
 Known, not fixed in this ticket; none of them changes an answer of a run on `dev`, `small` or `heavy` today.
 
+- Postgres and ParadeDB refuse a span text with U+0000 (error 22021): they run on the generated data sets only, not on `real-wildchat` (4 spans) or `real-swe-smith` (260 spans).
 - Doris: the `after-queries` snapshot (server running) can be `UNSTABLE` (seen once on dev, 2026-12-05): its FE and BE write their logs inside the store, so the folder may not hold still for 5 tries; the manifest then adds `DISK_INCOMPLETE` to its `UNCLEAN_SHUTDOWN`. Doris is not publishable either way until it has a clean stop.
 - OpenObserve's cache evidence in an open-source build is the counters of `/node/status` and the env Docker gave the container, not a value the server reads back (its config answer has no such field outside the enterprise build).
 - The Q4 reference (`data/<profile>/q4-ref.ndjson`) is tied to the truth by span counts and bytes per trace, not by a hash of the source. A data file changed with the same counts and lengths would keep an old reference. Delete the file after `bench/gen.mjs` runs again. (The manifest records the sha256 of both.)
