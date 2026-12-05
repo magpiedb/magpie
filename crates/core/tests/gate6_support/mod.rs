@@ -37,6 +37,14 @@ static BIGGEST: [AtomicUsize; PHASES] = [const { AtomicUsize::new(0) }; PHASES];
 pub const KINDS: usize = 3;
 static TH_LIVE: [AtomicIsize; KINDS] = [const { AtomicIsize::new(0) }; KINDS];
 static TH_PEAK: [AtomicIsize; KINDS] = [const { AtomicIsize::new(0) }; KINDS];
+/// The same, without the blocks of the phase `Docs` (the documents a thread made for the index, which Tantivy's
+/// threads free when they have indexed them: how many wait depends on how fast those threads run), and of that
+/// phase alone.
+static TH_ND_LIVE: [AtomicIsize; KINDS] = [const { AtomicIsize::new(0) }; KINDS];
+static TH_ND_PEAK: [AtomicIsize; KINDS] = [const { AtomicIsize::new(0) }; KINDS];
+static TH_D_LIVE: [AtomicIsize; KINDS] = [const { AtomicIsize::new(0) }; KINDS];
+static TH_D_PEAK: [AtomicIsize; KINDS] = [const { AtomicIsize::new(0) }; KINDS];
+const DOCS: usize = magpiedb::piece_memory::Phase::Docs as usize;
 
 thread_local! {
     /// The kind of this thread, once its name is known (0xff: not yet).
@@ -73,6 +81,11 @@ fn count(n: isize, tag: usize) {
     let tl = TH_LIVE[th].fetch_add(n, Relaxed) + n;
     if n > 0 {
         TH_PEAK[th].fetch_max(tl, Relaxed);
+    }
+    let (live, peak) = if ph == DOCS { (&TH_D_LIVE, &TH_D_PEAK) } else { (&TH_ND_LIVE, &TH_ND_PEAK) };
+    let l = live[th].fetch_add(n, Relaxed) + n;
+    if n > 0 {
+        peak[th].fetch_max(l, Relaxed);
     }
     let live = LIVE.fetch_add(n, Relaxed) + n;
     let pl = PH_LIVE[ph].fetch_add(n, Relaxed) + n;
@@ -159,6 +172,11 @@ pub struct Seen {
     /// By the kind of thread that made the blocks (`KINDS`): in use now, and at the most since the mark.
     pub th_live: [isize; KINDS],
     pub th_peak: [isize; KINDS],
+    /// The same without the documents made for the index (phase `Docs`), and of the documents alone.
+    pub th_nd_live: [isize; KINDS],
+    pub th_nd_peak: [isize; KINDS],
+    pub th_d_live: [isize; KINDS],
+    pub th_d_peak: [isize; KINDS],
 }
 
 /// Starts a window: the peaks become what is in use now, and `over` forgets. Returns what is in use now.
@@ -166,6 +184,8 @@ pub fn mark() -> Seen {
     PEAK.store(LIVE.load(Relaxed), Relaxed);
     for i in 0..KINDS {
         TH_PEAK[i].store(TH_LIVE[i].load(Relaxed), Relaxed);
+        TH_ND_PEAK[i].store(TH_ND_LIVE[i].load(Relaxed), Relaxed);
+        TH_D_PEAK[i].store(TH_D_LIVE[i].load(Relaxed), Relaxed);
     }
     for i in 0..PHASES {
         PH_PEAK[i].store(PH_LIVE[i].load(Relaxed), Relaxed);
@@ -187,6 +207,10 @@ pub fn seen() -> Seen {
         biggest: std::array::from_fn(|i| BIGGEST[i].load(Relaxed)),
         th_live: std::array::from_fn(|i| TH_LIVE[i].load(Relaxed)),
         th_peak: std::array::from_fn(|i| TH_PEAK[i].load(Relaxed)),
+        th_nd_live: std::array::from_fn(|i| TH_ND_LIVE[i].load(Relaxed)),
+        th_nd_peak: std::array::from_fn(|i| TH_ND_PEAK[i].load(Relaxed)),
+        th_d_live: std::array::from_fn(|i| TH_D_LIVE[i].load(Relaxed)),
+        th_d_peak: std::array::from_fn(|i| TH_D_PEAK[i].load(Relaxed)),
     }
 }
 

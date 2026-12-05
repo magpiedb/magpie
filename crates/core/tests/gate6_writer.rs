@@ -36,8 +36,8 @@ static ONE: Mutex<()> = Mutex::new(());
 /// a store that has them.
 const W_BYTES: usize = 128 << 20;
 const WORD_BYTES: usize = 16 << 20;
-/// What the writer thread may hold more with pieces on than with pieces off, besides W: the references of pending
-/// spans, the piece numbers of the documents, a document of a cut text while it waits for the index.
+/// What the writer thread may hold more with pieces on than with pieces off, besides W and the documents it makes
+/// for the index (counted apart, phase `Docs`): the references of pending spans and the facts of the batch.
 const SLACK: isize = 32 << 20;
 const WRITER: usize = Phase::Writer as usize;
 /// The kind of the writer thread in the recorder.
@@ -100,12 +100,21 @@ fn fnv(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
-/// What one load of a case did: the writer thread's most (from the mark), the process's most, and, in a build with
-/// gate 6, W's high water, the most by which the phase `Writer` passed its reservation, W's late charges and the
-/// counts of the budget.
+/// What one load of a case did: the writer thread's most (from the mark), the same without the documents it made
+/// for the index (phase `Docs`) and of those documents alone, the process's most, and, in a build with gate 6, W's
+/// high water, the most by which the phase `Writer` passed its reservation, W's late charges and the counts of the
+/// budget.
+///
+/// The documents are counted apart because how many of them are in use at once depends on the speed of Tantivy's
+/// threads, which free them when they have indexed them: with pieces on the writer thread makes them (`put_texts`),
+/// with pieces off the caller's thread does. With them, the writer thread's most in `f69_many_pieces_with_few_words`
+/// went from 128.6 to 298.6 MB over 12 runs on three commits with the same W high water, 181.2 to 298.6 MB over the 4
+/// runs of one commit, on a busy machine (`results/gate6-writer/review-fix-f69-repeat.txt`).
 #[derive(Debug)]
 struct Load {
     writer_peak: isize,
+    pieces_peak: isize,
+    docs_peak: isize,
     process_peak: isize,
     w_high: Option<usize>,
     words_high: Option<usize>,
@@ -129,6 +138,8 @@ fn load(tag: &str, pieces: bool, write: &dyn Fn(&Store) -> Result<()>, finds: &[
     let s = seen();
     let run = |s: &Seen, base: &Seen| Load {
         writer_peak: s.th_peak[WRITER_THREAD] - base.th_live[WRITER_THREAD],
+        pieces_peak: s.th_nd_peak[WRITER_THREAD] - base.th_nd_live[WRITER_THREAD],
+        docs_peak: s.th_d_peak[WRITER_THREAD] - base.th_d_live[WRITER_THREAD],
         process_peak: s.peak - base.live,
         w_high: accounts.as_ref().map(|[w, _]| w.high()),
         words_high: accounts.as_ref().map(|[_, x]| x.high()),
@@ -147,8 +158,10 @@ fn load(tag: &str, pieces: bool, write: &dyn Fn(&Store) -> Result<()>, finds: &[
     }
     std::fs::remove_dir_all(&d)?;
     eprintln!(
-        "{tag} pieces {pieces}: writer thread {} MB at its most, process {} MB, W high {:?}, words high {:?}, over {}, late {}, notes {:?}, export {:?}, counts {:?}",
+        "{tag} pieces {pieces}: writer thread {} MB at its most ({} MB without the documents for the index, {} MB of them), process {} MB, W high {:?}, words high {:?}, over {}, late {}, notes {:?}, export {:?}, counts {:?}",
         mb(out.writer_peak as f64),
+        mb(out.pieces_peak as f64),
+        mb(out.docs_peak as f64),
         mb(out.process_peak as f64),
         out.w_high,
         out.words_high,
@@ -161,15 +174,16 @@ fn load(tag: &str, pieces: bool, write: &dyn Fn(&Store) -> Result<()>, finds: &[
     Ok(out)
 }
 
-/// The F69 assertion: with pieces on, the writer thread holds at most W (and the slack) more than with pieces off;
-/// the answers and the export are the same; in a build with gate 6, every allocation of its pieces was reserved
-/// before it was made, and W and its word cache stayed in their limits.
+/// The F69 assertion: with pieces on, the writer thread holds at most W (and the slack) more than with pieces off,
+/// besides the documents it makes for the index (`Load`); the answers and the export are the same; in a build with
+/// gate 6, every allocation of its pieces was reserved before it was made, and W and its word cache stayed in their
+/// limits.
 fn within_w(case: &str, on: &Load, off: &Load) {
     assert_eq!((on.export, &on.counts), (off.export, &off.counts), "{case}: the export and the answers with pieces on are those with pieces off");
-    let more = on.writer_peak - off.writer_peak;
+    let more = on.pieces_peak - off.pieces_peak;
     assert!(
         more <= W_BYTES as isize + SLACK,
-        "{case}: with pieces on the writer thread held {} MB more than with pieces off, over W ({} MB) and the slack ({} MB)",
+        "{case}: with pieces on the writer thread held {} MB more than with pieces off (the documents for the index apart), over W ({} MB) and the slack ({} MB)",
         mb(more as f64),
         mb(W_BYTES as f64),
         mb(SLACK as f64)
@@ -866,6 +880,8 @@ fn real_load() -> Result<()> {
     let out = serde_json::json!({
         "data": data.file_name().map(|f| f.to_string_lossy().to_string()), "raw_bytes": raw, "pieces": pieces, "spans": spans, "commits": commits + 1,
         "writer_thread_peak_bytes": s.th_peak[WRITER_THREAD] - base.th_live[WRITER_THREAD],
+        "writer_thread_peak_bytes_without_docs": s.th_nd_peak[WRITER_THREAD] - base.th_nd_live[WRITER_THREAD],
+        "writer_thread_docs_peak_bytes": s.th_d_peak[WRITER_THREAD] - base.th_d_live[WRITER_THREAD],
         "tantivy_threads_peak_bytes": s.th_peak[2] - base.th_live[2],
         "process_peak_bytes_recorder": s.peak - base.live,
         "phase_writer_peak_bytes": s.ph_peak[WRITER], "phase_writer_over_reserved_bytes": s.over[WRITER],
