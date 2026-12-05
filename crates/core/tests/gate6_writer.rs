@@ -676,7 +676,9 @@ fn seams_everywhere_and_a_long_word_are_charged_first() -> Result<()> {
     let b: Vec<String> = (0..24).map(|i| small_pieces(2_000 + i, 200, &m)).collect();
     let (ta, tb): (String, String) = (a.concat(), b.concat());
     let mixed: String = a.iter().zip(&b).map(|(x, y)| format!("{x}{y}")).collect();
-    let block: String = (0..300).map(|i| format!("lw{i} ")).collect();
+    // A block of 2,500 words before the long word and again after it: its pieces after its first cut are the same
+    // pieces again, so the text has pointers, and the plan tokenizes every piece of it, the long word's too.
+    let block: String = (0..2_500).map(|i| format!("lw{i} ")).collect();
     let long = format!("{block}{} {block}", "x".repeat(200_000));
     let spans = vec![sp("s", "a", 1_000, &ta, ""), sp("s", "b", 1_001, &tb, ""), sp("s", "c", 1_002, &mixed, ""), sp("l", "a", 2_000, &long, "")];
     let dc = dir("seams-control");
@@ -696,6 +698,8 @@ fn seams_everywhere_and_a_long_word_are_charged_first() -> Result<()> {
     let seen_inv = invariants::check(&st).map_err(Error::InvalidQuery)?;
     eprintln!("seams: invariants saw {seen_inv:?}; W high {} late {}, words high {}; over {}", w.high(), w.late(), words.high(), s.over[WRITER]);
     assert!(seen_inv[4] >= 30, "the mixed text has a stitch at almost every seam: {seen_inv:?}");
+    assert!(seen_inv[1] >= 2, "the mixed text and the text with the long word have pointers: {seen_inv:?}");
+    assert!(words.high() > 1_000_000, "the word cache took room for the analyzer's buffers of the long word: {}", words.high());
     assert!(s.over[WRITER] <= 0, "{} bytes over the reservation", s.over[WRITER]);
     assert_eq!(w.late() + words.late(), 0, "nothing was charged after its allocation");
     same_reads("seams everywhere and a long word", &reads(&st)?, &want);
