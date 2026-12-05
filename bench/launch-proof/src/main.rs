@@ -7,10 +7,12 @@ mod bigspan;
 mod bigtrace;
 mod client;
 mod common;
+mod diskfull;
 mod gen;
 mod ingest;
 mod load;
 mod readback;
+mod s3;
 mod server;
 mod storebytes;
 mod underload;
@@ -24,6 +26,12 @@ const USAGE: &str = "usage: magpie-proof <command> --flag value ...
                (--bench <magpie-bench> --data <data/<profile>> [--rates 0,2,12,120,1200] [--phase-secs 60] [--clients 8])
   bigspan      the largest span accepted and searchable ([--sizes 1M,5M,20M,30M] [--proto http|grpc] [--must-accept 0])
   bigtrace     the largest trace accepted and readable ([--spans 3000,10000,30000,100000] [--batch-spans 1000])
+  diskfull     the store's disk fills under load (macOS disk image): clear refusals, no accepted span lost, writes again
+               when there is room [--image-mb 1024 --filler-mb 200 --clients 8 --proto http|grpc --server-args \"\"
+               --fill-max-secs 600 --recover-secs 60]
+  s3           S3 mode on a local MinIO: a writer under load, every accepted span read back from a read-only server on
+               the bucket, S3 requests per hour, per GB and per query --minio <binary> [--secs 600 --rate 120
+               --clients 8 --writer-args \"\" --reader-args \"\" --queries 100]
   (each command: --server <magpie-server> --work <new dir> --out <result.json> [--label TEXT] [--plant none|lost|wrong|refused])
 See docs/launch-proof.md for every command and flag.";
 
@@ -47,6 +55,8 @@ fn main() -> ExitCode {
         "under-load" => underload::run(args),
         "bigspan" => bigspan::run(args),
         "bigtrace" => bigtrace::run(args),
+        "diskfull" => diskfull::run(args),
+        "s3" => s3::run(args),
         _ => Err(common::Stop::Usage(format!("unknown command {cmd:?}\n{USAGE}"))),
     };
     match r {

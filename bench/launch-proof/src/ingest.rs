@@ -171,14 +171,15 @@ pub fn run(a: Args) -> Res<bool> {
         srv = Server::start(&bin, &args, &work.join("server.log"), Duration::from_secs(600))?;
     }
     let http = crate::client::Http::new(srv.http, Duration::from_secs(3600));
+    let (_, acked_spans) = ledger.lock().unwrap().count(State::Acked);
+    let (committed, wait_ms) = rt.block_on(wait_committed(&http, acked_spans, Duration::from_secs(300)));
     if plant == Plant::Lost {
-        // planted: one trace counted as accepted that was never sent
+        // planted after the wait (else the wait would wait its whole limit for it): one trace counted as accepted
+        // that was never sent
         let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         ledger.lock().unwrap().set(n, 1, spt, State::Acked);
     }
     let l = ledger.lock().unwrap();
-    let (_, acked_spans) = l.count(State::Acked);
-    let (committed, wait_ms) = rt.block_on(wait_committed(&http, acked_spans, Duration::from_secs(300)));
     let expect = |t: u64, s: u32| g.expected(&g.span(t, s));
     let rb = rt.block_on(read_back(&http, &g, &l, &expect, plant == Plant::Wrong));
     checks.add("every accepted span read back whole and once (live server)", rb["ok"] == json!(true), rb.clone());
