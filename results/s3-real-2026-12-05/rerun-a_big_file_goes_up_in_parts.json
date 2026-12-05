@@ -1,0 +1,55 @@
+{
+  "billedRequests": 72,
+  "failed": 0,
+  "notRun": 0,
+  "passed": 1,
+  "service": "a bucket that was there before, on AWS (region us-east-1)",
+  "tests": [
+    {
+      "counts": {
+        "filesAbove10MiB": 3,
+        "largestFileBytes": 40101073,
+        "spans": 512,
+        "storeBytes": 78159344,
+        "textMb": 32,
+        "writerRequests": {
+          "delete": 0,
+          "deleteBatches": 1,
+          "failed": 1,
+          "get": 2,
+          "head": 0,
+          "list": 2,
+          "multipartCalls": 6,
+          "multipartParts": 8,
+          "other": 0,
+          "put": 19
+        }
+      },
+      "result": "ok",
+      "seconds": 87,
+      "test": "a_big_file_goes_up_in_parts"
+    }
+  ],
+  "timeScale": 4,
+  "what": "crates/server/tests/s3.rs",
+  "wire": {
+    "delete": 0,
+    "deleteBatches": 1,
+    "failed": 1,
+    "get": 32,
+    "head": 0,
+    "list": 7,
+    "multipartCalls": 6,
+    "multipartParts": 8,
+    "other": 0,
+    "put": 19
+  },
+  "ok": true,
+  "keyCheck": true,
+  "cleanup": {
+    "nothingLeft": true,
+    "deleted": 20
+  },
+  "awsCliCalls": 19,
+  "crashKills": 20
+}

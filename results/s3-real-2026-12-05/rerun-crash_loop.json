@@ -1,0 +1,42 @@
+{
+  "billedRequests": 2356,
+  "failed": 0,
+  "notRun": 0,
+  "passed": 1,
+  "service": "a bucket that was there before, on AWS (region us-east-1)",
+  "tests": [
+    {
+      "counts": {
+        "acceptedWritesLostWithTheDisk": 1079,
+        "kills": 20,
+        "roundsWhereTheStoreGrew": 20,
+        "writesInTheStoreAtTheEnd": 394
+      },
+      "result": "ok",
+      "seconds": 277,
+      "test": "crash_loop"
+    }
+  ],
+  "timeScale": 4,
+  "what": "crates/server/tests/s3.rs",
+  "wire": {
+    "delete": 0,
+    "deleteBatches": 24,
+    "failed": 21,
+    "get": 1373,
+    "head": 0,
+    "list": 40,
+    "multipartCalls": 0,
+    "multipartParts": 0,
+    "other": 0,
+    "put": 943
+  },
+  "ok": true,
+  "keyCheck": true,
+  "cleanup": {
+    "nothingLeft": true,
+    "deleted": 119
+  },
+  "awsCliCalls": 19,
+  "crashKills": 20
+}

@@ -1,0 +1,203 @@
+{
+  "billedRequests": 1923,
+  "failed": 8,
+  "notRun": 9,
+  "passed": 8,
+  "service": "a bucket that was there before, on AWS (region us-east-1)",
+  "tests": [
+    {
+      "counts": {
+        "refused": 5
+      },
+      "result": "ok",
+      "seconds": 43,
+      "test": "prepare_changes_nothing_for_a_store_it_refuses"
+    },
+    {
+      "counts": {},
+      "result": "ok",
+      "seconds": 8,
+      "test": "restore_refuses_before_the_first_byte"
+    },
+    {
+      "counts": {
+        "spans": 3
+      },
+      "result": "ok",
+      "seconds": 12,
+      "test": "a_reader_keeps_its_manifest_and_says_why"
+    },
+    {
+      "counts": {
+        "steps": 11
+      },
+      "result": "ok",
+      "seconds": 9,
+      "test": "a_restore_keeps_its_mark_until_the_store_is_whole"
+    },
+    {
+      "counts": {
+        "spans_in_the_download": 52
+      },
+      "result": "ok",
+      "seconds": 10,
+      "test": "a_download_needs_the_folder"
+    },
+    {
+      "counts": {
+        "cursorPagesChecked": 2,
+        "deleteFiles": 35,
+        "gcRuns": 7,
+        "manifests": 9,
+        "manifestsAudited": 8,
+        "objectsNamed": 275,
+        "readerStatesSeen": 6,
+        "store": {
+          "spans": 721,
+          "traces": 177,
+          "tracesReadWhole": 177
+        },
+        "uploads": 9,
+        "writes": 425
+      },
+      "result": "ok",
+      "seconds": 42,
+      "test": "writer_and_reader_agree"
+    },
+    {
+      "counts": {
+        "accepted": 190,
+        "inNewestManifest": 153,
+        "lost": 37,
+        "reportedUploadedBeforeKill": 153,
+        "store": {
+          "spans": 275,
+          "traces": 70,
+          "tracesReadWhole": 70
+        }
+      },
+      "result": "ok",
+      "seconds": 37,
+      "test": "killed_writer_restarts_from_bucket"
+    },
+    {
+      "counts": {
+        "epochs": [
+          1,
+          2
+        ],
+        "leaseRenewalsWhileIdle": 3,
+        "writes": 100
+      },
+      "result": "ok",
+      "seconds": 74,
+      "test": "second_writer_is_refused_then_takes_over"
+    },
+    {
+      "counts": null,
+      "result": "FAILED",
+      "seconds": 57,
+      "test": "a_folder_and_its_bucket"
+    },
+    {
+      "counts": null,
+      "result": "FAILED",
+      "seconds": 1,
+      "test": "gc_and_a_slow_reader"
+    },
+    {
+      "counts": null,
+      "result": "FAILED",
+      "seconds": 1,
+      "test": "cache_stays_under_its_limit"
+    },
+    {
+      "counts": null,
+      "result": "FAILED",
+      "seconds": 1,
+      "test": "cold_queries_count_requests"
+    },
+    {
+      "counts": null,
+      "result": "FAILED",
+      "seconds": 1,
+      "test": "crash_loop"
+    },
+    {
+      "counts": null,
+      "result": "FAILED",
+      "seconds": 1,
+      "test": "a_prefix_with_special_characters"
+    },
+    {
+      "counts": null,
+      "result": "FAILED",
+      "seconds": 1,
+      "test": "a_reader_that_refreshes_too_slowly_does_not_start"
+    },
+    {
+      "counts": null,
+      "result": "FAILED",
+      "seconds": 1,
+      "test": "a_big_file_goes_up_in_parts"
+    },
+    {
+      "result": "not run: a fault test needs a plain http endpoint",
+      "test": "a_lost_answer_of_the_same_manifest_is_found"
+    },
+    {
+      "result": "not run: a fault test needs a plain http endpoint",
+      "test": "a_lost_answer_is_not_an_upload"
+    },
+    {
+      "result": "not run: a fault test needs a plain http endpoint",
+      "test": "a_lost_renewal_is_not_an_upload"
+    },
+    {
+      "result": "not run: a fault test needs a plain http endpoint",
+      "test": "a_stop_after_a_lost_answer_says_what_is_in_the_bucket"
+    },
+    {
+      "result": "not run: a fault test needs a plain http endpoint",
+      "test": "a_lost_answer_of_the_start_check"
+    },
+    {
+      "result": "not run: a fault test needs a plain http endpoint",
+      "test": "a_slow_bucket_does_not_pile_up_open_files"
+    },
+    {
+      "result": "not run: a fault test needs a plain http endpoint",
+      "test": "a_writer_cut_off_from_the_bucket"
+    },
+    {
+      "result": "not run: a fault test needs a plain http endpoint",
+      "test": "an_error_of_the_service_shows_no_url_and_no_key_id"
+    },
+    {
+      "result": "not run: a fault test needs a plain http endpoint",
+      "test": "every_request_is_counted"
+    }
+  ],
+  "timeScale": 4,
+  "what": "crates/server/tests/s3.rs",
+  "wire": {
+    "delete": 0,
+    "deleteBatches": 18,
+    "failed": 24,
+    "get": 688,
+    "head": 0,
+    "list": 165,
+    "multipartCalls": 0,
+    "multipartParts": 0,
+    "other": 0,
+    "put": 1070
+  },
+  "ok": false,
+  "keyCheck": false,
+  "cleanup": {
+    "nothingLeft": false,
+    "deleted": 0
+  },
+  "awsCliCalls": 16,
+  "crashKills": 20
+}

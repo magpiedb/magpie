@@ -6833,3 +6833,21 @@ A cursor of a word cannot go back (`prim::Cursor`), and `holds` asks owners in t
 - `COLS` on S3 (gate 4, D195; not from this branch): the 7 kept numeric columns of a segment are opened from owned reads on S3, and their estimate holds no copy of their bytes (the same defect as M1, larger). Remedy: the same reservation as the column of trace ids (`ReaderState::owned_reads`).
 
 **OPEN.** (1) The fuel of a call (D190: 1,000,000 steps) is smaller than the charges of a query with a common word and a long user list (3.3 million for 0.65 ms of work): a larger or an adaptive fuel is a decision on D190's worst case (at most F steps of direct work wasted before the whole answer). (2) Cursors of `places` that are not opened again (targets of one `holds` call read in document order, or a cursor's term info and positions blocks kept for its next open): a design for gate 4's `places`, which serves the long phrase next to a trace id and the kinds with no key. (3) The timed run on a quiet machine, with the four other data sets.
+
+## F94. The first run on Amazon S3: 16 of 16 tests pass on a real bucket; short-lived keys in the environment are not refreshed
+
+Date: 2026-12-05. Main at `36e3c9d` (S3 readiness F88 merged). A new private bucket in `us-east-1` (block public access on, SSE-S3, versioning off), credentials of the owner's AWS CLI login passed in the environment, `scripts/s3-real-run.sh` run from the owner's laptop (Apple M5), time scale 4. Raw results (account id and bucket name removed): `results/s3-real-2026-12-05/` (`s3-real-2026-12-05.json` the first run, `rerun-*.json` one per test, `test-lines.txt` the test lines of every log).
+
+**In plain words.** Every S3 test that can run on AWS passes on a real bucket. The first whole run passed 8 tests and failed 8, all 8 with `HTTP 400 ExpiredToken`: the keys of an AWS CLI `login` session live about 15 minutes, and the server takes its keys from the environment once and cannot renew them. Each of the 8 was run again alone with fresh keys (6 to 15 minutes left at its start): all 8 pass. The 9 fault tests need the plain-HTTP proxy and are NOT RUN on AWS by design (they pass on MinIO, F88). Every run left nothing in the bucket.
+
+**What passed on the real service (numbers from the result files):**
+- `killed_writer_restarts_from_bucket`: 190 writes accepted, 153 reported uploaded before the kill, 153 in the newest manifest after it: no write that was reported uploaded was lost.
+- `crash_loop`: 20 kills, the store grew in all 20 rounds, 394 writes in the store at the end; 1,079 accepted writes were lost with the local disk (the test throws the disk away each round: writes that were accepted but not yet uploaded go with it, as docs/S3.md says).
+- `a_prefix_with_special_characters`: prefixes `team%prod`, `with space`, `café-世界`, `a#b?c&d=e+f`, a prefix of ASCII punctuation, `100%25` and `..x/.y` all store and read back.
+- `a_big_file_goes_up_in_parts`: 3 files above 10 MiB, the largest 40,101,073 bytes, 8 multipart parts.
+- `cache_stays_under_its_limit`: limit 1,048,576 bytes, the most seen in the cache folder 1,048,694 bytes (the test's rule passed), 120 searches equal.
+- `gc_and_a_slow_reader`, `cold_queries_count_requests`, `a_folder_and_its_bucket`, `a_reader_that_refreshes_too_slowly_does_not_start`, `writer_and_reader_agree`, `second_writer_is_refused_then_takes_over` and the restore tests: pass.
+- Cost: the first run's requests are estimated at 0.0065 USD at us-east-1 prices (the script's own count); the re-runs are of the same order.
+
+**Limits.** One region, one machine (a laptop over the internet, not a server inside AWS: a deployment test on EC2 with an instance role is a separate run); the fault tests are not run on AWS; time scale 4, so leases and waits are longer than the defaults; no timing is claimed. **Product limit found:** temporary keys in the environment (an AWS CLI `login` or SSO session, about 15 minutes) expire under a running server and every request then fails with `ExpiredToken`; use an instance or pod role (keys renew by themselves) or long-lived keys, as docs/S3.md section 8 says (S11 of the readiness review). A credential provider that renews keys from a profile is on ANU-81.
+
