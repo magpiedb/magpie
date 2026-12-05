@@ -4,7 +4,7 @@
 one or more edits: each replaces `code` with `planted` in `file`. The unchanged code must pass every run first, and
 again at the end.
 
-P0 to P10: bugs of the fast search of a `prefix` (pfast.rs, D325); P0 is the scan of step 1 and part 1 (the
+M1 to M4 (2026-12-05): the fixes of the review of 7c048d4. P0 to P10: bugs of the fast search of a `prefix` (pfast.rs, D325); P0 is the scan of step 1 and part 1 (the
 failing-first evidence of D325). W1 to W14: bugs of the one walk, the matcher, the bound and the refusal policy. W1 is the step 1 path (the kept
 words not used: today's query walks the own list again): the failing-first evidence of D323. S1 to S19: the bugs of
 step 1 (`plant-gate5-step1.py`) ported to `expand::walk` and the new `answer` (the code they edited moved). V1, V2:
@@ -24,6 +24,8 @@ RUNS = {
     "limit": BASE + ["--test", "limit", "--", "--test-threads=2"],
     "walks": BASE + ["--test", "walks", "--", "--test-threads=2"],
     "pfast": BASE + ["--test", "pfast", "--", "--test-threads=2"],
+    "alloc": BASE + ["--test", "alloc_gate5", "--", "--test-threads=2"],
+    "unit": BASE + ["--lib", "expand::tests", "--", "--test-threads=2"],
     "pieces": BASE + ["--test", "pieces", "--", "--test-threads=2"],
 }
 TWO = ["limit", "walks"]
@@ -34,7 +36,7 @@ S = "crates/core/src/scan.rs"
 
 CALL = "            match crate::expand::walk(p, &inv, &w, Some(budget), keys, &self.state.walks)? {"
 SUM = "        sum += n;\n        if sum > u64::from(MAX_WORDS) {"
-GUARD = "        if let Some(p) = &self.pattern {\n            let (inv, w) ="
+GUARD = "        if let Some(p) = &self.pattern {\n            // `testing::IN_GATE5`"
 MERGE_LOOP = "                while (more_a || more_b) && n <= room {\n                    n += 1;"
 STREAMS = """                    own.terms().search(Counted { re: regex, steps: &sa, cap: ca }).into_stream()?,
                     w.terms().search(Counted { re: regex, steps: &sb, cap: cb }).into_stream()?,"""
@@ -67,7 +69,7 @@ BUGS = [
     ("W1", "the step 1 path: the kept words are not used, today's query walks the own list again", ALL, [
         (S, CALL, CALL.replace("Some(budget)", "None"))]),
     ("W2", "a field with a recipe and no live candidate: today's query answers (a second walk)", ALL, [
-        (S, "            (c, Some(own)) if c.is_empty() => Ok(Some(Box::new(ConstScorer::new(BitSetDocSet::from(own), boost)))),",
+        (S, "            (c, Some((own, lease))) if c.is_empty() => Ok(Some(self.kept(own, lease, boost))),",
          "            (c, Some(_)) if c.is_empty() => Ok(None),")]),
     ("W3", "the own answer drops deleted documents (an AND stops where pieces off goes on)", ALL, [
         (E, "&infos, true, |_| true, budget, &mut lease, walks, |d, _| {", "&infos, true, |d| !seg.is_deleted(d), budget, &mut lease, walks, |d, _| {")]),
@@ -97,7 +99,7 @@ BUGS = [
         (E, "                let room = u64::from(MAX_WORDS) - sum;", "                let room = u64::from(MAX_WORDS);"),
         (E, SUM, "        sum += n;\n        if n > u64::from(MAX_WORDS) {")]),
     ("S3", "a word of an earlier requirement is not counted again (one set of words for all requirements)", ALL, [
-        (E, "    let mut sum = 0u64;\n    let mut counted", "    let mut sum = 0u64;\n    let mut seen: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();\n    let mut counted"),
+        (E, "    let mut counted: Vec<Option<u64>> = vec![None; p.groups];", "    let mut seen: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();\n    let mut counted: Vec<Option<u64>> = vec![None; p.groups];"),
         (E, MERGE_LOOP, "                while (more_a || more_b) && n <= room {\n                    let key = if more_a && (!more_b || a.key() <= b.key()) { a.key().to_vec() } else { b.key().to_vec() };\n                    n += u64::from(seen.insert(key));")]),
     ("S4", "a word in the own list and in W is counted twice", ALL, [
         (E, "                            std::cmp::Ordering::Equal => {\n                                more_b = b.advance();\n                                true\n                            }",
@@ -118,7 +120,7 @@ BUGS = [
     ("S7", "W only, not the own word list", ALL, [
         (E, STREAMS, STREAMS.replace("own.terms().search(Counted { re: regex, steps: &sa, cap: ca })", "w.terms().search(Counted { re: regex, steps: &sa, cap: ca })"))]),
     ("S8", "asked only for a segment with live candidates (spans with a pointer alive)", ALL, [
-        (S, GUARD, "        if let Some(p) = self.pattern.as_ref().filter(|_| !self.candidates(seg).unwrap_or_default().is_empty()) {\n            let (inv, w) =")]),
+        (S, GUARD, "        if let Some(p) = self.pattern.as_ref().filter(|_| !self.candidates(seg).unwrap_or_default().is_empty()) {\n            // `testing::IN_GATE5`")]),
     ("S9", "asked for every segment of the searcher when the weight is made, not where the query reaches the text", ALL, [
         (S, "        Ok(Box::new(ScanWeight {\n            // The fast search, but",
          "        if let (Some(p), Some(s)) = (&self.pattern, scoring.searcher()) {\n"
@@ -126,7 +128,7 @@ BUGS = [
          "                crate::expand::walk(p, &*seg.inverted_index([self.fields.input, self.fields.output][self.which])?, &*seg.inverted_index(self.fields.w[self.which])?, None, false, &self.state.walks)?;\n"
          "            }\n        }\n        Ok(Box::new(ScanWeight {\n            // The fast search, but")]),
     ("S10", "the input only: the output is not asked", ALL, [
-        (S, GUARD, "        if let Some(p) = self.pattern.as_ref().filter(|_| self.which == 0) {\n            let (inv, w) =")]),
+        (S, GUARD, "        if let Some(p) = self.pattern.as_ref().filter(|_| self.which == 0) {\n            // `testing::IN_GATE5`")]),
     ("S11", "empty requirements first: a requirement with no word is looked for before any sum (rarest first)", ALL, [
         (E, "    for (i, regex) in p.regexes.iter().enumerate() {\n        let g = p.group[i];",
          "    for regex in &p.regexes {\n        if !own.terms().search(regex.as_ref()).into_stream()?.advance() && !w.terms().search(regex.as_ref()).into_stream()?.advance() {\n            return Ok(Walk::Empty);\n        }\n    }\n"
@@ -146,7 +148,16 @@ BUGS = [
     ("S18", "the requirements in the reverse order", ALL, [
         (E, "    for (i, regex) in p.regexes.iter().enumerate() {\n        let g = p.group[i];", "    for (i, regex) in p.regexes.iter().enumerate().rev() {\n        let g = p.group[i];")]),
     ("S19", "not asked with the test switch of the scan (the forced scan)", ALL, [
-        (S, GUARD, "        if let Some(p) = self.pattern.as_ref().filter(|_| !self.every) {\n            let (inv, w) =")]),
+        (S, GUARD, "        if let Some(p) = self.pattern.as_ref().filter(|_| !self.every) {\n            // `testing::IN_GATE5`")]),
+    # --- the review of 7c048d4 (2026-12-05): the leases of the answers, the reservations, the cap after lowercasing
+    ("M1", "the own answer gives its lease back when it is returned (its scorer holds no reservation)", ["limit", "walks"], [
+        (E, "    Ok(Some((out, lease)))", "    drop(lease);\n    Ok(Some((out, budget.lease())))")]),
+    ("M2", "the answer of the fast prefix gives its lease back when it is returned", ["pfast"], [
+        (P, "    Ok(Some((found, lease)))", "    drop(lease);\n    Ok(Some((found, budget.lease())))")]),
+    ("M3", "the (document, position) pairs of the words read whole are not reserved", ["alloc", "walks"], [
+        (E, " || !budget.room(lease, &mut u.sparse, l.term_freq() as usize)", "")]),
+    ("M4", "the cap of a walk is 256 letters a word (the bytes of a word before it is lowercased)", ["limit", "unit"], [
+        (E, "pub(crate) const WORD_CAP: u64 = (crate::tokenizer::MAX_WORD_BYTES as u64 - 1) * 3 / 2 + 1;", "pub(crate) const WORD_CAP: u64 = crate::tokenizer::MAX_WORD_BYTES as u64;")]),
     # --- variants that must pass
     ("V1", "MUST PASS: the own answer collects every start of a document (more work, the same documents)", ALL + ["pieces"], [
         (E, "&infos, true, |_| true, budget, &mut lease, walks, |d, _| {", "&infos, false, |_| true, budget, &mut lease, walks, |d, _| {")]),

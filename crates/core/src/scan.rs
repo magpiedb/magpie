@@ -151,6 +151,52 @@ struct Small {
     bytes: usize,
 }
 
+/// Gate 5's answer of a segment (a bit set) with the lease of its bytes: counted while the scorer lives.
+struct Kept {
+    docs: ConstScorer<BitSetDocSet>,
+    _lease: crate::fast::Lease,
+}
+
+impl DocSet for Kept {
+    fn advance(&mut self) -> DocId {
+        self.docs.advance()
+    }
+
+    fn seek(&mut self, target: DocId) -> DocId {
+        self.docs.seek(target)
+    }
+
+    fn doc(&self) -> DocId {
+        self.docs.doc()
+    }
+
+    fn size_hint(&self) -> u32 {
+        self.docs.size_hint()
+    }
+}
+
+impl Scorer for Kept {
+    fn score(&mut self) -> tantivy::Score {
+        self.docs.score()
+    }
+}
+
+/// `testing::IN_GATE5` on this thread while it lives.
+struct Gate5;
+
+impl Gate5 {
+    fn on() -> Gate5 {
+        testing::IN_GATE5.with(|c| c.set(true));
+        Gate5
+    }
+}
+
+impl Drop for Gate5 {
+    fn drop(&mut self) {
+        testing::IN_GATE5.with(|c| c.set(false));
+    }
+}
+
 pub(crate) fn error(e: crate::Error) -> tantivy::TantivyError {
     match e {
         crate::Error::Index(e) => e,
@@ -211,11 +257,11 @@ impl ScanWeight {
     }
 
     /// The answer of a segment with candidates: today's answer for the others, a scan for the candidates.
-    fn scan(&self, seg: &SegmentReader, candidates: Vec<DocId>, boost: tantivy::Score, own: Option<BitSet>) -> tantivy::Result<Box<dyn Scorer>> {
+    fn scan(&self, seg: &SegmentReader, candidates: Vec<DocId>, boost: tantivy::Score, own: Option<(BitSet, crate::fast::Lease)>) -> tantivy::Result<Box<dyn Scorer>> {
         // Today's answer first, for the spans that are no candidates (the word limit was asked before: `answer`):
         // from the kept words of the count when it has them (no second walk), else today's query.
         let mut today: Box<dyn Scorer> = match own {
-            Some(own) => Box::new(ConstScorer::new(BitSetDocSet::from(own), boost)),
+            Some((own, lease)) => Box::new(Kept { docs: ConstScorer::new(BitSetDocSet::from(own), boost), _lease: lease }),
             None => self.today().scorer(seg, boost)?,
         };
         let mut is_candidate = BitSet::with_max_value(seg.max_doc());
@@ -300,6 +346,14 @@ impl ScanWeight {
         Ok(self.every || crate::fast::has_recipe(&self.state.reader, seg, self.which, &mut crate::prim::Tank::free())?.unwrap_or(true))
     }
 
+    /// A scorer of gate 5's answer of a segment with the lease of its bit set, counted while the scorer lives (the
+    /// review of 7c048d4, lead 3). `testing::fast_hold` waits here once it is made, before its answers are read.
+    fn kept(&self, docs: BitSet, lease: crate::fast::Lease, boost: tantivy::Score) -> Box<dyn Scorer> {
+        let out = Box::new(Kept { docs: ConstScorer::new(BitSetDocSet::from(docs), boost), _lease: lease });
+        crate::fast::hold(&self.state.reader);
+        out
+    }
+
     /// Today's query, for a segment it answers. A `contains` or `prefix` of several pieces walks the own word list
     /// there, once for each requirement (at most): counted (`testing::walks`).
     fn today(&self) -> &dyn Weight {
@@ -327,6 +381,9 @@ impl ScanWeight {
         let budget = crate::expand::Budget { state: &self.state.reader, ask: &self.ask };
         let mut own = None;
         if let Some(p) = &self.pattern {
+            // `testing::IN_GATE5`: what this thread allocates now is gate 5's (the count, the own answer, the fast
+            // prefix), for the allocator test; set back when the block ends, also on an early return.
+            let _gate5 = Gate5::on();
             let (inv, w) = (seg.inverted_index(field)?, seg.inverted_index(self.fields.w[self.which])?);
             // A `prefix` of at most 9 positions: the fast search of gate 5 step 2 (pfast.rs, D325) needs the words.
             let keys = p.prefix && p.len <= crate::pfast::MOST && !self.every;
@@ -334,11 +391,11 @@ impl ScanWeight {
                 crate::expand::Walk::Empty => return Ok(Some(Box::new(EmptyScorer))),
                 crate::expand::Walk::Legal(Some(plan)) => {
                     own = crate::expand::own_docs(seg, &inv, p, &plan, budget, &self.state.walks)?;
-                    if let (true, Some(a), Some(searcher)) = (keys, &own, &self.searcher) {
+                    if let (true, Some((a, _)), Some(searcher)) = (keys, &own, &self.searcher) {
                         let ctx = crate::pfast::Ctx { seg, which: self.which, fs: &self.fields, searcher, state: &self.state.reader, ask: &self.ask, walks: &self.state.walks };
-                        if let Some(found) = crate::pfast::answer(&ctx, p, &plan, a)? {
+                        if let Some((found, lease)) = crate::pfast::answer(&ctx, p, &plan, a)? {
                             self.state.walks.add(crate::expand::FAST, 1);
-                            return Ok(Some(Box::new(ConstScorer::new(BitSetDocSet::from(found), boost))));
+                            return Ok(Some(self.kept(found, lease, boost)));
                         }
                     }
                     if keys {
@@ -363,7 +420,7 @@ impl ScanWeight {
             }
         }
         match (self.candidates(seg)?, own) {
-            (c, Some(own)) if c.is_empty() => Ok(Some(Box::new(ConstScorer::new(BitSetDocSet::from(own), boost)))),
+            (c, Some((own, lease))) if c.is_empty() => Ok(Some(self.kept(own, lease, boost))),
             (c, None) if c.is_empty() => Ok(None),
             (c, own) => Ok(Some(self.scan(seg, c, boost, own)?)),
         }

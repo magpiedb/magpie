@@ -281,3 +281,31 @@ fn b_needs_the_pieces_in_their_order() -> Result<()> {
     assert!(w[9] > 0 && w[11] > 0 && w[12] > 0 && w[10] == 0, "{w:?}");
     close(stores, dirs)
 }
+
+/// The review of 7c048d4 (lead 3): the answer of the fast prefix (a bit set of the segment) stays counted in the
+/// store's budget while its scorer lives, not only while it is made (`testing::fast_hold` waits once the scorer is
+/// made, before its answers are read).
+#[test]
+fn the_answer_keeps_its_reservation_while_its_scorer_lives() -> Result<()> {
+    let (stores, dirs) = stores("held")?;
+    let f = text(Text::prefix("t1a2w10 t1a2w11 t1a2w1"));
+    let want = stores[1].count(&f)?;
+    assert_eq!(stores[0].count(&f)?, want);
+    let hold = std::sync::Arc::new(testing::Hold::default());
+    testing::fast_hold(&stores[0], hold.clone());
+    let st = std::sync::Arc::new(stores);
+    let (st2, f2) = (st.clone(), f.clone());
+    let t = std::thread::spawn(move || st2[0].count(&f2).unwrap());
+    let start = std::time::Instant::now();
+    while !hold.waiting.load(std::sync::atomic::Ordering::Relaxed) {
+        assert!(start.elapsed() < std::time::Duration::from_secs(60), "the scorer of the fast prefix was never held");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let held = testing::state_used(&st[0]);
+    hold.release.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(t.join().unwrap(), want);
+    let after = testing::state_used(&st[0]);
+    assert!(held >= after + 64, "the answer of the fast prefix is not counted while its scorer lives: {held} bytes held, {after} after");
+    let stores = std::sync::Arc::try_unwrap(st).unwrap_or_else(|_| panic!("one owner"));
+    close(stores, dirs)
+}

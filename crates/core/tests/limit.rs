@@ -580,25 +580,25 @@ fn a_contains_walks_each_word_list_once() -> Result<()> {
     close(stores, dirs)
 }
 
-/// D320 (as revised after the review of 733a698): where an earlier condition of an AND is matched in a segment by
-/// DELETED documents only (not merged away yet), the store with pieces off still asks the later conditions there
-/// (Tantivy's lists keep deleted documents), and a store with pieces may not (it answers a text with a pointer from
-/// the live texts: the owners of a deleted text may be gone). So the two may differ on a refusal, in ONE direction
-/// only. The policy, checked for each case: a refusal by the store with pieces is a refusal by the control (the same
-/// public message); an answer of the store with pieces is the answer over the live documents (`live`); where both
-/// answer, they are equal. The problems, as lines.
+/// D320 (as revised after the reviews of 733a698 and 7c048d4): the scorer of a text condition holds deleted
+/// documents that Tantivy's lists keep (pieces off) and a store with pieces cannot (a deleted text with a pointer is
+/// not put together: its owners may be gone). Where Tantivy's Boolean tree decides to go on by such documents (an AND
+/// after a condition that only deleted documents match, a NOT around one), the two modes may reach different later
+/// conditions, so a refusal of the word limit may differ, in EITHER direction, until a merge drops the deleted
+/// documents. The policy, checked for each case: a refusal is the public message of the limit; an answer of either
+/// mode is the answer over the live documents (`live`); where both answer, they are equal. The problems, as lines.
 fn policy(name: &str, on: &std::result::Result<u64, String>, off: &std::result::Result<u64, String>, live: u64) -> Vec<String> {
     let limit = Err(format!("invalid query: {LIMIT}"));
     let mut bad = Vec::new();
-    match on {
-        Err(_) if *on != limit => bad.push(format!("{name}: pieces on gives another error: {on:?}")),
-        Err(_) if *off != limit => bad.push(format!("{name}: pieces on refuses where pieces off gives {off:?}")),
-        Ok(n) if *n != live => bad.push(format!("{name}: pieces on answers {n}, the live documents {live}")),
-        Ok(_) if off.is_ok() && off != on => bad.push(format!("{name}: both answer, {on:?} and {off:?}")),
-        _ => {}
+    for (mode, x) in [("pieces on", on), ("pieces off", off)] {
+        match x {
+            Err(_) if *x != limit => bad.push(format!("{name}: {mode} gives another error: {x:?}")),
+            Ok(n) if *n != live => bad.push(format!("{name}: {mode} answers {n}, the live documents {live}")),
+            _ => {}
+        }
     }
-    if off.is_err() && *off != limit {
-        bad.push(format!("{name}: pieces off gives another error: {off:?}"));
+    if on.is_ok() && off.is_ok() && on != off {
+        bad.push(format!("{name}: both answer, {on:?} and {off:?}"));
     }
     bad
 }
@@ -712,4 +712,130 @@ fn deleted_pointer_matches_by_the_real_writer() -> Result<()> {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
     Ok(())
+}
+
+/// The review of 7c048d4 (lead 1): D320's "never refuses where pieces off answers" does not hold through NOT. A
+/// deleted text with a pointer is in A with pieces off (Tantivy's lists keep it) and out of A with pieces on (the
+/// scan reads live texts only), so `NOT(A)` has it with pieces on only, and an AND after it reaches B there. Layout:
+/// an owner whose output has 16,400 words that end with `x` (segment 1); the plain span P (its input has A and
+/// `stop`) and the target T (its input points to the owner's piece) in segment 2; trace `t` deleted (the owner's
+/// segment goes, T stays as a deleted document of segment 2). With `NOT(A)` first, pieces off finds no document for
+/// it in segment 2 and stops; pieces on reaches B (`x stop`, over the limit on own words and W) and refuses. Every
+/// answer (count, list, sums, a delete by filter) is the live answer in both modes.
+#[test]
+fn not_through_deleted_pointer_matches() -> Result<()> {
+    let (stores, dirs) = two("not")?;
+    let owner = family("k1a", 16_400, "x");
+    put(&stores, vec![(sp("t", "owner", 1_000, "owner", "hello", &owner), at(1, own(1, &owner)))])?;
+    let p = sp("p", "plain", 2_000, "plain", "zeta k1a0x k1a1x stop", "bye");
+    let t = sp("t", "target", 2_001, "target", &owner, "bye");
+    put(&stores, vec![(p, [None, None]), (t, at(0, points(1, &owner)))])?;
+    for st in &stores {
+        st.delete_trace("t")?;
+        st.commit()?;
+    }
+    assert_eq!(segments(&stores[0])?, vec![[1, 1]], "one segment: the plain span alive, the target deleted");
+    assert_eq!(segments(&stores[0])?, segments(&stores[1])?);
+    let a = text(Text::contains("1a0x k1a1"));
+    let not_a = Filter { not: Some(Box::new(a.clone())), ..Default::default() };
+    let (b, legal) = (text(Text::contains("x stop")), text(Text::contains("eta k1a0")));
+    let and = |x: &Filter, y: &Filter| Filter { and: vec![x.clone(), y.clone()], ..Default::default() };
+    let count = |f: &Filter| -> [std::result::Result<u64, String>; 2] { std::array::from_fn(|i| stores[i].count(f).map_err(|e| e.to_string())) };
+    let mut bad = Vec::new();
+    // The refusal: NOT(A) first, then B. Pieces on refuses, pieces off answers 0 (the live answer is 0: P has A).
+    let [on, off] = count(&and(&not_a, &b));
+    bad.extend(policy("not(a) and b", &on, &off, 0));
+    if !(on.is_err() && off == Ok(0)) {
+        bad.push(format!("not(a) and b: expected pieces on to refuse and pieces off to answer 0: {on:?} {off:?}"));
+    }
+    // B first: both reach it and refuse.
+    let [on, off] = count(&and(&b, &not_a));
+    if on.is_ok() || off.is_ok() {
+        bad.push(format!("b and not(a): both must refuse: {on:?} {off:?}"));
+    }
+    // Answers, by every call, with a legal B: the live answer in both modes (the deleted T is never an answer).
+    for (name, f, live) in [("not(a)", not_a.clone(), 0u64), ("not(a) and legal", and(&not_a, &legal), 0), ("legal and not(a)", and(&legal, &not_a), 0), ("not(legal)", Filter { not: Some(Box::new(legal.clone())), ..Default::default() }, 0), ("a", a.clone(), 1)] {
+        let [on, off] = count(&f);
+        let lists: Vec<_> = stores.iter().map(|st| st.search(&f, Sort::Newest, 100).map(|v| v.len() as u64).map_err(|e| e.to_string())).collect();
+        let sums: Vec<_> = stores
+            .iter()
+            .map(|st| st.aggregate_query(&AggregateQuery { filter: f.clone(), group_by: GroupBy::Field(StrField::Kind), metrics: vec![Metric::TotalTokens], ..Default::default() }).map(|r| r.len() as u64).map_err(|e| e.to_string()))
+            .collect();
+        for (what, x, y, want) in [("count", &on, &off, live), ("list", &lists[0], &lists[1], live), ("sums (groups)", &sums[0], &sums[1], u64::from(live > 0))] {
+            if *x != Ok(want) || *y != Ok(want) {
+                bad.push(format!("{name}, {what}: {x:?} with pieces, {y:?} without, the live answer {want}"));
+            }
+        }
+    }
+    // A delete by filter of NOT(A) AND legal: no live span matches, nothing is deleted in either mode.
+    let del = DeleteTraces::Filter(TraceFilter { any_span: vec![and(&not_a, &legal)], ..Default::default() });
+    let deleted: Vec<_> = stores.iter().map(|st| st.delete_traces(&del).map(|r| r.traces_deleted as u64).map_err(|e| e.to_string())).collect();
+    if deleted != vec![Ok(0), Ok(0)] {
+        bad.push(format!("delete by filter: {deleted:?}"));
+    }
+    close(stores, dirs)?;
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    Ok(())
+}
+
+
+/// D324's cap and lowercasing (fixed 2026-12-05): a word is cut at 256 bytes BEFORE it is lowercased, and `Ⱥ` (2
+/// bytes) lowercases to `ⱥ` (3; our tokenizer folds `İ` to `i` first, so not `İ`): a word of 127 `Ⱥ` and one letter is
+/// 255 bytes when cut and 382 in the word list. A
+/// segment whose own words of the input are that one word: a `contains` that may start anywhere walks all its 382
+/// letters. It must answer as pieces off (the cap was 256 letters a word: the walk stopped with an error).
+#[test]
+fn the_cap_never_stops_a_long_lowercased_word() -> Result<()> {
+    let (stores, dirs) = two("cap-lower")?;
+    let owner = family("k1a", 20, "x");
+    put(&stores, vec![(sp("t", "owner", 1_000, "owner", "hello", &owner), at(1, own(1, &owner)))])?;
+    let long = format!("{}a", "\u{23a}".repeat(127));
+    assert_eq!((long.len(), long.to_lowercase().len()), (255, 382));
+    let target = format!("{owner}{long}");
+    let layout = HandText { first: 10, pieces: vec![HandPiece::Pointer(1, owner.len()), HandPiece::Own(long.len())] };
+    put(&stores, vec![(sp("t", "target", 2_000, "target", &target, "bye"), at(0, layout))])?;
+    let rows = testing::letters(&stores[0])?;
+    assert!(rows.iter().any(|r| r[4] == 1 && r[2] == 382), "a field with a recipe whose own list is the one long word: {rows:?}");
+    let mut bad = Vec::new();
+    for t in [Text::contains("ab cd"), Text::contains("x \u{23a}\u{23a}"), Text::prefix(&format!("k1a19x {}", "\u{23a}".repeat(3)))] {
+        let f = text(t.clone());
+        let got: Vec<_> = stores.iter().map(|s| answer(s, &f)).collect();
+        if got[0] != got[1] {
+            bad.push(format!("{t:?}: {} with pieces, {} without", got[0], got[1]));
+        }
+    }
+    close(stores, dirs)?;
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    Ok(())
+}
+
+/// The review of 7c048d4 (lead 3): the own answer from the kept words (a field with a recipe and no live text with a
+/// pointer: the targets deleted) stays counted while its scorer lives.
+#[test]
+fn the_own_answer_keeps_its_reservation_while_its_scorer_lives() -> Result<()> {
+    let (stores, dirs, _) = fixture("held", 0)?;
+    for st in &stores {
+        st.delete_trace("t")?;
+        st.commit()?;
+    }
+    let f = text(Text::contains("k1a5x k1a6"));
+    let want = stores[1].count(&f)?;
+    assert_eq!((stores[0].count(&f)?, want), (1, 1), "the plain span");
+    let hold = std::sync::Arc::new(testing::Hold::default());
+    testing::fast_hold(&stores[0], hold.clone());
+    let st = std::sync::Arc::new(stores);
+    let (st2, f2) = (st.clone(), f.clone());
+    let t = std::thread::spawn(move || st2[0].count(&f2).unwrap());
+    let start = std::time::Instant::now();
+    while !hold.waiting.load(std::sync::atomic::Ordering::Relaxed) {
+        assert!(start.elapsed() < std::time::Duration::from_secs(60), "the scorer of the own answer was never held");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let held = testing::state_used(&st[0]);
+    hold.release.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(t.join().unwrap(), want);
+    let after = testing::state_used(&st[0]);
+    assert!(held >= after + 64, "the own answer is not counted while its scorer lives: {held} bytes held, {after} after");
+    let stores = std::sync::Arc::try_unwrap(st).unwrap_or_else(|_| panic!("one owner"));
+    close(stores, dirs)
 }

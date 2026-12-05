@@ -70,7 +70,7 @@ fn look(inv: &tantivy::InvertedIndexReader, keys: &[(Vec<u8>, Vec<u32>)], budget
 }
 
 /// The answer of X's field: A (`own`), then C and B. None: no room (the scan answers).
-pub(crate) fn answer(c: &Ctx<'_>, p: &Pattern, plan: &Plan, own: &BitSet) -> tantivy::Result<Option<BitSet>> {
+pub(crate) fn answer(c: &Ctx<'_>, p: &Pattern, plan: &Plan, own: &BitSet) -> tantivy::Result<Option<(BitSet, crate::fast::Lease)>> {
     let Some(keys) = &plan.keys else { return Ok(None) };
     let budget = Budget { state: c.state, ask: c.ask };
     let Some(info) = crate::fast::info_of(c.state, c.seg, c.fs)? else { return Ok(None) };
@@ -84,7 +84,11 @@ pub(crate) fn answer(c: &Ctx<'_>, p: &Pattern, plan: &Plan, own: &BitSet) -> tan
     if info.has_x[c.which] {
         let xinv = c.seg.inverted_index(c.fs.x[c.which])?;
         let Some(lists) = look(&xinv, keys, budget, &mut lease, c.walks)? else { return Ok(None) };
-        let infos: Vec<&[TermInfo]> = lists.iter().map(Vec::as_slice).collect();
+        let mut infos: Vec<&[TermInfo]> = Vec::new();
+        if !budget.room(&mut lease, &mut infos, lists.len()) {
+            return Ok(None);
+        }
+        infos.extend(lists.iter().map(Vec::as_slice));
         let slot = cut::SLOT_POSITIONS;
         let last = p.len - 1;
         let mut hits = 0;
@@ -146,8 +150,8 @@ pub(crate) fn answer(c: &Ctx<'_>, p: &Pattern, plan: &Plan, own: &BitSet) -> tan
         }
         c.walks.add(crate::expand::B_SPANS, hits);
     }
-    crate::fast::hold(c.state);
-    Ok(Some(found))
+    // The answer keeps its reservation: the scorer that holds it holds the lease (`scan::Kept`).
+    Ok(Some((found, lease)))
 }
 
 /// The matches of the pattern in the own text of field `ywhich` of the live spans of `yseg`, with X's kept words
@@ -166,7 +170,11 @@ fn owner_ranges(
 ) -> tantivy::Result<Option<(Vec<(u64, u64)>, crate::fast::Lease)>> {
     let yinv = yseg.inverted_index([c.fs.input, c.fs.output][ywhich])?;
     let Some(lists) = look(&yinv, keys, budget, lease, c.walks)? else { return Ok(None) };
-    let infos: Vec<&[TermInfo]> = lists.iter().map(Vec::as_slice).collect();
+    let mut infos: Vec<&[TermInfo]> = Vec::new();
+    if !budget.room(lease, &mut infos, lists.len()) {
+        return Ok(None);
+    }
+    infos.extend(lists.iter().map(Vec::as_slice));
     let (pcol, ocol) = (&ycols.p[ywhich], &ycols.o[ywhich]);
     let last = p.len - 1;
     let (mut own, mut ends, mut ranges): (Vec<u64>, Vec<u64>, Vec<(u64, u64)>) = (Vec::new(), Vec::new(), Vec::new());

@@ -91,9 +91,13 @@ const SPARSE: u32 = 100;
 #[derive(Default)]
 pub(crate) struct Walks(pub [AtomicU64; WALK_COUNT], pub AtomicU64, pub AtomicU64);
 
-/// A list of `n` words has at most `n * WORD_CAP` letters (D324): the analyzers drop a word of
-/// `tokenizer::MAX_WORD_BYTES` (256) bytes or more, and W holds words of the field's analyzer.
-const WORD_CAP: u64 = crate::tokenizer::MAX_WORD_BYTES as u64;
+/// The most bytes of a word in a word list (D324, fixed 2026-12-05): the analyzers drop a word of
+/// `tokenizer::MAX_WORD_BYTES` (256) bytes or more BEFORE they lowercase it (`RemoveLongFilter`, then `LowerCaser`),
+/// and lowercasing makes a text at most 3/2 as long in UTF-8 (`Ⱥ`, 2 bytes, becomes `ⱥ`, 3: a word of 255 bytes can
+/// be 382 in the list; the tokenizer folds `İ` to `i` before; `tests::lowercasing_grows_a_text_at_most_by_half` holds the factor for every character). W
+/// holds words of the same analyzer. So a list of `n` words has at most `n * WORD_CAP` letters, and a walk never
+/// passes the cap on a normal query (Anurag, 2026-12-05: the cap is an internal guarantee; a stop is a bug).
+pub(crate) const WORD_CAP: u64 = (crate::tokenizer::MAX_WORD_BYTES as u64 - 1) * 3 / 2 + 1;
 
 /// A pattern whose steps are counted: one for each letter of the list that the walk visits (`accept`). Over `cap`,
 /// it matches nothing more (the walk ends), and the walk is an error: the bound of D324 does not hold.
@@ -286,6 +290,8 @@ pub(crate) enum Walk {
 /// and gives `Legal(None)`.
 pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexReader, keep: Option<Budget<'_>>, keys: bool, walks: &Walks) -> tantivy::Result<Walk> {
     let mut sum = 0u64;
+    // One count for each different pattern: bounded by the query (at most `query::MAX_PHRASE_POSITIONS` requirements),
+    // like Tantivy's own state for each requirement: the mandatory count of D321, not the reserved optional work.
     let mut counted: Vec<Option<u64>> = vec![None; p.groups];
     type Kept = (Vec<Vec<TermInfo>>, Option<Vec<(Vec<u8>, Vec<u32>)>>, Lease);
     let mut kept: Option<Kept> = None;
@@ -633,13 +639,17 @@ pub(crate) fn matches(
 /// own text, with no walk of the word list. Deleted documents too, as Tantivy's lists keep them until a merge (the
 /// collectors drop them): an AND asks its later conditions where this one has a document, deleted or not, as the
 /// store with pieces off does (D320). None: no room.
-pub(crate) fn own_docs(seg: &tantivy::SegmentReader, inv: &InvertedIndexReader, p: &Pattern, plan: &Plan, budget: Budget<'_>, walks: &Walks) -> tantivy::Result<Option<BitSet>> {
+pub(crate) fn own_docs(seg: &tantivy::SegmentReader, inv: &InvertedIndexReader, p: &Pattern, plan: &Plan, budget: Budget<'_>, walks: &Walks) -> tantivy::Result<Option<(BitSet, Lease)>> {
     let mut lease = budget.lease();
     if !budget.grow(&mut lease, bitset_bytes(seg.max_doc())) {
         return Ok(None);
     }
     let mut out = BitSet::with_max_value(seg.max_doc());
-    let infos: Vec<&[TermInfo]> = plan.own.iter().map(Vec::as_slice).collect();
+    let mut infos: Vec<&[TermInfo]> = Vec::new();
+    if !budget.room(&mut lease, &mut infos, plan.own.len()) {
+        return Ok(None);
+    }
+    infos.extend(plan.own.iter().map(Vec::as_slice));
     let all = matches(inv, seg.max_doc(), &p.offsets, &p.group, &infos, true, |_| true, budget, &mut lease, walks, |d, _| {
         out.insert(d);
         true
@@ -648,5 +658,29 @@ pub(crate) fn own_docs(seg: &tantivy::SegmentReader, inv: &InvertedIndexReader, 
         return Ok(None);
     }
     walks.add(ANSWERED, 1);
-    Ok(Some(out))
+    // The answer keeps its reservation: the scorer that holds it holds the lease (`scan::Kept`).
+    Ok(Some((out, lease)))
+}
+
+#[cfg(test)]
+mod tests {
+    /// D324's cap: lowercasing makes a text at most 3/2 as long in UTF-8, for every character (Rust's tables; Tantivy's
+    /// `LowerCaser` uses them). A Rust or Unicode upgrade that breaks it fails here before a walk can stop.
+    #[test]
+    fn lowercasing_grows_a_text_at_most_by_half() {
+        let mut worst = (0usize, 1usize, '\0');
+        for c in (0..=0x10FFFFu32).filter_map(char::from_u32) {
+            let low: usize = c.to_lowercase().map(char::len_utf8).sum();
+            if low * worst.1 > worst.0 * c.len_utf8() {
+                worst = (low, c.len_utf8(), c);
+            }
+            assert!(2 * low <= 3 * c.len_utf8(), "{c:?} ({} bytes) lowercases to {low} bytes", c.len_utf8());
+        }
+        // `str::to_lowercase` maps a final sigma by its context: σ and ς both have 2 bytes.
+        assert_eq!("ΑΣ".to_lowercase().len(), "ΑΣ".len());
+        let word = format!("{}a", "\u{23a}".repeat(127));
+        assert_eq!((word.len(), word.to_lowercase().len()), (255, 382));
+        assert!(382 <= super::WORD_CAP, "the cap {} under the longest word", super::WORD_CAP);
+        let _ = worst;
+    }
 }
