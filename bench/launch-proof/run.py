@@ -58,6 +58,7 @@ BUILT = ("magpie-server", "magpie-bench", "magpie-scale", "magpie-proof", "magpi
 DATA_FILES = ("spans.ndjson", "truth.json", "q4-ref.ndjson", "extra.ndjson", "truth-extra.json")
 SPANS_ONLY = ("real-swe-smith-full-history",)
 # gate 6's seven data sets (bench/gate6/run.py PROFILES)
+GATE6_BIN = ("magpie-bench", "magpie-scale", "magpie-stress", "magpie-server")  # bench/gate6/run.py BINARIES
 GATE6_PROFILES = ("small", "heavy", "real-wildchat", "real-swe-smith", "real-lmcache-new", "real-lmcache", "real-swe-smith-full-history")
 ANSWERS_LABEL = "answers only, busy machine: its times are not results"
 RUN_LABEL = "timed rows on a quiet machine; window any rows: answers only, busy machine"
@@ -689,6 +690,41 @@ def all_rows(ctx):
                  "the library stress tool writes its results into its own tree, never into this checkout's results/",
                  stress_steps, stress_verify, prepare=stress_prepare, est="~10 min (estimate)", quiet=False))
 
+    # gate 6 row K: the build of the base commit (main before gate 6), in its OWN checkout (a detached git worktree in
+    # the run folder) and its own target folder; the base magpie-bench runs <its checkout>/bench/fair-disk.mjs, so the
+    # checkout stays until the window is done (bench/gate6/README.md)
+    def base_dir(c):
+        return c.run / "gate6-base"
+
+    def base_prepare(c, d):
+        b, want = base_dir(c), c.sizes["gate6"]["base_commit"]
+        if not b.exists():
+            r = subprocess.run(["git", "-C", str(c.repo), "worktree", "add", "--detach", str(b), want], capture_output=True, text=True)
+            if r.returncode != 0:
+                return f"git worktree add {want} failed: {r.stderr.strip()[:200]}"
+        return None
+
+    def base_steps(c, d):
+        return [Step("cargo build (base)", ["cargo", "build", "--release"] + [x for b in GATE6_BIN for x in ("-p", b)],
+                     cwd=base_dir(c), env={"CARGO_TARGET_DIR": base_dir(c) / "target"}, timeout=3 * 3600)]
+
+    def base_verify(c, d, exits):
+        if not exits_ok(exits):
+            return outcome("FAIL", first_bad(exits), sources=[d / "log.txt"])
+        b = base_dir(c)
+        head = subprocess.run(["git", "-C", str(b), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(b), "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True).stdout.strip()
+        if head != c.sizes["gate6"]["base_commit"] or dirty:
+            return outcome("FAIL", f"the base checkout is {head[:12]}{' with changes' if dirty else ''}, not {c.sizes['gate6']['base_commit'][:12]}")
+        miss = [x for x in GATE6_BIN if not (b / "target" / "release" / x).exists()]
+        if miss:
+            return outcome("FAIL", "no base " + ", ".join(miss))
+        write_json(d / "binaries.json", {"commit": head, **{x: sha256_file(b / "target" / "release" / x) for x in GATE6_BIN}})
+        return outcome("PASS", "", {"base commit": head[:12]}, [d / "binaries.json"])
+    R.append(Row("B0c-gate6-base", "setup", "gate 6 row K: the build of the base commit, in its own checkout",
+                 "row K compares this build with the code before gate 6 (pieces off on both sides)",
+                 base_steps, base_verify, prepare=base_prepare, est="~10-15 min (estimate)", quiet=False))
+
     def data_prepare(c, d):
         c._data_wanted = sorted({p for r in c._selected for p in r.data})
         return None
@@ -751,14 +787,16 @@ def all_rows(ctx):
         g = ["python3", "-I", "bench/gate6/run.py"]
         w, m = d / "g6", g6_manifest(c)
         if c.dry:
-            return [Step("gate6 dry-run", ["sh", "bench/gate6/dry-run.sh", c.bin], cwd=c.repo, env={"GATE6_DRY_PARENT": d},
-                         timeout=6 * 3600)]
+            return [Step("gate6 dry-run", ["sh", "bench/gate6/dry-run.sh", c.bin, base_dir(c) / "target" / "release", base_dir(c)],
+                         cwd=c.repo, env={"GATE6_DRY_PARENT": d}, timeout=6 * 3600)]
         # the outer step holds one slot (slot.sh): gate 6's own steps take none (--slot none)
         return [Step("gate6 test build", ["sh", "-c", f"cargo test --release -p magpiedb --no-run --message-format=json > {d / 'test-build.jsonl'}"],
                      cwd=c.repo, timeout=3 * 3600),
                 Step("gate6 prepare", g + ["prepare", "--bin-dir", c.bin, "--data-root", c.repo / "data", "--work", w, "--variant", "zstd9-b1048576",
                                            "--load-rounds", 3, "--query-rounds", 5, "--query-repeats", 7, "--seed", 1, "--manifest", m,
-                                           "--slot", "none"], cwd=c.repo, timeout=3 * 3600),
+                                           "--slot", "none", "--base-bin-dir", base_dir(c) / "target" / "release",
+                                           "--base-checkout", base_dir(c), "--default-rounds", c.sizes["gate6"]["default_rounds"]],
+                     cwd=c.repo, timeout=3 * 3600),
                 Step("gate6 verify", g + ["verify", "--manifest", m, "--test-build-json", d / "test-build.jsonl"], cwd=c.repo, timeout=6 * 3600)]
 
     def gate6_setup_verify(c, d, exits):
@@ -770,7 +808,8 @@ def all_rows(ctx):
     R.append(Row("B3-gate6-prepare", "setup", "gate 6: prepare, the test build and verify (before its window)",
                  "gate 6's frozen manifest, its oracles from the off store and the on store checked against them",
                  gate6_setup_steps, gate6_setup_verify, data=GATE6_PROFILES if not ctx.dry else ("dev",),
-                 needs=(need_file("bench/gate6/run.py", "gate 6 is not in this checkout"),),
+                 needs=(need_file("bench/gate6/run.py", "gate 6 is not in this checkout"),
+                        lambda c: need_rows(c, ("B0c-gate6-base",), ("PASS",))),
                  est="about 1 to 2 h (an estimate: loads each data set once per side, untimed)", quiet=False, kind="gate6-setup"))
 
     def gate6_steps(c, d):
@@ -1329,6 +1368,7 @@ def select(ctx, rows, windows, only):
     need = {"B0-build": True,
             "B0b-stress-tree": any(r.kind == "stress" for r in work),
             "B1-data": any(r.data for r in work),
+            "B0c-gate6-base": any(r.kind == "gate6" for r in work),
             "B3-gate6-prepare": any(r.kind == "gate6" for r in work)}
     sel = [r for r in sel if r.window != "setup" or r.id in only or need.get(r.id, True)]
     idx = {r.id: i for i, r in enumerate(rows)}

@@ -495,8 +495,9 @@ class SizesAndRows(unittest.TestCase):
     def test_gate6_setup_runs_before_its_window_and_keeps_its_folder(self):
         with tempfile.TemporaryDirectory() as t:
             c = ctx_in(t, dry=False)
+            c.sizes = run.load_sizes(HERE / "sizes.json", [])
             ids = [r.id for r in run.select(c, run.all_rows(c), {"0"}, set())]
-            self.assertEqual(ids, ["B0-build", "B1-data", "B3-gate6-prepare", "G6-pieces"])
+            self.assertEqual(ids, ["B0-build", "B0c-gate6-base", "B1-data", "B3-gate6-prepare", "G6-pieces"])
             rows = {r.id: r for r in run.all_rows(c)}
             self.assertFalse(rows["B3-gate6-prepare"].quiet)  # gate 6's README: prepare and verify while builders run
             self.assertTrue(rows["G6-pieces"].quiet)
@@ -504,6 +505,15 @@ class SizesAndRows(unittest.TestCase):
             m = argv[argv.index("--manifest") + 1]
             self.assertNotIn("/work", m)  # clean_work deletes rows/<id>/work*/ after a row: the window needs the manifest
             self.assertEqual(argv[argv.index("--slot") + 1], "none")  # the outer step holds the slot
+            # row K: the base build of main before gate 6, from its own checkout in the run folder, 5 rounds
+            base = c.run / "gate6-base"
+            self.assertEqual(argv[argv.index("--base-bin-dir") + 1], str(base / "target" / "release"))
+            self.assertEqual(argv[argv.index("--base-checkout") + 1], str(base))
+            self.assertEqual(argv[argv.index("--default-rounds") + 1], "5")
+            self.assertEqual(c.sizes["gate6"]["base_commit"], "60ff0c8858a3d0032b5e68db0f9453e2ee34ec2f")
+            b = rows["B0c-gate6-base"].steps(c, c.rowdir("B0c-gate6-base"))[0]
+            self.assertEqual((str(b.cwd), str(b.env["CARGO_TARGET_DIR"])), (str(base), str(base / "target")))  # its own target folder
+            self.assertIn("B0c-gate6-base", rows["B3-gate6-prepare"].needs[1](c))  # B3 needs the base build
             win = [st.argv for st in rows["G6-pieces"].steps(c, c.rowdir("G6-pieces"))]
             self.assertTrue(all(a[a.index("--manifest") + 1] == m for a in win))
             self.assertEqual(set(rows["G6-pieces"].data), set(run.GATE6_PROFILES))
