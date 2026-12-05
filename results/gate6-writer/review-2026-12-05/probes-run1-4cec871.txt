@@ -1,0 +1,32 @@
+slot.sh: waiting for a free heavy-job slot (load 19, limit 40, 6 slots)
+warning: field `publish` is never read
+  --> crates/core/src/load.rs:95:9
+   |
+83 | pub(crate) struct Loaded {
+   |                   ------ field in this struct
+...
+95 |     pub publish: usize,
+   |         ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (lib) generated 1 warning
+   Compiling magpiedb v0.1.0 (/private/tmp/review-g6w/crates/core)
+    Finished `release` profile [optimized] target(s) in 3.62s
+     Running tests/review_g6w.rs (/tmp/review-g6w-target/release/deps/review_g6w-175e1454a7e815b8)
+
+running 5 tests
+test r1_an_insert_of_an_existing_key_into_a_full_map_grows_it_with_no_charge ... R1 forced=false: (capacity, charged bytes, account reserved, late, forced) before (28, 7680, 7680, 0, 0) after (56, 7680, 7680, 0, 0); the recorder: 14920 bytes of the phase in use, over the reservation by 14704
+R1 forced=true: (capacity, charged bytes, account reserved, late, forced) before (28, 7680, 7680, 0, 0) after (56, 7680, 7680, 0, 0); the recorder: 14984 bytes of the phase in use, over the reservation by 14768
+ok
+test r2a_a_buffer_near_the_limit_is_made_again_for_every_item ... R2a: from 262144 items (2 MiB) the buffer took 65536 more items, and was made again 65536 times (65536 admissions), 154.6 GB copied; then refused
+ok
+test r2b_a_text_that_fills_the_word_cache_is_copied_for_every_word ... ignored, review probe: minutes of CPU
+test r2c_a_chat_that_sends_a_large_text_again ... ignored, review probe: minutes of CPU
+test r3_a_commit_for_room_after_every_call ... R3: after the first call and its commit W holds 510720 of 1048576 (12 traces)
+R3: 25 calls to the same 12 traces: commits asked for room 25, traces evicted for room 0, loads refused for room 0, tables stopped 12, texts whole for room 0; W 960768 of 1048576
+ok
+
+test result: ok. 3 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 31.66s
+
+exit 0

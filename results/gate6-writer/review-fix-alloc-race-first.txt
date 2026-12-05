@@ -1,0 +1,33 @@
+# gate6_alloc at 70ea57e with --test-threads=2: 2 of 30 runs failed (the core suite failed the same way, chain B).
+# The hook set_test_refusal makes its thread-local list (4 x 32 bytes) inside the phase Test; it lives until its test's thread exits.
+# One failing run:
+
+running 7 tests
+test a_refused_growth_changes_nothing ... ok
+test a_buffer_near_its_limit_grows_by_steps ... FAILED
+test an_insert_of_a_key_it_has_does_not_grow_a_full_map ... ok
+test full_growth_is_charged_before_it_is_made ... FAILED
+test racing_admissions_stay_inside_every_limit ... ok
+test the_bytes_of_a_table_are_an_upper_bound ... ok
+test the_final_holder_gives_the_bytes_back ... ok
+
+failures:
+
+---- a_buffer_near_its_limit_grows_by_steps stdout ----
+
+thread 'a_buffer_near_its_limit_grows_by_steps' (30771561) panicked at crates/core/tests/gate6_alloc.rs:33:5:
+the growth of a BVec near its limit: an allocation took the bytes in use 128 over the reservation (Seen { live: 3162946, peak: 5258965, ph_live: [17218, 0, 0, 0, 0, 0, 0, 3145728], ph_peak: [17218, 0, 0, 0, 0, 0, 0, 5242880], over: [-9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, 128], allocs: [19, 0, 0, 0, 0, 0, 0, 2], biggest: [9680, 0, 0, 0, 0, 0, 0, 3145728], th_live: [3162946, 0, 0], th_peak: [5258965, 0, 0], th_nd_live: [3162946, 0, 0], th_nd_peak: [5258965, 0, 0], th_d_live: [0, 0, 0], th_d_peak: [0, 0, 0] })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- full_growth_is_charged_before_it_is_made stdout ----
+
+thread 'full_growth_is_charged_before_it_is_made' (30771569) panicked at crates/core/tests/gate6_alloc.rs:33:5:
+growth of BVec, BString, BMap, BTable: an allocation took the bytes in use 64 over the reservation (Seen { live: 10794485, peak: 12301813, ph_live: [1619365, 0, 0, 0, 0, 0, 0, 9175120], ph_peak: [1619365, 0, 0, 0, 0, 0, 0, 10682448], over: [-9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, 64], allocs: [0, 0, 0, 0, 0, 0, 0, 65], biggest: [0, 0, 0, 0, 0, 0, 0, 5373960], th_live: [10794485, 0, 0], th_peak: [12301813, 0, 0], th_nd_live: [10794485, 0, 0], th_nd_peak: [12301813, 0, 0], th_d_live: [0, 0, 0], th_d_peak: [0, 0, 0] })
+
+
+failures:
+    a_buffer_near_its_limit_grows_by_steps
+    full_growth_is_charged_before_it_is_made
+
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
