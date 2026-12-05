@@ -1,0 +1,9 @@
+# The review of 7c048d4, leads 1 and 2: the tests run on 7c048d4 (a scratch copy with the two tests added; made-up words only).
+# Command: cargo test --release -p magpiedb --test limit -- --test-threads=1 --nocapture reproduce_the_cap not_through (exit 101)
+test not_through_deleted_pointer_matches ... 
+thread 'not_through_deleted_pointer_matches' (17322181) panicked at crates/core/tests/limit.rs:798:5:
+not(a) and b: pieces on refuses where pieces off gives Ok(0)
+test reproduce_the_cap_on_a_long_lowercased_word ... pieces (by hand): Err("index: Internal error: 'a walk of a word list passed its bound (D324): 257 steps over 1 words, 43 over 20'"); control: Ok(0)
+thread 'reproduce_the_cap_on_a_long_lowercased_word' (17328335) panicked at crates/core/tests/limit.rs:734:5:
+assertion `left == right` failed: the cap of a walk stops a normal query
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 12 filtered out; finished in 11.61s

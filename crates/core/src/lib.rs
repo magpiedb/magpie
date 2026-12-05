@@ -31,6 +31,7 @@ mod dir;
 mod door;
 #[cfg(test)]
 mod disk;
+mod expand;
 mod export;
 mod fast;
 #[cfg(any(test, feature = "test-pieces-by-hand"))]
@@ -44,6 +45,7 @@ mod owners;
 mod packed;
 mod plan;
 mod percentile;
+mod pfast;
 mod prices;
 mod prim;
 mod query;
