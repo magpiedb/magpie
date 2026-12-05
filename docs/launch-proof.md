@@ -57,7 +57,9 @@ python3 -I bench/launch-proof/run.py run --dry --window 1             # a dry ru
   machine: its times are not results", also in a non-dry run.
 - Publish (non-dry runs only; `--publish pass-loss` by default, `pass` or `none`): the result files of PASS and LOSS rows are copied to
   `results/launch-proof/<date>/<id>/` with a `MANIFEST.json` of their sha256, after a scan: a needle of a real data
-  set's `truth.json` or a string over 400 characters refuses the copy of that row (the row says so). A dry run never
+  set's `truth.json` or a string over 400 characters refuses the copy of that row (the row says so). A long string that is
+  a literal of the tools' source (`stress/src/*.rs`, `bench/launch-proof/src/*.rs`) is a note of the tool, not data:
+  `magpie-stress` writes a 524-character note at `/footprint`, and that refused L8b-lib-bigtrace in `answers-6095dc9`. A dry run never
   writes into `results/`.
 
 ## Statuses
@@ -88,16 +90,22 @@ table gives its form. `<P>` = `rows/<id>`, `S` = `sizes.json`.
 |---|---|---|---|---|
 | B0-build | every row runs the binaries of one commit | `cargo build --release -p magpie-server -p magpie-bench -p magpie-scale -p magpie-proof` (target `<run>/target`) | exit 0, the four binaries exist; their sha256 in `binaries.json` | ~10 min |
 | B0b-stress-tree | `magpie-stress` writes its results into its own tree, never into this checkout's `results/` | `git archive HEAD` into `<run>/stress-tree`, `cargo build -p magpie-stress` there (its own target folder) | exit 0 | ~10 min |
-| B1-data | every row reads the same hashed data | `node bench/gen.mjs <p>`, `bench/q4-ref.mjs`, `bench/extra.mjs` when missing; `real-*` cloned from `--data-from` (`cp -c`: no disk used) | every needed profile has `spans.ndjson` + `truth.json`; sha256 in `data.json` | 0 s to 1 min per profile |
+| B1-data | every row reads the same hashed data | every data file of `--data-from/data/<p>` cloned (`cp -c`: no disk used); `node bench/gen.mjs <p>`, `bench/q4-ref.mjs`, `bench/extra.mjs` only for a generated profile with nothing to clone | every needed profile has `spans.ndjson` + `truth.json` (`real-swe-smith-full-history`: spans only); sha256 in `data.json` | 0 s to 1 min per profile |
+| B0c-gate6-base | row K of gate 6 compares with the build before pieces | `git worktree add --detach <run>/gate6-base 60ff0c8` (sizes `gate6.base_commit`), `cargo build --release -p magpie-bench -p magpie-scale -p magpie-stress -p magpie-server` there (target `<run>/gate6-base/target`) | HEAD is the commit, no changes, the four binaries exist; sha256 in `binaries.json` | ~15 min |
+| B3-gate6-prepare | gate 6 starts from a checked setup | the test build (`cargo test --release -p magpiedb --no-run --message-format=json`), `bench/gate6/run.py prepare` (with `--base-bin-dir`, `--base-checkout`, `--default-rounds 5`), `verify --test-build-json` | exit 0 of both; its folder `rows/B3-gate6-prepare/g6/` is kept for G6-pieces | OPEN (busy machine OK) |
+
+`--setup-only` runs only the setup rows of a selection: the builds, the data and gate 6's prepare and verify can run on a
+busy machine before the quiet window, in the same run folder.
 
 ### Window 0: gate 6 (pieces on vs off)
 
 | row | claim / question | workload, data | command | check, pass rule | records | estimate |
 |---|---|---|---|---|---|---|
-| G6-pieces | the pieces claim (disk saved, speed kept); it sets the default of `pieces` that the launch ships | gate 6's rows on `dev`, `small`, `heavy`, `real-wildchat`, `real-swe-smith`, `real-lmcache` | `bench/gate6/run.py prepare`, `verify`, `preflight`, `sentinel`, `measure`, `report` (README of `bench/gate6`) | gate 6's own rules (`docs/gate6/acceptance.md`); sentinel exit 5 = LOSS; preflight exit 4 = NOT RUN | gate 6's report | 4 to 8 h (gate 6 README) |
+| G6-pieces | the pieces claim (disk saved, speed kept) and row K (pieces off: this build at most 1.05 times main 60ff0c8, 5 rounds); it sets the default of `pieces` that the launch ships | gate 6's rows on `small`, `heavy`, `real-wildchat`, `real-swe-smith`, `real-lmcache-new`, `real-lmcache`, `real-swe-smith-full-history` | `bench/gate6/run.py preflight`, `sentinel`, `measure`, `report` on B3's manifest (README of `bench/gate6`) | gate 6's own rules (`docs/gate6/acceptance.md`); sentinel exit 5 = LOSS; preflight exit 4 = NOT RUN | gate 6's report | 4 to 8 h (gate 6 README) |
 
-NOT RUN until branch `t3/gate6-harness-acceptance` (and the memory work it needs) merges: the row needs
-`bench/gate6/run.py` in the checkout.
+Gate 6 is on `main` since 6454718, row K since 61a1e7f8. Its window holds every slot itself (the one step that does
+not go through `slot.sh`) and refuses to start while Docker, a build, a store process or any process over 30% CPU
+runs.
 
 ### Dropped: what the AWS runs already give (2026-12-05)
 
@@ -157,7 +165,7 @@ checks and the extra commands: ESTIMATES, not measurements.
 | L9b-tenants-high | past the thread room (ANU-88, F100, D342..D346) | `--max-open 1000`, steps 100, 300, 1,000, 2,000, then a burst: reads of 600 tenants at once (`--burst 600`), past this Mac's room of about 267 stores | `magpie-proof tenants --max-open 1000 --burst 600` | must PASS: every acked span visible on the live server and after a restart, no folder left for a tenant with no store, stop exit 0, every refusal a clear `503 THREADS` or tenant-limit `503` with `Retry-After` (an HTTP 429/503 without it is not clear), every tenant refused in the burst answers at a later try. A `503 THREADS` is allowed, not required: on macOS the server keeps itself under the limit by closing the store used longest ago, so all OK is the right answer there; the 503 itself is proved on Linux in F100 (Docker `--pids-limit 700`: 4 of 140 got `503 THREADS`, all accepted spans shown). The count is recorded (`burst.threads_refusals`) | as L9, and the burst's answers, the room the server printed, its threads |
 | K1-killsoak-disk / -os | 0 accepted writes lost over many `kill -9` of the server | load for 2 h (disk) / 1 h (os), a kill every 30 to 120 s (it waits up to 5 s for a request in flight), restart on the same store each time | `magpie-proof killsoak --server-args "--durability disk"` (refuses `--durability none` unless `--negative-control 1`) | the server never ended by itself and started again after every kill; at least one kill hit requests in flight; after every kill the store holds every span acked so far and no more than were sent; clean stop; every acked span read back whole and once, refused spans absent, no foreign span; `/v1/storage` = spans exported; every request with no answer is in the store whole or not at all | kills, kills with requests in flight, acked spans, requests with no answer (whole / absent / in part), restart times p50 and max |
 | K2-lib-crash | 0 accepted writes lost in the library at every kill point | `magpie-stress crash --n 100`, durability disk, os, and pieces on | stress tree | each `pass` | kills, writes |
-| K3-lib-soak | hours of writes and reads with every count checked | `magpie-stress soak --secs 7200` | stress tree | `pass` | its counts |
+| K3-lib-soak | hours of writes and reads with every count checked | `magpie-stress soak --secs 4800` (the tool stops at 4,500 MiB of store: 7200 s passed it, see "The answer chain") | stress tree | `pass` | its counts |
 | D1-diskfull | the disk fills up under load | a 2 GB APFS image (`hdiutil`), a filler file, load until refused, then space freed | `magpie-proof diskfull` (macOS only) | the server stays up; every refusal clear; 0 acknowledged spans lost or changed; writes accepted again after space is freed, without a restart | the first disk refusal's class and time, recovery time |
 | S6-bindings | the Node and Python packages answer the 8 queries right | `small` | `npm ci && npm run build && npm test`; `node bench/node/run.mjs`; the Python package build and tests; `bench/python/run.py` | exit 0 of each (each exits 1 on a wrong answer) | - |
 | S7-otel-e2e | real OpenTelemetry SDK exporters into the server | `crates/server/e2e` | `npm ci && MAGPIE_SERVER=<bin> node run.mjs` | exit 0 and the line `e2e: ok` | - |
@@ -249,8 +257,8 @@ L6, B1-data). Add `--dry` for the same call on `sizes-dry.json`.
 
 Before it:
 
-1. Gate 6: the harness (`t3/gate6-harness-acceptance`) and the memory work it measures must be on `main`; without
-   them G6-pieces is NOT RUN.
+1. Gate 6: on `main` (row K since 61a1e7f8). The same call with `--setup-only` first, on a busy machine: B0-build,
+   B0b, B0c, B1 and B3 (gate 6's prepare and verify) are then PASS in the run folder, and the quiet call skips them.
 2. Prices for Z-cost: done. `bench/launch-proof/prices/fetch-aws.sh ~/magpie-work-notes/launch-proof/prices-2026-12-05b`
    (2026-12-05, an `aws login` session, read-only Price List calls): 43 of 43 queries clear, `cost.py --check-aws`
    PASS; the run reads it with `--prices`. The first fetch (`prices-2026-12-05`) refused `ebs-gp3`: AWS answered the
@@ -331,6 +339,19 @@ What some rows showed (dry, busy machine; counts are checks, not speeds):
 The quiet-run call of "Window plan" with `--dry` (dry sizes: the scale points are 20K and 60K spans): 20 PASS
 (B0-build, B0b-stress-tree, B1-data; L1, L1b, L2, L4, L4b, L5-q1, L6, L10, L10b; SC-20K-1K, SC-60K-1K, SC-20K-25K,
 SC-20K-50K; L1c (2), L3, L8c, S3-minio, Z-cost), G6-pieces NOT RUN (the gate 6 harness is not merged), 0 FAIL, exit 0.
+
+### The answer chain (window any, real sizes, busy machine: answers, not times)
+
+Two runs, each a run folder in `~/magpie-work-notes/launch-proof/`:
+
+- `answers-d40cea4` (commit d40cea4, main 60ff0c8 merged), from 19:36 IST: B0-build, L7-bigspan-default, L7g-bigspan-grpc,
+  L8-bigtrace, L9-tenants, L9b-tenants-high PASS; L7c and L8b NOT RUN (that call selected no B0b: `--only` did not add
+  the setup rows then; fixed in 6095dc9); K1 to S8 still running when this was written.
+- `answers-6095dc9` (commit 6095dc9), 19:44 to 21:51 IST: B0-build, B0b-stress-tree, B1-data, L7c-lib-bigspan,
+  L8b-lib-bigtrace, K2-lib-crash, S6-bindings, S8-import PASS. K3-lib-soak FAIL, a bug of the row, not of the store:
+  `magpie-stress soak` writes 810 spans/s with no retention and stops at 4,500 MiB of store (`DISK_LIMIT`); with
+  `--secs 7200` it passed that at 5,755 s (4,627.6 MB, 4,661,955 spans; RSS at most 567 MB and segments at most 28,
+  `bounded` true; the one failure is the stop). `soak_secs` is now 4800 (at most 3.89 M spans, about 3,860 MB).
 
 ### Planted faults: `dry-plants` and `dry-zcost`
 

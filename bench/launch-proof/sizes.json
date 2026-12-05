@@ -181,7 +181,8 @@
  },
  "stress": {
   "crash_kills": 100,
-  "soak_secs": 7200,
+  "soak_secs": 4800,
+  "_soak_why": "magpie-stress soak writes 405 spans each 0.5 s (810 spans/s, about 1 MB a second on disk, no retention) and stops with a FAIL when its store passes DISK_LIMIT (4,500 MiB, stress/src/main.rs): at 7200 s the run answers-6095dc9 passed it at 5,755 s (4,627.6 MB, 4,661,955 spans, RSS and segments bounded). 4,800 s writes at most 3.89 M spans, about 3,860 MB.",
   "ingest_max_secs": 20
  },
  "diskfull": {
