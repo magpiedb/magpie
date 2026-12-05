@@ -5540,11 +5540,20 @@ With gate 6: W's high water 24.7 MB and 133.5 MB (limit 134.2 MB), the word cach
 
 **A tiny W** (224 KiB, its words 48 KiB): FILLED BELOW.
 
-**Real loads**: FILLED BELOW.
+**Real loads** (`crates/core/tests/gate6_writer.rs` `real_load`, one process a load, as `magpie-bench ingest` loads: batches of 1,000 spans in file order, a commit per 64 MiB of input and one at the end, `Durability::None`, the default doc store; `results/gate6-writer/real/*.json`: counts and bytes only). Bytes in MB of 10^6; "at its most" from the start of the load; the recorder adds a header of 16 bytes to every block, and `phys_footprint` includes them. Not timed (a busy machine).
+
+| Data set | pieces | spans | writer thread at its most | Tantivy's threads | process (recorder) | phys_footprint, most | W high water | words high water | over the reservation | traces evicted for room (their tables) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `small` | off | 809,982 | 395.0 MB | 81.7 MB | 542.2 MB | 622.1 MB | 0.0 MB | 0.0 MB |  |  |
+| `small` | on | 809,982 | 175.9 MB | 89.7 MB | 277.9 MB | 355.5 MB | 102.4 MB | 1.1 MB | -2,288 B | 81,280 (688.8 MB) |
+| `real-lmcache` | off | 48,034 | 35.2 MB | 75.0 MB | 312.2 MB | 506.8 MB | 0.0 MB | 0.0 MB |  |  |
+| `real-lmcache` | on | 48,034 | 110.6 MB | 45.0 MB | 291.9 MB | 447.3 MB | 46.7 MB | 3.0 MB | -2,288 B | 0 |
+
+What it says: W held at most 102.4 MB (`small`) and 46.7 MB (`real-lmcache`) of its 134.2 MB, every block of the writer's pieces was reserved before it was made (over at most -2,288 bytes), no buffer came out larger than its charge (`late` 0), nothing was refused, and every byte went back at the close. On `small` the tables of the cached traces passed three quarters of W: between two operations the store evicted 81,280 traces, least recently used first, facts and tables together (688.8 MB of tables over the whole load), and no evicted trace was written again (no load). That eviction also took their facts, so with pieces on the writer thread held less than with pieces off (176 against 395 MB: the cache of facts of `trace_cache_spans` is bounded by spans, not bytes, D-g6w-3): with pieces on the process's peak was 0.51 of pieces off (`phys_footprint` 0.57). On `real-lmcache` there was no pressure; the writer thread holds more with pieces on (the documents of cut texts are made there, `put_texts`), Tantivy's threads less (less own text to index), and the process's peak is 0.94 of pieces off (`phys_footprint` 0.88). The answers and exports on and off: FILLED BELOW.
 
 **Planted bugs**: FILLED BELOW.
 
-**Suites**: FILLED BELOW.
+**Suites** (at `3942523`, `--no-fail-fast`, `--test-threads=2`; `results/gate6-writer/suite-*.log`): `cargo test --release -p magpiedb`: 376 passed, 0 failed, 27 ignored (exit 0); the same with `--features pieces-default`: 376 passed, 0 failed, 27 ignored (exit 0); `cargo test --release -p magpie-server`: 113 passed, 0 failed, 14 ignored (exit 0). The plan of a text is the plan of before (`the_plan_is_the_reference`, 40 seeds), and the model test (`model_cut`, `model_rebuild`) and the pointer tests pass on the new plan. Two tests were added after these runs (`a_refused_trial_is_a_changed_text`, `a_refusal_inside_the_words_of_one_batch`): the base runs of the planted-bug campaign ran them on the code.
 
 **Limits.** One Mac, shared with other agents; synthetic shapes for the cases above. W is the design's proposed starting value, not a measured safe default, and not a bound of the process: the cached facts (D-g6w-3), the pending facts, the documents, Tantivy's indexing and the caller's cut texts are outside it, and so is what a load counts inside its own 32 MiB (D249; the load's window in W only reserves those bytes). A load needs its whole window (32 MiB) in W: a store whose W is smaller than that never loads. The eviction for room is least-recently-used to 1/64 of the range of last uses. Not measured: the time cost (the trial now tokenizes the kept text's words; the plan tokenizes a refused text twice at most), the steps 3 to 10 of the design (the reader R, the scan S, the load's own admission, the harness).
 

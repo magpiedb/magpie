@@ -767,8 +767,8 @@ fn real_load() -> Result<()> {
 }
 
 /// The compare of two real loads (`real_load`): `GATE6_REAL_COMPARE=<store on>:<store off>:<sample file>:<result>`.
-/// The digests of the two exports, and the counts, newest pages and trace lists of a word of every 997th span's
-/// input, of phrases of two of them, and of `contains` of their middles. The result has digests and counts only.
+/// The digests of the two exports, and the counts and newest pages of 16 words taken from the inputs, of 4 phrases of
+/// two of them, and of 4 `contains` of their middles. The result has digests and counts only.
 #[test]
 #[ignore = "GATE6_REAL_COMPARE=<store on>:<store off>:<sample>:<result>"]
 fn real_compare() -> Result<()> {
@@ -776,10 +776,13 @@ fn real_compare() -> Result<()> {
     let parts: Vec<&str> = spec.split(':').collect();
     let ro = |p: &str| Store::open(p, Options { read_only: true, ..Default::default() });
     let (on, off) = (ro(parts[0])?, ro(parts[1])?);
-    let words: Vec<String> = std::fs::read_to_string(parts[2])?.lines().filter_map(|l| l.split('\t').nth(1).map(str::to_string)).collect();
+    // 16 words, 4 phrases of two of them, 4 `contains` of their middles: a text query over the texts with a pointer
+    // is a scan on this code (no fast search before gate 4), so a few hundred would take hours.
+    let all: Vec<String> = std::fs::read_to_string(parts[2])?.lines().filter_map(|l| l.split('\t').nth(1).map(str::to_string)).collect();
+    let words: Vec<&String> = all.iter().step_by((all.len() / 16).max(1)).take(16).collect();
     let mut texts: Vec<Text> = words.iter().map(|w| Text::words(w)).collect();
-    texts.extend(words.windows(2).step_by(5).map(|p| Text::phrase(&format!("{} {}", p[0], p[1]))));
-    texts.extend(words.iter().step_by(9).filter(|w| w.len() > 5).map(|w| Text::contains(&w[1..w.len() - 1])));
+    texts.extend(words.chunks(2).take(4).filter(|p| p.len() == 2).map(|p| Text::phrase(&format!("{} {}", p[0], p[1]))));
+    texts.extend(words.iter().filter(|w| w.len() > 5).take(4).map(|w| Text::contains(&w[1..w.len() - 1])));
     let (mut same, mut differ) = (0, Vec::new());
     for (k, t) in texts.iter().enumerate() {
         let f = Filter { text: Some(t.clone()), ..Default::default() };
