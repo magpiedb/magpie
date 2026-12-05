@@ -548,7 +548,6 @@ BLOCKED = [
     {'row': 'F3 small writer cache (lost sharing)', 'stage': 'F', 'blocker': 'no option sets the byte limit of the writer cache W: design step 2 adds it'},
     {'row': 'F4 a trace that grows over the cache (lost sharing)', 'stage': 'F', 'blocker': 'no option sets the byte limit of the writer cache W: design step 2 adds it'},
     {'row': 'J first query after a merge', 'stage': 'J', 'blocker': 'no public call forces a merge of a store; needs an integration hook (design step 7)'},
-    {'row': 'J reader caches evicted', 'stage': 'J', 'blocker': 'no public call evicts the reader component caches; needs the R budget (design step 7)'},
     {'row': 'W/R/S allocator ledger (G6-BUDGET)', 'stage': 'all', 'blocker': 'the byte-lease primitive and whole-process allocation recorder of design step 1 do not exist yet'},
     {'row': 'J S3 cold requests', 'stage': 'J', 'blocker': 'needs the real S3 account (docs/LAUNCH.md); not certified by this runner'},
 ]
@@ -1107,15 +1106,29 @@ class Report:
             rr = [r for r in rr if r[0] is not None]
             self.rows.append({'row': f'D {prof} export (complete)', 'rounds': [r[2] for r in rr], 'median_ratio': med([r[2] for r in rr]), 'off': med([r[0] for r in rr]), 'on': med([r[1] for r in rr]), 'unit': 'ms', 'rule': 'none (reported)'})
             # J: reader states
+            for st_name in ['fresh_open', 'warm', 'after_eviction', 'first_after_refresh']:
+                def stt(p, cp, s, st_name=st_name):
+                    v = side_file(m, p['pair_id'], s, 'readers.json')
+                    ts = [r['cold_ms'] for r in (v or {}).get('results', []) if r.get('state') == st_name] if st_name != 'warm' else \
+                         [med(r['warm_ms']) for r in (v or {}).get('results', []) if r.get('state') == st_name]
+                    return sum(ts) if ts and None not in ts else None
+                rr = self.rounds(f'J-{prof}-', stt)
+                self.rows.append({'row': f'J {prof} {st_name} (sum over the picked cases)', 'rounds': [r[2] for r in rr], 'median_ratio': med([r[2] for r in rr]), 'off': med([r[0] for r in rr]), 'on': med([r[1] for r in rr]), 'unit': 'ms', 'rule': 'none (reported)'})
             for key in ['callers_one', 'callers_many']:
                 rr = self.rounds(f'J-{prof}-', lambda p, cp, s, key=key: ((side_file(m, p['pair_id'], s, 'readers.json') or {}).get(key) or {}).get('median_call_ms'))
                 self.rows.append({'row': f'J {prof} {key} median call', 'rounds': [r[2] for r in rr], 'median_ratio': med([r[2] for r in rr]), 'off': med([r[0] for r in rr]), 'on': med([r[1] for r in rr]), 'unit': 'ms', 'rule': 'none (reported)'})
             # scan fallback (G6-SCAN): measured
-            scans = 0
+            scans, fell = 0, {}
             for p in self.pairs(f'C2-{prof}-'):
                 v = side_file(m, p['pair_id'], 'on', 'kinds.json')
-                scans += sum(sum(r.get('scan_read_delta_all_runs') or [0]) for r in (v or {}).get('results', []))
+                for r in (v or {}).get('results', []):
+                    scans += sum(r.get('scan_read_delta_all_runs') or [0])
+                    for name, n in (r.get('fast_delta_all_runs') or {}).items():
+                        if 'fell back' in name or 'answered by the scan' in name or 'stopped' in name or 'no try' in name:
+                            fell[f"{r['kind']}: {name}"] = fell.get(f"{r['kind']}: {name}", 0) + n
             self.rows.append({'row': f'C {prof} scan reads with pieces (all kinds, all rounds)', 'value': scans, 'rule': 'G6-SCAN (investigate every use on real data)'})
+            for name, n in sorted(fell.items()):
+                self.rows.append({'row': f'C {prof} with pieces, {name}', 'value': n, 'rule': 'G6-SCAN (counts over all rounds)'})
         # E, F, G
         live = lambda pre: self.rounds(pre, lambda p, cp, s: sidecar()(p, cp, s).get('ingest_seconds'))
         for pre, name in [('E1-', 'E live (small)'), ('F1-', 'F restart in the live load'), ('F2-', 'F restart in the bulk load')]:

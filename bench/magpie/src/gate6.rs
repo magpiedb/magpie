@@ -313,10 +313,15 @@ fn kinds(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], op
         list.rotate_left(k);
     }
     let mut results = Vec::new();
-    // The work of the scan search (the way out of the fast search) over all runs of a call: reads, counted.
-    let scan = |st: &Store| magpiedb::testing::scan_read(st);
-    let with_scan = |mut r: Value, before: [u64; 3], after: [u64; 3]| {
-        r["scan_read_delta_all_runs"] = json!((0..3).map(|i| after[i] - before[i]).collect::<Vec<u64>>());
+    // The work of a call over all its runs, counted: the reads of the scan search (the way out of the fast search)
+    // and the counts of the fast search by name (`testing::FAST_NAMES`: answered, fell back, direct path, fuel, room).
+    // Counts, not times; read outside the clock.
+    let scan = |st: &Store| (magpiedb::testing::scan_read(st), magpiedb::testing::fast_counts(st));
+    type Work = ([u64; 3], [u64; magpiedb::testing::FAST_COUNT]);
+    let with_scan = |mut r: Value, before: Work, after: Work| {
+        r["scan_read_delta_all_runs"] = json!((0..3).map(|i| after.0[i] - before.0[i]).collect::<Vec<u64>>());
+        r["fast_delta_all_runs"] = magpiedb::testing::FAST_NAMES.iter().enumerate().filter(|(i, _)| after.1[*i] != before.1[*i])
+            .map(|(i, n)| (n.to_string(), json!(after.1[i] - before.1[i]))).collect::<serde_json::Map<String, Value>>().into();
         r
     };
     for (id, kind, f) in &list {
@@ -335,6 +340,7 @@ fn kinds(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], op
         "threads_of_threaded_count": threads, "open_ms": open_ms, "cases_sha256": file_sha(cases_p), "order_rotation": round,
         "modes": "count = Store::count; newest50 = Store::search_query newest, limit 50, no preview; threaded_count = testing::count_on_threads (a pool of `threads` per call, made inside the clock)",
         "timing": "cold_ms = first run of the call in this process (other calls ran before it in the round); warm_ms = the next `repeats` runs; the answer is hashed after the clock stops",
+        "reader_state_bytes_at_the_end": magpiedb::testing::state_used(&st),
         "results": results}))
 }
 
@@ -563,6 +569,14 @@ fn readers(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], 
     let open_ms = ms(t);
     state("fresh_open", &reader, &mut results, true);
     state("warm", &reader, &mut results, true);
+    // The reader's caches evicted: the parts no search holds are dropped (`testing::state_budget` at 1 byte, then
+    // back), then the first call of each case again. The bytes of the reader state before and after.
+    let used_warm = magpiedb::testing::state_used(&reader);
+    let was = magpiedb::testing::state_budget(&reader, 1);
+    magpiedb::testing::state_budget(&reader, was);
+    let used_evicted = magpiedb::testing::state_used(&reader);
+    state("after_eviction", &reader, &mut results, true);
+    let used_after = magpiedb::testing::state_used(&reader);
     // One caller and `callers` callers: the same calls (every picked case, `repeats` times each), per-call latency.
     let run_calls = |st: &Store| -> Vec<f64> {
         let mut v = Vec::new();
@@ -619,7 +633,7 @@ fn readers(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], 
         "open_ms": open_ms, "commit_of_100_spans_ms": commit_ms, "cases_sha256": file_sha(cases_p),
         "callers_one": {"calls": one.len(), "wall_ms": one_wall, "median_call_ms": med(&one), "calls_per_s": one.len() as f64 / (one_wall / 1000.0)},
         "callers_many": {"callers": callers, "calls": all_many.len(), "wall_ms": many_wall, "median_call_ms": med(&all_many), "calls_per_s": all_many.len() as f64 / (many_wall / 1000.0)},
-        "blocked": {"first_after_merge": "no public call forces a merge of a store: needs an integration hook (docs/gate6/acceptance.md J)",
-            "cache_evicted": "no public call evicts the reader's component caches: needs the R budget of step 7"},
+        "reader_state_bytes": {"warm": used_warm, "after_eviction": used_evicted, "after_the_calls_after_eviction": used_after},
+        "blocked": {"first_after_merge": "no public call forces a merge of a store: needs an integration hook (docs/gate6/acceptance.md J)"},
         "results": results}))
 }
