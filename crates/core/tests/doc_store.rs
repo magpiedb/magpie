@@ -1,4 +1,4 @@
-//! The doc store of both indexes (D-ds-1 to D-ds-4, F-docstore): the zstd level of the blocks that each index
+//! The doc store of both indexes (D-ds-1 to D-ds-4, F91): the zstd level of the blocks that each index
 //! writes, what a merge does with the blocks of its segments, and that blocks of an older level stay readable.
 //!
 //! A `.store` file (Tantivy 0.27 `store/writer.rs`, `store/compression_zstd_block.rs`, `store/footer.rs`): blocks
@@ -222,7 +222,7 @@ fn merge_case(delete: bool) {
     // Merge every span segment into one, with the settings that a writer of this store applies (`open_index`).
     {
         let _lock = magpiedb::internals::writer_lock(dir.path()).unwrap();
-        let mut index = tantivy::Index::open_in_dir(dir.path()).unwrap();
+        let mut index = magpiedb::internals::open_index(dir.path()).unwrap();
         index.settings_mut().docstore_compression = tantivy::store::Compressor::Zstd(tantivy::store::ZstdCompressor { compression_level: Some(SPANS_LEVEL) });
         index.settings_mut().docstore_blocksize = 4096;
         let mut iw: tantivy::IndexWriter = index.writer_with_num_threads(1, 64 << 20).unwrap();
@@ -489,7 +489,7 @@ fn store_blocks() {
         if let Some((sl, tl)) = repack {
             let level = if name == "spans" { sl } else { tl };
             let count = Arc::new(std::sync::atomic::AtomicU64::new(0));
-            let index_t = tantivy::Index::open_in_dir(&index).unwrap();
+            let index_t = magpiedb::internals::open_index(&index).unwrap();
             let searcher = index_t.reader().unwrap().searcher();
             for seg in searcher.segment_readers() {
                 let to: Box<dyn tantivy::directory::TerminatingWrite + Send + Sync> = Box::new(Count(count.clone()));

@@ -1,0 +1,6 @@
+# .github/package-check.sh on the code of main at eeab3ab (before D340), the script of 5b5b959; 2026-12-05, macOS arm64, cargo 1.99.1
+package-check: no feature: no test switch
+package-check: FAILED: a user of the published crate who turns pieces-default on gets a build, and its program says: test switches on: testing::PIECES_DEFAULT, Options::default().pieces
+package-check: FAILED: a user of the published crate who turns test-record-blocks on gets a build, and its program says: test switches on: testing::RECORD_BLOCK_SWITCH
+package-check: FAILED: a user of the published crate who turns test-pieces-by-hand on gets a build, and its program says: test switches on: testing::BY_HAND_SWITCH
+exit=1

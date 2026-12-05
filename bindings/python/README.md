@@ -130,6 +130,7 @@ Options are keyword arguments of `Store.open`, in snake_case:
 ## Rules and limits
 
 - A key the package does not know is an error, not ignored: a typo like `inputToken` must not lose data or widen a filter. The error names the key: ``span 0: unknown field `inputToken` ``. `None` means "not set".
+- A `str` with half of a UTF-16 surrogate pair (`"\ud83d"`, from a JS client or `surrogatepass`) is stored with U+FFFD for the half; the rest of the call is stored as it is.
 - Errors from the engine are `magpiedb.MagpieError` (a subclass of `Exception`), with the engine's message. That includes bad input: the engine finds it when it reads the call. A value that JSON cannot hold is Python's own error, raised before the engine sees the call: `ValueError` for NaN and infinity, `TypeError` for an object such as a `datetime` (send times as int milliseconds).
 - Times are Unix milliseconds (int). Integers are exact at every size the engine stores (u64 for tokens and sums, i64 for times): Python ints have no limit, so sums above 2^53 stay exact. Larger numbers are an error.
 - One writer per folder. Other processes can open it with `read_only=True`.

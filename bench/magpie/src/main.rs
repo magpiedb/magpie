@@ -104,7 +104,7 @@ fn to_span_v(i: &In, full: bool) -> Span {
 fn doc_store(variant: &str) -> (Compression, usize) {
     // `lz4` and `zstd` keep the settings of the result files made with these names (zstd 3 and 16 KB blocks were
     // the default of the core until F50). The default of the core now is the variant `zstd19-b1048576` (D-ds-1; it was
-    // `zstd9-b1048576` from F50 to F-docstore). A variant sets the stored spans only: the traces index has its own
+    // `zstd9-b1048576` from F50 to F91). A variant sets the stored spans only: the traces index has its own
     // fixed level and blocks (`TRACES_DOC_STORE` in the core: zstd 19 and 16 KB blocks since D-ds-1, zstd 3 before).
     match one_segment(variant).0 {
         "lz4" => (Compression::Lz4, 16_384),
@@ -136,7 +136,7 @@ fn merge_to_one(dir: &Path, variant: &str) -> magpiedb::Result<Option<Value>> {
     let t0 = Instant::now();
     let mut before = Vec::new();
     for path in [dir.to_path_buf(), dir.join("traces")] {
-        let index = tantivy::Index::open_in_dir(&path)?;
+        let index = magpiedb::internals::open_index(&path)?;
         let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 64 << 20)?;
         w.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));
         let ids = index.searchable_segment_ids()?;

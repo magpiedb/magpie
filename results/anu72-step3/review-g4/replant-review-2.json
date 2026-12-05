@@ -1,0 +1,96 @@
+[
+ {
+  "step": "review g4",
+  "n": "R2",
+  "bug": "B2: an admission reads the request count, then adds to it in a second step (check, then add)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "        match count.compare_exchange_weak(now, next, Relaxed, Relaxed) {",
+    "planted": "        match {\n            count.fetch_add(n, Relaxed);\n            Ok::<usize, usize>(now)\n        } {"
+   }
+  ],
+  "runs": [
+   "lib",
+   "admission",
+   "narrow",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "lib": [
+    "fast::admission_tests::two_admissions_never_pass_the_limit"
+   ],
+   "admission": [
+    "two_workers_never_pass_the_direct_count"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/fast.rs:2271:13: count 128 0: [Yes, Yes]",
+   "crates/core/tests/admission.rs:63:5: the direct count of the call reached 128 bytes, over its limit of 100"
+  ],
+  "code_at": "9905b96"
+ },
+ {
+  "step": "review g4",
+  "n": "R3",
+  "bug": "B1: the positions of a word in a text with no pointer read with no room asked (the direct path)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            if !self.fw.room(m, &mut self.places[u], c.term_freq() as usize) {",
+    "planted": "            if !self.fw.room(m, &mut self.places[u], 0) {"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "fast",
+   "alloc"
+  ],
+  "caught": true,
+  "caught_by": {
+   "budget": [
+    "every_buffer_of_the_direct_path_and_the_matcher_is_reserved"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/budget.rs:177:5: 1 failures:"
+  ],
+  "code_at": "9905b96"
+ },
+ {
+  "step": "review g4",
+  "n": "R4",
+  "bug": "B1: the positions of gate 4's matcher read with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                if !room(out, l.term_freq() as usize) {",
+    "planted": "                if !room(out, 0) {"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "fast",
+   "alloc"
+  ],
+  "caught": true,
+  "caught_by": {
+   "budget": [
+    "every_buffer_of_the_direct_path_and_the_matcher_is_reserved"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/budget.rs:177:5: 1 failures:"
+  ],
+  "code_at": "9905b96"
+ }
+]

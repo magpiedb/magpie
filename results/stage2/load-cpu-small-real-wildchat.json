@@ -1,0 +1,92 @@
+{
+ "main-small": {
+  "user_seconds": 78.42,
+  "sys_seconds": 10.8,
+  "cpu_seconds": 89.22,
+  "instructions_retired": 613902700131,
+  "cycles_elapsed": 285693585551,
+  "peak_rss_bytes": 1345028096,
+  "wall_seconds_not_a_result": 264.63
+ },
+ "l1-small": {
+  "user_seconds": 73.17,
+  "sys_seconds": 6.46,
+  "cpu_seconds": 79.63,
+  "instructions_retired": 632995667203,
+  "cycles_elapsed": 275467427899,
+  "peak_rss_bytes": 1353416704,
+  "wall_seconds_not_a_result": 210.79
+ },
+ "l19-small": {
+  "user_seconds": 123.86,
+  "sys_seconds": 7.72,
+  "cpu_seconds": 131.58,
+  "instructions_retired": 1279898019890,
+  "cycles_elapsed": 454755102093,
+  "peak_rss_bytes": 1337868288,
+  "wall_seconds_not_a_result": 288.02
+ },
+ "slow-merge-bug-l1-small": {
+  "user_seconds": 185.54,
+  "sys_seconds": 4.47,
+  "cpu_seconds": 190.01,
+  "instructions_retired": 1662880085390,
+  "cycles_elapsed": 584534665795,
+  "peak_rss_bytes": 1022771200,
+  "wall_seconds_not_a_result": 367.39
+ },
+ "slow-merge-bug-l19-small": {
+  "user_seconds": 264.15,
+  "sys_seconds": 11.63,
+  "cpu_seconds": 275.78,
+  "instructions_retired": 2617392768109,
+  "cycles_elapsed": 866665045993,
+  "peak_rss_bytes": 1094008832,
+  "wall_seconds_not_a_result": 438.57
+ },
+ "main-real-wildchat": {
+  "user_seconds": 57.89,
+  "sys_seconds": 2.87,
+  "cpu_seconds": 60.76,
+  "instructions_retired": 527808077207,
+  "cycles_elapsed": 188799751991,
+  "peak_rss_bytes": 1316225024,
+  "wall_seconds_not_a_result": 78.18
+ },
+ "l1-real-wildchat": {
+  "user_seconds": 52.22,
+  "sys_seconds": 8.44,
+  "cpu_seconds": 60.66,
+  "instructions_retired": 552805905957,
+  "cycles_elapsed": 216571355132,
+  "peak_rss_bytes": 1095352320,
+  "wall_seconds_not_a_result": 184.45
+ },
+ "l19-real-wildchat": {
+  "user_seconds": 77.31,
+  "sys_seconds": 9.15,
+  "cpu_seconds": 86.46,
+  "instructions_retired": 862125316586,
+  "cycles_elapsed": 310284012115,
+  "peak_rss_bytes": 1156890624,
+  "wall_seconds_not_a_result": 218.09
+ },
+ "slow-merge-bug-l1-real-wildchat": {
+  "user_seconds": 141.43,
+  "sys_seconds": 3.2,
+  "cpu_seconds": 144.63,
+  "instructions_retired": 1335748573871,
+  "cycles_elapsed": 448510085703,
+  "peak_rss_bytes": 1018249216,
+  "wall_seconds_not_a_result": 306.49
+ },
+ "slow-merge-bug-l19-real-wildchat": {
+  "user_seconds": 184.36,
+  "sys_seconds": 4.03,
+  "cpu_seconds": 188.39,
+  "instructions_retired": 1804475685399,
+  "cycles_elapsed": 582601805444,
+  "peak_rss_bytes": 1228128256,
+  "wall_seconds_not_a_result": 370.99
+ }
+}

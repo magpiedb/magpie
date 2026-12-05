@@ -24,7 +24,7 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 - The store is not encrypted on disk. Use an encrypted disk or bucket if you need that.
 - Prompts and replies are stored as they arrive, unless a mask policy (`--mask`) replaces private data first (`crates/server/README.md`, "Masking").
 - A store is one folder. Anyone who can read the folder can read all of its data.
-- The server serves a read-only web viewer at `/` on its HTTP port (`--no-ui` turns it off). Its files are public and hold no data; the API it calls keeps the same keys. It shows every value as text and sends a strict Content-Security-Policy (`crates/server/README.md`, "Viewer"). A script that breaks out of that would count as a security problem.
+- The server serves a read-only web viewer at `/` on its HTTP port (`--no-ui` turns it off). Its files are public and hold no data; the API it calls keeps the same keys. It shows every value as text and sends a strict Content-Security-Policy with Trusted Types (`crates/server/README.md`, "Viewer"). Its code is in `web/viewer/`; the built files in `crates/server/viewer/` are checked against it by `cargo test -p magpie-server`. A script that breaks out of that would count as a security problem.
 
 ## What the server does with requests from outside (ANU-84)
 
@@ -35,6 +35,7 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 - The decode of an OTLP request or a score write is counted from its bytes before it is made (protobuf by its schema, JSON by every value in it; not below the real decode for any body shape measured in `crates/server/tests/budget_alloc.rs`, but an estimate, not a proof); one that would cost more than `--ingest-memory-mb` is refused (`413`), and the ones in flight share that budget. The spans of a request are counted before the decode too, and an OTLP/JSON body with an array directly in an array (the array form of a struct, which no encoder writes and the count would not follow) is refused (`400`). One OTLP request may not map to more than `--max-spans-per-request` spans or `--max-mapped-bytes` bytes (`413`).
 - Slow and idle clients have deadlines (`--header-timeout`, `--body-timeout`, `--grpc-max-connection-age`, which closes gracefully), and each port has at most `--max-connections` connections (README "Slow clients").
 - One list of a request (attributes, events, links, values, a JSON array, the words of a search) has at most `--max-list-items` items, counted before the decode (`413`), and a protobuf field of one message may come only once (`400`; the decoder would join the lists of its copies): on macOS the allocator keeps the memory of a decoded very long list, and this cap is what stops that (`docs/FINDINGS.md` F78; not measured on Linux).
+- With TLS, a server certificate that is not valid now stops the start (another certificate of the file only warns), one that ends within 30 days gets a warning, and failed handshakes are logged (at most one line a minute per port, no client address): an expired certificate is not a silent loss of every span (D-ur-5).
 - Not bounded yet: queries, deletes and purges take no place, and queries have no work budget.
 
 ## Versions

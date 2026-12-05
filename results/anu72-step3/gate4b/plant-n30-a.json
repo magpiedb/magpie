@@ -1,0 +1,111 @@
+[
+ {
+  "step": "gate 4b",
+  "n": "N30",
+  "bug": "the preflight opens the column to learn its counts (the review of D196: an opener in the preflight)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    Ok(Some(Look { handle: Some(h), bytes: READER_BYTES + ib + vb, work: 64 + iw + vw, codec, cardinality: card }))",
+    "planted": "    let _ = h.open()?;\n    Ok(Some(Look { handle: Some(h), bytes: READER_BYTES + ib + vb, work: 64 + iw + vw, codec, cardinality: card }))"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "alloc_cols",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N31",
+  "bug": "the blocks of a blockwise-linear column guessed from its compressed bytes (bytes / 4,000; the review of D196)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            let blocks = rows.div_ceil(512);\n            Some((2 * blocks as usize * BLOCK_BYTES, blocks, 2))",
+    "planted": "            let _ = rows;\n            let blocks = (end - at) as u64 / 4_000;\n            Some((2 * blocks as usize * BLOCK_BYTES, blocks, 2))"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "alloc_cols",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N32",
+  "bug": "the pinned columns of another segment (the pin of the call looked up by nothing but its kind)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    if let Some(c) = lock(&ask.cols).get(&id) {\n        return Ok(Some(c.clone()));\n    }\n    let (mut declined, mut made)",
+    "planted": "    if let Some(c) = lock(&ask.cols).values().next() {\n        return Ok(Some(c.clone()));\n    }\n    let (mut declined, mut made)"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "alloc_cols",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "(the run did not end in 25 minutes: a test hangs)"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "fast": [
+    "a_lease_over_a_commit_that_replaces_the_searcher",
+    "a_pointer_text_with_an_empty_w",
+    "an_owner_text_of_two_runs",
+    "an_owner_with_a_gap",
+    "d_tests_every_word_of_the_phrase",
+    "dead_owners_and_dead_pointers",
+    "the_fast_search_answers_as_the_scan_and_the_control",
+    "the_places_of_a_word_in_an_owner_are_reserved"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/model.rs:4026:13: seed 5001 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 61000000, ",
+   "crates/core/tests/model.rs:4026:13: seed 5005 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 61000000, indexing",
+   "crates/core/tests/model.rs:4026:13: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:3764:9: seed 5004 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"ew30 ew31 ew32 ew33 ew34 ew35 ew36 ew37 ew38 ew39 ew39 ew38 ew37 ew36 ew35 ew34\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, na",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"r290xw14 r290xw15 r290xw16 r290xw17 r290xw18 r290xw19 minew0 minew1 minew2 minew3 minew4 minew5\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, sess",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"bw150 bw151 bw152 bw153 bw154\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: N",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"aw28 aw29 aw30 aw31 aw32 aw33 aw34 aw35 aw36 aw37 aw38 aw39 bw0 bw1 bw2 bw3 bw4 bw5 bw6 bw7\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_",
+   "crates/core/tests/fast.rs:570:9: assertion `left == right` failed: the held search answers for its own commit",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"daw30 daw31 daw32 daw33 daw34 daw35 daw36 daw37 daw38 daw39\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: N",
+   "crates/core/tests/fast.rs:820:9: assertion `left == right` failed",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"t0q0w5 t0q0w6 t0q0w7\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_"
+  ],
+  "code_at": "933709e"
+ }
+]

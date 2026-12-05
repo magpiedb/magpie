@@ -393,6 +393,33 @@ fn bad_lines_are_skipped_counted_and_named() {
     std::fs::remove_dir_all(work).unwrap();
 }
 
+/// An OTLP line reads an odd value as live ingest does (user review F1): before, a text cut inside an emoji, a
+/// `"NaN"` double or an id that is not hex made the WHOLE line a skipped line. Now the cut text is U+FFFD (and the
+/// report counts it), the NaN is stored as over protobuf, and the span with the bad id is refused alone.
+#[test]
+fn an_odd_value_in_an_otlp_line_touches_only_its_span() {
+    let work = work("odd-otlp");
+    let store = open(&work.join("store"));
+    let span = |trace: &str, id: u8, attr: &str| {
+        format!(r#"{{"traceId":"{trace}","spanId":"{id:016x}","name":"chat m","startTimeUnixNano":"1764000000000000000","attributes":[{{"key":"gen_ai.completion","value":{{"stringValue":"oddline {id}"}}}},{attr}]}}"#)
+    };
+    let t = "0102030405060708090a0b0c0d0e0f10";
+    let line = format!(
+        r#"{{"resourceSpans":[{{"scopeSpans":[{{"spans":[{},{},{}]}}]}}]}}"#,
+        span(t, 1, r#"{"key":"gen_ai.prompt","value":{"stringValue":"Your parcel is on its way now \ud83d"}}"#),
+        span(t, 2, r#"{"key":"ratio","value":{"doubleValue":"NaN"}}"#),
+        span("zz", 3, r#"{"key":"k","value":{"stringValue":"v"}}"#),
+    );
+    let report = run(&store, &work, Format::Otlp, line).unwrap();
+    assert_eq!((report.lines, report.spans, report.skipped_lines, report.refused, report.replaced_characters), (1, 2, 0, 1, 1), "{report:?}");
+    assert!(report.first_problems[0].reason.starts_with("span 2: traceId") && !report.first_problems[0].reason.contains("zz"), "{report:?}");
+    let spans = store.get_trace(t).unwrap();
+    assert_eq!(spans[0].input, "Your parcel is on its way now \u{FFFD}");
+    assert_eq!(spans[1].attributes.as_ref().unwrap()["ratio"], "NaN");
+    store.close().unwrap();
+    std::fs::remove_dir_all(work).unwrap();
+}
+
 #[test]
 fn an_import_into_a_store_with_data_replaces_and_adds() {
     let work = work("has-data");
@@ -741,7 +768,7 @@ fn the_command() {
     let (code, _, err) = run(&["--dir", priced.to_str().unwrap(), "--format", "otlp", "--prices", "/no/such/prices.json", work.join("otlp.json").to_str().unwrap()], None);
     assert!(code == Some(1) && err.contains("price table"), "{code:?} {err}");
 
-    // Wrong use: exit code 2 and the usage.
+    // Wrong use: exit code 2, the reason and a hint (not the whole usage).
     for args in [
         &["--dir", "x", "--format", "magpie"][..],                                    // no file
         &["--dir", "x", "file"],                                                      // no format
@@ -753,7 +780,7 @@ fn the_command() {
         &["--dir", "x", "--format", "magpie", "--fast", "yes", "file"],
     ] {
         let (code, _, err) = run(args, None);
-        assert!(code == Some(2) && err.contains("usage:"), "{args:?}: {code:?} {err}");
+        assert!(code == Some(2) && err.contains("magpie-server --help") && !err.contains("usage:"), "{args:?}: {code:?} {err}");
     }
     // A file that is not there: exit code 1 before the store is made.
     let (code, _, err) = run(&["--dir", work.join("never").to_str().unwrap(), "--format", "magpie", "/no/such/file"], None);

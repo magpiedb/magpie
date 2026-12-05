@@ -11,7 +11,12 @@ cargo test --release -p magpiedb --test model model_cut -- --nocapture   # the m
 cargo test --release -p magpiedb --test pointers -- --test-threads=4   # the pointer writer against a control store with pieces off (design 12.2): I1 to I3 after every commit, every read, every search kind
 cargo test --release -p magpiedb --features pieces-default -- --test-threads=4   # a build with the test feature: `Options::default().pieces` is true, so every store of every test makes pointers (for a package: `--features magpiedb/pieces-default`). NEVER in a release. (The test switch `MAGPIE_TESTING_CUT_TEXTS` and the variable `MAGPIE_TESTING_SCAN_SEARCH` are gone since change 3b-2: the option cuts; the scan switch is set by a test only)
 .github/release-check.sh --manifests <built .node, .so, .dylib or .whl> ...   # refuses a library built with the test feature; `--self-test` proves it with two release builds of the Node binding
+cargo test --release -p magpiedb --lib packed:: -- --test-threads=4   # the packed index files (schema 14, D-s2-1): every range of files of 0 to 7 blocks, every damage refused, the cache budget
+cargo test --release -p magpiedb --test packed -- --test-threads=4   # every .idx/.pos of a store read by an independent reader of the layout; answers through every open; damage; schema 12 refused; replay; a merge of a tool
+python3 results/stage2/plant.py <scratch worktree of the branch> <out.jsonl>   # the planted bugs of stage 2, one at a time, each with a rebuild (its own target folder in the scratch worktree)
+python3 results/stage2/bytes.py <label>=<store folder> ... > out.json   # file lengths per index and kind; for packed files also the logical length and the raw/zstd blocks (bytes and counts only)
 MAGPIE_FIXTURES_OUT=/tmp/stores cargo test --release -p magpiedb --test fixtures make_the_fixtures -- --ignored --exact   # the release fixtures (D255) into a NEW folder; then replace testdata/stores with it. A RELEASE STEP: at the release tag, make them, commit them, never change them after; before release 1 only when SCHEMA_VERSION changes, with a decision in docs/PLAN.md
+.github/package-check.sh   # the published crate refuses its test features (D340): makes the package as `cargo publish` would, builds a program against it with no feature (must run, no test switch) and with each test feature (must stop at the `compile_error!` of src/lib.rs). The test features work in the repository only (`crates/core/build.rs`, which is not in the package); every command here is the same. Builds in target/package-check (PACKAGE_CHECK_TARGET=<folder> for another)
 ```
 
 ## Server
@@ -34,6 +39,19 @@ bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks throug
 (cd bindings/mastra && npm install && npm test && MASTRA_SRC=/tmp/mastra-src npm run test:mastra)   # needs bindings/node built and a Mastra checkout (checked 2026-11-29)
 ```
 
+## The web viewer (web/viewer, D-ui-1)
+
+```sh
+pnpm --dir web/viewer install                       # once (pnpm 10): its own package and lockfile (web/viewer/pnpm-lock.yaml); the root package.json is the benchmark's and is not installed
+PATH=$HOME/.nvm/versions/node/v24.11.0/bin:$PATH pnpm --dir web/viewer build   # with Node 24 (CI's; package.json engines): the .gz copies come from Node's own zlib, whose bytes change between Node versions (25 gave other bytes)
+pnpm --dir web/viewer build                         # THE command after any change in web/viewer/: types, Vite build into crates/server/viewer/, and the stamp crates/server/viewer.stamp. Commit all three; `cargo test -p magpie-server` fails on an old build (tests/ui.rs, D-ui-2)
+pnpm --dir web/viewer test                          # Vitest: text only (the whole app against HTML values), the search syntax, the marks, the tree, the timeline, the formats
+pnpm --dir web/viewer typecheck                     # tsc (TypeScript 7)
+pnpm --dir web/viewer check                         # exit 1 when the stamp does not match the sources and the build
+pnpm --dir web/viewer dev                           # Vite on :5173, the API of a server on 127.0.0.1:4318 (vite.config.ts)
+cargo build --release -p magpie-server && node bench/gen.mjs dev && (cd crates/server/e2e && npm ci && npx playwright install chromium firefox webkit && node viewer.mjs [--browsers chromium,firefox,webkit] [--shots <dir>])   # the viewer in Chromium, Firefox and WebKit on the demo data, light, dark and --auth keys, and every compressed copy; --shots writes the screenshots (Chromium). On macOS 26 Playwright's WebKit gets DOM clicks: its mouse input is broken there (viewer.mjs `click`)
+```
+
 ## Release (docs/RELEASE.md; never publish: only Anurag does)
 
 ```sh
@@ -52,7 +70,6 @@ node bindings/node/scripts/publish.mjs <folder with the 5 tarballs> [--dry-run] 
 node bench/gen.mjs dev|small|heavy                  # 3 MB | 1.1 GB | 4.8 GB
 scripts/demo.sh [--data small | --real wildchat] [--no-open] [--port 4318]   # a demo: build, import, start, open the viewer; Ctrl-C deletes the store
 scripts/send-trace.sh [--url http://127.0.0.1:4318] [--count N] [--fail]    # made-up agent runs over OTLP/HTTP; exit 1 when a run is not accepted
-node --test crates/server/ui/test/view.test.mjs     # the viewer's helpers: HTML stays text, queries, the span tree
 node bench/extra.mjs dev|small|heavy                # extra.ndjson + truth-extra.json for Q12..Q23 (run.sh makes them if missing); base files never change (D28)
 node bench/extra-verify.mjs dev|small|heavy         # brute-force check of truth-extra.json; exit 1 on a difference
 node bench/real/convert.mjs swe-smith|wildchat <parquet files>   # 1.2 GB | 0.9 GB; download steps in bench/real/README.md
@@ -65,7 +82,7 @@ node --max-old-space-size=8192 bench/real/check-lmcache.mjs data/raw/lmcache/tra
 ```sh
 bench/magpie/run.sh <dev|small|heavy> <lz4|zstd|zstd-cluster|zstd-t4> [live]
 bench/magpie/run.sh <profile> zstd<level>-b<block bytes>   # a load with given doc store settings. zstd19-b1048576 is the default of the core (D-ds-1; zstd9-b1048576 before, D74); the variant `zstd` is zstd 3 with 16 KB blocks, the default until F50. A variant sets the stored spans; the traces index always has zstd 19 and 16 KB blocks (D-ds-1)
-bench/magpie/docstore-ab.sh <new out folder> [rounds]   # QUIET WINDOW ONLY: the A/B of the doc store level pairs (D-ds-1, F-docstore): bulk-load wall time of 9/3 15/15 18/19 19/19 on small and real-wildchat, rounds, purge, answers checked; PAIRS= PROFILES= PIECES= PURGE=0 DATA=
+bench/magpie/docstore-ab.sh <new out folder> [rounds]   # QUIET WINDOW ONLY: the A/B of the doc store level pairs (D-ds-1, F91): bulk-load wall time of 9/3 15/15 18/19 19/19 on small and real-wildchat, rounds, purge, answers checked; PAIRS= PROFILES= PIECES= PURGE=0 DATA=
 bench/magpie/run.sh <profile> zstd<level>-b<block bytes>-one   # the same, then after each load (ingest, live, extra) both indexes are merged into one segment, as F71's `disk::merge_one` (D212, F72): its time is `one_segment.merge_seconds`, not in `ingest_seconds`; a timing option, not a rule of the store
 PIECES=1 RESULTS=<abs dir> bench/magpie/run.sh <profile> zstd9-b1048576 [live]   # a load with Options::pieces: store and result file get "-pieces" in the name, the result says `"pieces": true` and has the counts of the writer (`writer_counts`); the answers must still pass. CUT=1 is gone and refused
 node bench/report.mjs > results/TABLES.md
