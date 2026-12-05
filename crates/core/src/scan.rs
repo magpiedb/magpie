@@ -391,12 +391,20 @@ impl ScanWeight {
                 crate::expand::Walk::Empty => return Ok(Some(Box::new(EmptyScorer))),
                 crate::expand::Walk::Legal(Some(plan)) => {
                     own = crate::expand::own_docs(seg, &inv, p, &plan, budget, &self.state.walks)?;
-                    if let (true, Some((a, _)), Some(searcher)) = (keys, &own, &self.searcher) {
-                        let ctx = crate::pfast::Ctx { seg, which: self.which, fs: &self.fields, searcher, state: &self.state.reader, ask: &self.ask, walks: &self.state.walks };
-                        if let Some((found, lease)) = crate::pfast::answer(&ctx, p, &plan, a)? {
-                            self.state.walks.add(crate::expand::FAST, 1);
-                            return Ok(Some(self.kept(found, lease, boost)));
+                    let fast = match (keys, &own, &self.searcher) {
+                        (true, Some((a, _)), Some(searcher)) => {
+                            let ctx = crate::pfast::Ctx { seg, which: self.which, fs: &self.fields, searcher, state: &self.state.reader, ask: &self.ask, walks: &self.state.walks };
+                            crate::pfast::answer(&ctx, p, &plan, a)?
                         }
+                        _ => None,
+                    };
+                    if let Some((found, lease)) = fast {
+                        self.state.walks.add(crate::expand::FAST, 1);
+                        // The answer holds A: the own answer and the kept words give their bytes back before the
+                        // scorer is made (its lease is then the whole reservation of the answer).
+                        own = None;
+                        drop(plan);
+                        return Ok(Some(self.kept(found, lease, boost)));
                     }
                     if keys {
                         self.state.walks.add(crate::expand::FELL_BACK, 1);
