@@ -6851,6 +6851,99 @@ Date: 2026-12-05. Main at `36e3c9d` (S3 readiness F88 merged). A new private buc
 
 **Limits.** One region, one machine (a laptop over the internet, not a server inside AWS: a deployment test on EC2 with an instance role is a separate run); the fault tests are not run on AWS; time scale 4, so leases and waits are longer than the defaults; no timing is claimed. **Product limit found:** temporary keys in the environment (an AWS CLI `login` or SSO session, about 15 minutes) expire under a running server and every request then fails with `ExpiredToken`; use an instance or pod role (keys renew by themselves) or long-lived keys, as docs/S3.md section 8 says (S11 of the readiness review). A credential provider that renews keys from a profile is on ANU-81.
 
+
+## F95. Magpie on one EC2 machine, as a company runs it: the S3 test list passes on Amazon S3 with an instance role, and 809,982 spans sent over OTLP come back whole on the writer, after a restart, on a read-only follower and on a new writer made from the bucket only
+
+**Status: RUN on AWS, 2026-12-05, one run.** Branch `t3/aws-ec2-user-test`. The code on the machine: a `git archive` of main `36e3c9d`, plus the test tools of this change (`bench/ec2/`, `crates/server/e2e/replay.mjs`, `check.mjs`, `mapping.mjs`); sha256 of both in `deploy-SHA256SUMS`. Every number below is in `results/ec2-deploy-2026-12-05/summary.json` (made by `node bench/ec2/summary.mjs`), with the raw files next to it. **Every time is from one m7gd.2xlarge (8 vCPU Graviton3, 32 GiB, NVMe instance store) in us-east-1, with the clients on the same machine and the bucket in the same region: not a quiet-window laptop number, one run each.** Linear ANU-24.
+
+**The machine, as a company would set it up** (`bench/ec2/aws.sh`, `user-data.sh`): Amazon Linux 2023 arm64, rustc 1.100.1 (stable), Node 24.23.0. A security group with no inbound rule; control only through Systems Manager. IMDSv2 required (a request without a token got 401). An instance role: the managed policy `AmazonSSMManagedInstanceCore` and the S3 policies of `docs/S3.md`; no access key was made or used. The servers ran as a system user under systemd (`LimitNOFILE=65536`, as `crates/server/README.md` "Limits" asks), with API keys (a write key for the apps, a read key for the queries, a read-write key for deletes) and TLS on both ports; every other flag at its default (`--durability disk`, upload every 10 s, lease 60 s, refresh 5 s). Release build of `magpie-server` 92 s, of the S3 tests 20 s. `bench/gen.mjs small` on the machine with the laptop's word list made the same files as on the laptop (sha256 `52685f77…` and `1faf6c10…`, `data.sha256`). The dead-man switch (`shutdown -h +240`, shutdown behavior `terminate`) was not needed: the machine ran from 08:58:41 to 09:18:25 UTC.
+
+### Step 1: `scripts/s3-real-run.sh --instance-role` (`s3-real-run.json`, `s3-real-run.txt`)
+
+| | |
+|---|---|
+| tests | **16 passed, 0 failed**; the 9 fault tests NOT RUN (the proxy needs plain HTTP, as designed) |
+| crash loop | 20 kills, the store grew in 20 of 20 rounds; 16,538 writes in the store at the end, 6,595 accepted writes lost with the disk (the writes after the last upload, as designed) |
+| key check | the AWS CLI finds the manifests of the prefix test under exactly `s02/team%prod/manifest/` |
+| cleanup | 2,649 objects and versions deleted; the lists of versions and of unfinished uploads under the prefix empty |
+| requests | 16,012 billed on the wire: 11,049 PUT, 16 multipart parts, 14 multipart starts and ends, 590 LIST, 4,343 GET; 99 delete batches (free); 62 had no answer or an error status (not split by status); plus 22 AWS CLI calls. 0.0602 USD by the script |
+| time | 204 s |
+
+The permissions of `docs/S3.md` section 8 were enough: the script's check before the tests passed, with the object actions limited to `magpie-real-20261205T09*` to `T13*` (the prefixes of other sessions' runs in the same bucket were outside the role).
+
+**Not proven: the renewal of the role's keys.** The keys of the role were issued at 08:59 and valid until 15:33 UTC (6 h 34 min, read from the instance metadata); `object_store` renews them 5 minutes before their end (`client/token.rs`, `min_ttl` 300 s). The run took 204 s and the machine lived 20 minutes, so no renewal happened. The laptop run that failed with 15-minute keys did not fail here because the run is short at in-region latency, not because a renewal was seen. OPEN.
+
+### Step 2: a deployment with real OTLP traffic (`user-run.jsonl`, `check-*.json`, `replay-workers.jsonl`, `sdk-runs.jsonl`)
+
+**The role for this step had only the writer policy of `docs/S3.md` section 7, word for word** (the policy of step 1 was taken off; a list outside the store's prefix then got `AccessDenied`, a list of `manifest/` was allowed). The writer, the restarted writer, the read-only follower and the new writer all ran under it: the section 7 policy is enough for them. (The smaller read-only policy of section 7 was not tested: the follower had the writer policy.)
+
+**Traffic,** through the OTel JS SDK 3.1.1 and its exporters 0.301.2: protobuf over HTTP, JSON over HTTP, gRPC with gzip.
+
+- 60 agent runs made by the SDK (`TracerProvider`, `BatchSpanProcessor`), 20 per exporter: **60 of 60 found** by a word of the prompt, each with its 4 spans, their kinds and the failed tool call. Then the GDPR delete of their three users: 60 traces and 240 spans deleted, 0 found after.
+- The data set `small` (809,982 spans, 90,000 traces), handed to the same exporters as the SDK's span processor hands them (batches of 512), a third of the traces per exporter, 4 sender processes with 4 requests in flight each:
+
+| exporter | spans accepted | seconds | spans/s | MB/s of data | MB/s on the loopback |
+|---|---|---|---|---|---|
+| protobuf/HTTP | 270,147 | 11.06 | 24,416 | 34.14 | 33.16 |
+| JSON/HTTP | 269,507 | 14.11 | 19,105 | 26.70 | 34.37 |
+| gRPC (gzip) | 270,328 | 15.57 | 17,359 | 24.27 | 4.42 |
+| all | **809,982, 0 refused** | 40.74 | 19,880 | 27.80 | |
+
+"MB/s of data" is the ndjson bytes of the spans sent; the loopback bytes are what went through the network stack (TLS included, gzip on gRPC). Every commit was in the bucket 9.8 s after the last send (7 uploads, 427 files, 1,177,247,074 bytes).
+
+**Read back.** Each server: `POST /v1/count`, the 8 queries of `bench/SPEC.md` through the HTTP API (101 runs each; Q4 is 20 traces per run, timed per trace), each answer compared with `truth.json` outside the clock, and `POST /v1/export` with every span compared with the data, all 14 fields of `bench/SPEC.md`.
+
+| server | spans counted | answers right / wrong | export: equal / missing / different / not in the data / twice |
+|---|---|---|---|
+| W1, the writer, after the load | 809,982 | 2,727 / 0 | 809,982 / 0 / 0 / 0 / 0 |
+| W1 after a restart (stop 686 ms, start 286 ms) | 809,982 | 2,727 / 0 | 809,982 / 0 / 0 / 0 / 0 |
+| R1, a read-only follower from the bucket, empty cache (start 351 ms) | 809,982 | 2,727 / 0 | 809,982 / 0 / 0 / 0 / 0 |
+| W2, a new writer on an empty folder, from the bucket only | 809,982 | 2,727 / 0 | 809,982 / 0 / 0 / 0 / 0 |
+| R1 after W2 took the store (11 runs, no export) | 809,982 | 297 / 0 | not run |
+
+"Equal" is equal to the data as the GenAI mapping makes it (`mapping.mjs`): it writes the tool arguments `{"query": "…"}` as `query: …` (359,775 inputs) and drops white space at the end of a text (3,249 outputs). Words and phrases do not change, so Q1 to Q8 are compared with `truth.json` as it is. Q4 checks the 14 fields of every span of its 20 traces.
+
+**W2, the cold start.** W1 was stopped (SIGTERM, 18 ms). A new writer on an empty folder at once was **refused** ("another writer may hold …": the lease of 60 s, as designed). Tried again every 10 s, it started on the 7th try, 64.0 s after the stop; its own start, with the download of the 462 MB store from the bucket, took **1,907 ms**. Its writer epoch was 3 (W1's restart was 2).
+
+**Query times, ms: cold (run 1) / warm p50 / warm p99 of 100 runs.** Q4 per trace.
+
+| | W1 | W1 restarted | R1, empty cache | W2 |
+|---|---|---|---|---|
+| Q1 | 7.7 / 0.73 / 1.90 | 5.5 / 0.62 / 1.36 | 1,555 / 0.64 / 1.53 | 5.6 / 0.63 / 1.49 |
+| Q2 | 5.6 / 2.52 / 2.98 | 3.2 / 2.02 / 2.34 | 351 / 12.07 / 12.67 | 3.6 / 2.09 / 2.55 |
+| Q3 | 1.8 / 0.79 / 1.23 | 1.3 / 0.62 / 0.96 | 335 / 0.66 / 1.09 | 1.3 / 0.64 / 1.05 |
+| Q4 | 2.0 / 1.26 / 2.08 | 2.5 / 1.10 / 2.01 | 514 / 1.28 / 7.17 | 2.4 / 1.11 / 1.99 |
+| Q5 | 3.0 / 2.34 / 2.50 | 2.6 / 1.93 / 2.11 | 337 / 5.04 / 5.29 | 3.0 / 1.93 / 2.10 |
+| Q6 | 1.2 / 0.76 / 1.04 | 1.1 / 0.71 / 1.04 | 42 / 1.41 / 1.78 | 1.1 / 0.74 / 0.91 |
+| Q7 | 2.6 / 2.38 / 3.00 | 2.5 / 1.99 / 2.41 | 5.2 / 4.82 / 5.55 | 2.4 / 1.94 / 2.33 |
+| Q8 | 3.1 / 1.81 / 1.99 | 2.6 / 1.45 / 1.77 | 80 / 2.26 / 2.46 | 2.5 / 1.55 / 1.71 |
+
+The round trip a client sees: TLS, the key check, the JSON decoded. The cold run of R1 fetches blocks from S3 (its first query also opens the store's files). Warm, R1 is 4.8 times slower than the writer on Q2 (12.07 against 2.52 ms) and 2 times on Q5 and Q7. Why was not looked into (R1 reads every file through its block cache, the writer opens its own files; that is a difference, not a measured cause). The export with its check took 57 to 76 s (10,600 to 14,200 spans/s): that is the checker's speed in the client (a sha256 per span) as much as the server's, not a measure of the export.
+
+**How far the follower is behind** (one sample each): new traces on the writer were found on R1 293 ms (W1) and 556 ms (W2) after the writer showed them; a delete on the writer was seen on R1 after 10,112 and 10,091 ms: the upload before it had just gone, and the next waits for the upload interval (10 s).
+
+**S3 requests of step 2** (`wire` of each server; the writers' last look equals the line each printed at its stop): W1 first run 424 PUT, 98 multipart parts and calls, 1 LIST, 3 GET; W1 second run 31 PUT, 1 LIST, 4 GET; W2 27 PUT, 1 LIST, 89 GET; R1 51 LIST, 728 GET, 1 PUT. R1 fetched 218,985,576 bytes in 920 blocks of 256 KiB (274,341 hits from its cache folder; 0 files not found, 0 queries run again). At the end the bucket held 24 manifests and 464 files, 1,179,131,876 bytes, against 462 MB in the writer's folder: the cleanup's first round comes after 10 minutes and deletes only after the 30-minute grace, so nothing was deleted in this step (the cleanup on AWS is in step 1, `gc_and_a_slow_reader`).
+
+### What it cost (`summary.json` `cost`; prices from the AWS Price List API, us-east-1, read on 2026-12-05)
+
+| | |
+|---|---|
+| m7gd.2xlarge, 0.3289 h × 0.4271 USD | 0.1405 USD |
+| gp3 root volume, 30 GB × 0.08 USD per GB-month | 0.0011 USD |
+| public IPv4 address, 0.005 USD/h (for the downloads; no inbound rule) | 0.0016 USD |
+| S3 requests: 12,326 PUT/POST/LIST (0.005 USD per 1,000) and 5,167 GET (0.0004 USD per 1,000) | 0.0637 USD |
+| data transfer between EC2 and S3 in one region | 0 |
+| **total** | **0.2069 USD** |
+
+Not in it: S3 storage (at most 1.18 GB for about 10 minutes: under 0.0001 USD at 0.023 USD per GB-month), the AWS CLI calls from the laptop (deploy, fetch, cleanup: not counted), Systems Manager Run Command (no charge). The request count is an upper bound (next point).
+
+### New facts, and limits
+
+- **`wire` counts the requests for the role's keys too.** `object_store` makes its instance-metadata client with the same connector (`aws/builder.rs`, `http.connect(...)` for `InstanceCredentialProvider`), so each fetch of the role's keys adds 1 PUT (the IMDSv2 token) and 2 GET to `wire`. Seen: R1's own count of bucket requests is 86 at its start, its `wire` 87 GET and 1 LIST, and 1 PUT that a read-only server never sends to the bucket. About 3 free requests per server start, and per renewal: `wire` over-counts S3 on EC2 (and on ECS and EKS, whose credentials come over HTTP too). No answer or store is wrong. For the list of ANU-81; `docs/S3.md` section 7 says it now.
+- A new AWS account refused the first launch with `PendingVerification`; a retry a minute later worked.
+- The first try of step 2 stopped before any server ran: a fault of the test script (its `PATH` had no `/usr/sbin`, so `useradd` was missing and systemd could not start the server as its user: status 217/USER). Fixed and run again on an empty prefix; `attempt-1-user-run.jsonl`.
+- Not tested here: a renewal of the role's keys; ECS, EKS; SSE-KMS; a versioned bucket; the read-only policy of section 7 alone; a writer and a reader on two machines (here the network between them was the machine itself); the cleanup during step 2; Q12 to Q23; `heavy` and the real data sets; a load of many hours. One run of each step: no spread is known.
+
 ## F-D322 (number at merge). A delete whose query is refused: the store goes on and opens again, and a later open gives what the first run gave
 
 **Status: BUILT, TESTED** (`results/d322/`: `fail-first.sh` and its five outputs, `plant.py`; `results/planted-bugs-d322.jsonl`; `results/stress-crash-d322-pieces-disk.json`, `-os.json`). **No times**: nothing here is a time, and the machine was busy with other builders. Date: 2026-12-04. Base: `main` at `40d2831`. Branch `t3/deterministic-delete-replay`. Decisions D-322a to D-322e. The design, written before the code: `crates/core/docs/agent-storage.md`, "A delete whose query is refused".
@@ -6995,7 +7088,7 @@ Gate 5 (F81, D320, D321) counts the word limit of a `contains` or `prefix` of se
 
 ## F-FULL (number at merge). A full disk: the store refuses new data before the disk is full, says so, and writes again by itself
 
-**Status: BUILT, TESTED; not merged to `main`** (`results/disk-full/`: `probe.py` and `probe-before.txt`, `fail-first.sh`, `before-the-fix.txt`, `before-the-review-fixes.txt`, `plant.py`; `results/planted-bugs-disk-full.jsonl`, `results/planted-bugs-disk-full-first-round.jsonl` and `results/planted-bugs-disk-full-m1-m3.jsonl`; `results/stress-crash-diskfull-pieces-disk.json`, `-os.json`, and `results/stress-crash-diskfull-main-pieces-disk.json`, `-os.json`; `results/disk-full/s3-minio-on-28d03a3.txt`). No times. Date: 2026-12-04 and 2026-12-05. Base: the branch of F-D322 at `22e20b3` (the same code path: "what happens when a write fails"). Branch `t3/disk-full-recovery`. A review by another model of `99dd8a2`: no blocker, three major faults, fixed (section 8). Since 2026-12-05 the branch holds `main`: first of `e2e8c47` (store number 14, F87), then of `8158ea6` (gate 5 and gate 4c, F89 to F93), then of `712392f` (S3 before and on Amazon S3, F88 and F94). Sections 6 and 7 name the code of each run. Decisions D-FULL-a to D-FULL-h. The design, written before the code and changed by the first runs: `crates/core/docs/agent-storage.md`, "A full disk". From the user review of 2026-12-04, findings F2 and F3.
+**Status: BUILT, TESTED; not merged to `main`** (`results/disk-full/`: `probe.py` and `probe-before.txt`, `fail-first.sh`, `before-the-fix.txt`, `before-the-review-fixes.txt`, `plant.py`; `results/planted-bugs-disk-full.jsonl`, `results/planted-bugs-disk-full-first-round.jsonl` and `results/planted-bugs-disk-full-m1-m3.jsonl`; `results/stress-crash-diskfull-pieces-disk.json`, `-os.json`, and `results/stress-crash-diskfull-main-pieces-disk.json`, `-os.json`; `results/disk-full/s3-minio-on-28d03a3.txt`). No times. Date: 2026-12-04 and 2026-12-05. Base: the branch of F-D322 at `22e20b3` (the same code path: "what happens when a write fails"). Branch `t3/disk-full-recovery`. A review by another model of `99dd8a2`: no blocker, three major faults, fixed (section 8). Since 2026-12-05 the branch holds `main`: first of `e2e8c47` (store number 14, F87), then of `8158ea6` (gate 5 and gate 4c, F89 to F93), then of `712392f` (S3 before and on Amazon S3, F88 and F94) and of `6a9febc` (the test on EC2, F95: no file that a build or a test reads). Sections 6 and 7 name the code of each run. Decisions D-FULL-a to D-FULL-h. The design, written before the code and changed by the first runs: `crates/core/docs/agent-storage.md`, "A full disk". From the user review of 2026-12-04, findings F2 and F3.
 
 **In plain words.** When the disk of a store got full, one write failed in the middle, and from then on the server refused every write and every delete until a person restarted it, also after the person had made room. The log said nothing and the health check said `ok`. And while the disk was still full, a restart did not work at all: no reads, and no way to delete data to make room. Now a store keeps a reserve of free space. Before the disk is full it refuses new spans with a clear answer (`503`, `DISK_FULL`), and everything else goes on in the reserve: queries, deletes, the retention, commits, a restart. The health check and the log say what is going on. When there is room again, writes pass again with no restart. And when the writer of a store fails all the same, the server opens the store again by itself, as a restart does.
 
@@ -7151,6 +7244,8 @@ The disk-image tests are in these suites and ran (macOS): the 9 of `crates/serve
 | the planted bugs of the review fixes (30 to 36) | exit 0; 7 of 7 caught (section 6) |
 
 Not run on `28d03a3`: the two whole core suites (the row above says why), the bench check of answers (its program and the core did not change), the other 30 planted bugs.
+
+**The merge of `main` at `6a9febc` (2026-12-05), after those runs.** `main` got the test on EC2 (F95): scripts of `bench/ec2/` and `crates/server/e2e/`, `scripts/s3-real-run.sh`, docs and result files. No `.rs` file, no `Cargo.toml`, no `Cargo.lock`, no file of the viewer or of `testdata/` (`git diff --name-only 712392f 6a9febc -- '*.rs' '*.toml' Cargo.lock crates/server/viewer web testdata` is empty). One conflict, in `docs/FINDINGS.md` (F95 first). Nothing was run again on that merge: the programs are those of `28d03a3`.
 
 One test came after the runs on `b28bd66` (`6c240c2`, section 6; a test file and the script of the planted bugs, no code of the engine): `tests/disk_space.rs` then has 12 tests. On `6c240c2` the four runs of `plant.py` (the unit tests of `space.rs` and of the merge rule, `tests/disk_space.rs`, the unit tests of the server, `crates/server/tests/disk_full.rs`) passed on the unchanged code before the first planted bug and after the last. The whole suites were not run again on `6c240c2`; they ran with that test on `b9badbd`.
 
