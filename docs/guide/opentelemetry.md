@@ -162,6 +162,8 @@ Some rules to know:
 | `429` (gRPC `UNAVAILABLE`) | too many writes at once | yes |
 | `503` (gRPC `UNAVAILABLE`) | the store cannot write now (for example, the disk is full) | yes |
 
+The largest request is 64 MiB by default (`--max-body-bytes 67108864`, the default that the OTLP spec recommends). That takes an SDK's full batch with the default settings: 512 spans of 50 KB each, about 26 MB, over HTTP and gRPC (`crates/server/tests/sdk_batch.rs`). For larger batches, raise `--max-body-bytes`, or send fewer spans per export (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`). A `413` is not sent again: the batch is lost.
+
 All errors and their limits: [operations.md, "What an error means"](operations.md#what-an-error-means).
 
 ## Import old traces

@@ -1,6 +1,7 @@
 //! The counts of `budget` (`otlp_json`, `json`, `protobuf`) are not below what the readers of the server allocate for
 //! any body here (D272, D275, D276; the reviews of ANU-84). The array form of a struct is refused before the decode,
-//! and an ordinary batch near the body limit fits the default budget. A counting allocator measures the peak of the
+//! and an ordinary batch fits the default budget: small spans up to 15 MiB, model calls of 50 KB up to the body limit
+//! of 64 MiB (ANU-87). A counting allocator measures the peak of the
 //! real decode (the sizes the program asks for; the allocator's rounding is not in it): OTLP/JSON with
 //! `magpie_server::otlp_json::read` (as `POST /v1/traces` and the import read it; with a lone UTF-16 surrogate it
 //! makes a copy of the body first, D-ur-1), the same request as protobuf with
@@ -116,6 +117,33 @@ fn int_array_100_span(n: usize) -> String {
 fn str_arrays_span(n: usize) -> String {
     span_with(n, &(0..10).map(|j| kv_strs(&format!("s{j}"), &["alpha", "beta", "gamma"])).collect::<Vec<_>>(), "")
 }
+/// Made-up words of `len` bytes with a line break and a quote now and then, as model text has (ANU-87).
+fn words(seed: usize, len: usize) -> String {
+    const W: [&str; 8] = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"];
+    let mut s = String::with_capacity(len + 16);
+    let mut i = seed;
+    while s.len() < len {
+        i = i.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        s.push_str(W[(i >> 61) as usize]);
+        s.push(match s.len() % 40 {
+            0..=1 => '\n',
+            2 => '"',
+            _ => ' ',
+        });
+    }
+    s.truncate(len - 1);
+    s.push('.');
+    s
+}
+/// A model call of the GenAI conventions with 50 KB of text in its messages (40,000 bytes in, 10,000 out): the span of
+/// an SDK's full batch of ANU-87. The messages are JSON in a string attribute, so their quotes are escaped twice.
+fn messages_span(n: usize) -> String {
+    let msgs = |role: &str, len: usize| {
+        let m = format!(r#"[{{"role":"{role}","parts":[{{"type":"text","content":{}}}]}}]"#, serde_json::to_string(&words(n * 2 + len, len)).unwrap());
+        format!(r#"{{"key":"gen_ai.{}.messages","value":{{"stringValue":{}}}}}"#, if role == "user" { "input" } else { "output" }, serde_json::to_string(&m).unwrap())
+    };
+    span_with(n, &[kv_s("gen_ai.operation.name", "chat"), kv_s("gen_ai.request.model", "model-x"), kv_i("gen_ai.usage.input_tokens", 10_000), kv_i("gen_ai.usage.output_tokens", 2_500), msgs("user", 40_000), msgs("assistant", 10_000)], "")
+}
 /// Spans made by `one` up to about `target` bytes, in one resource (7 attributes) and one scope.
 fn batch(one: fn(usize) -> String, target: usize) -> String {
     let (mut spans, mut len) = (Vec::new(), 0);
@@ -213,6 +241,10 @@ fn the_json_count_is_not_below_the_decode() {
         ("array attributes: 10 arrays of 5 ints, 16 MiB", int_arrays_span, (16 << 20) - 8192),
         ("array attributes: 1 array of 100 ints, 15 MiB", int_array_100_span, 15 << 20),
         ("array attributes: 10 arrays of 3 strings, 16 MiB", str_arrays_span, (16 << 20) - 8192),
+        // ANU-87: an SDK's full batch of model calls of 50 KB (512 spans), and the same spans up to the body limit of
+        // 64 MiB (D-anu87): both fit the default budget, as JSON and as protobuf.
+        ("GenAI messages, 50 KB spans, 24 MiB (an SDK batch of 512 spans of 50,000 bytes of text)", messages_span, 512 * 50_000),
+        ("GenAI messages, 50 KB spans, 64 MiB", messages_span, (64 << 20) - (128 << 10)),
     ] {
         cases.push((name.into(), batch(one, target)));
     }
@@ -237,7 +269,8 @@ fn the_json_count_is_not_below_the_decode() {
             Ok(c) => {
                 assert!(!name.starts_with("array form"), "{name}: the array form was taken");
                 assert!(used <= c.bytes, "{name}: the decode took {used} bytes, the count was {}", c.bytes);
-                // An ordinary batch, also a dense one near the body limit of 16 MiB, fits the default budget.
+                // An ordinary batch fits the default budget: small spans up to 15 MiB (also a dense one), the GenAI
+                // spans of 50 KB up to the body limit of 64 MiB.
                 if name.contains("MiB") && !name.starts_with("array attributes") {
                     assert!(c.bytes < magpie_server::INGEST_MEMORY, "{name}: counted {} for {len} bytes, more than the budget", c.bytes);
                 }
@@ -261,6 +294,9 @@ fn the_json_count_is_not_below_the_decode() {
     }
     for (name, cost, used) in measured {
         assert!(used <= cost.bytes, "{name}, protobuf: the decode took {used} bytes, the count was {}", cost.bytes);
+        if name.starts_with("GenAI messages") {
+            assert!(cost.bytes < magpie_server::INGEST_MEMORY, "{name}, protobuf: counted {}, more than the budget", cost.bytes);
+        }
     }
 
     // A refused resource with a wrong value deep in an attribute (review of the branch, m1): its reason holds the path

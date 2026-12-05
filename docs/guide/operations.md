@@ -481,7 +481,7 @@ Every error of the API is `{"error": "message"}`. The message never quotes the r
 | `404` | | no such trace, span or session; a tenant with no store yet | |
 | `405` | `FAILED_PRECONDITION` | a write to a read-only server (S3 reader); a wrong method on a path of the API (the `Allow` header names the right one) | write to the writer; use the method of the route |
 | `408` | | the body did not arrive within `--body-timeout` (60 s); OTLP over HTTP gets `503` with `Retry-After` instead, gRPC `DEADLINE_EXCEEDED` | |
-| `413` | `RESOURCE_EXHAUSTED` | too large: the body (16 MiB), the spans of one request (100,000), one list (10,000 items), or the memory of the decode | send smaller batches |
+| `413` | `RESOURCE_EXHAUSTED` | too large: the body (64 MiB), the spans of one request (100,000), one list (10,000 items), or the memory of the decode | send smaller batches |
 | `415` | | a write without `Content-Type: application/json`, or an unknown OTLP content type | set the header |
 | `429` | `UNAVAILABLE` | 16 writes run and 64 wait: the server is busy (`Retry-After: 1`) | retry later (OTLP SDKs do) |
 | `500` | | a bug | report it ([`SECURITY.md`](../../SECURITY.md) if it is a security problem) |
@@ -497,9 +497,11 @@ Each limit is a flag: [`crates/server/README.md`, "Run it"](../../crates/server/
 | memory of one open store, no data | about 7 MB | F25, `results/tenants-*.json` |
 | memory of one open store after small writes | 11 to 25 MB | F25, `results/tenants-*.json` |
 | the most open stores in one process on a Mac | 292 (the 293rd failed: macOS stops a process at 6,144 threads) | F25 |
+| the server, 16 OTLP writes at once, each an SDK's full batch (512 spans of 50 KB, 26 MB) | 1.0 to 1.3 GB peak (HTTP JSON, gRPC, HTTP protobuf) | F-anu87, `results/anu87-sdk-batch/` |
+| the server, 16 OTLP writes at once at the body limit (64 MiB) | 2.0 GB (JSON) to 2.7 GB (protobuf) peak | F-anu87 |
 
 - The write path of one store: a writer heap of 256 MB and a write queue of 256 MB. The store keeps its write memory to about 2 to 3 times the queue plus the heap. That is a rule of the code, not a measured peak.
 - A tenant store gets 32 MB + 32 MB, so about 100 to 130 MB at most while it takes writes (by the same rule; not measured). Keep `--max-open-tenants` under the thread limit of your system.
 - Merges in the background use memory that these limits do not cover.
-- The memory of the requests in flight has its own budget: `--ingest-memory-mb` (512) for the decodes of writes. Queries have no memory budget yet ([limits.md](limits.md#server)).
+- The memory of the requests in flight has its own budget: `--ingest-memory-mb` (512) for the decodes of writes. The bodies (at most 16 at once, each at most `--max-body-bytes`) and the mapped spans are not in it: on a small machine, lower `--max-body-bytes` and `--max-mapped-bytes`. Queries have no memory budget yet ([limits.md](limits.md#server)).
 - Memory of an import: `--memory-mb`, with measured peaks in [`crates/server/README.md`, "Import old traces"](../../crates/server/README.md#import-old-traces).

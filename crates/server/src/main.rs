@@ -46,7 +46,8 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
                                  go on, and /healthz is 503. Default: 5% of the volume, at least 16, at most
                                  1024. 0: off
                                  (README: A full disk)
-  [--max-body-bytes 16777216]    largest request body, before and after gzip decoding
+  [--max-body-bytes 67108864]    largest request body, before and after gzip decoding (64 MiB, the OTLP spec's
+                                 default: an SDK's full batch of 512 spans of 50 KB is about 26 MB)
   [--header-timeout 30s]         HTTP: the headers of a request must arrive in this time; an idle keep-alive
                                  connection is closed after it (ms, s, m, h or d)
   [--body-timeout 60s]           a request body must arrive in this time after its headers (OTLP over HTTP: 503
@@ -64,7 +65,7 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--max-list-items 10000]       most items of one list of a request (OTLP attributes, events, links, values; a
                                  JSON array of the query API); more: 413 / RESOURCE_EXHAUSTED before the decode
   [--max-spans-per-request 100000]  OTLP: most spans in one request (more: 413 / RESOURCE_EXHAUSTED)
-  [--max-mapped-bytes <4 x --max-body-bytes>]  OTLP: most bytes of one request's spans with the copies of their
+  [--max-mapped-bytes <2 x --max-body-bytes>]  OTLP: most bytes of one request's spans with the copies of their
                                  resource and scope (README: Limits); more: 413 / RESOURCE_EXHAUSTED
   [--s3 s3://bucket/prefix]      with --dir: the store is also kept in a bucket (README: S3). Each commit is
                                  uploaded; an empty --dir starts from the bucket. Keys and region: the usual
@@ -465,7 +466,7 @@ fn parse_args() -> Result<Args, String> {
         mask: None,
         pieces: false,
         min_free: None,
-        max_body: 16 << 20,
+        max_body: magpie_server::MAX_BODY,
         max_spans: magpie_server::MAX_SPANS,
         max_mapped: None,
         allowed_hosts: Vec::new(),

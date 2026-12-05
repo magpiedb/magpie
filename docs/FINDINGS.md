@@ -7322,3 +7322,60 @@ More tests: `a_merge_that_has_ended_gives_its_room_back` (`merge.rs`, the rule a
 - A server with `--s3` as the writer is not opened again by itself. The Node and Python packages have the default reserve and the error `DISK_FULL`; they have no option for the reserve and no `health()` yet.
 - No `statvfs` (Windows), or a volume that reports a size of 0: no reserve.
 - The number of spans that a store takes before a disk is full is not the same in two runs (it depends on when the commits land): no test asserts it.
+
+## F-anu87. An OpenTelemetry SDK's full batch of model calls is taken with the default flags: the body limit is 64 MiB, the OTLP spec's default; a body over the limit is read to its end over HTTP, so its client gets the 413
+
+ANU-87, 2026-12-05, branch `t3/anu87-sdk-batch` from `main` `4ac8f75`. Seen first by the launch proof (branch `t3/launch-proof-campaign`, rows L1c and L1d of its `docs/launch-proof.md`).
+
+**Seen to fail first** (`crates/server/tests/sdk_batch.rs`, `results/anu87-sdk-batch/red-on-4ac8f75.txt`). The test starts the real binary with `--dir` and nothing else, and sends one export as an SDK makes it with its defaults: 512 spans (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`), each a model call of the GenAI conventions with 50,000 bytes of made-up text in its messages (40,000 in, 10,000 out, with line breaks and quotes). The export is 26,007,249 bytes as protobuf and 26,571,445 bytes as JSON (the gRPC message 26,007,232). On `4ac8f75` (with only the constant `MAX_BODY` added to `lib.rs` so that the test file compiles; `main.rs` as it was): OTLP/HTTP protobuf `413 body is larger than 16777216 bytes`, OTLP/HTTP JSON the same, OTLP/gRPC `ResourceExhausted TOO_LARGE`; 0 of 1,536 spans stored. The OTLP spec says a client does not send a 413 again (nor `RESOURCE_EXHAUSTED` with no `RetryInfo`): every full batch of such spans was lost. After: `200` three times, 1,536 of 1,536 spans stored, each read back whole (`GET /v1/traces/{id}/spans/{span}`, the input and the output as the mapping writes them).
+
+**The evidence for the new default** (read on 2026-12-05):
+
+| source | default |
+|---|---|
+| The OTLP spec (opentelemetry-proto `docs/specification.md`, commit `0836b74`): "The server implementations typically enforce a default incoming message size limit of 4 MiB. However, it is RECOMMENDED to use 64 MiB as the default limit"; for OTLP/HTTP "It is RECOMMENDED to use 64 MiB as the default limit. ... the server MUST respond with `HTTP 413 Content Too Large`"; for a client too: 64 MiB, and over it "the client MUST NOT make the request" | 64 MiB, gRPC message and HTTP body, after decompression |
+| OTel Collector `config/confighttp/server.go` (main, `9768c4a`): `defaultMaxRequestBodySize = 20 * 1024 * 1024`, used when `max_request_body_size` is 0 | 20 MiB, OTLP/HTTP |
+| OTel Collector `config/configgrpc/configgrpc.go`: `MaxRecvMsgSize` is set only when `max_recv_msg_size_mib` is above 0; grpc-go `server.go`: `defaultServerMaxReceiveMessageSize = 1024 * 1024 * 4` | 4 MiB, OTLP/gRPC |
+| The SDK configuration spec: `OTEL_BSP_MAX_EXPORT_BATCH_SIZE` 512, `OTEL_BSP_MAX_QUEUE_SIZE` 2048 | 512 spans per export |
+| The Collector's batch processor (its README; deprecated for traces): `send_batch_size` 8192, `send_batch_max_size` 0 (no limit) | 8,192 spans |
+
+So a Collector with its own defaults refuses this batch too (it is above 20 MiB and 4 MiB). The spec's default takes it, and a client that follows the spec never sends more than 64 MiB. Chosen: 64 MiB (D-anu87).
+
+**Counted** (`tests/budget_alloc.rs`, a counting allocator, release build; `results/anu87-sdk-batch/budget-alloc.txt`): the same spans, built by the test's own JSON writer.
+
+| body | bytes | counted by `budget` | real decode, peak |
+|---|---|---|---|
+| OTLP/JSON, 512 spans of 50 KB | 25,626,967 | 105,454,569 (4.1 x) | 25,451,398 |
+| OTLP/JSON, the same spans up to 64 MiB | 67,019,569 | 275,771,082 (4.1 x) | 66,637,606 |
+| OTLP/protobuf, 512 spans of 50 KB | 25,044,646 | 25,746,334 (1.0 x) | 25,388,394 |
+| OTLP/protobuf, up to 64 MiB | 65,494,669 | 67,325,589 (1.0 x) | 66,578,567 |
+
+Each is under the default budget of 512 MiB: a body of such spans at the new limit is never refused for ever by `DECODE_TOO_LARGE`, so `--ingest-memory-mb` stays. Small spans count more per byte (HTTP spans 13.2, DB spans 15.8, 40 small attributes 20.5 times their JSON), and fit the budget up to about 38, 32 and 25 MiB of JSON: each of these is above the old limit of 16 MiB, so no body that was taken before is refused now.
+
+**Measured: the memory of 16 writes at once** (the ignored test `memory_of_16_exports_at_once`, `results/anu87-sdk-batch/memory-16-at-once-final.jsonl`; the peak memory footprint of the server from `/usr/bin/time -l`, not RSS; the server's defaults, `--durability disk`; 16 clients send at one moment; one run per case; this Mac, Apple M5, 24 GB, macOS 26, with other builds running, load about 10). Before the body drop: the first run, on the code before the HTTP path dropped its body after the decode (`memory-16-at-once-run1-before-body-drop.jsonl`).
+
+| 16 at once, each | answers | peak footprint | before the body drop |
+|---|---|---|---|
+| nothing (idle) | | 18,219,536 | 18,006,544 |
+| an SDK batch, OTLP/HTTP protobuf (26.0 MB) | `200` x 16 | 1,257,621,040 | 1,596,032,896 |
+| an SDK batch, OTLP/HTTP JSON (26.6 MB) | `200` x 16 | 1,036,240,408 | 1,060,390,232 |
+| an SDK batch, OTLP/gRPC | `200` x 16 | 1,228,998,312 | 1,300,285,096 |
+| 50 KB spans up to 64 MiB, OTLP/HTTP protobuf | `200` x 16 | 2,727,119,608 | 3,106,589,624 |
+| 50 KB spans up to 64 MiB, OTLP/HTTP JSON | `200` x 16 | 1,979,189,384 | 1,942,456,288 |
+| a small request (130 to 160 KB: one resource text of 100 KB, copied into each small span) that maps to the new `--max-mapped-bytes` of 128 MiB | `200` x 16 | 5,608,265,440 | 5,472,654,736 |
+| the same up to 64 MiB (`--max-mapped-bytes 67108864`, the old default) | `200` x 16 | 2,831,764,672 | 2,788,887,696 |
+
+- The HTTP path held the body of a request until its write ended (gRPC did not: tonic drops its message before `export`). Dropping it after the decode took the protobuf cases from 1.60 to 1.26 GB and from 3.11 to 2.73 GB (one run each: a direction, not a measure of the gain).
+- JSON peaks lower than protobuf: its count (4.1 times the body) lets about 4 SDK batches decode at once, and the others wait with only their bodies.
+- The mapped spans are not in the decode budget (D261 caps each request, not their sum): 16 requests of 130 to 160 KB took the server to 5.6 GB with the new cap and to 2.8 GB with the old one, about 2.6 times their mapped bytes. No SDK sends such a request (a resource of 100 KB); it goes to ANU-81 (the fix: count the mapped bytes in the budget, before the copy). The cap of 2 x the body doubles it; 4 x 64 MiB would be 4 GiB of mapped spans for 16 requests (not run: this laptop is shared).
+- A run in between (its file was not kept) made each request after the start signal, on a busy machine: 4 of 16 SDK batches over HTTP protobuf got `503 BODY_TIMEOUT` (the body was not in after 60 s; OTLP clients send a 503 again), and the peak was 1.21 GB with 12 accepted. The tool now makes every request before the start.
+
+**A body over the limit (HTTP).** Before, the server answered 413 without reading the body, and hyper (1.13, `poll_drain_or_close_read`) reads no more of a body that nobody reads: it closed the connection after the answer while the client was still sending. Test `a_body_over_the_limit_gets_its_413_after_it_is_sent_whole` (a client that sends its whole body, then reads; 32 MiB over a limit of 1 MiB): on `4ac8f75` the send failed (`Broken pipe` in one run, `Connection reset by peer` in the next; on this Mac the 413 could still be read after it; the launch proof's reqwest client got no answer in 3 of 13). After (`Drain`): the whole body is sent and the 413 comes, with a length and in chunks; a body 99 MiB over the limit is not read (the send fails: the bound holds); a request with `Expect: 100-continue` gets the 413 at once and no `100 Continue`.
+
+**Limits.**
+- One Mac. Linux was not run: neither the memory nor what a reset does to an answer that has arrived there.
+- Each memory number is one run, on a machine with other builds. Two runs of a case that the body drop does not change differed by up to 6% (gRPC: 1.30 and 1.23 GB). Not measured: gzip bodies at the limit (a body and its decoded copy, before the count), many connections, a Collector in front, times.
+- The JSON count per byte is for this text (ASCII words with quotes and line breaks). A text with many escapes counts more per byte, and is refused by the budget at a smaller size.
+- The drain reads at most 64 MiB over the limit (or the limit, if larger), with no place in the queue of writes: up to `--max-connections` drains at once, each within `--body-timeout`. It does not run for gRPC (HTTP/2 ends the one stream and its answer arrives).
+- With 64 MiB bodies, a body must arrive in `--body-timeout` (60 s): about 9 Mbit/s for a full body. A slower link gets `503 BODY_TIMEOUT`, again and again: raise `--body-timeout`.
+- With the default flags no request that was taken before is refused now (the body limit and the mapped cap went up; the budget and the span cap are the same). A server started with its own `--max-body-bytes` gets 2 times it as its mapped cap, half of the old 4 times: such a server that needs the old cap sets `--max-mapped-bytes`.
