@@ -44,6 +44,17 @@ case "$LANE" in
   *) echo "LANE must be pinned or latest" >&2; exit 2 ;;
 esac
 export LANE
+# An untimed run (FAIR_UNTIMED=1) never writes into results/ (review F3 of 926e036): its result files would replace timed
+# ones of the same name there, and bench/report.mjs reads no manifest. It needs its own RESULTS, outside results/ (the
+# path resolved, links followed, so results/../results or a link into it is refused too).
+if [ "${FAIR_UNTIMED:-0}" = 1 ]; then
+  [ -n "${RESULTS:-}" ] || { echo "FAIR_UNTIMED=1 needs RESULTS=<an absolute folder outside results/>" >&2; exit 2; }
+  node -e 'const p = require("path"), fs = require("fs");
+    const real = x => { let a = p.resolve(x); const rest = []; while (!fs.existsSync(a)) { rest.unshift(p.basename(a)); a = p.dirname(a); } return p.join(fs.realpathSync(a), ...rest); };
+    const r = real(process.argv[1]), res = real(process.argv[2]);
+    process.exit(r === res || r.startsWith(res + p.sep) ? 1 : 0);' "$RESULTS" "$ROOT/results" \
+    || { echo "FAIR_UNTIMED=1: RESULTS ($RESULTS) is under results/: use a folder outside it" >&2; exit 2; }
+fi
 export RESULTS=${RESULTS:-$DEFAULT_RESULTS}
 case "$RESULTS" in /*) ;; *) echo "RESULTS must be an absolute path" >&2; exit 2 ;; esac
 mkdir -p "$RESULTS"
@@ -217,6 +228,13 @@ nodocker() {
 
 docker_part() {
   docker_freeze
+  # A timed run needs Docker to itself (review F1 of 926e036): another session's container takes CPU and memory from a
+  # rival's timed step. Its own containers are gone after each step (after_step), so none may run at the start. A Docker
+  # that cannot be asked is refused too. An untimed check of answers may share Docker.
+  if [ "${FAIR_UNTIMED:-0}" != 1 ]; then
+    others=$(docker ps -q) || { echo "docker ps failed: no proof that no other container runs" >&2; exit 2; }
+    [ -z "$others" ] || { echo "$(echo $others | wc -w | tr -d ' ') other container(s) run on this Docker: a timed run needs Docker to itself (Rule 2)" | tee -a "$LOG" >&2; exit 2; }
+  fi
   # The lane must fit the Docker VM (bench/lane.sh): a limit above the VM is refused by Docker, so check it here first.
   vm=$(docker info -f '{{.NCPU}} {{.MemTotal}}')
   set -- $vm

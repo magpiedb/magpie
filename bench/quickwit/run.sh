@@ -52,19 +52,11 @@ INDEXED=$(sed -nE 's/^Indexed ([0-9,]+) documents in .*/\1/p' "$LOG" | tr -d ,)
 DISK=$(( $(du -sk "$STORE/indexes/spans" | cut -f1) * 1024 ))   # the legacy disk_bytes, as before
 SPLITS=$(ls "$STORE/indexes/spans" | grep -c '\.split$')
 
-# Every span searchable: a count of all spans answers the truth's count (at most 120 s, then fail: no endless wait).
-# readyz is not enough: right after a start, readyz (and /api/v1/cluster) said ready while every search failed for
-# 0.8 s with "no available searcher nodes in the cluster" (probe of 2026-12-05 on dev; the searcher pool fills later),
-# and all 64 query runs of the dev step failed after the restart of `rest`. So this wait runs after BOTH starts.
-wait_searchable() {
-  GOT=
-  for _ in $(seq 1 600); do
-    GOT=$(curl -s -XPOST 127.0.0.1:7280/api/v1/spans/search -H 'content-type: application/json' -d '{"query":"*","max_hits":0}' | node -p 'JSON.parse(require("fs").readFileSync(0)).num_hits' 2>/dev/null || true)
-    [ "$GOT" = "$WANT" ] && return 0
-    sleep 0.2
-  done
-  echo "searchable spans: '$GOT', truth says $WANT" >&2; exit 1
-}
+# Ready for the timed queries, after BOTH starts (bench/quickwit/wait.mjs, at most 120 s): every span searchable (a count
+# of all spans answers the truth's count, from split metadata), then a searcher in the pool (the same count with a start
+# time after all data: no split opened, but jobs assigned). readyz is not enough: after the restart of `rest` it said
+# ready while every search failed for 0.8 s, and all 64 query runs of the dev step failed (2026-12-05).
+wait_searchable() { node "$DIR/wait.mjs" "http://127.0.0.1:7280" "$WANT" 120 || exit 1; }
 
 # 2. query in a new server process; wait until every span is searchable.
 start_server

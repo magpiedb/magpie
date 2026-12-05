@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DISK_CONTRACT, STOP_SECONDS, atRest } from './fair-disk.mjs';
+import { GATE_DEFAULTS } from './fair-quiet.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 export const QUERY_IDS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8'];
@@ -117,7 +118,9 @@ export const begin = (profile, dir, planned, { dataDir = path.join(ROOT, 'data',
     keep_stores: process.env.KEEP_STORES === '1',
     untimed: process.env.FAIR_UNTIMED === '1', // a check of answers only (bench/run-fair.sh): never publishable
     heavy_wrap: process.env.FAIR_HEAVY_WRAP || null, // a command each build and step ran under (bench/run-fair.sh), e.g. a heavy-job slot
-    quiet_gate: { max_load: Number(process.env.FAIR_MAX_LOAD ?? 12), min_free_pct: Number(process.env.FAIR_MIN_FREE ?? 40) }, // bench/fair-quiet.mjs
+    // bench/fair-quiet.mjs: the limits of this run; a timed run with other limits than GATE_DEFAULTS is not publishable
+    quiet_gate: { max_load: Number(process.env.FAIR_MAX_LOAD ?? GATE_DEFAULTS.max_load), timed_max_load: Number(process.env.FAIR_TIMED_MAX_LOAD ?? GATE_DEFAULTS.timed_max_load),
+      min_free_pct: Number(process.env.FAIR_MIN_FREE ?? GATE_DEFAULTS.min_free_pct) },
     required_inputs: required, inputs, config_sha256: configHash, configs, planned,
   };
   fs.mkdirSync(dir, { recursive: true });
@@ -268,8 +271,14 @@ export const finish = (profile, dir, opts = {}) => {
   // Records that are not a planned step: the runner's own checks. Every check the plan needs must be there and passed
   // (review RB3: an absent record is not a clean one); any other failed runner record counts too.
   const runner = own.filter(r => !m.planned.includes(r.step)).map(r => ({ step: r.step, code: r.code }));
+  // A timed run on a quiet machine only (review F1 of 926e036): no heavy-job wrapper (it means other sessions run), and the
+  // gate's timed limits as GATE_DEFAULTS (a load under 2, free memory over 40%); each step's own reading is checked below.
+  const qg = m.quiet_gate;
+  const gateChanged = !qg || qg.timed_max_load !== GATE_DEFAULTS.timed_max_load || qg.min_free_pct !== GATE_DEFAULTS.min_free_pct;
   const runnerBad = [
     ...(m.untimed ? [{ step: 'run', code: 'UNTIMED' }] : []),
+    ...(!m.untimed && m.heavy_wrap ? [{ step: 'run', code: 'HEAVY_WRAP' }] : []),
+    ...(!m.untimed && gateChanged ? [{ step: 'run', code: 'QUIET_GATE_CHANGED' }] : []),
     ...requiredRunnerChecks(m).flatMap(({ step, ok }) => {
       const got = runner.filter(r => r.step === step);
       return !got.length ? [{ step, code: 'MISSING_RUNNER_CHECK' }] : got.filter(r => !ok.includes(r.code));
@@ -290,6 +299,13 @@ export const finish = (profile, dir, opts = {}) => {
     if (!rec) { out.codes.push('NOT_RUN'); return out; }
     if (rec.code === 'SKIPPED') { out.codes.push('SKIPPED'); return out; }
     if (rec.code !== 'OK') out.codes.push(rec.code);
+    // The load the gate read just before this step started (bench/fair-step.mjs `gate`): a timed step needs one under the
+    // timed limit; a step with no reading is not shown to have started on a quiet machine.
+    if (!m.untimed) {
+      out.gate = rec.gate ?? null;
+      if (!rec.gate || !Number.isFinite(rec.gate.load)) out.codes.push('NO_GATE_RECORD');
+      else if (!(rec.gate.load < GATE_DEFAULTS.timed_max_load)) out.codes.push('BUSY_AT_START');
+    }
     const p = path.join(dir, file);
     if (!fs.existsSync(p)) { out.codes.push('MISSING_RESULT'); return out; }
     let r;
