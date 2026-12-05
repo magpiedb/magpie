@@ -1,0 +1,7 @@
+running 1 test
+test a_store_of_another_build_with_such_a_record_opens ... Error: InvalidQuery("text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. Make the first or the last piece longer, or search one piece alone")
+failures:
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.03s
+error: test failed, to rerun pass `-p magpiedb --test refused_delete`
+exit status of cargo: 101

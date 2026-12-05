@@ -1,0 +1,17 @@
+crates/server/tests/disk_full.rs (the four tests with no new flag) on crates/core/src, crates/server/src and bindings of 22e20b3:
+running 4 tests
+test a_delete_and_a_purge_make_room_on_a_full_disk ... FAILED
+test a_full_disk_refuses_writes_and_the_server_writes_again_when_there_is_room ... FAILED
+test a_server_killed_while_its_disk_is_nearly_full_starts_with_every_accepted_span ... FAILED
+test a_server_starts_on_a_full_disk_reads_and_writes_again_when_there_is_room ... FAILED
+thread 'a_delete_and_a_purge_make_room_on_a_full_disk' (7880809) panicked at crates/server/tests/disk_full.rs:482:5:
+a delete on the full disk: 503 {"error":"io: the store's writer failed earlier: index: Internal error: 'No space left on device (os error 28)'"}
+thread 'a_full_disk_refuses_writes_and_the_server_writes_again_when_there_is_room' (7883624) panicked at crates/server/tests/disk_full.rs:223:5:
+assertion `left != right` failed: /healthz says "ok\n" while every write is refused
+thread 'a_server_killed_while_its_disk_is_nearly_full_starts_with_every_accepted_span' (7885916) panicked at crates/server/tests/disk_full.rs:417:5:
+the first refused write: 503 {"code":14,"message":"io: an append to <mnt>/store/wal/00000000000000000001.log failed (No space left on device (os error 28)); a part of the record can be in the file"}
+thread 'a_server_starts_on_a_full_disk_reads_and_writes_again_when_there_is_room' (7888330) panicked at crates/server/tests/disk_full.rs:263:59:
+the server did not start on the full disk: (Ok(ExitStatus(unix_wait_status(256)))) magpie-server: cannot open store <mnt>/store: index: An error occurred in a thread: 'An index writer was killed.. A worker thread encountered an error (io::Error most likely) or panicked.'
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 5 filtered out; finished in 32.31s
+error: test failed, to rerun pass `-p magpie-server --test disk_full`
+exit status of cargo: 101

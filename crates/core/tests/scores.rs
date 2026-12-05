@@ -405,7 +405,10 @@ fn child_store(var: &str) -> Result<Option<Store>> {
 /// drops its store and opens it again in that moment is refused ("another writer has this store open"):
 /// `old_scores_stay_valid` failed that way once in a run with `pieces-default` (2026-12-03). So, as in
 /// `tests/references.rs`: a child starts while no other test of this file runs (`run_child` takes `CHILDREN` alone),
-/// and every other test holds `together` from its first line to its end.
+/// and every other test holds `together` from its first line to its end. A test that starts a child holds `together`
+/// too, from the end of its child to the end of its work on the store: with no hold there, the child of another test
+/// started while this one had its store open, and its second open was refused (seen once, 2026-12-05, in
+/// `crash_between_the_two_commits_of_a_drop_with_session_scores`, in a run with `pieces-default`).
 static CHILDREN: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 fn together() -> std::sync::RwLockReadGuard<'static, ()> {
@@ -469,6 +472,7 @@ fn crash_between_the_two_commits_with_scores() -> Result<()> {
     for durability in ["none", "os", "disk"] {
         let d = dir(&format!("between-{durability}"));
         run_child("crash_between_the_two_commits_with_scores_child", "MAGPIE_SCORES_CHILD_DIR", &d, durability)?;
+        let _together = together();
         let st = Store::open(&d, manual())?;
         let (first, second) = (stored(first_scores()), stored(second_scores()));
         let all = |v: Vec<Score>| -> Vec<serde_json::Value> { v.into_iter().map(|s| json!(s)).collect() };
@@ -511,6 +515,7 @@ fn crash_between_the_two_commits_of_a_drop_with_session_scores() -> Result<()> {
     for durability in ["none", "os", "disk"] {
         let d = dir(&format!("drop-between-{durability}"));
         run_child("crash_in_a_drop_with_session_scores_child", "MAGPIE_SCORES_DROP_CHILD_DIR", &d, durability)?;
+        let _together = together();
         let st = Store::open(&d, manual())?;
         check_retention(&st, &format!("{durability}: after the repair"));
         st.close()?;
@@ -540,6 +545,7 @@ fn crash_between_the_two_commits_of_a_delete_with_session_scores() -> Result<()>
     for durability in ["none", "os", "disk"] {
         let d = dir(&format!("delete-between-{durability}"));
         run_child("crash_in_a_delete_with_session_scores_child", "MAGPIE_SCORES_DELETE_CHILD_DIR", &d, durability)?;
+        let _together = together();
         for what in ["after the repair", "after a reopen"] {
             let st = Store::open(&d, manual())?;
             assert_eq!((st.span_count(), st.trace_count()), (4, 3), "{durability}: {what}");

@@ -1,0 +1,168 @@
+name: server-release
+# The downloads of magpie-server (docs/RELEASE.md, step 6). Manual runs only.
+# By default (publish=false, a dry run from any branch or tag) it builds, tests and keeps everything as workflow
+# artifacts: the 4 archives (macOS arm64 and x64, Linux x64 and arm64) and the 2 Docker images (amd64, arm64).
+# With "publish" set, and only from the release tag v<version> (checked before any build and again on the files), the
+# last job uploads the archives and SHA256SUMS to the DRAFT GitHub Release of that tag and pushes the image to
+# ghcr.io/intojhanurag/magpie-server with the tags <version> and latest. Every step is in .github/server-release.sh,
+# so a person can run it the same way.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Upload to the draft GitHub Release and push to ghcr.io: only from the release tag v<version> (docs/RELEASE.md)"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: server-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  # publish=true only from the release tag refs/tags/v<version>, <version> the one of magpie-server: checked here,
+  # before any build, and again in the job `publish` on the files.
+  release_ref:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - if: inputs.publish
+        run: .github/server-release.sh ref "$GITHUB_REF"
+      - if: ${{ !inputs.publish }}
+        run: echo "A dry run of $GITHUB_REF (publish=false), nothing is uploaded or pushed"
+      # The publish gate refuses what it must (a branch, another version, a missing or wrong archive, a binary of
+      # another CPU, a newer glibc or macOS, no strip, a test feature): its cases.
+      - run: .github/server-release.sh --self-test
+  # Each binary is built on its own system (no emulation) and run there from its archive, in a new folder.
+  build:
+    needs: release_ref
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
+          # GitHub's last x86_64 macOS image (github.blog/changelog/2025-09-19-github-actions-macos-13-runner-image-is-closing-down).
+          - { platform: macos-x64, os: macos-15-intel, target: x86_64-apple-darwin }
+          # glibc 2.17 (cargo zigbuild), not musl: one binary for most Linux systems since 2014 (CentOS 7 has 2.17; the
+          # npm and PyPI packages have the same floor), with the glibc allocator that every benchmark of Magpie ran
+          # on (musl's allocator was never measured here). Alpine (musl): the Docker image.
+          - { platform: linux-x64, os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { platform: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
+        with:
+          targets: ${{ matrix.target }}
+      # zig links against the glibc 2.17 symbols. Both pinned: the versions the release was checked with.
+      - if: runner.os == 'Linux'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet cargo-zigbuild==0.24.1 ziglang==0.17.1
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+      # A release must not have a test feature of magpiedb: the manifests, and the mark in the binary. `pack` refuses
+      # a binary of another CPU, not stripped, or that needs a newer glibc (2.17) or macOS (11.0).
+      - run: |
+          bin=$(.github/server-release.sh build ${{ matrix.platform }} | tail -1)
+          .github/release-check.sh --manifests "$bin"
+          .github/server-release.sh pack ${{ matrix.platform }} "$bin" out
+      # Unpack into a new folder, start, send a trace, find it, the viewer, stop, restart with the data.
+      - run: .github/server-release.sh test out/magpie-server-*-${{ matrix.platform }}.tar.gz
+      # The same in CentOS 7, a system with glibc 2.17: the oldest the release promises.
+      - if: runner.os == 'Linux'
+        run: |
+          name=$(basename out/magpie-server-*-${{ matrix.platform }}.tar.gz .tar.gz)
+          mkdir "$RUNNER_TEMP/old" && tar -xzf "out/$name.tar.gz" -C "$RUNNER_TEMP/old"
+          docker run --rm -v "$RUNNER_TEMP/old:/old:ro" -v "$PWD/.github:/gh:ro" centos:7 sh /gh/server-release.sh smoke "/old/$name/magpie-server"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: magpie-server-${{ matrix.platform }}
+          if-no-files-found: error
+          path: out/*.tar.gz
+  # The image of each CPU is built on its own system from the release binary (Dockerfile, BINARY=release), tested, and
+  # kept as a file: `publish` pushes these very images (the same layers), nothing is built again.
+  docker:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, platform: linux-x64, os: ubuntu-latest }
+          - { arch: arm64, platform: linux-arm64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: magpie-server-${{ matrix.platform }}
+          path: out
+      - run: |
+          v=$(.github/server-release.sh version)
+          mkdir -p dist/docker/linux-${{ matrix.arch }}
+          tar -xzf "out/magpie-server-$v-${{ matrix.platform }}.tar.gz" -C dist/docker/linux-${{ matrix.arch }} --strip-components=1
+          docker build --build-arg BINARY=release --label "org.opencontainers.image.version=$v" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "magpie-server:$v-${{ matrix.arch }}" .
+          docker image ls "magpie-server:$v-${{ matrix.arch }}"
+          .github/server-release.sh image-test "magpie-server:$v-${{ matrix.arch }}"
+          mkdir image
+          docker image inspect -f '{{json .RootFS.Layers}}' "magpie-server:$v-${{ matrix.arch }}" > image/layers-${{ matrix.arch }}
+          docker save "magpie-server:$v-${{ matrix.arch }}" | gzip > image/image-${{ matrix.arch }}.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: magpie-server-image-${{ matrix.arch }}
+          if-no-files-found: error
+          path: image/*
+  publish:
+    if: inputs.publish
+    needs: [release_ref, build, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the archives go to the draft GitHub Release
+      packages: write # the image goes to ghcr.io
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: magpie-server-linux-*
+          path: release
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: magpie-server-macos-*
+          path: release
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: magpie-server-image-*
+          path: image
+          merge-multiple: true
+      # Again, on what goes up: the run is of the tag v<version>, and the files are the 4 archives of that version.
+      - run: .github/server-release.sh sums release && .github/server-release.sh check "$GITHUB_REF" release
+      # Only into a draft release, made by hand before this run: the release is public only when Anurag publishes it.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft) || { echo "No GitHub Release $GITHUB_REF_NAME: make the draft first (docs/RELEASE.md, step 6)"; exit 1; }
+          [ "$draft" = true ] || { echo "The release $GITHUB_REF_NAME is published already: this run changes only a draft"; exit 1; }
+          gh release upload "$GITHUB_REF_NAME" release/*.tar.gz release/SHA256SUMS --clobber
+      # The tested images: each must have the layers it had in its test (content hashes, the same in every image
+      # store), then one tag per CPU and the two shared tags.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(.github/server-release.sh version)
+          repo=ghcr.io/intojhanurag/magpie-server
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for arch in amd64 arm64; do
+            gunzip -c "image/image-$arch.tar.gz" | docker load
+            [ "$(docker image inspect -f '{{json .RootFS.Layers}}' "magpie-server:$v-$arch")" = "$(cat "image/layers-$arch")" ] || { echo "the image of $arch is not the tested one"; exit 1; }
+            docker tag "magpie-server:$v-$arch" "$repo:$v-$arch"
+            docker push "$repo:$v-$arch"
+          done
+          docker buildx imagetools create -t "$repo:$v" -t "$repo:latest" "$repo:$v-amd64" "$repo:$v-arm64"
+          docker buildx imagetools inspect "$repo:$v"

@@ -1,0 +1,36 @@
+crates/core/tests/limit.rs on the code of b9badbd (the full-disk branch merged with main 8158ea6: gate 5 is in) with ONE line changed, the rule of main before D322:
+in crates/core/src/store/delete.rs, `Err(why @ Error::InvalidQuery(_)) => {` became `Err(why @ Error::InvalidQuery(_)) if false => {`, so a query that is refused at its turn is a failure of the writer again.
+cargo test --release -p magpiedb --no-fail-fast --test limit -- --test-threads=2   (exit 101)
+
+running 16 tests
+test a_delete_by_filter_gives_the_error_of_the_limit ... ok
+test a_contains_walks_each_word_list_once ... ok
+test a_refused_delete_by_filter_leaves_a_store_that_opens ... ok
+test a_delete_that_the_limit_refuses_at_its_turn_is_an_answer_in_both_stores ... FAILED
+test deleted_pointer_matches_by_the_real_writer ... ok
+test deleted_matches_and_the_refusal ... ok
+test every_call_gives_the_error_of_the_limit ... ok
+test not_through_deleted_pointer_matches ... ok
+test the_cap_never_stops_a_long_lowercased_word ... ok
+test the_limit_depends_on_the_segments ... ok
+test the_limit_is_asked_where_the_text_is_reached ... ok
+test the_limit_counts_the_whole_text_of_a_segment ... ok
+test the_limit_is_the_targets_alone ... ok
+test the_real_writer_keeps_the_limit ... ok
+test validator_cost ... ignored
+test the_own_answer_keeps_its_reservation_while_its_scorer_lives ... ok
+
+failures:
+
+---- a_delete_that_the_limit_refuses_at_its_turn_is_an_answer_in_both_stores stdout ----
+Error: Io(Custom { kind: Other, error: "the store's writer failed earlier: invalid query: text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. Make the first or the last piece longer, or search one piece alone" })
+
+
+failures:
+    a_delete_that_the_limit_refuses_at_its_turn_is_an_answer_in_both_stores
+
+test result: FAILED. 14 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 40.15s
+
+error: test failed, to rerun pass `-p magpiedb --test limit`
+error: 1 target failed:
+    `-p magpiedb --test limit`

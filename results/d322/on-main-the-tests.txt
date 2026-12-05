@@ -1,0 +1,26 @@
+running 9 tests
+test a_delete_in_the_log_that_is_refused_when_it_is_applied_again ... FAILED
+test a_delete_refused_at_its_turn_is_an_answer_and_is_behind_a_commit ... FAILED
+test a_filter_refused_at_the_call_puts_nothing_in_the_log ... FAILED
+test a_process_killed_between_the_log_and_the_turn_opens_again ... FAILED
+test a_store_of_another_build_with_such_a_record_opens ... ignored
+test killed_between_the_log_and_the_turn_child ... ok
+test leave_the_store_of_the_bug ... ignored
+test a_refused_delete_by_filter_leaves_a_store_that_opens ... FAILED
+test no_value_of_a_filter_fails_the_writer ... ok
+failures:
+---- a_delete_in_the_log_that_is_refused_when_it_is_applied_again stdout ----
+thread 'a_delete_in_the_log_that_is_refused_when_it_is_applied_again' (92489431) panicked at crates/core/tests/refused_delete.rs:241:66:
+---- a_delete_refused_at_its_turn_is_an_answer_and_is_behind_a_commit stdout ----
+thread 'a_delete_refused_at_its_turn_is_an_answer_and_is_behind_a_commit' (92489432) panicked at crates/core/tests/refused_delete.rs:115:5:
+---- a_filter_refused_at_the_call_puts_nothing_in_the_log stdout ----
+thread 'a_filter_refused_at_the_call_puts_nothing_in_the_log' (92489511) panicked at crates/core/tests/refused_delete.rs:165:9:
+---- a_process_killed_between_the_log_and_the_turn_opens_again stdout ----
+thread 'a_process_killed_between_the_log_and_the_turn_opens_again' (92489569) panicked at crates/core/tests/refused_delete.rs:241:66:
+---- a_refused_delete_by_filter_leaves_a_store_that_opens stdout ----
+thread 'a_refused_delete_by_filter_leaves_a_store_that_opens' (92489612) panicked at crates/core/tests/refused_delete.rs:142:5:
+a write after the refused delete: Err(Io(Custom { kind: Other, error: "the store's writer failed earlier: invalid query: text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. Make the first or the last piece longer, or search one piece alone" })); the open after it: Err(InvalidQuery("text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. Make the first or the last piece longer, or search one piece alone"))
+failures:
+test result: FAILED. 2 passed; 5 failed; 2 ignored; 0 measured; 0 filtered out; finished in 4.04s
+error: test failed, to rerun pass `-p magpiedb --test refused_delete`
+exit status of cargo: 101

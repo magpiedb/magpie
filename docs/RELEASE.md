@@ -9,10 +9,12 @@ What is published, and where:
 | `magpiedb` (Rust crate, `crates/core`) | crates.io | your machine | `cargo publish` |
 | `magpiedb` (PyPI, `bindings/python`): 4 wheels and the sdist | PyPI | workflow `python-release`, from the tag only | trusted publishing (no token), only after the approval gate of step 0 |
 | `magpiedb-darwin-arm64`, `magpiedb-darwin-x64`, `magpiedb-linux-x64-gnu`, `magpiedb-linux-arm64-gnu`, then `magpiedb` (npm, `bindings/node`) | npm | the tarballs of workflow `node-release`, from your machine | `npm publish <tarball>` |
+| `magpie-server`: 4 archives `magpie-server-<version>-<platform>.tar.gz` (`macos-arm64`, `macos-x64`, `linux-x64`, `linux-arm64`) and `SHA256SUMS` | GitHub Releases | workflow `server-release`, from the tag only | uploaded to the draft release of the tag; public when you publish the draft |
+| `magpie-server` image, amd64 and arm64, tags `<version>` and `latest` | GitHub Container Registry, `ghcr.io/intojhanurag/magpie-server` | workflow `server-release`, from the tag only | `docker push` with the workflow's own token |
 
-Not published: `magpie-server` and `magpie-s3` (`publish = false`; users build the server from source or with the `Dockerfile`), `magpiedb-mastra` (private, never published).
+Not on crates.io: `magpie-server` and `magpie-s3` (`publish = false`): the server is published as the downloads and the image above (step 6). Never published: `magpiedb-mastra` (private).
 
-A version can never be published twice on any of the three registries. A bad release is yanked (step 8) and fixed with the next patch version.
+A version can never be published twice on any of the three registries. GitHub Releases and the image registry would let you replace a file or move a tag: do not, after the release is public. A bad release is yanked (step 9) and fixed with the next patch version.
 
 ## 0. One time: accounts
 
@@ -133,26 +135,84 @@ Check after:
 - `npm view magpiedb optionalDependencies` lists the four at 0.1.0.
 - In a new folder: `mkdir /tmp/try-npm && cd /tmp/try-npm && npm init -y && npm install magpiedb@0.1.0 && node <repo>/bindings/node/scripts/smoke.mjs` prints `smoke: ok`.
 
-## 5. GitHub release
+## 5. The GitHub Release, as a draft
 
 ```sh
-gh release create v0.1.0 --title "Magpie 0.1.0" --notes "See CHANGELOG.md"
+gh release create v0.1.0 --draft --verify-tag --title "Magpie 0.1.0" --notes "See CHANGELOG.md"
+gh release view v0.1.0 --json isDraft,tagName       # {"isDraft":true,"tagName":"v0.1.0"}
 ```
 
-## 6. Update the docs
+A draft is not public. Step 6 puts the server's files into it; you publish it at the end of step 6.
 
-The root `README.md` still says "Nothing is published yet" and builds the packages from the repo: change it to `npm install magpiedb`, `pip install magpiedb` and `cargo add magpiedb`. Change `docs/PRODUCT.md`, `docs/LAUNCH.md` (item 16) and the Linear project.
+## 6. `magpie-server`: the downloads and the Docker image
 
-## 7. After the first release (for 0.2.0)
+Workflow `server-release` (`.github/workflows/server-release.yml`; every step is a command of `.github/server-release.sh`, which a person can run the same way).
+
+**Once, before the release day** (from `main`, a dry run: nothing is uploaded or pushed). It has never run on GitHub: this first run is the first proof of the Linux x64 build and of the amd64 image, and of every build on GitHub's runners. While the repo is private, its 2 macOS jobs count 10 times their minutes (`.github/workflows/ci.yml`).
+
+```sh
+gh workflow run server-release.yml --ref main          # publish=false
+gh run list --workflow server-release.yml --limit 1    # the run id
+gh run watch <run id>
+```
+
+Every job must pass. What they do:
+
+- `release_ref`: the cases of the publish gate (`.github/server-release.sh --self-test`); with `publish=true`, it also stops the run unless it is of the tag `refs/tags/v<version>`, `<version>` the one of `magpie-server`.
+- `build` (4): each binary on its own system (`macos-latest`, `macos-15-intel`, `ubuntu-latest`, `ubuntu-24.04-arm`), symbols stripped. `macos-15-intel` is GitHub's last x86_64 macOS image (<https://github.blog/changelog/2025-09-19-github-actions-macos-13-runner-image-is-closing-down/>); `ubuntu-24.04-arm` works in private repos since 2026-01-29 (<https://github.blog/changelog/2026-01-29-arm64-standard-runners-are-now-available-in-private-repositories>). Linux: `cargo zigbuild` for glibc 2.17 (most Linux systems since 2014; the same floor as the npm and PyPI packages). The check for a test feature, then the archive (`pack` refuses a binary of another CPU, not stripped, one that needs a newer glibc or macOS 11.0+, or an arm64 macOS one without its code signature). Then `test`: unpack into a new folder, `--version` must name the version of the archive, start, send a trace, find it, the viewer, stop with SIGTERM (exit 0), start again with the data. On Linux the same again in CentOS 7 (glibc 2.17).
+- `docker` (2): the image of each CPU on its own system from the release binary (`--build-arg BINARY=release`), then `image-test`: the user is the numbers `10001:10001` (named `magpie`; Kubernetes `runAsNonRoot` needs numbers) and owns `/data`, the health check passes, a trace is stored and found, `docker stop` ends with 0, the data is still there after a restart, and the health check passes with TLS on another port. The image is kept as a file for `publish`.
+
+**On the release day**, after step 5:
+
+```sh
+gh workflow run server-release.yml --ref v0.1.0 -f publish=true    # the TAG, never a branch: a branch is refused
+gh run list --workflow server-release.yml --limit 1
+gh run watch <run id>
+```
+
+The job `publish` checks again (the tag; the 4 archives of the version and nothing else; `SHA256SUMS`; the layout, CPU, glibc or macOS floor and test-feature mark of each binary), refuses a release that is not a draft, uploads the 4 archives and `SHA256SUMS` to the draft, then pushes the tested images (the same layers as in their test) as `ghcr.io/intojhanurag/magpie-server:0.1.0-amd64` and `-arm64`, and the tags `0.1.0` and `latest` for both CPUs.
+
+Check, then make it public:
+
+```sh
+gh release view v0.1.0 --json assets --jq '[.assets[].name]'    # the 4 archives and SHA256SUMS
+mkdir /tmp/try-server && cd /tmp/try-server && gh release download v0.1.0 -R intojhanurag/magpie
+shasum -a 256 -c SHA256SUMS                                     # 4 lines "OK"
+tar -xzf magpie-server-0.1.0-macos-arm64.tar.gz && "$REPO/.github/server-release.sh" smoke magpie-server-0.1.0-macos-arm64/magpie-server
+```
+
+It ends with `server-release: smoke of ... passed`. (`$REPO`: the folder of this repo.)
+
+1. The first release only: GitHub makes a new image package private ("When you first publish a package, the default visibility is private", <https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility>, read 2026-12-04). On GitHub: your profile > Packages > `magpie-server` > Package settings > Change visibility > Public. In the same settings, check that the package is connected to the repository `intojhanurag/magpie` (the image has the label `org.opencontainers.image.source`).
+2. Check as a stranger, without your login:
+
+   ```sh
+   docker logout ghcr.io
+   docker pull ghcr.io/intojhanurag/magpie-server:0.1.0
+   docker buildx imagetools inspect ghcr.io/intojhanurag/magpie-server:0.1.0     # linux/amd64 and linux/arm64
+   "$REPO/.github/server-release.sh" image-test ghcr.io/intojhanurag/magpie-server:0.1.0
+   ```
+
+   It ends with `server-release: image-test of ... passed`.
+3. Publish the release: `gh release edit v0.1.0 --draft=false --latest`. Then the links of `docs/guide/quick-start.md` ("Download") work: try its commands once.
+
+If the workflow stops before `publish`: nothing went out; fix, and run it again. If `publish` stops after the upload: the release is still a draft, the run can be repeated (`--clobber` replaces the files of a draft only).
+
+## 7. Update the docs
+
+The root `README.md` still says "Nothing is published yet" and builds the packages from the repo: change it to `npm install magpiedb`, `pip install magpiedb` and `cargo add magpiedb`. In `docs/guide/quick-start.md` ("Download"), `crates/server/README.md` ("Docker") and `docs/guide/operations.md`, remove "Release 0.1.0 is not out yet". Change `docs/PRODUCT.md`, `docs/LAUNCH.md` (item 16) and the Linear project.
+
+## 8. After the first release (for 0.2.0)
 
 - npm: trusted publishing needs packages that exist. On npmjs.com, for each of the 5 packages: Settings > Trusted Publisher > GitHub Actions, repository `intojhanurag/magpie`, workflow `node-release.yml`. It needs npm 11.5.1 or newer and Node 22.14 or newer in the workflow, `permissions: id-token: write`, and a public repository for provenance. Then a publish job can go into `node-release.yml`, as in `python-release.yml`.
 - crates.io also has trusted publishing; `cargo publish` from your machine works without it.
 
-## 8. A bad release
+## 9. A bad release
 
 - crates.io: `cargo yank --version 0.1.0 magpiedb` (new projects cannot pick it; old lock files still can).
 - PyPI: the project page > Manage > the release > Options > Yank.
 - npm: `npm deprecate magpiedb@0.1.0 "<reason>"` (and the four platform packages). `npm unpublish` works only in the first 72 hours, and the version number can never be used again.
+- `magpie-server`: say it at the top of the release notes (`gh release edit v0.1.0 --notes ...`), and do not replace its files. The image: leave `0.1.0`; `latest` moves to 0.1.1 with its release.
 - Then fix, and release 0.1.1 from step 1.
 
 ## What was checked (2026-12-04, macOS arm64, branch of launch item 14)
@@ -184,3 +244,26 @@ Nothing was published, no tag was pushed, no workflow was run on GitHub. The two
 | PyPI | the classifiers against `trove-classifiers` 2026.9.21.13 | all 9 valid |
 
 Not checked here: the Linux binaries and wheels (they are built only by the workflows), Windows (no build), the upload itself.
+
+## What was checked for `magpie-server` (2026-12-04 and 05, macOS arm64, branch of launch item 14a)
+
+Nothing was published, no tag was pushed, no workflow was run on GitHub: `server-release` has never run there. Every command below is in `.github/server-release.sh`, run on this Mac (Rust 1.99.1).
+
+| what | check | result |
+|---|---|---|
+| the publish gate | `.github/server-release.sh --self-test` | 36 of 36 cases of the archives, 4 of 4 of `--version` (after the review of `8f9f890`; before it 35). The `--version` cases: the archive's version passes; another version, a version that only starts the same (`0.1.01`) and a program that fails are refused. Refused: a branch, a branch named like the tag, a tag of another version, the tag without `v`, an empty ref, a pre-release or empty version, no folder, an archive missing, an extra file, a wrong sum, `SHA256SUMS` without a line, the archives of another version, a binary of another CPU or format (3 cases, by `pack` and by `check`), one that needs glibc 2.28, one with no glibc version (musl or static), one not stripped, one that needs macOS 13.0, an arm64 one without a code signature (an x86_64 one without passes: Apple's linker makes it so), one with the mark of a test feature, an extra file in an archive, the binary without its x bit. Passes: the release tag with its 4 archives; `pack` writes the same bytes twice; owner 0, no AppleDouble file |
+| the workflow | `actionlint` 1.7.12 with `shellcheck` 0.11.0 | no finding in `server-release.yml`; `shellcheck` finds nothing in `.github/server-release.sh` (sh) and `crates/server/dist/healthcheck.sh` (bash) |
+| macOS arm64 | `build macos-arm64` (`MACOSX_DEPLOYMENT_TARGET=11.0`, symbols stripped) | 20,532,784 bytes; `vtool`: minos 11.0; `codesign -dv`: `flags=0x20002(adhoc,linker-signed)`; `nm`: 189 symbols left, 188 imports and the Mach-O header; `release-check.sh`: no test feature. Archive: 8,428,616 bytes |
+| macOS arm64 | `test` of the archive: unpacked in a new temp folder | passes, exit 0: `/healthz` ok, the trace stored and found by text and by the failed tool call, the viewer 200, SIGTERM exit 0, after a restart the trace is still there, SIGTERM exit 0 |
+| macOS arm64 | the commands of `docs/guide/quick-start.md`, "Download", on the local archive (`file://` for the GitHub link) | `shasum -a 256 -c`: OK; the folder holds `LICENSE`, `README.md`, `magpie-server`; `magpie-server --dir ./traces` from the `PATH` prints the start line of step 2 |
+| macOS x64 (after the review of `8f9f890`) | `build macos-x64` on this arm64 Mac (target `x86_64-apple-darwin`, `MACOSX_DEPLOYMENT_TARGET=11.0`), `pack`, then `test` (with Rosetta 2) | 25,091,696 bytes; `vtool`: minos 11.0; `codesign -dv`: not signed (Apple's linker signs only arm64; the rule of `pack` before the fix refused it). Archive: 10,950,173 bytes. `test` passes, exit 0: `--version` names 0.1.0, then the steps of the macOS arm64 row |
+| Linux arm64 | `build linux-arm64` on this Mac: `cargo zigbuild` 0.24.1, zig 0.17.1, target `aarch64-unknown-linux-gnu.2.17` | builds (aws-lc-sys and ring with zig too); 21,776,160 bytes, `file`: ELF aarch64, stripped; the only glibc version it names is 2.17. Archive: 9,339,167 bytes |
+| Linux arm64 | `smoke` of the archive's binary in `centos:7` (glibc 2.17, arm64, Docker) | passes, exit 0 (the same steps as above) |
+| arm64 image, the release way | `docker build --build-arg BINARY=release` with the Linux arm64 binary above in `dist/docker/linux-arm64/` (Docker Desktop 29.2.1, 4 CPUs, 6 GB) | builds in 4.5 s: the Rust stage is skipped, 21.8 MB of context. 44.5 MB to download (`docker image ls`, content size), 189 MB on disk. Layers: Debian 13 slim 110 MB, `ca-certificates` with `openssl` 12.8 MB, the server 21.8 MB, the health check. `image-test` passes, exit 0 (the same steps as the row below; a first try at 23:25 got "No such image" from Docker for an image that was there before and after: cause not found) |
+| arm64 image, from the sources | `docker build -t magpie-server:source-test .` (`rust:1-trixie`, then `debian:trixie-slim`) | builds; 46.5 MB to download, 200 MB on disk. `image-test` passes, exit 0: the user `magpie` (uid 10001), healthy, a trace stored and found by text and by the failed tool call, the viewer 200, `docker stop` exit 0, after `docker start` the trace is still in the volume, then TLS on port 8443 (`--http-addr 0.0.0.0:8443 --tls-cert ...`): healthy, `/healthz` ok over https, `docker stop` exit 0 |
+
+**After the merge of main (`5b8437f`, 2026-12-05):** the self-test, `build`, `pack` and `test` of macOS arm64, `build` and `pack` of Linux arm64 and its `smoke` in `centos:7`, both arm64 images and their `image-test` again: all pass, exit 0. Binaries 22,440,608 (macOS arm64) and 23,686,368 bytes (Linux arm64), images 45.8 MB (release way) and 47.9 MB (from the sources). `cargo check --workspace --all-targets`: no error; the server suite: 143 passed, 0 failed, 2 ignored, the 25 S3 tests SKIPPED (no MinIO). FINDINGS F96; raw: `results/server-release-14a/recheck-5b8437f.txt`.
+
+**After the review of `8f9f890` (2026-12-05):** three fixes, each with a check that failed first. Only an arm64 macOS binary needs a code signature (the macOS x64 row). `test` checks that `--version` names the archive's version (macOS arm64 and x64 pass). The image's user is `10001:10001`: the image before the fix is refused by the new `image-test`, the new arm64 release image passes it (45.8 MB). Raw: `results/server-release-14a/review-fixes.txt`.
+
+Not checked here: the Linux x64 build (the first proof is the dry run of `server-release` on GitHub), the amd64 image, the macOS x64 archive on an Intel Mac, the workflow on GitHub, the upload and the push.
