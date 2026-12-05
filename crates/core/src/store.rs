@@ -884,7 +884,8 @@ pub mod testing {
         #[cfg(not(feature = "pieces-default"))]
         false
     }
-    pub use crate::scan::{documents, pieces_of, IndexedSpan, SpanPieces, TextPieces};
+    pub use crate::scan::{documents, limit_cost, pieces_of, IndexedSpan, SpanPieces, TextPieces};
+    pub use crate::expand::{letters, walk_cap, walk_room, walks, WALK_COUNT, WALK_NAMES};
     /// The index query that the store makes for a filter on spans, as its searches run it (`Store::build`). A test
     /// runs it on an index that it made by hand, with documents that no writer makes yet (a gap between two runs
     /// of pieces): the schema is `internals::store_schema()`, the analyzer `internals::field_analyzer()`.
@@ -1103,6 +1104,9 @@ pub mod testing {
         /// True while this thread runs gate 4's fast search of a segment (`FastWeight::answer`; not the scan that
         /// answers when it has no room, which runs today's queries).
         pub static IN_FAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// True while this thread runs gate 5's work of a segment and text field (`ScanWeight::answer`: the count of a
+        /// `contains` or `prefix` of several pieces, its own answer, the fast prefix; not the scan or today's query).
+        pub static IN_GATE5: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
     /// The log of the last call with its reservations too (`Room` and `RoomCursor`, bytes, not a charge), in order.
     pub fn fuel_log_all(store: &super::Store) -> Vec<(String, u64)> {
@@ -3565,6 +3569,8 @@ pub(crate) struct ScanState {
     pub hold: Mutex<Option<Arc<testing::Hold>>>,
     /// The reader state of the fast search and its budget (fast.rs; docs/DESIGN-PIECES.md 6.7).
     pub reader: crate::fast::ReaderState,
+    /// The walks of the word lists by a `contains` or `prefix` of several pieces (expand.rs, `testing::walks`).
+    pub walks: crate::expand::Walks,
 }
 
 impl ScanState {

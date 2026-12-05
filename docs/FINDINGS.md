@@ -5924,6 +5924,243 @@ A new `SCHEMA_VERSION` makes `a_later_build_keeps_the_release_fixtures` fail on 
 
 **Limits.** One machine. One load per data set, build and mode; the loads have no upserts, deletes or big traces (the model test and the suites check those for answers, not for bytes). `real-swe-smith` was not loaded (F74 offline: 0.20% for the two). No time was measured. Quickwit's own file lengths are not measured.
 
+## F81. Pieces, gate 5: the word limit of `contains` and `prefix` of several pieces counts the whole text of a segment (own words and W); each word list is walked once, with a bound
+
+**Status: step 1 BUILT, TESTED, PLANTED BUGS CAUGHT; reviewed (`733a698`: DO NOT MERGE, finding 1 below); step 2 part 1 built (below). The cost is a direction only** (rough clocks of a busy machine; not timed).
+
+**Correction (2026-12-04, after the review of `733a698`).** This section first said that a store with pieces refuses exactly where pieces off with the same segments refuses. That is FALSE where deleted documents are not merged away yet: an earlier text condition of an AND matched in a segment by deleted texts with pointers only lets pieces off reach a later condition that refuses, and the store with pieces answers (the live answer). The rule is now D320's policy (revised): never a refusal that pieces off does not give; the same refusals but for that case; every answer the live answer. Measured in "Step 2, part 1" below.
+
+**Second correction (2026-12-05, after the review of `7c048d4`, lead 1).** The first correction said a store with pieces never refuses where pieces off answers. That is FALSE through NOT: a deleted text with a pointer is in A with pieces off and out of A with pieces on, so `NOT(A)` holds it with pieces on only, and an AND after it reaches a later condition with pieces on only (`tests/limit.rs` `not_through_deleted_pointer_matches`: `NOT(A) AND B` refused with pieces, 0 without). The rule is now D320's policy in both directions: until a merge drops deleted documents, a refusal may differ either way; every answer of either mode is the live answer (count, lists, sums, a delete by filter: the same test); where both answer, they are equal. Date: 2026-12-04 and 05. Base: gate 4 (`t3/pieces-fast-search` at `66a4ba7`), later merged with gate 4's final `a0d253e` and with main `eeab3ab` (gate 4 merged, schema 13). Design: the gate 5 research (2026-12-03, Codex; a private copy), sections 2.2 to 2.4, step 1 of its build order. Decisions D320 (the rule), D321 (built), D322 (an older bug found, OPEN). F80 is left to gate 4c.
+
+**In plain words.** A search for parts of words over several words (`contains("fund pol")`) may match at most 16,384 different words in one segment; over that, the store refuses the query. With pieces on, a text that points to the pieces of earlier spans keeps the words of those pieces in a second list (W), not in its own word list. The old check looked at the own list only, and at each small batch of the scan: so a store with pieces could answer (and a delete by filter could delete) where the same data with pieces off refuses. Now the check counts both lists, first, before any search path: with the same segments and no deleted document in them, the store refuses where a store with pieces off refuses; with deleted documents not merged away yet, a refusal may differ in either direction (the corrections above), and every answer is the live answer. The search itself is still the scan (steps 2 to 5 of gate 5 make it fast).
+
+**What was built.**
+
+| Part | Where | What it does |
+|---|---|---|
+| The count | `contains::expansions` | Tantivy's rule (`regex_phrase_weight.rs` `phrase_scorer`, 0.27) on the own word list and W of one segment and text field: requirements in offset order (stable), the different words of each (two sorted streams of the pattern, merged; a word in both lists once), no word: no match and stop, a sum over all requirements (no word taken out because an earlier requirement had it), over 16,384: Tantivy's error text |
+| The call | `scan.rs` `ScanWeight::answer` | First, for a segment with a recipe in the field, in every way Tantivy asks the weight: before the fast search, today's query and the scan, with the test switch of the scan too. No word for a requirement: an empty answer, no text read |
+| The rule | D320 | The same `InvalidQuery` as pieces off with the SAME segments, and no other; nothing across other segments (F38) |
+| A hook | `testing::limit_cost` | The count alone for every segment and field with a recipe, with its nanoseconds (the cost below) |
+
+**The tests** (`crates/core/tests/limit.rs`; a store laid out by hand and its control with whole texts, the same commits, the segments compared; each case also says which answer or error it must be, and a refusal must read no stored text).
+
+| Test | What it holds | On the gate 4 head (`3dc98f1`) |
+|---|---|---|
+| `the_limit_counts_the_whole_text_of_a_segment` | Three owners in three segments (other text field), three targets that only point to them in segment 4: their words are only in W, and each small index of the scan is under the limit. Totals 16,383 and 16,384 answer, 16,385 refuses (a word in own words and W counted once, a word in own words only counted); two legal expansions of the same 16,382 words refuse (`x k`); an exact word twice between them counts twice; `prefix` with a broad last piece; an empty first or middle requirement answers though a later one alone is over; over at the first requirement then an empty one refuses; two words at one position (a JSON escape) in the tokenizer's order; one piece has no limit. Pointer in the input and in the output | FAILS: every refusal answered instead |
+| `the_limit_is_asked_where_the_text_is_reached` | A key that segment 4 lacks, or a time range with no span there: no error; a key with only a dead span there, two keys on different spans, `or`, `not`, a nested `and`: the error | FAILS at the five reached cases |
+| `every_call_gives_the_error_of_the_limit` | Count, lists of the newest (also pages), sums, trace queries (any span, root), the export, the search threads: the whole public message; the lists of the oldest answer in both stores (they stop in the owners' segments before segment 4, D36). Then the targets deleted: their dead W still refuses | FAILS (every call answered) |
+| `a_delete_by_filter_gives_the_error_of_the_limit` | The same refusal | FAILS: the store with pieces deleted a trace (6 spans) that the control refused to delete |
+| `the_limit_is_the_targets_alone` | An owner over the limit alone does not refuse a target that points to a small piece of it (a key keeps the owner's segment out); two fields each under the limit are not added | passes (a guard) |
+| `the_real_writer_keeps_the_limit` | The real writer (pieces on): three inputs that repeat earlier outputs, together over the limit in their segment | FAILS |
+| `the_limit_depends_on_the_segments` | Pieces OFF, the same spans in one commit (refused) and in three (answered): why D320 promises the same segments only | passes (a fact) |
+
+The output of the gate 4 head: `results/anu72-step3/gate5/limit-on-gate4-head.txt` (the texts are made-up words). Two older tests counted the texts the scan read and now count fewer, as they must: a field where one piece of the query has no word is not read (`pointer_only_refund_policy`: 99, was 103; `the_scan_reads_each_cut_text_whole` takes `contains("1 w")`, which every field has, for its "each text once", and now also says that `contains("fund pol")` reads fewer and `contains("qqqq pol")` none).
+
+**The planted bugs** (`results/anu72-step3/plant-gate5-step1.py`, in a scratch copy at `14e69f8`, which has the code of `948c2bf` (the same commit before the rebase onto gate 4's `66a4ba7`), one bug at a time, a release build and the test `limit` each; the variant V1 runs `limit` and `pieces`; the code before and after passed both). They are the rows of the research's mutation table that step 1 has code for (the rest belong to the fast matcher of steps 2 and later), and more of the count's own. **19 of 19 caught, V1 passes.** Rows: `results/planted-bugs-anu72-step3.jsonl`, step "gate 5 step 1". `66a4ba7` changes docs and results only.
+
+| # | Planted bug | Result |
+|---|---|---|
+| S1 | the limit for each requirement alone, not for their sum | caught by `a_delete_by_filter_gives_the_error_of_the_limit`, `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment`, `the_limit_is_asked_where_the_text_is_reached` |
+| S2 | a requirement equal to an earlier one is not counted again | caught by `the_limit_counts_the_whole_text_of_a_segment` |
+| S3 | a word of an earlier requirement is not counted again (one set of words for all requirements) | caught by `the_limit_counts_the_whole_text_of_a_segment` |
+| S4 | a word in the own list and in W is counted twice | caught by `the_limit_counts_the_whole_text_of_a_segment` |
+| S5 | the sums of the two text fields of a segment are added | caught by `the_limit_is_the_targets_alone` |
+| S6 | the own word list only (the gate 4 rule) | caught by `a_delete_by_filter_gives_the_error_of_the_limit`, `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment`, `the_limit_is_asked_where_the_text_is_reached`, `the_limit_is_the_targets_alone`, `the_real_writer_keeps_the_limit` |
+| S7 | W only, not the own word list | caught by `a_delete_by_filter_gives_the_error_of_the_limit`, `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment`, `the_limit_is_asked_where_the_text_is_reached`, `the_limit_is_the_targets_alone`, `the_real_writer_keeps_the_limit` |
+| S8 | asked only for a segment with live candidates (spans with a pointer alive) | caught by `every_call_gives_the_error_of_the_limit` |
+| S9 | asked for every segment of the searcher when the weight is made, not where the query reaches the text | caught by `every_call_gives_the_error_of_the_limit`, `the_limit_is_asked_where_the_text_is_reached`, `the_limit_is_the_targets_alone` |
+| S10 | the input only: the output is not asked | caught by `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment` |
+| S11 | empty requirements first: a requirement with no word is looked for before any sum (rarest first) | caught by `the_limit_counts_the_whole_text_of_a_segment` |
+| S12 | a requirement with no word is passed over: the later ones are still counted | caught by `the_limit_counts_the_whole_text_of_a_segment` |
+| S13 | W of the input for both text fields | caught by `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment` |
+| S14 | a sum of exactly 16,384 is refused (`>=`) | caught by `the_limit_counts_the_whole_text_of_a_segment` |
+| S15 | the count of a requirement stops one word early | caught by `a_delete_by_filter_gives_the_error_of_the_limit`, `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment`, `the_limit_is_asked_where_the_text_is_reached`, `the_limit_is_the_targets_alone`, `the_real_writer_keeps_the_limit` |
+| S16 | the error with another text: not the public message of the limit | caught by `a_delete_by_filter_gives_the_error_of_the_limit`, `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment`, `the_limit_is_asked_where_the_text_is_reached`, `the_limit_is_the_targets_alone`, `the_real_writer_keeps_the_limit` |
+| S17 | no word for a requirement goes on to the fast search, today's query and the scan (they read the texts) | caught by `the_limit_counts_the_whole_text_of_a_segment` |
+| S18 | the requirements in the reverse order | caught by `the_limit_counts_the_whole_text_of_a_segment` |
+| S19 | not asked with the test switch of the scan (the forced scan) | caught by `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment`, `the_limit_is_asked_where_the_text_is_reached`, `the_real_writer_keeps_the_limit` |
+| V1 | MUST PASS: also asked for a segment with no recipe in the field (more work there, the same answers and errors) | PASSES, as it must |
+
+**The cost of the count (a DIRECTION, not timed).** `validator_cost` (`tests/limit.rs`, ignored) on `small` (809,982 spans, 3 segments) and `real-swe-smith` (341,370 spans, 4 segments), each loaded twice by `magpie-bench ingest ... zstd9-b1048576` (pieces on and off, the same commits and the same number of segments), 8 made-up queries. Each number is the median of 7; other sessions ran on the laptop (AC power), so only the order of size counts. "Fields" is the segments and text fields with a recipe that the count was asked for, and how many it found legal, empty (a piece with no word) and refused. "Limit" is the count alone, on every one of those fields (`testing::limit_cost`; a refused query stops at its first refused field, so this is the most it can add). Pieces on and off gave the same answer or the same error for all 16 (the test asserts it). Raw: `results/anu72-step3/gate5/cost-small.json`, `cost-real-swe-smith.json`.
+
+| Data | Query | Answer (on = off) | Fields: asked / legal / empty / refused | Limit ms | Count ms, pieces off | Count ms, pieces on |
+|---|---|---|---|---|---|---|
+| `small` | `contains("ion of")` | 0 | 6 / 0 / 6 / 0 | 46.4 | 38.2 | 46 |
+| `small` | `contains("ing to")` | 9,620 | 6 / 3 / 3 / 0 | 35.6 | 214 | 7,404 |
+| `small` | `contains("tion of the")` | 0 | 6 / 0 / 6 / 0 | 35 | 27.1 | 35 |
+| `small` | `contains("e a")` | the limit error | 6 / 0 / 0 / 6 | 41.8 | 24.8 | 9 |
+| `small` | `contains("rror: no")` | 0 | 6 / 0 / 6 / 0 | 34 | 19.2 | 36 |
+| `small` | `prefix("the s")` | 0 | 6 / 0 / 6 / 0 | 0.00338 | 0.3 | 0 |
+| `small` | `prefix("in the c")` | 0 | 6 / 0 / 6 / 0 | 0.00333 | 0.324 | 0 |
+| `small` | `prefix("def get_")` | 0 | 6 / 2 / 4 / 0 | 0.0179 | 0.352 | 1,208 |
+| `real-swe-smith` | `contains("ion of")` | 20,283 | 8 / 8 / 0 / 0 | 44 | 146 | 6,203 |
+| `real-swe-smith` | `contains("ing to")` | 35,601 | 8 / 8 / 0 / 0 | 49.7 | 339 | 6,985 |
+| `real-swe-smith` | `contains("tion of the")` | 6,265 | 8 / 8 / 0 / 0 | 48 | 228 | 7,743 |
+| `real-swe-smith` | `contains("e a")` | the limit error | 8 / 6 / 0 / 2 | 64.5 | 41.9 | 30 |
+| `real-swe-smith` | `contains("rror: no")` | 9,429 | 8 / 8 / 0 / 0 | 96.7 | 151 | 12,210 |
+| `real-swe-smith` | `prefix("the s")` | 95,117 | 8 / 8 / 0 / 0 | 7.41 | 511 | 14,443 |
+| `real-swe-smith` | `prefix("in the c")` | 12,344 | 8 / 8 / 0 / 0 | 4.89 | 231 | 7,680 |
+| `real-swe-smith` | `prefix("def get_")` | 27,551 | 8 / 8 / 0 / 0 | 0.291 | 27.4 | 7,262 |
+
+What this says:
+- A `prefix` costs little: its first pieces are whole words, so the walk of the two lists is short (0.003 to 7.4 ms; at most 5% of the whole count with pieces off).
+- A `contains` costs much: its first piece is the end of a word (`.*ion`), so the count walks the whole own list and the whole W of each field (34 to 97 ms). That is 15% to 64% of the whole count with pieces off where there are answers, and more than all of it where the answer is 0 or the error. Today's query then walks the own list again. The fast matcher of steps 2 to 5 must not walk the lists twice: it must take its words from this count (OPEN, step 2).
+- With pieces on, the count is less than 2% of today's query (6 to 14 s with answers: that is the scan, which steps 2 to 5 replace). Where a piece has no word in a field, the scan reads no text there (`small`, the three `contains` with 0 answers: 35 to 46 ms with pieces on, 19 to 38 ms off).
+
+*Suites* on `e8e5a35` (low priority, two test threads, one at a time): `cargo check --workspace --all-targets` rc 0; core 397 passed, 0 failed, 28 ignored (plain) and the same with `pieces-default`; server 76 passed, 0 failed, plain and with `magpiedb/pieces-default` (the 13 S3 tests skipped: no MinIO binary on this laptop); `check-split.py` rc 0. Main (`5feeb1e`, with gate 3d) is not merged into this branch: gate 4 is not on main yet, so a rebase would copy its commits. A merge done in memory only (`git merge-tree`) has no conflict in code, and conflicts in 6 files of docs and results, the same 6 as gate 4 alone has with main.
+
+**Limits.**
+- The promise is the same segments (D320). A store with pieces whose hours were rebuilt (3.7) or made plain has its documents in other segments than the same calls give with pieces off, and nothing is promised there; `the_limit_depends_on_the_segments` shows that pieces off alone already differs by the segments.
+- The count is not metered and has no budget: it is the baseline work V of the research (5.2), run once for each reached segment and field with a recipe, and the own list is walked again by today's query after it (no cache of the count yet).
+- Only the scan answers these queries (steps 2 to 5 are OPEN: a fast matcher for multiword `prefix` of at most nine positions, then short `contains`, then long ones by a grouped `holds`, then the direct path of one key; each must ask this count first).
+- OPEN, NOT FIXED (D322): a delete by filter that the limit refuses fails the writer, and the store then does not open (the replay of its record is refused). Pieces off too: it is older than pieces. `a_refused_delete_by_filter_leaves_a_store_that_opens` (ignored) fails today.
+
+*Suites of step 2* (low priority, two test threads, one at a time, through the shared slot wrapper): on `de49143` (gate 4 and main `eeab3ab` merged): core 430 passed, 0 failed (plain and `pieces-default`), server 127 passed, 0 failed, `check-split.py` rc 0; on `3ab19fa` (main `e2e8c47` merged, store number 14): core 449 passed, 0 failed, 28 ignored, plain and `pieces-default`, `check-split.py` rc 0. On `381d3ac` (before main's `1629551`) `model_rebuild` with `pieces-default` failed once at seed 7022 on gate 4b's forced direct path for a PHRASE (no fuel enough for the check: main's `1629551`), not a path of gate 5; it passes since the merge.
+
+### F81, step 2, part 1 (2026-12-04): one walk of each word list, its bound, and the refusal with deleted documents
+
+**In plain words.** On a store with pieces, a `contains` or `prefix` of several pieces read the word list of a segment twice: once to count the limit (own words and W), then again inside Tantivy to find the matching spans. Now the count keeps the words it meets and the store finds the matches from them: one walk. A store with pieces off never counted (the review of `733a698` showed it: `ScanWeight::answer` gives such a segment to Tantivy first), so it is not changed: Tantivy walks its lists once, as on main. A walk also has a bound now: it visits each letter of a list at most once (D324). And the refusal rule says what happens with deleted documents (D320, revised).
+
+| Part | Where | What it does |
+|---|---|---|
+| One walk (D323) | `expand::walk`, `expand::matches`, `expand::own_docs`; `ScanWeight::answer` | The count keeps the own words' term infos (reserved in the call's search budget); the own text of a field with a recipe is answered from them by a matcher of word groups; today's query is asked only where the field has no recipe or the words did not fit (then it walks again, counted). A pattern that comes again is walked once (counted again). The own answer keeps deleted documents, as Tantivy's lists do |
+| The bound (D324) | `expand::Counted` | Each walk's automaton steps counted (`testing::walks`, count 8) and capped at 256 letters a word; over it: an error |
+| The refusal policy (D320 revised) | tests only | Pieces on never refuses where pieces off answers; the same refusals but where an earlier AND condition is matched by deleted pointer texts only; every answer is the live answer. FALSE through NOT (the review of `7c048d4`): see the second correction |
+
+**The tests** (each names what it holds; the numbers are `testing::walks`: [own walks of the count, W walks of the count, own walks of today's query, patterns again, kept words that did not fit, own answers from the kept words, lists read whole, lists as cursors, automaton steps]).
+
+| Test | What it holds | Before (the step 1 code, `733a698`) |
+|---|---|---|
+| `limit.rs` `a_contains_walks_each_word_list_once` | The store laid out by hand (4 segments, segment 4's input has a recipe): a `contains` of 2 patterns walks segment 4's input by the count only (2 own walks, 2 of W) and the 7 other fields by today's query (14); pieces off: today's query alone (16), no count; a key that segment 4 lacks: 12 by today's query; the scan switch: 12 by the count, 0 by today's query; no room: today's query walks the 8 fields (16) | No counter existed. With the counters and the step 1 path (the kept words not used, planted bug W1 below): FAILS, today's query walks 16 own lists on the store with pieces, 2 of them a second time |
+| `limit.rs` `deleted_matches_and_the_refusal` | The review's layout (owners and targets deleted): A alone 0 and 0; A AND B: 0 with pieces, the limit error without; A OR B: both refuse; NOT(A AND B): 1 (the live plain span) with pieces, the error without; each under the policy. A deleted match in an OWN text: both refuse | passes on `733a698` too (the policy allows its answers); its own-text case guards D323's choice to keep deleted documents (planted bug W3) |
+| `limit.rs` `deleted_pointer_matches_by_the_real_writer` | The review's real-writer reproduction: `NOT(A AND B)` by count (1), sums (1 group) and delete by filter (1 trace, the survivor; nothing live left after it) with pieces; pieces off refuses all three | passes on `733a698` too (a policy test) |
+| `walks.rs` `the_kept_words_answer_as_the_control` | 3 commits (a chat with pointers and 330 short spans each): 16 texts (groups of one word and of several, lists under and over 100 spans, an interior word, a pattern twice, two words at one position, an empty requirement, seams of chats, a long one) give pieces off's answer by count, list and 4 search threads, with and without the scan switch; the counts show answers from the kept words, lists read whole and as cursors, a pattern not walked again | the answers held; the counts did not exist |
+| `walks.rs` `no_room_for_the_kept_words` | Search budgets of 64, 4,096 and 40,000 bytes: the same answers, today's query answers what did not fit; every reservation goes back | — |
+| `walks.rs` `the_walk_is_bounded_by_the_letters_of_its_lists` | Steps <= patterns x the letters of the own lists and W of the fields with a recipe; a first pattern `.*a` visits every letter (the bound is reached); a pattern with a first word visits under a tenth; a cap of 1 letter a word fails the query with the bound's error | — |
+
+The planted bugs of the one walk, the bound and the policy (W1 to W14, and step 1's bugs ported): the table of step 2, part 2 below.
+
+### F81, step 2, part 2 (2026-12-04): the fast search of a `prefix` of several pieces of at most 9 positions
+
+**In plain words.** A `prefix` of several pieces (`prefix("refund pol")`) on a store with pieces was answered by reading and searching every text with a pointer (the scan). Now, for a prefix of at most 9 positions, the store answers it from the word lists, like an exact phrase in gate 4: the matches in the own text (A), in the owners' own pieces that the text names in order (B), and in the stitches around each seam (C). The words of each requirement are the words the count kept (D323), looked up in the other word lists, never walked again. A longer prefix and every `contains` are still scanned (steps 3 and later).
+
+| Part | Where | What it does |
+|---|---|---|
+| The fast prefix (D325) | `pfast::answer`, `pfast::owner_ranges`; `ScanWeight::answer` | After a legal count with the word bytes kept: A from the own answer, C in the stitches (kept words looked up, a match in one slot), B in each owner segment's two own lists (kept words looked up, ranges of own pieces, the recipe must name them in order). No room: the scan |
+| Kept bytes | `expand::walk` (`keys`) | The bytes of every word a pattern takes (own and W), in the call's search budget |
+| Exports of gate 4 | `fast.rs` | Visibility of `SegInfo`, `Bits`, `names`, `nth`; `info_of`, `bits_of`, `cols_whole` (no other change of `fast.rs`) |
+
+| Test (`tests/pfast.rs`) | What it holds |
+|---|---|
+| `a_prefix_of_several_pieces_is_answered_without_the_scan` | Chats (owners in another segment for one of them, histories that point to earlier inputs and outputs), 35 prefixes of 2 to 9 positions (inside a message, over borders, in answers, broad last words, two words at one position after a JSON escape, a made-up one): the answer of pieces off and of the scan by count, list and 4 search threads, NO stored text read, the fast search answered and B found spans; nothing fell back. A prefix of 10 positions and a `contains` are scanned (texts read) |
+| `the_prefix_fast_search_falls_back_and_keeps_dead_texts_out` | Search budgets of 64, 2,048 and 20,000 bytes: the same answers, fields fell back; a chat deleted and a span upserted: the same answers, no text read |
+| `b_needs_the_pieces_in_their_order` | By hand: an owner with pieces 1, 2, 3 and targets `ab` (1, 2), `ba` (2, 1), `ac` (1, 3), and an owner's OUTPUT with pieces 7, 8 that a target's input points to: inside one piece (B only, 6 spans), over a seam of the owner (owner and `ab`), over `ba`'s and `ac`'s own seams (C), across fields; 10 positions with 9 before a seam: scanned |
+
+**The planted bugs of step 2** (`results/anu72-step3/plant-gate5-step2.py`, in a scratch copy, one bug at a time, a release build and the tests `limit`, `walks` and `pfast`, the variants also `pieces`; the code before and after each run passed them). 42 bugs and 3 variants that must pass: P0 to P10 (the fast prefix: P0 is the scan of step 1, the failing-first evidence of D325), W1 to W14 (the one walk, the matcher, the bound, the refusal policy: W1 is the step 1 path, the failing-first evidence of D323), S1 to S19 (step 1's bugs, ported to `expand::walk`). In three runs (the first was stopped at bug 27 by the laptop's limits, each later run through the shared slot wrapper): **3 bugs were NOT caught at first** (W5: the places of a group not sorted; W7: two requirements at one position, only the first asked; W13: a part of the kept words used when the room ends in a list). The tests were made stronger (texts with places of a word read whole after those of a cursor; `nmu` and `mu` both in a text but not at one position, as a text without one of them is no candidate at all; `testing::walk_room`, the room ending in the middle of a list while the budget has room for the matcher) and the three were planted again: **all 42 caught, the 3 variants pass.** The source the bugs edit (`expand.rs`, `pfast.rs`, `scan.rs`) is the same in the three commits but for the test hook `walk_room` (`f6e485e`). Rows: `results/planted-bugs-anu72-step3.jsonl`, step "gate 5 step 2" (every run, also the misses).
+
+| # | Planted bug | Run at | Result (the last run) |
+|---|---|---|---|
+| P0 | the step 1 path: a prefix of several pieces is scanned (no fast search) | `7cff2f9` | caught by `a_prefix_of_several_pieces_is_answered_without_the_scan`, `b_needs_the_pieces_in_their_order`, `the_prefix_fast_search_falls_back_and_keeps_dead_texts_out` |
+| P1 | B: the recipe must have the first piece only, not the pieces lo ..= hi one after the other | `7cff2f9` | caught by `b_needs_the_pieces_in_their_order` |
+| P2 | a prefix of 10 positions is answered fast (a stitch holds 8 on each side) | `7cff2f9` | caught by `a_prefix_of_several_pieces_is_answered_without_the_scan`, `b_needs_the_pieces_in_their_order` |
+| P3 | the words only W has are not kept: B and C look up the own words only | `7cff2f9` | caught by `b_needs_the_pieces_in_their_order` |
+| P4 | C looks in the stitches of the other text field | `7cff2f9` | caught by `b_needs_the_pieces_in_their_order` |
+| P5 | B tests the recipe of the other text field | `7cff2f9` | caught by `a_prefix_of_several_pieces_is_answered_without_the_scan`, `b_needs_the_pieces_in_their_order`, `the_kept_words_answer_as_the_control`, `the_prefix_fast_search_falls_back_and_keeps_dead_texts_out` |
+| P6 | B asks the owners' same text field only | `7cff2f9` | caught by `b_needs_the_pieces_in_their_order` |
+| P7 | A is left out: the own text of the field is not in the fast answer | `7cff2f9` | caught by `a_prefix_of_several_pieces_is_answered_without_the_scan`, `the_kept_words_answer_as_the_control`, `the_prefix_fast_search_falls_back_and_keeps_dead_texts_out` |
+| P8 | C takes the matches that span two slots, and only those | `7cff2f9` | caught by `b_needs_the_pieces_in_their_order` |
+| P9 | every requirement looks up the kept words of the first pattern | `7cff2f9` | caught by `a_prefix_of_several_pieces_is_answered_without_the_scan`, `b_needs_the_pieces_in_their_order`, `the_kept_words_answer_as_the_control`, `the_prefix_fast_search_falls_back_and_keeps_dead_texts_out` |
+| P10 | B's ranges: the last piece of a match is the piece of its first word | `7cff2f9` | caught by `b_needs_the_pieces_in_their_order` |
+| W1 | the step 1 path: the kept words are not used, today's query walks the own list again | `7cff2f9` | caught by `a_contains_walks_each_word_list_once`, `a_prefix_of_several_pieces_is_answered_without_the_scan`, `b_needs_the_pieces_in_their_order`, `no_room_for_the_kept_words` and more |
+| W2 | a field with a recipe and no live candidate: today's query answers (a second walk) | `7cff2f9` | caught by `a_contains_walks_each_word_list_once` |
+| W3 | the own answer drops deleted documents (an AND stops where pieces off goes on) | `7cff2f9` | caught by `deleted_matches_and_the_refusal` |
+| W4 | a pattern that comes again is walked again | `7cff2f9` | caught by `the_kept_words_answer_as_the_control` |
+| W5 | the positions of a group of several words are not sorted and made unique | `f6e485e` | caught by `the_kept_words_answer_as_the_control`, `the_walk_is_bounded_by_the_letters_of_its_lists` (NOT caught in the first run; the tests were made stronger in `f6e485e`) |
+| W6 | the list of words read whole is not sorted by document | `7cff2f9` | caught by `a_contains_walks_each_word_list_once`, `a_prefix_of_several_pieces_is_answered_without_the_scan`, `b_needs_the_pieces_in_their_order`, `the_kept_words_answer_as_the_control` and more |
+| W7 | two requirements at one offset: only the first is asked | `381d3ac` | caught by `no_room_for_the_kept_words`, `the_kept_words_answer_as_the_control` (NOT caught in the first two runs; the tests were made stronger in `f6e485e` and `381d3ac`) |
+| W8 | the words in 100 documents or more (cursors) give no positions | `7cff2f9` | caught by `the_kept_words_answer_as_the_control`, `the_walk_is_bounded_by_the_letters_of_its_lists` |
+| W10 | the steps of a walk are not counted | `7cff2f9` | caught by `the_walk_is_bounded_by_the_letters_of_its_lists` |
+| W11 | the cap of a walk is not an error (the walk ends early, its count is short) | `7cff2f9` | caught by `the_walk_is_bounded_by_the_letters_of_its_lists` |
+| W12 | the cap of a walk is one letter a word (below the letters of real lists) | `7cff2f9` | caught by `a_contains_walks_each_word_list_once`, `a_delete_by_filter_gives_the_error_of_the_limit`, `a_prefix_of_several_pieces_is_answered_without_the_scan`, `b_needs_the_pieces_in_their_order` and more |
+| W13 | no room in the middle of a list: the words kept so far are used (a part of them) | `f6e485e` | caught by `no_room_for_the_kept_words` (NOT caught in the first run; the tests were made stronger in `f6e485e`) |
+| W14 | the walks of today's query are not counted | `7cff2f9` | caught by `a_contains_walks_each_word_list_once`, `no_room_for_the_kept_words` |
+| S1 | the limit for each requirement alone, not for their sum | `7cff2f9` | caught by `a_delete_by_filter_gives_the_error_of_the_limit`, `deleted_matches_and_the_refusal`, `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment` and more |
+| S3 | a word of an earlier requirement is not counted again (one set of words for all requirements) | `7cff2f9` | caught by `the_limit_counts_the_whole_text_of_a_segment` |
+| S4 | a word in the own list and in W is counted twice | `7cff2f9` | caught by `a_contains_walks_each_word_list_once`, `the_limit_counts_the_whole_text_of_a_segment` |
+| S5 | the sums of the two text fields of a segment are added | `381d3ac` | caught by `a_contains_walks_each_word_list_once`, `the_limit_is_the_targets_alone`, `the_walk_is_bounded_by_the_letters_of_its_lists` |
+| S6 | the own word list only (the gate 4 rule) | `381d3ac` | caught by `a_contains_walks_each_word_list_once`, `a_delete_by_filter_gives_the_error_of_the_limit`, `a_prefix_of_several_pieces_is_answered_without_the_scan`, `b_needs_the_pieces_in_their_order` and more |
+| S7 | W only, not the own word list | `381d3ac` | caught by `a_contains_walks_each_word_list_once`, `a_delete_by_filter_gives_the_error_of_the_limit`, `a_prefix_of_several_pieces_is_answered_without_the_scan`, `b_needs_the_pieces_in_their_order` and more |
+| S8 | asked only for a segment with live candidates (spans with a pointer alive) | `381d3ac` | caught by `a_contains_walks_each_word_list_once`, `deleted_matches_and_the_refusal`, `every_call_gives_the_error_of_the_limit` |
+| S9 | asked for every segment of the searcher when the weight is made, not where the query reaches the text | `381d3ac` | caught by `a_contains_walks_each_word_list_once`, `deleted_matches_and_the_refusal`, `deleted_pointer_matches_by_the_real_writer`, `every_call_gives_the_error_of_the_limit` and more |
+| S10 | the input only: the output is not asked | `381d3ac` | caught by `a_contains_walks_each_word_list_once`, `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment` |
+| S11 | empty requirements first: a requirement with no word is looked for before any sum (rarest first) | `381d3ac` | caught by `a_contains_walks_each_word_list_once`, `the_limit_counts_the_whole_text_of_a_segment`, `the_walk_is_bounded_by_the_letters_of_its_lists` |
+| S12 | a requirement with no word is passed over: the later ones are still counted | `381d3ac` | caught by `a_contains_walks_each_word_list_once`, `no_room_for_the_kept_words`, `the_limit_counts_the_whole_text_of_a_segment` |
+| S13 | W of the input for both text fields | `381d3ac` | caught by `a_contains_walks_each_word_list_once`, `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment` |
+| S14 | a sum of exactly 16,384 is refused (`>=`) | `381d3ac` | caught by `the_limit_counts_the_whole_text_of_a_segment` |
+| S15 | the count of a requirement stops one word early | `381d3ac` | caught by `a_delete_by_filter_gives_the_error_of_the_limit`, `deleted_matches_and_the_refusal`, `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment` and more |
+| S16 | the error with another text: not the public message of the limit | `381d3ac` | caught by `a_delete_by_filter_gives_the_error_of_the_limit`, `deleted_matches_and_the_refusal`, `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment` and more |
+| S17 | no word for a requirement goes on to the fast search, the own answer and the scan (they read the texts) | `381d3ac` | caught by `a_contains_walks_each_word_list_once`, `a_prefix_of_several_pieces_is_answered_without_the_scan`, `the_limit_counts_the_whole_text_of_a_segment`, `the_prefix_fast_search_falls_back_and_keeps_dead_texts_out` |
+| S18 | the requirements in the reverse order | `381d3ac` | caught by `a_contains_walks_each_word_list_once`, `the_limit_counts_the_whole_text_of_a_segment`, `the_walk_is_bounded_by_the_letters_of_its_lists` |
+| S19 | not asked with the test switch of the scan (the forced scan) | `381d3ac` | caught by `a_contains_walks_each_word_list_once`, `every_call_gives_the_error_of_the_limit`, `the_limit_counts_the_whole_text_of_a_segment`, `the_limit_is_asked_where_the_text_is_reached` and more |
+| V1 | MUST PASS: the own answer collects every start of a document (more work, the same documents) | `381d3ac` | PASSES, as it must |
+| V2 | MUST PASS: words in fewer than 50 documents are read whole (more cursors, the same answers) | `381d3ac` | PASSES, as it must |
+| V3 | MUST PASS: B does not skip a range whose first piece no span of X points to (its list of r_piece is empty) | `381d3ac` | PASSES, as it must |
+
+**The cost, again (a DIRECTION, not timed).** `validator_cost` on `small` and `real-swe-smith` loaded again by this branch (pieces on and off; 809,982 spans in 3 segments, 341,370 in 4), 12 made-up queries, medians of 7. THE PLANTED-BUG CAMPAIGN OF STEP 2 RAN AT THE SAME TIME on the laptop: the clocks are rougher than step 1's, only their order counts. Pieces on and off gave the same answer or error for all 24 (the test asserts it). "Walks" is one count's [own walks of the count, own walks of today's query] with pieces on, then today's query's walks with pieces off (`testing::walks`); "path" is how the fields with a recipe were answered. "Before" is the count with pieces on in step 1's run above (another load, another busy hour). Raw: `results/anu72-step3/gate5/cost-step2-small.json`, `cost-step2-real-swe-smith.json`.
+
+| Data | Query | Answer (on = off) | Walks: count / today on / today off | Texts read (on) | Path | Count ms on, step 1 | Count ms on | Count ms off | on / off |
+|---|---|---|---|---|---|---|---|---|---|
+| `small` | `contains("ion of")` | 0 | 12 / 0 / 12 | 0 | count only | 46 | 61 | 40 | 1.5 |
+| `small` | `contains("ing to")` | 9,620 | 12 / 0 / 12 | 164,680 | scan | 7,404 | 10,305 | 252 | 41.0 |
+| `small` | `contains("tion of the")` | 0 | 12 / 0 / 18 | 0 | count only | 35 | 42 | 31 | 1.4 |
+| `small` | `contains("e a")` | the limit error | 2 / 0 / 2 | 0 | count only | 9 | 12 | 29 | 0.4 |
+| `small` | `contains("rror: no")` | 0 | 12 / 0 / 12 | 0 | count only | 36 | 47 | 23 | 2.0 |
+| `small` | `prefix("the s")` | 0 | 6 / 0 / 12 | 0 | count only | 0 | 0 | 0 | 1.1 |
+| `small` | `prefix("in the c")` | 0 | 6 / 0 / 18 | 0 | count only | 0 | 0 | 0 | 1.0 |
+| `small` | `prefix("def get_")` | 0 | 8 / 0 / 12 | 0 | fast | 1,208 | 0 | 0 | 1.1 |
+| `small` | `prefix("return self")` | 0 | 6 / 0 / 12 | 0 | count only | not measured | 0 | 0 | 1.0 |
+| `small` | `prefix("if the value is not")` | 0 | 6 / 0 / 30 | 0 | count only | not measured | 0 | 0 | 1.0 |
+| `small` | `prefix("of the first and the last of the")` | 0 | 6 / 0 / 48 | 0 | count only | not measured | 0 | 0 | 1.0 |
+| `small` | `prefix("one of the first and the last of the s")` | 0 | 6 / 0 / 60 | 0 | count only | not measured | 0 | 0 | 1.0 |
+| `real-swe-smith` | `contains("ion of")` | 20,283 | 16 / 0 / 16 | 97,745 | scan | 6,203 | 8,351 | 176 | 47.4 |
+| `real-swe-smith` | `contains("ing to")` | 35,601 | 16 / 0 / 16 | 97,745 | scan | 6,985 | 8,554 | 258 | 33.2 |
+| `real-swe-smith` | `contains("tion of the")` | 6,265 | 24 / 0 / 24 | 97,745 | scan | 7,743 | 7,793 | 211 | 36.9 |
+| `real-swe-smith` | `contains("e a")` | the limit error | 2 / 0 / 2 | 0 | count only | 30 | 27 | 41 | 0.7 |
+| `real-swe-smith` | `contains("rror: no")` | 9,429 | 16 / 0 / 16 | 97,745 | scan | 12,210 | 7,457 | 133 | 56.3 |
+| `real-swe-smith` | `prefix("the s")` | 95,117 | 16 / 0 / 16 | 0 | fast | 14,443 | 1,785 | 524 | 3.4 |
+| `real-swe-smith` | `prefix("in the c")` | 12,344 | 24 / 0 / 24 | 0 | fast | 7,680 | 952 | 241 | 4.0 |
+| `real-swe-smith` | `prefix("def get_")` | 27,551 | 16 / 0 / 16 | 0 | fast | 7,262 | 60 | 20 | 3.0 |
+| `real-swe-smith` | `prefix("return self")` | 32,236 | 16 / 0 / 16 | 0 | fast | not measured | 63 | 19 | 3.3 |
+| `real-swe-smith` | `prefix("if the value is not")` | 60 | 40 / 0 / 40 | 0 | fast | not measured | 48 | 17 | 2.8 |
+| `real-swe-smith` | `prefix("of the first and the last of the")` | 0 | 48 / 0 / 64 | 0 | fast | not measured | 24 | 7 | 3.6 |
+| `real-swe-smith` | `prefix("one of the first and the last of the s")` | 0 | 56 / 0 / 80 | 97,745 | scan | not measured | 7,951 | 36 | 221.0 |
+
+What this says:
+- ONE WALK: with pieces on, today's query walked no own list (0 for every query): each field with a recipe was walked once by the count (every field of these stores has a recipe). With pieces off nothing is counted: the walks are Tantivy's alone, as on main (a pieces-off store returns before the count, as the review found). Whether pieces off is as fast as on main is not measured here: `results/anu72-step3/gate5/time-pieces-off.sh` is the command for the main session (a quiet machine, main `40d2831` and this branch back to back).
+- THE FAST PREFIX: on `real-swe-smith` the 6 prefixes of at most 9 positions read no stored text (the scan read 97,745) and took 24 to 1,785 ms with pieces on (the three of them that step 1's run measured took 7,262 to 14,443 ms with the scan); pieces off took 7 to 524 ms. So they are 2.8 to 4.0 times pieces off: OVER the stop rule of 3 for four of the six (direction only). The prefix of 10 positions and every `contains` still scan (7,457 to 8,554 ms against 36 to 258 ms: steps 3 and later).
+- THE CAUSE, by the counts (not profiled): B makes the matches of each owner segment and field again for EACH target segment (its looks of kept words: 126,185 for `prefix("the s")` over 8 fields), so the store runs about four times the match passes of pieces off on 4 segments, and A runs the own text once more. THE PLAN TO WIN (step 2b, not built): gate 4's own rule, one match pass for each segment and field in a call, shared by A of that field and by B of every target (a cell keyed by segment and field, from the words of that field's own list that the pattern takes: no target's words needed, so it can be kept for the call), and no LOOK of kept words in owners. Then measure again on a quiet machine.
+
+### F81, the review of `7c048d4` (2026-12-05): three leads, each seen to fail, then fixed
+
+The review (Codex, stopped by its provider's filter before it ran tests; a partial report) named three leads from the source. Each got a test that fails on `7c048d4` (`results/anu72-step3/gate5/review-7c048d4-failing-first.txt` for 1 and 2; 3 by planted bugs on the fixed code, below), then the fix:
+
+| Lead | On `7c048d4` | Fix | Test |
+|---|---|---|---|
+| 1. D320 through NOT: a deleted text with a pointer is in A with pieces off and out of it with pieces on, so `NOT(A)` holds it with pieces on only | FAILS: `NOT(A) AND B` refused with pieces, `Ok(0)` without; every answer (count, list, sums, a delete by filter) was the live answer in both modes | No code can do better (the deleted text cannot be put together): D320's policy now allows a refusal to differ in EITHER direction until a merge; every answer is the live answer; F81's earlier claim corrected | `tests/limit.rs` `not_through_deleted_pointer_matches` |
+| 2. D324 and lowercasing: a word is cut at 256 bytes before it is lowercased | FAILS: a `contains` on a segment whose own word is 127 `Ⱥ` and a letter (255 bytes, 382 in the list): "a walk of a word list passed its bound (D324): 257 steps over 1 words"; pieces off `Ok(0)`. (The first reproduction used `İ` and passed: the tokenizer folds `İ` to `i` before lowercasing.) | The cap is `expand::WORD_CAP` = 383 letters a word (lowercasing is at most 3/2 in UTF-8, held for every character by a unit test); no tokenizer change (that would be a format change) | `the_cap_never_stops_a_long_lowercased_word`, `expand::tests::lowercasing_grows_a_text_at_most_by_half` |
+| 3. Memory: the answer of a segment gave its lease back when it was returned; the lists of references were not reserved; no allocator test covered gate 5 | Shown by planted bugs M1 to M3 on the fixed code (the hold of the test is new) | The answer keeps its lease in its scorer (`scan::Kept`); the reference lists are reserved; `testing::IN_GATE5` marks gate 5's work | `the_answer_keeps_its_reservation_while_its_scorer_lives` (`tests/pfast.rs`), `the_own_answer_keeps_its_reservation_while_its_scorer_lives` (`tests/limit.rs`), `tests/alloc_gate5.rs` (a search budget of 256 KiB: no allocation of gate 5's work passes it, though the pairs of one group would take 1.9 MB) |
+
+**Limits, written down (the review's other points, not changed):**
+- No fuel: gate 5's path is free work (D190's fuel meters gate 4b's direct path only; `fast::cols_whole` takes a free tank; `expand` has no fuel). Its bounds are D324 (each letter of a list at most once a pattern) and the lists of the kept words.
+- Pieces off is not zero new work: `Store::build` makes a `Pattern` for each text field of a `contains` or `prefix` of several pieces, which builds the patterns' strings again, sorts them and compares each with the earlier ones. Not measured: `results/anu72-step3/gate5/time-pieces-off.sh` in a quiet window.
+- Not reserved, by design: the count of each different pattern (bounded by the query), Tantivy's cursors (the estimate `fast::CURSOR_BYTES`), and a read of the packed index files of schema 14, which can make one buffer of a list's whole logical range (`packed.rs`; not measured).
+- The planted-bug count of step 2 was 42 bugs, not 41 as first written (corrected above).
+
+**Planted bugs of the fixes** (`plant-gate5-step2.py`, M1 to M4, in a scratch copy at `b1555d4`, each step through the slot wrapper): M1 (the own answer gives its lease back when returned) caught by `the_own_answer_keeps_its_reservation_while_its_scorer_lives`; M2 (the same for the fast prefix) NOT caught at first at `63d5489`: when the answer's scorer was made, the own answer and the kept words were still held, so the held bytes hid the answer's own lease; they now give their bytes back first (`b1555d4`), and M2 is caught by `the_answer_keeps_its_reservation_while_its_scorer_lives`; M3 (the (document, position) pairs not reserved) caught by `no_room_for_the_kept_words`, and by `tests/alloc_gate5.rs` once its data was made to reach the matcher (at 32 KiB its work stopped at the matcher's lists, before the pairs: the budget is 256 KiB now; "one allocation of gate 5's work is 2,621,440 bytes"); M4 (the cap of 256 letters a word) caught by `the_cap_never_stops_a_long_lowercased_word` and the unit test. Rows: `results/planted-bugs-anu72-step3.jsonl`.
+
+*Suites* on `b1555d4` (one at a time, through the slot wrapper): core 455 passed, 0 failed, 28 ignored, plain and `pieces-default`; server 127 passed, 0 failed; `check-split.py` rc 0. The head after it changes only the data and budget of `tests/alloc_gate5.rs` (it passes; M3 planted, it fails).
+
 ## F82. Disk: Quickwit's real size measured, and a measured path to 5% under it on both data sets (research, not built)
 
 **Status: MEASURED (bytes only), NOT BUILT. No time is claimed** (a shared machine; Quickwit ran with 1 CPU for a disk-only run). Date: 2026-12-04. Base: `main` at `5feeb1e` (component stores from `cef1f2c`). Research by an independent model (Codex, gpt-6-astra) in `/tmp`, with no repository edit; its report and the files that hold its numbers are copied to `results/disk-stage4/` (`report.md`, `summary.json`, `analysis.json`, `baseline-live.json`, `source.json`, `quickwit/*.json`, and the stage 2 probe `stage2-probe.md`). Hashes, counts and sizes only; no text of a data set.
