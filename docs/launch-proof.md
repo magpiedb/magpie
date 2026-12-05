@@ -283,7 +283,125 @@ Out of date or in conflict (for the main session; this branch changes none of th
 
 ## The dry run (untimed, busy machine: not results)
 
-(Filled from the dry run of this branch; see below.)
+Nothing in this section is a result: every row ran on `sizes-dry.json` (tiny data), untimed, on a busy laptop
+(other sessions, Docker of another session on). It proves the rows, their checks and the orchestrator, not Magpie's
+speed. The run folders are in `~/magpie-work-notes/launch-proof/` (not in git).
+
+### The final dry run: `dry-final`, commit a849b80, 2026-12-05 18:41 to 19:09 IST
+
+`python3 -I bench/launch-proof/run.py run --dry --docker start-and-quit --run-dir ~/magpie-work-notes/launch-proof/dry-final`, exit 0.
+
+| status | rows |
+|---|---|
+| PASS (47) | B0-build, B0b-stress-tree, B1-data, B2-race-setup; R1, R2, R4, R4b; L1, L1b, L1c-sdk-batch-http, L1c-sdk-batch-grpc, L2, L3, L4, L4b, L5-q1, L6, L10, L10b; C2, C4; SC-20K-1K, SC-60K-1K, SC-20K-5K, SC-60K-5K, SC-20K-25K, SC-20K-50K, SC-60K-25K, SC-60K-50K; L8c, S3-minio; L7, L7g, L7c, L8, L8b, L9; K1-disk, K1-os, K2, K3; D1; S6, S7, S8; Z-cost |
+| LOSS (4) | C1, C3, C5: SQLite or DuckDB faster on the tiny `dev` data with a 2-CPU lane (dry: not a result; the claim rows are decided only by window 1). L9b: the target "past the thread room the burst got `503 THREADS`" was missed, every answer check passed (see below) |
+| NOT RUN (6) | G6-pieces (the gate 6 harness is not merged); SC-fit-1K (by design: SC-60K-1K is the largest that fits); SC-1M-1K, -5K, -25K, -50K (over the dry laptop maximum of 60K spans) |
+| FAIL | none |
+
+What some rows showed (dry, busy machine; counts are checks, not speeds):
+
+- D1-diskfull (on the full-disk fixes, ANU-86): 207,050 spans accepted until the first `503 io` refusal; while the disk
+  stayed full 160 of 160 answers were `503 io`, the server stayed up; 209,820 acked spans read back whole and once;
+  after the space was freed, writes came back with no restart (273,580 acked spans read back, again after a restart);
+  0 missing, 0 changed, 0 refused-but-present.
+- K1-killsoak-disk and -os: 4 kills each, all 4 with requests in flight; every acked span read back whole and once.
+- L1c over HTTP and gRPC (64 traces x 8 spans x 50 KB = about 26 MB a request, defaults): every request accepted, 7,168
+  spans read back each.
+- L7 and L7g: 1 MB and 20 MB spans accepted and read back byte for byte, 70 MB refused with a 413 class that a client
+  which reads after its whole body gets (D341).
+- L9b (`--steps 100,300 --max-open 1000 --burst 300`): the thread room the server printed was 267 stores; the burst of
+  300 reads at once got 300 answers OK in 1.5 s (server threads after: 5,897), so no `503 THREADS`. Every other
+  check passed: no folder left, stop exit 0, every span back after a restart. See "The `503 THREADS` gap" below.
+
+### Planted faults: `dry-plants` and `dry-zcost`
+
+A planted fault must turn its row into FAIL (a planted kind each row type can have). Each ran on a copy (`cp -c -R`) of
+`dry-final`, same binaries. Scripts: `~/magpie-work-notes/launch-proof/plants.sh`, `plants2.sh`, `plants3.sh`. The second and third used `run.py`
+with the fixes below before they were committed (the Rust binaries are those of a849b80).
+
+| row | plant | status | caught by |
+|---|---|---|---|
+| L1-ingest-http-1k | lost (one trace counted as accepted, never sent) | FAIL | every accepted span read back whole and once |
+| L1b-ingest-http-50k | refused (a server limit below one request: every request refused) | FAIL | the lightest step: every request accepted at the first try |
+| L2-ingest-grpc-1k | wrong (the reference of one accepted span changed by one byte) | FAIL | every accepted span read back whole and once |
+| L5-under-load-q1 | wrong (one expected Q1 answer changed) | FAIL | Q1 equal to the truth in every phase |
+| L7-bigspan-default | refused (a tiny `--max-body-bytes`) | FAIL | each size: accepted (`--must-accept`), the refusal reaches the client |
+| L7g-bigspan-grpc | wrong (the expected bytes changed) | FAIL | the span read back byte for byte |
+| L8-bigtrace | lost | FAIL | every accepted span of every trace read back whole and once |
+| L9-tenants | lost | FAIL | every tenant's accepted spans read back whole and once |
+| K1-killsoak-os | wrong | FAIL | every acked span read back whole and once |
+| D1-diskfull | lost | FAIL | every accepted span read back (disk full, space freed, after a restart) |
+| S3-minio | lost | FAIL | every accepted span read back from the reader, every query answer right |
+| R1-race-nodocker | corrupt (the manifest: Q1 FAIL) | FAIL | the manifest's codes; C3-search after it: NOT RUN (it needs R1) |
+| SC-20K-1K | corrupt (`scale.json`: Q1 not ok) | FAIL | magpie-scale checks: Q1 |
+| L10-mask-lib | corrupt (a result file: Q1 not ok) | FAIL | queries not ok: Q1 |
+| L10b-mask-server | corrupt (`result-off.json`: `pass` false) | FAIL | `pass` false with exit 0: a result and an exit that do not agree |
+| S8-import | corrupt (`import-dev.json`: a check false) | FAIL | import checks: Q1 |
+| L6-lib-ingest-max | corrupt (`stress-ingest-max.json`: `pass` false) | FAIL | `pass` is not true |
+| K2-lib-crash | corrupt (`stress-crash-lp-disk.json`: `pass` false) | FAIL | `pass` is not true |
+| Z-cost | missing (the S3 input taken out; `dry-zcost`, a fresh copy) | FAIL | `cost.py` exit 1: MISSING `s3.writer`, `s3.reader`, and nothing else |
+
+The first planted run found four gaps, all in the campaign's tools, all fixed before the rows above ran again:
+
+- R1 corrupt stayed PASS: the plant changed the first JSON file by name (a chDB result, not the manifest), and R1
+  checked only the manifests. Now R1 also checks that every result file has the sha256 its manifest holds, and a
+  corrupt plant changes the manifest first (tests: `test_v_race_and_planted_manifest`,
+  `test_v_race_refuses_a_result_changed_after_its_manifest`).
+- L6 and K2 failed for the wrong reason ("no stress-*.json"): `magpie-stress` fixes its result folder at build
+  (`CARGO_MANIFEST_DIR`), and in the copied run folder cargo found the old build fresh, so the tool wrote into
+  `dry-final`'s tree. B0b now gives the crate's `main.rs` a new time (cargo builds it again) and fails when the binary
+  does not hold this run's tree path (`test_stress_tool_built_for_another_tree_is_a_fail`).
+- L8 with `refused` ended with exit 2 (usage): `bigtrace` has no refused plant (only lost and wrong). A usage exit is
+  a FAIL too, but not a proof; L8 now plants `lost`.
+- Z-cost failed with three missing inputs, not one: in `dry-plants` the planted ingest and S3 rows had failed, so their
+  inputs were gone too. It now runs alone in a fresh copy.
+
+### Bugs found by the dry runs
+
+Product (fixed on `main`, merged here):
+
+| bug | Linear | found by | fixed |
+|---|---|---|---|
+| An OTLP SDK batch over the 4 MiB body limit was refused (HTTP `413 body`, some resets; gRPC `TOO_LARGE`): a default SDK batch of large spans could never be stored | ANU-87 | L1c | cf2c9d1 (D341, F99: 64 MiB default) |
+| A 413 of a large span reached the client as a reset connection | ANU-87 | L7 | cf2c9d1 (D341: the rest of an oversized body is read and dropped) |
+| Many tenant stores used up the threads of the process: `503 cannot` (os error 35), acked spans not visible until a restart, stop exit 1, a folder left | ANU-88 | L9b | 1db7755 (F100, D342..D346) |
+| A full disk: `503 io` and writes did not come back by themselves | ANU-86 | D1 | 4ac8f75 (F97, F98) |
+
+The campaign's own tools (fixed on this branch, each found by a row that failed):
+
+- `bench/tantivy/run.sh` and `bench/tantivy-deep/run.sh` ran `./target/release/`, not cargo's target folder: every
+  tantivy step of R1 failed ("No such file"). They now read `cargo metadata`.
+- An untimed `run-fair.sh` exits 1 by design; a dry race now lets its manifest decide.
+- C rows ran before R2 (NOT RUN): derived rows now run last in their window.
+- A dry run with `--docker start-and-quit` never started Docker; the dry R2 lane asked 8 CPUs of a 4-CPU VM (exit 2):
+  a dry lane is now 2 CPUs, 2g.
+- R4 started Docker while it was still stopping ("Docker is not running"): start and quit wait for 3 stable checks,
+  and R4 is split into R4 (Docker off) and R4b (Docker on).
+- L8c sent 1,000 spans of 50 KB in one request (50 MB, a 413): its batch is now 200; a test checks that every
+  request of every row fits the default body limit.
+- Z-cost: `cost.py` refused the S3 record's extra fields; the orchestrator now passes only the fields it reads.
+- `client::word` named an answer "-" when it began with a number.
+- A corrupt plant reached `magpie-proof` as a flag; only `lost`, `wrong`, `refused` reach it now.
+- The plants themselves: see the table above (R1, L6, K2, L8, Z-cost).
+
+### The `503 THREADS` gap
+
+On this Mac no traffic of `magpie-proof` makes the server answer `503 THREADS`: the server closes the store used
+longest ago first and refuses only when every open store is in use at once, and a request holds its store only while
+it runs. A burst of 300 at once (more than the room of 267) was all OK. So L9b's target stays a LOSS here, with every
+answer check a PASS. The refusal itself is shown by the unit tests of `crates/server/src/tenants.rs` and the ANU-88
+review's Linux run with `--pids-limit 700` (F100 point 7). To show it on a real client path we need the server in a
+Linux container with a small pids limit and requests that hold their stores (not built).
+
+### Runs by the builders (dry, busy machine)
+
+- D1 on the merge of 4ac8f75 (56a42f4): 10 of 10 checks, first refusal `503 io:DISK_FULL` at 85,118,976 bytes free,
+  257,680 acked spans read back, 0 lost.
+- `magpie-proof killsoak` (builder b): 4 kills, 111,500 acked spans, 0 lost.
+- The SDK batch on a5a0cfb (before ANU-87): HTTP 10 x `413 body` and 3 no answer, gRPC 170 x `TOO_LARGE`, 0 spans;
+  with the limit raised by hand 15 requests OK, 7,680 spans.
+- Tenants on fe79a31 by hand (`--steps 100,300 --max-open 1000 --burst 300`): room 267, 300 reads at once all OK, every
+  check passed.
 
 ## Limits of the campaign
 

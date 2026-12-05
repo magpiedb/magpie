@@ -620,6 +620,9 @@ def v_race(which):
             srcs.append(f)
             m = load_json(f)
             pr = manifest_problems(m, ctx.dry)
+            for st in (m or {}).get("steps") or []:
+                if st.get("result_sha256") and sha256_file(f.parent / st["result_file"]) != st["result_sha256"]:
+                    pr.append(f"{st['result_file']} changed after its manifest")
             if pr:
                 probs.append(f"{lane} {p} {part}: " + "; ".join(pr[:5]))
             else:
@@ -901,14 +904,28 @@ def all_rows(ctx):
         a = subprocess.run(["git", "-C", str(c.repo), "archive", "HEAD"], stdout=subprocess.PIPE, check=True).stdout
         subprocess.run(["tar", "-x", "-C", str(c.stree)], input=a, check=True)
         (c.stree / "results").mkdir(exist_ok=True)
+        # The tar keeps the commit's times: in a copied run folder cargo found the old build fresh and kept the
+        # binary whose result path (CARGO_MANIFEST_DIR, fixed at build) was the other folder's tree. A new time on
+        # the crate's main.rs builds it again here.
+        os.utime(c.stree / "stress" / "src" / "main.rs")
         return None
 
     def stress_steps(c, d):
         return [Step("cargo build magpie-stress", ["cargo", "build", "--release", "-p", "magpie-stress"], cwd=c.stree,
                      env={"CARGO_TARGET_DIR": c.run / "target-stress"}, timeout=3 * 3600)]
+
+    def stress_verify(c, d, exits):
+        if not exits_ok(exits):
+            return outcome("FAIL", first_bad(exits), sources=[d / "log.txt"])
+        b = c.sbin / "magpie-stress"
+        if not b.exists():
+            return outcome("FAIL", f"no {b}")
+        if str((c.stree / "stress").resolve()).encode() not in b.read_bytes():
+            return outcome("FAIL", f"{b} does not write into {c.stree}/results (built for another tree)")
+        return outcome("PASS", "", {"magpie-stress sha256": sha256_file(b)[:16]}, [d / "log.txt"])
     R.append(Row("B0b-stress-tree", "setup", "magpie-stress in a scratch copy of HEAD",
                  "the library stress tool writes its results into its own tree, never into this checkout's results/",
-                 stress_steps, v_exits(), prepare=stress_prepare, est="~10 min (estimate)", quiet=False))
+                 stress_steps, stress_verify, prepare=stress_prepare, est="~10 min (estimate)", quiet=False))
 
     def data_prepare(c, d):
         c._data_wanted = sorted({p for r in c._selected for p in r.data})
@@ -1658,7 +1675,7 @@ def clean_work(ctx, d):
 def plant_corrupt(d):
     """A planted wrong answer in a result file of the row (dry proof that each verifier catches it): the first
     `ok`/`pass` true becomes false, or a manifest step's status becomes FAIL."""
-    for f in sorted(d.rglob("*.json")):
+    for f in sorted(d.rglob("*.json"), key=lambda x: (not x.name.startswith("manifest-"), str(x))):
         if f.name in ("status.json", "exits.json"):
             continue
         r = load_json(f)

@@ -391,6 +391,17 @@ class Verifiers(unittest.TestCase):
         self.assertEqual(run.v_exits(marker="e2e: ok")(self.c, self.d, ex)["status"], "FAIL")
         self.assertEqual(run.v_exits()(self.c, self.d, [{"step": "s", "exit": 1, "ok": False}])["status"], "FAIL")
 
+    def test_stress_tool_built_for_another_tree_is_a_fail(self):
+        # a copied run folder kept the old binary: its result path was the other folder's tree (dry-plants, 2026-12-05)
+        row = next(r for r in run.all_rows(self.c) if r.id == "B0b-stress-tree")
+        (self.c.stree / "stress").mkdir(parents=True)
+        self.c.sbin.mkdir(parents=True)
+        ex = [{"step": "s", "exit": 0, "ok": True}]
+        (self.c.sbin / "magpie-stress").write_bytes(b"\0/elsewhere/stress-tree/stress\0")
+        self.assertEqual(row.verify(self.c, self.d, ex)["status"], "FAIL")
+        (self.c.sbin / "magpie-stress").write_bytes(b"\0" + str((self.c.stree / "stress").resolve()).encode() + b"\0")
+        self.assertEqual(row.verify(self.c, self.d, ex)["status"], "PASS")
+
 
 def manifest(results, codes=(), untimed=True, publishable=False, statuses=None):
     steps = []
@@ -467,15 +478,35 @@ class Race(unittest.TestCase):
         self.assertEqual(o["status"], "LOSS")
         self.assertAlmostEqual(o["headline"]["dev L ratio (derived: Magpie/Quickwit)"], 1.06)
 
-    def test_v_race_and_planted_manifest(self):
+    def race_row(self):
         d = self.c.rowdir("R1-race-nodocker")
         for lane, p, part, only in run.race_plan(self.c, "nodocker"):
-            m = manifest({"a.json": rival("magpie", 1.0)})
-            run.write_json(d / "results" / lane / f"manifest-{p}-{part}.json", m)
+            ld = d / "results" / lane
+            res = {"a.json": rival("magpie", 1.0)}
+            m = manifest(res)
+            run.write_json(ld / "a.json", res["a.json"])
+            m["steps"][0]["result_sha256"] = run.sha256_file(ld / "a.json")
+            run.write_json(ld / f"manifest-{p}-{part}.json", m)
+        return d
+
+    def test_v_race_and_planted_manifest(self):
+        d = self.race_row()
         ex = [{"step": "s", "exit": 0, "ok": True}]
         self.assertEqual(run.v_race("nodocker")(self.c, d, ex)["status"], "PASS")
-        run.plant_corrupt(d)
+        run.plant_corrupt(d)  # a.json sorts before the manifest: the plant must still hit the manifest
+        self.assertIn("manifest-", (d / "PLANTED").read_text())
         self.assertEqual(run.v_race("nodocker")(self.c, d, ex)["status"], "FAIL")
+
+    def test_v_race_refuses_a_result_changed_after_its_manifest(self):
+        d = self.race_row()
+        ex = [{"step": "s", "exit": 0, "ok": True}]
+        f = sorted((d / "results").rglob("a.json"))[0]
+        r = run.load_json(f)
+        r["queries"]["Q1"]["ok"] = False
+        run.write_json(f, r)
+        o = run.v_race("nodocker")(self.c, d, ex)
+        self.assertEqual(o["status"], "FAIL")
+        self.assertIn("changed after its manifest", o["why"])
 
 
 class SizesAndRows(unittest.TestCase):
