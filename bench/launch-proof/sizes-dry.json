@@ -69,15 +69,14 @@
   "min_free_gb": 20
  },
  "sdk_batch": {
-  "_why": "an OpenTelemetry SDK's default batch is 512 spans (BatchSpanProcessor maxExportBatchSize); with the research's typical 50 KB span one export is ~26 MB, over the server's default --max-body-bytes 16 MiB",
+  "_why": "an OpenTelemetry SDK's default batch is 512 spans (BatchSpanProcessor maxExportBatchSize); with the research's typical 50 KB span one export is ~26 MB: under the 64 MiB default since D341 (ANU-87), refused by the old 16 MiB",
   "batch_traces": 64,
   "spans_per_trace": 8,
   "span_bytes": 50000,
   "steps": [
    1
   ],
-  "step_secs": 3,
-  "raised_server_args": "--max-body-bytes 67108864"
+  "step_secs": 3
  },
  "sustained": {
   "rate": 200,
@@ -107,9 +106,9 @@
   "span_bytes": 1000
  },
  "bigspan": {
-  "sizes": "1M,20M",
-  "must_accept": "30M",
-  "raised_server_args": "--max-body-bytes 67108864 --max-mapped-bytes 268435456 --ingest-memory-mb 2048"
+  "sizes": "1M,20M,70M",
+  "must_accept": "20M",
+  "_why": "the default --max-body-bytes is 64 MiB (D341); the last size is over it, so the refusal path (a 413 the client reads) is checked too"
  },
  "bigtrace": {
   "spans": "300,3000",

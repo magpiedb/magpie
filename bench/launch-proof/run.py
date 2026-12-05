@@ -551,10 +551,16 @@ def race_plan(ctx, which):
                 continue
             out.append(("pinned", p, "docker", s["docker_engines_real"] if p.startswith("real-") else s["docker_engines"]))
             out.append(("latest", p, "docker", "greptimedb" if p.startswith("real-") else s["latest_docker_engines"]))
-    elif which == "heavy":
+    elif which == "heavy-nodocker":
         for p in s["window2_profiles"]:
             out.append(("pinned", p, "nodocker", None))
-            out.append(("latest", p, "nodocker", "lancedb"))
+            if not ctx.dry:
+                out.append(("latest", p, "nodocker", "lancedb"))
+    elif which == "heavy-docker":
+        for p in s["window2_profiles"]:
+            if ctx.dry:
+                out.append(("pinned", p, "docker", s["dry_docker_engines"]))
+                continue
             out.append(("pinned", p, "docker", s["docker_engines"]))
             out.append(("latest", p, "docker", s["latest_docker_engines"]))
     return out
@@ -1030,25 +1036,20 @@ def all_rows(ctx):
                  disk_gb=lambda c: c.sizes["ingest"]["min_free_gb"] + 60))
     sb = sz["sdk_batch"]
 
-    def sdk_batch(proto, server_args=""):
+    def sdk_batch(proto):
         def steps(c, d):
             b = c.sizes["sdk_batch"]
-            args = ["--proto", proto, "--steps", ",".join(map(str, b["steps"])), "--step-secs", b["step_secs"],
-                    "--batch-traces", b["batch_traces"], "--spans-per-trace", b["spans_per_trace"], "--span-bytes", b["span_bytes"],
-                    "--min-free-gb", c.sizes["ingest"]["min_free_gb"]]
-            if server_args:
-                args += ["--server-args", c.sizes["sdk_batch"]["raised_server_args"]]
-            return [proof_step(c, d, "ingest", "ingest", args)]
+            return [proof_step(c, d, "ingest", "ingest", [
+                "--proto", proto, "--steps", ",".join(map(str, b["steps"])), "--step-secs", b["step_secs"],
+                "--batch-traces", b["batch_traces"], "--spans-per-trace", b["spans_per_trace"], "--span-bytes", b["span_bytes"],
+                "--min-free-gb", c.sizes["ingest"]["min_free_gb"]])]
         return steps
     nspan = sb["batch_traces"] * sb["spans_per_trace"]
     R.append(Row("L1c-sdk-batch-http", "1", f"an OTel SDK's default export: {nspan} spans of {short(sb['span_bytes'])} B in one OTLP/HTTP request, default limits",
-                 "whether the default --max-body-bytes takes the default batch of a real SDK with typical LLM spans; every accepted span read back",
+                 "the default --max-body-bytes takes the default batch of a real SDK with typical LLM spans (ANU-87, D341); every accepted span read back",
                  sdk_batch("http"), v_proof(headline=h_ingest), est="~5 min (estimate)", kind="proof"))
     R.append(Row("L1c-sdk-batch-grpc", "1", f"the same through OTLP/gRPC ({nspan} spans of {short(sb['span_bytes'])} B, default limits)",
                  "the gRPC door with the same batch", sdk_batch("grpc"), v_proof(headline=h_ingest), est="~5 min (estimate)", kind="proof"))
-    R.append(Row("L1d-sdk-batch-raised", "1", f"the same OTLP/HTTP batch with {sb['raised_server_args']}",
-                 "that raising the documented limit is enough; every accepted span read back",
-                 sdk_batch("http", "raised"), v_proof(headline=h_ingest), est="~5 min (estimate)", kind="proof"))
     R.append(Row("L2-ingest-grpc-1k", "1", "highest sustained ingest, OTLP/gRPC, 1 KB spans", "the gRPC door's limit",
                  lambda c, d: [proof_step(c, d, "ingest", "ingest", ["--proto", "grpc"] + ingest_args(c, "1k"))],
                  v_proof(headline=h_ingest), est="~15 min (estimate)", kind="proof"))
@@ -1117,17 +1118,15 @@ def all_rows(ctx):
 
     # --- window "any": correctness and failure rows, busy machine OK (their times are labelled, never results) -----
     bs = sz["bigspan"]
-    R.append(Row("L7-bigspan-default", "any", "the largest span, default server limits",
-                 "sizes up to the body limit accepted and searchable; larger ones refused with a documented 413, nothing stored",
-                 lambda c, d: [proof_step(c, d, "bigspan", "bigspan", ["--sizes", bs["sizes"]])], v_proof(), est="~2 min (estimate)", kind="proof"))
+    R.append(Row("L7-bigspan-default", "any", f"the largest span, default server limits (must accept {bs['must_accept']}: the edge row)",
+                 "sizes up to the body limit accepted, read back byte for byte and found by a word at the end; larger ones "
+                 "refused with a 413 that reaches the client (D341: the rest of the body is read and dropped), nothing stored",
+                 lambda c, d: [proof_step(c, d, "bigspan", "bigspan", ["--sizes", bs["sizes"], "--must-accept", bs["must_accept"]])],
+                 v_proof(), est="~3 min (estimate)", kind="proof"))
     R.append(Row("L7g-bigspan-grpc", "any", "the largest span through OTLP/gRPC, default limits",
                  "the same through gRPC: sizes over the limit refused with RESOURCE_EXHAUSTED, nothing stored",
-                 lambda c, d: [proof_step(c, d, "bigspan", "bigspan", ["--sizes", bs["sizes"], "--proto", "grpc"])], v_proof(),
-                 est="~2 min (estimate)", kind="proof"))
-    R.append(Row("L7b-bigspan-30m", "any", "a 30 MB span with raised limits (the edge row)",
-                 "one span of 30 MB accepted, read back byte for byte and found by a word at its end",
                  lambda c, d: [proof_step(c, d, "bigspan", "bigspan", ["--sizes", bs["sizes"], "--must-accept", bs["must_accept"],
-                                                                       "--server-args", bs["raised_server_args"]])], v_proof(),
+                                                                       "--proto", "grpc"])], v_proof(),
                  est="~3 min (estimate)", kind="proof"))
     R.append(Row("L7c-lib-bigspan", "any", "big spans in the library (magpie-stress bigspan)", "the library's own limit",
                  lambda c, d: [stress_step(c, d, "bigspan", ["bigspan"], "stress-bigspan.json")], v_stress(("stress-bigspan.json",)),
@@ -1218,9 +1217,12 @@ def all_rows(ctx):
                                                             "--span-bytes", s3["span_bytes"], "--queries", s3["queries"]],
                                           timeout=s3["secs"] * 3 + 3600)],
                  v_proof(), needs=(need_minio,), est=f"{s3['secs'] / 60:.1f} min + read-back (estimate)", kind="proof"))
-    R.append(Row("R4-race-heavy", "2", "the fair race on heavy (both parts)", "the race at the largest generated profile",
-                 race_steps("heavy"), v_race("heavy"), data=tuple(sz["race"]["window2_profiles"]), docker="on",
-                 est="~8 h (FAIR-RUN, scaled; an estimate)", kind="race"))
+    R.append(Row("R4-race-heavy", "2", "the fair race on heavy, in-process engines (Docker off)", "the race at the largest generated profile",
+                 race_steps("heavy-nodocker"), v_race("heavy-nodocker"), data=tuple(sz["race"]["window2_profiles"]), docker="off",
+                 est="~4 h (FAIR-RUN, scaled; an estimate)", kind="race"))
+    R.append(Row("R4b-race-heavy-docker", "2", "the fair race on heavy, server engines (Docker on, one container at a time)",
+                 "the same against the server rivals", race_steps("heavy-docker"), v_race("heavy-docker"),
+                 data=tuple(sz["race"]["window2_profiles"]), docker="on", est="~4 h (FAIR-RUN, scaled; an estimate)", kind="race"))
 
     # --- last: the cost table ----------------------------------------------------------------------------------
     R.append(Row("Z-cost", "last", "the cost table per company tier (measured inputs + public prices)",
@@ -1697,23 +1699,31 @@ def finish_row(ctx, row, d, rec, oc, exits):
 
 
 def start_docker(ctx):
+    """Starts Docker Desktop and waits until `docker info` answers 3 times in a row, 5 s apart (up to 5 min). A quit
+    in progress answers for a while and then goes away: R4 once started while Docker was still stopping."""
     if ctx.os != "Darwin":
         return
+    wait_docker(False, 120)  # a quit of ours (or anyone's) in progress ends first
     subprocess.run(["open", "-a", "Docker"], check=False)
-    for _ in range(60):
-        if docker_running():
-            ctx.started_docker = True
-            return
+    if wait_docker(True, 300):
+        ctx.started_docker = True
+
+
+def wait_docker(up, secs, stable=3):
+    """True when docker_running() == up for `stable` checks in a row, 5 s apart, within `secs`."""
+    n, end = 0, time.time() + secs
+    while time.time() < end:
+        n = n + 1 if docker_running() == up else 0
+        if n >= stable:
+            return True
         time.sleep(5)
+    return False
 
 
 def quit_docker(ctx):
     if ctx.started_docker and ctx.os == "Darwin":
         subprocess.run(["osascript", "-e", 'quit app "Docker"'], check=False)
-        for _ in range(24):  # the VM takes a while to stop; the next row's preflight must not see it
-            if not docker_running():
-                break
-            time.sleep(5)
+        wait_docker(False, 120)  # the VM takes a while to stop; the next row's preflight must not see it
         ctx.started_docker = False
 
 

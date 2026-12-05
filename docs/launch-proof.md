@@ -111,8 +111,7 @@ NOT RUN until branch `t3/gate6-harness-acceptance` (and the memory work it needs
 | C5-load | load time against the rivals (information: no public claim yet) | as C1 | as C1 | Magpie's load time is the lowest → PASS, else LOSS | load seconds | seconds |
 | L1-ingest-http-1k | the highest sustained ingest through OTLP/HTTP protobuf | 1 KB spans, 10 per trace, 50 traces per request; clients step up `S.ingest.steps` (1 to 256) for `step_secs` (60) each, until more than half of the answers are not OK or the server ends | `magpie-proof ingest --proto http` | every accepted span read back whole and once (all 13 fields); the store's count equals the export; a clean stop (exit 0) and the same count after a restart; the lightest step all OK; every refusal a documented one (429 BUSY, 503 BODY_TIMEOUT, ...) | per step: accepted spans/s, MB/s, p50/p99 of accepted writes, answers by class, retries, server CPU per span, server peak memory; the best step; the first step with refusals | ~15 min |
 | L1b-ingest-http-50k | the same with 50 KB spans (the research's typical size) | `steps_50k`, `step_secs_50k`, 2 traces per request; a free-disk guard per step | `magpie-proof ingest --span-bytes 50000` | as L1 | as L1 | ~10 to 20 min |
-| L1c-sdk-batch-http / -grpc | does the default `--max-body-bytes` (16 MiB) take an OpenTelemetry SDK's default export (512 spans, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`) of typical 50 KB LLM spans (~26 MB)? | `S.sdk_batch`: 64 traces of 8 spans of 50 KB per request; 1 and 4 clients | `magpie-proof ingest --batch-traces 64 --spans-per-trace 8 --span-bytes 50000` | as L1 (expected FAIL on this commit: ANU-87) | as L1; the answers by class say how it refuses | ~5 min each |
-| L1d-sdk-batch-raised | that raising the documented limit takes the same batch | as L1c, `--server-args "--max-body-bytes 67108864"` | as L1c | as L1 | as L1 | ~5 min |
+| L1c-sdk-batch-http / -grpc | the default `--max-body-bytes` (64 MiB since D341, ANU-87) takes an OpenTelemetry SDK's default export (512 spans, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`) of typical 50 KB LLM spans (~26 MB) | `S.sdk_batch`: 64 traces of 8 spans of 50 KB per request; 1 and 4 clients; default server flags | `magpie-proof ingest --batch-traces 64 --spans-per-trace 8 --span-bytes 50000` | as L1: must PASS (fixed by ANU-87, cf2c9d1) | as L1 | ~5 min each |
 | L2-ingest-grpc-1k | the same through OTLP/gRPC | as L1 | `magpie-proof ingest --proto grpc` | as L1 (gRPC codes: UNAVAILABLE BUSY, ...) | as L1 | ~15 min |
 | L3-ingest-json-messages | the JSON door and the GenAI message mapping under load | OTLP/HTTP JSON, `gen_ai.input.messages` lists | `magpie-proof ingest --proto http-json --shape messages` | as L1; the stored text (`user: ...`) equal byte for byte | as L1 | ~8 min |
 | L4-sustained | edge row: 1,000 spans/s of 50 KB, `--durability disk`, for 600 s | 16 clients, 1 trace of 10 spans per request, an absolute schedule | `magpie-proof ingest --rates 1000 --must-sustain 0.97` | as L1; target: accepted spans ≥ 0.97 × rate × seconds (a miss is a LOSS with its numbers) | the rate held, p50/p99, server CPU cores and peak memory | ~20 min (30 GB raw) |
@@ -130,7 +129,7 @@ NOT RUN until branch `t3/gate6-harness-acceptance` (and the memory work it needs
 | SC-fit-1K | the largest 1 KB store this machine's disk allows, when the largest grid row does not fit | `fit_largest`: (free − 25 GB) / 1.5 / 1,000 B, in whole millions, at most `laptop_max_spans` | as SC | as SC | as SC | as SC |
 | L8c-bigtrace-50k | edge row: one trace of 100,000 spans of 50 KB | one trace, requests of 1,000 spans | `magpie-proof bigtrace --spans 100000 --span-bytes 50000` | as L8 | as L8 | ~20 min |
 | S3-minio | S3 mode at scale on a local MinIO | writer at `S.s3.rate` (120 spans/s, the scale-up peak) of 50 KB for `secs` (1,800); a read-only reader | `magpie-proof s3 --minio <binary>` | every accepted span read back from the READER, 0 missing, 0 changed; a writer killed and started again has the same count | S3 requests per hour and per GB uploaded (writer), per query (reader), fetched bytes, the cold first query | ~40 min |
-| R4-race-heavy | the race at the largest generated profile | `heavy`, both lanes and parts | `bench/run-fair.sh heavy nodocker`, then `docker` | as R1 | as R1 | ~8 h (FAIR-RUN, scaled) |
+| R4-race-heavy / R4b-race-heavy-docker | the race at the largest generated profile | `heavy`; R4 the in-process engines (Docker off), R4b the server engines (Docker on, one container at a time) | `bench/run-fair.sh heavy nodocker`; `... heavy docker` | as R1 | as R1 | ~4 h each (FAIR-RUN, scaled; an estimate) |
 
 A scale row is NOT RUN when the bench/scale guard would refuse it: it needs `disk_factor × spans × bytes +
 min_free_disk_gb` free (1.5 × raw + 25 GB; 100M × 1 KB needs 175 GB). On this Mac (about 170 to 180 GB free) that
@@ -142,9 +141,8 @@ the free disk at the row's start.
 
 | row | claim / question | workload | command | check, pass rule | records |
 |---|---|---|---|---|---|
-| L7-bigspan-default | the largest span with the default limits | one span per size: 1, 5, 20, 30 MB | `magpie-proof bigspan --sizes 1M,5M,20M,30M` | an accepted span: read back byte for byte, a 16+ letter word at its end found, a phrase of its last 3 words found; a refused one: a documented 413 class and nothing of the trace stored | per size: answer, write time, server peak memory |
+| L7-bigspan-default | the largest span with the default limits; edge row: one span of 30 MB must be accepted | one span per size: 1, 5, 20, 30, 60, 100 MB (100 MB is over the 64 MiB body limit) | `magpie-proof bigspan --sizes 1M,5M,20M,30M,60M,100M --must-accept 30M` | an accepted span: read back byte for byte, a 16+ letter word at its end found, a phrase of its last 3 words found; a refused one: a documented 413 class that reaches a client which reads the answer after its whole body (D341 reads and drops the rest), nothing of the trace stored; 30 MB not accepted is a LOSS | per size: answer, write time, server peak memory |
 | L7g-bigspan-grpc | the same through OTLP/gRPC | as L7 | `... --proto grpc` | as L7 (refused: `ResourceExhausted TOO_LARGE`) | as L7 |
-| L7b-bigspan-30m | edge row: one span of 30 MB | raised limits (`--max-body-bytes 64 MiB`, `--max-mapped-bytes 256 MiB`, `--ingest-memory-mb 2048`) | `... --must-accept 30M` | every size up to 30 MB accepted and checked as above | as L7 |
 | L7c-lib-bigspan | the library's own big-span limit | `magpie-stress bigspan` | stress tree | `pass` | its sizes |
 | L8-bigtrace | edge row: one trace of 100,000 spans | 3,000, 10,000, 30,000, 100,000 spans of 1 KB | `magpie-proof bigtrace` | the span list walked to the end gives N distinct spans; count by trace id = N; a word of the last span found; every span read back | write time, spans/s, list walk time, GET of the whole trace (time, bytes, whether it completes), server peak memory |
 | L8b-lib-bigtrace | the library's own big-trace limit | `magpie-stress bigtrace` | stress tree | `pass` | its cases |
@@ -158,19 +156,9 @@ the free disk at the row's start.
 | S7-otel-e2e | real OpenTelemetry SDK exporters into the server | `crates/server/e2e` | `npm ci && MAGPIE_SERVER=<bin> node run.mjs` | exit 0 and the line `e2e: ok` | - |
 | S8-import | `magpie-server import`: shuffle, import, 8 checks, every span equal (F40) | `small` | `RESULTS=<P>/results bench/import/run.sh small` | every check of `import-small.json` true | its memory peaks |
 
-L7-bigspan-default is expected to FAIL on this commit: over HTTP the server sends `413 body` from the
-`Content-Length` header and closes the connection before it reads the body, so a client that sends the whole body
-first (reqwest, Python `http.client`, Node `fetch`, as the OTLP SDKs do) mostly sees a reset connection, not the 413
-(found by the dry run of 2026-12-05; curl and gRPC see the refusal). No accepted write is lost and no answer is wrong;
-the row's check "the refusal reaches a client that reads the answer after its whole body" names it.
+L1c and L7 must PASS since cf2c9d1 (ANU-87, F99, D341: `--max-body-bytes` 64 MiB by default, and over HTTP the rest of a body over the limit, by at most 64 MiB, is read and dropped, so the client gets the 413 and not a reset). Before that both failed in the dry runs of 2026-12-05 (dry, busy machine): L1c over HTTP had 10 answers `413 body` and 3 no answer, over gRPC 170 answers `ResourceExhausted TOO_LARGE`, 0 spans stored; L7 lost the 413 of its 20 MB span to a reset connection. The row that raised the limit by hand (L1d) and the raised-limit 30 MB row (L7b) were dropped: the defaults are now the same.
 
-L1c-sdk-batch-http and -grpc are expected to FAIL on this commit (ANU-87; checked by hand on 2026-12-05, dry, busy
-machine, binaries of a5a0cfb, 1 client for 3 s): over HTTP 10 answers `413 body` and 3 no answer (the server closes the
-connection before it reads the body), over gRPC 170 answers `ResourceExhausted TOO_LARGE`, 0 spans stored; with
-`--max-body-bytes 67108864` (L1d) 15 of 15 requests were accepted and all 7,680 spans read back. The OTLP spec says a
-client does not send a 413 again, so an SDK with default settings drops every full batch of 50 KB spans.
-
-L9b-tenants-high is expected to FAIL on this commit (ANU-88; found by the proof-b builder, 2026-12-05, dry, busy machine:
+L9b-tenants-high is expected to FAIL with the timed sizes until ANU-88 merges (the dry sizes stay under the thread limit; ANU-88; found by the proof-b builder, 2026-12-05, dry, busy machine:
 `magpie-proof tenants --server <magpie-server> --work <new dir> --out <file> --steps 100,200,300 --max-open 400
 --old-sample 20`, exit 1; its result file is `~/magpie-work-notes/2026-12-05/launch-proof/b/results/tenants-over-thread-limit.json`,
 outside the repo): at 300 open tenant stores the server had 6,143 threads; new stores
@@ -227,7 +215,7 @@ measurement.
 |---|---|---|---|
 | 0 | G6-pieces | quiet, nothing else (gate 6 holds every slot) | 4 to 8 h |
 | 1 | R1, L1..L6, L10, L10b, then R2 (Docker on), then C1..C5 | quiet; Docker off, then on for R2 | 6 to 7 h |
-| 2a | R4-race-heavy | quiet; Docker on for its second half | ~8 h |
+| 2a | R4-race-heavy, then R4b-race-heavy-docker | quiet; Docker off for R4, on for R4b | ~8 h |
 | 2b | SC grid (smallest first), L8c, S3-minio | quiet; Docker off | 3 to 6 h (100M × 1K alone ~20 min of load + ops; the 25K and 50K rows are the long ones) |
 | any | L7*, L8, L8b, L9*, K1*, K2, K3, D1, S6, S7, S8 | busy is fine (through the slot) | ~6 h, mostly K1 and K3 |
 | aws | SC-1G-* | an AWS Linux arm64 machine with a large disk | not estimated (depends on the instance) |
@@ -245,7 +233,7 @@ Must merge first:
    and every SC row must run after it.
 3. Done: the disk-full fixes and D322 (a refused delete by filter must not stop a store from opening) are on `main`
    at 4ac8f75 and merged into this branch.
-4. Not a merge, a setting: the Docker Desktop VM needs at least 8 CPUs and more than 6 GB for R2 and R4 (the server
+4. Not a merge, a setting: the Docker Desktop VM needs at least 8 CPUs and more than 6 GB for R2 and R4b (the server
    lane asks 8 CPUs and 6g, `bench/lane.sh`); on 2026-12-05 this Mac's VM had 4 CPUs and 6.2 GB, and `run-fair.sh`
    refuses that with exit 2 ("the Docker VM has 4 CPUs, the lane asks 8"). Every pinned image of the race was on this
    Docker on 2026-12-05. A dry run asks a 2-CPU, 2g lane instead (answers only). The orchestrator quits a Docker it
@@ -260,13 +248,13 @@ and the landing page (`~/magpie-site`, read only) on 2026-12-05:
 
 | claim (where) | row |
 |---|---|
-| "Small and fast, against 13 engines"; disk size, phrase search, whole-trace query, sums by model, load time (landing page, Bench panel) | R1, R2, R4, C1..C5 |
+| "Small and fast, against 13 engines"; disk size, phrase search, whole-trace query, sums by model, load time (landing page, Bench panel) | R1, R2, R4, R4b, C1..C5 |
 | "Full-text search ..., whole-trace queries and token/cost sums, in one engine" (README) | C1, C2, C3, S6, S8 |
 | "OTLP over HTTP (protobuf or JSON) and gRPC, with the GenAI conventions mapped" (README) | L1, L2, L3, S7 |
 | "Crash-safe writes: tested by killing it mid-write" (landing page); "a kill -9 loses no accepted write" (guide) | K1, K2, K3 |
 | "Masked on write" (landing page, README) | L10, L10b (its price; what it masks is F53) |
 | "up to 81% smaller" with pieces (landing page) | G6-pieces |
-| large traces "30,000 and 100,000 spans in one trace, a 30 MB span" (MARKET) | L7b, L8, L8b, L8c |
+| large traces "30,000 and 100,000 spans in one trace, a 30 MB span" (MARKET) | L7, L8, L8b, L8c |
 | tenants: "at most 100 open tenant stores"; "the 293rd store fails" (guide) | L9, L9b |
 | S3: "tested on a local MinIO only" (README) | S3-minio (still MinIO; the real S3 run is the main session's) |
 | "Speed of the server is not measured"; "No rate limit" (guide limits) | L1..L5 measure it; the limits page must change after window 1 |
