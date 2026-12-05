@@ -334,6 +334,17 @@ fn needles(rng: &Rng, text: &str, n: usize) -> Vec<Text> {
                 out.push(Text::prefix(if b > 0 { q[..b].to_string() } else { q }));
             }
             7 => out.push(Text::contains(take[0].chars().skip(1).take(1 + rng.below(6)).collect::<String>())),
+            8 => {
+                // The end of a part of the text, and a word that does not follow it: no text has it. (A word after a
+                // JSON escape is two words at one position, and both end with these letters: a matcher that counts
+                // them as two requirements finds this.)
+                let end: String = take[0].chars().skip(1).collect();
+                out.push(match rng.below(3) {
+                    0 => Text::contains(format!("{end} zq9zq")),
+                    1 => Text::contains(format!("{end} zq9zq zq8")),
+                    _ => Text::prefix(format!("{} zq9zq", take[0])),
+                });
+            }
             _ => {
                 // words: parts from several places of the text
                 let more = chunks[rng.below(chunks.len())];
@@ -581,6 +592,8 @@ struct Tally {
     /// The runs that ended so, and the runs with a small workspace that answered.
     no_room: u64,
     small_answers: u64,
+    /// The filters whose reference was the fast search (the reader budget of the store as it is).
+    fast: u64,
     by_way: BTreeMap<String, u64>,
 }
 
@@ -694,10 +707,11 @@ fn filters(rng: &Rng, texts: &[String], n: usize) -> Vec<Filter> {
 
 /// A workspace of the kind `how`: the budget of the design; 6 MiB with a window of 61 bytes; a SMALL one (three
 /// blocks of the store and 512 kB: the pool must let blocks go, and a span that is a large block alone can have no
-/// room).
+/// room). Every second one keeps the matches of a segment as a list (a small segment has the bits at once).
 fn workspace(how: usize, block: usize) -> Arc<Workspace> {
     let ws = Workspace::new([BUDGET, 6 << 20, 3 * block + (512 << 10)][how % 3]);
     ws.set_window([0, 61, 900][how % 3]);
+    ws.set_list_only(how % 2 == 1);
     ws
 }
 
@@ -705,11 +719,19 @@ fn workspace(how: usize, block: usize) -> Arc<Workspace> {
 /// query, a count, and each scan alone by its scorer (walked, and walked by seeks), `for_each`,
 /// `for_each_pruning`, `scorer_danger` and `count`. With the candidates of a store (the texts with a pointer) and
 /// with the test switch of the scan (every cut text).
+///
+/// THE REFERENCE. Since gate 4 a text with a pointer is answered by the fast search (fast.rs), and by the scan of
+/// scan.rs only when the fast search has no room. So the store gets a reader budget of one byte: the fast search
+/// has no room, and the reference is the scan of scan.rs (whole texts in a small index), whose reads are compared.
+/// Every fifth filter runs with the reader budget of the store as it is: then the fast search answers for the
+/// texts with a pointer, a third answer to the same question (the texts read are not compared: it reads none).
 fn check(case: &Case, seed: u64, tally: &mut Tally, counts: &mut [u64; NAMES.len()]) {
     let rng = Rng::new(seed ^ 0x5EED);
     let store = &case.store;
     for (i, filter) in filters(&rng, &case.texts, 14).into_iter().enumerate() {
         for every in [false, true] {
+            let fast = i % 5 == 4 && !every;
+            let budget = testing::state_budget(store, if fast { 0 } else { 1 });
             let was = testing::scan_search(store, every);
             let ws = workspace(i + usize::from(every), case.block);
             tally.small = (i + usize::from(every)) % 3 == 2;
@@ -723,14 +745,15 @@ fn check(case: &Case, seed: u64, tally: &mut Tally, counts: &mut [u64; NAMES.len
             }));
             match (stream::reference(store, &filter), stream::query(store, &filter, &ws)) {
                 (Ok(today), Ok(streaming)) => {
-                    let one_part = text_parts(&filter) == 1;
+                    let one_part = text_parts(&filter) == 1 && !fast;
+                    tally.fast += u64::from(fast);
                     same(store, &*today, &*streaming, Some(Way::Collect), one_part, &what, tally);
                     same(store, &*today, &*streaming, None, one_part, &what, tally);
                     if filter.text.is_some() {
                         let which = rng.below(2);
                         let (today, streaming) = (stream::scan_alone(store, &filter, which, None).unwrap(), stream::scan_alone(store, &filter, which, Some(&ws)).unwrap());
                         let way = [Some(Way::Scorer), Some(Way::Seek), Some(Way::Each), Some(Way::Pruning), Some(Way::Danger(rng.below(40) as u32)), Some(Way::Collect), None][(i + usize::from(every)) % 7];
-                        same(store, &*today, &*streaming, way, true, &format!("{what}, the scan of text {which} alone"), tally);
+                        same(store, &*today, &*streaming, way, !fast, &format!("{what}, the scan of text {which} alone"), tally);
                     }
                 }
                 (Err(a), Err(b)) => {
@@ -746,6 +769,7 @@ fn check(case: &Case, seed: u64, tally: &mut Tally, counts: &mut [u64; NAMES.len
             }
             testing::scan_batch_bytes(store, run_bytes);
             testing::scan_search(store, was);
+            testing::state_budget(store, budget);
         }
     }
 }
@@ -760,8 +784,8 @@ fn seeds(all: u64) -> (u64, bool) {
 
 fn print(name: &str, tally: &Tally, counts: &[u64; NAMES.len()]) {
     println!(
-        "{name}: {} runs of a query ({} with spans, {} spans in all), {} refused alike, {} refused by the scan of today for one batch and answered with a batch for each text, {} refused for one text; {} texts read by the streaming scan, the texts read compared in {} runs; with a small workspace {} runs answered and {} had no room; by way {:?}",
-        tally.queries, tally.with_spans, tally.spans, tally.refused_alike, tally.batch_refusals, tally.text_refusals, tally.texts_read, tally.compared_reads, tally.small_answers, tally.no_room, tally.by_way
+        "{name}: {} runs of a query ({} with spans, {} spans in all), {} refused alike, {} refused by the scan of today for one batch and answered with a batch for each text, {} refused for one text; {} texts read by the streaming scan, the texts read compared in {} runs; with a small workspace {} runs answered and {} had no room; {} filters against the fast search; by way {:?}",
+        tally.queries, tally.with_spans, tally.spans, tally.refused_alike, tally.batch_refusals, tally.text_refusals, tally.texts_read, tally.compared_reads, tally.small_answers, tally.no_room, tally.fast, tally.by_way
     );
     for (name, n) in NAMES.iter().zip(counts) {
         println!("    {n:>12}  {name}");
@@ -852,6 +876,8 @@ struct Kind {
     over: bool,
     /// With a workspace of 12 MiB a block of the store has no room: a document is read as a stream.
     stream: bool,
+    /// One run of texts reads from far more blocks than the pool keeps.
+    pool: bool,
 }
 
 /// `n` texts of about `bytes` bytes each: a pointer to the piece of one owner, then a piece of its own.
@@ -860,13 +886,13 @@ fn kind(name: &'static str, n: usize, bytes: usize, owner: String, own: impl Fn(
     for i in 0..n {
         spans.push(hand_span("t", format!("s{i}"), 1 + i as i64, 10 + i as u64, &[(Some(1), &owner), (None, &own(i, bytes - owner.len()))]));
     }
-    Kind { name, spans, query, finds, today: true, over: false, stream: false }
+    Kind { name, spans, query, finds, today: true, over: false, stream: false, pool: false }
 }
 
 /// The kinds of F67 (the bytes of one scan batch by kind of text, `tests/scan_memory.rs`), the two shapes of F69, a
 /// span of 30 MB (F35), and a segment where every candidate matches. One kind is made at a time: the texts of all
 /// of them are 200 MB.
-const KINDS: usize = 10;
+const KINDS: usize = 11;
 /// The text of 6 MB of F67.
 const SIX_MB: usize = 4;
 
@@ -885,7 +911,7 @@ fn make(i: usize) -> Kind {
         7 => kind("every candidate matches: 20,000 texts of 1.2 kB", 20_000, 1_200, fill(1_000, |k| format!("own{k}x ")), |i, n| fill(n, |k| format!("t{i}k{k} ")), Text::phrase("own3x own4x"), 20_001),
         8 => {
             // A large map: 5,000 owners in the trace and hour, 20 texts of 200 pointers each.
-            let mut large = Kind { name: "a large map: 5,000 owners in one trace and hour, 20 texts of 200 pointers", spans: Vec::new(), query: Text::phrase("piece4949 of the"), finds: any, today: true, over: false, stream: false };
+            let mut large = Kind { name: "a large map: 5,000 owners in one trace and hour, 20 texts of 200 pointers", spans: Vec::new(), query: Text::phrase("piece4949 of the"), finds: any, today: true, over: false, stream: false, pool: false };
             let piece = |o: u64| format!("piece{o} of the trace with many owners and a few more words ");
             for i in 0..5_000u64 {
                 large.spans.push(hand_span("t", format!("owner{i}"), i as i64, 1 + i, &[(None, &piece(i))]));
@@ -897,6 +923,22 @@ fn make(i: usize) -> Kind {
             }
             large
         }
+        9 => {
+            // Pointers into 40 blocks: 40 owners of 1 MB each (a block of the store each), and 20 texts that point
+            // to a piece of 1 kB of every owner. One run of texts reads them all, and each block is unpacked for
+            // 1 kB of it: the pool keeps 8 MiB of blocks, not all 40.
+            let mut k = Kind { name: "pointers into 40 blocks of 1 MB: 20 texts of 40 pointers", spans: Vec::new(), query: Text::phrase("o7k3 o7k4"), finds: any, today: true, over: false, stream: false, pool: true };
+            let small: Vec<String> = (0..40).map(|o| fill(1_000, |w| format!("o{o}k{w} "))).collect();
+            for (o, piece) in small.iter().enumerate() {
+                let large = fill(1_000_000, |w| format!("l{o}w{} ", w % 3_000));
+                k.spans.push(hand_span("t", format!("owner{o}"), o as i64, 1 + 2 * o as u64, &[(None, piece), (None, &large)]));
+            }
+            for t in 0..20u64 {
+                let pieces: Vec<(Option<u64>, &str)> = (0..40).map(|o| (Some(1 + 2 * ((o + t as usize) % 40) as u64), small[(o + t as usize) % 40].as_str())).collect();
+                k.spans.push(hand_span("t", format!("p{t}"), 1_000 + t as i64, 100_000 + t, &pieces));
+            }
+            k
+        }
         _ => {
             // A span of 30 MB whose text is 600 own pieces of 50 kB, every word another one, and a span that points
             // to all of them (F35's large span, F69's first shape). Not more pieces: the writer by hand looks at every
@@ -905,7 +947,7 @@ fn make(i: usize) -> Kind {
             let owner: Vec<(Option<u64>, &str)> = pieces.iter().map(|p| (None, p.as_str())).collect();
             let mut pointer: Vec<(Option<u64>, &str)> = pieces.iter().enumerate().map(|(i, p)| (Some(1 + i as u64), p.as_str())).collect();
             pointer.push((None, "and one piece of its own at the end "));
-            Kind { name: "a span of 30 MB in 600 own pieces, and a span that points to all of them", spans: vec![hand_span("t", "owner".into(), 0, 1, &owner), hand_span("t", "pointer".into(), 1, 100_000, &pointer)], query: Text::phrase("p599w3 p599w4"), finds: 2, today: false, over: false, stream: true }
+            Kind { name: "a span of 30 MB in 600 own pieces, and a span that points to all of them", spans: vec![hand_span("t", "owner".into(), 0, 1, &owner), hand_span("t", "pointer".into(), 1, 100_000, &pointer)], query: Text::phrase("p599w3 p599w4"), finds: 2, today: false, over: false, stream: true, pool: false }
         }
     }
 }
@@ -925,6 +967,7 @@ struct Measured {
     today: Option<usize>,
     over: bool,
     stream: bool,
+    pool: bool,
 }
 
 fn measure(k: Kind) -> Measured {
@@ -944,6 +987,8 @@ fn measure(k: Kind) -> Measured {
     testing::BY_HAND.with_borrow_mut(|m| m.clear());
     st.close().unwrap();
     let st = Store::open(&dir.0, Options { read_only: true, ..Default::default() }).unwrap();
+    // The reference is the scan of scan.rs: the fast search of this store has no room (a reader budget of one byte).
+    testing::state_budget(&st, 1);
     let f = Filter { text: Some(k.query.clone()), ..Default::default() };
     let count = |limit: usize| {
         let ws = Workspace::new(limit);
@@ -979,7 +1024,7 @@ fn measure(k: Kind) -> Measured {
         small.map_or(String::new(), |(peak, reserved, counts)| format!("With a workspace of 12 MiB: {peak} bytes, {reserved} reserved, {} documents read as a stream.", counts[8]))
     );
     st.close().unwrap();
-    Measured { name: k.name, text_bytes, finds: found, cold, warm, reserved: ws.peak(), counts: ws.counts(), small, today, over: k.over, stream: k.stream }
+    Measured { name: k.name, text_bytes, finds: found, cold, warm, reserved: ws.peak(), counts: ws.counts(), small, today, over: k.over, stream: k.stream, pool: k.pool }
 }
 
 /// What a streaming count may have in use outside its workspace: today's query, the handles that Tantivy opens for
@@ -1006,6 +1051,8 @@ fn the_streaming_scan_holds_the_budget() {
             assert!(reserved <= 12 << 20 && peak <= reserved + OUTSIDE, "{}: with a workspace of 12 MiB, {peak} bytes at the peak and {reserved} reserved", m.name);
             assert!(!m.stream || counts[8] > 0, "{}: the block of 30 MB was read as a stream", m.name);
         }
+        // The pool keeps 8 MiB of blocks: with the two blocks in work and the buffers of the scan, under 12 MiB.
+        assert!(!m.pool || (m.reserved <= 12 << 20 && m.counts[7] > 20), "{}: {} bytes reserved at most, {} blocks dropped from the pool", m.name, m.reserved, m.counts[7]);
         if m.over {
             assert!(m.today.is_some_and(|t| t > BUDGET), "{}: the scan of today took {:?} bytes: the case does not show the bound", m.name, m.today);
         }
@@ -1090,7 +1137,8 @@ fn pressed() -> (Case, Vec<Filter>) {
     }
     store.commit().unwrap();
     testing::BY_HAND.with_borrow_mut(|m| m.clear());
-    let filters = filters(&rng, &texts, 4).into_iter().filter(|f| f.text.is_some() && f.and.is_empty()).take(5).collect();
+    // A text condition alone: with another condition in front of it Tantivy can find no span before it asks the text.
+    let filters = filters(&rng, &texts, 6).into_iter().filter(|f| f.text.is_some() && f.and.is_empty() && f.kind.is_none()).take(5).collect();
     (Case { _dir: dir, store, block: 4096, texts }, filters)
 }
 
@@ -1187,9 +1235,8 @@ fn scans_at_once_take_turns() {
         while !hold.waiting.load(Relaxed) || testing::scan_turns(store)[1] == turns[1] {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        // One scan has the lock (and has made nothing yet), one waits: the workspace holds the requirements of the
-        // two queries and nothing else.
-        assert!(ws.used() < 64 << 10, "{} bytes reserved while both scans wait", ws.used());
+        // One scan has the lock (and has made nothing yet), one waits: the workspace holds nothing.
+        assert_eq!(ws.used(), 0, "bytes reserved while both scans wait");
         hold.release.store(true, Relaxed);
         assert_eq!((a.join().unwrap(), b.join().unwrap()), (n, n));
     });
@@ -1212,6 +1259,7 @@ fn scans_at_once_take_turns() {
         })
     });
     assert!(peak <= BUDGET && ws.peak() <= BUDGET, "{peak} bytes in use with four callers");
+    assert_eq!(ws.most_at_once(), 1, "one scan at a time holds a part of the workspace of the store");
     for (i, f) in filters.iter().enumerate().filter(|(i, _)| want[*i] != u64::MAX) {
         assert_eq!(stream::count(store, &*stream::query(store, f, &ws).unwrap(), 4).unwrap(), want[i], "filter {i} on four search threads");
         assert_eq!(testing::count_on_threads(store, f, 4).unwrap(), want[i]);
@@ -1226,6 +1274,41 @@ fn scans_at_once_take_turns() {
     assert_eq!(ws.used(), 0);
     println!("scans at once: {} filters, four callers at once had {peak} bytes in use at the peak, the workspace {} reserved at most; turns [most at once, waited, all] {:?}", filters.len(), ws.peak(), testing::scan_turns(store));
     testing::scan_search(store, was);
+}
+
+/// The matches that a scorer keeps are in the workspace, to the byte: a list of 4 bytes a match that grows in steps
+/// (room for 64, 128, .. matches), and from the size on where one bit for each document of the segment is smaller,
+/// the bits. One segment of 6,000 documents: 100 matches are a list with room for 128 (512 bytes), 200 matches are
+/// 6,000 bits (752 bytes), and all of it goes back when the scorer is dropped.
+#[test]
+fn a_scorer_keeps_its_matches_in_the_workspace() {
+    let _one = alone();
+    let dir = Dir::new("kept");
+    let store = open(&dir, false, 1 << 20);
+    let owned = fill(300, |k| format!("own{k}x "));
+    let mut spans = vec![hand_span("t", "owner".into(), 0, 1, &[(None, &owned)])];
+    for i in 0..5_999u64 {
+        let own = format!("s{i} {} {} every ", if i < 100 { "few" } else { "" }, if i < 200 { "more" } else { "" });
+        spans.push(hand_span("t", format!("s{i}"), 1 + i as i64, 10 + i, &[(Some(1), &owned), (None, &own)]));
+    }
+    testing::BY_HAND.with_borrow_mut(|m| {
+        for (s, l) in &spans {
+            m.entry((s.trace_id.clone(), s.span_id.clone())).or_default().push_back([Some(l.clone()), None]);
+        }
+    });
+    store.write(spans.into_iter().map(|(s, _)| s)).unwrap();
+    store.commit().unwrap();
+    testing::BY_HAND.with_borrow_mut(|m| m.clear());
+    assert_eq!(store.segments().unwrap().iter().filter(|s| s.index == "spans").count(), 1, "one segment");
+    let ws = Workspace::new(BUDGET);
+    for (word, matches, bytes, what) in [("few", 100, 128 * 4, "a list with room for 128 matches"), ("more", 200, 6_000usize.div_ceil(64) * 8, "one bit for each of the 6,000 documents"), ("zq9", 0, 0, "nothing")] {
+        let f = Filter { text: Some(Text::words(word)), ..Default::default() };
+        let q = stream::scan_alone(&store, &f, 0, Some(&ws)).unwrap();
+        assert_eq!(stream::docs(&store, &*q, Way::Scorer).unwrap().len(), matches, "{word}");
+        let base = ws.used();
+        let [held, after] = stream::held(&store, &*q, &ws).unwrap();
+        assert_eq!((held - base, after), (bytes, base), "{word}: the scorer holds {what}, and nothing after it is dropped");
+    }
 }
 
 /// A text that points to a piece that no live span of its trace and hour owns (laid out by hand: the pointer names a
@@ -1243,6 +1326,7 @@ fn a_lost_owner_is_an_error_of_both_scans() {
     ];
     let f = Filter { text: Some(Text::phrase("own3x own4x")), ..Default::default() };
     let ws = Workspace::new(BUDGET);
+    testing::state_budget(&store, 1); // the reference is the scan of scan.rs, which reads the text
     for (i, (span, layout)) in spans.into_iter().enumerate() {
         testing::BY_HAND.with_borrow_mut(|m| m.entry((span.trace_id.clone(), span.span_id.clone())).or_default().push_back([Some(layout), None]));
         store.write([span]).unwrap();
@@ -1279,7 +1363,7 @@ fn the_real_stores() {
         let (name, path) = entry.split_once('=').expect("<name>=<store folder>");
         let st = Store::open(path, Options { read_only: true, ..Default::default() }).unwrap();
         // Words of W, by document count: read from the index of the store itself.
-        let index = tantivy::Index::open_in_dir(path).unwrap();
+        let index = internals::open_index(path).unwrap(); // the index files are packed: never Tantivy's own open
         let searcher = index.reader().unwrap().searcher();
         let w_in = index.schema().get_field("w_in").unwrap();
         let mut words: Vec<(u32, String)> = Vec::new();
@@ -1330,7 +1414,15 @@ fn the_real_stores() {
                 (out, peak, std::array::from_fn::<u64, 3, _>(|i| after[i].wrapping_sub(before[i])), cpu_seconds() - cpu)
             };
             let (got, peak_stream, read_stream, cpu_stream) = read(&|| stream::docs(&st, &*stream::query(&st, &f, &ws)?, Way::Collect));
+            // The reference: the scan of scan.rs (the fast search of the store has no room: a reader budget of 1 byte).
+            let budget = testing::state_budget(&st, 1);
             let (want, peak_today, read_today, cpu_today) = read(&|| stream::docs(&st, &*stream::reference(&st, &f)?, Way::Collect));
+            testing::state_budget(&st, budget);
+            // And the search of the store as it is (the fast search of gate 4): the same count.
+            let fast = st.count(&f);
+            if let (Ok(fast), Ok(got)) = (&fast, &got) {
+                assert_eq!(*fast as usize, got.len(), "{name}, {what}: the count of the store's own search");
+            }
             let same = match (&want, &got) {
                 (Ok(w), Ok(g)) => {
                     assert!(g == w, "{name}, {what}: {} documents, the scan of today {}", g.len(), w.len());
@@ -1347,7 +1439,7 @@ fn the_real_stores() {
             assert!(peak_stream <= BUDGET && ws.peak() <= BUDGET, "{name}, {what}: {peak_stream} bytes at the peak");
             println!("{name}: {what} ({len} bytes): {} spans, {} texts read ({} bytes); peak {peak_stream} bytes streaming ({} reserved), {peak_today} today; CPU {cpu_stream:.1} s streaming, {cpu_today:.1} s today; {same}", got.as_ref().map_or(0, Vec::len), read_stream[0], read_stream[1], ws.peak());
             rows.push(serde_json::json!({
-                "query": what, "query_bytes": len, "spans_found": got.as_ref().map(Vec::len).ok(), "result": same,
+                "query": what, "query_bytes": len, "spans_found": got.as_ref().map(Vec::len).ok(), "result": same, "count_of_the_fast_search_of_the_store": fast.ok(),
                 "texts_read": read_stream[0], "text_bytes_read": read_stream[1],
                 "streaming_scan": {"peak_bytes": peak_stream, "reserved_at_most": ws.peak(), "cpu_seconds": cpu_stream, "counts": NAMES.iter().zip(ws.counts()).map(|(n, v)| (n.to_string(), serde_json::json!(v))).collect::<serde_json::Map<_, _>>()},
                 "scan_of_today": {"peak_bytes": peak_today, "cpu_seconds": cpu_today},

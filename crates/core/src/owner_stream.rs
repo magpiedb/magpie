@@ -51,6 +51,13 @@ const MARK_EVERY: usize = 32;
 /// What one reader of the pool takes outside its block (the reader itself and its list of blocks): reserved as a
 /// flat number, counted by the allocator test.
 const READER_BYTES: usize = 4 << 10;
+/// The bytes of unpacked blocks that the pool keeps for a later text: a block that takes the pool over this lets the
+/// blocks used longest ago go first (owners.rs keeps 4 MiB of pieces for a call). Not a bound of what the pool
+/// holds: a block in work stays whatever its size, and the workspace is the bound.
+const POOL_BYTES: usize = 8 << 20;
+/// What the read of one list of a packed index file can unpack outside the cache of the store (packed.rs: a block
+/// of 16 KiB; a read over several blocks is put together once, as long as the list).
+const PACKED_BLOCK: usize = crate::packed::BLOCK;
 /// The most blocks in the pool, and the most documents of one block whose lists are kept.
 const MOST_BLOCKS: usize = 64;
 const MOST_DOCS: usize = 4;
@@ -443,6 +450,8 @@ impl Doc {
 struct Held {
     seg: u32,
     start: usize,
+    /// The unpacked bytes of the block.
+    bytes: usize,
     reader: StoreReader,
     used: u64,
     /// A document of the block is in work as the document of the text: the block stays.
@@ -566,6 +575,8 @@ impl<'a> Resolver<'a> {
             return Ok(Some(i));
         }
         let need = size.saturating_add(READER_BYTES);
+        // The pool keeps `POOL_BYTES` for later texts, no more: the oldest blocks go before this one comes.
+        while self.pool.iter().map(|h| h.bytes).sum::<usize>().saturating_add(size) > POOL_BYTES && self.drop_one() {}
         let lease = loop {
             if self.pool.len() < MOST_BLOCKS {
                 if let Some(l) = self.ws.lease(need) {
@@ -579,7 +590,7 @@ impl<'a> Resolver<'a> {
         self.ws.count(ct::BLOCKS_UNPACKED, 1);
         self.ws.count(ct::BYTES_UNPACKED, size);
         let reader = self.searcher.segment_readers()[ord as usize].get_store_reader(1)?;
-        self.pool.push(Held { seg: ord, start: block.bytes.start, reader, used: self.tick, pinned: false, docs: Vec::new(), _lease: lease });
+        self.pool.push(Held { seg: ord, start: block.bytes.start, bytes: size, reader, used: self.tick, pinned: false, docs: Vec::new(), _lease: lease });
         Ok(Some(self.pool.len() - 1))
     }
 
@@ -672,6 +683,11 @@ impl<'a> Resolver<'a> {
             let inv = seg.inverted_index(self.fs.trace_id)?;
             let Some(info) = inv.terms().get(trace)? else { continue };
             let p = [ff.u64(f::PIECE_COLUMNS[0])?, ff.u64(f::PIECE_COLUMNS[1])?];
+            // The list of the spans of the trace is in a packed file (schema 14): its read unpacks a block, or puts
+            // the bytes of a list over several blocks together once. Reserved before the read, for as long as the
+            // list is walked.
+            let bytes = info.postings_range.len().saturating_add(PACKED_BLOCK);
+            let _list = self.ws.lease(bytes).ok_or_else(|| no_room("the list of the spans of a trace", bytes, &self.ws))?;
             let mut list = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
             let mut doc = list.doc();
             while doc != TERMINATED {
@@ -715,9 +731,15 @@ impl<'a> Resolver<'a> {
                 }
                 while again && self.drop_one() {}
                 let mut map = Grown::new(&self.ws);
-                if self.runs(trace, hour, |run| map.push(run))? {
-                    made = Some(map);
-                    break;
+                match self.runs(trace, hour, |run| map.push(run)) {
+                    Ok(true) => {
+                        made = Some(map);
+                        break;
+                    }
+                    Ok(false) => {}
+                    // No room to read a list: once more with the blocks gone; then the walk below says so.
+                    Err(e) if is_no_room(&e) => {}
+                    Err(e) => return Err(e),
                 }
             }
             self.ws.count(if made.is_some() { ct::MAPS } else { ct::MAPS_REFUSED }, 1);
@@ -738,11 +760,14 @@ impl<'a> Resolver<'a> {
         }
         self.ws.count(ct::WALKS, 1);
         let mut best: Option<Run> = None;
-        self.runs(trace, hour, |run| {
-            if run.first <= n && best.is_none_or(|b| b.first < run.first) {
-                best = Some(run);
-            }
-            true
+        self.with_room(|r| {
+            best = None;
+            r.runs(trace, hour, |run| {
+                if run.first <= n && best.is_none_or(|b| b.first < run.first) {
+                    best = Some(run);
+                }
+                true
+            })
         })?;
         let found = best.filter(|run| n < run.first + run.count);
         self.owners = Owners::Walk(found);

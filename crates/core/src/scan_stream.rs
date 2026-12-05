@@ -118,11 +118,26 @@ pub struct Workspace {
     results: AtomicUsize,
     peak: AtomicUsize,
     counts: [AtomicU64; NAMES.len()],
+    /// The scans that hold a part of the workspace now (each under the scan lock of its store), and the most at one
+    /// time.
+    in_work: AtomicU64,
+    most_in_work: AtomicU64,
     /// Test hooks: the reservation with this number is refused (0: none); the reservations so far; the window of
-    /// the tokenizer pass (0: `WINDOW`).
+    /// the tokenizer pass (0: `WINDOW`); the matches of a segment stay a list (never the bits).
     fail_at: AtomicU64,
     takes: AtomicU64,
     window: AtomicUsize,
+    list_only: std::sync::atomic::AtomicBool,
+}
+
+/// One scan that holds a part of a workspace: counted from when it has the scan lock until it has let go of
+/// everything.
+pub(crate) struct InWork(Arc<Workspace>);
+
+impl Drop for InWork {
+    fn drop(&mut self) {
+        self.0.in_work.fetch_sub(1, Relaxed);
+    }
 }
 
 /// The scan workspace of a store (the design's proposal, D157's start value). Not a measured default.
@@ -142,9 +157,12 @@ impl Workspace {
             results: AtomicUsize::new(0),
             peak: AtomicUsize::new(0),
             counts: Default::default(),
+            in_work: AtomicU64::new(0),
+            most_in_work: AtomicU64::new(0),
             fail_at: AtomicU64::new(0),
             takes: AtomicU64::new(0),
             window: AtomicUsize::new(0),
+            list_only: Default::default(),
         })
     }
     pub fn limit(&self) -> usize {
@@ -177,6 +195,22 @@ impl Workspace {
     /// Test hook: the window of the tokenizer pass, in bytes (0: `WINDOW`).
     pub fn set_window(&self, bytes: usize) {
         self.window.store(bytes, Relaxed);
+    }
+    /// Test hook: the matches that a scorer keeps stay a list, also where the bits are smaller (a small segment has
+    /// the bits from its first match on, and no test of small stores would walk a list).
+    pub fn set_list_only(&self, on: bool) {
+        self.list_only.store(on, Relaxed);
+    }
+    /// The most scans that held a part of this workspace at one time. One scan is in work for a store at a time
+    /// (`ScanState::turn`), so for the workspace of one store this is 1.
+    pub fn most_at_once(&self) -> u64 {
+        self.most_in_work.load(Relaxed)
+    }
+
+    /// A scan starts to use the workspace (it has the scan lock of its store).
+    pub(crate) fn work(self: &Arc<Self>) -> InWork {
+        self.most_in_work.fetch_max(self.in_work.fetch_add(1, Relaxed) + 1, Relaxed);
+        InWork(self.clone())
     }
 
     pub(crate) fn count(&self, at: usize, n: usize) {
@@ -538,17 +572,17 @@ pub(crate) struct Needs {
     open: Vec<u32>,
     /// The largest offset.
     span: u32,
-    _lease: Lease,
+    /// What the part holds: each word twice (the list and the map), each entry of the list and of the map, and the
+    /// table of the map (at most two slots for an entry, a byte each). A query holds its parts from when it is made,
+    /// scan or no scan; a scan reserves them in its workspace for as long as it is in work (`Part::candidates`).
+    bytes: usize,
 }
 
 impl Needs {
-    pub(crate) fn new(all: Vec<Need>, ws: &Arc<Workspace>) -> Result<Needs> {
-        // What the part holds, counted before the map is made: each word twice (the list and the map), each entry
-        // of the list and of the map, and the table of the map (at most two slots for an entry, a byte each).
+    pub(crate) fn new(all: Vec<Need>) -> Needs {
         let words: usize = all.iter().map(|n| n.word.len()).sum();
         let per = std::mem::size_of::<Need>() + std::mem::size_of::<(Box<str>, Vec<u32>)>() * 2 + 2 + 2 * std::mem::size_of::<u32>() * 4;
         let bytes = 2 * words + all.len() * per + 64;
-        let lease = ws.lease(bytes).ok_or_else(|| no_room("the requirements of a query part", bytes, ws))?;
         let (mut exact, mut open): (HashMap<Box<str>, Vec<u32>>, Vec<u32>) = (HashMap::new(), Vec::new());
         for (i, n) in all.iter().enumerate() {
             match n.before || n.after {
@@ -557,7 +591,7 @@ impl Needs {
             }
         }
         let span = all.iter().map(|n| n.off).max().unwrap_or(0);
-        Ok(Needs { all, exact, open, span, _lease: lease })
+        Needs { all, exact, open, span, bytes }
     }
 }
 
@@ -706,7 +740,7 @@ impl Found {
             let old = self.list.capacity() * 4;
             let new = (self.list.capacity() * 2).max(64);
             let as_bits = (self.max_doc as usize).div_ceil(64) * 8;
-            if new * 4 >= as_bits {
+            if new * 4 >= as_bits && !self.ws.list_only.load(Relaxed) {
                 while !self.lease.grow(as_bits) {
                     if !room() {
                         return Err(no_room("the matches of a segment", as_bits, &self.ws));
@@ -847,8 +881,8 @@ pub(crate) struct StreamScan {
 }
 
 impl StreamScan {
-    pub(crate) fn new(today: Box<dyn Query>, needs: Vec<Need>, which: usize, fields: Fields, state: Arc<ScanState>, every: bool, ws: &Arc<Workspace>) -> Result<StreamScan> {
-        Ok(StreamScan { today, needs: Arc::new(Needs::new(needs, ws)?), which, fields, state, every, ws: ws.clone() })
+    pub(crate) fn new(today: Box<dyn Query>, needs: Vec<Need>, which: usize, fields: Fields, state: Arc<ScanState>, every: bool, ws: &Arc<Workspace>) -> StreamScan {
+        StreamScan { today, needs: Arc::new(Needs::new(needs)), which, fields, state, every, ws: ws.clone() }
     }
 }
 
@@ -923,7 +957,9 @@ impl Part {
         let mut next = Some(first);
         while let Some(mut doc) = next {
             let _turn = self.state.turn(); // ONE scan in work in the store; let go at the end of this run of texts
+            let _work = self.ws.work(); // counted until the scanner below is gone, and before the lock goes
             self.ws.count(ct::TURNS, 1);
+            let _needs = self.ws.lease(self.needs.bytes).ok_or_else(|| error(no_room("the requirements of a query part", self.needs.bytes, &self.ws)))?;
             let mut scanner = Scanner { needs: &self.needs, words: Words::new(&self.ws).map_err(error)?, matcher: Matcher::new(&self.needs, &self.ws).map_err(error)?, texts: owner_stream::Resolver::new(self.fields, searcher, &self.ws) };
             let ord = scanner.texts.ord(seg.segment_id()).map_err(error)?;
             let mut read = 0u64;
@@ -1170,7 +1206,7 @@ pub mod testing {
             if which != scan.which || format!("{today:?}") != format!("{:?}", scan.today) {
                 return Err(mismatch());
             }
-            return Ok(Box::new(StreamScan::new(scan.today.box_clone(), needs_of(&words, inside), scan.which, scan.fields, scan.state.clone(), scan.every, ws)?));
+            return Ok(Box::new(StreamScan::new(scan.today.box_clone(), needs_of(&words, inside), scan.which, scan.fields, scan.state.clone(), scan.every, ws)));
         }
         if let Some(b) = q.downcast_ref::<BooleanQuery>() {
             let clauses = b.clauses().iter().map(|(occur, sub)| Ok((*occur, change(&**sub, parts, ws)?))).collect::<Result<Vec<_>>>()?;
@@ -1334,7 +1370,7 @@ pub mod testing {
         if query.is_empty() {
             return Ok(false);
         }
-        let needs = super::Needs::new(needs_of(&query, inside), &ws)?;
+        let needs = super::Needs::new(needs_of(&query, inside));
         let (mut words, mut matcher) = (super::Words::new(&ws)?, super::Matcher::new(&needs, &ws)?);
         for part in parts {
             words.push(part, &mut |position, word| matcher.token(&needs, position, word))?;

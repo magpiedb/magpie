@@ -29,8 +29,9 @@ RUNS = {
     # the first seeds only: a planted bug must show in a few stores (the whole run is 24 and 40 seeds)
     "written": (G6 + ["on_written_stores"], {"GATE6_SEEDS": "9"}),
     "hand": (G6 + ["on_stores_by_hand"], {"GATE6_SEEDS": "12"}),
-    # the text of 6 MB (kind 4) and the segment where every candidate matches (kind 7)
-    "budget": (G6 + ["the_streaming_scan_holds_the_budget"], {"GATE6_KINDS": "4,7"}),
+    # the text of 6 MB (kind 4), the segment where every candidate matches (7), the pointers into 40 blocks (9)
+    "budget": (G6 + ["the_streaming_scan_holds_the_budget"], {"GATE6_KINDS": "4,7,9"}),
+    "kept": (G6 + ["a_scorer_keeps_its_matches_in_the_workspace"], {}),
     "pressure": (G6 + ["a_refused_reservation_is_a_slower_way_or_an_error"], {}),
     "turns": (G6 + ["scans_at_once_take_turns"], {}),
     "lost": (G6 + ["a_lost_owner_is_an_error_of_both_scans"], {}),
@@ -59,7 +60,7 @@ BUGS = [
     (7, "the lease not charged: the zstd stream takes its window from the allocator with no reservation", ["unit"], [
         (STORE, "    if !mem.ws.take(total) {\n        mem.refused.store(true, Relaxed);\n        return std::ptr::null_mut();\n    }", "    let _ = &mem.refused;"),
         (STORE, "        mem.ws.give(total);\n        mem.held.fetch_sub(total, Relaxed);", "        mem.held.fetch_sub(total, Relaxed);")]),
-    (8, "the lease not charged: the matches that a scorer keeps are not reserved", ["turns"], [
+    (8, "the lease not charged: the matches that a scorer keeps are not reserved", ["kept"], [
         (SCAN, "            while !self.lease.grow(new * 4) {\n                if !room() {\n                    return Err(no_room(\"the matches of a segment\", new * 4, &self.ws));\n                }\n            }", "            let _ = &room;")]),
     (9, "the end bytes of a text are left out", STORES, [
         (OWNER, "        own.end(which, sink)\n    }\n}", "        let _ = &own;\n        Ok(())\n    }\n}")]),
@@ -97,6 +98,10 @@ BUGS = [
         (SCAN, "        })?;\n        if !matcher.found {\n            words.finish", "        })\n        .or_else(|e| if matcher.found { Ok(()) } else { Err(e) })?;\n        if !matcher.found {\n            words.finish")]),
     (25, "a stitch across a seam missed: the words before the last word of a window are made from the bytes before it alone (a pair of Thai or Korean loses the character it shares with the last pair). The first build had this bug", ["words", "matcher"], [
         (SCAN, "                        out(rest, position, stub, *base);", "                        out(&rest[..start], usize::MAX, stub, *base);")]),
+    (27, "the pool has no size of its own: it keeps every block until the workspace is full (found on the real store `small`: 67 MB reserved for one count)", ["budget"], [
+        (OWNER, "        while self.pool.iter().map(|h| h.bytes).sum::<usize>().saturating_add(size) > POOL_BYTES && self.drop_one() {}\n", "")]),
+    (28, "the lease not charged: the bits that a scorer keeps are not reserved", ["kept"], [
+        (SCAN, "                while !self.lease.grow(as_bits) {\n                    if !room() {\n                        return Err(no_room(\"the matches of a segment\", as_bits, &self.ws));\n                    }\n                }", "")]),
     (26, "a reservation that is refused does not ask the pool for room (a pool that is full makes a later reservation fail, in a workspace where a smaller one answers). The first build had this bug", ["pressure"], [
         (OWNER, "                Err(e) if is_no_room(&e) && self.drop_one() => continue,", "                Err(e) if is_no_room(&e) && self.drop_one() && false => continue,")]),
 ]
