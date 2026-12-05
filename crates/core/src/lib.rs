@@ -78,6 +78,9 @@ pub use trace::KEPT_PREVIEW_CHARS;
 pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Health, Options, PurgeReport, SegmentInfo, Store};
 #[doc(hidden)]
 pub use store::testing;
+/// Gate 6 step 3: the marks of a load for a test's allocator (`load.rs` `probe`). Not an API.
+#[doc(hidden)]
+pub use load::probe as load_probe;
 
 /// Not an API. The tokenizer, the cutter and the schema of the store, for `magpie-bench pieces` (ANU-72): it
 /// measures a design with the store's own word rules, cut rules and fields, in an index of its own. Nothing here

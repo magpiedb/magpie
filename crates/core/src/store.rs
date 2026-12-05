@@ -262,6 +262,9 @@ struct Facts {
     last: Option<Last>,
     /// The tables of a trace that shares (3.4), while it is in the cache. A trace with none is PLAIN.
     tables: Option<Tables>,
+    /// Gate 6 (D-g6l-3, `load::handoff`): the bytes in W of a published load (its facts and tables as published).
+    /// They go when these facts go (the cache forgets the trace); growth after publication is not charged here.
+    lease: Option<crate::load::Lease>,
 }
 
 /// What the next commit needs of the summary of the last one.
@@ -398,9 +401,9 @@ impl Facts {
 
     /// Keeps the spans that `keep` says, with a pass over all of them.
     fn retain(&mut self, keep: impl Fn(&SpanFact) -> bool, big_from: usize) {
-        let tables = self.tables.take();
+        let (tables, lease) = (self.tables.take(), self.lease.take());
         *self = Facts::of(std::mem::take(&mut self.slots).into_iter().flatten().filter(|x| keep(x)), big_from);
-        self.tables = tables;
+        (self.tables, self.lease) = (tables, lease);
     }
 
     /// The facts of the spans that start in `hour`: their documents were written whole by a rebuild (3.7): their
@@ -474,10 +477,15 @@ fn places_of(slots: &[Option<SpanFact>], hasher: &RandomState) -> HashTable<usiz
 /// Phase D of a load (gate 3d, D281): its facts as the cache holds them, with the summary of the last commit
 /// (`Facts::last`, as the commit makes it for a trace that is not in the cache), its tables, and the bytes charged
 /// to `uncommitted_bytes` for them: what both hold, by capacity (D249).
-fn publish(l: crate::load::Loaded, big_from: usize) -> (Facts, Tables, usize) {
-    let facts = Facts::of_loaded(l.slots, l.sum, big_from);
+fn publish(mut l: crate::load::Loaded, big_from: usize) -> (Facts, Tables, usize) {
+    // Gate 6 (D-g6l-3): the summary is made inside the lease of the load (at least `Loaded::publish`), then the
+    // lease is cut to what the facts and tables hold and moves to them, out of the reload sublimit, into W.
+    let lease = l.lease.take();
+    let _marks = crate::load::probe::publishing(l.gen, lease.as_ref().map_or(0, crate::load::Lease::bytes));
+    let mut facts = Facts::of_loaded(l.slots, l.sum, big_from);
     let bytes = facts.bytes() + l.tables.bytes();
     debug_assert!(bytes <= l.peak, "a load holds {bytes} bytes, over the {} its admission counted", l.peak);
+    facts.lease = lease.map(|x| crate::load::handoff(x, bytes));
     (facts, l.tables, bytes)
 }
 
@@ -1351,6 +1359,10 @@ pub mod testing {
         "recipe numbers visited by loads",
         "own pieces learned by loads",
     ];
+    /// Gate 6: W and its reload sublimit of a writer store: [W used, W peak, reload used, reload peak] (bytes).
+    pub fn reload_accounts(store: &super::Store) -> [usize; 4] {
+        store.accounts.as_ref().map_or([0; 4], |(w, r)| [w.used(), w.peak(), r.used(), r.peak()])
+    }
     pub fn piece_counts(store: &super::Store) -> [u64; 31] {
         std::array::from_fn(|i| store.planned[i].load(std::sync::atomic::Ordering::Relaxed))
     }
@@ -1697,6 +1709,8 @@ struct Writer {
     hasher: Option<Arc<crate::cut::PieceHasher>>,
     /// The limits of a load (gate 3d, D248).
     load_limits: crate::load::Limits,
+    /// Gate 6 (D-g6l-1): the reload sublimit inside W; a load reserves in it (`load::load_in`).
+    reload: crate::load::Account,
     /// `testing::piece_counts`.
     planned: Arc<[std::sync::atomic::AtomicU64; 31]>,
 }
@@ -2289,7 +2303,7 @@ impl Writer {
         let mut work = crate::load::Work::default();
         let got = {
             let _in = crate::piece_memory::enter(crate::piece_memory::Phase::Load);
-            crate::load::load(&self.view.searcher(), &self.fields, &hasher, trace_id, &self.load_limits, &mut work)
+            crate::load::load_in(&self.view.searcher(), &self.fields, &hasher, trace_id, &self.load_limits, &self.reload, &mut work)
         };
         for (i, n) in [(27, work.docs), (28, work.hashed), (29, work.recipe), (30, work.learned)] {
             self.count_piece(i, n);
@@ -3785,6 +3799,8 @@ pub struct Store {
     pub(crate) owner_counts: crate::owners::Counts,
     /// `testing::piece_counts`: what the pointer writer of the store did.
     planned: Arc<[std::sync::atomic::AtomicU64; 31]>,
+    /// `testing::reload_accounts`: W and its reload sublimit (gate 6); none for a read-only store.
+    accounts: Option<(crate::load::Account, crate::load::Account)>,
     /// The cache of the unpacked blocks of the packed `.idx` and `.pos` files of both indexes (packed.rs).
     packed: Arc<PackedCache>,
 }
@@ -4078,6 +4094,10 @@ impl Store {
         let rebuilt: Arc<[std::sync::atomic::AtomicU64; 11]> = Arc::default();
         let owner_counts = crate::owners::counts();
         let planned: Arc<[std::sync::atomic::AtomicU64; 31]> = Arc::default();
+        let accounts = crate::load::writer_accounts(match testing::LOAD_LIMITS.get()[1] {
+            0 => crate::load::LOAD_BYTES,
+            n => n,
+        });
         let force = Arc::new(std::sync::atomic::AtomicU64::new(testing::DIRTY.get()));
         let (refs, check);
         let front = {
@@ -4167,6 +4187,7 @@ impl Store {
                     rebuilt: rebuilt.clone(),
                     owner_counts: owner_counts.clone(),
                     planned: planned.clone(),
+                    accounts: None,
                     packed: packed.clone(),
                 },
                 opts: opts.clone(),
@@ -4206,6 +4227,7 @@ impl Store {
                     }
                 },
                 planned: planned.clone(),
+                reload: accounts.1.clone(),
             };
             w.update_merge_policy();
             // Before the thread starts: a crash between the two commits of the last commit is repaired, the
@@ -4289,6 +4311,7 @@ impl Store {
             rebuilt,
             owner_counts,
             planned,
+            accounts: Some(accounts),
             packed,
         })
     }
@@ -4362,6 +4385,7 @@ impl Store {
             rebuilt: Arc::default(),
             owner_counts: crate::owners::counts(),
             planned: Arc::default(),
+            accounts: None,
             packed,
         })
     }

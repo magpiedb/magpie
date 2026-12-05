@@ -1,0 +1,8 @@
+running 1 test
+pieces true, second import: 767 loads seen; loaded 767, refused 0 (limit) 0 (doubt); documents read 45759; rebuilt hours 0; held at most 2481472 bytes, reserved at most 2782818, over 0 (phase open); W used 64144270 peak 66301182, reload used 0 peak 2782818
+pieces true: 48034 spans exported, 1 word counts
+test real_data_reopen_and_second_import has been running for over 60 seconds
+pieces false, second import: 0 loads seen; loaded 0, refused 0 (limit) 0 (doubt); documents read 0; rebuilt hours 0; held at most 0 bytes, reserved at most 0, over 0 (phase open); W used 0 peak 0, reload used 0 peak 0
+pieces false: 48034 spans exported, 1 word counts
+test real_data_reopen_and_second_import ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 92.40s
