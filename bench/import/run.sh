@@ -24,7 +24,8 @@
 #                     the imports always use the server's default, zstd9-b1048576)
 #   GATE6_HTTP_PORT, GATE6_GRPC_PORT  the ports of the export server (default 43180, 43170)
 #   GATE6_LOGS=<dir>  an existing folder: the /usr/bin/time logs and the JSON reports of the steps are copied there
-#                     before the work folder goes (the timer records stay; the exports and stores do not)
+#                     when the script ends, ALSO when it fails (an exit trap), before the work folder can go (the timer
+#                     records stay; the exports and stores do not)
 # The result has `timing`: the wall seconds of each process (/usr/bin/time). A time is a result only from a run of
 # bench/gate6 in a quiet window (AGENTS.md rule 2).
 set -eu
@@ -57,6 +58,20 @@ else
   mkdir -p "$W"
 fi
 mkdir -p "$OUT"
+# The end of the script, success or failure (set -e): first the timer logs and reports to GATE6_LOGS, then the work
+# folder goes on success only (KEEP=1 keeps it; a failure keeps it to look at).
+copy_logs() {
+  [ -n "${GATE6_LOGS:-}" ] || return 0
+  for f in "$W"/*.log "$W"/*.json; do if [ -e "$f" ]; then cp "$f" "$GATE6_LOGS"/ || true; fi; done
+}
+finish() {
+  rc=$?
+  trap - EXIT
+  copy_logs
+  if [ "$rc" = 0 ] && [ -z "${KEEP:-}" ]; then rm -rf "$W"; fi
+  exit "$rc"
+}
+trap finish EXIT
 
 # The export of a store as one file of lines: the server on it, POST /v1/export, the server stopped again.
 export_store() {
@@ -175,7 +190,3 @@ for n, s in res["segments"].items():
     print(n, s["spans"], file=sys.stderr)
 sys.exit(0 if ok else 1)
 ' "$W" "$OUT" "$P" "$MEM" "$A" "$B" "$C" "$PIECES" "$V"
-if [ -n "${GATE6_LOGS:-}" ]; then
-  for f in "$W"/*.log "$W"/*.json; do if [ -e "$f" ]; then cp "$f" "$GATE6_LOGS"/; fi; done
-fi
-[ -n "${KEEP:-}" ] || rm -rf "$W"

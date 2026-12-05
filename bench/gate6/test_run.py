@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -42,6 +43,39 @@ class FakeProbe(g6.Probe):
         return {}
 
 
+class FakeWatch:
+    """A watch with chosen answers: `during` at every look while a step runs, `at_end` after it, `new` new processes."""
+
+    def __init__(self, during=(), at_end=(), new=()):
+        self.during, self.at_end, self.new, self.groups, self.calls = list(during), list(at_end), list(new), [], []
+
+    def now(self, pgid=None):
+        if pgid is None:
+            self.calls.append('now-before')
+            return []
+        self.groups.append(pgid)
+        self.calls.append('now')
+        return self.during + self.at_end if len(self.calls) > 1 else self.during
+
+    def snapshot(self):
+        self.calls.append('snapshot')
+        return {}
+
+    def new_processes(self, before, after, pgid):
+        return list(self.new), []
+
+
+class SwitchProbe(FakeProbe):
+    """A machine whose process list is `before` until a flag file exists, then `after`."""
+
+    def __init__(self, before, after, flag):
+        super().__init__(rows=before)
+        self.before, self.after, self.flag = before, after, Path(flag)
+
+    def ps(self):
+        return list(self.after if self.flag.exists() else self.before)
+
+
 def row(pid, comm, args='', cpu=0.0, pgid=None):
     return {'pid': pid, 'pgid': pgid or pid, 'cpu': cpu, 'comm': comm, 'args': args or comm}
 
@@ -51,7 +85,7 @@ def plan_cfg(**kw):
          'query_repeats': 7, 'seed': 1, 'spans': {p: 1000 for p in g6.PROFILES}, 'truth': {p: p != 'real-swe-smith-full-history' for p in g6.PROFILES},
          'scale_spans': 10_000_000, 'scale_min_free_gb': 25, 'scale_conc_secs': 20, 'stress_secs': 120,
          'bigtrace_args': [], 'upserts_args': ['--traces', '2000'], 'per_kind': 8, 'max_load': 2.0, 'cpu_busy_pct': 30.0, 'step_cap_seconds': 14400,
-         'dry': False, 'slot': None, 'slots_dir': None, 'monitor_seconds': 5.0}
+         'dry': False, 'slot': None, 'slots_dir': '/slots', 'monitor_seconds': 5.0}
     c.update(kw)
     return c
 
@@ -269,21 +303,84 @@ class Machine(unittest.TestCase):
     def test_the_machine_is_watched_while_a_step_runs(self):
         tmp = Path(tempfile.mkdtemp(prefix='g6-watch-'))
         try:
-            seen_groups = []
-
-            def monitor(pgid=None):
-                seen_groups.append(pgid)
-                return ['BUSY: pid 1234: process cargo']
-            rec = g6.run_step({'id': 's', 'argv': ['/bin/sleep', '1.2'], 'env': {}, 'timed': True}, tmp, 30, monitor=monitor, interval=0.3)
+            w = FakeWatch(during=['BUSY: pid 1234: process cargo'])
+            rec = g6.run_step({'id': 's', 'argv': ['/bin/sleep', '1.2'], 'env': {}, 'timed': True}, tmp, 30, watch=w, interval=0.3)
             self.assertEqual(rec['code'], 'OK')
             self.assertEqual(rec['machine_problems'], ['BUSY: pid 1234: process cargo'])
-            self.assertTrue(seen_groups and all(g is not None for g in seen_groups))
+            self.assertTrue(w.groups and all(g is not None for g in w.groups))
             m = {'dry': False, 'config': {'spans': {}}, 'cases': {}}
             pair = {'kind': None, 'profile': None, 'trials': {'off': {'expect': {}}}}
             self.assertIn('MACHINE_NOT_QUIET_s', g6.expect_check(m, pair, 'off', [rec], tmp))
             self.assertNotIn('MACHINE_NOT_QUIET_s', g6.expect_check({**m, 'dry': True}, pair, 'off', [rec], tmp))
         finally:
             shutil.rmtree(tmp)
+
+    def test_a_step_shorter_than_the_interval_is_checked_before_and_after(self):
+        tmp = Path(tempfile.mkdtemp(prefix='g6-watch-'))
+        try:
+            w = FakeWatch(at_end=['BUSY: pid 77: process rustc'], new=['NEW_PROCESS: cargo (pid 78, user x)'])
+            rec = g6.run_step({'id': 's', 'argv': ['/bin/sh', '-c', 'exit 0'], 'env': {}, 'timed': True}, tmp, 30, watch=w, interval=60)
+            self.assertIn('BUSY: pid 77: process rustc', rec['machine_problems'])
+            self.assertIn('NEW_PROCESS: cargo (pid 78, user x)', rec['machine_problems'])
+            self.assertEqual(w.calls[0], 'now-before')
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_many_busy_processes_do_not_hide_a_new_process_in_the_record(self):
+        tmp = Path(tempfile.mkdtemp(prefix='g6-watch-'))
+        try:
+            w = FakeWatch(during=[f'BUSY: pid {i}: process rustc' for i in range(1000, 1060)], new=['NEW_PROCESS: cargo (pid 78, user x)'])
+            rec = g6.run_step({'id': 's', 'argv': ['/bin/sh', '-c', 'exit 0'], 'env': {}, 'timed': True}, tmp, 30, watch=w, interval=60)
+            self.assertIn('NEW_PROCESS: cargo (pid 78, user x)', rec['machine_problems'])
+            self.assertEqual(rec['machine_problem_count'], 61)
+            self.assertLessEqual(len(rec['machine_problems']), 45)
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_a_real_process_started_during_a_step_is_seen(self):
+        # a real `ps`, a real process: the step starts a sleep in its own session and leaves it (parent: launchd)
+        tmp = Path(tempfile.mkdtemp(prefix='g6-real-'))
+        pidf = tmp / 'pid'
+        try:
+            m = {'work': str(tmp), 'dry': False, 'config': {'max_load': 2.0, 'cpu_busy_pct': 30.0}}
+            w = g6.Watch(m, slots=False)
+            code = f"import subprocess; p = subprocess.Popen(['/bin/sleep', '20'], start_new_session=True); open({str(pidf)!r}, 'w').write(str(p.pid))"
+            rec = g6.run_step({'id': 's', 'argv': [sys.executable, '-I', '-c', code], 'env': {}, 'timed': True}, tmp, 30, watch=w, interval=60)
+            pid = int(pidf.read_text())
+            self.assertTrue(any(x.startswith(f'NEW_PROCESS: sleep (pid {pid},') for x in rec['machine_problems']), rec['machine_problems'])
+        finally:
+            if pidf.is_file():
+                try:
+                    os.kill(int(pidf.read_text()), signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            shutil.rmtree(tmp)
+
+    def test_a_process_started_during_a_step_invalidates_it(self):
+        tmp = Path(tempfile.mkdtemp(prefix='g6-new-'))
+        try:
+            flag = tmp / 'flag'
+            base = [row(10, '/usr/sbin/syslogd', cpu=1.0)]
+            probe = SwitchProbe(base, base + [row(4321, '/usr/local/bin/node', 'node somewhere.js'), row(4322, '/System/Library/x/mdworker_shared')], flag)
+            m = {'work': str(tmp), 'dry': False, 'config': {'max_load': 2.0, 'cpu_busy_pct': 30.0}}
+            w = g6.Watch(m, probe)
+            rec = g6.run_step({'id': 's', 'argv': ['/usr/bin/touch', str(flag)], 'env': {}, 'timed': True}, tmp, 30, watch=w, interval=60)
+            self.assertTrue(any(x.startswith('NEW_PROCESS: node (pid 4321') for x in rec['machine_problems']), rec['machine_problems'])
+            self.assertTrue(any('mdworker_shared' in x for x in rec['new_system_processes']))
+            self.assertFalse(any('mdworker_shared' in x for x in rec['machine_problems']))
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_a_helper_session_running_a_job_is_busy(self):
+        rows = [row(100, 'claude', 'claude --stream'), {**row(101, '/bin/zsh', 'zsh -c ls'), 'ppid': 100},
+                row(200, 'claude', 'claude idle'), {**row(201, '/usr/local/bin/node', 'node mcp-server.js', cpu=0.5), 'ppid': 200},
+                row(300, '/x/codex', 'codex app-server'), {**row(301, '/bin/bash', 'bash -c make'), 'ppid': 300}]
+        ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=rows), mine={1})
+        busy = sorted(b['pid'] for b in rec['busy'])
+        self.assertEqual(busy, [101, 301])
+        self.assertTrue(all('agent session' in b['why'] for b in rec['busy']))
+        ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=rows), mine={100, 101, 300, 301, 1})  # the runner's own chain
+        self.assertTrue(ok, rec['problems'])
 
 
 class SlotHold(unittest.TestCase):
@@ -307,18 +404,55 @@ class SlotHold(unittest.TestCase):
             (self.tmp / '3').mkdir()
             (self.tmp / '3' / 'pid').write_text(f'{p.pid}\n')
             s = g6.Slots(self.tmp, count=4)
-            self.assertRegex(s.acquire() or '', 'slot 3 is held')
-            self.assertEqual(sorted(x.name for x in self.tmp.iterdir()), ['3'])  # its own taken slots went back
+            self.assertRegex(s.acquire() or '', 'slot 3 exists .*alive')
+            self.assertEqual(sorted(x.name for x in self.tmp.iterdir()), ['3'])
         finally:
             p.kill()
             p.wait()
 
-    def test_a_slot_of_a_holder_that_is_gone_is_taken(self):
+    def test_a_slot_of_a_holder_that_is_gone_is_refused_and_never_taken_over(self):
         (self.tmp / '2').mkdir()
         (self.tmp / '2' / 'pid').write_text('999999\n')
-        s = g6.Slots(self.tmp, count=2)
+        s = g6.Slots(self.tmp, count=4)
+        self.assertRegex(s.acquire() or '', 'slot 2 exists .*not alive')
+        self.assertEqual(sorted(x.name for x in self.tmp.iterdir()), ['2'])
+        self.assertEqual((self.tmp / '2' / 'pid').read_text(), '999999\n')  # never removed or rewritten
+
+    def test_a_slot_that_appears_during_the_start_is_refused_and_left_alone(self):
+        tmp = self.tmp
+
+        class Racing(g6.Slots):
+            def others(self):
+                if len(self.held) == self.count and not (tmp / '70').exists():  # another wrapper with MAGPIE_SLOTS=70 claims now
+                    (tmp / '70').mkdir()
+                    (tmp / '70' / 'pid').write_text(f'{os.getppid()}\n')
+                return super().others()
+        s = Racing(tmp, count=3)
+        self.assertRegex(s.acquire() or '', 'slot 70 appeared')
+        self.assertEqual(sorted(x.name for x in tmp.iterdir()), ['70'])
+
+    def test_a_slot_lost_or_taken_during_the_window_invalidates_the_step(self):
+        s = g6.Slots(self.tmp, count=4)
         self.assertIsNone(s.acquire())
+        m = {'work': str(self.tmp), 'dry': False, 'config': {'max_load': 2.0, 'cpu_busy_pct': 30.0}}
+        w = g6.Watch(m, FakeProbe(rows=[row(10, '/usr/sbin/syslogd', cpu=1.0)]), slots=s)
+        self.assertEqual(w.now(), [])
+        # two wrappers race on a stale slot: one removes the window's slot 3 by its path and claims it
+        shutil.rmtree(self.tmp / '3')
+        (self.tmp / '3').mkdir()
+        (self.tmp / '3' / 'pid').write_text('424242\n')
+        (self.tmp / '70').mkdir()   # a wrapper with MAGPIE_SLOTS=70
+        rec = g6.run_step({'id': 's', 'argv': ['/usr/bin/true'], 'env': {}, 'timed': True}, self.tmp, 30, watch=w, interval=60)
+        self.assertIn('SLOT_LOST: slot 3 is not held by the window (pid 424242)', rec['machine_problems'])
+        self.assertIn('SLOT_TAKEN: slot 70 exists during the window', rec['machine_problems'])
         s.release()
+        self.assertEqual(sorted(x.name for x in self.tmp.iterdir() if x.name.isdigit()), ['3', '70'])  # not the window's: left alone
+        self.assertEqual((self.tmp / '3' / 'pid').read_text(), '424242\n')
+
+    def test_the_window_needs_a_slot_folder(self):
+        self.assertRegex(g6.Slots(self.tmp / 'none', count=2).acquire() or '', 'no slot folder')
+        self.assertIn('no shared heavy-job slots to hold (slots_dir)', g6.protocol_of(plan_cfg(slots_dir=None))['deviations'])
+        self.assertIn('monitor_seconds 3600 > 5.0', g6.protocol_of(plan_cfg(monitor_seconds=3600))['deviations'])
 
 
 # ---------- steps ----------
@@ -468,6 +602,41 @@ class Attempts(unittest.TestCase):
         rec = self.work / 'checkpoints' / 'S-r1' / 'a1.json'
         rec.write_text(rec.read_text().replace('"ok": true', '"ok": true ', 1))
         self.assertEqual(g6.load_pointer(self.m, 'S-r1')['invalid'], 'ATTEMPT_RECORD_CHANGED')
+
+    def harness_changes_after(self, nth):
+        """Runs S alone; a frozen file of the harness changes right after the nth step (1: between the sides; 2: after
+        the last side, before the record is published)."""
+        frozen = self.tmp / 'frozen.sh'
+        frozen.write_text('version one\n')
+        self.m['runner']['frozen'] = {str(frozen): g6.sha256_file(frozen)}
+        self.m['groups'] = [{'group': 'T', 'pairs': [self.S]}]
+        real, calls = g6.run_step, []
+
+        def change(step, td, *a, **k):
+            r = real(step, td, *a, **k)
+            calls.append(td)
+            if len(calls) == nth:
+                frozen.write_text('version two\n')
+            return r
+        g6.run_step = change
+        try:
+            with self.assertRaises(SystemExit) as e:
+                self.run_groups()
+            self.assertEqual(e.exception.code, 1)
+        finally:
+            g6.run_step = real
+        p = g6.load_pointer(self.m, 'S-r1')
+        self.assertFalse(p['ok'])
+        self.assertIsNone(g6.current(self.m, self.S))
+        return [x for s in p['sides'].values() for x in s['problems']]
+
+    def test_a_harness_change_between_the_sides_fails_the_pair(self):
+        probs = self.harness_changes_after(1)
+        self.assertTrue(any(x.startswith('HARNESS_CHANGED') for x in probs), probs)
+
+    def test_a_harness_change_after_the_last_side_fails_the_pair(self):
+        probs = self.harness_changes_after(2)
+        self.assertTrue(any(x.startswith('HARNESS_CHANGED') for x in probs), probs)
 
     def test_only_stores_are_deleted(self):
         self.run_groups()
@@ -627,6 +796,63 @@ class SideChecks(unittest.TestCase):
         (self.td / 'stores' / 'store.reimport.json').write_text(json.dumps({'pieces': True, 'passes': [{'export_digest': good}, {'export_digest': good}]}))
         self.assertEqual(g6.expect_check(self.m, self.pair('reimport'), 'on', [], self.td), [])
 
+    def test_the_aggregate_kind_must_ask_for_sums(self):
+        base = {'status': 'ok', 'pieces': True, 'pieces_default_build': False, 'cases_sha256': 'c' * 64}
+        agg = lambda metrics: {'key': 'agg_model-0/rows', 'kind': 'agg_model', 'ok': True, 'answer': {'rows': 2, 'rows_sha256': 'x', **({'metrics': metrics} if metrics is not None else {})}}
+        (self.td / 'kinds.json').write_text(json.dumps({**base, 'results': [agg(None)]}))
+        self.assertIn('AGG_WITHOUT_SUMS', g6.expect_check(self.m, self.pair('kinds'), 'on', [], self.td))
+        (self.td / 'kinds.json').write_text(json.dumps({**base, 'results': [agg(['total_tokens', 'cost_nanos', 'duration_ms'])]}))
+        self.assertEqual(g6.expect_check(self.m, self.pair('kinds'), 'on', [], self.td), [])
+        src = (g6.REPO / 'bench/magpie/src/gate6.rs').read_text()
+        self.assertIn('GroupBy::Field(StrField::Model), &AGG_METRICS)', src)
+        self.assertRegex(src, r'const AGG_METRICS: \[Metric; [1-9]\] = \[Metric::')
+
+    def test_every_session_family_must_have_its_checked_cases(self):
+        base = {'status': 'ok', 'pieces': True, 'pieces_default_build': False}
+        fams = lambda ks: [{'key': f'session/0/{k}/x/count', 'kind': k, 'ok': True} for k in ks]
+        (self.td / 'upserts.json').write_text(json.dumps({**base, 'results': fams(['word_session'])}))
+        probs = g6.expect_check(self.m, self.pair('upserts'), 'on', [], self.td)
+        self.assertEqual(sorted(probs), sorted(f'SESSION_FAMILY_MISSING_{k}' for k in g6.SESSION_KINDS if k != 'word_session'))
+        (self.td / 'upserts.json').write_text(json.dumps({**base, 'results': fams(g6.SESSION_KINDS)}))
+        self.assertEqual(g6.expect_check(self.m, self.pair('upserts'), 'on', [], self.td), [])
+
+    def test_a_failed_import_keeps_its_timer_logs(self):
+        # the import script, run from a copy of its tree (never in the checkout), with a load that fails at once
+        src = Path(os.environ.get('G6_PLANTED_IMPORT_SH') or g6.REPO / 'bench/import/run.sh')
+        root = self.tmp / 'tree'
+        (root / 'bench' / 'import').mkdir(parents=True)
+        shutil.copy(src, root / 'bench' / 'import' / 'run.sh')
+        bins = self.tmp / 'bin'
+        bins.mkdir()
+        (bins / 'magpie-bench').write_text('#!/bin/sh\necho "a load that fails" >&2\nexit 1\n')
+        (bins / 'magpie-bench').chmod(0o755)
+        (self.tmp / 'data' / 'small').mkdir(parents=True)
+        (self.tmp / 'data' / 'small' / 'spans.ndjson').write_text('{}\n')
+        logs = self.tmp / 'logs'
+        logs.mkdir()
+        env = {'PATH': os.environ['PATH'], 'HOME': os.environ['HOME'], 'FAIR_PREBUILT': '1', 'GATE6_BIN': str(bins), 'GATE6_DATA': str(self.tmp / 'data'),
+               'GATE6_WORK': str(self.tmp / 'w'), 'GATE6_LOGS': str(logs), 'RESULTS': str(self.tmp / 'out'), 'PIECES': '0'}
+        r = subprocess.run(['/bin/sh', str(root / 'bench' / 'import' / 'run.sh'), 'small', '256'], env=env, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue((logs / 'direct.log').is_file(), (r.stderr[-500:], list(logs.iterdir())))
+        self.assertIn('a load that fails', (logs / 'direct.log').read_text())
+        self.assertIn('real', (logs / 'direct.log').read_text())  # the /usr/bin/time record
+
+    def test_verify_checks_the_inputs_first(self):
+        f = self.tmp / 'spans.ndjson'
+        f.write_text('{}\n')
+        st = f.stat()
+        m = {'config': {'profiles': ['p']}, 'inputs': {'p': {'spans.ndjson': {'path': str(f), 'sha256': '0' * 64, 'bytes': st.st_size, 'mtime_ns': st.st_mtime_ns}}}}
+        saved = g6.load_manifest, g6.check_binaries
+        try:
+            g6.load_manifest = lambda p, check=True: m
+            g6.check_binaries = lambda m: None
+            with self.assertRaises(SystemExit) as e:
+                g6.cmd_verify(type('A', (), {'manifest': 'x', 'test_build_json': None})())
+            self.assertEqual(e.exception.code, 3)
+        finally:
+            g6.load_manifest, g6.check_binaries = saved
+
     def test_off_and_on_must_agree_after_a_refresh(self):
         dirs = {s: self.tmp / s for s in g6.SIDES}
         for s, n in [('off', 3), ('on', 4)]:
@@ -664,22 +890,48 @@ class SentinelAndProtocol(unittest.TestCase):
 
     def test_measure_refuses_without_a_passed_sentinel(self):
         m = full_manifest(self.work, plan_cfg(profiles=['small']))
-        saved = g6.stage_start, g6.need_oracles, g6.run_groups
+        saved = g6.stage_start, g6.need_oracles, g6.run_groups, g6.stage_end
         try:
             g6.stage_start = lambda a, s: (m, lambda x: None)
             g6.need_oracles = lambda m, p: None
             g6.run_groups = lambda *a, **k: None
+            g6.stage_end = lambda m, log: None
             with self.assertRaises(SystemExit) as e:
                 g6.cmd_measure(Args())
             self.assertEqual(e.exception.code, 5)
-            g6.write_atomic(self.work / 'checkpoints' / 'sentinel.json', {'pass': False, 'losses': ['x'], 'rows': []})
-            with self.assertRaises(SystemExit):
+            # a saved PASS with no sentinel attempt behind it is not trusted
+            g6.write_atomic(self.work / 'checkpoints' / 'sentinel.json', {'pass': True, 'losses': [], 'rows': []})
+            with self.assertRaises(SystemExit) as e:
                 g6.cmd_measure(Args())
+            self.assertEqual(e.exception.code, 5)
             a = Args()
             a.after_sentinel_loss = True
             g6.cmd_measure(a)
             self.assertTrue((self.work / 'checkpoints' / 'override.json').exists())
             self.assertIn('after a sentinel loss', ' '.join(g6.Report(m).diagnostic_reasons()))
+        finally:
+            g6.stage_start, g6.need_oracles, g6.run_groups, g6.stage_end = saved
+
+    def test_a_saved_sentinel_pass_over_changed_evidence_is_not_trusted(self):
+        m = full_manifest(self.work, plan_cfg(profiles=['small']))
+        sides = {s: {'steps': [{'id': 'ingest', 'peak_memory_footprint_bytes': 100}], 'problems': [], 'ok': True} for s in g6.SIDES}
+        complete(m, 'A-small-r1', files=self.sentinel_files(1.1), sides=sides)
+        g6.write_atomic(self.work / 'checkpoints' / 'sentinel.json', g6.sentinel_decision(m))
+        self.assertTrue(json.loads((self.work / 'checkpoints' / 'sentinel.json').read_text())['pass'])
+        (self.work / 'results' / 'A-small-r1' / 'a1' / 'on' / 'kinds.json').write_text('{}')  # the evidence changes
+        r = g6.Report(m)
+        r.build()
+        decision = next(x for x in r.rows if x['row'] == 'A sentinel decision')
+        self.assertTrue(decision['note'].startswith('LOSSES'), decision)
+        self.assertFalse([x for x in r.rows if x['row'].startswith('A sentinel small') and x.get('median_ratio') is not None])
+        saved = g6.stage_start, g6.need_oracles, g6.run_groups
+        try:
+            g6.stage_start = lambda a, s: (m, lambda x: None)
+            g6.need_oracles = lambda m, p: None
+            g6.run_groups = lambda *a, **k: self.fail('measure ran on a stale sentinel')
+            with self.assertRaises(SystemExit) as e:
+                g6.cmd_measure(Args())
+            self.assertEqual(e.exception.code, 5)
         finally:
             g6.stage_start, g6.need_oracles, g6.run_groups = saved
 
@@ -763,11 +1015,42 @@ class ReportRows(unittest.TestCase):
         blocked = [x['scope'] for x in r.rules if x['rule'] == 'G6-COVERAGE' and x['verdict'] == 'BLOCKED' and 'kind' in x['scope']]
         self.assertIn('C real-wildchat kind contains_words', blocked)
         self.assertIn('C real-wildchat kind word_session', blocked)  # no synthetic sessions ran yet
-        complete(m, 'E2-upserts-r1')
+        # a round of E2 with word sessions only: the phrase and contains session families stay BLOCKED
+        words_only = {'results': [{'key': 'session/0/word_session/word/count', 'kind': 'word_session', 'ok': True}]}
+        complete(m, 'E2-upserts-r1', files={s: {'upserts.json': words_only} for s in g6.SIDES})
+        r = g6.Report(m)
+        r.build()
+        blocked = sorted(x['scope'] for x in r.rules if x['rule'] == 'G6-COVERAGE' and x['verdict'] == 'BLOCKED' and 'kind' in x['scope'])
+        self.assertEqual(blocked, sorted(['C real-wildchat kind contains_words'] + [f'C real-wildchat kind {k}' for k in g6.SESSION_KINDS if k != 'word_session']))
+        every = {'results': [{'key': f'session/0/{k}/x/count', 'kind': k, 'ok': True} for k in g6.SESSION_KINDS]}
+        complete(m, 'E2-upserts-r1', 'a2', files={s: {'upserts.json': every} for s in g6.SIDES})
         r = g6.Report(m)
         r.build()
         blocked = [x['scope'] for x in r.rules if x['rule'] == 'G6-COVERAGE' and x['verdict'] == 'BLOCKED' and 'kind' in x['scope']]
         self.assertEqual(blocked, ['C real-wildchat kind contains_words'])
+
+    def test_a_failed_data_set_makes_its_absolute_rules_invalid_too(self):
+        m = full_manifest(self.work)
+        for n in (1, 2, 3):
+            complete(m, f'G1-small-r{n}', files={s: {'import-small.json': {'hours': {'after_the_second_import': {'whole_share': 0.01}},
+                                                                            'timing': {'import_the_same_file_again': 1}}} for s in g6.SIDES})
+        complete(m, 'B-small-r1', ok=False)
+        r = g6.Report(m)
+        r.build()
+        self.assertIn('small', r.invalid_profiles)
+        for rid in ['G6-3D-WHOLE', 'G6-3D-TIME']:
+            x = next(x for x in r.rules if x['rule'] == rid)
+            self.assertEqual((x['verdict'], x['rounds']), ('INVALID', []), rid)
+
+    def test_an_input_that_changes_during_a_stage_makes_the_run_invalid(self):
+        m = full_manifest(self.work)  # its inputs point to /data/x, which does not exist
+        with self.assertRaises(SystemExit) as e:
+            g6.stage_end(m, lambda s: None)
+        self.assertEqual(e.exception.code, 3)
+        self.assertTrue((self.work / 'checkpoints' / 'invalid-run.json').exists())
+        r = g6.Report(m)
+        r.build()
+        self.assertTrue(r.rules and all(x['verdict'] == 'INVALID' for x in r.rules if x.get('profile')))
 
     def test_the_required_kinds_are_the_kinds_of_the_case_generator(self):
         src = (g6.REPO / 'bench/magpie/src/gate6.rs').read_text()

@@ -8,7 +8,7 @@
 //!   magpie-bench g6-walk    <store> <variant> <cases.json> <out.json> [--oracle <walk.json>]   (every page of every case)
 //!   magpie-bench g6-reads   <store> <variant> <cases.json> <out.json> [--repeats 7] [--export-repeats 1 (0: no export)] [--oracle <reads.json>]
 //!   magpie-bench g6-digest  <store> <variant> <out.json> --oracle <reads.json>   (the export of a measured store: lines + multiset)
-//!   magpie-bench g6-upserts <new store> <variant> <out.json> [--traces 2000] [--children 6] [--stream 2000] [--repeats 7]
+//!   magpie-bench g6-upserts <new store> <variant> <out.json> [--traces 2000] [--children 6] [--stream 2000] [--session-traces 60] [--repeats 7]
 //!   magpie-bench g6-readers <store copy> <variant> <cases.json> <out.json> [--repeats 7] [--callers 4] [--oracle <kinds.json>]
 //!
 //! The kinds are the 27 kinds of `crates/core/tests/real_search.rs` (gates 4, 4b, 4c, 5), made the same way: from
@@ -30,7 +30,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use magpiedb::internals::{Cutter, Tok, CUT_FROM, TARGET};
-use magpiedb::{ExportQuery, Filter, GroupBy, Options, SearchQuery, Sort, Span, Store, StrField, Text, TraceQuery};
+use magpiedb::{ExportQuery, Filter, GroupBy, Metric, Options, SearchQuery, Sort, Span, Store, StrField, Text, TraceQuery};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -156,7 +156,7 @@ pub const EXTRA: [(&str, &str); 9] = [
     ("or_words", "one of two words"),
     ("not_kind", "a word AND NOT the span kind of its span"),
     ("join_traces", "traces with a span of a phrase over a cut AND a span of a kind (TraceQuery any_span)"),
-    ("agg_model", "the sums by model of the spans of a word"),
+    ("agg_model", "the sums by model (total tokens, cost, duration) of the spans of a word"),
 ];
 /// The kinds that need a session id in the data: the base data sets have none; their coverage is the synthetic
 /// sessions of g6-upserts (design 3: "add nonempty synthetic session cases, and label real coverage absent").
@@ -496,6 +496,10 @@ fn file_sha(p: &Path) -> String {
     sha(&fs::read(p).unwrap_or_default())
 }
 
+/// The sums of the `agg_model` kind (review of 74856ba, finding 4: a sum that is asked for, not only a count by model).
+const AGG_METRICS: [Metric; 3] = [Metric::TotalTokens, Metric::CostNanos, Metric::DurationMs];
+const AGG_METRIC_NAMES: [&str; 3] = ["total_tokens", "cost_nanos", "duration_ms"];
+
 /// One mode of one case, raw (its answer is made after the clock by `answer_of`).
 enum Raw {
     Count(magpiedb::Result<u64>),
@@ -511,7 +515,7 @@ fn run_mode(st: &Store, c: &Case, mode: &str, threads: usize) -> Raw {
         ("threaded_count", false) => Raw::Count(magpiedb::testing::count_on_threads(st, &c.filter, threads)),
         ("count", true) => Raw::Traces(st.find_traces(&join(0))),
         ("newest50", true) => Raw::Traces(st.find_traces(&join(50))),
-        ("rows", _) => Raw::Groups(st.aggregate(&c.filter, GroupBy::Field(StrField::Model), &[])),
+        ("rows", _) => Raw::Groups(st.aggregate(&c.filter, GroupBy::Field(StrField::Model), &AGG_METRICS)),
         (m, _) => panic!("unknown mode {m}"),
     }
 }
@@ -520,7 +524,12 @@ fn answer_of(r: Raw) -> Value {
         Raw::Count(r) => r.map_or_else(err_answer, |n| json!({"count": n})),
         Raw::Spans(r) => r.map_or_else(err_answer, |l| rows_answer(&l.spans, l.next_cursor.as_ref())),
         Raw::Traces(r) => r.map_or_else(err_answer, |l| json!({"count": l.count, "page": rows_answer(&l.traces, l.next_cursor.as_ref())})),
-        Raw::Groups(r) => r.map_or_else(err_answer, |g| rows_answer(&g, None)),
+        Raw::Groups(r) => r.map_or_else(err_answer, |g| {
+            // the rows with their sums (compared with the oracle), and the sums asked for (the runner requires them)
+            let mut v = rows_answer(&g, None);
+            v["metrics"] = json!(AGG_METRIC_NAMES);
+            v
+        }),
     }
 }
 
@@ -740,18 +749,73 @@ fn up_span(t: u64, i: u32, version: u32, moved: bool, history: &str) -> Span {
     s
 }
 
-/// The brute-force answer of `words` (every word in the input or the output of a span) in a session, from the
-/// expected spans: the count and the 50 newest (started_at down, then span id, then trace id up). Exact for these
-/// texts: lowercase words of `WORDS`, cut at spaces, "." and new lines.
-fn session_truth(spans: &[&Span], session: &str, words: &[&str]) -> (u64, Vec<(String, String, i64)>) {
-    let has = |s: &Span, w: &str| s.input.split(|c: char| !c.is_alphanumeric()).chain(s.output.split(|c: char| !c.is_alphanumeric())).any(|x| x == w);
-    let mut hit: Vec<&&Span> = spans.iter().filter(|s| s.session_id.as_deref() == Some(session) && words.iter().all(|w| has(s, w))).collect();
+/// The session fixture (review of 74856ba, finding 3): traces `g6p<k>` in sessions `g6p<k % 3>`, a root with a plain
+/// text (words of `WORDS` and single spaces, nothing else) and 3 children that send the root's text again before their
+/// own (with pieces: pointers). Every session family is cased on these texts and checked against a brute force.
+fn plain_text(len: usize, seed: u64) -> String {
+    let mut r = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+    let mut s = String::with_capacity(len + 16);
+    while s.len() < len {
+        if !s.is_empty() {
+            s.push(' ');
+        }
+        s.push_str(WORDS[r.below(WORDS.len() as u64) as usize]);
+    }
+    s
+}
+fn session_span(k: u64, i: u32) -> Span {
+    let start = 1_800_000_000_000 + (k as i64) * 1_000 + i as i64;
+    let mut s = Span::new(format!("g6p{k}"), if i == 0 { "root".to_string() } else { format!("c{i}") }, if i == 0 { "agent_run" } else { "model_generation" }, start);
+    if i > 0 {
+        s.parent_span_id = Some("root".into());
+    }
+    s.name = format!("step{i}");
+    s.session_id = Some(format!("g6p{}", k % 3));
+    s.ended_at = Some(start + 10);
+    let root = plain_text(5000, k * 31 + 7);
+    s.input = if i == 0 { root } else { format!("{root} {}", plain_text(1500, k * 1000 + i as u64)) };
+    s.output = plain_text(400, k * 77 + i as u64);
+    s
+}
+
+/// A query of a session family and its brute-force test on one span (the texts are plain: words and single spaces).
+enum Fam {
+    Words(Vec<String>),
+    Phrase(Vec<String>),
+    Contains(String),
+}
+fn fam_hit(s: &Span, f: &Fam) -> bool {
+    let toks = |t: &str| t.split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<String>>();
+    let (i, o) = (toks(&s.input), toks(&s.output));
+    match f {
+        Fam::Words(ws) => ws.iter().all(|w| i.contains(w) || o.contains(w)),
+        Fam::Phrase(ps) => [&i, &o].iter().any(|t| t.windows(ps.len()).any(|w| w == ps.as_slice())),
+        Fam::Contains(x) => i.iter().chain(o.iter()).any(|t| t.contains(x.as_str())),
+    }
+}
+/// The count and the 50 newest (started_at down, then span id, then trace id up) of a family in a session.
+fn session_truth(spans: &[&Span], session: &str, f: &Fam) -> (u64, Vec<(String, String, i64)>) {
+    let mut hit: Vec<&&Span> = spans.iter().filter(|s| s.session_id.as_deref() == Some(session) && fam_hit(s, f)).collect();
     hit.sort_by(|a, b| b.started_at.cmp(&a.started_at).then(a.span_id.cmp(&b.span_id)).then(a.trace_id.cmp(&b.trace_id)));
     (hit.len() as u64, hit.iter().take(50).map(|s| (s.trace_id.clone(), s.span_id.clone(), s.started_at)).collect())
+}
+/// A phrase of the input of `s` over its first cut (the store's cut): `before` words before the cut, `after` after.
+/// Returns the phrase and the cuts it crosses.
+fn phrase_over_cut(s: &Span, before: usize, after: usize) -> (Vec<String>, usize) {
+    let mut cutter = Cutter::new(TARGET);
+    let cut = cutter.cut(&s.input);
+    let mut toks = Vec::new();
+    cutter.words(&s.input, &mut toks);
+    let at = cut.pieces[0].0;
+    let next = toks.partition_point(|t| (t.from as usize) < at);
+    let (a, b) = (next - before, next + after - 1);
+    let words = (a..=b).map(|k| s.input[toks[k].from as usize..toks[k].to as usize].to_string()).collect();
+    (words, cuts_inside(&cut.pieces, (toks[a].from as usize, toks[b].to as usize)))
 }
 
 fn upserts(dir: &Path, variant: &str, out: &Path, a: &[String], opts: &dyn Fn(&str, bool) -> Options) -> R<()> {
     let (traces, children, stream, repeats) = (num(a, "--traces", 2000), num(a, "--children", 6) as u32, num(a, "--stream", 2000), num(a, "--repeats", 7) as usize);
+    let session_traces = num(a, "--session-traces", 60);
     if dir.exists() {
         panic!("{} exists: refused (a load never deletes a folder)", dir.display());
     }
@@ -809,6 +873,20 @@ fn upserts(dir: &Path, variant: &str, out: &Path, a: &[String], opts: &dyn Fn(&s
     }
     flush(&st, &mut batch, &mut write_ms, &mut calls)?;
     commit(&st, &mut commit_ms)?;
+    // The session fixture: written in bulk, part of the fixed work of both sides.
+    for k in 0..session_traces {
+        for i in 0..4u32 {
+            let s = session_span(k, i);
+            expect.insert((s.trace_id.clone(), s.span_id.clone()), s.clone());
+            batch.push(s);
+            versions += 1;
+        }
+        if batch.len() >= 1000 {
+            flush(&st, &mut batch, &mut write_ms, &mut calls)?;
+        }
+    }
+    flush(&st, &mut batch, &mut write_ms, &mut calls)?;
+    commit(&st, &mut commit_ms)?;
     // Streaming: one span per call, each call timed alone (latency), into traces that grow by one child at a time.
     for k in 0..stream {
         let t = traces + k / 16;
@@ -841,16 +919,31 @@ fn upserts(dir: &Path, variant: &str, out: &Path, a: &[String], opts: &dyn Fn(&s
     let mut results = vec![json!({"key": "upserts", "kind": "upserts", "ok": ok, "code": if ok { "OK" } else { "EXPORT_DIFFERS" },
         "answer": {"spans": got.len(), "export_sha256": sha(&serde_json::to_vec(&got).unwrap())}, "first_difference_at": first_diff,
         "checked_against": "the model: the last version of every span written"})];
-    // Synthetic sessions (design 3: nonempty session cases): a word, two words and a missing word in a session;
-    // count, newest 50 and threaded count, timed as the kinds are, each answer checked against the brute force of
-    // the model.
-    for sess in 0..3u64 {
-        let session = format!("g6s{sess}");
-        for words in [vec!["alpha"], vec!["tool", "memory"], vec!["zqxvnowhere"]] {
-            let (count, newest) = session_truth(&want, &session, &words);
-            let f = Filter { session_id: Some(session.clone()), text: Some(Text::words(words.join(" "))), ..Default::default() };
-            let id = format!("session/{sess}/{}", words.join("+"));
-            let case = Case { id: id.clone(), kind: "synthetic_session".into(), filter: f, join: None, modes: vec![] };
+    // Synthetic sessions (design 3: nonempty session cases; review of 74856ba, finding 3): in each of 3 sessions, every
+    // session family of real_search.rs: a word (and a word that is nowhere), a phrase of 2 to 6 and of 10 to 20 words
+    // over a cut (the cut of the store, proved: `cuts_crossed`), contains of one word. Count, newest 50 and threaded
+    // count, timed as the kinds are, each answer checked against the brute force of the model.
+    for sess in 0..3u64.min(session_traces) {
+        let session = format!("g6p{sess}");
+        let child = session_span(sess, 1); // the first trace of the session; its child holds the root's text again
+        let (short, short_cuts) = phrase_over_cut(&child, 2, 2);
+        let (long, long_cuts) = phrase_over_cut(&child, 6, 8);
+        let word = WORDS[(sess as usize * 5 + 3) % WORDS.len()];
+        let inner = WORDS[(sess as usize * 7 + 4) % WORDS.len()];
+        let inner = &inner[1..inner.len() - 1];
+        let families: Vec<(&str, &str, Fam, Text, Option<usize>)> = vec![
+            ("word_session", "word", Fam::Words(vec![word.to_string()]), Text::words(word), None),
+            ("word_session", "miss", Fam::Words(vec!["zqxvnowhere".to_string()]), Text::words("zqxvnowhere"), None),
+            ("phrase_cut_2_6_session", "phrase", Fam::Phrase(short.clone()), Text::phrase(short.join(" ")), Some(short_cuts)),
+            ("phrase_cut_10_20_session", "phrase", Fam::Phrase(long.clone()), Text::phrase(long.join(" ")), Some(long_cuts)),
+            ("contains_word_session", "contains", Fam::Contains(inner.to_string()), Text::contains(inner), None),
+        ];
+        for (kind, what, fam, text, cuts) in families {
+            assert!(cuts.is_none_or(|c| c >= 1), "g6-upserts: a session phrase over a cut crosses no cut: the fixture is wrong");
+            let (count, newest) = session_truth(&want, &session, &fam);
+            let f = Filter { session_id: Some(session.clone()), text: Some(text), ..Default::default() };
+            let id = format!("session/{sess}/{kind}/{what}");
+            let case = Case { id: id.clone(), kind: kind.into(), filter: f, join: None, modes: vec![] };
             for mode in ["count", "newest50", "threaded_count"] {
                 let (times, ans, same) = timed2(1 + repeats, || run_mode(&ro, &case, mode, 4), |r| match r {
                     Raw::Spans(Ok(l)) => json!({"rows": l.spans.iter().map(|s| (s.trace_id.clone(), s.span_id.clone(), s.started_at)).collect::<Vec<_>>()}),
@@ -858,10 +951,12 @@ fn upserts(dir: &Path, variant: &str, out: &Path, a: &[String], opts: &dyn Fn(&s
                 });
                 let truth = if mode == "newest50" { json!({"rows": newest}) } else { json!({"count": count}) };
                 let good = same && ans == truth;
-                let mut r = record(format!("{id}/{mode}"), "synthetic_session", times, ans, same, &None);
+                let mut r = record(format!("{id}/{mode}"), kind, times, ans, same, &None);
                 r["ok"] = good.into();
                 r["code"] = if good { "OK" } else if !same { "UNSTABLE" } else { "MODEL_MISMATCH" }.into();
-                r["checked_against"] = "the brute force of the model (words of the generated texts)".into();
+                r["checked_against"] = "the brute force of the model (the plain texts of the session fixture)".into();
+                r["synthetic"] = true.into();
+                r["cuts_crossed"] = json!(cuts);
                 if mode == "newest50" {
                     r["answer"] = json!({"rows_sha256": sha(r["answer"].to_string().as_bytes())});
                 }
@@ -874,7 +969,7 @@ fn upserts(dir: &Path, variant: &str, out: &Path, a: &[String], opts: &dyn Fn(&s
     sorted_single.sort_by(f64::total_cmp);
     let pct = |p: f64| sorted_single.get(((sorted_single.len() as f64 - 1.0) * p).round() as usize).copied();
     let v = json!({"schema": "g6-upserts/2", "variant": variant, "pieces": pieces, "traces": traces, "children": children, "stream_spans": stream,
-        "span_versions_written": versions, "bulk_calls": calls, "repeats": repeats, "sessions": SESSIONS,
+        "span_versions_written": versions, "bulk_calls": calls, "repeats": repeats, "sessions": SESSIONS, "session_traces": session_traces,
         "seconds": {"total_open_to_close": total_ms / 1000.0, "bulk_upsert_calls": write_ms / 1000.0, "commits": commit_ms.iter().sum::<f64>() / 1000.0,
             "single_span_calls": single_ms.iter().sum::<f64>() / 1000.0, "close": close_ms / 1000.0},
         "single_span_call_ms": {"p50": pct(0.5), "p99": pct(0.99), "max": pct(1.0)}, "commits": commit_ms.len(),

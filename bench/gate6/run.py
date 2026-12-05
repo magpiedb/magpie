@@ -78,7 +78,7 @@ TOKEN = '.gate6-owned'
 FROZEN_FILES = ['bench/gate6/run.py', 'bench/gate6/rules.json', 'bench/import/run.sh', 'bench/fair-disk.mjs']
 # The acceptance protocol (acceptance.md 2.2): a non-dry run that asks for less is DIAGNOSTIC (no acceptance labels).
 PROTOCOL = {'profiles': PROFILES, 'load_rounds': 3, 'query_rounds': 5, 'query_repeats': 7, 'scale_spans': 10_000_000, 'max_load': 2.0,
-            'per_kind': 8, 'stress_secs': 120, 'variant': 'zstd9-b1048576', 'cpu_busy_pct': 30.0}
+            'per_kind': 8, 'stress_secs': 120, 'variant': 'zstd9-b1048576', 'cpu_busy_pct': 30.0, 'monitor_seconds': 5.0}
 # Processes that make a timed run wrong (AGENTS.md rule 2): builds, tests, benchmarks, data tools, stores, Docker's VM.
 BUSY_NAMES = {'cargo', 'rustc', 'cc', 'clang', 'ld', 'ld64', 'make', 'ninja', 'maturin', 'pytest', 'xcodebuild', 'swift-build',
               'magpie-bench', 'magpie-scale', 'magpie-stress', 'magpie-server', 'magpie-tenants', 'cargo-nextest', 'qemu-system-aarch64'}
@@ -192,7 +192,7 @@ class Probe:
         return tool('pmset', '-g', 'batt') or ''
 
     def ps(self):
-        out = tool('ps', '-axo', 'pid=,pgid=,pcpu=,comm=')
+        out = tool('ps', '-axo', 'pid=,ppid=,pgid=,pcpu=,user=,comm=')
         args = tool('ps', '-axo', 'pid=,args=')
         if not out or args is None:
             return None
@@ -203,10 +203,11 @@ class Probe:
                 a[int(parts[0])] = parts[1] if len(parts) > 1 else ''
         rows = []
         for line in out.splitlines():
-            parts = line.strip().split(None, 3)
-            if len(parts) == 4 and parts[0].isdigit():
+            parts = line.strip().split(None, 5)
+            if len(parts) == 6 and parts[0].isdigit():
                 try:
-                    rows.append({'pid': int(parts[0]), 'pgid': int(parts[1]), 'cpu': float(parts[2]), 'comm': parts[3], 'args': a.get(int(parts[0]), '')})
+                    rows.append({'pid': int(parts[0]), 'ppid': int(parts[1]), 'pgid': int(parts[2]), 'cpu': float(parts[3]), 'user': parts[4],
+                                 'comm': parts[5], 'args': a.get(int(parts[0]), '')})
                 except ValueError:
                     return None
         return rows or None
@@ -256,6 +257,31 @@ def busy_processes(rows, mine, cpu_limit=PROTOCOL['cpu_busy_pct'], exclude_pgids
     return busy
 
 
+AGENT_NAMES = {'claude', 'codex'}
+SHELLS = {'zsh', 'bash', 'sh', 'dash', 'fish', 'ksh', 'tcsh'}
+
+
+def helper_jobs(rows, mine):
+    """Agent sessions (Claude, Codex) that run a job: a shell, a build, a test or a benchmark below a session process.
+    The runner's own chain (its ancestors, its session) is skipped, and nothing below it is looked at."""
+    kids = {}
+    for r in rows:
+        kids.setdefault(r.get('ppid'), []).append(r)
+    out = []
+    for ag in [r for r in rows if os.path.basename(r['comm']) in AGENT_NAMES]:
+        stack = list(kids.get(ag['pid'], []))
+        while stack:
+            r = stack.pop()
+            if r['pid'] in mine:
+                continue
+            name = os.path.basename(r['comm'])
+            if name in SHELLS or name in BUSY_NAMES or any(p.search(r['args']) for p in BUSY_ARGS):
+                out.append({'pid': r['pid'], 'name': name, 'cpu': r['cpu'], 'why': f"agent session {ag['pid']} ({os.path.basename(ag['comm'])}) runs a job ({name})"})
+                continue
+            stack.extend(kids.get(r['pid'], []))
+    return out
+
+
 def preflight(work, need_bytes, max_load, probe=None, check_load=True, cpu_limit=PROTOCOL['cpu_busy_pct'], exclude_pgids=(), mine=None):
     """The checks of a quiet machine (AGENTS.md rule 2). Returns (ok, record): record lists every problem by code."""
     probe = probe or Probe()
@@ -279,7 +305,10 @@ def preflight(work, need_bytes, max_load, probe=None, check_load=True, cpu_limit
     if rows is None:
         problems.append({'code': 'PROBE_FAILED', 'detail': 'the process list could not be read (ps)'})
     else:
-        busy = busy_processes(rows, own_pids() if mine is None else mine, cpu_limit, exclude_pgids)
+        mine = own_pids() if mine is None else mine
+        busy = busy_processes(rows, mine, cpu_limit, exclude_pgids)
+        seen = {b['pid'] for b in busy}
+        busy += [j for j in helper_jobs(rows, mine) if j['pid'] not in seen]
         for b in busy:
             problems.append({'code': 'BUSY', 'detail': f"pid {b['pid']}: {b['why']}"})
     top = sorted(rows or [], key=lambda r: -r['cpu'])[:8]
@@ -299,32 +328,58 @@ def _alive(pid):
         return True
 
 
-class Slots:
-    """Holds every slot of the shared heavy-job wrapper (~/magpie-work-notes/slot.sh: a slot is a folder <dir>/<n>
-    with the pid of its holder) for the window, so that no other helper starts a heavy job. A slot held by a live
-    process refuses the start; a slot whose holder is gone is taken, as the wrapper itself does. Only the slots this
-    object made are removed at the end."""
+WINDOW_SLOTS = [None]   # the Slots the window holds (set by stage_start), checked by every Watch
 
-    def __init__(self, folder, count=8):
+
+class Slots:
+    """Holds the slots of the shared heavy-job wrapper (~/magpie-work-notes/slot.sh: a slot is a folder <dir>/<n> with
+    the pid of its holder) for the window, so that no cooperating helper starts a heavy job. Every slot is claimed by
+    an atomic mkdir of a folder that does not exist; the runner never removes or takes over a folder it did not make
+    (a stale one of a dead holder too: the start is refused and the holder's wrapper, or a person, clears it). It holds
+    slots 1..`count` (64: far over any MAGPIE_SLOTS in use) and refuses when any other numeric slot exists, before or
+    after its claims. Only the folders it made are removed at the end."""
+
+    def __init__(self, folder, count=64):
         self.folder, self.count, self.held = Path(folder), count, []
 
+    def others(self):
+        return sorted((p for p in self.folder.iterdir() if p.name.isdigit() and p not in self.held), key=lambda p: int(p.name))
+
     def acquire(self):
-        names = {str(i) for i in range(1, self.count + 1)} | {p.name for p in self.folder.iterdir() if p.name.isdigit()}
-        for n in sorted(names, key=int):
-            d = self.folder / n
+        if not self.folder.is_dir():
+            return f'no slot folder {self.folder}: the window needs the shared exclusion of the heavy-job wrapper'
+        for d in self.others():
+            pid = (d / 'pid').read_text().strip() if (d / 'pid').is_file() else ''
+            return f"slot {d.name} exists (pid {pid or 'none yet'}, {'alive' if pid.isdigit() and _alive(int(pid)) else 'not alive'}): another heavy job holds it or left it"
+        for n in range(1, self.count + 1):
+            d = self.folder / str(n)
             try:
                 d.mkdir()
             except FileExistsError:
-                pid = (d / 'pid').read_text().strip() if (d / 'pid').is_file() else ''
-                held = not pid.isdigit() or _alive(int(pid))  # no pid yet: being taken now
-                if held:
-                    self.release()
-                    return f'slot {n} is held by pid {pid or "(no pid yet)"}'
-                shutil.rmtree(d)  # the holder is gone: the wrapper's own rule
-                d.mkdir()
-            (d / 'pid').write_text(f'{os.getpid()}\n')
+                self.release()
+                return f'slot {n} was claimed by another process during the start'
             self.held.append(d)
+            (d / 'pid').write_text(f'{os.getpid()}\n')
+        late = self.others()
+        if late:
+            self.release()
+            return f'slot {late[0].name} appeared during the start'
         return None
+
+    def check(self):
+        """The slots during the window, at every look of the watch: each slot the runner made must still hold its pid
+        (the wrapper takes over a slot whose pid it read as dead by its path, so a race of two wrappers can remove
+        a slot that was just made), and no other numeric slot may exist (a wrapper with a higher MAGPIE_SLOTS)."""
+        out = []
+        for d in self.held:
+            pid = (d / 'pid').read_text().strip() if (d / 'pid').is_file() else ''
+            if pid != str(os.getpid()):
+                out.append(f"SLOT_LOST: slot {d.name} is not held by the window (pid {pid or 'none'})")
+        try:
+            out += [f'SLOT_TAKEN: slot {d.name} exists during the window' for d in self.others()]
+        except OSError:
+            out.append(f'SLOT_LOST: the slot folder {self.folder} cannot be read')
+        return out
 
     def release(self):
         for d in self.held:
@@ -399,22 +454,85 @@ def default_slot():
     return str(p) if p.is_file() else None
 
 
-def run_step(step, trial_dir, cap_seconds, slot=None, monitor=None, interval=5.0):
+# Apple's own programs: a new process of these during a step is recorded, not counted against the pair.
+SYSTEM_PREFIXES = ('/System/', '/usr/libexec/', '/usr/sbin/', '/sbin/', '/Library/Apple/')
+
+
+class Watch:
+    """The machine around and during each timed step (review of 74856ba, finding 1): the checks of a quiet machine at
+    the start, every `interval` seconds and at the end of the step, and the full process list before and after it.
+    A heavy process at any of these points, or any process started during the step that is not the runner's own and
+    not one of Apple's programs, is a problem of the step: it invalidates the pair (not in a dry run). The limit: a
+    process that starts and ends between two looks and is not a child of a helper session is not seen; the held
+    slots of the heavy-job wrapper are the guard against cooperating jobs, and they are checked at every look too."""
+
+    def __init__(self, m, probe=None, slots=None):
+        self.m, self.probe = m, probe or Probe()
+        self.slots = slots if slots is not None else WINDOW_SLOTS[0]
+        self.floor = (2 if m['dry'] else 25) << 30
+        self.mine = own_pids()
+
+    def now(self, pgid=None):
+        ok, rec = preflight(self.m['work'], self.floor, self.m['config']['max_load'], self.probe, check_load=False,
+                            cpu_limit=self.m['config']['cpu_busy_pct'], exclude_pgids=(pgid,) if pgid else (), mine=self.mine)
+        return [f"{p['code']}: {p['detail']}" for p in rec['problems']] + (self.slots.check() if self.slots else [])
+
+    def snapshot(self):
+        rows = self.probe.ps()
+        return None if rows is None else {r['pid']: r for r in rows}
+
+    def new_processes(self, before, after, pgid):
+        """(problems, Apple's programs): the processes of `after` that were not in `before`."""
+        if before is None or after is None:
+            return ['PROBE_FAILED: no process list at a step boundary'], []
+        kids = {}
+        for pid, r in after.items():
+            kids.setdefault(r.get('ppid'), []).append(pid)
+        own, stack = set(self.mine), [os.getpid()]
+        while stack:
+            x = stack.pop()
+            own.add(x)
+            stack.extend(kids.get(x, []))
+        bad, system = [], []
+        for pid, r in sorted(after.items()):
+            old = before.get(pid)
+            if (old and old['comm'] == r['comm']) or pid in own or r.get('pgid') == pgid:
+                continue
+            what = f"NEW_PROCESS: {os.path.basename(r['comm'])} (pid {pid}, user {r.get('user')})"
+            (system if r['comm'].startswith(SYSTEM_PREFIXES) else bad).append(what)
+        return bad, system
+
+
+def run_step(step, trial_dir, cap_seconds, slot=None, watch=None, interval=5.0):
     """Runs one step. Returns its record: exit code, a fixed code, wall/peak numbers of /usr/bin/time, and what the
-    machine monitor saw while it ran (`machine_problems`). `slot`: the heavy-job wrapper, before /usr/bin/time (a
-    wait for a slot is not timed). `monitor(pgid)`: called every `interval` seconds with the step's group; returns
-    problems (the step's own group is not a problem)."""
+    machine watch saw (`machine_problems`; Apple's new programs in `new_system_processes`). `slot`: the heavy-job
+    wrapper, before /usr/bin/time (a wait for a slot is not timed). `watch` (a Watch): looks before the start, every
+    `interval` seconds, and after the end, also of a step shorter than the interval."""
     out_p, err_p = Path(trial_dir) / f"{step['id']}.out", Path(trial_dir) / f"{step['id']}.err"
     argv = ([slot] if slot else []) + (['/usr/bin/time', '-l'] if step.get('measure', True) else []) + step['argv']
+    seen, every, snap0 = [], set(), None
+
+    def note(probs):
+        """Keeps 40 findings, and always the first 5 of each kind (code): a long list of busy processes must not hide
+        a new process or a lost slot in the record. `machine_problem_count` counts them all."""
+        for prob in probs:
+            if prob in every:
+                continue
+            every.add(prob)
+            code = prob.split(':', 1)[0]
+            if len(seen) < 40 or sum(1 for x in seen if x.split(':', 1)[0] == code) < 5:
+                seen.append(prob)
+    if watch:
+        note(watch.now())
+        snap0 = watch.snapshot()
     t0 = time.time()
-    seen = []
     with open(out_p, 'wb') as out, open(err_p, 'wb') as err:
         p = subprocess.Popen(argv, stdout=out, stderr=err, env=clean_env(step.get('env', {})), cwd=step.get('cwd', str(REPO)),
                              start_new_session=True)
         code = None
         while True:
             try:
-                p.wait(timeout=interval if monitor else max(0.1, cap_seconds - (time.time() - t0)))
+                p.wait(timeout=interval if watch else max(0.1, cap_seconds - (time.time() - t0)))
                 break
             except subprocess.TimeoutExpired:
                 if time.time() - t0 >= cap_seconds:
@@ -422,10 +540,14 @@ def run_step(step, trial_dir, cap_seconds, slot=None, monitor=None, interval=5.0
                     stop_group(p.pid)
                     p.wait()
                     break
-                if monitor:
-                    for prob in monitor(p.pid):
-                        if prob not in seen and len(seen) < 20:
-                            seen.append(prob)
+                if watch:
+                    note(watch.now(p.pid))
+    wall = round(time.time() - t0, 3)
+    system = []
+    if watch:
+        note(watch.now(p.pid))
+        bad, system = watch.new_processes(snap0, watch.snapshot(), p.pid)
+        note(bad)
     left = group_pids(p.pid)
     if left:
         clean = stop_group(p.pid)
@@ -433,10 +555,10 @@ def run_step(step, trial_dir, cap_seconds, slot=None, monitor=None, interval=5.0
     rc = p.returncode
     if code is None:
         code = 'OK' if rc == 0 else (f'SIGNAL_{-rc}' if rc < 0 else f'EXIT_{rc}')
-    rec = {'id': step['id'], 'exit': rc, 'code': code, 'slot': bool(slot), 'wall_seconds_outer': round(time.time() - t0, 3),
+    rec = {'id': step['id'], 'exit': rc, 'code': code, 'slot': bool(slot), 'wall_seconds_outer': wall,
            'started_at': datetime.datetime.fromtimestamp(t0, datetime.timezone.utc).isoformat(timespec='seconds'), 'timed': step.get('timed', False),
            'stdout_sha256': sha256_file(out_p), 'stderr_sha256': sha256_file(err_p), 'stderr_bytes': err_p.stat().st_size,
-           'machine_watched': monitor is not None, 'machine_problems': seen}
+           'machine_watched': watch is not None, 'machine_problems': seen, 'machine_problem_count': len(every), 'new_system_processes': system[:30]}
     if step.get('measure', True):
         rec.update(parse_time(err_p.read_text(errors='replace')[-20000:]))
     return rec
@@ -706,15 +828,36 @@ def check_binaries(m):
         die(f'binaries changed since prepare: {bad} (no build between sides or rounds)', 3)
 
 
-def check_inputs(m, profiles, full=False):
-    """Size and mtime_ns before each pair; the full sha256 at each stage start (outside every timer)."""
+def input_problems(m, profiles, full=False):
+    """Size and mtime_ns (before each pair and side); the full sha256 too with `full` (at the start of verify,
+    sentinel and measure, and at their end), always outside every timer."""
+    probs = []
     for p in profiles:
         for name, rec in m['inputs'].get(p, {}).items():
-            st = os.stat(rec['path'])
+            try:
+                st = os.stat(rec['path'])
+            except OSError:
+                probs.append(f'input {p}/{name} is gone')
+                continue
             if st.st_size != rec['bytes'] or st.st_mtime_ns != rec['mtime_ns']:
-                die(f'input {p}/{name} changed since prepare (size or time)', 3)
-            if full and sha256_file(rec['path']) != rec['sha256']:
-                die(f'input {p}/{name} changed since prepare (content)', 3)
+                probs.append(f'input {p}/{name} changed since prepare (size or time)')
+            elif full and sha256_file(rec['path']) != rec['sha256']:
+                probs.append(f'input {p}/{name} changed since prepare (content)')
+    return probs
+
+
+def check_inputs(m, profiles, full=False):
+    probs = input_problems(m, profiles, full)
+    if probs:
+        die(probs[0], 3)
+
+
+def stage_end(m, log):
+    """The full input check at the end of a stage: an input that changed during it makes the whole run INVALID."""
+    probs = input_problems(m, m['config']['profiles'], full=True)
+    if probs:
+        write_atomic(Path(m['work']) / 'checkpoints' / 'invalid-run.json', {'at': now(), 'problems': probs})
+        die(f'{probs[0]}: the whole run is INVALID (checkpoints/invalid-run.json)', 3)
 
 
 def protocol_of(cfg):
@@ -731,6 +874,10 @@ def protocol_of(cfg):
         dev.append(f"max_load {cfg['max_load']} > {PROTOCOL['max_load']}")
     if cfg['cpu_busy_pct'] > PROTOCOL['cpu_busy_pct']:
         dev.append(f"cpu_busy_pct {cfg['cpu_busy_pct']} > {PROTOCOL['cpu_busy_pct']}")
+    if not cfg.get('slots_dir'):
+        dev.append('no shared heavy-job slots to hold (slots_dir)')
+    if cfg.get('monitor_seconds', 5.0) > PROTOCOL['monitor_seconds']:
+        dev.append(f"monitor_seconds {cfg.get('monitor_seconds')} > {PROTOCOL['monitor_seconds']}")
     if cfg['variant'] != PROTOCOL['variant']:
         dev.append(f"variant {cfg['variant']} != {PROTOCOL['variant']}")
     if sorted(cfg['profiles']) != sorted(PROTOCOL['profiles']):
@@ -944,6 +1091,17 @@ def expect_check(m, pair, side, recs, td):
             if name != 'upserts.json':
                 need(v.get('cases_sha256') == m['cases'][prof]['sha256'], f'CASES_CHANGED_{name}')
     need(kind not in ('kinds', 'sentinel') or jf('kinds.json') is not None, 'NO_KINDS_RESULT')
+    v = jf('kinds.json')
+    if v is not None:
+        # the sums of agg_model are asked for (review of 74856ba, finding 4): its answer names its metrics
+        aggs = [r for r in v.get('results', []) if r.get('kind') == 'agg_model' and 'rows_sha256' in (r.get('answer') or {})]
+        need(all((r['answer'].get('metrics') or []) for r in aggs), 'AGG_WITHOUT_SUMS')
+    u = jf('upserts.json')
+    if kind == 'upserts' and u is not None:
+        # every session family has its synthetic cases, each checked (review of 74856ba, finding 3)
+        for fam in SESSION_KINDS:
+            rs = [r for r in u.get('results', []) if r.get('kind') == fam]
+            need(bool(rs) and all(r.get('ok') is True for r in rs), f'SESSION_FAMILY_MISSING_{fam}')
     need(kind != 'reads' or jf('reads.json') is not None, 'NO_READS_RESULT')
     need(kind != 'upserts' or jf('upserts.json') is not None, 'NO_UPSERTS_RESULT')
     if kind == 'readers':
@@ -1019,7 +1177,7 @@ def cross_check(m, pair, side_dirs):
 
 # A pair's problems that are about the answers or the machine stop the window at once (never --keep-going).
 VALIDITY = ('WRONG_ANSWER', 'PIECES_OPTION', 'TEST_FEATURE', 'SPAN_COUNT', 'WORKLOAD', 'MACHINE_NOT_QUIET', 'CASES_CHANGED', 'OFF_ON_DIFFER',
-            'UNCHECKED_CONCURRENT', 'NO_COMPLETE_AT_REST')
+            'UNCHECKED_CONCURRENT', 'NO_COMPLETE_AT_REST', 'HARNESS_CHANGED', 'INPUT_CHANGED', 'SESSION_FAMILY', 'AGG_WITHOUT_SUMS')
 
 
 def keep_results(td, dst):
@@ -1038,19 +1196,32 @@ def keep_results(td, dst):
     return kept
 
 
-def machine_monitor(m, probe=None):
-    """The check during a timed step and between steps: power, busy processes outside the step's group, free disk."""
-    floor = (2 if m['dry'] else 25) << 30
-    mine = own_pids()
+def harness_problems(m, profile=None):
+    """The identity of what a side runs (review of 74856ba, finding 6), checked before each side and before the record
+    of a pair is published: the binaries, every script of the window, the case files, and the inputs of the pair's
+    data set (size and mtime_ns; their content at each stage start and end). A problem marks the pair failed."""
+    probs = []
+    for b, rec in m['binaries'].items():
+        if not Path(rec['path']).is_file() or sha256_file(rec['path']) != rec['sha256']:
+            probs.append(f'HARNESS_CHANGED binary {b}')
+    for f, h in m['runner']['frozen'].items():
+        if not (REPO / f).is_file() or sha256_file(REPO / f) != h:
+            probs.append(f'HARNESS_CHANGED {f}')
+    for p, rec in m['cases'].items():
+        if not Path(rec['path']).is_file() or sha256_file(rec['path']) != rec['sha256']:
+            probs.append(f'HARNESS_CHANGED cases of {p}')
+    for name, rec in (m.get('inputs', {}).get(profile, {}) if profile else {}).items():
+        try:
+            st = os.stat(rec['path'])
+            changed = st.st_size != rec['bytes'] or st.st_mtime_ns != rec['mtime_ns']
+        except OSError:
+            changed = True
+        if changed:
+            probs.append(f'INPUT_CHANGED {profile}/{name}')
+    return probs
 
-    def check(pgid=None):
-        ok, rec = preflight(m['work'], floor, m['config']['max_load'], probe, check_load=False, cpu_limit=m['config']['cpu_busy_pct'],
-                            exclude_pgids=(pgid,) if pgid else (), mine=mine)
-        return [f"{p['code']}: {p['detail']}" for p in rec['problems']]
-    return check
 
-
-def run_pair(m, pair, cap, log, monitor=None, pointers=None):
+def run_pair(m, pair, cap, log, watch=None, pointers=None):
     run_id, work = m['run_id'], m['work']
     pid = pair['pair_id']
     src_att = None
@@ -1079,8 +1250,12 @@ def run_pair(m, pair, cap, log, monitor=None, pointers=None):
         make_owned(td / 'stores', run_id, work)
         side_dirs[side] = td
         recs = []
-        if out['sides'] and monitor and not m['dry']:
-            between = monitor()
+        changed = harness_problems(m, pair['profile'])
+        if changed:
+            out['sides'][side] = {'steps': [], 'problems': changed, 'ok': False}
+            break
+        if out['sides'] and watch and not m['dry']:
+            between = watch.now()
             if between:
                 out['sides'][side] = {'steps': [], 'problems': [f'MACHINE_NOT_QUIET_between_sides: {between[:3]}'], 'ok': False}
                 break
@@ -1090,7 +1265,7 @@ def run_pair(m, pair, cap, log, monitor=None, pointers=None):
                 step = {**step, 'env': {**step['env'], 'GATE6_HTTP_PORT': str(free_port()), 'GATE6_GRPC_PORT': str(free_port())}}
             if step.get('env', {}).get('GATE6_LOGS'):
                 Path(step['env']['GATE6_LOGS']).mkdir(exist_ok=True)
-            rec = run_step(step, td, cap, m['config'].get('slot') if m['dry'] else None, monitor if step.get('timed') else None,
+            rec = run_step(step, td, cap, m['config'].get('slot') if m['dry'] else None, watch if step.get('timed') else None,
                            m['config'].get('monitor_seconds', 5))
             recs.append(rec)
             log(f"{pid} {att} {side} {step['id']}: {rec['code']} {rec.get('real_seconds') or rec['wall_seconds_outer']} s"
@@ -1103,7 +1278,8 @@ def run_pair(m, pair, cap, log, monitor=None, pointers=None):
         if problems:
             break
     if len(out['sides']) == 2 and all(s['ok'] for s in out['sides'].values()):
-        cross = cross_check(m, pair, side_dirs)
+        # the same harness and inputs at the end as at the start of each side: else the pair is not published as valid
+        cross = cross_check(m, pair, side_dirs) + harness_problems(m, pair['profile'])
         if cross:
             out['sides'][pair['order'][-1]]['problems'] += cross
             out['sides'][pair['order'][-1]]['ok'] = False
@@ -1154,7 +1330,7 @@ def all_pairs(m):
 
 def run_groups(m, group_names, args, log, probe=None):
     cap = m['config']['step_cap_seconds']
-    monitor = machine_monitor(m, probe)
+    watch = Watch(m, probe)
     groups = [g for g in m['groups'] if g['group'] in group_names]
     if 'X' in group_names:
         groups += [{'group': 'X', 'pairs': e['pairs']} for e in load_extensions(m)]
@@ -1166,11 +1342,11 @@ def run_groups(m, group_names, args, log, probe=None):
             check_frozen(m)
             if pair['profile']:
                 check_inputs(m, [pair['profile']])
-            problems = monitor()
+            problems = watch.now()
             if problems and not m['dry']:
                 write_atomic(Path(m['work']) / 'logs' / f"machine-stop-{int(time.time())}.json", {'before': pair['pair_id'], 'problems': problems})
                 die(f"the machine is not quiet any more before {pair['pair_id']}: {problems[:5]}", 4)
-            res = run_pair(m, pair, cap, log, monitor)
+            res = run_pair(m, pair, cap, log, watch)
             if not res['ok']:
                 codes = {s: v['problems'] for s, v in res['sides'].items()}
                 validity = any(c.startswith(VALIDITY) for v in codes.values() for c in v)
@@ -1194,8 +1370,9 @@ def stage_start(a, stages):
         slots = Slots(m['config']['slots_dir'])
         why = slots.acquire()
         if why:
-            die(f'pre-flight refused: {why} (another helper runs a heavy job; nothing may run in the window)', 4)
+            die(f'pre-flight refused: {why} (nothing may run in the window)', 4)
         atexit.register(slots.release)
+        WINDOW_SLOTS[0] = slots
     logf = open(Path(m['work']) / 'logs' / 'run.log', 'a')
 
     def log(s):
@@ -1282,8 +1459,9 @@ def cmd_sentinel(a):
     m, log = stage_start(a, ['A'])
     need_oracles(m, [p for p in SENTINEL_PROFILES if p in m['config']['profiles']])
     run_groups(m, ['A'], a, log)
+    stage_end(m, log)
     d = sentinel_decision(m)
-    write_atomic(Path(m['work']) / 'checkpoints' / 'sentinel.json', d)
+    write_atomic(Path(m['work']) / 'checkpoints' / 'sentinel.json', d)  # a record only: measure and report compute it again
     log(f"sentinel: {'PASS' if d['pass'] else 'LOSSES'} {d['losses'][:10]}")
     print(json.dumps({'sentinel': 'pass' if d['pass'] else 'losses', 'losses': d['losses']}))
     if not d['pass']:
@@ -1293,11 +1471,12 @@ def cmd_sentinel(a):
 def cmd_measure(a):
     m, log = stage_start(a, ['measure'])
     need_oracles(m, m['config']['profiles'])
-    sp = Path(m['work']) / 'checkpoints' / 'sentinel.json'
-    sent = read_json(sp) if sp.is_file() else None
-    if not sent or not sent.get('pass'):
+    # The decision is computed again from the current, verified attempts of row A (review of 74856ba, finding 2): a
+    # saved file is never trusted; a changed, missing or stale sentinel attempt is a loss.
+    sent = sentinel_decision(m)
+    if not sent.get('pass'):
         if not a.after_sentinel_loss:
-            die('no passed sentinel: run `sentinel` first; after a loss, fix it (or run with --after-sentinel-loss: the run is then DIAGNOSTIC)', 5)
+            die(f"no passed sentinel ({sent['losses'][:3]}): run `sentinel` first; after a loss, fix it (or run with --after-sentinel-loss: the run is then DIAGNOSTIC)", 5)
         write_atomic(Path(m['work']) / 'checkpoints' / 'override.json', {'after_sentinel_loss': True, 'at': now(), 'sentinel': sent})
         log('measure after a sentinel loss: DIAGNOSTIC (no acceptance verdicts)')
     names = [g['group'] for g in m['groups'] if g['group'] != 'A'] + ['X']
@@ -1305,6 +1484,7 @@ def cmd_measure(a):
         names = [n for n in names if any(n == o or n.startswith(o) for o in a.only.split(','))]
     t0 = time.time()
     run_groups(m, names, a, log)
+    stage_end(m, log)
     log(f'measure: done in {time.time() - t0:.0f} s')
 
 
@@ -1356,6 +1536,7 @@ def cmd_verify(a):
     the on store compared with them. Only the stores are removed after. Optional: the prepared test executables."""
     m = load_manifest(a.manifest)
     check_binaries(m)
+    check_inputs(m, m['config']['profiles'], full=True)
     work, run_id = Path(m['work']), m['run_id']
     vp = work / 'oracles' / 'verify.json'
     done = read_json(vp) if vp.exists() else {'profiles': {}}
@@ -1507,11 +1688,11 @@ class Report:
             out.append((off, on, ratio(on, off)))
         return out
 
-    def rule(self, rid, scope, stem, rounds, below=False, unit=''):
+    def rule(self, rid, scope, stem, rounds, below=False, unit='', profile=None):
         line = self.lines[rid]
         v = verdict([r[2] for r in rounds], line, below) if rounds else 'NOT RUN'
         files = [f"results/{p['pair_id']}/{self.valid(p)['attempt']}" for p in self.pairs(stem) if self.valid(p)]
-        self.rules.append({'rule': rid, 'scope': scope, 'stems': [stem], 'line': line, 'verdict': v, 'rounds': [r[2] for r in rounds],
+        self.rules.append({'rule': rid, 'scope': scope, 'profile': profile, 'stems': [stem], 'line': line, 'verdict': v, 'rounds': [r[2] for r in rounds],
                            'median_ratio': med([r[2] for r in rounds]), 'off_median': med([r[0] for r in rounds]), 'on_median': med([r[1] for r in rounds]),
                            'unit': unit, 'files': files})
 
@@ -1528,11 +1709,21 @@ class Report:
             if p.get('profile') and r is not None and (not r.get('ok') or r.get('invalid')):
                 self.invalid_profiles.add(p['profile'])
         sidecar = lambda p, s, name='store.ingest.json': self.side_file(p, s, name) or {}
-        session_ok = any(self.valid(p) for p in self.pairs('E2-upserts-'))
-        # A: the sentinel decision, shown
-        sp = Path(m['work']) / 'checkpoints' / 'sentinel.json'
-        if sp.is_file():
-            d = read_json(sp)
+        # the synthetic session families that every valid round of E2 covered, on both sides, every case checked
+        e2 = [p for p in self.pairs('E2-upserts-') if self.valid(p)]
+
+        def covered(fam):
+            if not e2:
+                return False
+            for p in e2:
+                for s in SIDES:
+                    rs = [r for r in (self.side_file(p, s, 'upserts.json') or {}).get('results', []) if r.get('kind') == fam]
+                    if not rs or not all(r.get('ok') is True for r in rs):
+                        return False
+            return True
+        # A: the sentinel decision, computed again from the current, verified attempts (a saved file is not used)
+        if any(self.ptr.get(p['pair_id']) for p in m['groups'][0]['pairs']):
+            d = sentinel_decision(m)
             for r in d['rows']:
                 self.rows.append({'row': f"A sentinel {r['profile']} {r['kind']} {r['mode']}", 'rounds': [r['ratio']], 'median_ratio': r['ratio'], 'off': r['off'],
                                   'on': r['on'], 'unit': 'ms' if r['mode'] != '-' else '', 'rule': f"sentinel guide (line {r['line']})"})
@@ -1543,18 +1734,18 @@ class Report:
             peak = self.rounds(stem, lambda p, s: (self.step(p, s, 'ingest') or {}).get('peak_memory_footprint_bytes'))
             snap = lambda key: self.rounds(stem, lambda p, s: ((sidecar(p, s).get('snap') or {}).get(key) or {}).get('bytes'))
             if prof == 'real-wildchat':
-                self.rule('G6-WILDCHAT-LOAD', f'B {prof} load seconds', stem, secs, unit='s')
+                self.rule('G6-WILDCHAT-LOAD', f'B {prof} load seconds', stem, secs, unit='s', profile=prof)
             else:
                 self.row(f'B load {prof} seconds', stem, secs, 's')
-            self.rule('G6-LOAD-PEAK', f'B {prof} peak footprint', stem, peak, unit='bytes')
-            self.rule('G6-BYTES', f'B {prof} W (folder_file_bytes)', stem, snap('folder_file_bytes'), below=True, unit='bytes')
-            self.rule('G6-BYTES', f'B {prof} L (published_file_bytes)', stem, snap('published_file_bytes'), below=True, unit='bytes')
+            self.rule('G6-LOAD-PEAK', f'B {prof} peak footprint', stem, peak, unit='bytes', profile=prof)
+            self.rule('G6-BYTES', f'B {prof} W (folder_file_bytes)', stem, snap('folder_file_bytes'), below=True, unit='bytes', profile=prof)
+            self.rule('G6-BYTES', f'B {prof} L (published_file_bytes)', stem, snap('published_file_bytes'), below=True, unit='bytes', profile=prof)
             # C: every required kind, three modes (joins: two; sums: one)
             per_kind = m['cases'][prof]['per_kind']
             real = prof.startswith('real-')
             for kind in REQUIRED_KINDS:
                 if not per_kind.get(kind):
-                    absent = kind in SESSION_KINDS and session_ok
+                    absent = kind in SESSION_KINDS and covered(kind)
                     self.rows.append({'row': f'C {prof} kind {kind}', 'rule': 'G6-COVERAGE',
                                       'note': 'ABSENT IN DATA (no session ids); covered by the synthetic sessions of E2' if absent else 'MISSING: no case of this kind could be made from this data set'})
                     if not absent:
@@ -1565,13 +1756,13 @@ class Report:
                     rr = self.rounds(f'C2-{prof}-', lambda p, s, kind=kind, mode=mode: kind_sums(m, p['pair_id'], s, self.valid(p)['attempt'], kind, mode))
                     scope = f'C {prof} {kind} {mode}'
                     if kind in WORD_KINDS:
-                        self.rule('G6-WORD', scope, f'C2-{prof}-', rr, unit='ms')
+                        self.rule('G6-WORD', scope, f'C2-{prof}-', rr, unit='ms', profile=prof)
                     if kind in TRACE_PHRASE_KINDS and real:
-                        self.rule('G6-TRACE-PHRASE', scope, f'C2-{prof}-', rr, unit='ms')
+                        self.rule('G6-TRACE-PHRASE', scope, f'C2-{prof}-', rr, unit='ms', profile=prof)
                     if kind in USER_PHRASE_KINDS and real:
-                        self.rule('G6-USER-PHRASE', scope, f'C2-{prof}-', rr, unit='ms')
+                        self.rule('G6-USER-PHRASE', scope, f'C2-{prof}-', rr, unit='ms', profile=prof)
                     if real:
-                        self.rule('G6-KIND3', scope, f'C2-{prof}-', rr, unit='ms')
+                        self.rule('G6-KIND3', scope, f'C2-{prof}-', rr, unit='ms', profile=prof)
                     elif kind not in WORD_KINDS:
                         self.row(scope, f'C2-{prof}-', rr, 'ms', 'none (generated data: reported)')
             # C: Q1..Q8 (+Q12..Q23) warm medians, reported
@@ -1585,7 +1776,7 @@ class Report:
                     v = self.side_file(p, s, 'reads.json')
                     meds = [med(r['warm_ms']) for r in (v or {}).get('results', []) if r['key'].startswith(f'get_span/{cls}/')]
                     return sum(meds) if meds and None not in meds else None
-                self.rule('G6-GETSPAN', f'D {prof} get_span {cls}', f'D-{prof}-', self.rounds(f'D-{prof}-', gs), unit='ms')
+                self.rule('G6-GETSPAN', f'D {prof} get_span {cls}', f'D-{prof}-', self.rounds(f'D-{prof}-', gs), unit='ms', profile=prof)
             for key in ['get_trace/tiny', 'get_trace/typical', 'get_trace/largest', 'page50_previews/all/200', 'page50_previews/text/7', 'trace_page50_previews']:
                 rr = self.rounds(f'D-{prof}-', lambda p, s, key=key: next((med(r['warm_ms']) for r in (self.side_file(p, s, 'reads.json') or {}).get('results', []) if r['key'] == key), None))
                 self.row(f'D {prof} {key}', f'D-{prof}-', rr, 'ms')
@@ -1640,21 +1831,23 @@ class Report:
             self.rows.append({'row': f'G6-LOST-SHARING {name}: share of trace hours that end whole', 'stems': [stem], 'off': med([r[0] for r in hw]), 'on': med([r[1] for r in hw]),
                               'rounds': [r[1] for r in hw], 'unit': 'share (on side per round)', 'rule': 'G6-LOST-SHARING (measured, no line)'})
         self.row('E upserts workload (open to close)', 'E2-upserts-', self.rounds('E2-upserts-', lambda p, s: ((self.side_file(p, s, 'upserts.json') or {}).get('seconds') or {}).get('total_open_to_close')), 's')
-        for mode in ['count', 'newest50', 'threaded_count']:
-            def sess(p, s, mode=mode):
-                v = self.side_file(p, s, 'upserts.json')
-                meds = [med(r['warm_ms']) for r in (v or {}).get('results', []) if r['key'].startswith('session/') and r['key'].endswith('/' + mode)]
-                return sum(meds) if meds and None not in meds else None
-            self.row(f'E synthetic session kinds {mode} (a word, two words, a miss; 3 sessions)', 'E2-upserts-', self.rounds('E2-upserts-', sess), 'ms', 'none (synthetic: the real data sets have no sessions)')
+        for fam in SESSION_KINDS:
+            for mode in ['count', 'newest50', 'threaded_count']:
+                def sess(p, s, mode=mode, fam=fam):
+                    v = self.side_file(p, s, 'upserts.json')
+                    meds = [med(r.get('warm_ms') or [None]) for r in (v or {}).get('results', []) if r.get('kind') == fam and r['key'].endswith('/' + mode)]
+                    return sum(meds) if meds and None not in meds else None
+                self.row(f'E synthetic sessions {fam} {mode} (3 sessions)', 'E2-upserts-', self.rounds('E2-upserts-', sess), 'ms', 'none (synthetic: the real data sets have no sessions)')
         for prof in [x for x in ['small', 'real-lmcache'] if x in c['profiles']]:
             imp = lambda p, s: self.side_glob(p, s, 'import-*.json')
             rr = self.rounds(f'G1-{prof}-', lambda p, s: ((imp(p, s) or {}).get('timing') or {}).get('import_the_same_file_again'))
             if prof == 'small':
-                self.rule('G6-3D-TIME', f'G {prof} second import', f'G1-{prof}-', rr, unit='s')
+                self.rule('G6-3D-TIME', f'G {prof} second import', f'G1-{prof}-', rr, unit='s', profile=prof)
                 shares = [((((imp(p, 'on') or {}).get('hours') or {}).get('after_the_second_import')) or {}).get('whole_share') if self.valid(p) else None for p in self.pairs(f'G1-{prof}-')]
                 line = self.lines['G6-3D-WHOLE']
                 v = 'NOT RUN' if not shares or None in shares else ('PASS' if all(x <= line for x in shares) else 'FAIL')
-                self.rules.append({'rule': 'G6-3D-WHOLE', 'scope': f'G {prof} on side', 'stems': [f'G1-{prof}-'], 'line': line, 'verdict': v, 'rounds': shares, 'median_ratio': med(shares), 'unit': 'share'})
+                self.rules.append({'rule': 'G6-3D-WHOLE', 'scope': f'G {prof} on side', 'profile': prof, 'stems': [f'G1-{prof}-'], 'line': line, 'verdict': v,
+                                   'rounds': shares, 'median_ratio': med(shares), 'unit': 'share'})
             else:
                 self.row(f'G {prof} second import seconds', f'G1-{prof}-', rr, 's')
             self.row(f'G {prof} first import seconds', f'G1-{prof}-', self.rounds(f'G1-{prof}-', lambda p, s: ((imp(p, s) or {}).get('timing') or {}).get('import')), 's')
@@ -1702,10 +1895,14 @@ class Report:
                            'note': f'{len(failed)} failed, invalid or stale pair(s): {failed[:10]}'})
         self.rules.append({'rule': 'G6-COVERAGE', 'scope': 'every planned pair and row', 'verdict': 'PASS' if len(done) == len(planned) and not m['blocked'] else ('BLOCKED' if len(done) == len(planned) else 'NOT RUN'),
                            'note': f'{len(done)} of {len(planned)} pairs complete and valid; {len(m["blocked"])} row(s) blocked'})
-        # a data set with a failed or invalid pair: none of its rules is a verdict
+        # a data set with a failed or invalid pair: none of its rules is a verdict, and none shows a value (every rule
+        # of a data set names it: B, C, D, J and the absolute rules of G alike; review of 74856ba, finding 7)
+        run_invalid = (Path(m['work']) / 'checkpoints' / 'invalid-run.json').is_file()
         for r in self.rules:
-            if any(r.get('scope', '').startswith(f'{x} {prof} ') for prof in self.invalid_profiles for x in 'BCDJ'):
-                r['verdict'] = 'INVALID'
+            if run_invalid or (r.get('profile') and r['profile'] in self.invalid_profiles):
+                r.update({'verdict': 'INVALID', 'rounds': [], 'median_ratio': None, 'off_median': None, 'on_median': None})
+                if run_invalid:
+                    r['note'] = 'an input changed during the run (checkpoints/invalid-run.json)'
 
     def diagnostic_reasons(self):
         why = list(self.m['protocol']['deviations'])
@@ -1792,7 +1989,7 @@ def main(argv=None):
     p.add_argument('--stress-secs', type=int, default=PROTOCOL['stress_secs'])
     p.add_argument('--max-load', type=float, default=PROTOCOL['max_load'])
     p.add_argument('--cpu-busy-pct', type=float, default=PROTOCOL['cpu_busy_pct'])
-    p.add_argument('--monitor-seconds', type=float, default=5.0)
+    p.add_argument('--monitor-seconds', type=float, default=PROTOCOL['monitor_seconds'])
     p.add_argument('--step-cap-seconds', type=int, default=4 * 3600)
     p.add_argument('--slot', default=None, help='the heavy-job wrapper for prepare, verify and dry runs (default ~/magpie-work-notes/slot.sh if it exists; "none": no wrapper)')
     p.add_argument('--slots-dir', default=None, help='the slot folders the window holds (default ~/magpie-work-notes/slots if it exists; "none")')
