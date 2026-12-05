@@ -480,6 +480,12 @@ class SizesAndRows(unittest.TestCase):
             self.assertFalse([i for i in ids if i.startswith(("R1", "R2", "R4", "C", "B2"))])  # the race is the AWS run's
             sel = run.select(c, rows, set(), {"L1-ingest-http-1k"})
             self.assertEqual([r.id for r in sel], ["B0-build", "L1-ingest-http-1k"])
+            # --only adds the setup rows its rows need (the first answers chain had none: its stress rows were NOT RUN)
+            sel = [r.id for r in run.select(c, rows, set(), {"K2-lib-crash", "S8-import"})]
+            self.assertEqual(sel[:3], ["B0-build", "B0b-stress-tree", "B1-data"])
+            # --window and --only add up
+            sel = [r.id for r in run.select(c, rows, {"2"}, {"Z-cost"})]
+            self.assertTrue(any(i.startswith("SC-") for i in sel) and sel[-1] == "Z-cost" and "L1-ingest-http-1k" not in sel)
             with self.assertRaises(SystemExit):
                 run.select(c, rows, set(), {"NOPE"})
             # in a window: Docker-off rows, then Docker-on rows, then the rows that read other rows

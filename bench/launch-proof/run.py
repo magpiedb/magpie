@@ -1269,16 +1269,15 @@ def on_signal(signum, frame):
 
 
 def select(ctx, rows, windows, only):
-    """The rows of this call in the fixed order. --only: exactly those (plus B0-build); --window: those windows plus
-    the setup rows they need; neither: every row. Setup rows that no selected row needs are left out."""
+    """The rows of this call in the fixed order: the rows of --window, plus the rows of --only (both may be given:
+    the union), plus the setup rows they need (B0-build always; a setup row named in --only always); neither: every
+    row. (Before 2026-12-05 --only took no setup row but B0-build: its stress rows were NOT RUN.)"""
     order = {w: i for i, w in enumerate(WINDOWS)}
     if only:
         unknown = set(only) - {r.id for r in rows}
         if unknown:
             raise SystemExit("run.py: unknown row ids: " + ", ".join(sorted(unknown)))
-        sel = [r for r in rows if r.id in only or r.id == "B0-build"]
-    else:
-        sel = [r for r in rows if not windows or r.window in windows or r.window == "setup"]
+    sel = [r for r in rows if (not windows and not only) or r.window in windows or r.id in only or r.window == "setup"]
     work = [r for r in sel if r.window != "setup"]
     need = {"B0-build": True,
             "B0b-stress-tree": any(r.kind == "stress" for r in work),

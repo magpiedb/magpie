@@ -239,9 +239,12 @@ The quiet run, one call (G6 first: it sets the default of `pieces` that the laun
 the cost table, Z-cost last):
 
 ```sh
-python3 -I bench/launch-proof/run.py run --data-from <a checkout with data/real-*> \
-  --only G6-pieces,L1-ingest-http-1k,L1b-ingest-http-50k,L2-ingest-grpc-1k,L4-sustained,L4b-peaks,L5-under-load-q1,L5-under-load-q8,L6-lib-ingest-max,L10-mask-lib,L10b-mask-server,SC-1M-1K,SC-1M-25K,SC-1M-50K,SC-30M-1K,L1c-sdk-batch-http,L1c-sdk-batch-grpc,L3-ingest-json-messages,L8c-bigtrace-50k,S3-minio,Z-cost
+python3 -I bench/launch-proof/run.py run --data-from <a checkout with data/real-*> --window 0 --window 1 --window 2 \
+  --only L1c-sdk-batch-http,L1c-sdk-batch-grpc,L3-ingest-json-messages,L8c-bigtrace-50k,S3-minio,Z-cost
 ```
+
+`--window` and `--only` add up, and the setup rows the selected rows need come first (B0-build, B0b-stress-tree for
+L6, B1-data). Add `--dry` for the same call on `sizes-dry.json`.
 
 Before it:
 
