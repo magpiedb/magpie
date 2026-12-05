@@ -123,21 +123,23 @@
  },
  "scale": {
   "spans": [
-   100000,
-   300000,
+   20000,
+   60000,
    1000000
   ],
   "span_bytes": [
    1000,
-   5000
+   5000,
+   25000,
+   50000
   ],
-  "laptop_max_spans": 300000,
+  "laptop_max_spans": 60000,
   "fit_largest_1k": true,
   "min_free_disk_gb": 25,
   "disk_factor": 1.5,
   "threads": 4,
   "ops_on": [
-   300000,
+   60000,
    1000
   ],
   "ops_scores": 1000

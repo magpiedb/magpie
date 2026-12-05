@@ -35,8 +35,8 @@ python3 -I bench/launch-proof/run.py run --dry --window 1             # a dry ru
   `run.json` (commit, machine, every call and its sizes hash), `sizes.json` (the sizes used), `rows/<id>/` (the
   row's `log.txt`, `exits.json` with every step's exit code written as soon as the step ends, `status.json`, its
   result files), `report.md` and `report.json`.
-- Resumable: a row with a final status is skipped when the same run folder runs again; `--again ID,...` runs it again
-  (the old folder is kept beside it). A row that was stopped (Ctrl-C, SIGTERM: the orchestrator stops the process
+- Resumable: a row with PASS, LOSS or FAIL is skipped when the same run folder runs again; a NOT RUN row is tried
+  again (its need may be met now); `--again ID,...` runs a row again (the old folder is kept beside it). A row that was stopped (Ctrl-C, SIGTERM: the orchestrator stops the process
   group of its own step, never another process) is `INTERRUPTED` and runs again in a fresh folder.
 - Every step runs through `~/magpie-work-notes/slot.sh` (when the file exists; on an AWS machine it does not) with
   an allowlisted environment (`PATH` with the orchestrator's Node first, `HOME`, the Rust toolchain variables,
@@ -124,7 +124,7 @@ NOT RUN until branch `t3/gate6-harness-acceptance` (and the memory work it needs
 
 | row | claim / question | workload, data | command | check, pass rule | records | estimate |
 |---|---|---|---|---|---|---|
-| SC-<spans>-<bytes> | the scale limit at this size | generated spans in time order (the scale generator), `S.scale.spans` (1M, 3M, 10M, 30M, 100M, 1G) × `S.scale.span_bytes` (1K, 5K, 25K, 50K), smallest first | `magpie-scale run --keep --store <P>/work/store`, then `magpie-proof store-bytes`; at `ops_on` (100M × 1K) also `pages`, `segments`, `scores`, `delete`, `retention` | `ok` and every query `ok`; L read from the store's commit (`CommitPoint::files`) and L ≤ W; each extra command's checks | load spans/s and MB/s, L, A and raw bytes per span, peak RSS, each query's warm median | 100M × 1K: ~943 s load (F21) + checks; others scale with spans × bytes |
+| SC-<spans>-<bytes> | the scale limit at this size | generated spans in time order (the scale generator), `S.scale.spans` (1M, 3M, 10M, 30M, 100M, 1G) × `S.scale.span_bytes` (1K, 5K, 25K, 50K), smallest first | `magpie-scale run --keep --store <P>/work/store`, then `magpie-proof store-bytes`; at `ops_on` (100M × 1K) also `pages`, `segments`, `scores`, `delete`, `retention` | `ok` and every query `ok`; L read from the store's commit (`CommitPoint::files`) and L ≤ W; each extra command's checks | load spans/s and MB/s (the library, `magpie-scale`'s default durability `none`, as F21), L, A and raw bytes per span, peak RSS, each query's warm median | 100M × 1K: ~943 s load (F21) + checks; others scale with spans × bytes |
 | SC-fit-1K | the largest 1 KB store this machine's disk allows, when the largest grid row does not fit | `fit_largest`: (free − 25 GB) / 1.5 / 1,000 B, in whole millions, at most `laptop_max_spans` | as SC | as SC | as SC | as SC |
 | L8c-bigtrace-50k | edge row: one trace of 100,000 spans of 50 KB | one trace, requests of 1,000 spans | `magpie-proof bigtrace --spans 100000 --span-bytes 50000` | as L8 | as L8 | ~20 min |
 | S3-minio | S3 mode at scale on a local MinIO | writer at `S.s3.rate` (120 spans/s, the scale-up peak) of 50 KB for `secs` (1,800); a read-only reader | `magpie-proof s3 --minio <binary>` | every accepted span read back from the READER, 0 missing, 0 changed; a writer killed and started again has the same count | S3 requests per hour and per GB uploaded (writer), per query (reader), fetched bytes, the cold first query | ~40 min |
@@ -171,7 +171,7 @@ S3 run of `scripts/s3-real-run.sh` stays with the main session (real credentials
 
 | row | what | inputs | pass rule |
 |---|---|---|---|
-| Z-cost | what Magpie costs to run per company tier, next to each vendor's list price | `inputs.json` written by the orchestrator from the rows' results (only PASS rows; L4 also as LOSS): disk bytes per span (SC rows: L and A), ingest spans/s and server CPU per span (L1, L1b, L2), sustained (L4, L4b), memory (SC peak RSS), query latency (SC, L5), S3 requests (S3-minio), the EC2 test when `results/ec2-deploy-2026-12-05/cost-inputs.json` exists; `prices/aws-prices.json` (made by `prices/fetch-aws.sh` with the owner's `aws login`, us-east-1, the query and the date kept); `prices/vendors.json` (from the scale research, each with its link and read date) | `cost.py` exits 0; it exits 1 and names each missing input |
+| Z-cost | what Magpie costs to run per company tier, next to each vendor's list price | `inputs.json` written by the orchestrator from the rows' results (only PASS rows; L4 also as LOSS): disk bytes per span (SC rows: L and A), ingest spans/s and server CPU per span (L1, L1b, L2), sustained (L4, L4b), memory (SC peak RSS), query latency (SC, L5), S3 requests (S3-minio), the EC2 test when `results/ec2-deploy-2026-12-05/cost-inputs.json` exists; `prices/aws-prices.json` (made by `prices/fetch-aws.sh` with the owner's `aws login`, us-east-1, the query and the date kept); `prices/vendors.json` (from the scale research, each with its link and read date). L5 is not an input (its base store is a bench profile, not a store of a tier's span size) | `cost.py` exits 0; it exits 1 and names each missing input |
 
 Every cell of the cost table has its source or "derived: <formula>"; an estimate is never shown as a measurement. A dry
 run's inputs carry `"fixture": true` and the table says DRY in every cell.

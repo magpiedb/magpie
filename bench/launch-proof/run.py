@@ -18,8 +18,8 @@ other heavy-job slot, no busy process; dry: recorded, not enforced), its steps t
     FAIL     a wrong or unchecked answer, a crash, a missing result: NO number of the row is shown, ever
     NOT RUN  a need was not met (the reason is written): not merged, AWS only, the disk guard, not quiet, no data
 
-A row with a final status (PASS, LOSS, FAIL, NOT RUN) is skipped when the same run folder runs again (resumable);
---again ID,... runs it again. A timed run copies the result files of PASS and LOSS rows to
+A row with PASS, LOSS or FAIL is skipped when the same run folder runs again (resumable); a NOT RUN row is tried
+again (its need may be met now); --again ID,... runs a row again. A timed run copies the result files of PASS and LOSS rows to
 results/launch-proof/<date>/<id>/ after a scan for private text; a dry run never writes into results/.
 """
 
@@ -45,6 +45,7 @@ NOTES = Path.home() / "magpie-work-notes"
 SLOT = NOTES / "slot.sh"
 SDK26 = Path("/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk")
 FINAL = ("PASS", "LOSS", "FAIL", "NOT RUN")
+DONE = ("PASS", "LOSS", "FAIL")
 WINDOWS = ("setup", "0", "1", "2", "any", "aws", "last")
 DRY_LABEL = "dry, busy machine"
 TIMED_LABEL = "timed, quiet machine"
@@ -388,7 +389,7 @@ def h_ingest(m):
         "p99 ms": get(b, "latency_ms_of_accepted", "p99"),
         "server CPU us/span": b.get("server_cpu_us_per_accepted_span"),
         "server peak MB": max((s.get("server_peak_footprint_mb") or 0) for s in m.get("steps", [{}])),
-        "spans read back": get(m, "read_back", "ours"),
+        "accepted spans read back": get(m, "read_back", "acked_spans"),
     }
     f = m.get("first_step_with_refusals")
     out["first refusals at clients"] = f.get("clients") if f else "none"
@@ -405,7 +406,7 @@ def h_rates(m):
         out[f"{fmt(r)}/s: p99 ms"] = get(s, "latency_ms_of_accepted", "p99")
         out[f"{fmt(r)}/s: server cores"] = s.get("server_cpu_cores")
         out[f"{fmt(r)}/s: server peak MB"] = s.get("server_peak_footprint_mb")
-    out["spans read back"] = get(m, "read_back", "ours")
+    out["accepted spans read back"] = get(m, "read_back", "acked_spans")
     return {k: v for k, v in out.items() if v is not None}
 
 
@@ -430,9 +431,10 @@ def v_scale(ctx, d, exits):
     if st != "PASS":
         return outcome("FAIL", "store-bytes: " + why, sources=[d / "scale.json", d / "store-bytes.json"])
     for extra in ("pages", "segments", "scores", "delete", "retention"):
-        if (d / f"{extra}.json").exists() and (load_json(d / f"{extra}.json") or {}).get("ok") is False:
+        x = load_json(d / f"{extra}.json") if (d / f"{extra}.json").exists() else None
+        if x is not None and (x.get("pass") is False or x.get("ok") is False):
             return outcome("FAIL", f"magpie-scale {extra}: a check failed", sources=[d / f"{extra}.json"])
-    spans = get(r, "counts", "spans") or get(r, "flags", "spans")
+    spans = get(r, "counts", "store_spans") or get(r, "flags", "spans")
     m = sb["measured"]
     h = {
         "spans": spans,
@@ -1211,8 +1213,8 @@ def cost_inputs(ctx):
         if st.get("status") != "PASS":
             continue
         r, sb = load_json(d / "scale.json"), load_json(d / "store-bytes.json")
-        spans = get(r, "counts", "spans") or get(r, "flags", "spans")
-        b = get(r, "flags", "span_bytes") or get(r, "flags", "span-bytes")
+        spans = get(r, "counts", "store_spans") or get(r, "flags", "spans")
+        b = get(r, "flags", "span_bytes")
         inp["disk"].append({"data": "scale-synthetic", "spans": spans, "span_bytes": b,
                             "live_bytes": sb["measured"]["published_file_bytes"], "allocated_bytes": sb["measured"]["folder_allocated_bytes"],
                             "raw_text_bytes": r.get("raw_bytes"), "peak_disk_bytes": None,
@@ -1245,18 +1247,10 @@ def cost_inputs(ctx):
         for i, s in enumerate(get(r, "measured", "steps", default=[]) or []):
             inp["sustained"].append({"span_bytes": int(get(r, "args", "span-bytes", default=0)), "rate": s.get("rate_asked"),
                                      "durability": ctx.sizes["sustained"]["durability"], "pass": st["status"] == "PASS",
-                                     "accepted_spans_per_s": s.get("accepted_spans_per_s"), "server_cpu_cores": s.get("server_cpu_cores"),
+                                     "server_cpu_cores": s.get("server_cpu_cores"),
                                      "server_peak_mb": s.get("server_peak_footprint_mb"), "source": f"{d / 'result.json'}#/measured/steps/{i}"})
-    for d in sorted(rows.glob("L5-under-load-*")):
-        st = load_json(d / "status.json") or {}
-        r = load_json(d / "result.json")
-        if st.get("status") != "PASS" or not r:
-            continue
-        for i, ph in enumerate(get(r, "measured", "phases", default=[]) or []):
-            for q, v in (ph.get("queries") or {}).items():
-                inp["queries"].append({"spans": get(r, "measured", "base_spans"), "span_bytes": None, "query": q,
-                                       "p50_ms": v.get("p50"), "p99_ms": v.get("p99"), "under_ingest_spans_per_s": ph.get("rate"),
-                                       "source": f"{d / 'result.json'}#/measured/phases/{i}/queries/{q}"})
+    # L5 (latency under ingest) is not an input: its base store is a bench profile, not a store of the tier's span
+    # size; the cost table's query column comes from the scale rows (idle), and L5 is in the report beside it.
     d = rows / "S3-minio"
     r = load_json(d / "result.json")
     if (load_json(d / "status.json") or {}).get("status") == "PASS" and r and get(r, "measured", "s3"):
@@ -1523,8 +1517,8 @@ def select(ctx, rows, windows, only):
 def run_row(ctx, row, again=False):
     d = ctx.rowdir(row.id)
     st = load_json(d / "status.json")
-    if st and st.get("status") in FINAL and not again:
-        return st, True
+    if st and st.get("status") in DONE and not again:
+        return st, True  # PASS, LOSS and FAIL are kept; a NOT RUN row is tried again (its need may be met now)
     if d.exists() and any(d.iterdir()):
         # run again (--again, or a row that never finished): a fresh folder; the old one is kept beside it
         keep = d.parent / f"{row.id}.before-{datetime.datetime.now().strftime('%Y%m%dT%H%M%S')}"
@@ -1586,15 +1580,16 @@ def run_row(ctx, row, again=False):
 
 
 def clean_work(ctx, d):
-    """Deletes what the row's tools made under rows/<id>/work*/ (stores, images, MinIO data), keeping every *.log
-    file. Only inside this run's own row folder."""
+    """Deletes what the row's tools made under rows/<id>/work*/ (stores, images, MinIO data), keeping the *.log
+    files directly in work*/ (server.log; a store's write log is a *.log file too, deeper, and goes). Only inside
+    this run's own row folder."""
     for w in sorted(d.glob("work*")):
-        if not w.is_dir() or ctx.run not in w.resolve().parents:
+        if not w.is_dir() or ctx.run.resolve() not in w.resolve().parents:
             continue
         for p in sorted(w.rglob("*"), key=lambda x: -len(x.parts)):
             try:
                 if p.is_symlink() or p.is_file():
-                    if p.suffix != ".log":
+                    if not (p.suffix == ".log" and p.parent == w):
                         p.unlink()
                 elif p.is_dir() and not any(p.iterdir()):
                     p.rmdir()

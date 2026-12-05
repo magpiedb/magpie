@@ -156,6 +156,13 @@ class Resume(unittest.TestCase):
             self.assertEqual((skipped, len(calls)), (False, 2))
             self.assertTrue(any(p.name.startswith("T1.before-") for p in (c.run / "rows").iterdir()))
 
+    def test_a_not_run_row_is_tried_again(self):
+        with tempfile.TemporaryDirectory() as t:
+            c = ctx_in(t)
+            run.write_json(c.rowdir("T1") / "status.json", {"status": "NOT RUN", "why": "Docker is not running"})
+            st, skipped = run.run_row(c, fake_row())
+            self.assertEqual((st["status"], skipped), ("PASS", False))
+
     def test_an_interrupted_row_runs_again_in_a_fresh_folder(self):
         with tempfile.TemporaryDirectory() as t:
             c = ctx_in(t)
@@ -168,6 +175,20 @@ class Resume(unittest.TestCase):
             self.assertFalse((d / "work").exists())
             kept = [p for p in (c.run / "rows").iterdir() if p.name.startswith("T1.before-")]
             self.assertEqual(len(kept), 1)
+
+    def test_clean_work_keeps_only_top_logs(self):
+        with tempfile.TemporaryDirectory() as t:
+            c = ctx_in(t)
+            d = c.rowdir("T1")
+            (d / "work" / "store" / "wal").mkdir(parents=True)
+            (d / "work" / "server.log").write_text("x")
+            (d / "work" / "store" / "wal" / "0001.log").write_text("x" * 100)
+            (d / "work" / "store" / "meta.json").write_text("{}")
+            (d / "result.json").write_text("{}")
+            run.clean_work(c, d)
+            self.assertTrue((d / "work" / "server.log").exists())
+            self.assertFalse((d / "work" / "store").exists())
+            self.assertTrue((d / "result.json").exists())
 
     def test_every_exit_code_is_written_at_once(self):
         with tempfile.TemporaryDirectory() as t:
@@ -294,7 +315,7 @@ class Verifiers(unittest.TestCase):
         self.tmp.cleanup()
 
     def scale_files(self, ok=True):
-        run.write_json(self.d / "scale.json", {"ok": ok, "counts": {"spans": 1000}, "raw_bytes": 1_000_000, "peak_rss_mb": 10.0,
+        run.write_json(self.d / "scale.json", {"ok": ok, "counts": {"store_spans": 1000}, "raw_bytes": 1_000_000, "peak_rss_mb": 10.0,
                                                "ingest_spans_per_sec": SECRET_NUMBER,
                                                "queries": {"Q1": {"ok": True, "warm_ms": [1.0, 2.0, 3.0], "warm_median_ms": 2.0},
                                                            "Q2": {"ok": True, "warm_ms": [1.0], "warm_median_ms": 1.0}}})
@@ -318,6 +339,11 @@ class Verifiers(unittest.TestCase):
         o = run.v_scale(self.c, self.d, self.exits(0, 0))
         self.assertEqual(o["status"], "FAIL")
         self.assertIsNone(o["headline"])
+
+    def test_scale_extra_command_that_failed(self):
+        self.scale_files()
+        run.write_json(self.d / "delete.json", {"pass": False})
+        self.assertEqual(run.v_scale(self.c, self.d, self.exits(0, 0))["status"], "FAIL")
 
     def test_scale_guard_and_watchdog(self):
         self.assertEqual(run.v_scale(self.c, self.d, self.exits(2))["status"], "NOT RUN")
@@ -510,7 +536,7 @@ class CostInputs(unittest.TestCase):
             for rid, st in (("SC-1M-1K", "PASS"), ("SC-3M-1K", "FAIL")):
                 d = c.rowdir(rid)
                 run.write_json(d / "status.json", {"status": st})
-                run.write_json(d / "scale.json", {"ok": True, "counts": {"spans": 1000}, "flags": {"span_bytes": 1000}, "raw_bytes": 1e6,
+                run.write_json(d / "scale.json", {"ok": True, "counts": {"store_spans": 1000}, "flags": {"span_bytes": 1000, "spans": 1000}, "raw_bytes": 1e6,
                                                   "peak_rss_mb": 9.0, "queries": {"Q1": {"ok": True, "warm_ms": [1.0, 3.0]}}})
                 run.write_json(d / "store-bytes.json", proof_result(measured={"published_file_bytes": 4e5, "folder_allocated_bytes": 5e5}))
             run.write_json(c.rowdir("L1-ingest-http-1k") / "status.json", {"status": "FAIL"})
