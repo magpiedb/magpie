@@ -35,7 +35,7 @@ const USAGE: &str = "usage: magpie-proof <command> --flag value ...
                the bucket, S3 requests per hour, per GB and per query --minio <binary> [--secs 600 --rate 120
                --clients 8 --writer-args \"\" --reader-args \"\" --queries 100]
   tenants      how many tenants one server takes (steps of new tenants), where it slows, refuses or breaks; every tenant read back
-               [--steps 10,100,300,1000,3000 --max-open 100 --proto http|http-json|grpc --plant-cross 0|1]
+               [--steps 10,100,300,1000,3000 --max-open 100 --proto http|http-json|grpc --plant-cross 0|1 --burst 0]
   killsoak     load with kill -9 of the server at random times and a restart each time: no acked write lost
                [--secs 3600 --kill-min-secs 30 --kill-max-secs 120 --clients 8 --rate 0 --server-args \"--durability disk\"]
   (each command: --server <magpie-server> --work <new dir> --out <result.json> [--label TEXT] [--plant none|lost|wrong|refused])

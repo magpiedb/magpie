@@ -7,6 +7,12 @@
 //!   [--max-open 100] [--idle-secs 300] [--old-sample 100] [--traces-per-tenant 1] [--spans-per-trace 10]
 //!   [--span-bytes 1000] [--clients 16] [--proto http|http-json|grpc] [--server-args ""] [--stop-share 0.5]
 //!   [--retries 5] [--seed 1] [--plant none|lost|wrong] [--plant-cross 0|1] [--label TEXT] [--min-free-gb 20]
+//!   [--burst 0]
+//!   `--burst N`: after the steps, N reads (`GET /v1/storage`) at once of the N tenants used longest ago. Every answer
+//!   must be OK or a clear refusal with Retry-After, and every refused tenant must answer at a later try. When N is
+//!   over the server's thread room (its start line "About M stores can be open at once"), a `503 THREADS` is a
+//!   TARGET: the server closes idle stores first, and a request holds its store only while it runs, so on macOS
+//!   (room ~267 stores) 300 reads at once all got 200 (2026-12-05, dry).
 //!   `--plant-cross 1`: one request of tenant 1's spans is sent with tenant 0's header and counted nowhere: the check
 //!   that no tenant's store holds a span of another tenant must fail.
 //!
@@ -30,10 +36,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The refusals a server with many tenants may give: the open-store limit (`503`, gRPC `UNAVAILABLE`, "N tenant
-/// stores are open and all in use; try again": its class is `tenant`, see `client::word`), the write places (`429 BUSY`)
-/// and the documented deadlines. Anything else (`cannot open the store`, a 500, no answer) is not a clear refusal.
-pub const CLEAR: [&str; 8] =
-    ["503 tenant", "Unavailable tenant", "429 BUSY", "Unavailable BUSY", "503 BODY_TIMEOUT", "DeadlineExceeded TIMEOUT", "503 server", "Unavailable server"];
+/// stores are open and all in use; try again": its class is `tenant`, see `client::word`), the thread room (`503
+/// THREADS`, D342..D346, ANU-88: no store can open now because the process is at its limit of threads), the write
+/// places (`429 BUSY`) and the documented deadlines. Anything else (`cannot open the store`, a 500, no answer, an HTTP
+/// 429 or 503 without `Retry-After`) is not a clear refusal.
+pub const CLEAR: [&str; 10] = ["503 tenant", "Unavailable tenant", "503 THREADS", "Unavailable THREADS", "429 BUSY", "Unavailable BUSY",
+    "503 BODY_TIMEOUT", "DeadlineExceeded TIMEOUT", "503 server", "Unavailable server"];
 
 /// Tenant ids: lower case, 1 to 64 characters (README "Tenants").
 pub fn tenant_id(i: usize) -> String {
@@ -99,6 +107,8 @@ async fn send_http(http: &Http, tenant: &str, body: Vec<u8>, json: bool) -> Answ
         Err(_) => Answer { ok: false, class: "NO_ANSWER".into(), refused: false, retry: true, unknown: true, ms: ms() },
         Ok(resp) => {
             let st = resp.status().as_u16();
+            // a 429 or 503 tells the client when to send again (the OTLP spec; the server's `retry_after`)
+            let no_retry_after = matches!(st, 429 | 503) && resp.headers().get("retry-after").is_none();
             let b = resp.bytes().await.unwrap_or_default();
             let ms = ms();
             if (200..300).contains(&st) {
@@ -109,7 +119,8 @@ async fn send_http(http: &Http, tenant: &str, body: Vec<u8>, json: bool) -> Answ
             } else {
                 RpcStatus::decode(b.as_ref()).map(|s| s.message).unwrap_or_default()
             };
-            Answer { ok: false, class: format!("{st} {}", word(&msg)), refused: true, retry: matches!(st, 429 | 502 | 503 | 504), unknown: false, ms }
+            let class = format!("{st} {}{}", word(&msg), if no_retry_after { " no-Retry-After" } else { "" });
+            Answer { ok: false, class, refused: true, retry: matches!(st, 429 | 502 | 503 | 504), unknown: false, ms }
         }
     }
 }
@@ -282,6 +293,33 @@ enum Count {
     Error,
 }
 
+/// `GET /v1/storage` of one tenant as an answer class: `OK`, `NO_ANSWER`, or `<status> <word>` of the query API's
+/// `{"error": ...}`, with ` no-Retry-After` when a 429 or 503 lacks the header.
+async fn storage_class(h: &Http) -> String {
+    let r = h.c.get(format!("{}/v1/storage", h.base)).header("x-magpie-tenant", h.tenant.as_deref().unwrap_or("")).send().await;
+    match r {
+        Err(_) => "NO_ANSWER".into(),
+        Ok(resp) => {
+            let st = resp.status().as_u16();
+            if (200..300).contains(&st) || st == 404 {
+                return "OK".into();
+            }
+            let no_retry_after = matches!(st, 429 | 503) && resp.headers().get("retry-after").is_none();
+            let b = resp.bytes().await.unwrap_or_default();
+            let msg = serde_json::from_slice::<Value>(&b).ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or_default();
+            format!("{st} {}{}", word(&msg), if no_retry_after { " no-Retry-After" } else { "" })
+        }
+    }
+}
+
+/// The server's own count of the stores its thread room takes: the start line "About N stores can be open at once"
+/// (a WARNING that it writes when `--max-open-tenants` stores would not fit the system's limit of threads).
+fn thread_room(log: &std::path::Path) -> Option<u64> {
+    let text = std::fs::read_to_string(log).ok()?;
+    let i = text.rfind("About ")?;
+    text[i + 6..].split_whitespace().next()?.parse().ok()
+}
+
 async fn storage_spans(h: &Http) -> Count {
     match h.get("/v1/storage").await {
         Ok((200, v)) => v["spans"].as_u64().map(Count::Spans).unwrap_or(Count::Error),
@@ -359,6 +397,7 @@ pub fn run(a: Args) -> Res<bool> {
     let plant_cross = a.u64("plant-cross", 0)?;
     let label = a.str("label", "");
     let min_free = a.u64("min-free-gb", 20)?;
+    let burst = a.u64("burst", 0)? as usize;
     a.finish()?;
     if steps.is_empty() || steps[0] == 0 || steps.windows(2).any(|w| w[1] <= w[0]) {
         return usage("--steps: tenants in all after each step, growing (10,100,300)");
@@ -517,6 +556,62 @@ pub fn run(a: Args) -> Res<bool> {
     }
     checks.add("every answer that was not OK is a clear refusal (the open-store limit or BUSY)", unclear.is_empty(), json!({"other_answers": unclear, "clear": CLEAR}));
 
+    // the burst (D342..D346, ANU-88): reads of `--burst` tenants at once, the ones used longest ago (their stores closed
+    // by now). Past the server's thread room every open store is in use, so an open past it must be refused with `503
+    // THREADS` and Retry-After, never a broken store; each refused tenant then answers at a later try.
+    let mut burst_rec = Value::Null;
+    if burst > 0 && !crashed {
+        let nb = burst.min(nexts.len());
+        let room = thread_room(&log);
+        let hb = Http::new(srv.http, Duration::from_secs(600));
+        let t0 = Instant::now();
+        let first: Vec<String> = rt.block_on(futures_util::future::join_all((0..nb).map(|i| {
+            let h = hb.with_tenant(&tenant_id(i));
+            async move { storage_class(&h).await }
+        })));
+        let first_ms = t0.elapsed().as_millis() as u64;
+        let threads_after = server::threads(srv.pid);
+        let mut classes: BTreeMap<String, u64> = BTreeMap::new();
+        for c in &first {
+            *classes.entry(c.clone()).or_insert(0) += 1;
+        }
+        // each tenant that was refused: again, 1 s apart (its Retry-After), up to 30 tries
+        let mut never_ok = Vec::new();
+        for (i, c) in first.iter().enumerate() {
+            if c == "OK" {
+                continue;
+            }
+            let h = hb.with_tenant(&tenant_id(i));
+            let ok = rt.block_on(async {
+                for _ in 0..30 {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    if storage_class(&h).await == "OK" {
+                        return true;
+                    }
+                }
+                false
+            });
+            if !ok {
+                never_ok.push(tenant_id(i));
+            }
+        }
+        let unclear_b: BTreeMap<&String, &u64> = classes.iter().filter(|(k, _)| k.as_str() != "OK" && !CLEAR.contains(&k.as_str())).collect();
+        let threads_refused = classes.get("503 THREADS").copied().unwrap_or(0);
+        checks.add("every answer of the burst is OK or a clear refusal with Retry-After", unclear_b.is_empty(), json!({"answers": classes}));
+        checks.add("every tenant refused in the burst answers at a later try", never_ok.is_empty(),
+            json!({"never_ok": never_ok.len(), "first": never_ok.iter().take(10).collect::<Vec<_>>()}));
+        if let Some(r) = room.filter(|r| nb as u64 > *r) {
+            // a target, not an answer: the server closes the store used longest ago first and refuses only when every
+            // open store is in use; a request holds its store only while it runs (an export holds its own commit, not
+            // the store), so traffic may never fill the room. Not seen: a LOSS that says so, with every answer checked.
+            checks.add_target("past the thread room the burst got 503 THREADS (with Retry-After)", threads_refused > 0,
+                json!({"burst": nb, "thread_room_stores": r, "threads_refusals": threads_refused}));
+        }
+        burst_rec = json!({"tenants": nb, "thread_room_stores": room, "answers": classes, "wall_ms": first_ms,
+            "server_threads_after": threads_after, "refused_then_never_ok": never_ok.len()});
+        eprintln!("tenants: burst of {nb} reads at once: {classes:?} (thread room: {room:?} stores)");
+    }
+
     // read back: the server (restarted if it crashed: what it accepted must be there)
     if crashed {
         srv = Server::start(&bin, &args, &log, Duration::from_secs(600))?;
@@ -601,6 +696,18 @@ pub fn run(a: Args) -> Res<bool> {
     let stop1 = srv.stop(Duration::from_secs(600));
     checks.add("the server stops cleanly (exit 0)", stop1["clean"] == json!(true), stop1.clone());
     let per_tenant_bytes: Vec<f64> = (0..n).map(|i| server::dir_bytes(&tdir.join(tenant_id(i))) as f64).collect();
+    // a tenant whose every write was refused has no store, so no folder either: a failed open leaves nothing (ANU-88)
+    let leftover: Vec<String> = per
+        .iter()
+        .enumerate()
+        .filter(|(i, (r, _))| r["no_store"] == json!(true) && tdir.join(tenant_id(*i)).exists())
+        .map(|(i, _)| tenant_id(i))
+        .collect();
+    checks.add(
+        "no folder is left for a tenant that has no store (a failed open leaves nothing)",
+        leftover.is_empty(),
+        json!({"leftover_folders": leftover.len(), "first": leftover.iter().take(10).collect::<Vec<_>>()}),
+    );
     let t = Instant::now();
     let mut srv2 = Server::start(&bin, &args, &log, Duration::from_secs(600))?;
     let restart_ms = t.elapsed().as_millis() as u64;
@@ -635,6 +742,7 @@ pub fn run(a: Args) -> Res<bool> {
         "tenants_dir_bytes_after_stop": server::dir_bytes(&tdir),
         "bytes_per_tenant_after_stop": summary(per_tenant_bytes),
         "read_back": rb,
+        "burst": burst_rec,
         "restart": {"stop_before": stop1, "restart_ms": restart_ms, "stop_after": stop2},
     });
     finish(&out, "tenants", &a, &label, head, &checks, measured)
@@ -649,6 +757,7 @@ mod tests {
         // the server's message (crates/server/src/tenants.rs): its first word is the number
         let m = "10 tenant stores are open and all in use; try again";
         assert_eq!(word(m), "tenant");
+        assert_eq!(word("THREADS: the store of this tenant cannot be opened now"), "THREADS");
         assert_eq!(word("BUSY: 16 writes run and 64 wait; send it again later"), "BUSY");
         assert_eq!(word("cannot open the store of tenant \"t1\": x"), "cannot");
         assert_eq!(word(""), "-");

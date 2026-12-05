@@ -143,7 +143,9 @@
   "steps": "10,100,300,1000,3000",
   "max_open": 100,
   "max_open_high": 1000,
-  "steps_high": "100,300,1000,2000"
+  "steps_high": "100,300,1000,2000",
+  "burst_high": 600,
+  "_burst_why": "L9b: reads of this many tenants at once after the steps, past the thread room of this Mac (~267 stores, F100): every answer OK or 503 THREADS with Retry-After; a 503 THREADS seen is a target"
  },
  "mask": {
   "profiles": [

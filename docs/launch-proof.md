@@ -147,7 +147,7 @@ the free disk at the row's start.
 | L8-bigtrace | edge row: one trace of 100,000 spans | 3,000, 10,000, 30,000, 100,000 spans of 1 KB | `magpie-proof bigtrace` | the span list walked to the end gives N distinct spans; count by trace id = N; a word of the last span found; every span read back | write time, spans/s, list walk time, GET of the whole trace (time, bytes, whether it completes), server peak memory |
 | L8b-lib-bigtrace | the library's own big-trace limit | `magpie-stress bigtrace` | stress tree | `pass` | its cases |
 | L9-tenants | many tenants, `--max-open-tenants 100` | new tenants step up 10, 100, 300, 1,000, 3,000 (each its own generator tag), writes to a sample of old ones too; HTTP protobuf | `magpie-proof tenants --steps ... --max-open 100` | answer checks: no crash; every not-OK answer a clear refusal (`503 tenant`, `429 BUSY`, the documented deadlines; `503 cannot` is not); every tenant's spans read back whole and once from its own store only (no foreign span); `GET /v1/storage` count = spans exported per tenant; a tenant refused on every try has no store; clean stop; the same counts after a restart. Target: the first step (not over `--max-open`) all OK at the first try (a miss is a LOSS) | per step: answers by class, p50/p99 of new and old writes, server memory now and peak, threads, open files, disk per tenant; `ulimit -n`, `kern.num_taskthreads`, `kern.maxfilesperproc`; the failure mode where it stops |
-| L9b-tenants-high | where one process breaks with many open stores (F25: threads) | `--max-open 1000`, steps 100, 300, 1,000, 2,000 | as L9 | as L9 (expected FAIL on this commit, see below) | as L9 |
+| L9b-tenants-high | past the thread room (ANU-88, F100, D342..D346) | `--max-open 1000`, steps 100, 300, 1,000, 2,000, then a burst: reads of 600 tenants at once (`--burst 600`), past this Mac's room of about 267 stores | `magpie-proof tenants --max-open 1000 --burst 600` | must PASS: every refusal a clear `503 THREADS` or tenant-limit `503` with `Retry-After` (an HTTP 429/503 without it is not clear), every acked span visible on the live server and after a restart, no folder left for a tenant with no store, stop exit 0, every tenant refused in the burst answers at a later try. Target: past the room at least one `503 THREADS` (a miss is a LOSS that says so) | as L9, and the burst's answers, the room the server printed, its threads |
 | K1-killsoak-disk / -os | 0 accepted writes lost over many `kill -9` of the server | load for 2 h (disk) / 1 h (os), a kill every 30 to 120 s (it waits up to 5 s for a request in flight), restart on the same store each time | `magpie-proof killsoak --server-args "--durability disk"` (refuses `--durability none` unless `--negative-control 1`) | the server never ended by itself and started again after every kill; at least one kill hit requests in flight; after every kill the store holds every span acked so far and no more than were sent; clean stop; every acked span read back whole and once, refused spans absent, no foreign span; `/v1/storage` = spans exported; every request with no answer is in the store whole or not at all | kills, kills with requests in flight, acked spans, requests with no answer (whole / absent / in part), restart times p50 and max |
 | K2-lib-crash | 0 accepted writes lost in the library at every kill point | `magpie-stress crash --n 100`, durability disk, os, and pieces on | stress tree | each `pass` | kills, writes |
 | K3-lib-soak | hours of writes and reads with every count checked | `magpie-stress soak --secs 7200` | stress tree | `pass` | its counts |
@@ -158,14 +158,16 @@ the free disk at the row's start.
 
 L1c and L7 must PASS since cf2c9d1 (ANU-87, F99, D341: `--max-body-bytes` 64 MiB by default, and over HTTP the rest of a body over the limit, by at most 64 MiB, is read and dropped, so the client gets the 413 and not a reset). Before that both failed in the dry runs of 2026-12-05 (dry, busy machine): L1c over HTTP had 10 answers `413 body` and 3 no answer, over gRPC 170 answers `ResourceExhausted TOO_LARGE`, 0 spans stored; L7 lost the 413 of its 20 MB span to a reset connection. The row that raised the limit by hand (L1d) and the raised-limit 30 MB row (L7b) were dropped: the defaults are now the same.
 
-L9b-tenants-high is expected to FAIL with the timed sizes until ANU-88 merges (the dry sizes stay under the thread limit; ANU-88; found by the proof-b builder, 2026-12-05, dry, busy machine:
-`magpie-proof tenants --server <magpie-server> --work <new dir> --out <file> --steps 100,200,300 --max-open 400
---old-sample 20`, exit 1; its result file is `~/magpie-work-notes/2026-12-05/launch-proof/b/results/tenants-over-thread-limit.json`,
-outside the repo): at 300 open tenant stores the server had 6,143 threads; new stores
-did not open (`503 cannot`, os error 35, not a clear refusal); 3 stores that were already open broke, and 30 spans the
-server had acknowledged were not visible on the live server until a restart (the write log replayed them); the clean
-stop exited 1; a failed open left a tenant folder behind. The default `--max-open-tenants 100` stays below this
-limit. The tenant-limit `503` also has no `Retry-After` header (only `429` has one).
+L9b-tenants-high runs on ANU-88 (merged at 1db7755; this branch has it since fe79a31). Before it, the proof-b builder's run
+(`magpie-proof tenants --steps 100,200,300 --max-open 400 --old-sample 20`, 2026-12-05, dry, busy machine) found the
+bug: at 300 open stores 6,143 threads, `503 cannot` (os error 35), 30 acked spans not visible until a restart, stop
+exit 1, a folder left (F100 point 1). On fe79a31 by hand (`--steps 100,300 --max-open 1000 --burst 300`, dry, busy
+machine): every check passed, and the burst of 300 reads at once got 300 answers OK, no `503 THREADS`: the server closes
+the store used longest ago first and refuses only when every open store is in use, a request holds its store only while
+it runs, and an export holds its own commit, not the store (`crates/server/src/api.rs`). So on this Mac no traffic of
+this tool fills the room of about 267 stores; the `503 THREADS` path is shown by the unit tests of
+`crates/server/src/tenants.rs` and by the review's Linux run with `--pids-limit 700` (F100 point 7). Showing it here would
+need the server in a Linux container with a pids limit (not built).
 
 D1-diskfull runs on the full-disk fixes (F97, F98, ANU-86), merged into `main` at 4ac8f75 and into this branch at
 b77245a: it must PASS. Before that merge it failed as expected (a disk error was a `503 io` and writes did not come
@@ -175,10 +177,12 @@ back by themselves).
 
 | row | claim / question | command |
 |---|---|---|
-| SC-1G-<bytes> | the large tier: 1 billion spans (10M/day for 90 days is 900M) | on the AWS machine: `python3 -I bench/launch-proof/run.py run --window aws --run-dir <big disk>/lp-run` |
+| SC-1G-<bytes> | the large tier: 1 billion spans (10M/day for 90 days is 900M) | on a Linux machine: `python3 -I bench/launch-proof/run.py run --window aws --run-dir <big disk>/lp-run` |
 
-On Linux: no `pmset`, no `slot.sh` (steps run directly), the run folder on the given disk, the same guard. The real
-S3 run of `scripts/s3-real-run.sh` stays with the main session (real credentials).
+Budget (the owner, 2026-12-05): the AWS spend stays under 2,500 INR and is used by the race and the 1 B run of the main
+session. This campaign's timed rows run on the laptop only; on the laptop the SC-1G rows are NOT RUN by design (over
+`laptop_max_spans`). On Linux the orchestrator has no `pmset` and no `slot.sh` (steps run directly), the run folder on
+the given disk, the same guard. The real S3 run of `scripts/s3-real-run.sh` stays with the main session.
 
 ### Last: the cost table
 
@@ -209,21 +213,22 @@ trace of 100,000 spans, one span of 30 MB, 1,000 spans/s of 50 KB with `--durabi
 ## Window plan
 
 Every hour below is an ESTIMATE from the rows' estimates (FAIR-RUN's untimed runs, F21, gate 6's README), never a
-measurement.
+measurement. All on this laptop (Rule 2: one window at a time, nothing else running, AC power; the preflight checks
+power, load, slots and Docker before each timed row). No AWS: 0 INR. Quiet windows 0, 1, 2a, 2b: about 22 to 29 h;
+with the `any` rows about 30 to 37 h.
 
 | window | rows | machine | estimate |
 |---|---|---|---|
 | 0 | G6-pieces | quiet, nothing else (gate 6 holds every slot) | 4 to 8 h |
-| 1 | R1, L1..L6, L10, L10b, then R2 (Docker on), then C1..C5 | quiet; Docker off, then on for R2 | 6 to 7 h |
+| 1 | R1; L1, L1b, L1c (2), L2, L3, L4, L4b, L5 (2), L6, L10, L10b; then R2 (Docker on); then C1..C5 | quiet; Docker off, then on for R2 | ~7 h (R1 ~2 h, R2 ~2 h, L4 ~0.5 h, L10 ~0.5 h, the rest ~2 h) |
 | 2a | R4-race-heavy, then R4b-race-heavy-docker | quiet; Docker off for R4, on for R4b | ~8 h |
-| 2b | SC grid (smallest first), L8c, S3-minio | quiet; Docker off | 3 to 6 h (100M × 1K alone ~20 min of load + ops; the 25K and 50K rows are the long ones) |
-| any | L7*, L8, L8b, L9*, K1*, K2, K3, D1, S6, S7, S8 | busy is fine (through the slot) | ~6 h, mostly K1 and K3 |
-| aws | SC-1G-* | an AWS Linux arm64 machine with a large disk | not estimated (depends on the instance) |
-| last | Z-cost | anywhere, after the prices are fetched | seconds |
+| 2b | SC grid that fits the disk (11 rows: 1M to 100M x 1K, 1M to 10M x 5K, 1M and 3M x 25K, 1M x 50K; 364 GB raw in all), L8c, S3-minio | quiet; Docker off; 186 GB free needed for 100M x 1K | 3 to 6 h (load alone ~1 h from F21's 9.4 s per GB; generation, checks and extra commands the rest) |
+| any | L7, L7g, L7c, L8, L8b, L9, L9b, K1 (2), K2, K3, D1, S6, S7, S8 | not timed (answers only), but not during a timed window: they load the machine | ~7.5 h (K1-disk 2 h, K3 2 h, K1-os 1 h, K2 ~0.75 h, the rest ~1.5 h) |
+| last | Z-cost | anywhere, after `prices/fetch-aws.sh` (a free price-list call) | seconds |
 
 Order: window 0 first, because gate 6 decides the default of `pieces`, and the race (window 1) must measure the
 default the launch ships. Window 1 next: it makes the launch table (LAUNCH item 10, 11) and the claim rows. Window 2
-and the AWS row then give the scale and cost numbers. The `any` rows can run in any gap, before or between windows.
+then gives the scale and cost numbers (the 1 B row is the main session's AWS run). The `any` rows can run in any gap, before or between windows.
 
 Must merge first:
 

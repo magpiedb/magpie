@@ -1145,8 +1145,10 @@ def all_rows(ctx):
                  lambda c, d: [proof_step(c, d, "tenants", "tenants", ["--steps", tn["steps"], "--max-open", tn["max_open"]])],
                  v_proof(), est="~15 min (estimate)", kind="proof"))
     R.append(Row("L9b-tenants-high", "any", f"many tenants, --max-open-tenants {tn['max_open_high']}",
-                 "where one process breaks with many open stores (F25: threads)",
-                 lambda c, d: [proof_step(c, d, "tenants", "tenants", ["--steps", tn["steps_high"], "--max-open", tn["max_open_high"]])],
+                 "past the thread room (ANU-88, D342..D346): every acked span visible, every refusal a clear 503 THREADS or "
+                 "tenant limit with Retry-After, no folder left, stop exit 0; a burst of reads at once past the room",
+                 lambda c, d: [proof_step(c, d, "tenants", "tenants", ["--steps", tn["steps_high"], "--max-open", tn["max_open_high"],
+                                                                       "--old-sample", 20, "--burst", tn["burst_high"]])],
                  v_proof(), est="~20 min (estimate)", kind="proof"))
     ks = sz["killsoak"]
     for dur in ks["durabilities"]:
