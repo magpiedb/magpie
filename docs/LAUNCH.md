@@ -13,7 +13,7 @@ Anurag asked if this is a game without an end. So the list below is FROZEN on 20
 | # | Item | Status (2026-12-04) | Owner |
 |---|---|---|---|
 | 1 | Gate 4: the fast search with pieces | DONE (merged 2026-12-04, `8a3bd10`): the fast search with pieces; the trace-id column reservation limit is written in D198/F77, its fix goes with gate 6 | builder, then a review |
-| 2 | Gate 4c: fast phrase with a long key list | part 1 reviewed; part 2 in progress | builder, then a review |
+| 2 | Gate 4c: fast phrase with a long key list | DONE (merged 2026-12-05, F92, F93, D300 bounded, D301, D302): the word check and the trace-id column kept per segment; reviews: Codex (2 major fixed: S3 owned column reserved; no build after a fuel stop) and a Fable re-check (test fix); core 466/0 plain and pieces-default with gate 5; limits: one real-swe-smith query falls back exactly; a long phrase next to a trace id about 2x pieces off (quiet window) | builder, then a review |
 | 3 | Gate 5: `contains` and `prefix` with pieces | DONE (merged 2026-12-05, F81, D320-D325): `contains` and `prefix` with pieces; Fable final review: 62,596 queries pieces on vs off, 0 different; limits: long lists on store 14 held unreserved (same as pieces off), the new path pays no fuel, pieces-off cost not measured (quiet window) | builder, then a review |
 | 4 | D322: a refused delete by filter must not stop a store from opening | being fixed | builder (Fable), then a review |
 | 5 | Gate 6: memory budgets, timed pieces on vs off, then the default of `pieces` | design running (Codex) | design, then builders |
