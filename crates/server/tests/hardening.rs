@@ -1376,8 +1376,11 @@ async fn json_spans_are_counted_before_the_decode() {
     let parts = format!(r#"{{"resourceSpans":[{}]}}"#, vec![format!(r#"{{"scopeSpans":[{0},{0}]}}"#, format!(r#"{{"spans":[{}]}}"#, vec!["{}"; 25_001].join(","))); 2].join(","));
     let (status, text) = post_json(&app, parts).await;
     assert!(status == StatusCode::PAYLOAD_TOO_LARGE && text.contains("TOO_MANY_SPANS"), "{status}: {text}");
-    // At the cap, the decode answers.
-    assert_eq!(post_json(&app, spans(100_000, r#","schemaUrl":5"#)).await.0, StatusCode::BAD_REQUEST);
+    // At the cap, the decode answers. (`schemaUrl` is not read since D-ur-3, so its wrong type is no error any more:
+    // the 100,000 empty spans are read, and each is refused alone for its ids.)
+    let (status, text) = post_json(&app, spans(100_000, r#","schemaUrl":5"#)).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains(r#""rejectedSpans":"100000""#), "{}", &text[..text.len().min(300)]);
     close(store, app, dir);
 }
 

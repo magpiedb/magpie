@@ -16,6 +16,7 @@ cargo test --release -p magpiedb --test packed -- --test-threads=4   # every .id
 python3 results/stage2/plant.py <scratch worktree of the branch> <out.jsonl>   # the planted bugs of stage 2, one at a time, each with a rebuild (its own target folder in the scratch worktree)
 python3 results/stage2/bytes.py <label>=<store folder> ... > out.json   # file lengths per index and kind; for packed files also the logical length and the raw/zstd blocks (bytes and counts only)
 MAGPIE_FIXTURES_OUT=/tmp/stores cargo test --release -p magpiedb --test fixtures make_the_fixtures -- --ignored --exact   # the release fixtures (D255) into a NEW folder; then replace testdata/stores with it. A RELEASE STEP: at the release tag, make them, commit them, never change them after; before release 1 only when SCHEMA_VERSION changes, with a decision in docs/PLAN.md
+.github/package-check.sh   # the published crate refuses its test features (D340): makes the package as `cargo publish` would, builds a program against it with no feature (must run, no test switch) and with each test feature (must stop at the `compile_error!` of src/lib.rs). The test features work in the repository only (`crates/core/build.rs`, which is not in the package); every command here is the same. Builds in target/package-check (PACKAGE_CHECK_TARGET=<folder> for another)
 ```
 
 ## Server

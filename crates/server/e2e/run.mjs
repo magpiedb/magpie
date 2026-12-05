@@ -245,6 +245,38 @@ try {
   r = await call('/v1/scores', { scores: [{ traceId: sent.proto, name: 'x', value: 1 }] }, reader.key);
   check(r.status === 403, `a read-only key writes: ${JSON.stringify(r)}`);
   console.log('e2e: keys: 401 without a key or with an unknown one; a new key works after a reload; 403 for another tenant and for a write');
+  // A text cut inside an emoji (user review F1): an app keeps the first 31 characters of an answer, and the cut falls
+  // inside the emoji. The JSON exporter sends the half of the surrogate pair as an escape (\ud83d); before, the
+  // server refused the whole batch (400), and OTLP clients do not send a 400 again: 21 of 21 spans were lost. Each
+  // exporter sends 20 spans and the cut one; all 21 must be stored, and the cut text the same from all three.
+  const cut = 'Your parcel is on its way now \u{1F600} thanks'.slice(0, 31);
+  check(cut.charCodeAt(30) === 0xd83d, 'the cut is inside the emoji');
+  for (const [name, make] of Object.entries(exporters)) {
+    const provider = new TracerProvider({ resource: resourceFromAttributes({ 'service.name': `e2e-cut-${name}` }), spanProcessors: [new BatchSpanProcessor({ exporter: make() })] });
+    const tracer = provider.getTracer('magpie-e2e-cut', '1.0.0');
+    for (let i = 0; i < 21; i++) {
+      const s = tracer.startSpan('chat fake-model', { attributes: { 'gen_ai.operation.name': 'chat', 'gen_ai.completion': `cutbatch${name} ${i === 20 ? cut : i}` } });
+      s.end();
+    }
+    // An exporter that the server refused rejects its flush: the count below says what was lost.
+    await provider.forceFlush().catch((e) => console.error(`e2e: ${name}: the export of the batch with a cut emoji failed: ${[e].flat().map((x) => `${x?.message} ${x?.data ?? ''}`).join('; ')}`));
+    await provider.shutdown().catch(() => {});
+  }
+  const cutTexts = [];
+  for (const name of Object.keys(exporters)) {
+    let count = 0;
+    for (let i = 0; i < 100 && count < 21; i++) {
+      count = (await post('/v1/count', { filter: { text: { words: `cutbatch${name}` } } })).count;
+      if (count < 21) await new Promise((r) => setTimeout(r, 100));
+    }
+    check(count === 21, `${name}: ${count} of the 21 spans of the batch with a cut emoji were stored`);
+    const [hit] = (await post('/v1/search', { filter: { text: { words: `cutbatch${name} parcel` } } })).spans;
+    check(hit, `${name}: the span with the cut text was not found`);
+    const one = await (await fetch(`${api}/v1/traces/${hit.traceId}/spans/${hit.spanId}`, { headers: { authorization: `Bearer ${writer.key}` } })).json();
+    cutTexts.push(one.output.slice(`cutbatch${name} `.length));
+  }
+  check(cutTexts.every((t) => t === 'Your parcel is on its way now \ufffd'), `the cut text: ${JSON.stringify(cutTexts)}`);
+  console.log('e2e: a batch with a text cut inside an emoji: 21 of 21 spans stored by each exporter (proto, json, grpc), the cut half is U+FFFD in all three');
 } finally {
   server.kill('SIGTERM');
   const { code, signal } = await exited;

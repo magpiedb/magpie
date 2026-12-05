@@ -10,9 +10,9 @@ on:
 jobs:
   # The release workflows refuse a library built with a test feature of magpiedb, `pieces-default`,
   # `test-record-blocks` or `test-pieces-by-hand` (.github/release-check.sh). This job is the proof that the check works: it builds the Node
-  # binding without the features (the check must pass) and with each (the check must refuse it). There is no workflow
-  # that publishes the Rust crate yet: `release-check.sh --manifests` is the step for it (no test feature is a
-  # default one).
+  # binding without the features (the check must pass) and with each (the check must refuse it). The Rust crate is
+  # published by hand (docs/RELEASE.md): its package refuses the test features itself (D340), and
+  # `.github/package-check.sh` in `packages_pack` is the proof.
   a_release_refuses_the_test_feature:
     runs-on: ubuntu-latest
     steps:
@@ -28,6 +28,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable (branch head of 2026-11-15; toolchain default: stable)
       - run: cargo publish --dry-run -p magpiedb
+      # A user of crates.io who turns a test feature of magpiedb on gets a compile error (D340): builds against the
+      # package with no feature (must run, no test switch) and with each test feature (must stop at the guard).
+      - run: .github/package-check.sh
       # python-release uploads to PyPI only from the tag v<version> of the package (.github/release-ref.sh).
       - run: .github/release-ref.sh --self-test
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
