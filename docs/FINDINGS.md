@@ -7322,3 +7322,24 @@ More tests: `a_merge_that_has_ended_gives_its_room_back` (`merge.rs`, the rule a
 - A server with `--s3` as the writer is not opened again by itself. The Node and Python packages have the default reserve and the error `DISK_FULL`; they have no option for the reserve and no `health()` yet.
 - No `statvfs` (Windows), or a volume that reports a size of 0: no reserve.
 - The number of spans that a store takes before a disk is full is not the same in two runs (it depends on when the commits land): no test asserts it.
+
+## F-docstore-ab. The doc-store zstd levels: 9/3 stays (the A/B on one EC2 machine)
+
+**Status: MEASURED, decided: 9/3** (Anurag, 2026-12-05; main keeps its default, the branch `t3/docstore-zstd-levels` is not merged). Date: 2026-12-05. Source: `results/docstore-ab-aws-2026-12-05.json` (every load, its time, its live bytes by index and kind, the machine), `results/docstore-ab-aws-2026-12-05.linux.diff`.
+
+**In plain words.** Higher zstd levels for the stored documents save 0.7 to 3.5% of the live bytes and make the bulk load 2.2 to 5.6 times slower. The rule asked for the highest pair within about +10% of 9/3's bulk-load wall time; no higher pair comes near it, so the level stays 9/3.
+
+**How.** `bench/magpie/docstore-ab.sh` of branch `t3/docstore-zstd-levels` with main at `4ac8f75` merged (a scratch merge, `a651889`, not pushed), one `magpie-bench` per (spans, traces) level pair, pieces on, on `small` and `real-wildchat`, 3 rounds whose pair order turns each round, `PURGE=0`. Each load: `magpie-bench ingest` (its `ingest_seconds`: open, writes, commits, close with its merges), the disk at rest (`bench/fair-disk.mjs rest`), then Q1..Q8 once, checked: all 24 loads right. Machine: AWS us-east-1, one on-demand m7gd.4xlarge (16 vCPU Graviton3, 64 GiB, local NVMe, XFS), Amazon Linux 2023, rustc 1.99.1, nothing else running. The script ran as a Linux copy: three lines differ (the power check is "no battery", the load of the log line comes from `/proc/loadavg`, GNU `/usr/bin/time -v`).
+
+| data set | pair | median load (s) | best (s) | vs 9/3 | L bytes (median of 3) | L vs 9/3 |
+|---|---|---:|---:|---:|---:|---:|
+| small | 9/3 | 53.6 | 52.7 | 1.00x | 463,707,112 | |
+| small | 15/15 | 148.2 | 133.7 | 2.77x | 460,683,392 | -0.65% |
+| small | 18/19 | 225.5 | 216.7 | 4.21x | 454,334,431 | -2.0% |
+| small | 19/19 | 299.5 | 294.4 | 5.59x | 453,916,885 | -2.1% |
+| real-wildchat | 9/3 | 41.2 | 38.4 | 1.00x | 525,243,815 | |
+| real-wildchat | 15/15 | 92.5 | 87.6 | 2.24x | 519,752,779 | -1.0% |
+| real-wildchat | 18/19 | 165.4 | 162.4 | 4.01x | 507,193,618 | -3.4% |
+| real-wildchat | 19/19 | 204.7 | 203.2 | 4.96x | 506,909,420 | -3.5% |
+
+**Limits.** One machine (Linux on Graviton3, local NVMe), not the laptop; 3 rounds; no file-cache purge; pieces on; only the levels of the doc store change; the query speed of the levels is not measured here. The first attempt stopped at its first query because `q4-ref.ndjson` was missing on the machine (an input, not a wrong answer); the whole A/B then ran again from the start.
