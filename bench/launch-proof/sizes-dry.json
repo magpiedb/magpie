@@ -180,5 +180,10 @@
  },
  "bindings": {
   "profile": "dev"
+ },
+ "gate6": {
+  "base_commit": "60ff0c8858a3d0032b5e68db0f9453e2ee34ec2f",
+  "default_rounds": 2,
+  "_why": "row K of gate 6 (bench/gate6/README.md): this build against main before gate 6, pieces off on both sides; 5 paired rounds (fewer make the run DIAGNOSTIC)"
  }
 }
