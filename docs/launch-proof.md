@@ -244,7 +244,12 @@ Must merge first:
    and every SC row must run after it.
 3. The disk-full fixes (`t3/disk-full-recovery`): D1-diskfull FAILS on `main` until then.
 4. D322 (LAUNCH item 4): a refused delete by filter must not stop a store from opening.
-5. For the cost table: `prices/aws-prices.json` (the owner runs `bench/launch-proof/prices/fetch-aws.sh` after
+5. Not a merge, a setting: the Docker Desktop VM needs at least 8 CPUs and more than 6 GB for R2 and R4 (the server
+   lane asks 8 CPUs and 6g, `bench/lane.sh`); on 2026-12-05 this Mac's VM had 4 CPUs and 6.2 GB, and `run-fair.sh`
+   refuses that with exit 2 ("the Docker VM has 4 CPUs, the lane asks 8"). Every pinned image of the race was on this
+   Docker on 2026-12-05. A dry run asks a 2-CPU, 2g lane instead (answers only). The orchestrator quits a Docker it
+   started before the next row that does not need it, and a timed quiet row is NOT RUN while Docker runs.
+6. For the cost table: `prices/aws-prices.json` (the owner runs `bench/launch-proof/prices/fetch-aws.sh` after
    `aws login`) and, when it lands, `results/ec2-deploy-2026-12-05/`.
 
 ## Claims this campaign checks, and wording found out of date

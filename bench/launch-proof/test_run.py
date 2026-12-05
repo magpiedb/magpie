@@ -226,6 +226,10 @@ class Preflight(unittest.TestCase):
         self.assertTrue(self.probs(fake_row(window="1", docker="on"), docker=False))
         self.assertEqual(self.probs(fake_row(window="1", docker="on"), docker=True), [])
 
+    def test_a_quiet_row_needs_docker_off(self):
+        self.assertTrue(self.probs(fake_row(window="1"), docker=True))  # its VM takes RAM and CPU during a timed row
+        self.assertEqual(self.probs(fake_row(window="any"), docker=True), [])  # a busy-ok row does not care
+
     def test_busy_ok_rows_only_check_docker(self):
         self.assertEqual(self.probs(fake_row(window="any"), load1=9.0, power="battery"), [])
 
@@ -517,8 +521,10 @@ class SizesAndRows(unittest.TestCase):
             rows = {r.id: r for r in run.all_rows(dry)}
             d = dry.rowdir("R1-race-nodocker")
             self.assertTrue(all(st.ok == (0, 1) for st in rows["R1-race-nodocker"].steps(dry, d)))  # untimed: never publishable, exit 1
+            self.assertTrue(all(st.env["SERVER_CPUS"] == "2" for st in rows["R2-race-docker"].steps(dry, dry.rowdir("R2-race-docker"))))
             rows_t = {r.id: r for r in run.all_rows(timed)}
             self.assertTrue(all(st.ok == (0,) for st in rows_t["R1-race-nodocker"].steps(timed, timed.rowdir("R1-race-nodocker"))))
+            self.assertTrue(all("SERVER_CPUS" not in st.env for st in rows_t["R2-race-docker"].steps(timed, timed.rowdir("R2-race-docker"))))
 
     def test_fixed_order_and_setup_rows(self):
         with tempfile.TemporaryDirectory() as t:

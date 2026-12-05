@@ -568,6 +568,10 @@ def race_steps(which):
                 env["ONLY"] = only
             if ctx.dry:
                 env["FAIR_UNTIMED"] = "1"
+                # a dry race checks answers only: a small server lane fits the capped Docker VM of this Mac (4 CPUs,
+                # ~6 GB); a timed race keeps the lane's 8 CPUs and 6g (bench/lane.sh), so its VM needs more
+                env["SERVER_CPUS"] = "2"
+                env["SERVER_MEM"] = "2g"
             # an untimed run is never publishable, so run-fair.sh ends with 1 also when every step passed: in a dry
             # run the manifest decides (v_race); 2 (refused, setup) still stops the row
             out.append(Step(f"race {lane} {p} {part}", ["sh", "bench/run-fair.sh", p, part], cwd=ctx.repo, env=env,
@@ -1417,7 +1421,7 @@ def preflight_problems(ctx, row, r, own_slots=()):
             probs.append(f"{len(others)} heavy-job slot(s) held by other jobs")
         if r.get("busy"):
             probs.append("busy processes: " + ", ".join(f"{b.get('comm')} {b.get('cpu')}%" for b in r["busy"][:5]))
-    if row.docker == "off" and r.get("docker"):
+    if (row.docker == "off" or (row.quiet and row.docker != "on")) and r.get("docker"):
         probs.append("Docker is running (this row needs it off: its VM takes RAM and CPU)")
     if row.docker == "on" and not r.get("docker"):
         probs.append("Docker is not running (this row needs it: start Docker Desktop, 8 CPUs, 8 GB)")
@@ -1690,6 +1694,10 @@ def start_docker(ctx):
 def quit_docker(ctx):
     if ctx.started_docker and ctx.os == "Darwin":
         subprocess.run(["osascript", "-e", 'quit app "Docker"'], check=False)
+        for _ in range(24):  # the VM takes a while to stop; the next row's preflight must not see it
+            if not docker_running():
+                break
+            time.sleep(5)
         ctx.started_docker = False
 
 
@@ -1734,6 +1742,8 @@ def cmd_run(a):
     last_docker = max((i for i, r in enumerate(sel) if r.docker == "on"), default=None)
     try:
         for i, row in enumerate(sel):
+            if row.docker != "on":
+                quit_docker(ctx)  # only a Docker this run started; the next Docker row starts it again
             run_row(ctx, row, again=row.id in again)
             if i == last_docker:
                 quit_docker(ctx)
