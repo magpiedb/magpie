@@ -12,7 +12,7 @@ Magpie is not released yet (`docs/LAUNCH.md`). These limits are of the code of `
 - **No upgrade in place before release 1.** A build opens only a store of its own format version (13 today). A store of another version is refused, and nothing is changed. To move it: export with the old build, import with the new one. ([operations.md, "Upgrades"](operations.md#upgrades-and-the-store-version); `crates/core/src/door.rs`; D250, D251 in `docs/PLAN.md`.)
 - **No backup command.** Export and import, or stop the server and copy the folder; both were run for [operations.md, "Backup"](operations.md#backup). A copy of the folder while a writer runs is not tested.
 - **Threads and memory per open store.** 21 threads and about 7 MB before any write, 11 to 25 MB after small writes. On the test Mac the 293rd open store in one process failed (macOS stops a process at 6,144 threads). (`docs/FINDINGS.md` F25, `results/tenants-*.json`.)
-- **New data is searchable after the next commit**: the store commits every 0.5 s by default. On the test machine, with other builds running, a span sent over OTLP was found 1.1 to 1.2 s after its send (two runs while this guide was tested, 2026-12-04; not a benchmark).
+- **New data is searchable after the next commit**: the store commits 0.5 s after the first write that waits, and the commit itself takes time, more on a busy machine. On the test machine, with other builds running, a span sent over OTLP was found 1.1 to 1.2 s after its send (two runs while this guide was tested, 2026-12-04; not a benchmark).
 
 ## Queries
 
@@ -52,7 +52,7 @@ From the rules of the engine; each has a case in [`testdata/query-examples.json`
 - **Not stored from OTLP:** span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. `tags` are never set from OTLP. (The server README, "Limits".)
 - **The GenAI conventions are still in development.** When they change, the mapping gets a new version; spans already stored keep the old one. (The server README, "Mapping".)
 - **The memory count of a write is an estimate**, checked against the real decode for the body shapes in `crates/server/tests/budget_alloc.rs`, not a proof. Not measured on Linux. ([`SECURITY.md`](../../SECURITY.md); `docs/FINDINGS.md` F78.)
-- **The viewer is a first look**, not a dashboard: read-only, no charts, no saved views. Tested in Chrome only. A new viewer is being built (`docs/LAUNCH.md`, item 8).
+- **The viewer is a first look**, not a dashboard: read-only, no saved views, no edits. Tested in Chromium, Firefox and WebKit (Playwright, headless), not in Safari itself or on a phone. Its summary strip reads the newest 100,000 matching traces and says so when there are more. Its files are sent compressed when the browser takes Brotli or gzip (a first visit of the trace list: about 269 KB, `docs/FINDINGS.md` F85). (The server README, "Viewer".)
 
 ## S3
 

@@ -1375,7 +1375,9 @@ dependencies = [
  "serde",
  "serde_json",
  "tantivy",
+ "tantivy-fst",
  "thiserror",
+ "zstd",
 ]
 
 [[package]]

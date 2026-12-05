@@ -1,0 +1,286 @@
+[
+ {
+  "step": "gate 4b",
+  "n": "N14",
+  "bug": "term infos kept by word only (those of another segment)",
+  "planted": false,
+  "why": "no code: an item of point 6 that was not built (no profile asked for it)",
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N15",
+  "bug": "the prune skips while a retired part is held (no mark)",
+  "planted": false,
+  "why": "no code: an item of point 6 that was not built (no profile asked for it)",
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N16",
+  "bug": "the owners of the map filtered by the keys of the level",
+  "planted": false,
+  "why": "no code: the owner map takes no key (nothing carries a key of the level to it: `owner_map(w, trace, hour)`)",
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N18",
+  "bug": "one pattern for a contains and a prefix of the same word",
+  "planted": false,
+  "why": "no code: an item of point 6 that was not built (no profile asked for it)",
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N19",
+  "bug": "the kept columns of another segment (kept by kind only)",
+  "planted": false,
+  "why": "no code: an item of point 6 that was not built (no profile asked for it)",
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N20",
+  "bug": "the kept columns no longer counted while a search holds them",
+  "planted": false,
+  "why": "no code: an item of point 6 that was not built (no profile asked for it)",
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N25",
+  "bug": "an OPEN is charged without its skip entries",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/prim.rs",
+    "code": "    2 * BLOCK + (df as u64).div_ceil(BLOCK) + pos_blocks.map_or(0, |b| 1 + b)",
+    "planted": "    let _ = df;\n    2 * BLOCK + pos_blocks.map_or(0, |b| 1 + b)"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "prim": [
+    "prim::tests::every_primitive_is_charged_its_work"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/prim.rs:557:17: every: OPEN charged 960 for the work of its life 1194"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N26",
+  "bug": "the range is asked with no charge (a VALUE of started_at not paid)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            for &d in &cands {\n                if !m.pay(Prim::Value, prim::VALUE) {\n                    return Ok(Err(Stop::Fuel));\n                }\n                let v = cols.time.first(d);",
+    "planted": "            for &d in &cands {\n                let v = cols.time.first(d);"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "k_t_and_a_time_range"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:350:9: Some(1002) Some(1005): a VALUE of started_at for each of the 8 candidates: [(\"Look\", 66), (\"Grow\", 16), (\"Walk\", 272), (\"ColumnOpen\", 646), (\"Values\", 257), (\"Look\", 71), (\"Composite\", 592), (\"Open\", 258), (\"Values\", 257), (\"Look\", 71), (\"O"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N27",
+  "bug": "a recipe of gate 4's B is expanded into runs of one piece each (one value for each piece), reserved by its count of packed values",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                                recipe.extend(r.values_for_doc(d));\n                                if names(&recipe, lo, hi) {",
+    "planted": "                                recipe.extend(r.values_for_doc(d).flat_map(cut::run_of).map(|n| n << 8));\n                                if names(&recipe, lo, hi) {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc": [
+    "the_temporaries_are_reserved"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc.rs:128:5: a search with the long recipe allocated 130592 bytes more than with the short one: it was expanded ([341499, 210907])"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N28",
+  "bug": "holds steps over every piece of a run while it is charged for each run",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            let mut e = crate::prim::partition_point(&index, &mut w.meter.done, |x| x.0 < run.start);",
+    "planted": "            w.meter.done += run.end - run.start;\n            let mut e = crate::prim::partition_point(&index, &mut w.meter.done, |x| x.0 < run.start);"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N29",
+  "bug": "the positions are read before their charge (a refusal after the work)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/prim.rs",
+    "code": "        out.clear();\n        if !t.pay(Prim::Positions, positions(self.list.term_freq())) {\n            return None;\n        }\n        self.list.positions(out);",
+    "planted": "        out.clear();\n        self.list.positions(out);\n        if !t.pay(Prim::Positions, positions(self.list.term_freq())) {\n            return None;\n        }"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "V3",
+  "bug": "MUST PASS: the fuel with no end",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "pub(crate) const FUEL: u64 = 1_000_000;",
+    "planted": "pub(crate) const FUEL: u64 = u64::MAX / 4;"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "V4",
+  "bug": "MUST PASS: the whole answer always (T = 0)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "pub(crate) const NARROW: u32 = 1_024;",
+    "planted": "pub(crate) const NARROW: u32 = 0;"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "a_phrase_next_to_a_trace_id_tests_the_trace_only",
+    "k_t_and_a_time_range",
+    "no_pieces_and_the_joins_of_a_trace_query",
+    "one_ask_for_a_call_and_the_leases_go_first",
+    "the_fuel"
+   ],
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:471:5: the span join with its own key and text is narrowed",
+   "crates/core/tests/narrow.rs:346:9: Some(1002) Some(1005): [0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 66]",
+   "crates/core/tests/narrow.rs:373:5: a stop for no fuel, then no try: [0, 2, 0, 0, 0, 0, 0, 4, 0, 4, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 396]",
+   "crates/core/tests/narrow.rs:184:5: the direct path answered: [2, 10, 0, 0, 0, 0, 0, 6, 0, 20, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3168]",
+   "crates/core/tests/narrow.rs:447:5: no room: the whole answer: [0, 2, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 264]",
+   "crates/core/tests/model.rs:4955:13: too few of \"candidates tested by the direct path\" in the stores of model_cut: 174 (floor 200)"
+  ],
+  "code_at": "b5579c9"
+ },
+ {
+  "step": "gate 4b",
+  "n": "V5",
+  "bug": "MUST PASS: the direct path whatever the length of the shortest key (T = u32::MAX)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "pub(crate) const NARROW: u32 = 1_024;",
+    "planted": "pub(crate) const NARROW: u32 = u32::MAX;"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "b5579c9"
+ }
+]

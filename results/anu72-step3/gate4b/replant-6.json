@@ -1,0 +1,33 @@
+[
+ {
+  "step": "gate 4b",
+  "n": "N22",
+  "bug": "two words at one offset are joined into one requirement (MATCH of the direct path)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        let words: Vec<(u32, usize)> = self.part.words.iter().zip(&self.part.of).map(|((o, _), u)| (*o, *u)).collect();",
+    "planted": "        let mut words: Vec<(u32, usize)> = self.part.words.iter().zip(&self.part.of).map(|((o, _), u)| (*o, *u)).collect();\n        words.dedup_by_key(|w| w.0);"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "escape_variants_han_thai_and_long_words_in_the_direct_test"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"see\\\\nRefund policy\")), error_text: None, trace_id: Some(\"e0\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None,"
+  ],
+  "code_at": "3b71904"
+ }
+]

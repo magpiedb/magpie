@@ -1,0 +1,117 @@
+{
+ "method": "results/stage2/logical.py <main store> <packed store>: every packed .idx/.pos unpacked by a reader of its own (Python compression.zstd), SHA-256 of the logical bytes, compared as multisets with the plain files of main at e0574f3 (same data, same load)",
+ "level1-small": {
+  "spans.idx": {
+   "plain_files": 3,
+   "packed_files": 3,
+   "equal_files": 3
+  },
+  "spans.pos": {
+   "plain_files": 3,
+   "packed_files": 3,
+   "equal_files": 3
+  },
+  "traces.idx": {
+   "plain_files": 3,
+   "packed_files": 3,
+   "equal_files": 0
+  },
+  "traces.pos": {
+   "plain_files": 3,
+   "packed_files": 3,
+   "equal_files": 3
+  }
+ },
+ "level19-small": {
+  "spans.idx": {
+   "plain_files": 3,
+   "packed_files": 3,
+   "equal_files": 3
+  },
+  "spans.pos": {
+   "plain_files": 3,
+   "packed_files": 3,
+   "equal_files": 3
+  },
+  "traces.idx": {
+   "plain_files": 3,
+   "packed_files": 3,
+   "equal_files": 0
+  },
+  "traces.pos": {
+   "plain_files": 3,
+   "packed_files": 3,
+   "equal_files": 3
+  }
+ },
+ "level1-real-wildchat": {
+  "spans.idx": {
+   "plain_files": 7,
+   "packed_files": 7,
+   "equal_files": 7
+  },
+  "spans.pos": {
+   "plain_files": 7,
+   "packed_files": 7,
+   "equal_files": 7
+  },
+  "traces.idx": {
+   "plain_files": 6,
+   "packed_files": 6,
+   "equal_files": 0
+  },
+  "traces.pos": {
+   "plain_files": 6,
+   "packed_files": 6,
+   "equal_files": 6
+  }
+ },
+ "level19-real-wildchat": {
+  "spans.idx": {
+   "plain_files": 7,
+   "packed_files": 7,
+   "equal_files": 7
+  },
+  "spans.pos": {
+   "plain_files": 7,
+   "packed_files": 7,
+   "equal_files": 7
+  },
+  "traces.idx": {
+   "plain_files": 6,
+   "packed_files": 6,
+   "equal_files": 0
+  },
+  "traces.pos": {
+   "plain_files": 6,
+   "packed_files": 6,
+   "equal_files": 6
+  }
+ },
+ "q1_to_q8_answers": {
+  "main-small": {
+   "right": 8,
+   "wrong": 0
+  },
+  "level1-small": {
+   "right": 8,
+   "wrong": 0
+  },
+  "level19-small": {
+   "right": 8,
+   "wrong": 0
+  },
+  "main-real-wildchat": {
+   "right": 8,
+   "wrong": 0
+  },
+  "level1-real-wildchat": {
+   "right": 8,
+   "wrong": 0
+  },
+  "level19-real-wildchat": {
+   "right": 8,
+   "wrong": 0
+  }
+ }
+}

@@ -1,0 +1,15 @@
+samples of work: 21385 (left out, waiting threads: 234911)
+   1.5%       4.7 us  allowance bookkeeping (Tank, Meter, Fuel)
+   3.1%       9.6 us  positions file: CompositeFile, the head of a positions range
+  49.9%     156.2 us  column opens (finding a column by name in the columnar, its codec, its dictionary)
+  18.1%      56.7 us  holds: owner map, anchor index, places of owners
+   4.0%      12.5 us  word-list lookups (term infos, FST)
+  16.2%      50.7 us  cursors: postings and positions decode, seek, walk
+   0.1%       0.4 us  column value reads (values_for_doc, term_ords, first)
+   4.6%      14.3 us  the direct path, other (narrow.rs)
+   0.1%       0.4 us  gate 4's whole answer (ScanWeight, FastWeight, cells, B, D)
+   1.0%       3.3 us  Tantivy's query machinery (weights, scorers, collectors)
+   0.4%       1.4 us  magpie: building the query (Store::build, Part::new)
+   0.7%       2.2 us  the search threads and the loop (count, executor)
+   0.2%       0.7 us  other (allocation, the thread start, ...)
+# LOOP END counts=120000 mean_us=313.0 per count: ["segments answered by the direct path (gate 4b): 1", "candidates tested by the direct path: 86", "of them, an answer: 9", "of them, no answer: 77", "candidates with a pointer tested by holds: 27", "positions read by the direct path: 87", "cursors opened by the direct path: 62", "steps spent by the direct path: 2131569"]

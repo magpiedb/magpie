@@ -1,0 +1,122 @@
+{
+ "main-small": {
+  "W_folder_file_bytes": 509796907,
+  "A_folder_allocated_bytes": 545689600,
+  "L_published_file_bytes": 509739766,
+  "A_minus_W": 35892693,
+  "complete": true,
+  "problems": [],
+  "filesystem": {
+   "statfs_type": 26,
+   "block_size": 4096
+  },
+  "spans": 809982,
+  "segments": 3,
+  "commits": 17
+ },
+ "before-slack-fix-small": {
+  "W_folder_file_bytes": 464073053,
+  "A_folder_allocated_bytes": 471601152,
+  "L_published_file_bytes": 464015911,
+  "A_minus_W": 7528099,
+  "complete": true,
+  "problems": [],
+  "filesystem": {
+   "statfs_type": 26,
+   "block_size": 4096
+  },
+  "spans": 809982,
+  "segments": 3,
+  "commits": 17
+ },
+ "l1-small": {
+  "W_folder_file_bytes": 463756406,
+  "A_folder_allocated_bytes": 463863808,
+  "L_published_file_bytes": 463699265,
+  "A_minus_W": 107402,
+  "complete": true,
+  "problems": [],
+  "filesystem": {
+   "statfs_type": 26,
+   "block_size": 4096
+  },
+  "spans": 809982,
+  "segments": 3,
+  "commits": 17
+ },
+ "l19-small": {
+  "W_folder_file_bytes": 459979009,
+  "A_folder_allocated_bytes": 460087296,
+  "L_published_file_bytes": 459921868,
+  "A_minus_W": 108287,
+  "complete": true,
+  "problems": [],
+  "filesystem": {
+   "statfs_type": 26,
+   "block_size": 4096
+  },
+  "spans": 809982,
+  "segments": 3,
+  "commits": 17
+ },
+ "main-real-wildchat": {
+  "W_folder_file_bytes": 573416825,
+  "A_folder_allocated_bytes": 600330240,
+  "L_published_file_bytes": 573356827,
+  "A_minus_W": 26913415,
+  "complete": true,
+  "problems": [],
+  "filesystem": {
+   "statfs_type": 26,
+   "block_size": 4096
+  },
+  "spans": 454445,
+  "segments": 7,
+  "commits": 14
+ },
+ "before-slack-fix-real-wildchat": {
+  "W_folder_file_bytes": 525308177,
+  "A_folder_allocated_bytes": 550592512,
+  "L_published_file_bytes": 525248179,
+  "A_minus_W": 25284335,
+  "complete": true,
+  "problems": [],
+  "filesystem": {
+   "statfs_type": 26,
+   "block_size": 4096
+  },
+  "spans": 454445,
+  "segments": 7,
+  "commits": 14
+ },
+ "l1-real-wildchat": {
+  "W_folder_file_bytes": 525297578,
+  "A_folder_allocated_bytes": 525533184,
+  "L_published_file_bytes": 525237580,
+  "A_minus_W": 235606,
+  "complete": true,
+  "problems": [],
+  "filesystem": {
+   "statfs_type": 26,
+   "block_size": 4096
+  },
+  "spans": 454445,
+  "segments": 7,
+  "commits": 14
+ },
+ "l19-real-wildchat": {
+  "W_folder_file_bytes": 521901571,
+  "A_folder_allocated_bytes": 522137600,
+  "L_published_file_bytes": 521841573,
+  "A_minus_W": 236029,
+  "complete": true,
+  "problems": [],
+  "filesystem": {
+   "statfs_type": 26,
+   "block_size": 4096
+  },
+  "spans": 454445,
+  "segments": 7,
+  "commits": 14
+ }
+}

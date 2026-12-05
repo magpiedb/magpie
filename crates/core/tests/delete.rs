@@ -294,7 +294,7 @@ fn holding(root: &Path, needle: &str) -> BTreeSet<String> {
 fn segments_with_term(root: &Path, field: &str, value: &str) -> usize {
     let mut n = 0;
     for dir in [root.to_path_buf(), root.join("traces")] {
-        let index = tantivy::Index::open_in_dir(&dir).unwrap();
+        let index = magpiedb::internals::open_index(&dir).unwrap();
         let fld = index.schema().get_field(field).unwrap();
         for seg in index.searchable_segments().unwrap() {
             let reader = tantivy::SegmentReader::open(&seg).unwrap();

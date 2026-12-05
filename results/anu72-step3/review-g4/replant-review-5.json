@@ -1,0 +1,33 @@
+[
+ {
+  "step": "review g4",
+  "n": "R12",
+  "bug": "B1: the text of a trace id made with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if !fw.grow(m, content) || !fw.map_entry(",
+    "planted": "        if !fw.grow(m, 0) || !fw.map_entry("
+   }
+  ],
+  "runs": [
+   "budget",
+   "fuel",
+   "narrow",
+   "fast",
+   "alloc"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fuel": [
+    "the_dictionary_of_trace_ids_is_charged_its_work"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fuel.rs:136:5: after Text (entry 52) the next entry is Some((\"Room\", 0)), not a reservation of at least the largest block (4002 bytes)"
+  ],
+  "code_at": "3dc98f1"
+ }
+]
