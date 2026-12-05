@@ -142,8 +142,38 @@ pub fn footprint(pid: i32) -> Option<(u64, u64)> {
     (rc == 0).then_some((info.ri_phys_footprint, info.ri_lifetime_max_phys_footprint))
 }
 #[cfg(not(target_os = "macos"))]
-pub fn footprint(_pid: i32) -> Option<(u64, u64)> {
-    None
+pub fn footprint(pid: i32) -> Option<(u64, u64)> {
+    // Linux: resident anonymous memory now, and the peak resident set (VmHWM; it counts file pages too)
+    let s = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let kb = |k: &str| s.lines().find_map(|l| l.strip_prefix(k)).and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok()).map(|v| v * 1024);
+    Some((kb("RssAnon:")?, kb("VmHWM:")?))
+}
+
+/// CPU seconds (user + system) a process has used so far. None when it is gone.
+#[cfg(target_os = "macos")]
+pub fn cpu_secs(pid: i32) -> Option<f64> {
+    let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V4, &mut info as *mut _ as *mut libc::rusage_info_t) };
+    if rc != 0 {
+        return None;
+    }
+    // ri_user_time and ri_system_time are in Mach absolute time units (not ns on Apple silicon): scale by the timebase
+    let mut tb = libc::mach_timebase_info { numer: 0, denom: 0 };
+    #[allow(deprecated)]
+    unsafe {
+        libc::mach_timebase_info(&mut tb)
+    };
+    let ticks = (info.ri_user_time + info.ri_system_time) as f64;
+    Some(ticks * tb.numer as f64 / tb.denom.max(1) as f64 / 1e9)
+}
+#[cfg(not(target_os = "macos"))]
+pub fn cpu_secs(pid: i32) -> Option<f64> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = s.rsplit_once(')')?.1;
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    let (u, k): (f64, f64) = (f.get(11)?.parse().ok()?, f.get(12)?.parse().ok()?);
+    let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
+    Some((u + k) / hz.max(1.0))
 }
 
 /// Open files of a process (`lsof -p`), for the tenant rows. None when lsof fails.

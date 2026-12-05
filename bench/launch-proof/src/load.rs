@@ -78,6 +78,7 @@ pub async fn run(target: &Target, g: &Gen, next: Arc<AtomicU64>, ledger: Arc<Mut
     let t0 = Instant::now();
     let deadline = t0 + Duration::from_secs_f64(cfg.secs);
     let cpu0 = cpu_secs();
+    let server_cpu0 = server_pid.and_then(crate::server::cpu_secs);
     // memory of the server, every 250 ms
     let peak = Arc::new(AtomicU64::new(0));
     let sampling = Arc::new(AtomicBool::new(true));
@@ -198,6 +199,10 @@ pub async fn run(target: &Target, g: &Gen, next: Arc<AtomicU64>, ledger: Arc<Mut
         let _ = s.await;
     }
     let cpu = cpu_secs() - cpu0;
+    let server_cpu = match (server_cpu0, server_pid.and_then(crate::server::cpu_secs)) {
+        (Some(a), Some(b)) => Some(b - a),
+        _ => None,
+    };
     let x = std::mem::take(&mut *acc.lock().unwrap());
     let refused: u64 = x.classes.iter().filter(|(k, _)| k.as_str() != "OK").map(|(_, v)| v).sum();
     json!({
@@ -211,6 +216,10 @@ pub async fn run(target: &Target, g: &Gen, next: Arc<AtomicU64>, ledger: Arc<Mut
         "latency_ms_of_accepted": summary(x.lat_ms),
         "server_peak_footprint_mb": if server_pid.is_some() { json!(peak.load(Ordering::Relaxed) as f64 / 1048576.0) } else { Value::Null },
         "client_cpu_cores": cpu / wall,
+        // the server's own CPU in this step (user + system), and per accepted span (includes its commits and merges
+        // in the step's time; background work after the step is not in it)
+        "server_cpu_s": server_cpu, "server_cpu_cores": server_cpu.map(|c| c / wall),
+        "server_cpu_us_per_accepted_span": server_cpu.filter(|_| x.ok_spans > 0).map(|c| c * 1e6 / x.ok_spans as f64),
         "load1": crate::common::load1(),
     })
 }

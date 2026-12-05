@@ -5,6 +5,9 @@
 //!   [--steps 1,2,4,8,16,32,64,128] [--step-secs 30] [--batch-traces 50] [--spans-per-trace 10] [--span-bytes 1000]
 //!   [--shape plain|messages] [--server-args "--durability disk"] [--stop-share 0.5] [--retries 5] [--seed 1]
 //!   [--plant none|lost|wrong|refused] [--label TEXT] [--min-free-gb 20]
+//!   Fixed rates instead of steps of clients: [--rates 1000,2000 --clients 16 --must-sustain 0.97]: each step asks
+//!   for that many spans/s from all clients together; with --must-sustain a step that accepts less than that share
+//!   of the asked rate fails the run (a sustained-rate claim).
 
 use crate::common::*;
 use crate::gen::{Gen, Shape};
@@ -39,7 +42,10 @@ pub fn run(a: Args) -> Res<bool> {
     let work = a.path("work")?;
     let out = a.path("out")?;
     let proto = Proto::parse(&a.str("proto", "http"))?;
-    let steps = a.list("steps", "1,2,4,8,16,32,64,128")?;
+    let rates = a.list("rates", "")?;
+    let rate_clients = a.u64("clients", 16)?;
+    let must_sustain = a.f64("must-sustain", 0.0)?;
+    let steps = if rates.is_empty() { a.list("steps", "1,2,4,8,16,32,64,128")? } else { vec![rate_clients; rates.len()] };
     let step_secs = a.f64("step-secs", 30.0)?;
     let batch_traces = a.u64("batch-traces", 50)?;
     let spt = a.u64("spans-per-trace", 10)? as u32;
@@ -84,7 +90,8 @@ pub fn run(a: Args) -> Res<bool> {
     let mut crashed = false;
     let mut stopped_early = None;
     for (i, &clients) in steps.iter().enumerate() {
-        let cfg = LoadCfg { proto, clients: clients as usize, batch_traces, secs: step_secs, rate: None, retries, tenant: None };
+        let rate = rates.get(i).map(|r| *r as f64);
+        let cfg = LoadCfg { proto, clients: clients as usize, batch_traces, secs: step_secs, rate, retries, tenant: None };
         let r = rt.block_on(load::run(&target, &g, next.clone(), ledger.clone(), &cfg, Arc::new(AtomicBool::new(false)), Some(srv.pid)));
         let alive = srv.alive();
         eprintln!(
@@ -122,6 +129,20 @@ pub fn run(a: Args) -> Res<bool> {
         }
     }
     checks.add("every refusal is a clear, documented one", unclear.is_empty(), json!({"other_answers": unclear}));
+    if must_sustain > 0.0 {
+        let short: Vec<Value> = records
+            .iter()
+            // the asked spans of a step are rate x seconds; the clients keep an absolute schedule, so a slow server
+            // leaves spans unsent at the end of the step and the share falls
+            .filter(|r| r["accepted_spans"].as_f64().unwrap_or(0.0) < must_sustain * r["rate_asked"].as_f64().unwrap_or(f64::INFINITY) * step_secs)
+            .map(|r| json!({"asked_spans_per_s": r["rate_asked"], "asked_spans": r["rate_asked"].as_f64().map(|x| x * step_secs), "accepted_spans": r["accepted_spans"]}))
+            .collect();
+        checks.add(
+            "every fixed-rate step accepted at least --must-sustain of the asked rate",
+            !rates.is_empty() && short.is_empty() && records.len() == rates.len(),
+            json!({"short_steps": short, "steps_run": records.len(), "steps_asked": rates.len()}),
+        );
+    }
 
     // read back: the server (restarted if it crashed: what it accepted must be there)
     if crashed {
