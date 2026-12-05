@@ -60,6 +60,21 @@ fn commit_spans(traces: std::ops::Range<usize>, fill: usize, tag: &str) -> Vec<S
     out
 }
 
+/// A phrase of 10 positions or more over a seam of the span `p0` of `commit_spans`: where its text stops being the
+/// pieces of its owner (its last piece holds `own0 tail`, so it is its own). The 8 words before that seam and up to
+/// 4 after it. The seam is asked from the cutter itself.
+fn over_the_seam() -> String {
+    let long = ws("c", 1_200);
+    let text = format!("{long}own0 tail");
+    let mut cutter = magpiedb::internals::Cutter::new(magpiedb::internals::TARGET);
+    let owner: std::collections::HashSet<usize> = cutter.cut(&long).pieces.iter().map(|p| p.0).collect();
+    let seam = cutter.cut(&text).pieces.iter().map(|p| p.0).take_while(|end| owner.contains(end)).last().expect("the span starts with pieces of its owner");
+    let before: Vec<&str> = text[..seam].split_whitespace().collect();
+    let after: Vec<&str> = text[seam..].split_whitespace().collect();
+    assert!(before.len() >= 8 && after.len() >= 2, "{} words before the seam, {} after it", before.len(), after.len());
+    [&before[before.len() - 8..], &after[..after.len().min(4)]].concat().join(" ")
+}
+
 /// A store with pieces and its control with none, with the same commits (one segment each).
 fn two(tag: &str, commits: &[Vec<Span>]) -> Result<([Store; 2], [std::path::PathBuf; 2])> {
     let dirs = [dir(&format!("{tag}-pieces")), dir(&format!("{tag}-control"))];
@@ -363,5 +378,41 @@ fn the_decode_of_a_trace_id_is_reserved_with_its_context() -> Result<()> {
     let first = log.iter().position(|x| x.0 == "Text").expect("a TEXT: the trace ids were decoded");
     let room = log[..first].iter().filter(|x| x.0 == "Room").map(|x| x.1 as usize).max().unwrap_or(0);
     assert!(room >= largest + dctx, "before the first TEXT the largest reservation is {room} bytes: not the block ({largest}) and the zstd context ({dctx})");
+    close(stores, dirs)
+}
+
+/// Gate 6 integration (the item "gate 4's whole-answer trace-id decode reserves nothing"). THE WHOLE ANSWER (gate 4:
+/// fast.rs `long`) reads the id of the trace of each candidate with a pointer too. It takes the kept column (D302)
+/// and reserves, in the search budget of the call and before the first id is decoded, the block that the decode
+/// decompresses into and the zstd context (as the direct path does, T32), then each id and its place in the map.
+/// Before: it opened the column for the call and reserved nothing of the open, the decode or the ids.
+/// The test: the policy Whole, and a phrase of 10 positions or more over a seam of a span with a pointer (only such
+/// a phrase is tested against the recipes: D). With the default search budget the whole answer tests spans against
+/// their recipes. With a search budget under one zstd context it cannot decode an id: it tests no span (it stops for
+/// room before the decode, and the scan answers), and the answer is the control's.
+#[test]
+fn the_whole_answer_reserves_the_decode_of_a_trace_id() -> Result<()> {
+    let (stores, dirs) = two("whole-dctx", &[commit_spans(0..3, 200, "a")])?;
+    let [st, control] = &stores;
+    let at = testing::FAST_NAMES.iter().position(|n| *n == "spans tested against their recipes (D)").expect("the count of D");
+    let tested = |st: &Store| testing::fast_counts(st)[at];
+    let phrase = over_the_seam();
+    let found = Filter { text: Some(Text::phrase(&phrase)), ..Default::default() };
+    testing::narrow(st, testing::Narrow::Whole);
+    let before = tested(st);
+    let want = same(st, control, &found);
+    assert!(want > 0, "the phrase {phrase:?} is in the store");
+    let with_room = tested(st) - before;
+    assert!(with_room > 0, "with the default search budget the whole answer tests the spans with a pointer (the phrase {phrase:?})");
+    let dctx = dctx_bytes();
+    assert!(dctx > 64 << 10, "a zstd context is {dctx} bytes: the budget of this test is under it");
+    testing::search_budget(st, 64 << 10);
+    let before = tested(st);
+    assert_eq!(same(st, control, &found), want);
+    let without = tested(st) - before;
+    testing::search_budget(st, 0);
+    testing::narrow(st, testing::Narrow::Adaptive);
+    eprintln!("the whole answer tested {with_room} spans with the default search budget, {without} with 64 KiB (a zstd context: {dctx} bytes); the phrase {phrase:?} is in {want} spans");
+    assert_eq!(without, 0, "a search budget of 64 KiB has no room for the zstd context of one decode ({dctx} bytes), and the whole answer tested {without} spans: it decoded ids with no reservation");
     close(stores, dirs)
 }

@@ -520,16 +520,26 @@ pub fn vec_bytes<T>(cap: usize) -> usize {
 }
 
 /// The heap bytes of a hash table (std's `HashMap`, hashbrown's `HashTable`) made with room for `cap` items of `item`
-/// bytes, an upper bound: its buckets (16 for fewer than 15 items, else the power of two at or above 8/7 of them), a
-/// control byte a bucket and a group more, and the alignment. 0 for no room: no allocation. The ONE count of a
-/// table (D-g6-5): the projection of a load (`load.rs`, `plan::hour_bytes`) and the charge of a map (`map_bytes`,
-/// this count in the allocator's classes) both come from it.
+/// bytes, an upper bound: its buckets, a control byte a bucket and a group more, and the alignment. The buckets, as
+/// hashbrown makes them (`capacity_to_buckets`): 4 for up to 3 items, 8 for up to 7, 16 for up to 14, else the power
+/// of two at or above 8/7 of them; for items under 4 bytes at least 16 (hashbrown makes no smaller table of them
+/// when a group is 16 bytes). 0 for no room: no allocation. The ONE count of a table (D-g6-5): the projection of a
+/// load (`load.rs`, `plan::hour_bytes`) and the charge of a map (`map_bytes`, this count in the allocator's
+/// classes) both come from it. (Until the gate 6 integration every table under 15 items counted as 16 buckets: W
+/// counted 7,552 bytes for the tables of a trace of one small span that held 3,264: the review of gate 6 steps 1
+/// and 2, M3.)
 pub fn table_bytes(cap: usize, item: usize) -> usize {
     if cap == 0 {
         return 0;
     }
     let Some(eighths) = cap.checked_mul(8) else { return usize::MAX };
-    let buckets = if cap < 15 { 16 } else { (eighths / 7).next_power_of_two() };
+    let buckets = match cap {
+        _ if item < 4 && cap < 15 => 16,
+        ..4 => 4,
+        4..8 => 8,
+        8..15 => 16,
+        _ => (eighths / 7).next_power_of_two(),
+    };
     buckets.checked_mul(item + 1).and_then(|n| n.checked_add(32)).unwrap_or(usize::MAX)
 }
 
@@ -541,6 +551,13 @@ pub fn map_bytes<K, V>(cap: usize) -> usize {
 /// The capacity a buffer grows to: twice what it had (at least 4), or what is asked for when that is more.
 fn grown(cap: usize, need: usize) -> usize {
     need.max(cap.saturating_mul(2)).max(4)
+}
+
+/// The room a table grows to: twice what was asked for it before (at least 3: the smallest table, 4 buckets), or
+/// what is needed when that is more. From 3 the next are 6 (8 buckets), 12 (16 buckets), 24 (32 buckets): each
+/// table that hashbrown makes, none skipped.
+fn grown_table(made: usize, need: usize) -> usize {
+    need.max(made.saturating_mul(2)).max(3)
 }
 
 /// Charges the growth of a buffer of capacity `cap` to room for `need` items: the first of these capacities that
@@ -737,7 +754,7 @@ impl<K: Eq + Hash, V, S: BuildHasher + Clone + Default> BMap<K, V, S> {
             return Ok(());
         }
         let need = self.map.len().checked_add(more).ok_or(Refused { account: self.lease.account.name, why, asked: usize::MAX, room: 0 })?;
-        let mut cap = if need <= self.made / 2 { self.made } else { grown(self.made, need) };
+        let mut cap = if need <= self.made / 2 { self.made } else { grown_table(self.made, need) };
         if let Err(e) = self.lease.grow(map_bytes::<K, V>(cap), why) {
             if cap == need {
                 return Err(e);
@@ -768,7 +785,7 @@ impl<K: Eq + Hash, V, S: BuildHasher + Clone + Default> BMap<K, V, S> {
             if let Some(old) = self.map.get_mut(&k) {
                 return Some(std::mem::replace(old, v));
             }
-            let cap = grown(self.made, self.map.len() + 1);
+            let cap = grown_table(self.made, self.map.len() + 1);
             if self.lease.grow(map_bytes::<K, V>(cap), Why::Hours).is_err() {
                 self.lease.force(map_bytes::<K, V>(cap));
             }
@@ -841,7 +858,7 @@ impl<T> BTable<T> {
             return Ok(());
         }
         let need = self.table.len().checked_add(more).ok_or(Refused { account: self.lease.account.name, why, asked: usize::MAX, room: 0 })?;
-        let mut cap = grown(self.made, need);
+        let mut cap = grown_table(self.made, need);
         let bytes = |cap: usize| block(table_bytes(cap, size_of::<T>()));
         if let Err(e) = self.lease.grow(bytes(cap), why) {
             if cap == need {

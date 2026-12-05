@@ -972,6 +972,14 @@ impl FastWeight {
         ids_of(&self.part.ask, self.reader(), seg, tank, declined)
     }
 
+    /// The kept column of trace ids of a segment when the call or the reader state HAS it: a look that makes
+    /// nothing (the whole answer, which makes no kept column: D190's bound).
+    pub(crate) fn ids_kept(&self, seg: &SegmentReader) -> Option<Arc<TraceIds>> {
+        let id = seg.segment_id();
+        let pinned = lock(&self.part.ask.ids).get(&id).cloned();
+        pinned.or_else(|| self.reader().peek::<TraceIds>(id, IDS))
+    }
+
     /// The store's reads allocate (`ReaderState::owned_reads`): a column opened for a call holds a copy of its bytes.
     pub(crate) fn owned_reads(&self) -> bool {
         self.reader().owned_reads.load(Relaxed)
@@ -1391,20 +1399,22 @@ impl FastWeight {
         // The anchor: a word of the phrase with few spans in this segment.
         let anchor = (0..self.part.words.len()).min_by_key(|i| (freq[self.part.of[*i]], *i)).expect("a phrase has words");
         let Some(cols) = self.cols(seg)? else { return Ok(None) };
-        // The trace ids: a column that is not kept (D196), opened for this query (as gate 4 did).
-        let trace = seg.fast_fields().str(f::TRACE_ID)?.ok_or_else(|| internal("a segment with spans has trace ids"))?;
-        let trace = &trace;
         let mut w = lock(&work);
-        // The id of a trace by its number in the dictionary of the column: read once (a read unpacks a block).
-        let (mut ids, mut recipe): (HashMap<u64, String>, Vec<u64>) = (HashMap::new(), Vec::new());
+        // The id of the trace of each candidate, read once for each trace (`narrow::Ids`, as the direct path reads
+        // them): from the kept column of trace ids when the call or the reader state has it, else from a column
+        // opened for this query (the whole answer makes no kept column: D190's bound). All of it is reserved in the
+        // search budget of the call before it is made: the open by its preflight, the block that a decode
+        // decompresses into with its zstd context, each id and its place in the map (gate 6 integration: before,
+        // none of it was reserved). No room: the scan answers the segment. The ids live for this segment only, so
+        // they have a lease of their own, given back with them (the work's lease lives as long as the call).
+        let mut held = Meter::free(self.search_lease());
+        let (mut ids, mut recipe): (crate::narrow::Ids, Vec<u64>) = (crate::narrow::Ids::whole(), Vec::new());
         for d in cands {
-            let Some(ord) = trace.term_ords(d).next() else { continue };
-            if !ids.contains_key(&ord) {
-                let mut id = String::new();
-                trace.ord_to_str(ord, &mut id)?;
-                ids.insert(ord, id);
-            }
-            let id = &ids[&ord];
+            let id = match ids.of(self, seg, d, &mut held)? {
+                Ok("") => continue,
+                Ok(id) => id,
+                Err(_) => return Ok(None),
+            };
             let hour = cols.time.first(d).unwrap_or_default().div_euclid(HOUR_MS);
             recipe.clear();
             if !room_in(self, &mut w.meter, &mut recipe, r.index.value_row_ids(d).len()) {
@@ -2156,11 +2166,19 @@ fn make_cols(st: &ReaderState, seg: &SegmentReader, tank: &mut crate::prim::Tank
     let Some(looks) = look_all(seg, tank, declined)? else { return Ok(None) };
     let bytes: usize = looks.iter().map(|l| l.bytes).sum();
     let work: u64 = looks.iter().map(|l| l.work).sum();
-    if !tank.pay(crate::prim::Prim::ColumnOpen, work) || !st.grow(&mut lease, bytes) {
+    // A folder whose reads allocate (S3) gives each open a copy of its whole column, which the kept column holds as
+    // long as the part lives: reserved before the opens, in the part's lease, as for the column of trace ids
+    // (`make_ids`; gate 6 integration: before, the seven copies were kept with no reservation). A mapped file is no
+    // copy.
+    let owned: usize = match st.owned_reads.load(Relaxed) {
+        true => looks.iter().filter_map(|l| l.handle.as_ref()).map(|h| h.num_bytes().get_bytes() as usize).sum(),
+        false => 0,
+    };
+    if !tank.pay(crate::prim::Prim::ColumnOpen, work) || !st.grow(&mut lease, bytes + owned) {
         return Ok(None);
     }
     st.count(N_COL_OPENS, 7);
-    let estimate = 7 * LOOK_BYTES + bytes;
+    let estimate = 7 * LOOK_BYTES + bytes + owned;
     Ok(Some(open_cols(seg.fast_fields(), &looks, &kept_names(), Some(lease), estimate)?))
 }
 

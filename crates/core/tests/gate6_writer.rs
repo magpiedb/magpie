@@ -42,6 +42,10 @@ const SLACK: isize = 32 << 20;
 const WRITER: usize = Phase::Writer as usize;
 /// The kind of the writer thread in the recorder.
 const WRITER_THREAD: usize = 1;
+/// Tantivy's threads (`thrd-tantivy-*`: its indexing threads) and every other thread (the callers of the test,
+/// Tantivy's merge threads).
+const TANTIVY_THREADS: usize = 2;
+const OTHER_THREADS: usize = 0;
 
 fn one() -> std::sync::MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(|e| e.into_inner())
@@ -116,6 +120,10 @@ struct Load {
     pieces_peak: isize,
     docs_peak: isize,
     process_peak: isize,
+    /// The most of the blocks that Tantivy's threads made, and of the blocks of every other thread (the callers:
+    /// the texts and, with pieces off, the documents).
+    tantivy_peak: isize,
+    others_peak: isize,
     w_high: Option<usize>,
     words_high: Option<usize>,
     over: isize,
@@ -141,6 +149,8 @@ fn load(tag: &str, pieces: bool, write: &dyn Fn(&Store) -> Result<()>, finds: &[
         pieces_peak: s.th_nd_peak[WRITER_THREAD] - base.th_nd_live[WRITER_THREAD],
         docs_peak: s.th_d_peak[WRITER_THREAD] - base.th_d_live[WRITER_THREAD],
         process_peak: s.peak - base.live,
+        tantivy_peak: s.th_peak[TANTIVY_THREADS] - base.th_live[TANTIVY_THREADS],
+        others_peak: s.th_peak[OTHER_THREADS] - base.th_live[OTHER_THREADS],
         w_high: accounts.as_ref().map(|[w, _]| w.high()),
         words_high: accounts.as_ref().map(|[_, x]| x.high()),
         over: s.over[WRITER],
@@ -158,11 +168,13 @@ fn load(tag: &str, pieces: bool, write: &dyn Fn(&Store) -> Result<()>, finds: &[
     }
     std::fs::remove_dir_all(&d)?;
     eprintln!(
-        "{tag} pieces {pieces}: writer thread {} MB at its most ({} MB without the documents for the index, {} MB of them), process {} MB, W high {:?}, words high {:?}, over {}, late {}, notes {:?}, export {:?}, counts {:?}",
+        "{tag} pieces {pieces}: writer thread {} MB at its most ({} MB without the documents for the index, {} MB of them), process {} MB (the blocks of Tantivy's threads {} MB at their most, of the other threads {} MB), W high {:?}, words high {:?}, over {}, late {}, notes {:?}, export {:?}, counts {:?}",
         mb(out.writer_peak as f64),
         mb(out.pieces_peak as f64),
         mb(out.docs_peak as f64),
         mb(out.process_peak as f64),
+        mb(out.tantivy_peak as f64),
+        mb(out.others_peak as f64),
         out.w_high,
         out.words_high,
         out.over,
@@ -970,6 +982,38 @@ fn a_load_is_refused_whole_or_published_whole_at_every_refusal_of_w() -> Result<
     }
     eprintln!("a load asks W {asked} times, every time through its sublimit; refused whole at each of them, published whole with W closed after the last");
     std::fs::remove_dir_all(&base)?;
+    Ok(())
+}
+
+/// W counts what the tables of a SMALL trace hold (the review of gate 6 steps 1 and 2, M3, its probe R6): 1,000 new
+/// traces, each one span with a text of about 1 KB (one or two pieces). Before, every table under 15 entries counted
+/// as 16 buckets and started with room for 4 (8 buckets): W reserved 7,552 bytes a trace for tables that held 3,264
+/// (0.43), so W was "full" (and evicted the facts of traces) with less than half of it in use. Now a table is
+/// counted as hashbrown makes it (4, 8 or 16 buckets) and starts with 4 buckets: W reserves 1,865 bytes a trace for
+/// tables that hold 1,657 (0.89; `results/gate6/failing-first-item6-87370ff.txt` has both runs). The test: at most
+/// 2,560 bytes a trace, the blocks of the writer's phase at least three quarters of what W reserves and never more.
+#[test]
+fn w_counts_what_the_tables_of_a_small_trace_hold() -> Result<()> {
+    let _one = one();
+    let d = dir("small-traces");
+    let (st, accounts) = open(&d, manual(true))?;
+    let [w, _] = accounts.expect("a writer with gate 6 has its accounts");
+    let base = mark();
+    let traces = 1_000usize;
+    for chunk in (0..traces).collect::<Vec<_>>().chunks(250) {
+        st.write(chunk.iter().map(|t| sp(&format!("small{t}"), "s", 1_000 + *t as i64, &words(&format!("s{t}x"), 150), "ok")).collect::<Vec<Span>>())?;
+    }
+    st.commit()?;
+    let s = seen();
+    let in_use = (s.ph_live[WRITER] - base.ph_live[WRITER]) as usize;
+    let c = testing::piece_counts(&st);
+    eprintln!("{traces} small traces ({} texts planned, {} new pieces): W reserves {} ({} a trace), the phase holds {in_use} ({} a trace): in use / reserved {:.2}", c[0], c[2], w.reserved(), w.reserved() / traces, in_use / traces, in_use as f64 / w.reserved() as f64);
+    assert!(c[0] == traces as u64 && c[2] >= traces as u64, "each text is planned and has a piece or more: {c:?}");
+    assert!(s.over[WRITER] <= 0 && w.late() == 0 && w.forced() == 0, "{} bytes over the reservation, {} late and {} forced charges", s.over[WRITER], w.late(), w.forced());
+    assert!(w.reserved() / traces <= 2_560, "W reserves {} bytes for the tables of a trace of one small span", w.reserved() / traces);
+    assert!(in_use * 4 >= w.reserved() * 3, "the tables hold {in_use} bytes and W counts {}: W is full with less than three quarters of it in use", w.reserved());
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
     Ok(())
 }
 
