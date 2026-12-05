@@ -336,7 +336,7 @@ curl -s localhost:4318/v1/count -d '{}'
 
 ## S3
 
-`--s3 s3://<bucket>/<prefix>` keeps the store in a bucket too. **Tested only with MinIO on this machine. It is not tested on Amazon S3 yet**, and no time or cost is measured ([limits.md](limits.md#s3)). The faults of a real service (a lost answer, `503 SlowDown`, a slow bucket) are tested with a proxy that makes them on purpose (`docs/FINDINGS.md` F88). What to set up on AWS: [On Amazon S3](#on-amazon-s3) below.
+`--s3 s3://<bucket>/<prefix>` keeps the store in a bucket too. **Tested with MinIO on this machine, and once on Amazon S3 from one EC2 machine with an instance role** (2026-12-05, `docs/FINDINGS.md` F (number at merge), the EC2 run: the S3 test list, and a deployment with 809,982 spans sent over OTLP, every one read back; one run, [limits.md](limits.md#s3)). The faults of a real service (a lost answer, `503 SlowDown`, a slow bucket) are tested with a proxy that makes them on purpose (`docs/FINDINGS.md` F88). What to set up on AWS: [On Amazon S3](#on-amazon-s3) below.
 
 The keys and the region come from the usual AWS variables:
 
@@ -390,7 +390,7 @@ curl -s localhost:4320/v1/count -d '{}'
 
 ### On Amazon S3
 
-Read from the AWS documentation and from the code. **Not run on AWS yet.** The whole list, with a link to the AWS page for each point: [`docs/S3.md`, section 7](../S3.md#7-amazon-s3-what-to-set-up-and-what-is-not-supported).
+Read from the AWS documentation and from the code, and **run once on AWS** from EC2 with an instance role and the writer policy below (`docs/FINDINGS.md` F (number at merge), the EC2 run). The whole list, with a link to the AWS page for each point: [`docs/S3.md`, section 7](../S3.md#7-amazon-s3-what-to-set-up-and-what-is-not-supported).
 
 **The bucket.** A general purpose bucket, storage class S3 Standard, with its default encryption (SSE-S3). Block Public Access on. `AWS_REGION` must be the region of the bucket: it is never looked up, and without it `us-east-1` is taken.
 

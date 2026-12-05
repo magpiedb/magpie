@@ -56,14 +56,14 @@ From the rules of the engine; each has a case in [`testdata/query-examples.json`
 
 ## S3
 
-- **Tested only with MinIO on one machine**, not on Amazon S3. Not measured: times, requests per day, cost, memory. The faults of a real service are made on purpose by a test proxy; the IAM policy, KMS, the roles and the real error answers of AWS are read from its documentation, not run. ([`docs/S3.md`](../S3.md), sections 5 to 8; `docs/FINDINGS.md` F88; `docs/LAUNCH.md`, item 12.)
+- **Tested with MinIO, and once on Amazon S3 from one EC2 machine** with an instance role (2026-12-05, `docs/FINDINGS.md` F (number at merge), the EC2 run: the S3 test list without its fault tests, the writer policy of `docs/S3.md` section 7, a deployment of 20 minutes). Not run: a renewal of a role's keys, ECS and EKS roles, KMS, a versioned bucket, the real error answers of AWS, a load of days. Not measured: requests per day, memory. The faults of a real service are made on purpose by a test proxy, on MinIO only. ([`docs/S3.md`](../S3.md), sections 5 to 8; `docs/FINDINGS.md` F88; `docs/LAUNCH.md`, item 12.)
 - **While the bucket cannot be reached, nothing limits how far it falls behind.** The writer goes on taking writes; they are on its disk only. The status shows it (`notUploadedForMs`); no flag refuses writes. ([operations.md](operations.md#s3).)
 - **Not supported on AWS:** directory buckets (S3 Express One Zone), Object Lock with a default retention, access points, a profile or SSO login without exported keys, archive storage classes. A lifecycle rule that expires current objects under the prefix deletes live data. ([`docs/S3.md`](../S3.md), section 7.)
 - **One file of a store in a bucket: at most about 97.6 GiB** (10,000 parts of 10 MiB). ([`docs/S3.md`](../S3.md), section 7.)
 - **In a bucket with versioning, a delete and the cleanup leave the old versions**, also of data deleted for privacy, until a lifecycle rule expires them. ([`docs/S3.md`](../S3.md), section 7.)
 - **The write log is not in the bucket.** Writes after the last upload live on the writer's disk only. ([`crates/server/README.md`, "What can be lost"](../../crates/server/README.md#what-can-be-lost).)
-- **The service must refuse a second create of an object** (`If-None-Match: *`). The server checks it at start. AWS S3 does since August 2024; it was checked on MinIO only. (The same README, "Limits of S3".)
-- **Big files** (above 10 MiB, a multipart upload) are uploaded by one test, on MinIO only. ([`docs/S3.md`](../S3.md), section 5.)
+- **The service must refuse a second create of an object** (`If-None-Match: *`). The server checks it at start. AWS S3 does since August 2024; checked on MinIO, and on Amazon S3 by every writer start of the EC2 run (`docs/FINDINGS.md` F (number at merge), the EC2 run). (The same README, "Limits of S3".)
+- **Big files** (above 10 MiB, a multipart upload) are uploaded by one test, on MinIO and once on Amazon S3 (`docs/FINDINGS.md` F (number at merge), the EC2 run). ([`docs/S3.md`](../S3.md), section 5.)
 - **An import writes to a local folder only.** To import into a store in a bucket, stop the writer, import into its folder, start it again. (The server README, "Limits of S3".)
 
 ## Libraries (Rust, Node, Python)

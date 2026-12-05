@@ -1,0 +1,817 @@
+{
+ "run": "ec2-20261205T0857-2ce63e",
+ "mainSha": "36e3c9da34169e9d60b10e79268161304526b1ba",
+ "ami": "ami-0b8bfede19f8da7aa",
+ "launched": "2026-12-05T08:58:41Z",
+ "terminated": "2026-12-05T09:18:25Z",
+ "machine": {
+  "buildServerSeconds": "92",
+  "buildS3TestsSeconds": "20",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "node": "v24.23.0",
+  "kernel": "6.18.65-130.183.amzn2023.aarch64",
+  "os": "Amazon Linux 2023.12.20261204",
+  "cpus": "8",
+  "memKiB": "32247648",
+  "nofileSoftDefault": "65535"
+ },
+ "step1": {
+  "ok": true,
+  "passed": 16,
+  "failed": 0,
+  "notRun": 9,
+  "timeScale": 4,
+  "crashKills": 20,
+  "keyCheck": true,
+  "cleanup": {
+   "nothingLeft": true,
+   "deleted": 2649
+  },
+  "billedRequests": 16012,
+  "awsCliCalls": 22,
+  "wire": {
+   "delete": 0,
+   "deleteBatches": 99,
+   "failed": 62,
+   "get": 4343,
+   "head": 0,
+   "list": 590,
+   "multipartCalls": 14,
+   "multipartParts": 16,
+   "other": 0,
+   "put": 11049
+  },
+  "requests": {
+   "tier1": 11669,
+   "tier2": 4343,
+   "deletes": 99,
+   "failed": 62
+  },
+  "seconds": 204,
+  "exit": "0",
+  "tests": [
+   {
+    "test": "prepare_changes_nothing_for_a_store_it_refuses",
+    "result": "ok",
+    "seconds": 1
+   },
+   {
+    "test": "restore_refuses_before_the_first_byte",
+    "result": "ok",
+    "seconds": 0
+   },
+   {
+    "test": "a_reader_keeps_its_manifest_and_says_why",
+    "result": "ok",
+    "seconds": 0
+   },
+   {
+    "test": "a_restore_keeps_its_mark_until_the_store_is_whole",
+    "result": "ok",
+    "seconds": 0
+   },
+   {
+    "test": "a_download_needs_the_folder",
+    "result": "ok",
+    "seconds": 1
+   },
+   {
+    "test": "writer_and_reader_agree",
+    "result": "ok",
+    "seconds": 4
+   },
+   {
+    "test": "killed_writer_restarts_from_bucket",
+    "result": "ok",
+    "seconds": 3
+   },
+   {
+    "test": "second_writer_is_refused_then_takes_over",
+    "result": "ok",
+    "seconds": 34
+   },
+   {
+    "test": "a_folder_and_its_bucket",
+    "result": "ok",
+    "seconds": 5
+   },
+   {
+    "test": "gc_and_a_slow_reader",
+    "result": "ok",
+    "seconds": 20
+   },
+   {
+    "test": "cache_stays_under_its_limit",
+    "result": "ok",
+    "seconds": 3
+   },
+   {
+    "test": "cold_queries_count_requests",
+    "result": "ok",
+    "seconds": 2
+   },
+   {
+    "test": "crash_loop",
+    "result": "ok",
+    "seconds": 89
+   },
+   {
+    "test": "a_prefix_with_special_characters",
+    "result": "ok",
+    "seconds": 7
+   },
+   {
+    "test": "a_reader_that_refreshes_too_slowly_does_not_start",
+    "result": "ok",
+    "seconds": 2
+   },
+   {
+    "test": "a_big_file_goes_up_in_parts",
+    "result": "ok",
+    "seconds": 8
+   },
+   {
+    "test": "a_lost_answer_of_the_same_manifest_is_found",
+    "result": "not run: a fault test needs a plain http endpoint"
+   },
+   {
+    "test": "a_lost_answer_is_not_an_upload",
+    "result": "not run: a fault test needs a plain http endpoint"
+   },
+   {
+    "test": "a_lost_renewal_is_not_an_upload",
+    "result": "not run: a fault test needs a plain http endpoint"
+   },
+   {
+    "test": "a_stop_after_a_lost_answer_says_what_is_in_the_bucket",
+    "result": "not run: a fault test needs a plain http endpoint"
+   },
+   {
+    "test": "a_lost_answer_of_the_start_check",
+    "result": "not run: a fault test needs a plain http endpoint"
+   },
+   {
+    "test": "a_slow_bucket_does_not_pile_up_open_files",
+    "result": "not run: a fault test needs a plain http endpoint"
+   },
+   {
+    "test": "a_writer_cut_off_from_the_bucket",
+    "result": "not run: a fault test needs a plain http endpoint"
+   },
+   {
+    "test": "an_error_of_the_service_shows_no_url_and_no_key_id",
+    "result": "not run: a fault test needs a plain http endpoint"
+   },
+   {
+    "test": "every_request_is_counted",
+    "result": "not run: a fault test needs a plain http endpoint"
+   }
+  ],
+  "crashLoop": {
+   "acceptedWritesLostWithTheDisk": 6595,
+   "kills": 20,
+   "roundsWhereTheStoreGrew": 20,
+   "writesInTheStoreAtTheEnd": 16538
+  }
+ },
+ "step2": {
+  "exit": "0",
+  "setup": {
+   "url": "s3://magpie-s3-test-20261205-70dd16ae/magpie-ec2-20261205T0857-2ce63e/store",
+   "workersPerTransport": 4,
+   "inflightPerWorker": 4,
+   "spansPerBatch": 512,
+   "runsPerQuery": 101,
+   "nofileOfThisShell": "65535",
+   "dataSha256Prefixes": "52685f776eded145 1faf6c103e7785a3 ",
+   "step": "setup"
+  },
+  "w1Start": {
+   "startToHealthyMs": 349,
+   "step": "w1-start"
+  },
+  "sdk": {
+   "tracesChecked": 60,
+   "traces": 60,
+   "spans": 240,
+   "sendMs": 112,
+   "visibleAfterFlushMs": 546,
+   "tracesFoundPerUser": {
+    "sdk-user-proto": 20,
+    "sdk-user-json": 20,
+    "sdk-user-grpc": 20
+   },
+   "exit": 0,
+   "step": "sdk-to-w1"
+  },
+  "sdkDelete": {
+   "tracesDeleted": 60,
+   "spansDeleted": 240,
+   "step": "sdk-delete-on-w1"
+  },
+  "replay": [
+   {
+    "transport": "proto",
+    "workers": 4,
+    "spans": 270147,
+    "accepted": 270147,
+    "failedSpans": 0,
+    "batches": 530,
+    "sourceBytes": 377761304,
+    "wallMs": 11064,
+    "loopbackBytes": 366890281,
+    "spansPerSecond": 24416,
+    "sourceMBPerSecond": 34.14,
+    "loopbackMBPerSecond": 33.16,
+    "anyWorkerFailed": false,
+    "errors": {},
+    "step": "replay-proto"
+   },
+   {
+    "transport": "json",
+    "workers": 4,
+    "spans": 269507,
+    "accepted": 269507,
+    "failedSpans": 0,
+    "batches": 528,
+    "sourceBytes": 376766348,
+    "wallMs": 14106,
+    "loopbackBytes": 484962307,
+    "spansPerSecond": 19105,
+    "sourceMBPerSecond": 26.7,
+    "loopbackMBPerSecond": 34.37,
+    "anyWorkerFailed": false,
+    "errors": {},
+    "step": "replay-json"
+   },
+   {
+    "transport": "grpc",
+    "workers": 4,
+    "spans": 270328,
+    "accepted": 270328,
+    "failedSpans": 0,
+    "batches": 530,
+    "sourceBytes": 378013899,
+    "wallMs": 15572,
+    "loopbackBytes": 68855453,
+    "spansPerSecond": 17359,
+    "sourceMBPerSecond": 24.27,
+    "loopbackMBPerSecond": 4.42,
+    "anyWorkerFailed": false,
+    "errors": {},
+    "step": "replay-grpc"
+   }
+  ],
+  "replayTotal": {
+   "spans": 809982,
+   "wallMs": 40742,
+   "spansPerSecond": 19880,
+   "sourceMBPerSecond": 27.8
+  },
+  "uploaded": {
+   "allCommitsInTheBucketMsAfterTheLastSend": 9795,
+   "uploads": 7,
+   "uploadedFiles": 427,
+   "uploadedBytes": 1177247074
+  },
+  "checks": {
+   "w1": {
+    "ok": true,
+    "count": 809982,
+    "waitedForCountMs": 47,
+    "problems": [],
+    "queries": {
+     "Q1": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 7.716,
+      "p50Ms": 0.726,
+      "p99Ms": 1.898
+     },
+     "Q2": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 5.553,
+      "p50Ms": 2.521,
+      "p99Ms": 2.975
+     },
+     "Q3": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 1.762,
+      "p50Ms": 0.786,
+      "p99Ms": 1.229
+     },
+     "Q4": {
+      "right": 2020,
+      "wrong": 0,
+      "coldMs": 1.963,
+      "p50Ms": 1.258,
+      "p99Ms": 2.083
+     },
+     "Q5": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 2.964,
+      "p50Ms": 2.343,
+      "p99Ms": 2.504
+     },
+     "Q6": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 1.205,
+      "p50Ms": 0.758,
+      "p99Ms": 1.041
+     },
+     "Q7": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 2.635,
+      "p50Ms": 2.379,
+      "p99Ms": 2.998
+     },
+     "Q8": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 3.052,
+      "p50Ms": 1.81,
+      "p99Ms": 1.991
+     }
+    },
+    "export": {
+     "exported": 809982,
+     "equal": 809982,
+     "different": 0,
+     "missing": 0,
+     "notInData": 0,
+     "twice": 0,
+     "seconds": 60.629,
+     "spansPerSecond": 13360,
+     "changedByTheMapping": {
+      "input": 359775,
+      "output": 3249,
+      "tokens": 0
+     }
+    }
+   },
+   "w1-restarted": {
+    "ok": true,
+    "count": 809982,
+    "waitedForCountMs": 46,
+    "problems": [],
+    "queries": {
+     "Q1": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 5.483,
+      "p50Ms": 0.624,
+      "p99Ms": 1.36
+     },
+     "Q2": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 3.199,
+      "p50Ms": 2.019,
+      "p99Ms": 2.335
+     },
+     "Q3": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 1.304,
+      "p50Ms": 0.62,
+      "p99Ms": 0.964
+     },
+     "Q4": {
+      "right": 2020,
+      "wrong": 0,
+      "coldMs": 2.511,
+      "p50Ms": 1.097,
+      "p99Ms": 2.009
+     },
+     "Q5": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 2.64,
+      "p50Ms": 1.928,
+      "p99Ms": 2.114
+     },
+     "Q6": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 1.066,
+      "p50Ms": 0.71,
+      "p99Ms": 1.043
+     },
+     "Q7": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 2.487,
+      "p50Ms": 1.987,
+      "p99Ms": 2.406
+     },
+     "Q8": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 2.55,
+      "p50Ms": 1.452,
+      "p99Ms": 1.77
+     }
+    },
+    "export": {
+     "exported": 809982,
+     "equal": 809982,
+     "different": 0,
+     "missing": 0,
+     "notInData": 0,
+     "twice": 0,
+     "seconds": 56.94,
+     "spansPerSecond": 14225,
+     "changedByTheMapping": {
+      "input": 359775,
+      "output": 3249,
+      "tokens": 0
+     }
+    }
+   },
+   "r1": {
+    "ok": true,
+    "count": 809982,
+    "waitedForCountMs": 46,
+    "problems": [],
+    "queries": {
+     "Q1": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 1555.264,
+      "p50Ms": 0.643,
+      "p99Ms": 1.532
+     },
+     "Q2": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 351.489,
+      "p50Ms": 12.071,
+      "p99Ms": 12.667
+     },
+     "Q3": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 335.228,
+      "p50Ms": 0.657,
+      "p99Ms": 1.09
+     },
+     "Q4": {
+      "right": 2020,
+      "wrong": 0,
+      "coldMs": 513.89,
+      "p50Ms": 1.276,
+      "p99Ms": 7.171
+     },
+     "Q5": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 337.107,
+      "p50Ms": 5.04,
+      "p99Ms": 5.291
+     },
+     "Q6": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 42.41,
+      "p50Ms": 1.413,
+      "p99Ms": 1.777
+     },
+     "Q7": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 5.204,
+      "p50Ms": 4.816,
+      "p99Ms": 5.549
+     },
+     "Q8": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 79.921,
+      "p50Ms": 2.263,
+      "p99Ms": 2.459
+     }
+    },
+    "export": {
+     "exported": 809982,
+     "equal": 809982,
+     "different": 0,
+     "missing": 0,
+     "notInData": 0,
+     "twice": 0,
+     "seconds": 76.205,
+     "spansPerSecond": 10629,
+     "changedByTheMapping": {
+      "input": 359775,
+      "output": 3249,
+      "tokens": 0
+     }
+    }
+   },
+   "w2": {
+    "ok": true,
+    "count": 809982,
+    "waitedForCountMs": 51,
+    "problems": [],
+    "queries": {
+     "Q1": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 5.61,
+      "p50Ms": 0.626,
+      "p99Ms": 1.49
+     },
+     "Q2": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 3.616,
+      "p50Ms": 2.09,
+      "p99Ms": 2.546
+     },
+     "Q3": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 1.302,
+      "p50Ms": 0.639,
+      "p99Ms": 1.045
+     },
+     "Q4": {
+      "right": 2020,
+      "wrong": 0,
+      "coldMs": 2.372,
+      "p50Ms": 1.111,
+      "p99Ms": 1.994
+     },
+     "Q5": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 2.97,
+      "p50Ms": 1.93,
+      "p99Ms": 2.103
+     },
+     "Q6": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 1.121,
+      "p50Ms": 0.738,
+      "p99Ms": 0.913
+     },
+     "Q7": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 2.375,
+      "p50Ms": 1.941,
+      "p99Ms": 2.334
+     },
+     "Q8": {
+      "right": 101,
+      "wrong": 0,
+      "coldMs": 2.481,
+      "p50Ms": 1.546,
+      "p99Ms": 1.706
+     }
+    },
+    "export": {
+     "exported": 809982,
+     "equal": 809982,
+     "different": 0,
+     "missing": 0,
+     "notInData": 0,
+     "twice": 0,
+     "seconds": 57.045,
+     "spansPerSecond": 14199,
+     "changedByTheMapping": {
+      "input": 359775,
+      "output": 3249,
+      "tokens": 0
+     }
+    }
+   },
+   "r1-after-new-writer": {
+    "ok": true,
+    "count": 809982,
+    "waitedForCountMs": 46,
+    "problems": [],
+    "queries": {
+     "Q1": {
+      "right": 11,
+      "wrong": 0,
+      "coldMs": 6.96,
+      "p50Ms": 1.125,
+      "p99Ms": 1.86
+     },
+     "Q2": {
+      "right": 11,
+      "wrong": 0,
+      "coldMs": 10.024,
+      "p50Ms": 6.144,
+      "p99Ms": 9.659
+     },
+     "Q3": {
+      "right": 11,
+      "wrong": 0,
+      "coldMs": 1.316,
+      "p50Ms": 0.764,
+      "p99Ms": 1.091
+     },
+     "Q4": {
+      "right": 220,
+      "wrong": 0,
+      "coldMs": 2.954,
+      "p50Ms": 1.5,
+      "p99Ms": 2.292
+     },
+     "Q5": {
+      "right": 11,
+      "wrong": 0,
+      "coldMs": 6.048,
+      "p50Ms": 5.435,
+      "p99Ms": 5.983
+     },
+     "Q6": {
+      "right": 11,
+      "wrong": 0,
+      "coldMs": 2.254,
+      "p50Ms": 1.763,
+      "p99Ms": 2.453
+     },
+     "Q7": {
+      "right": 11,
+      "wrong": 0,
+      "coldMs": 5.221,
+      "p50Ms": 5.15,
+      "p99Ms": 5.545
+     },
+     "Q8": {
+      "right": 11,
+      "wrong": 0,
+      "coldMs": 3.487,
+      "p50Ms": 2.612,
+      "p99Ms": 2.977
+     }
+    },
+    "export": null
+   }
+  },
+  "w1Stop": {
+   "stopMs": 686,
+   "step": "w1-stop"
+  },
+  "w1Restart": {
+   "startToHealthyMs": 286,
+   "step": "w1-restart"
+  },
+  "r1Start": {
+   "startToHealthyMs": 351,
+   "step": "r1-start"
+  },
+  "followerLag": {
+   "sdkSendAndCheckOnWriterMs": 798,
+   "followerSeesNewTracesMsAfterThat": 293,
+   "delete": {
+    "tracesDeleted": 3,
+    "spansDeleted": 12
+   },
+   "followerSeesTheDeleteMsAfterIt": 10112,
+   "step": "follower-lag"
+  },
+  "w1Stop2": {
+   "stopMs": 18,
+   "step": "w1-stop-2"
+  },
+  "w2FirstTry": {
+   "exit": 1,
+   "refusedForTheLease": true,
+   "reason": "another writer may hold s3://magpie-s3-test-20261205-70dd16ae/magpie-ec2-20261205T0857-2ce63e/store: its newest manifest",
+   "step": "w2-first-try"
+  },
+  "w2ColdStart": {
+   "startToHealthyMs": 1907,
+   "tries": 7,
+   "msFromTheStopOfTheOldWriter": 63995,
+   "step": "w2-cold-start"
+  },
+  "w2Writes": {
+   "sdkSendAndCheckOnWriterMs": 800,
+   "followerSeesNewTracesMsAfterThat": 556,
+   "delete": {
+    "tracesDeleted": 3,
+    "spansDeleted": 12
+   },
+   "followerSeesTheDeleteMsAfterIt": 10091,
+   "step": "w2-writes"
+  },
+  "r1Reader": {
+   "requests": 777,
+   "fetchedBytes": 218985576,
+   "notFound": 0,
+   "retries": 0,
+   "cache": {
+    "blockBytes": 262144,
+    "blocks": 920,
+    "bytes": 218985576,
+    "evicted": 0,
+    "hits": 274341,
+    "limitBytes": 1073741824,
+    "misses": 920
+   },
+   "refreshes": 50
+  },
+  "stops": {
+   "r1": {
+    "stopMs": 81,
+    "step": "r1-stop"
+   },
+   "w2": {
+    "stopMs": 22,
+    "step": "w2-stop"
+   }
+  },
+  "localDiskBytes": {
+   "w1": 462285484,
+   "w2": 462281388,
+   "r1-cache": 219075793,
+   "step": "local-disk-bytes"
+  },
+  "bucketAtTheEnd": [
+   {
+    "folder": "manifest",
+    "objects": 24,
+    "bytes": 1837215
+   },
+   {
+    "folder": "seg",
+    "objects": 464,
+    "bytes": 1177294661
+   },
+   {
+    "folder": "probe",
+    "objects": 0,
+    "bytes": 0
+   }
+  ],
+  "s3Requests": {
+   "w1FirstRun": {
+    "tier1": 523,
+    "tier2": 3,
+    "deletes": 1,
+    "failed": 1
+   },
+   "w1SecondRun": {
+    "tier1": 32,
+    "tier2": 4,
+    "deletes": 1,
+    "failed": 1
+   },
+   "w2": {
+    "tier1": 28,
+    "tier2": 89,
+    "deletes": 1,
+    "failed": 1
+   },
+   "r1": {
+    "tier1": 52,
+    "tier2": 728,
+    "deletes": 0,
+    "failed": 0
+   },
+   "total": {
+    "tier1": 635,
+    "tier2": 824,
+    "deletes": 3,
+    "failed": 3
+   },
+   "note": "counted by each server in its status (wire). The writers: at their last look, equal to the request line each printed at its stop (journal). The reader: at its last look before its stop (a stopped reader prints no request line). wire also counts the instance-metadata requests of the role (1 PUT and 2 GET per credential fetch, object_store builder.rs uses the same connector): those are free, so the USD are an upper bound"
+  },
+  "fail": null
+ },
+ "cost": {
+  "instanceHours": 0.3289,
+  "instanceUsd": 0.1405,
+  "ebsGp3Usd": 0.0011,
+  "publicIpv4Usd": 0.0016,
+  "s3Requests": {
+   "step1Tier1": 11669,
+   "step1Tier2": 4343,
+   "step1AwsCliCalls": 22,
+   "step2Tier1": 635,
+   "step2Tier2": 824,
+   "usd": 0.0637
+  },
+  "dataTransferUsd": 0,
+  "totalUsd": 0.2069,
+  "prices": {
+   "instanceHour": 0.4271,
+   "gp3GbMonth": 0.08,
+   "ipv4Hour": 0.005,
+   "tier1": 0.000005,
+   "tier2": 4.0000000000000003e-7,
+   "hoursPerMonth": 730
+  },
+  "notIn": "S3 storage (at most 1.18 GB of step 2 for about 10 minutes: 0.023 USD per GB-month, under 0.0001 USD), the AWS CLI calls of the deploy, the fetch, the listings at the end of step 2 and the cleanup (not counted), Systems Manager Run Command (no charge)"
+ }
+}
