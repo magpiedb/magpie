@@ -17,8 +17,9 @@ name or time.
 `check` passes only when: the ref is the release tag; <dir> holds the 4 archives of this version and SHA256SUMS,
 nothing else; SHA256SUMS has one right line per archive; every archive has the layout above; every binary is of its
 platform (the CPU in the header), was built without a test feature of magpiedb (.github/release-check.sh), and, on
-Linux, has no symbol table and needs no glibc newer than 2.17, on macOS has a code signature (an arm64 program without
-one is killed at start) and runs on macOS 11.0 and newer.
+Linux, has no symbol table and needs no glibc newer than 2.17, on macOS runs on macOS 11.0 and newer and, for arm64,
+has a code signature (macOS kills an arm64 program without one; Apple's linker signs only arm64, and an x86_64 program
+needs none).
 """
 import gzip
 import hashlib
@@ -34,8 +35,9 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The name in the archive -> (the Rust target, the file format, the CPU in its header).
+ARM64_MACHO = 0x0100000C  # the CPU type of arm64 in a Mach-O header
 PLATFORMS = {
-    "macos-arm64": ("aarch64-apple-darwin", "macho", 0x0100000C),
+    "macos-arm64": ("aarch64-apple-darwin", "macho", ARM64_MACHO),
     "macos-x64": ("x86_64-apple-darwin", "macho", 0x01000007),
     "linux-x64": ("x86_64-unknown-linux-gnu", "elf", 0x3E),
     "linux-arm64": ("aarch64-unknown-linux-gnu", "elf", 0xB7),
@@ -136,7 +138,8 @@ def macho_problems(data, cputype):
         out.append("no minimum macOS version in the header")
     elif minos > MACOS_MIN:
         out.append(f"needs macOS {minos[0]}.{minos[1]}; the release promises {MACOS_MIN[0]}.{MACOS_MIN[1]}")
-    if not signed:
+    # Apple's linker signs an arm64 program (ad hoc) and not an x86_64 one; macOS runs an x86_64 program without one.
+    if not signed and cputype == ARM64_MACHO:
         out.append("no code signature (macOS kills an arm64 program without one)")
     return out
 
@@ -331,7 +334,8 @@ def self_test():
             fails += 1
             print(f"  WRONG: {what}: {'passes' if ok else 'refused: ' + '; '.join(problems)}, want {'passes' if want_ok else 'refused'}")
 
-    fakes = {p: (fake_elf(cpu) if kind == "elf" else fake_macho(cpu)) for p, (_, kind, cpu) in PLATFORMS.items()}
+    # As the real linkers make them: an arm64 program is signed, an x86_64 one is not (Apple's linker signs only arm64).
+    fakes = {p: (fake_elf(cpu) if kind == "elf" else fake_macho(cpu, signed=cpu == ARM64_MACHO)) for p, (_, kind, cpu) in PLATFORMS.items()}
     tag = f"refs/tags/v{v}"
     with tempfile.TemporaryDirectory() as t:
         def build(folder, binaries=None, version_=v):
@@ -408,6 +412,8 @@ def self_test():
         wrong("a binary that was not stripped", "linux-arm64", fake_elf(0xB7, symtab=True))
         wrong("a binary that needs macOS 13.0", "macos-arm64", fake_macho(0x0100000C, (13, 0)))
         wrong("a binary without a code signature", "macos-arm64", fake_macho(0x0100000C, signed=False))
+        expect(True, "an x86_64 macOS binary without a code signature, as Apple's linker makes it",
+               binary_problems(fake_macho(0x01000007, signed=False), "macos-x64"))
 
         # The mark of a test feature: pack takes the file (it reads only the header), check refuses it.
         marked = fakes["linux-x64"] + b"magpiedb-built-with-test-feature:pieces-default"

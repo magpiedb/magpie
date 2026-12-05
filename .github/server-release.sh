@@ -8,7 +8,8 @@
 #                                       2014; zig and cargo-zigbuild on the PATH). Symbols stripped.
 #   pack <platform> <binary> <dir>      <dir>/magpie-server-<version>-<platform>.tar.gz (.github/server-release.py)
 #   test <archive>                      `inspect` (the checks of the publish gate on this archive), then unpack it into a
-#                                       new temp folder and `smoke` the binary there
+#                                       new temp folder, check that `--version` names the version of the archive's
+#                                       name, and `smoke` the binary there
 #   smoke <binary>                      start it on a new store and ports it picks, `smoke-url`, stop it with SIGTERM
 #                                       (exit 0), start it again on the same store (the trace is still there), stop.
 #                                       Only sh, curl, sed, grep, mktemp: it also runs in an old system (CentOS 7)
@@ -18,7 +19,8 @@
 #                                       health check, check the user, `smoke-url`, stop (exit 0), start again (the store
 #                                       is kept), then the same with TLS on another port (the health check follows)
 #   sums <dir> | check <ref> <dir> | inspect <archive> | ref <ref> | version     see .github/server-release.py
-#   --self-test                         the archive cases of .github/server-release.py (no build, no server)
+#   --self-test                         the archive cases of .github/server-release.py and the `--version` cases (no
+#                                       build, no server)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
@@ -131,6 +133,15 @@ build() {
   echo "${CARGO_TARGET_DIR:-$root/target}/$target/release/magpie-server"
 }
 
+# version_check <binary> <version>: `--version` must name exactly this version ("magpie-server 0.1.0 (store ...").
+version_check() {
+  out=$("$1" --version) || fail "$1 --version failed"
+  case "$out" in
+    "magpie-server $2 "*) echo "server-release: $1 --version: $out" ;;
+    *) fail "$1 --version printed '$out', want 'magpie-server $2 (...)'" ;;
+  esac
+}
+
 test_archive() {
   a=$1
   py inspect "$a"
@@ -138,6 +149,9 @@ test_archive() {
   tar -xzf "$a" -C "$t"
   name=$(basename "$a" .tar.gz)
   bin=$t/$name/magpie-server
+  # The name is magpie-server-<version>-<os>-<cpu> (`inspect` checked it): the binary must be of that version.
+  v=${name#magpie-server-}
+  version_check "$bin" "${v%-*-*}"
   (cd "$t/$name" && smoke "$bin")
   rm -rf "$t"
 }
@@ -160,13 +174,19 @@ image_test() {
   t=$(mktemp -d)
   trap 'if [ -s "$t/cid" ]; then docker rm -f -v "$(cat "$t/cid")" > /dev/null; fi; if [ -s "$t/cid-tls" ]; then docker rm -f -v "$(cat "$t/cid-tls")" > /dev/null; fi; rm -rf "$t"' EXIT
   user=$(docker image inspect -f '{{.Config.User}}' "$image")
-  [ "$user" = magpie ] || fail "$image runs as '$user', want magpie (not root)"
+  # Numbers, not the name: Kubernetes with runAsNonRoot: true refuses an image whose user is a name.
+  [ "$user" = 10001:10001 ] || fail "$image runs as '$user', want 10001:10001 (numbers: Kubernetes runAsNonRoot refuses a name)"
   # The health check runs every 2 s here (30 s in the image): the test does not wait for nothing.
   docker run -d --cidfile "$t/cid" ${plat:+--platform "$plat"} --health-interval 2s -p 127.0.0.1::4318 "$image" > /dev/null
   cid=$(cat "$t/cid")
   health "$cid"
-  uid=$(docker exec "$cid" id -u)
-  [ "$uid" = 10001 ] || fail "the server runs as uid $uid, want 10001"
+  ids=$(docker exec "$cid" id)
+  case "$ids" in
+    "uid=10001(magpie) gid=10001(magpie) "*) ;;
+    *) fail "the server runs as '$ids', want uid=10001(magpie) gid=10001(magpie)" ;;
+  esac
+  owner=$(docker exec "$cid" stat -c %u:%g /data)
+  [ "$owner" = 10001:10001 ] || fail "/data belongs to $owner, want 10001:10001"
   url=http://$(docker port "$cid" 4318/tcp | head -1)
   smoke_url "$url"
   docker stop -t 30 "$cid" > /dev/null
@@ -193,7 +213,30 @@ image_test() {
   docker stop -t 30 "$cid" > /dev/null
   code=$(docker inspect -f '{{.State.ExitCode}}' "$cid")
   [ "$code" = 0 ] || fail "TLS: the container ended with $code after docker stop, want 0"
-  echo "server-release: image-test of $image${plat:+ ($plat)} passed (user magpie 10001, healthy, write, find, viewer, stop exit 0, restart with the data, TLS on port 8443 healthy)"
+  echo "server-release: image-test of $image${plat:+ ($plat)} passed (user 10001:10001 named magpie, /data its own, healthy, write, find, viewer, stop exit 0, restart with the data, TLS on port 8443 healthy)"
+}
+
+# The cases of the shell part: `version_check` on made-up programs (the archive cases are in server-release.py).
+self_test_sh() {
+  t=$(mktemp -d)
+  fails=0
+  prog() { printf '#!/bin/sh\n%s\n' "$2" > "$t/$1" && chmod +x "$t/$1"; }
+  expect() { # expect <ok|refused> <what> <program> <version>
+    if (version_check "$t/$3" "$4") > /dev/null 2>&1; then got=ok; else got=refused; fi
+    if [ "$got" = "$1" ]; then echo "  ok: $2 ($got)"; else echo "  WRONG: $2: $got, want $1"; fails=$((fails + 1)); fi
+  }
+  prog right 'echo "magpie-server 0.1.0 (store format 14, GenAI mapping v2)"'
+  prog other 'echo "magpie-server 9.9.9 (store format 14, GenAI mapping v2)"'
+  prog longer 'echo "magpie-server 0.1.01 (store format 14, GenAI mapping v2)"'
+  prog broken 'exit 1'
+  echo "server-release: self-test of --version"
+  expect ok "--version names the version of the archive" right 0.1.0
+  expect refused "--version names another version" other 0.1.0
+  expect refused "--version names a version that only starts the same" longer 0.1.0
+  expect refused "--version fails" broken 0.1.0
+  rm -rf "$t"
+  [ "$fails" = 0 ] || fail "SELF-TEST FAILED ($fails)"
+  echo "server-release: self-test of --version passed"
 }
 
 case "${1:-}" in
@@ -203,6 +246,6 @@ case "${1:-}" in
   smoke-url) [ $# = 2 ] || fail "usage: smoke-url <url>"; smoke_url "$2" ;;
   image-test) [ $# -ge 2 ] && [ $# -le 3 ] || fail "usage: image-test <image> [<platform>]"; image_test "$2" "${3:-}" ;;
   pack | sums | check | inspect | ref | version) py "$@" ;;
-  --self-test) py self-test ;;
-  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  --self-test) py self-test && self_test_sh ;;
+  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

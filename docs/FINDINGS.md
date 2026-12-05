@@ -6944,18 +6944,18 @@ Not in it: S3 storage (at most 1.18 GB for about 10 minutes: under 0.0001 USD at
 - The first try of step 2 stopped before any server ran: a fault of the test script (its `PATH` had no `/usr/sbin`, so `useradd` was missing and systemd could not start the server as its user: status 217/USER). Fixed and run again on an empty prefix; `attempt-1-user-run.jsonl`.
 - Not tested here: a renewal of the role's keys; ECS, EKS; SSE-KMS; a versioned bucket; the read-only policy of section 7 alone; a writer and a reader on two machines (here the network between them was the machine itself); the cleanup during step 2; Q12 to Q23; `heavy` and the real data sets; a load of many hours. One run of each step: no spread is known.
 
-## F<number at merge>. `magpie-server` downloads: the release archives and the Docker image, built the release way, run on macOS arm64, Linux arm64 (CentOS 7) and arm64 Docker
+## F<number at merge>. `magpie-server` downloads: the release archives and the Docker image, built the release way, run on macOS arm64, macOS x64 (Rosetta 2), Linux arm64 (CentOS 7) and arm64 Docker
 
-Date: 2026-12-05. Branch `t3/server-release-downloads` merged with main at `5b8437f`. One Mac (Apple M5, Rust 1.99.1); Docker Desktop 29.2.1 with 4 CPUs and 6 GB. Every step is a command of `.github/server-release.sh`, the script that the workflow `server-release` runs (launch item 14a). Raw: `results/server-release-14a/recheck-5b8437f.txt`.
+Date: 2026-12-05. Branch `t3/server-release-downloads` merged with main at `5b8437f`. One Mac (Apple M5, Rust 1.99.1); Docker Desktop 29.2.1 with 4 CPUs and 6 GB. Every step is a command of `.github/server-release.sh`, the script that the workflow `server-release` runs (launch item 14a). Raw: `results/server-release-14a/recheck-5b8437f.txt`; the macOS x64 column and the fixes after the review: `results/server-release-14a/review-fixes.txt`.
 
-**In plain words.** The server can ship as ready-made downloads and as an image. The macOS arm64 archive runs from a new folder; the Linux arm64 archive (built for glibc 2.17) runs in CentOS 7, a system of 2014; the arm64 image runs as a user without rights, passes its health check (also with TLS on another port) and keeps its data across a restart. Linux x64, macOS x64 and the amd64 image are built only by the workflow on GitHub, which has never run: they are not proved yet.
+**In plain words.** The server can ship as ready-made downloads and as an image. The macOS arm64 archive runs from a new folder, and so does the macOS x64 archive (with Rosetta 2 on this arm64 Mac); the Linux arm64 archive (built for glibc 2.17) runs in CentOS 7, a system of 2014; the arm64 image runs as a user without rights, passes its health check (also with TLS on another port) and keeps its data across a restart. Linux x64 and the amd64 image are built only by the workflow on GitHub, which has never run: they are not proved yet.
 
-| | macOS arm64 | Linux arm64 |
-|---|---|---|
-| binary, symbols stripped | 22,440,608 bytes | 23,686,368 bytes |
-| archive (`.tar.gz`: the binary, `LICENSE`, `README.md`) | 9,715,848 bytes | 10,626,111 bytes |
-| oldest system it needs (checked by `pack` in the file's header) | macOS 11.0, a code signature present | glibc 2.17: the only glibc version it names |
-| run from the archive: start, `/healthz`, write a trace (OTLP/JSON), find it by text and by the failed tool call, the viewer at `/`, SIGTERM, start again with the data, SIGTERM | pass, exit 0 each (`test`) | pass in `centos:7` (glibc 2.17), exit 0 each (`smoke`) |
+| | macOS arm64 | macOS x64 (after the review, see below) | Linux arm64 |
+|---|---|---|---|
+| binary, symbols stripped | 22,440,608 bytes | 25,091,696 bytes | 23,686,368 bytes |
+| archive (`.tar.gz`: the binary, `LICENSE`, `README.md`) | 9,715,848 bytes | 10,950,173 bytes | 10,626,111 bytes |
+| oldest system it needs (checked by `pack` in the file's header) | macOS 11.0, a code signature present | macOS 11.0, no code signature (Apple's linker signs only arm64; macOS runs an x86_64 program without one) | glibc 2.17: the only glibc version it names |
+| run from the archive: start, `/healthz`, write a trace (OTLP/JSON), find it by text and by the failed tool call, the viewer at `/`, SIGTERM, start again with the data, SIGTERM | pass, exit 0 each (`test`) | pass with Rosetta 2, exit 0 each (`test`) | pass in `centos:7` (glibc 2.17), exit 0 each (`smoke`) |
 
 | arm64 image | the release way (`--build-arg BINARY=release`: the binary of the archive above) | built from the sources (`docker build .`) |
 |---|---|---|
@@ -6969,4 +6969,12 @@ On the same merge: `cargo check --workspace --all-targets` with no error; `cargo
 
 Before the merge (main at `11836ff`, 2026-12-04) the same steps passed with a smaller binary: macOS arm64 20,532,784 bytes, Linux arm64 21,776,160; images 44.5 and 46.5 MB. Main's changes of 2026-12-04 and 05 (the viewer v2 is now in the binary, among others) added 1.9 MB to each binary; not split by change.
 
-**Limits.** One machine. The Linux arm64 binary here was cross-built on macOS with `cargo zigbuild` 0.24.1 and zig 0.17.1; the workflow builds it with the same tools on an arm64 Linux runner. Not built here: Linux x64, macOS x64, the amd64 image (their first proof is a dry run of the workflow on GitHub, `docs/RELEASE.md` step 6). No upload and no push were made; the workflow itself never ran. The macOS binaries are not signed with an Apple Developer ID: a browser download is refused until its quarantine mark is removed (`crates/server/dist/README.md`). The server has no `--version` flag: the version is only in the archive's name and README. No time is claimed.
+**After the review of `8f9f890` (2026-12-05).** Three fixes, each with a check that failed first (raw: `results/server-release-14a/review-fixes.txt`):
+
+- `pack` and `check` wanted a code signature in every macOS binary, so the macOS x64 archive was always refused and the workflow could never publish. Apple's linker signs only arm64, and macOS runs an x86_64 program without a signature. Now only arm64 needs one. The real x64 binary of this branch: refused by the old rule, accepted by the new one; its archive passes `test` with Rosetta 2 (the macOS x64 column above).
+- `test` now checks that `--version` prints the version of the archive's name (`magpie-server 0.1.0 (store format 14, GenAI mapping v2)`). The self-test refuses another version, `0.1.01` and a program that fails. The macOS arm64 and x64 archives pass.
+- The image runs as `USER 10001:10001` (numbers; the name `magpie` stays in `/etc/passwd`): Kubernetes with `runAsNonRoot: true` refuses a user name. `image-test` now wants the numbers: the image of `8f9f890` is refused (`runs as 'magpie'`); the new arm64 release image passes every step (45.8 MB, 192 MB on disk), and `docker run <image> --version` prints the version.
+
+The self-test after the fixes: 36 cases of the archives and 4 of `--version`, all pass.
+
+**Limits.** One machine. The Linux arm64 binary here was cross-built on macOS with `cargo zigbuild` 0.24.1 and zig 0.17.1; the workflow builds it with the same tools on an arm64 Linux runner. Not built here: Linux x64, the amd64 image (their first proof is a dry run of the workflow on GitHub, `docs/RELEASE.md` step 6). The macOS x64 archive ran with Rosetta 2 on this arm64 Mac, not on an Intel Mac; it was built with the same command as on the `macos-15-intel` runner. No upload and no push were made; the workflow itself never ran. The macOS binaries are not signed with an Apple Developer ID: a browser download is refused until its quarantine mark is removed (`crates/server/dist/README.md`). Items of the review that have no known way to fail on a normal path are in Linear ANU-81, not fixed here: a dry run of the image push, the self-test in `ci.yml`, `persist-credentials: false`, base images pinned by digest, the exit code of `build` in the workflow, the image tags of a second release before its draft is published, `keygen` in the image. No time is claimed.

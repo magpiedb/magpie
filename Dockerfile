@@ -24,14 +24,17 @@ FROM debian:trixie-slim
 # ca-certificates: --s3 on an https endpoint checks the certificate against the system's roots. It brings openssl,
 # which the health check uses when the server has TLS.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 10001 --home-dir /data magpie && mkdir /data && chown magpie /data
+ && groupadd --system --gid 10001 magpie && useradd --system --uid 10001 --gid 10001 --home-dir /data magpie \
+ && mkdir /data && chown 10001:10001 /data
 COPY --from=binary /magpie-server /usr/local/bin/magpie-server
 COPY crates/server/dist/healthcheck.sh /usr/local/bin/magpie-healthcheck
 LABEL org.opencontainers.image.title="magpie-server" \
       org.opencontainers.image.description="Magpie, a trace store for AI agents: OpenTelemetry in, JSON queries out" \
       org.opencontainers.image.source="https://github.com/intojhanurag/magpie" \
       org.opencontainers.image.licenses="Apache-2.0"
-USER magpie
+# Numbers, not the name: Kubernetes with runAsNonRoot: true refuses an image whose user is a name (it cannot tell that
+# the name is not root). The name magpie stays in /etc/passwd for `id` and `ls -l`.
+USER 10001:10001
 VOLUME /data
 EXPOSE 4318 4317
 # GET /healthz on the HTTP port (it follows --http-addr and --tls-cert: crates/server/dist/healthcheck.sh).

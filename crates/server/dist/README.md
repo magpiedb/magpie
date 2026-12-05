@@ -13,7 +13,7 @@ This archive holds `magpie-server` (the program), `LICENSE` (Apache-2.0) and thi
 - `./traces` is the store: one folder with all the data. The server makes it.
 - It listens on `127.0.0.1` only: OTLP over HTTP, the query API and the viewer on <http://127.0.0.1:4318/>, OTLP over gRPC on `127.0.0.1:4317`.
 - Your app sends its traces with `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`.
-- Ctrl-C stops it and closes the store. `./magpie-server --help` shows every flag.
+- Ctrl-C stops it and closes the store. `./magpie-server --help` shows every flag; `./magpie-server --version` prints its version and the store format it reads and writes.
 
 ## Next
 

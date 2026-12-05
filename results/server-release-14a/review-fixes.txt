@@ -1,0 +1,79 @@
+# magpie-server downloads: the 3 fixes after the review of 8f9f890 (2026-12-05), on one Mac (Apple M5, Rust 1.99.1, Docker Desktop 29.2.1 with 4 CPUs and 6 GB).
+# Branch t3/server-release-downloads, 8f9f890 + the fixes (the commit that adds this file). Paths are cut to <worktree>, <out> and <tmp>.
+# Each fix: the check fails first (before the fix), then passes.
+
+## Fix 1: an x86_64 macOS binary has no code signature (Apple's linker signs only arm64)
+$ .github/server-release.sh --self-test   # self-test with the fake x64 file unsigned, the OLD rule
+server-release: <tmp>/good-macos-x64.bin is not a release binary of macos-x64: no code signature (macOS kills an arm64 program without one)
+server-release: self-test with the version 0.1.0 of magpie-server
+exit 1
+
+$ .github/server-release.sh build macos-x64   # MACOSX_DEPLOYMENT_TARGET=11.0, symbols stripped
+<worktree>/target/x86_64-apple-darwin/release/magpie-server
+exit 0   (the first run printed the same path and then exit 1: the script was changed while it ran, for fix 2; the same command again: exit 0, the same bytes)
+$ file; ls -l; codesign -dv; vtool -show-build
+target/x86_64-apple-darwin/release/magpie-server: Mach-O 64-bit executable x86_64
+-rwxr-xr-x@ 1 <user> <group> 25091696 Dec  5 15:21 target/x86_64-apple-darwin/release/magpie-server
+target/x86_64-apple-darwin/release/magpie-server: code object is not signed at all
+    minos 11.0
+      sdk 26.2
+$ binary_problems(<binary>, "macos-x64") of the OLD server-release.py
+['no code signature (macOS kills an arm64 program without one)']
+exit 1
+$ binary_problems(<binary>, "macos-x64") of the NEW server-release.py
+no problem
+exit 0
+$ .github/server-release.sh pack macos-x64 <binary> <out>
+server-release: <out>/magpie-server-0.1.0-macos-x64.tar.gz (10,950,173 bytes, sha256 3ed21eef6d023ecb5c0cba91d773c01a974d0b245253bbbaacf1351f9f6b8fde)
+exit 0
+$ .github/server-release.sh test <out>/magpie-server-0.1.0-macos-x64.tar.gz   # x86_64 on an arm64 Mac: Rosetta 2
+server-release: <out>/magpie-server-0.1.0-macos-x64.tar.gz: the layout, the binary's platform, strip and system version, no test feature: ok
+server-release: <tmp>/magpie-server-0.1.0-macos-x64/magpie-server --version: magpie-server 0.1.0 (store format 14, GenAI mapping v2)
+server-release: http://127.0.0.1:59470: healthz ok, trace stored, found by text and by the failed tool call, viewer 200
+server-release: smoke of <tmp>/magpie-server-0.1.0-macos-x64/magpie-server passed (start, write, find, viewer, stop, restart with the data, stop; exit 0 each)
+exit 0
+
+## Fix 2: test checks that --version names the version of the archive
+$ .github/server-release.sh --self-test   # the new --version cases, before version_check matched the real output
+server-release: self-test of --version
+  WRONG: --version names the version of the archive: refused, want ok
+  ok: --version names another version (refused)
+  ok: --version names a version that only starts the same (refused)
+  ok: --version fails (refused)
+server-release: SELF-TEST FAILED (1)
+exit 1
+$ .github/server-release.sh --self-test   # after the fixes
+40 cases ok (36 of the archives, 4 of --version), 0 WRONG
+server-release: self-test with the version 0.1.0 of magpie-server
+server-release: self-test of the archives passed
+server-release: self-test of --version
+server-release: self-test of --version passed
+exit 0
+$ .github/server-release.sh pack macos-arm64 ...; .github/server-release.sh test <out>/magpie-server-0.1.0-macos-arm64.tar.gz
+server-release: <out>/magpie-server-0.1.0-macos-arm64.tar.gz (9,715,887 bytes, sha256 997f1ba14628e760581cc61468c7bd310b3a7e4bdf69b11685712975d092de3d)
+server-release: <out>/magpie-server-0.1.0-macos-arm64.tar.gz: the layout, the binary's platform, strip and system version, no test feature: ok
+server-release: <tmp>/magpie-server-0.1.0-macos-arm64/magpie-server --version: magpie-server 0.1.0 (store format 14, GenAI mapping v2)
+server-release: http://127.0.0.1:59380: healthz ok, trace stored, found by text and by the failed tool call, viewer 200
+server-release: smoke of <tmp>/magpie-server-0.1.0-macos-arm64/magpie-server passed (start, write, find, viewer, stop, restart with the data, stop; exit 0 each)
+exit 0
+
+## Fix 3: the image's user is the numbers 10001:10001 (Kubernetes runAsNonRoot refuses a name)
+$ .github/server-release.sh build linux-arm64   # cargo zigbuild 0.24.1, zig 0.17.1
+exit 0
+$ .github/server-release.sh pack linux-arm64 ...
+server-release: <out>/magpie-server-0.1.0-linux-arm64.tar.gz (10,626,167 bytes, sha256 33beb644a0590d10cf96572610530ad4c5b8fdd6ded1b5aca5f770f36d38ca42)
+exit 0
+$ docker build -f <the Dockerfile of 8f9f890> --build-arg BINARY=release -t magpie-server:fix-before .   # exit 0
+$ .github/server-release.sh image-test magpie-server:fix-before   # the new check on the OLD image (USER magpie)
+server-release: magpie-server:fix-before runs as 'magpie', want 10001:10001 (numbers: Kubernetes runAsNonRoot refuses a name)
+exit 1
+$ docker build --build-arg BINARY=release -t magpie-server:fix-after .   # exit 0
+IMAGE                     ID             DISK USAGE   CONTENT SIZE   EXTRA
+magpie-server:fix-after   cc505e7659eb        192MB         45.8MB
+$ .github/server-release.sh image-test magpie-server:fix-after
+server-release: http://127.0.0.1:60436: healthz ok, trace stored, found by text and by the failed tool call, viewer 200
+server-release: image-test of magpie-server:fix-after passed (user 10001:10001 named magpie, /data its own, healthy, write, find, viewer, stop exit 0, restart with the data, TLS on port 8443 healthy)
+exit 0
+$ docker run --rm magpie-server:fix-after --version
+magpie-server 0.1.0 (store format 14, GenAI mapping v2)
+exit 0
