@@ -1,0 +1,764 @@
+[
+ {
+  "step": "gate 4",
+  "n": "G1",
+  "bug": "a dead document is given as an answer",
+  "planted": false,
+  "why": "no code: every reader of an answer skips a deleted document itself (Tantivy's collectors and the count of a union by the alive bit set of the segment, `export::open_segment`, `store::each_live`), and A, B, C and D take live spans only; the count by the lengths of two lists (`Word`) was never reached (a text is a union of its input and output search, whose count Tantivy makes) and is gone",
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "G2",
+  "bug": "the state of a merged segment says in order when it is not",
+  "planted": false,
+  "why": "no code: the store has no state 'in order' (D182): D finds the owner of a piece in the map of its trace and hour, never by a binary search in a segment",
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "G3",
+  "bug": "the largest end of a run is taken from the column header: the largest start of the header is taken as the end of the numbers a segment owns",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            own = Some(own.map_or((r.start, r.end), |(a, b)| (a.min(r.start), b.max(r.end))));",
+    "planted": "            own = Some(own.map_or((r.start, cut::run_of(p.max_value()).start), |(a, b)| (a.min(r.start), b.max(cut::run_of(p.max_value()).start))));"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "an_owner_text_of_two_runs",
+    "dead_owners_and_dead_pointers"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "pointers": [
+    "two_copies_of_one_span_id_and_an_upsert"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"r290xw1 r290xw2 r290xw3 r290xw4 r290xw5 r290xw6\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environ",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"daw30 daw31 daw32 daw33 daw34 daw35 daw36 daw37 daw38 daw39\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: N",
+   "crates/core/tests/model.rs:4026:13: seed 5001 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 61000000, ",
+   "crates/core/tests/model.rs:4026:13: seed 5014 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Disk, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexi",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "crates/core/tests/pointers.rs:106:13: two copies: `count Phrase(\"aw2 aw3\")` differs at byte 3 (5 and 5 bytes): \"Ok(1)\" and \"Ok(2)\""
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "G4",
+  "bug": "the bits of a new segment are not made: the bits of the numbers that the first segment points to are taken for every segment",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "self.reader().part(seg.segment_id(), BITS,",
+    "planted": "self.reader().part(self.searcher.segment_readers()[0].segment_id(), BITS,"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "a_lease_over_a_commit_that_replaces_the_searcher",
+    "the_fast_search_answers_as_the_scan_and_the_control"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "pointers": [
+    "a_chat_reads_back_and_holds_the_invariants"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"b0a2w34 b0a2w35 b0a2w36 b0a2w37 b0a2w38 b0a2w39 b0q3w0 b0q3w1 b0q3w2 b0q3w3 b0q3w4 b0q3w5\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"t0q0w5 t0q0w6 t0q0w7\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_",
+   "crates/core/tests/model.rs:4026:13: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:4026:13: seed 5005 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 61000000, indexing",
+   "crates/core/tests/model.rs:4026:13: seed 5007 cfg Cfg { big_numbers: true, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 1000, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:3764:9: seed 5004 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "crates/core/tests/pointers.rs:106:13: after the commits: `count Phrase(\"t0q0w5 t0q0w6 t0q0w7\")` differs at byte 3 (5 and 5 bytes): \"Ok(3)\" and \"Ok(8)\""
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "G5",
+  "bug": "C is asked for a phrase of 10 positions (and more)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            Kind::Phrase if part.len <= STITCH_PHRASE => {",
+    "planted": "            Kind::Phrase if part.len <= STITCH_PHRASE + 20 => {"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "a_phrase_of_10_positions_is_not_looked_for_in_the_stitches",
+    "an_owner_text_of_two_runs",
+    "the_places_of_a_word_in_an_owner_are_reserved"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"sbw7 yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "crates/core/tests/fast.rs:712:5: D tested and found P: [0, 6, 0, 0, 0, 0, 0, 5, 0, 12, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 10, 0]",
+   "crates/core/tests/fast.rs:826:5: D tested the pointer: [0, 1, 0, 0, 0, 0, 0, 5, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0]"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "G6",
+  "bug": "`Within` has letters before a prefix",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "crate::contains::pattern(&part.words[0].1, contains, true)",
+    "planted": "crate::contains::pattern(&part.words[0].1, true, true)"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/model.rs:4026:13: seed 5012 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 268435456, writer_heap_bytes: 1600",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "G7",
+  "bug": "two words at one position are joined into one requirement: one word for each offset of the phrase",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "        let words: Vec<(u32, String)> = words.iter().map(|(p, w)| ((p - first) as u32, w.clone())).collect();",
+    "planted": "        let mut words: Vec<(u32, String)> = words.iter().map(|(p, w)| ((p - first) as u32, w.clone())).collect();\n        words.dedup_by_key(|w| w.0);"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-0.27.0/src/query/phrase_query/phrase_query.rs:49:9: A phrase query is required to have strictly more than one term.",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "G8",
+  "bug": "a piece number is cut to 32 bits: the list of r_piece of a number that B looks up",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "Term::from_field_u64(self.fs.r_piece, lo)",
+    "planted": "Term::from_field_u64(self.fs.r_piece, lo as u32 as u64)"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "pointers": [
+    "piece_numbers_above_u32"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/pointers.rs:106:13: numbers above u32: `count Phrase(\"t0a2w59 t0q3w0\")` differs at byte 3 (5 and 5 bytes): \"Ok(2)\" and \"Ok(3)\""
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "G9",
+  "bug": "a part that does not fit is dropped with no scan: a phrase whose part or cell does not fit answers nothing in its segment",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            Kind::Phrase => self.phrase(seg)?.map(|d| docs(d, boost)),",
+    "planted": "            Kind::Phrase => Some(docs(self.phrase(seg)?.unwrap_or_else(|| BitSet::with_max_value(seg.max_doc())), boost)),"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "a_query_that_falls_back_after_it_filled_cells",
+    "a_source_segment_over_the_budget",
+    "parallel_segment_fallback_releases_query_leases",
+    "two_searches_under_one_budget"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:525:5: assertion `left == right` failed",
+   "crates/core/tests/fast.rs:448:5: assertion `left == right` failed",
+   "crates/core/tests/fast.rs:606:9: assertion `left == right` failed",
+   "crates/core/tests/fast.rs:418:5: assertion `left == right` failed"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "G10",
+  "bug": "Y is scanned in place of X: a segment that falls back is answered by the scan of another segment of the searcher",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/scan.rs",
+    "code": "                    if let Some(s) = fast.answer(seg, boost)? {\n                        return Ok(Some(s));\n                    }\n",
+    "planted": "                    if let Some(s) = fast.answer(seg, boost)? {\n                        return Ok(Some(s));\n                    }\n                    if let Some(y) = self.searcher.as_ref().and_then(|s| s.segment_readers().iter().find(|y| y.segment_id() != seg.segment_id())) {\n                        let c = self.candidates(y)?;\n                        return Ok(Some(self.scan(y, c, boost)?));\n                    }\n"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "a_source_segment_over_the_budget",
+    "parallel_segment_fallback_releases_query_leases",
+    "two_searches_under_one_budget"
+   ],
+   "pieces": [
+    "the_scan_reads_each_cut_text_whole"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:448:5: assertion `left == right` failed",
+   "crates/core/tests/fast.rs:606:9: assertion `left == right` failed",
+   "crates/core/tests/fast.rs:418:5: assertion `left == right` failed",
+   "crates/core/tests/pieces.rs:1542:5: assertion `left == right` failed: the fast search has no room: the scan reads the texts with a pointer"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "G11",
+  "bug": "a part that the cache dropped is no longer counted while a query holds it: the cache drops held parts too, and takes their bytes off the count",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                Slot::Ready(p, t, b) if Arc::strong_count(p) == 1 => Some((*t, *k, *b)),",
+    "planted": "                Slot::Ready(p, t, b) => Some((*t, *k, if Arc::strong_count(p) == 1 { 0 } else { *b })),"
+   },
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            c.map.remove(&key);\n            self.count(DROPPED, 1);",
+    "planted": "            c.map.remove(&key);\n            self.used.fetch_sub(bytes, Relaxed);\n            self.count(DROPPED, 1);"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "two_searches_under_one_budget"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:364:5: assertion `left == right` failed: a third search next to two held: the count of the budget is not the sum of what is alive: [(\"segment\", 80, 80), (\"columns\", 65088, 65088), (\"cell\", 8, 8), (\"cell\", 8, 8), (\"cell\", 8, 8), (\"cell\", 8, 8), (\"b"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "G12",
+  "bug": "the words list reserves the bytes of the word list on disk: once, 4 bytes a word of the words field, and nothing as the list grows",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    let Some(lease) = state.reserve(std::mem::size_of::<Words>()) else { return Ok(None) };",
+    "planted": "    let Some(lease) = state.reserve(std::mem::size_of::<Words>() + seg.inverted_index(fs.w[which])?.terms().num_terms() as usize * 4) else { return Ok(None) };"
+   },
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "        if !room(state, &mut w.lease, &mut w.bytes, key.len()) || !room(state, &mut w.lease, &mut w.ends, 1) {",
+    "planted": "        if false {"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "compressed_dictionary_reservation_counts_live_capacity"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:483:5: the reservation counts what the list allocated: (\"words\", 3968, 212992)"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "G13",
+  "bug": "a query waits while it holds cells: with no room in its search it waits (90 s) for room",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            let Some((_, y)) = victim.min_by_key(|v| v.0) else { return false };",
+    "planted": "            let Some((_, y)) = victim.min_by_key(|v| v.0) else {\n                drop(m);\n                std::thread::sleep(std::time::Duration::from_secs(90));\n                return false;\n            };"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "a_query_that_falls_back_after_it_filled_cells",
+    "parallel_segment_fallback_releases_query_leases"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:520:13: the query waited for one minute",
+   "crates/core/tests/fast.rs:601:17: the query waited for one minute"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "G14",
+  "bug": "the rule of every span of `Word` takes the lengths of the two lists as every span when they are one short",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "let out: Box<dyn Scorer> = match n == seg.max_doc() {",
+    "planted": "let out: Box<dyn Scorer> = match n + 1 >= seg.max_doc() {"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "a_word_in_every_span",
+    "dead_owners_and_dead_pointers"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "pointers": [
+    "crossing_trace_cache_limit"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Words(\"ew7\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from:",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Words(\"dbw3\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from",
+   "crates/core/tests/model.rs:3764:9: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:4026:13: seed 5008 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 16000000, inde",
+   "crates/core/tests/model.rs:4026:13: seed 5013 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 61000000, indexing",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "crates/core/tests/pointers.rs:106:13: after the trace left the cache: `count Words(\"pw7\")` differs at byte 3 (5 and 5 bytes): \"Ok(2)\" and \"Ok(1)\""
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "E1",
+  "bug": "1e-no-search-in-the-stitches",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": ".filter(|_| info.has_x[self.which])",
+    "planted": ".filter(|_| false)"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "a_phrase_of_10_positions_is_not_looked_for_in_the_stitches",
+    "a_pointer_text_with_an_empty_w"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "pointers": [
+    "two_owners_with_numbers_that_follow_each_other"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"snw15 snw16 snw17 snw18 snw19 sbw0 sbw1 sbw2 sbw3\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, envir",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"ew37 ew38 ew39 ew39 ew38\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, ",
+   "crates/core/tests/model.rs:4026:13: seed 5001 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 61000000, ",
+   "crates/core/tests/model.rs:4026:13: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:4026:13: seed 5012 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 268435456, writer_heap_bytes: 1600",
+   "crates/core/tests/model.rs:4026:13: seed 5019 cfg Cfg { big_numbers: true, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 16000000, i",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "crates/core/tests/pointers.rs:106:13: two owners with numbers that follow each other: `count Phrase(\"gw962 gw8881\")` differs at byte 3 (5 and 5 bytes): \"Ok(0)\" and \"Ok(1)\""
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "E2",
+  "bug": "1e-stitches-of-the-input-only",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": ".filter(|_| info.has_x[self.which])",
+    "planted": ".filter(|_| info.has_x[self.which] && self.which == 0)"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/model.rs:4026:13: seed 5001 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 61000000, ",
+   "crates/core/tests/model.rs:4026:13: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:4026:13: seed 5012 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 268435456, writer_heap_bytes: 1600",
+   "crates/core/tests/model.rs:4026:13: seed 5019 cfg Cfg { big_numbers: true, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 16000000, i",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "E3",
+  "bug": "1e-pieces-of-a-match-in-the-input-only: B reads the cells of the input of each segment Y only",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                for ywhich in 0..2 {",
+    "planted": "                for ywhich in 0..1 {"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/model.rs:4026:13: seed 5003 cfg Cfg { big_numbers: true, drop_pct: 15, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:4026:13: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:4026:13: seed 5007 cfg Cfg { big_numbers: true, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 1000, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:4026:13: seed 5010 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "E4",
+  "bug": "1e-match-in-its-first-piece: a match of a cell is the first piece it lies in",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "cell.ranges.push((nth(&own, j0), nth(&own, j1)));",
+    "planted": "cell.ranges.push((nth(&own, j0), nth(&own, j0)));"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "dead_owners_and_dead_pointers"
+   ],
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"dbw39 dcw0\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: Non",
+   "crates/core/tests/model.rs:4955:13: too few of \"spans tested against their recipes (D)\" in the stores of model_cut: 20 (floor 40)"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "E5",
+  "bug": "1e-pieces-of-the-span-s-segment: B looks for the matches of the target segment only",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                if !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {",
+    "planted": "                if yseg.segment_id() != seg.segment_id() || !yinfo.own.is_some_and(|(a, b)| a <= pointed.1 && b > pointed.0) {"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "an_owner_text_of_two_runs",
+    "an_owner_with_a_gap",
+    "dead_owners_and_dead_pointers"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "pointers": [
+    "a_long_live_run_and_a_dead_run_with_a_larger_start",
+    "two_copies_of_one_span_id_and_an_upsert"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"r290xw1 r290xw2 r290xw3 r290xw4 r290xw5 r290xw6\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environ",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"bw150 bw151 bw152 bw153 bw154\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: N",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"daw30 daw31 daw32 daw33 daw34 daw35 daw36 daw37 daw38 daw39\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: N",
+   "crates/core/tests/model.rs:4026:13: seed 5001 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 61000000, ",
+   "crates/core/tests/model.rs:4026:13: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:4026:13: seed 5005 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 61000000, indexing",
+   "crates/core/tests/model.rs:4026:13: seed 5007 cfg Cfg { big_numbers: true, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 1000, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "crates/core/tests/pointers.rs:106:13: a long run: `count Phrase(\"lw59998 lw59999\")` differs at byte 3 (5 and 5 bytes): \"Ok(1)\" and \"Ok(2)\"",
+   "crates/core/tests/pointers.rs:106:13: two copies: `count Phrase(\"aw2 aw3\")` differs at byte 3 (5 and 5 bytes): \"Ok(1)\" and \"Ok(2)\""
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "E6",
+  "bug": "1e-a-match-by-its-first-piece: B takes a span whose recipe names the first piece of the match",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "if names(&recipe, lo, hi) {",
+    "planted": "if names(&recipe, lo, lo) {"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "dead_owners_and_dead_pointers"
+   ],
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"dbw39 dcw0\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: Non",
+   "crates/core/tests/model.rs:4955:13: too few of \"spans tested against their recipes (D)\" in the stores of model_cut: 20 (floor 40)"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "E7",
+  "bug": "1e-owner-bit-by-the-first-piece: the numbers a segment owns are taken from the first piece of each run",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            own = Some(own.map_or((r.start, r.end), |(a, b)| (a.min(r.start), b.max(r.end))));",
+    "planted": "            own = Some(own.map_or((r.start, r.start + 1), |(a, b)| (a.min(r.start), b.max(r.start + 1))));"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "an_owner_text_of_two_runs"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"r290xw1 r290xw2 r290xw3 r290xw4 r290xw5 r290xw6\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environ"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4",
+  "n": "E8",
+  "bug": "1e-short-search-for-long-phrases: a phrase of 10 positions or more is searched as a short one (C, no D)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            Kind::Phrase if part.len <= STITCH_PHRASE => {",
+    "planted": "            Kind::Phrase if part.len <= STITCH_PHRASE + 20 => {"
+   },
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "        if self.part.len > STITCH_PHRASE {",
+    "planted": "        if false {"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "a_phrase_of_10_positions_is_not_looked_for_in_the_stitches",
+    "a_pointer_text_with_an_empty_w",
+    "a_query_that_falls_back_after_it_filled_cells",
+    "an_owner_text_of_two_runs",
+    "d_tests_every_word_of_the_phrase",
+    "parallel_segment_fallback_releases_query_leases",
+    "the_fast_search_answers_as_the_scan_and_the_control",
+    "the_places_of_a_word_in_an_owner_are_reserved"
+   ],
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"sbw7 yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "crates/core/tests/fast.rs:525:5: assertion `left == right` failed",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"ew30 ew31 ew32 ew33 ew34 ew35 ew36 ew37 ew38 ew39 ew39 ew38 ew37 ew36 ew35 ew34\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, na",
+   "crates/core/tests/fast.rs:712:5: D tested and found P: [0, 6, 0, 0, 0, 0, 0, 5, 0, 12, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 10, 0]",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"aw28 aw29 aw30 aw31 aw32 aw33 aw34 aw35 aw36 aw37 aw38 aw39 bw0 bw1 bw2 bw3 bw4 bw5 bw6 bw7\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_",
+   "crates/core/tests/fast.rs:826:5: D tested the pointer: [0, 1, 0, 0, 0, 0, 0, 5, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0]",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"t0q5w38 t0q5w39 t0q5w40 t0q5w41 t0q5w42 t0q5w43 t0q5w44 t0q5w45 t0q5w46 t0q5w47 t0q5w48 t0q5w49 t0a5w0 t0a5w1 t0a5w2 t0a5w3 t0a5w4 t0a5w5 t0a5w6 t0a5w7 t0a5w8 t0a5w9 t0a5w10 t0a5",
+   "crates/core/tests/fast.rs:606:9: assertion `left == right` failed",
+   "crates/core/tests/model.rs:4026:13: seed 5003 cfg Cfg { big_numbers: true, drop_pct: 15, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:4026:13: seed 5005 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 61000000, indexing",
+   "crates/core/tests/model.rs:4026:13: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:4026:13: seed 5007 cfg Cfg { big_numbers: true, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 1000, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked"
+  ],
+  "code_at": "933709e"
+ }
+]

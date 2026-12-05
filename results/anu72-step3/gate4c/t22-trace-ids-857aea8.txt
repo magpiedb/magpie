@@ -1,0 +1,170 @@
+T22 (tests/alloc_cols.rs) on 857aea8 (the review fixes of cef2d4c and the merge of main e2e8c47), 2026-12-05, a complete run that passed.
+Command: T22_PRINT=1 cargo test --release -p magpiedb --test alloc_cols -- --test-threads=2 --nocapture (SDKROOT of this Mac, CARGO_BUILD_JOBS=4, nice -n 15, through the shared slot script).
+The allocator counts the measuring thread only. Each column is opened three times; each open must fit its estimate. For the column of trace ids, the blocks that the dictionary's index counts must equal the blocks that the walk finds.
+
+running 1 test
+LOOK (0, "p_in", Some((1312, 94, 0, 1)))
+LOOK (0, "p_out", Some((1312, 94, 0, 1)))
+LOOK (0, "o_in", Some((1312, 94, 0, 1)))
+LOOK (0, "o_out", Some((1312, 94, 0, 1)))
+LOOK (0, "r_in", Some((1312, 94, 0, 1)))
+LOOK (0, "r_out", Some((1312, 94, 0, 1)))
+LOOK (0, "started_at", Some((26112, 864, 2, 0)))
+LOOK (1, "p_in", Some((1216, 92, 0, 1)))
+LOOK (1, "p_out", Some((1216, 92, 0, 1)))
+LOOK (1, "o_in", Some((1216, 92, 0, 1)))
+LOOK (1, "o_out", Some((1216, 92, 0, 1)))
+LOOK (1, "r_in", Some((1216, 92, 0, 1)))
+LOOK (1, "r_out", Some((1216, 92, 0, 1)))
+LOOK (1, "started_at", Some((13568, 472, 2, 0)))
+LOOK (2, "p_in", Some((1216, 92, 0, 1)))
+LOOK (2, "p_out", Some((1216, 92, 0, 1)))
+LOOK (2, "o_in", Some((1216, 108, 0, 2)))
+LOOK (2, "o_out", Some((1216, 92, 0, 1)))
+LOOK (2, "r_in", Some((1216, 108, 0, 2)))
+LOOK (2, "r_out", Some((1216, 92, 0, 1)))
+LOOK (2, "started_at", Some((1792, 104, 2, 0)))
+LOOK (3, "p_in", Some((1216, 92, 0, 1)))
+LOOK (3, "p_out", Some((1216, 92, 0, 1)))
+LOOK (3, "o_in", Some((1216, 92, 0, 1)))
+LOOK (3, "o_out", Some((1216, 92, 0, 1)))
+LOOK (3, "r_in", Some((1216, 92, 0, 1)))
+LOOK (3, "r_out", Some((1216, 92, 0, 1)))
+LOOK (3, "started_at", Some((1280, 88, 2, 0)))
+LOOK (4, "p_in", Some((1216, 92, 0, 1)))
+LOOK (4, "p_out", Some((1216, 92, 0, 1)))
+LOOK (4, "o_in", Some((1216, 92, 0, 1)))
+LOOK (4, "o_out", Some((1216, 92, 0, 1)))
+LOOK (4, "r_in", Some((1216, 92, 0, 1)))
+LOOK (4, "r_out", Some((1216, 92, 0, 1)))
+LOOK (4, "started_at", Some((1280, 88, 2, 0)))
+LOOK (5, "p_in", Some((1216, 92, 0, 1)))
+LOOK (5, "p_out", Some((1216, 92, 0, 1)))
+LOOK (5, "o_in", Some((1216, 92, 0, 1)))
+LOOK (5, "o_out", Some((1216, 92, 0, 1)))
+LOOK (5, "r_in", Some((1216, 92, 0, 1)))
+LOOK (5, "r_out", Some((1216, 92, 0, 1)))
+LOOK (5, "started_at", Some((1152, 84, 2, 0)))
+LOOK (6, "p_in", Some((1216, 92, 0, 1)))
+LOOK (6, "p_out", Some((1216, 92, 0, 1)))
+LOOK (6, "o_in", Some((1216, 92, 0, 1)))
+LOOK (6, "o_out", Some((1216, 92, 0, 1)))
+LOOK (6, "r_in", Some((1216, 92, 0, 1)))
+LOOK (6, "r_out", Some((1216, 92, 0, 1)))
+LOOK (6, "started_at", Some((1152, 84, 2, 0)))
+LOOK (7, "p_in", Some((1024, 80, 0, 0)))
+LOOK (7, "p_out", Some((1216, 92, 0, 1)))
+LOOK (7, "o_in", Some((1216, 108, 0, 2)))
+LOOK (7, "o_out", Some((1216, 92, 0, 1)))
+LOOK (7, "r_in", Some((1216, 108, 0, 2)))
+LOOK (7, "r_out", Some((1216, 92, 0, 1)))
+LOOK (7, "started_at", Some((1024, 80, 0, 0)))
+LOOK (8, "p_in", Some((1216, 92, 0, 1)))
+LOOK (8, "p_out", Some((1216, 92, 0, 1)))
+LOOK (8, "o_in", Some((1216, 92, 0, 1)))
+LOOK (8, "o_out", Some((1216, 92, 0, 1)))
+LOOK (8, "r_in", Some((1216, 92, 0, 1)))
+LOOK (8, "r_out", Some((1216, 92, 0, 1)))
+LOOK (8, "started_at", Some((1024, 80, 0, 0)))
+segment 0 p_in: preflight 3912, open 184 (three opens: [184, 184, 184]), estimate 1312
+segment 0 p_out: preflight 3916, open 184 (three opens: [184, 184, 184]), estimate 1312
+segment 0 o_in: preflight 3912, open 184 (three opens: [184, 184, 184]), estimate 1312
+segment 0 o_out: preflight 3916, open 184 (three opens: [184, 184, 184]), estimate 1312
+segment 0 r_in: preflight 3912, open 184 (three opens: [184, 184, 184]), estimate 1312
+segment 0 r_out: preflight 3916, open 184 (three opens: [184, 184, 184]), estimate 1312
+segment 0 started_at: preflight 3948, open 18192 (three opens: [18192, 18192, 18192]), estimate 26112
+segment 0 ended_at: preflight 3936, open 184 (three opens: [184, 184, 184]), estimate 1312
+segment 0 duration_ms: preflight 3954, open 184 (three opens: [184, 184, 184]), estimate 1312
+segment 0 input_tokens: preflight 3960, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 1 p_in: preflight 3916, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 1 p_out: preflight 3920, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 1 o_in: preflight 3916, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 1 o_out: preflight 3920, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 1 r_in: preflight 3916, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 1 r_out: preflight 3920, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 1 started_at: preflight 3952, open 9152 (three opens: [9152, 9152, 9152]), estimate 13568
+segment 1 ended_at: preflight 3940, open 4048 (three opens: [4048, 4048, 4048]), estimate 5440
+segment 1 duration_ms: preflight 3958, open 152 (three opens: [152, 152, 152]), estimate 1216
+segment 1 input_tokens: preflight 3964, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 2 p_in: preflight 3911, open 152 (three opens: [152, 152, 152]), estimate 1216
+segment 2 p_out: preflight 3915, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 2 o_in: preflight 3911, open 248 (three opens: [248, 248, 248]), estimate 1216
+segment 2 o_out: preflight 3915, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 2 r_in: preflight 3911, open 248 (three opens: [248, 248, 248]), estimate 1216
+segment 2 r_out: preflight 3915, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 2 started_at: preflight 3947, open 672 (three opens: [672, 672, 672]), estimate 1792
+segment 2 ended_at: preflight 3935, open 152 (three opens: [152, 152, 152]), estimate 1216
+segment 2 duration_ms: preflight 3953, open 152 (three opens: [152, 152, 152]), estimate 1216
+segment 2 input_tokens: preflight 3959, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 3 p_in: preflight 3910, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 3 p_out: preflight 3914, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 3 o_in: preflight 3910, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 3 o_out: preflight 3914, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 3 r_in: preflight 3910, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 3 r_out: preflight 3914, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 3 started_at: preflight 3946, open 352 (three opens: [352, 352, 352]), estimate 1280
+segment 3 ended_at: preflight 3934, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 3 duration_ms: preflight 3952, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 3 input_tokens: preflight 3958, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 4 p_in: preflight 3910, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 4 p_out: preflight 3914, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 4 o_in: preflight 3910, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 4 o_out: preflight 3914, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 4 r_in: preflight 3910, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 4 r_out: preflight 3914, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 4 started_at: preflight 3946, open 352 (three opens: [352, 352, 352]), estimate 1280
+segment 4 ended_at: preflight 3934, open 368 (three opens: [368, 368, 368]), estimate 1344
+segment 4 duration_ms: preflight 3952, open 152 (three opens: [152, 152, 152]), estimate 1216
+segment 4 input_tokens: preflight 3958, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 5 p_in: preflight 3910, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 5 p_out: preflight 3914, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 5 o_in: preflight 3910, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 5 o_out: preflight 3914, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 5 r_in: preflight 3910, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 5 r_out: preflight 3914, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 5 started_at: preflight 3946, open 312 (three opens: [312, 312, 312]), estimate 1152
+segment 5 ended_at: preflight 3934, open 368 (three opens: [368, 368, 368]), estimate 1344
+segment 5 duration_ms: preflight 3952, open 152 (three opens: [152, 152, 152]), estimate 1216
+segment 5 input_tokens: preflight 3958, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 6 p_in: preflight 3910, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 6 p_out: preflight 3914, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 6 o_in: preflight 3910, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 6 o_out: preflight 3914, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 6 r_in: preflight 3910, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 6 r_out: preflight 3914, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 6 started_at: preflight 3946, open 312 (three opens: [312, 312, 312]), estimate 1152
+segment 6 ended_at: preflight 3934, open 368 (three opens: [368, 368, 368]), estimate 1344
+segment 6 duration_ms: preflight 3952, open 152 (three opens: [152, 152, 152]), estimate 1216
+segment 6 input_tokens: preflight 3958, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 7 p_in: preflight 3908, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 7 p_out: preflight 3912, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 7 o_in: preflight 3908, open 248 (three opens: [248, 248, 248]), estimate 1216
+segment 7 o_out: preflight 3912, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 7 r_in: preflight 3908, open 248 (three opens: [248, 248, 248]), estimate 1216
+segment 7 r_out: preflight 3912, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 7 started_at: preflight 3944, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 7 ended_at: preflight 3932, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 7 duration_ms: preflight 3950, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 7 input_tokens: preflight 3956, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 8 p_in: preflight 3907, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 8 p_out: preflight 3911, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 8 o_in: preflight 3907, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 8 o_out: preflight 3911, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 8 r_in: preflight 3907, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 8 r_out: preflight 3911, open 140 (three opens: [140, 140, 140]), estimate 1216
+segment 8 started_at: preflight 3943, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 8 ended_at: preflight 3931, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 8 duration_ms: preflight 3949, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 8 input_tokens: preflight 3955, open 96 (three opens: [96, 96, 96]), estimate 1024
+segment 0 trace_id: 100000 ids, 788 blocks (788 by the index): preflight 3936, open 368 (three opens: [368, 368, 368]), estimate 2048
+segment 1 trace_id: 500 ids, 1 blocks (1 by the index): preflight 3940, open 9344 (three opens: [9344, 9344, 9344]), estimate 14592
+segment 2 trace_id: 2 ids, 1 blocks (1 by the index): preflight 3935, open 864 (three opens: [864, 864, 864]), estimate 2816
+segment 3 trace_id: 1000 ids, 9 blocks (9 by the index): preflight 3934, open 368 (three opens: [368, 368, 368]), estimate 2048
+segment 4 trace_id: 1 ids, 1 blocks (1 by the index): preflight 3934, open 288 (three opens: [288, 288, 288]), estimate 2048
+segment 5 trace_id: 1 ids, 1 blocks (1 by the index): preflight 3934, open 288 (three opens: [288, 288, 288]), estimate 2048
+segment 6 trace_id: 1 ids, 1 blocks (1 by the index): preflight 3934, open 288 (three opens: [288, 288, 288]), estimate 2048
+segment 7 trace_id: 1 ids, 1 blocks (1 by the index): preflight 3932, open 288 (three opens: [288, 288, 288]), estimate 2048
+segment 8 trace_id: 1 ids, 1 blocks (1 by the index): preflight 3931, open 288 (three opens: [288, 288, 288]), estimate 2048
+test the_preflight_and_the_open_of_a_kept_column ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.17s

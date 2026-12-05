@@ -1,0 +1,362 @@
+[
+ {
+  "step": "review g4",
+  "n": "R1",
+  "bug": "A1: the anchor index keyed by its trace hour only (not by its word)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "        let akey = (key.0, key.1, self.part.of[anchor] as u16);",
+    "planted": "        let akey = (key.0, key.1, 0u16);"
+   }
+  ],
+  "runs": [
+   "anchors",
+   "narrow",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "anchors": [
+    "each_field_tests_its_own_anchor"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/anchors.rs:118:5: 24 mismatches:"
+  ],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "review g4",
+  "n": "R2",
+  "bug": "B2: an admission reads the request count, then adds to it in a second step (check, then add)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "        match count.compare_exchange_weak(now, next, Relaxed, Relaxed) {",
+    "planted": "        match {\n            count.fetch_add(n, Relaxed);\n            Ok::<usize, usize>(now)\n        } {"
+   }
+  ],
+  "runs": [
+   "lib",
+   "admission",
+   "narrow",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "lib": [
+    "fast::admission_tests::two_admissions_never_pass_the_limit"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/fast.rs:2270:13: count 128 0: [Yes, Yes]"
+  ],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "review g4",
+  "n": "R3",
+  "bug": "B1: the positions of a word in a text with no pointer read with no room asked (the direct path)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            if !self.fw.room(m, &mut self.places[u], c.term_freq() as usize) {",
+    "planted": "            if !self.fw.room(m, &mut self.places[u], 0) {"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "fast",
+   "alloc"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "review g4",
+  "n": "R4",
+  "bug": "B1: the positions of gate 4's matcher read with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                if !room(out, l.term_freq() as usize) {",
+    "planted": "                if !room(out, 0) {"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "fast",
+   "alloc"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "review g4",
+  "n": "R5",
+  "bug": "B1: the answer list of the direct path leaves its lease behind (not counted while its scorer lives)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        let lease = m.lease.split(cands.capacity() * std::mem::size_of::<DocId>());",
+    "planted": "        let lease = m.lease.split(0);"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "fast"
+  ],
+  "caught": true,
+  "caught_by": {
+   "budget": [
+    "every_buffer_of_the_direct_path_and_the_matcher_is_reserved"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/budget.rs:145:5: 1 failures:"
+  ],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "review g4",
+  "n": "R6",
+  "bug": "B1: a cursor of the direct path opened with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "                    if !fw.grow(m, crate::fast::CURSOR_BYTES) {\n                        return Ok(Err(stop_of(m)));\n                    }\n                    let Some(c) = Cursor::open(&inv, &info, positions, blocks, &mut m.tank)?",
+    "planted": "                    let Some(c) = Cursor::open(&inv, &info, positions, blocks, &mut m.tank)?"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "fast",
+   "alloc"
+  ],
+  "caught": true,
+  "caught_by": {
+   "budget": [
+    "every_buffer_of_the_direct_path_and_the_matcher_is_reserved"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/budget.rs:145:5: 1 failures:"
+  ],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "review g4",
+  "n": "R7",
+  "bug": "B3: the offsets of a candidate's recipe read before they are paid",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "                    if !m.pay(Prim::Offsets, prim::OFFSETS) {\n                        return Ok(Err(Stop::Fuel));\n                    }\n                    m.tank.read(prim::READ_OFFSETS);\n                    let nr = r.index.value_row_ids(d).len();",
+    "planted": "                    m.tank.read(prim::READ_OFFSETS);\n                    let nr = r.index.value_row_ids(d).len();"
+   }
+  ],
+  "runs": [
+   "fuel",
+   "narrow",
+   "lib"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fuel": [
+    "no_read_before_its_charge"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fuel.rs:154:5: 100 reads before their charge, the first:"
+  ],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "review g4",
+  "n": "R8",
+  "bug": "B3: the head of a positions range read with no charge",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    if !meter.pay(crate::prim::Prim::Head, crate::prim::HEAD) {\n        return Ok(None);\n    }\n    meter.tank.read(crate::prim::READ_HEAD);",
+    "planted": "    meter.tank.read(crate::prim::READ_HEAD);"
+   }
+  ],
+  "runs": [
+   "fuel",
+   "narrow",
+   "lib"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fuel": [
+    "no_read_before_its_charge"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fuel.rs:154:5: 100 reads before their charge, the first:"
+  ],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "review g4",
+  "n": "R9",
+  "bug": "B3: the open of a blockwise-linear column charged one step a block",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            Some((2 * blocks as usize * BLOCK_BYTES, 16 + 4 * blocks, 2))",
+    "planted": "            Some((2 * blocks as usize * BLOCK_BYTES, blocks, 2))"
+   }
+  ],
+  "runs": [
+   "lib",
+   "alloc_cols",
+   "narrow"
+  ],
+  "caught": true,
+  "caught_by": {
+   "lib": [
+    "prim::tests::every_primitive_is_charged_its_work"
+   ]
+  },
+  "failed_at": [
+   "crates/core/src/prim.rs:709:9: the open of a blockwise-linear column of 59 blocks charged 123 steps, its work is 300"
+  ],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "review g4",
+  "n": "R10",
+  "bug": "B3: the text of an ordinal charged as a block of nothing (TEXT under the work of its block)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if !m.pay(Prim::Text, prim::text(content, blocks)) {",
+    "planted": "        if !m.pay(Prim::Text, prim::text(0, blocks)) {"
+   }
+  ],
+  "runs": [
+   "fuel",
+   "narrow",
+   "lib"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fuel": [
+    "the_dictionary_of_trace_ids_is_charged_its_work"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fuel.rs:123:5: TEXT charged 160 steps, the work of the largest block is 8024"
+  ],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "review g4",
+  "n": "R11",
+  "bug": "B3: the look-up of the trace-id column in the directory with no charge",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            if !m.pay(Prim::Directory, prim::directory(f::TRACE_ID.len())) {\n                return Ok(Err(Stop::Fuel));\n            }\n            m.tank.read(prim::READ_DIRECTORY);",
+    "planted": "            m.tank.read(prim::READ_DIRECTORY);"
+   }
+  ],
+  "runs": [
+   "fuel",
+   "narrow",
+   "lib"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fuel": [
+    "no_read_before_its_charge"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fuel.rs:154:5: 99 reads before their charge, the first:"
+  ],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "review g4",
+  "n": "R12",
+  "bug": "B1: the text of a trace id made with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if !fw.grow(m, content) || !fw.map_entry(",
+    "planted": "        if !fw.grow(m, 0) || !fw.map_entry("
+   }
+  ],
+  "runs": [
+   "budget",
+   "fuel",
+   "narrow",
+   "fast",
+   "alloc"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "review g4",
+  "n": "V6",
+  "bug": "MUST PASS: a cursor reserves 8 KiB (more than it needs: the answers and the stops stay right)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "pub(crate) const CURSOR_BYTES: usize = 4096;",
+    "planted": "pub(crate) const CURSOR_BYTES: usize = 8192;"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "fast",
+   "anchors"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "1649d27"
+ }
+]

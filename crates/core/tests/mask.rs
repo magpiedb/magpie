@@ -346,7 +346,7 @@ fn nothing_private_reaches_the_store() -> Result<()> {
 /// How many segments of the store have this term in the dictionary of this field (`segments_with_term` in
 /// `delete.rs`): the dictionary is an FST, so the raw search of `holding` does not see a word in it.
 fn segments_with_term(root: &Path, field: &str, value: &str) -> usize {
-    let index = tantivy::Index::open_in_dir(root).unwrap();
+    let index = magpiedb::internals::open_index(root).unwrap();
     let fld = index.schema().get_field(field).unwrap();
     let mut n = 0;
     for seg in index.searchable_segments().unwrap() {

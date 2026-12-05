@@ -1,0 +1,8 @@
+---- every_buffer_of_the_direct_path_and_the_matcher_is_reserved stdout ----
+
+thread 'every_buffer_of_the_direct_path_and_the_matcher_is_reserved' (76648740) panicked at crates/core/tests/budget.rs:132:5:
+3 failures:
+a direct budget of 16 KiB: the positions (2 x 40,000 bytes) were read with no room for them: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 2, 2, 0, 198464, 0, 1, 0]
+a search budget of 16 KiB: the matcher read 2 x 40,000 bytes of positions with no room for them: [0, 1, 0, 0, 0, 0, 0, 3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]
+the answer list of the direct path (at least 16 numbers, 64 bytes) is not counted while its scorer lives: 74792 bytes held, 74792 after
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

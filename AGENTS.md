@@ -10,6 +10,7 @@ Magpie is for any company, not for one framework (Anurag, 2026-11-29). The main 
 
 - Names (2026-11-29): the product is Magpie. In the package shops the name is `magpiedb`, because `magpie` is taken on crates.io, npm and PyPI: the Rust crate `magpiedb` (`crates/core`; before: `magpie-core`), the npm package `magpiedb` with `magpiedb-<platform>` binaries, the PyPI package `magpiedb` (`import magpiedb`). The server stays `magpie-server`. Old sections of `docs/FINDINGS.md` and files in `results/` keep the old names.
 - Plan and status: `docs/PRODUCT.md` (start here), `docs/PLAN.md` (engine decisions D1.., stop conditions).
+- Release: `docs/RELEASE.md` (only Anurag publishes). One version line: `[workspace.package]` of `Cargo.toml`, `bindings/node/package.json` and `bindings/node/npm/*/package.json`.
 - What the market needs: `docs/MARKET.md` (features of 10 products, what the store must do for each, Magpie's status, the must-have list; sources in `docs/market/`). The order of the roadmap comes from it. Update its "Magpie today" cell in the same change that ships a feature.
 - Every measurement: `docs/FINDINGS.md` (F1..), raw files in `results/`.
 - Work items: Linear, personal workspace "Anurag Ojha", team `ANU`, project "Magpie".
@@ -55,6 +56,7 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 | queries, sums, scores, the tokenizer | `crates/core/AGENTS.md`, then `crates/core/docs/agent-queries.md` |
 | pieces (ANU-72) | `crates/core/AGENTS.md`, then `crates/core/docs/agent-pieces.md` |
 | the server | `crates/server/AGENTS.md` |
+| the web viewer (`web/viewer/`, its build in `crates/server/viewer/`) | `crates/server/AGENTS.md`, section "The viewer" |
 | S3 | `crates/s3/AGENTS.md` |
 | Node, Python, Mastra, `testdata/` | `bindings/AGENTS.md` |
 | benchmarks, data sets, results | `bench/AGENTS.md` |
@@ -70,6 +72,7 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.
 - The JSON shape of every query type is in `crates/core/src/query.rs` and `session.rs` (serde attributes). A change there changes Node, the server and Python. `testdata/query-examples.json` is run by `cargo test -p magpie-server`, the Node tests and the Python tests: run all three.
 - Masking of private data (D77, `crates/core/src/mask.rs`) runs in ONE place: `Store::add` and `Store::write_scores`, before `self.record(..)` makes the log record. Never mask later, and never add a write path that does not go through these two: the log, both indexes, the summaries, the previews and the exports must only ever see masked text. Replay never masks (the records are masked), so a store opens with any policy or none.
+- Every `uses:` of `.github/workflows/` is pinned to a full commit SHA with its version as a comment (`actions/checkout@<sha> # v4.4.0`). Get the SHA with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`; an annotated tag (`object.type` `tag`) is followed with `git/tags/<sha>` to its commit.
 - When a rule changes, search every reference copy of it: `crates/core/tests/model.rs`, `stress/src/main.rs`, `bench/SPEC.md`, the package READMEs. Two helpers once changed one rule in two ways, and the crash test failed on every kill (`docs/agents/lessons.md`).
 
 ## Commands
@@ -91,9 +94,10 @@ All commands: `docs/agents/commands.md`.
 
 ```
 crates/core/        the engine
-crates/server/      magpie-server
+crates/server/      magpie-server (viewer/: the built web viewer, committed)
 crates/s3/          magpie-s3
 bindings/           Node, Python, Mastra
+web/viewer/         the web viewer of magpie-server (React, Vite; pnpm)
 bench/              benchmarks, data sets
 stress/             stress tests
 results/            raw result files. Never edit by hand.

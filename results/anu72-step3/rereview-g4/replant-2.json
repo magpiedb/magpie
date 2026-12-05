@@ -1,0 +1,273 @@
+[
+ {
+  "step": "re-review g4, the test made stronger",
+  "n": "R6",
+  "bug": "B1: a cursor of the direct path opened with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "                    if !fw.grow_cursor(m) {\n                        return Ok(Err(stop_of(m)));\n                    }\n                    let Some(c) = Cursor::open(&inv, &info, positions, blocks, &mut m.tank)?",
+    "planted": "                    let Some(c) = Cursor::open(&inv, &info, positions, blocks, &mut m.tank)?"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc_direct": [
+    "every_buffer_of_the_direct_path_is_reserved_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc_direct.rs:251:5: 639 cases over their grant, the first:"
+  ],
+  "code_at": "519958f"
+ },
+ {
+  "step": "re-review g4, the test made stronger",
+  "n": "Q3",
+  "bug": "MAJOR 1 audit: the text of the trace key copied with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "                if !fw.grow(m, t.len()) {",
+    "planted": "                if !fw.grow(m, 0) {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc_direct": [
+    "every_buffer_of_the_direct_path_is_reserved_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc_direct.rs:251:5: 227 cases over their grant, the first:"
+  ],
+  "code_at": "519958f"
+ },
+ {
+  "step": "re-review g4, the test made stronger",
+  "n": "Q4",
+  "bug": "MAJOR 1 audit: the requirements of the phrase left out of the reservation of Lists",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            .and_then(|b| b.checked_add(part.words.len().checked_mul(std::mem::size_of::<(u32, usize)>())?));",
+    "planted": "            .and_then(|b| b.checked_add(0));"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc_direct": [
+    "every_buffer_of_the_direct_path_is_reserved_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc_direct.rs:251:5: 261 cases over their grant, the first:"
+  ],
+  "code_at": "519958f"
+ },
+ {
+  "step": "re-review g4, the test made stronger",
+  "n": "Q5",
+  "bug": "MAJOR 1 audit: the frequencies of the anchor made with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if !self.fw.room(m, &mut freq, self.part.uniq.len()) {",
+    "planted": "        if !{\n            freq.reserve_exact(self.part.uniq.len());\n            true\n        } {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc_direct": [
+    "every_buffer_of_the_direct_path_is_reserved_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc_direct.rs:251:5: 22 cases over their grant, the first:"
+  ],
+  "code_at": "519958f"
+ },
+ {
+  "step": "re-review g4, the test made stronger",
+  "n": "Q6",
+  "bug": "MAJOR 1 audit: the key buffer of holds grown with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            if !self.work_room(w, id.len() - w.key.capacity()) {",
+    "planted": "            if !self.work_room(w, 0) {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "fast",
+   "alloc_direct"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "519958f"
+ },
+ {
+  "step": "re-review g4, the test made stronger",
+  "n": "Q10",
+  "bug": "the strict test: the look-up of a word's list in Lists makes a term (a buffer) with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            let c = match inv.terms().get(word.as_bytes())? {",
+    "planted": "            let c = match inv.get_term_info(&Term::from_field_text(field, word))? {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "alloc_direct"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc_direct": [
+    "every_buffer_of_the_direct_path_is_reserved_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc_direct.rs:251:5: 155 cases over their grant, the first:"
+  ],
+  "code_at": "519958f"
+ },
+ {
+  "step": "re-review g4, the test made stronger",
+  "n": "Q11",
+  "bug": "the strict test: the walk of the owner map opens its list with no cursor reserved",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            if !grow_meter_as(self, &mut w.meter, CURSOR_BYTES, Prim::RoomCursor) || !w.meter.pay(Prim::Walk, walk(info.doc_freq)) {",
+    "planted": "            if !w.meter.pay(Prim::Walk, walk(info.doc_freq)) {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "fast",
+   "alloc_direct"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc_direct": [
+    "every_buffer_of_the_direct_path_is_reserved_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc_direct.rs:251:5: 249 cases over their grant, the first:"
+  ],
+  "code_at": "519958f"
+ },
+ {
+  "step": "re-review g4, the test made stronger",
+  "n": "Q12",
+  "bug": "the strict test: the trace-id column looked up and opened with no room asked",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            if !fw.grow(m, crate::fast::LOOK_BYTES + crate::fast::READER_BYTES) {",
+    "planted": "            if !fw.grow(m, 0) {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "fuel",
+   "alloc_direct"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc_direct": [
+    "every_buffer_of_the_direct_path_is_reserved_before_it_is_made"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc_direct.rs:251:5: 101 cases over their grant, the first:"
+  ],
+  "code_at": "519958f"
+ },
+ {
+  "step": "re-review g4, the test made stronger",
+  "n": "V6",
+  "bug": "MUST PASS: a cursor reserves 8 KiB (more than it needs: the answers and the stops stay right)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "pub(crate) const CURSOR_BYTES: usize = 4096;",
+    "planted": "pub(crate) const CURSOR_BYTES: usize = 8192;"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "fast",
+   "anchors",
+   "alloc_direct"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "519958f"
+ },
+ {
+  "step": "re-review g4, the test made stronger",
+  "n": "V7",
+  "bug": "MUST PASS: Lists reserves twice what it makes (the answers and the stops stay right)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if !bytes.is_some_and(|b| fw.grow(m, b)) {",
+    "planted": "        if !bytes.is_some_and(|b| b.checked_mul(2).is_some_and(|b2| fw.grow(m, b2))) {"
+   }
+  ],
+  "runs": [
+   "budget",
+   "narrow",
+   "alloc_direct",
+   "cold_reads"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "519958f"
+ }
+]

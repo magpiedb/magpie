@@ -1,0 +1,10 @@
+---- fast::admission_tests::two_admissions_never_pass_the_limit stdout ----
+
+thread 'fast::admission_tests::two_admissions_never_pass_the_limit' (76428885) panicked at crates/core/src/fast.rs:2186:13:
+count 128 0: [Yes, Yes]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- two_workers_never_pass_the_direct_count (tests/admission.rs, the same code; its lines from the first run) ----
+thread 'two_workers_never_pass_the_direct_count' panicked at crates/core/tests/admission.rs:63:5:
+the direct count of the call reached 128 bytes, over its limit of 100
+test result: FAILED. 0 passed; 1 failed

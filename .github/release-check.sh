@@ -6,7 +6,8 @@
 # file (`testing::TEST_FEATURE_MARK`, `testing::RECORD_BLOCK_MARK`, `testing::BY_HAND_MARK`,
 # crates/core/src/store.rs). This script refuses such a file. (The tests of magpiedb itself turn
 # `test-pieces-by-hand` on with a dev-dependency of the crate on itself: that is not a release, and `--manifests`
-# allows it.)
+# allows it.) The published crate itself refuses the three features (D340: `compile_error!` without the cfg of
+# `crates/core/build.rs`, which is not in the package); `.github/package-check.sh` proves that.
 #
 #   .github/release-check.sh <file> ...     each file is a built library (.node, .so, .dylib, .dll) or a wheel (.whl).
 #                                           Exit 1 when one of them has the mark. A file that is not there: exit 2.
