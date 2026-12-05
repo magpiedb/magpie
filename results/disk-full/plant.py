@@ -2,7 +2,8 @@
 """F-FULL (a full disk: the reserve, the health, the reopen by the server). Plants one bug at a time in a scratch
 worktree of the branch, runs the tests of the bug, puts the files back. A bug is one or more edits: each replaces
 `code` with `planted` in `file`. The unchanged code must pass first, and again at the end.
-Usage: plant.py <scratch worktree> <out.jsonl>   (ONLY=3,5 for some of the bugs)
+Usage: plant.py <scratch worktree> <out.jsonl>   (ONLY=3,5 for some of the bugs; CHECK=1: no run, only a look that
+the code of every bug is still in its file, for after a merge)
 Each cargo step runs through the slot wrapper of this Mac (~/magpie-work-notes/slot.sh: one heavy job at a time for
 each helper); do NOT start the script itself through the wrapper. Nothing else may build in that worktree while it
 runs. The tests make their disk images and stores in folders of their own in the temporary folder and remove them."""
@@ -110,6 +111,11 @@ def run(names, keep=None, first=False):
 
 
 only = [int(x) for x in os.environ.get("ONLY", "").split(",") if x]
+if os.environ.get("CHECK"):
+    # CHECK=1: no run. Is the code of every bug in its file exactly once? (After a merge or a change of the files.)
+    bad = [(n, file, open(os.path.join(repo, file)).read().count(code)) for n, (_, edits, _) in enumerate(BUGS, 1) for file, code, _ in edits]
+    bad = [b for b in bad if b[2] != 1]
+    sys.exit(f"the code of these bugs is not in its file exactly once (bug, file, times): {bad}" if bad else print(f"{len(BUGS)} bugs: the code of each is in its file once"))
 # A run of this script that was ended in the middle leaves its bug in the files: never go on from that.
 dirty = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True).stdout.strip()
 assert not dirty, f"the scratch worktree is not clean:\n{dirty}"
