@@ -112,6 +112,7 @@ export const begin = (profile, dir, planned, { dataDir = path.join(ROOT, 'data',
     server_lane: { SERVER_MEM: process.env.SERVER_MEM ?? '6g', SERVER_CPUS: process.env.SERVER_CPUS ?? '8' }, // the defaults of bench/lane.sh
     versions,
     keep_stores: process.env.KEEP_STORES === '1',
+    untimed: process.env.FAIR_UNTIMED === '1', // a check of answers only (bench/run-fair.sh): never publishable
     heavy_wrap: process.env.FAIR_HEAVY_WRAP || null, // a command each build and step ran under (bench/run-fair.sh), e.g. a heavy-job slot
     quiet_gate: { max_load: Number(process.env.FAIR_MAX_LOAD ?? 12), min_free_pct: Number(process.env.FAIR_MIN_FREE ?? 40) }, // bench/fair-quiet.mjs
     required_inputs: required, inputs, config_sha256: configHash, configs, planned,
@@ -260,6 +261,7 @@ export const finish = (profile, dir, opts = {}) => {
   // (review RB3: an absent record is not a clean one); any other failed runner record counts too.
   const runner = own.filter(r => !m.planned.includes(r.step)).map(r => ({ step: r.step, code: r.code }));
   const runnerBad = [
+    ...(m.untimed ? [{ step: 'run', code: 'UNTIMED' }] : []),
     ...requiredRunnerChecks(m).flatMap(({ step, ok }) => {
       const got = runner.filter(r => r.step === step);
       return !got.length ? [{ step, code: 'MISSING_RUNNER_CHECK' }] : got.filter(r => !ok.includes(r.code));

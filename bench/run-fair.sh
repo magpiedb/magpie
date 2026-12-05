@@ -20,6 +20,8 @@
 # so it goes to data/<profile>/run-fair-raw.log (git-ignored, never results/); the log in $RESULTS gets only the step
 # lines, and the sha256 and byte count of each step's output.
 # ONLY="sqlite duckdb:fts-art": plan only these harnesses (or harness:variant); the manifest records ONLY.
+# FAIR_UNTIMED=1: an untimed check of answers (the manifest records it; never publishable, code UNTIMED); the in-process
+# part then runs with Docker on too.
 # KEEP_STORES=1 keeps each step's run root (default: removed after its step, so disk use stays at one store); remove a kept
 # one by hand (its path is in the log).
 # LANE=latest: the "latest stable" lane of bench/lanes/latest.env (other images and packages, results in
@@ -194,7 +196,12 @@ finish() { # the status of the manifest check itself, not of a pipe (docs/agents
 }
 
 nodocker() {
-  if docker_up; then echo "Docker is running: quit Docker Desktop for the in-process engines (its VM takes RAM and CPU)" >&2; exit 2; fi
+  # FAIR_UNTIMED=1: a check of answers only (the manifest says so and is never publishable, code UNTIMED); then a Docker
+  # that another session uses may stay on (2026-12-05: an image build ran during the untimed prep).
+  if docker_up; then
+    if [ "${FAIR_UNTIMED:-0}" = 1 ]; then echo "Docker is running: allowed for an untimed run (FAIR_UNTIMED=1; never publishable)" | tee -a "$LOG"
+    else echo "Docker is running: quit Docker Desktop for the in-process engines (its VM takes RAM and CPU)" >&2; exit 2; fi
+  fi
   # Builds and installs first, so no build runs between two timed steps (the harnesses skip theirs: FAIR_PREBUILT=1).
   echo "=== builds | $(date +%T)" | tee -a "$LOG"
   # shellcheck disable=SC2086

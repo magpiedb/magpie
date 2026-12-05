@@ -922,13 +922,15 @@ else exec /usr/sbin/sysctl "$@"; fi`,
     const [h, v] = only.split(':');
     const ran = fs.existsSync(path.join(res, `${h}-${v}-dev.json`));
     const calls = n => (fs.existsSync(path.join(stubs, `${n}.calls`)) ? fs.readFileSync(path.join(stubs, `${n}.calls`), 'utf8') : '');
+    const mf = path.join(res, `manifest-dev-${part}.json`);
+    const manifestAfter = fs.existsSync(mf) ? JSON.parse(fs.readFileSync(mf, 'utf8')) : null;
     const dockerCalls = calls('docker');
     const wrapped = calls('wrap');
     const shadowNode = calls('shadow-node');
     sb.done('QG');
     fs.rmSync(stubs, { recursive: true, force: true });
     fs.rmSync(res, { recursive: true, force: true });
-    return { status: r.status, stderr: r.stderr, log, ran, dockerCalls, wrapped, shadowNode, start: log.indexOf(`=== ${only} | start`), waits: log.split('\n').filter(l => l.includes(`waiting before ${only}`)).length };
+    return { status: r.status, stderr: r.stderr, log, ran, dockerCalls, wrapped, shadowNode, manifest: manifestAfter, start: log.indexOf(`=== ${only} | start`), waits: log.split('\n').filter(l => l.includes(`waiting before ${only}`)).length };
   };
   const ctl = runFair({ env: { FAIR_HEAVY_WRAP: 'stub' } });
   expect(ctl.ran && ctl.start >= 0, `CONTROL QG: a quiet machine: the step runs (exit ${ctl.status})`);
@@ -948,6 +950,16 @@ else exec /usr/sbin/sysctl "$@"; fi`,
   const late = runFair({ loads: [1, 1, 1, 40], env: { FAIR_QUIET_MAX_WAIT: '1', FAIR_HEAVY_WRAP: 'stub' } });
   expect(late.status !== 0 && !late.ran && /NOT QUIET before sqlite:fts5-os/.test(late.log) && /sqlite:fts5-os did not start/.test(late.log),
     `[red on a0fe871] QG2: a load of 40 read again inside the slot, just before the step: the step never starts and the run stops (exit ${late.status}, result written ${late.ran})`);
+
+  // UT (2026-12-05): the in-process part refuses a running Docker (its VM takes RAM and CPU), unless FAIR_UNTIMED=1: an
+  // untimed check of answers, which the manifest records and never calls publishable (code UNTIMED).
+  const dockerUp = 'case "$1" in info|version) echo up; exit 0 ;; *) exit 1 ;; esac';
+  const refused = runFair({ stubs: { docker: dockerUp } });
+  expect(refused.status === 2 && !refused.ran, `CONTROL UT: Docker on: the in-process part is refused (exit ${refused.status})`);
+  const untimed = runFair({ stubs: { docker: dockerUp }, env: { FAIR_UNTIMED: '1' } });
+  expect(untimed.ran && untimed.manifest?.untimed === true && untimed.manifest?.summary?.publishable === false && 'UNTIMED' in (untimed.manifest?.summary?.codes ?? {}),
+    `[new API] UT: FAIR_UNTIMED=1 with Docker on: the step runs, and the manifest says untimed and NOT publishable (codes ${JSON.stringify(untimed.manifest?.summary?.codes ?? null)})`);
+  expect(ctl.manifest?.untimed === false && !('UNTIMED' in (ctl.manifest?.summary?.codes ?? {})), 'CONTROL UT: a run without the flag is not marked untimed');
 
   // IMG (2026-12-04): a step never pulls. Every image of the plan must be on the run's Docker before the first step; a
   // pull hung on Docker's credential helper that day. A stub Docker: up, one daemon, a VM large enough for the lane, and

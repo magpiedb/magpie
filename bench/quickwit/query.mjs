@@ -221,6 +221,8 @@ const after_queries = snapshot({ phase: 'after-queries', roots: [store], rules: 
 const LANE = `server lane SERVER_MEM=${process.env.SERVER_MEM} SERVER_CPUS=${process.env.SERVER_CPUS} (bench/lane.sh: --memory = --memory-swap, --cpus; what Docker applied is in runtime.container)`;
 const SETTINGS = `Docker ${process.env.IMAGE} (QUICKWIT_IMAGE overrides; the doc and source links are for the pin v0.9.3), a fresh container per step, every container ` +
   `(index creation, local-ingest, server) in the ${LANE}; before ANU-70 Quickwit ran with no memory limit. Quickwit's own budgets are its defaults (not sized to the lane). ` +
+  'After the restart of the at-rest step, run.sh waits until a count of all spans (query *, max_hits 0) answers the truth\'s count: readyz alone said ready while every search failed for 0.8 s (no searcher in the pool yet). ' +
+  'Quickwit answers that count from split metadata: in a probe on dev (2026-12-05) no cache counter (split footer, partial request, predicate, short-lived) and no leaf-search counter moved during it, so the first timed query stays the cold one. ' +
   'Node config bench/quickwit/node.yaml: searcher.partial_request_cache_capacity=0 and searcher.predicate_cache_capacity=0 (answer and intermediate-result caches off), all else default (file metastore + local file storage). ' +
   'Index config bench/quickwit/index.yaml: mode strict; input/output default tokenizer with record:position (phrase queries); ids/userId/spanType/model raw tokenizer, fast where filtered/aggregated; startedAt datetime timestamp_field, fast, ms precision; ' +
   'inputTokens/outputTokens u64 fast; index_field_presence:true (non-default, for error:* = IS NOT NULL in Q7). Default indexing_settings and merge policy. ' +
