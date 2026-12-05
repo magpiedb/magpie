@@ -1,0 +1,31 @@
+[
+ {
+  "step": "gate 4c",
+  "n": "F8",
+  "bug": "THE RULE OFF (the re-check of 33de925): a column of trace ids made after a stop with a free tank (T30 and T34 must fail)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "                        self.n.ask.out.store(true, Relaxed);\n                        (crate::fast::N_NO_FUEL, \"no fuel\")\n",
+    "planted": "                        self.n.ask.out.store(true, Relaxed);\n                        if policy != DIRECT {\n                            let mut d = false;\n                            let _ = self.fast(0, searcher).ids_metered(seg, &mut Tank::free(), &mut d)?;\n                        }\n                        (crate::fast::N_NO_FUEL, \"no fuel\")\n"
+   }
+  ],
+  "runs": [
+   "ids"
+  ],
+  "caught": true,
+  "caught_by": {
+   "ids": [
+    "a_stop_makes_nothing_and_the_fuel_pays_the_making",
+    "the_bound_holds_at_every_stop"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/ids.rs:290:5: 30 of 66 fuels break D190's bound, the first: fuel 4218: answer 30, stops 1, made 1, BLOCKS paid 0, kept 1, spent 4061",
+   "crates/core/tests/ids.rs:228:5: assertion `left == right` failed: a stop in the making of the first column (fuel 13551): columns made, paid, kept"
+  ],
+  "code_at": "2b4b264"
+ }
+]
