@@ -26,7 +26,7 @@ use crate::{Error, Result};
 pub(crate) const MAX_WORDS: u32 = 1 << 14;
 
 /// What Tantivy says when `RegexPhraseQuery` is over its limit (`regex_phrase_weight.rs`, version 0.27.0).
-const TANTIVY_LIMIT: &str = "Phrase query exceeded max expansions";
+pub(crate) const TANTIVY_LIMIT: &str = "Phrase query exceeded max expansions";
 
 /// A query can fail while it runs: only then are the words of each segment known. That is an error of the query,
 /// not of the index. `None`: any other error.
@@ -72,6 +72,9 @@ pub(crate) fn query(field: Field, words: &[(usize, String)], inside: bool) -> Re
     q.regexes().map_err(bad)?; // a pattern that cannot be built fails here, not in the search
     Ok(Box::new(q))
 }
+
+// The word limit of several pieces on the whole text of a segment (own words and W, D320) and the words it keeps:
+// `expand::walk` (D323).
 
 #[cfg(test)]
 mod tests {
