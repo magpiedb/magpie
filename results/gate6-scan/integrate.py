@@ -3,9 +3,9 @@
 (`git worktree add --detach <dir> <commit of the branch>`), so the patch is the `git diff` of a tree that was built
 and tested, not a text written by hand. Each edit replaces `code` (in the file once) with `new`.
 
-The edits are for main after gate 4 (the fast search of fast.rs is in `scan.rs` `ScanWeight::answer`; the scan is
-what it falls back to): the streaming scan takes the place of the scan there, and the scan of scan.rs stays behind
-a test switch as the reference.
+The edits are for main after gates 4 and 5 (`scan.rs` `ScanWeight::answer` asks the word limit, the fast prefix and
+the fast search first; the scan is what is left): the streaming scan takes the place of the scan there, and the scan
+of scan.rs stays behind a test switch as the reference.
 
 Usage: integrate.py <scratch repo>
 Then, in the scratch copy: build and run the suites (through `~/magpie-work-notes/slot.sh`), and
@@ -66,11 +66,13 @@ fn closed(word: &str) -> bool {
                 let needs = std::sync::Arc::new(crate::scan_stream::Needs::new(crate::scan_stream::needs_of(&words, inside)));
                 let reference = self.scan.reference.load(std::sync::atomic::Ordering::Relaxed);
 """),
-    (QUERY, "counts: self.owner_counts.clone(), fast: fast.clone() }),", "counts: self.owner_counts.clone(), fast: fast.clone(), needs: needs.clone(), reference }),"),
+    (QUERY, "counts: self.owner_counts.clone(), fast: fast.clone(), pattern, ask: ask.clone() })", "counts: self.owner_counts.clone(), fast: fast.clone(), pattern, ask: ask.clone(), needs: needs.clone(), reference })"),
     # 4. scan.rs: where the weight scanned its candidates, the streaming scan answers.
-    (SCAN, """    pub fast: Option<Arc<crate::fast::Part>>,
+    (SCAN, """    /// The call (its search budget holds the kept words).
+    pub ask: Arc<crate::fast::Ask>,
 }
-""", """    pub fast: Option<Arc<crate::fast::Part>>,
+""", """    /// The call (its search budget holds the kept words).
+    pub ask: Arc<crate::fast::Ask>,
     /// The requirements of the part for the streaming scan (scan_stream.rs, gate 6): what scans the candidates.
     pub needs: Arc<crate::scan_stream::Needs>,
     /// The test switch `testing::scan_reference` when the query was built: the scan of THIS file scans the
@@ -78,7 +80,15 @@ fn closed(word: &str) -> bool {
     pub reference: bool,
 }
 """),
-    (SCAN, "counts: self.counts.clone(), fast: self.fast.clone() }", "counts: self.counts.clone(), fast: self.fast.clone(), needs: self.needs.clone(), reference: self.reference }"),
+    (SCAN, """            pattern: self.pattern.clone(),
+            ask: self.ask.clone(),
+        }
+    }""", """            pattern: self.pattern.clone(),
+            ask: self.ask.clone(),
+            needs: self.needs.clone(),
+            reference: self.reference,
+        }
+    }"""),
     (SCAN, """            every: self.every,
             counts: self.counts.clone(),
         }))""", """            every: self.every,
@@ -96,23 +106,32 @@ fn closed(word: &str) -> bool {
     reference: bool,
 }
 """),
-    (SCAN, """        match self.candidates(seg)? {
-            c if c.is_empty() => Ok(None),
-            c => Ok(Some(self.scan(seg, c, boost)?)),
+    (SCAN, """        match (self.candidates(seg)?, own) {
+            (c, Some((own, lease))) if c.is_empty() => Ok(Some(self.kept(own, lease, boost))),
+            (c, None) if c.is_empty() => Ok(None),
+            (c, own) => Ok(Some(self.scan(seg, c, boost, own)?)),
         }""", """        // The scan of the candidates. The scan of this file (no byte bound) only as the reference of a test.
         if self.reference {
-            return match self.candidates(seg)? {
-                c if c.is_empty() => Ok(None),
-                c => Ok(Some(self.scan(seg, c, boost)?)),
+            return match (self.candidates(seg)?, own) {
+                (c, Some((own, lease))) if c.is_empty() => Ok(Some(self.kept(own, lease, boost))),
+                (c, None) if c.is_empty() => Ok(None),
+                (c, own) => Ok(Some(self.scan(seg, c, boost, own)?)),
             };
         }
         // The streaming scan (scan_stream.rs): the candidates are asked from the columns, each text is read as a
         // stream under the byte lease of the store, and the scorer keeps the candidates that matched. Today's
-        // answer first: a query that today's search refuses for this segment is refused here too, before a text
-        // is read.
-        match self.part.first(seg)? {
-            None => Ok(None),
-            Some((candidates, first)) => Ok(Some(self.part.scorer(seg, candidates, first, self.today.scorer(seg, boost)?, boost)?)),
+        // answer first, for the spans that are no candidates (the word limit was asked above): from the kept words
+        // of the count when it has them, else today's query, which refuses before a text is read.
+        match (self.part.first(seg)?, own) {
+            (None, Some((own, lease))) => Ok(Some(self.kept(own, lease, boost))),
+            (None, None) => Ok(None),
+            (Some((candidates, first)), own) => {
+                let today: Box<dyn Scorer> = match own {
+                    Some((own, lease)) => Box::new(Kept { docs: ConstScorer::new(BitSetDocSet::from(own), boost), _lease: lease }),
+                    None => self.today().scorer(seg, boost)?,
+                };
+                Ok(Some(self.part.scorer(seg, candidates, first, today, boost)?))
+            }
         }"""),
     # 5. The test hooks: the reference is the query of the store with its switch on.
     (STREAM, """    pub fn reference(store: &Store, filter: &Filter) -> Result<Box<dyn Query>> {
