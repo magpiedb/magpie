@@ -60,4 +60,5 @@ for (const profile of ['dev', 'small', 'real-wildchat', 'heavy']) {
 return out.join('\n');
 };
 export { main as summary };
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) console.log(main(...process.argv.slice(2)));
+const isMain = (() => { try { return !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+if (isMain) console.log(main(...process.argv.slice(2)));
