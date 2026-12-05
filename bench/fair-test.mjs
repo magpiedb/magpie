@@ -501,6 +501,18 @@ const finishWith = ({ planned, records, results = {}, manifestExtra = {}, opts =
   expect(busy?.summary?.publishable === false && codesF1(busy).includes('BUSY_AT_START'), `[red on 926e036] F1: a timed step that started at a load of 11.9 is not publishable (BUSY_AT_START) (got ${JSON.stringify(busy?.summary?.codes)})`);
   const blind = quiet({}, [{ ...ok, gate: undefined }]);
   expect(blind?.summary?.publishable === false && codesF1(blind).includes('NO_GATE_RECORD'), `[red on 926e036] F1: a timed step with no gate reading is not publishable (NO_GATE_RECORD) (got ${JSON.stringify(blind?.summary?.codes)})`);
+  // PZ: a pieces run's Magpie result is <variant>-pieces with variant <variant>+pieces and pieces true; a flag that differs
+  // from the plan is PIECES_MISMATCH.
+  const mrec = { step: 'magpie:v', run_id: 'R', exit: 0, code: 'OK', gate: { load: 1.1, free: 70, max_load: 2 } };
+  const mres = extra => ({ ...valid('magpie'), ...extra });
+  const pzm = (pieces, files) => finishWith({ planned: ['magpie:v'], records: [mrec, ...checksOf(['magpie:v'])], results: files, manifestExtra: { ...noInput, pieces } });
+  const pzGood = pzm(true, { 'magpie-v-pieces-p.json': mres({ variant: 'v+pieces', pieces: true }) });
+  expect(pzGood?.summary?.publishable === true, `[red on 8cb2a92] PZ: a pieces run with Magpie's -pieces result is publishable (got ${JSON.stringify(pzGood?.summary?.codes ?? pzGood)})`);
+  const pzOff = pzm(true, { 'magpie-v-pieces-p.json': mres({ variant: 'v+pieces', pieces: false }) });
+  expect(pzOff?.steps?.[0]?.codes?.includes('PIECES_MISMATCH'), '[new API] PZ: a pieces plan with a store that has no pieces: PIECES_MISMATCH');
+  const pzSneak = pzm(false, { 'magpie-v-p.json': mres({ pieces: true }) });
+  expect(pzSneak?.steps?.[0]?.codes?.includes('PIECES_MISMATCH'), '[new API] PZ: a plan without pieces and a store with pieces: PIECES_MISMATCH');
+  expect(pzm(false, { 'magpie-v-p.json': mres({}) })?.summary?.publishable === true, 'CONTROL PZ: a normal Magpie run is publishable');
   const untimedBusy = quiet({ untimed: true }, [{ ...ok, gate: { load: 11.9, free: 70, max_load: 12 } }]);
   expect(!codesF1(untimedBusy).includes('BUSY_AT_START') && codesF1(untimedBusy).includes('UNTIMED'), 'CONTROL F1: an untimed run is judged by UNTIMED alone (no per-step load code)');
 }
@@ -922,8 +934,10 @@ const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs
   // again after the list. The runner reads it: 1 its "Load now" line, 2 the gate before the slot, 3 the step's start
   // line, 4 the gate inside the slot, then again for the next step.
   // results: (sandbox tree) => the RESULTS to give, or null to give none (default: a fresh temp folder).
-  const runFair = ({ loads = [1], part = 'nodocker', only = 'sqlite:fts5-os', stubs: extra = {}, env = {}, results } = {}) => {
+  // harness: { name, body }: the sandbox's bench/<name>/run.sh replaced by a stub (it may write $RESULTS/seen.txt).
+  const runFair = ({ loads = [1], part = 'nodocker', only = 'sqlite:fts5-os', stubs: extra = {}, env = {}, results, harness } = {}) => {
     const sb = sandbox();
+    if (harness) fs.writeFileSync(path.join(sb.bench, harness.name, 'run.sh'), `#!/bin/sh\n${harness.body}\n`);
     // The runner asks for the installed packages (node_modules/@duckdb/node-api); the SQLite harness needs none of them,
     // so the sandbox gets an empty stand-in, and the test also runs before `pnpm install`.
     const nm = path.join(path.dirname(sb.bench), 'node_modules');
@@ -962,13 +976,14 @@ else exec /usr/sbin/sysctl "$@"; fi`,
     const calls = n => (fs.existsSync(path.join(stubs, `${n}.calls`)) ? fs.readFileSync(path.join(stubs, `${n}.calls`), 'utf8') : '');
     const mf = path.join(res, `manifest-dev-${part}.json`);
     const manifestAfter = fs.existsSync(mf) ? JSON.parse(fs.readFileSync(mf, 'utf8')) : null;
+    const seen = fs.existsSync(path.join(res, 'seen.txt')) ? fs.readFileSync(path.join(res, 'seen.txt'), 'utf8').trim() : null;
     const dockerCalls = calls('docker');
     const wrapped = calls('wrap');
     const shadowNode = calls('shadow-node');
     sb.done('QG');
     fs.rmSync(stubs, { recursive: true, force: true });
     fs.rmSync(res, { recursive: true, force: true });
-    return { status: r.status, stderr: r.stderr, log, ran, inResults, dockerCalls, wrapped, shadowNode, manifest: manifestAfter, start: log.indexOf(`=== ${only} | start`), waits: log.split('\n').filter(l => l.includes(`waiting before ${only}`)).length };
+    return { status: r.status, stderr: r.stderr, log, ran, inResults, seen, dockerCalls, wrapped, shadowNode, manifest: manifestAfter, start: log.indexOf(`=== ${only} | start`), waits: log.split('\n').filter(l => l.includes(`waiting before ${only}`)).length };
   };
   const ctl = runFair({ env: { FAIR_HEAVY_WRAP: 'stub' } });
   expect(ctl.ran && ctl.start >= 0, `CONTROL QG: a quiet machine: the step runs (exit ${ctl.status})`);
@@ -1015,6 +1030,16 @@ else exec /usr/sbin/sysctl "$@"; fi`,
   expect(linBusy.status === 2 && !linBusy.ran && /container\(s\) run: the in-process engines need the machine/.test(linBusy.stderr), `LX: Linux, a container runs: the in-process part is refused (exit ${linBusy.status})`);
   const linBlind = runFair({ stubs: { uname: 'echo Linux', docker: dockerUpPs('fail') } });
   expect(linBlind.status === 2 && !linBlind.ran, `LX: Linux, docker ps fails: refused (fail closed) (exit ${linBlind.status})`);
+
+  // PZ (2026-12-05): FAIR_PIECES=1 reaches the Magpie steps only (pieces on, not the default); PIECES of the starting shell
+  // reaches no step. A stub Magpie harness writes what it sees.
+  const stubMagpie = { name: 'magpie', body: 'echo "FAIR_PIECES=[${FAIR_PIECES:-}] PIECES=[${PIECES:-}]" > "$RESULTS/seen.txt"; exit 1' };
+  const pzOn = runFair({ only: 'magpie:zstd9-b1048576', harness: stubMagpie, env: { FAIR_PIECES: '1' } });
+  expect(pzOn.seen === 'FAIR_PIECES=[1] PIECES=[]' && pzOn.manifest?.pieces === true, `[red on 8cb2a92] PZ: FAIR_PIECES=1 reaches the Magpie step, and the manifest says pieces (saw ${pzOn.seen}, manifest pieces ${pzOn.manifest?.pieces})`);
+  const pzShell = runFair({ only: 'magpie:zstd9-b1048576', harness: stubMagpie, env: { PIECES: '1' } });
+  expect(pzShell.seen === 'FAIR_PIECES=[0] PIECES=[]' && pzShell.manifest?.pieces === false, `CONTROL PZ: PIECES of the starting shell reaches no step; the plan is pieces off (saw ${pzShell.seen})`);
+  const pzOther = runFair({ only: 'sqlite:fts5-os', harness: { name: 'sqlite', body: stubMagpie.body }, env: { FAIR_PIECES: '1' } });
+  expect(pzOther.seen === 'FAIR_PIECES=[0] PIECES=[]', `[new API] PZ: no other harness gets FAIR_PIECES=1 (sqlite saw ${pzOther.seen})`);
 
   // F3 (review of 926e036): an untimed run never writes into results/: there its files would replace timed ones of the
   // same name, and bench/report.mjs reads no manifest. FAIR_UNTIMED=1 without RESULTS, or with RESULTS under results/

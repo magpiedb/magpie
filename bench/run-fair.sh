@@ -44,6 +44,12 @@ case "$LANE" in
   *) echo "LANE must be pinned or latest" >&2; exit 2 ;;
 esac
 export LANE
+# FAIR_PIECES=1 (2026-12-05): Magpie's stores with pieces on (Options::pieces), NOT the default: the Magpie steps get it
+# (bench/magpie/run.sh), no other step does; the manifest records it and expects Magpie's -pieces result files
+# (PIECES_MISMATCH otherwise). PIECES of the calling shell still never reaches a step.
+FAIR_PIECES=${FAIR_PIECES:-0}
+case "$FAIR_PIECES" in 0|1) ;; *) echo "FAIR_PIECES must be 0 or 1" >&2; exit 2 ;; esac
+export FAIR_PIECES
 # An untimed run (FAIR_UNTIMED=1) never writes into results/ (review F3 of 926e036): its result files would replace timed
 # ones of the same name there, and bench/report.mjs reads no manifest. It needs its own RESULTS, outside results/ (the
 # path resolved, links followed, so results/../results or a link into it is refused too).
@@ -165,7 +171,8 @@ step() { # $1 = harness:variant
   # ~/.zshenv put Homebrew's Node 25 before the runner's Node 24 on 2026-12-04: another SQLite, and the manifest's
   # `tools` would name the runner's).
   # shellcheck disable=SC2086
-  FAIR_ROOT_REPORT=$REPORT ${FAIR_HEAVY_WRAP:-} env PATH="$PATH" node bench/fair-quiet.mjs wait --log "$LOG" --step "$1" -- \
+  sp=0; [ "$h" = magpie ] && sp=$FAIR_PIECES   # pieces only for Magpie
+  FAIR_ROOT_REPORT=$REPORT FAIR_PIECES=$sp ${FAIR_HEAVY_WRAP:-} env PATH="$PATH" node bench/fair-quiet.mjs wait --log "$LOG" --step "$1" -- \
     node bench/fair-step.mjs --seconds "$STEP_SECONDS" --out "$OUT" --record "$STEPS" --step "$1" -- "bench/$h/run.sh" "$P" "$v"
   s=$?
   # No record of the step: it never started (the second gate gave up, or the wrapper failed). Stop before the next.

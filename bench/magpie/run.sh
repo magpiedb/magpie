@@ -12,7 +12,8 @@ set -euo pipefail
 [ -z "${CUT:-}" ] || { echo "CUT=1 is gone: use PIECES=1 (Options::pieces)" >&2; exit 2; }
 TAG=
 # Only the bench binary reads MAGPIE_BENCH_PIECES; set here every time, so the name of a store says what it holds.
-export MAGPIE_BENCH_PIECES="${PIECES:-0}"
+# In bench/run-fair.sh the plan's FAIR_PIECES=1 is the switch (PIECES of a shell never reaches a step there).
+export MAGPIE_BENCH_PIECES="${PIECES:-${FAIR_PIECES:-0}}"
 if [ "$MAGPIE_BENCH_PIECES" = 1 ]; then
   TAG=-pieces
 fi

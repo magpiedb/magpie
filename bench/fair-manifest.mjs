@@ -119,6 +119,7 @@ export const begin = (profile, dir, planned, { dataDir = path.join(ROOT, 'data',
     versions,
     keep_stores: process.env.KEEP_STORES === '1',
     untimed: process.env.FAIR_UNTIMED === '1', // a check of answers only (bench/run-fair.sh): never publishable
+    pieces: process.env.FAIR_PIECES === '1', // Magpie's stores with Options::pieces (bench/run-fair.sh FAIR_PIECES=1); not the default
     heavy_wrap: process.env.FAIR_HEAVY_WRAP || null, // a command each build and step ran under (bench/run-fair.sh), e.g. a heavy-job slot
     // bench/fair-quiet.mjs: the limits of this run; a timed run with other limits than GATE_DEFAULTS is not publishable
     quiet_gate: { max_load: Number(process.env.FAIR_MAX_LOAD ?? GATE_DEFAULTS.max_load), timed_max_load: Number(process.env.FAIR_TIMED_MAX_LOAD ?? GATE_DEFAULTS.timed_max_load),
@@ -296,7 +297,9 @@ export const finish = (profile, dir, opts = {}) => {
   const steps = m.planned.map(step => {
     const [harness, variant] = step.split(':');
     const rec = byStep.get(step);
-    const file = `${harness}-${variant}-${profile}.json`;
+    // A pieces-on run (FAIR_PIECES=1, Magpie only): bench/magpie/run.sh names the file <variant>-pieces and the variant <variant>+pieces.
+    const pz = m.pieces === true && harness === 'magpie';
+    const file = `${harness}-${variant}${pz ? '-pieces' : ''}-${profile}.json`;
     const out = { step, result_file: file, exit: rec?.exit ?? null, seconds: rec?.seconds ?? null, codes: [] };
     if (!rec) { out.codes.push('NOT_RUN'); return out; }
     if (rec.code === 'SKIPPED') { out.codes.push('SKIPPED'); return out; }
@@ -314,8 +317,10 @@ export const finish = (profile, dir, opts = {}) => {
     try { r = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { out.codes.push('BAD_RESULT_JSON'); return out; }
     out.result_sha256 = sha256File(p).sha256;
     out.statuses = Object.fromEntries(Object.entries(r.queries ?? {}).map(([k, q]) => [k, q.status ?? null]));
-    out.codes.push(...checkResult(r, harness, { profile, variant, needles, run_id: m.run_id, config_sha256: m.config_sha256,
+    out.codes.push(...checkResult(r, harness, { profile, variant: pz ? `${variant}+pieces` : variant, needles, run_id: m.run_id, config_sha256: m.config_sha256,
       raw_bytes: m.inputs?.['spans.ndjson']?.bytes, lane: m.server_lane, versions: m.versions ?? {}, truth: truthJson }));
+    // The store was built as the plan says: pieces on only in a pieces run (Magpie's result says `pieces`).
+    if (harness === 'magpie' && (r.pieces === true) !== pz) out.codes.push('PIECES_MISMATCH');
     return out;
   });
   // The inputs must be the files hashed at the start (a cheap check: size and mtime), and every input the plan needs
