@@ -1,0 +1,308 @@
+Gate 6, step 4 (ANU-72): what integration changes to make the streaming scan the scan of a store.
+
+This file is a `git diff` with an explanation in front of it (`git apply` reads from the first `diff --git` line).
+It is against the branch `t3/bounded-streaming-piece-scan` at the commit that added it (main `d76bd1f`, with gates
+4 and 5, is merged into the branch). It was made by `results/gate6-scan/integrate.py` in a scratch copy, and that copy was
+built and tested: see "What was run with it" at the end. It is NOT applied in the branch: step 4 may not change
+`scan.rs`, `query.rs`, `store.rs`, `contains.rs` or a Cargo file while the other gates are open.
+
+WHAT IT DOES, file by file
+
+1. crates/core/src/scan.rs. `ScanWeight::answer` is where a segment with a pointer gets its answer: the count of the
+   word limit and the fast prefix (gate 5), the fast search (gate 4), and when none of them answers, the scan of the
+   candidates. That last step changes: `Part::first` asks the candidates from the columns (no list of them), and
+   `Part::scorer` reads each text as a stream under the byte lease of the store and gives a scorer that keeps the
+   candidates that matched. Today's answer for the other spans is given to it as a scorer made first: the own answer
+   of the kept words of gate 5 when the count has it (`Kept`, with its lease), else today's query, which refuses
+   before a text is read, as now. `Scan` gets two fields: `needs` (the requirements of its
+   part, from the same words and the same `inside` flag as its queries) and `reference`.
+   The scan of this file (`candidates`, `scan`, `matches`, the small index) STAYS, behind `reference`: it is the
+   reference of the tests of the streaming scan, and of the four tests of point 6.
+2. crates/core/src/query.rs. `Store::build` makes the requirements of each text part once
+   (`scan_stream::needs_of(&words, inside)`, next to the part of the fast search) and gives them to the two scans of
+   the part, with the test switch.
+3. crates/core/src/store.rs. `ScanState` holds the workspace of the store (`stream`: 64 MiB, the design's S) and the
+   test switch (`reference`). Two test hooks: `testing::scan_reference(&store, on)`, `testing::scan_workspace(&store)`.
+4. crates/core/src/contains.rs. `closed` is `pub(crate)`; the copy of it in scan_stream.rs goes (one copy of the
+   rule "no longer word has this word in it").
+5. crates/core/src/scan_stream.rs. `testing::reference` turns the switch on while it builds its query. Nothing else:
+   the tests of `tests/gate6_scan.rs` are not changed (they name the reference through that one hook, and
+   `StreamScan` stays as the scan with no fast search in front of it, on a workspace that a test gives).
+6. crates/core/tests/owners.rs, tests/pieces.rs. Four tests are tests of the scan of scan.rs itself: the batches of
+   its small index (`scan_batches_are_closed_by_text_bytes` in both files, `scan_keeps_the_word_limit_across_batches`)
+   and the map of the resolver of owners.rs (`scan_workspace_larger_than_budget`). They turn the reference on.
+7. crates/core/src/store_stream.rs. Only its note on the zstd library: main names `zstd` as a dependency of the
+   crate since store number 14 (for packed.rs), so the five C functions that the file declares are of a library
+   that the crate links by name. No Cargo file changes.
+
+WHAT INTEGRATION MUST DECIDE OR ADD (not in this patch)
+
+- `Options` has no field for the workspace: 64 MiB is `scan_stream::WORKSPACE`. The design calls it a proposal.
+- `Weight::count`, `for_each`, .. of `ScanWeight` go through `answer` and so through a scorer, which keeps the
+  matches of the segment. `Part::stream` gives the answer of a segment with no list of it; `ScanWeight` can call it
+  from those methods when the fast search did not answer (`StreamWeight` in scan_stream.rs does so).
+- The counts of the workspace (`Workspace::counts`, `NAMES`) are not in a public report yet.
+- The limits of docs/gate6/scan.md ("Limits") go to ANU-81 with their line in docs/FINDINGS.md.
+- docs: `crates/core/docs/agent-pieces.md` ("The scan search", "Reads through owners") says how the scan works
+  today; it changes with this patch. F-g6-scan and D-g6s-1 to 15 get their numbers.
+
+WHAT WAS RUN WITH IT (2026-12-05, a scratch copy of the branch at f5abf6b with exactly the diff below; each run
+through the slot wrapper of the machine, --test-threads=2; logs in results/gate6-scan/logs/)
+
+- `cargo check --release --workspace --all-targets`: exit 0 (integration-check.log).
+- `cargo test --release -p magpiedb --test gate6_scan`: 9 passed, 0 failed, 2 ignored (integration-gate6.log): the
+  tests of the streaming scan, with the reference behind the switch.
+- `cargo test --release -p magpiedb`: 466 passed, 0 failed, 30 ignored (integration-suite-plain.log).
+- `cargo test --release -p magpiedb --features pieces-default`: 466 passed, 0 failed, 30 ignored
+  (integration-suite-pieces-default.log). The scan of every store of every test is the streaming scan there, also in
+  the model test, which checks every text query a second time with the scan.
+- Before main had gate 5, the same edits without the four test edits: 440 passed and 4 failed, plain and with
+  pieces-default; the four are the tests of point 6, and no other (logs/before-gate5/).
+- Not run with it: the server, the packages, S3, a bench, a timed run.
+
+diff --git a/crates/core/src/contains.rs b/crates/core/src/contains.rs
+index 8602c0e..478727a 100644
+--- a/crates/core/src/contains.rs
++++ b/crates/core/src/contains.rs
+@@ -43,7 +43,7 @@ pub(crate) fn limit_error(e: &tantivy::TantivyError) -> Option<Error> {
+ /// No longer word has this word in it: a Han or kana character is always a word of its own, and a pair of
+ /// characters (Thai, Korean, ...) is never part of a longer word. One such character alone is not closed: it is
+ /// the start or the end of the pairs of its run. A closed word is looked up, with no walk of the word list.
+-fn closed(word: &str) -> bool {
++pub(crate) fn closed(word: &str) -> bool {
+     let mut cs = word.chars();
+     cs.next().is_some_and(|c| is_cjk(c) || is_pair(c) && cs.next().is_some())
+ }
+diff --git a/crates/core/src/query.rs b/crates/core/src/query.rs
+index cb80b25..7d8639a 100644
+--- a/crates/core/src/query.rs
++++ b/crates/core/src/query.rs
+@@ -1457,6 +1457,10 @@ impl Store {
+                 // with no such span: today's query alone. `error` is never cut.
+                 // The fast search of pieces (fast.rs, gate 4): the same part for both text fields.
+                 let fast = crate::fast::Part::new(&words, inside, ask.clone()).map(std::sync::Arc::new);
++                // The same part for the streaming scan (scan_stream.rs, gate 6): what answers a text with a pointer
++                // when the fast search does not.
++                let needs = std::sync::Arc::new(crate::scan_stream::Needs::new(crate::scan_stream::needs_of(&words, inside)));
++                let reference = self.scan.reference.load(std::sync::atomic::Ordering::Relaxed);
+                 // `text` (two fields): one word or a phrase can take the direct path; a `contains` or `prefix` cannot.
+                 if fields.len() == 2 {
+                     match (&fast, inside) {
+@@ -1475,7 +1479,7 @@ impl Store {
+                                 (Some(q), Some(inside)) => Some(std::sync::Arc::new(crate::expand::Pattern::new(&words, inside, q).map_err(Error::Index)?)),
+                                 _ => None,
+                             };
+-                            Box::new(crate::scan::Scan { today, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone(), fast: fast.clone(), pattern, ask: ask.clone() })
++                            Box::new(crate::scan::Scan { today, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone(), fast: fast.clone(), pattern, ask: ask.clone(), needs: needs.clone(), reference })
+                         }
+                         None => today(*fld)?,
+                     })
+diff --git a/crates/core/src/scan.rs b/crates/core/src/scan.rs
+index 57cadb8..a06578a 100644
+--- a/crates/core/src/scan.rs
++++ b/crates/core/src/scan.rs
+@@ -75,6 +75,11 @@ pub(crate) struct Scan {
+     pub pattern: Option<Arc<crate::expand::Pattern>>,
+     /// The call (its search budget holds the kept words).
+     pub ask: Arc<crate::fast::Ask>,
++    /// The requirements of the part for the streaming scan (scan_stream.rs, gate 6): what scans the candidates.
++    pub needs: Arc<crate::scan_stream::Needs>,
++    /// The test switch `testing::scan_reference` when the query was built: the scan of THIS file scans the
++    /// candidates (whole texts in a small index), as the reference of the streaming scan.
++    pub reference: bool,
+ }
+ 
+ impl Clone for Scan {
+@@ -89,6 +94,8 @@ impl Clone for Scan {
+             fast: self.fast.clone(),
+             pattern: self.pattern.clone(),
+             ask: self.ask.clone(),
++            needs: self.needs.clone(),
++            reference: self.reference,
+         }
+     }
+ }
+@@ -119,6 +126,8 @@ impl Query for Scan {
+             state: self.state.clone(),
+             every: self.every,
+             counts: self.counts.clone(),
++            part: crate::scan_stream::Part { needs: self.needs.clone(), which: self.which, fields: self.fields, searcher: scoring.searcher().cloned(), state: self.state.clone(), every: self.every, ws: self.state.stream.clone() },
++            reference: self.reference,
+         }))
+     }
+ }
+@@ -141,6 +150,9 @@ struct ScanWeight {
+     state: Arc<ScanState>,
+     every: bool,
+     counts: Counts,
++    /// The streaming scan of this part and field (gate 6): the scan of the product.
++    part: crate::scan_stream::Part,
++    reference: bool,
+ }
+ 
+ /// The texts of some candidates of a segment, in a small index that is not finished yet.
+@@ -427,10 +439,28 @@ impl ScanWeight {
+                 None => self.state.reader.count(crate::fast::SCAN_SEVERAL, 1),
+             }
+         }
+-        match (self.candidates(seg)?, own) {
+-            (c, Some((own, lease))) if c.is_empty() => Ok(Some(self.kept(own, lease, boost))),
+-            (c, None) if c.is_empty() => Ok(None),
+-            (c, own) => Ok(Some(self.scan(seg, c, boost, own)?)),
++        // The scan of the candidates. The scan of this file (no byte bound) only as the reference of a test.
++        if self.reference {
++            return match (self.candidates(seg)?, own) {
++                (c, Some((own, lease))) if c.is_empty() => Ok(Some(self.kept(own, lease, boost))),
++                (c, None) if c.is_empty() => Ok(None),
++                (c, own) => Ok(Some(self.scan(seg, c, boost, own)?)),
++            };
++        }
++        // The streaming scan (scan_stream.rs): the candidates are asked from the columns, each text is read as a
++        // stream under the byte lease of the store, and the scorer keeps the candidates that matched. Today's
++        // answer first, for the spans that are no candidates (the word limit was asked above): from the kept words
++        // of the count when it has them, else today's query, which refuses before a text is read.
++        match (self.part.first(seg)?, own) {
++            (None, Some((own, lease))) => Ok(Some(self.kept(own, lease, boost))),
++            (None, None) => Ok(None),
++            (Some((candidates, first)), own) => {
++                let today: Box<dyn Scorer> = match own {
++                    Some((own, lease)) => Box::new(Kept { docs: ConstScorer::new(BitSetDocSet::from(own), boost), _lease: lease }),
++                    None => self.today().scorer(seg, boost)?,
++                };
++                Ok(Some(self.part.scorer(seg, candidates, first, today, boost)?))
++            }
+         }
+     }
+ }
+diff --git a/crates/core/src/scan_stream.rs b/crates/core/src/scan_stream.rs
+index 812ef64c..8bc3028 100644
+--- a/crates/core/src/scan_stream.rs
++++ b/crates/core/src/scan_stream.rs
+@@ -46,6 +46,7 @@ use tantivy::query::{BitSetDocSet, EnableScoring, Explanation, Query, Scorer, We
+ use tantivy::tokenizer::{TextAnalyzer, TokenStream, Tokenizer};
+ use tantivy::{BitSet, DocId, DocSet, Searcher, SeekDangerResult, SegmentReader, TERMINATED};
+ 
++use crate::contains::closed;
+ use crate::span::{f, Fields};
+ use crate::store::ScanState;
+ use crate::tokenizer::WordTokenizer;
+@@ -537,14 +538,6 @@ pub(crate) struct Need {
+     pub after: bool,
+ }
+ 
+-/// No longer word has this word in it (`contains::closed`, which is private there; integration makes that one
+-/// `pub(crate)` and removes this copy): a Han or kana character is a word of its own, and a pair of characters of a
+-/// pair script is never a part of a longer word.
+-fn closed(word: &str) -> bool {
+-    let mut cs = word.chars();
+-    cs.next().is_some_and(|c| crate::tokenizer::is_cjk(c) || crate::tokenizer::is_pair(c) && cs.next().is_some())
+-}
+-
+ /// The requirements of the words of a query part ((position, word) of `query::tokenize`; not empty), as
+ /// `Store::build` and `contains::query` make its query. `inside`: None for a word or a phrase; `Some(true)` for
+ /// `contains` (the first word may be the end of a longer word), `Some(false)` for `prefix`; for both the last word
+@@ -1262,7 +1255,9 @@ pub mod testing {
+     /// the streaming scan is wired in, the scans of the store's query are those; integration changes the body of
+     /// this function, and no test.)
+     pub fn reference(store: &Store, filter: &Filter) -> Result<Box<dyn Query>> {
++        let was = crate::store::testing::scan_reference(store, true);
+         let q = crate::store::testing::query(store, filter);
++        crate::store::testing::scan_reference(store, was);
+         Ok(plain(&*q?))
+     }
+ 
+diff --git a/crates/core/src/store.rs b/crates/core/src/store.rs
+index c6f2159..de1c0d1 100644
+--- a/crates/core/src/store.rs
++++ b/crates/core/src/store.rs
+@@ -898,6 +898,16 @@ pub mod testing {
+     pub fn scan_search(store: &super::Store, on: bool) -> bool {
+         store.scan.on.swap(on, std::sync::atomic::Ordering::Relaxed)
+     }
++    /// Makes the queries that one open store builds from now on use the scan of scan.rs (whole texts in a small index
++    /// in memory) where the streaming scan would answer: the reference of the streaming scan, with no byte bound.
++    /// Returns what it was.
++    pub fn scan_reference(store: &super::Store, on: bool) -> bool {
++        store.scan.reference.swap(on, std::sync::atomic::Ordering::Relaxed)
++    }
++    /// The byte lease of the streaming scan of one store: its limit, what it holds, its counts.
++    pub fn scan_workspace(store: &super::Store) -> std::sync::Arc<crate::scan_stream::Workspace> {
++        store.scan.stream.clone()
++    }
+     /// What the scan search of one store read since the store was opened: [stored spans, the bytes of their
+     /// texts, the sum of `text_sum` of these texts]. Counts, not times. One scan is one part of a text condition
+     /// on one field in one segment: a query with two words reads each span with two cut texts four times.
+@@ -3550,6 +3560,11 @@ pub struct Store {
+ #[derive(Default)]
+ pub(crate) struct ScanState {
+     pub on: AtomicBool,
++    /// The byte lease of the streaming scan of this store (scan_stream.rs; gate 6 step 4, D-g6s-5): 64 MiB.
++    pub stream: Arc<crate::scan_stream::Workspace>,
++    /// `testing::scan_reference`: the scan of scan.rs (whole texts in a small index in memory) answers where the
++    /// streaming scan would, as its reference. Never on in a store of the product.
++    pub reference: AtomicBool,
+     pub read: [std::sync::atomic::AtomicU64; 3],
+     /// The small indexes that the scan made and searched: [the bytes of its texts, its texts]
+     /// (`testing::scan_batches`). None (every store of the product): no list is kept; the first call of the test
+diff --git a/crates/core/src/store_stream.rs b/crates/core/src/store_stream.rs
+index ca25adc..4d0e560 100644
+--- a/crates/core/src/store_stream.rs
++++ b/crates/core/src/store_stream.rs
+@@ -25,11 +25,12 @@
+ //!    bytes, all taken from the lease of the scan BEFORE they are allocated (the allocator given to zstd is
+ //!    `Mem`). A document in such a block is reached from the start of the block, forward only.
+ //!
+-//! THE ZSTD LIBRARY. `magpiedb` has no dependency of its own on `zstd` today, and step 4 may not change a Cargo
+-//! file. The five functions of the C library are declared here by name (`mod ffi`); they are in every build of the
+-//! crate, because Tantivy's feature `zstd-compression` links `zstd-sys` (`cargo tree -p magpiedb -i zstd-sys`).
+-//! Integration replaces `mod ffi` by the same calls through `zstd-safe` as a named dependency
+-//! (`docs/gate6/scan-integration.patch`): no new code in the build, only a name for what is there.
++//! THE ZSTD LIBRARY. The five functions of the C library that the stream needs are declared here by name
++//! (`mod ffi`). The library is the one that the crate's own dependency `zstd` links (Cargo.toml: since store number
++//! 14, for packed.rs; before that only Tantivy's feature `zstd-compression` linked it). Four of the five are also in
++//! the bindings of that crate (`zstd::zstd_safe::zstd_sys`); `ZSTD_createDCtx_advanced`, which gives the stream the
++//! allocator that takes every byte from the lease, is in those bindings only with their feature `experimental`,
++//! which the build does not ask for. So the declarations stay here, next to the one place that calls them.
+ //!
+ //! NOT HERE: a stream for LZ4 blocks (a store with `Compression::Lz4`). Such a block that is larger than the room is
+ //! refused with an error that names the limit; it is never a wrong answer.
+diff --git a/crates/core/tests/owners.rs b/crates/core/tests/owners.rs
+index dfa5558..f99d021 100644
+--- a/crates/core/tests/owners.rs
++++ b/crates/core/tests/owners.rs
+@@ -552,6 +552,7 @@ fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
+         st.commit()?;
+     }
+     testing::scan_batch_bytes(&stores[0], 300);
++    testing::scan_reference(&stores[0], true); // the batches of the scan of scan.rs, the reference of the streaming scan
+     // The fast search (gate 4) has no room: every segment with a pointer falls back to the scan of change 3b-1.
+     testing::state_budget(&stores[0], 1);
+     for on in [false, true] {
+@@ -593,6 +594,7 @@ fn scan_workspace_larger_than_budget() -> Result<()> {
+         st.commit()?;
+     }
+     testing::OWNER_CACHE.set(Some(1 << 10));
++    testing::scan_reference(&stores[0], true); // the resolver of owners.rs with its cache: the scan of scan.rs
+     // The fast search (gate 4) has no room: the segment falls back to the scan of change 3b-1.
+     testing::state_budget(&stores[0], 1);
+     let f = text(Text::phrase("words own7 words the"));
+diff --git a/crates/core/tests/pieces.rs b/crates/core/tests/pieces.rs
+index add43cf..08d5cfb 100644
+--- a/crates/core/tests/pieces.rs
++++ b/crates/core/tests/pieces.rs
+@@ -1706,6 +1706,7 @@ fn scan_batches_are_closed_by_text_bytes() -> Result<()> {
+     st.commit()?;
+     assert_eq!(st.segments()?.iter().filter(|s| s.index == "spans").count(), 1, "the five texts must be in one segment");
+     testing::scan_search(&st, true);
++    testing::scan_reference(&st, true); // the batches of the scan of scan.rs, the reference of the streaming scan
+     testing::scan_batches(&st);
+     let m = MIB as u64;
+     // the batches of the input, then the one of the output
+@@ -1751,6 +1752,7 @@ fn scan_keeps_the_word_limit_across_batches() -> Result<()> {
+     st.write(spans)?;
+     st.commit()?;
+     assert_eq!(st.segments()?.iter().filter(|s| s.index == "spans").count(), 1);
++    testing::scan_reference(&st, true); // the small indexes of the scan of scan.rs, the reference of the streaming scan
+     // an answered query: the three texts are in three small indexes, each with 6,000 of the words
+     testing::scan_batches(&st);
+     assert_eq!(both(&st, &text(Text::words("a4000a"))), Ok(1));
