@@ -1,0 +1,40 @@
+s3-real-run: AWS account <account>, region us-east-1, bucket magpie-s3-test-20261205-70dd16ae
+s3-real-run: the prefix of this run: s3://magpie-s3-test-20261205-70dd16ae/magpie-real-20261205T090215Z-c4abce5770ff1842/
+s3-real-run: this credential can clean up after the run: checked with one object and one unfinished multipart upload
+s3-real-run: building the tests ...
+s3-real-run: running the S3 tests (crash loop: 20 kills; times x4; at most 400000 requests) ...
+test prepare_changes_nothing_for_a_store_it_refuses ... ok {"refused":5}
+test restore_refuses_before_the_first_byte ... ok {}
+test a_reader_keeps_its_manifest_and_says_why ... ok {"spans":3}
+test a_restore_keeps_its_mark_until_the_store_is_whole ... ok {"steps":11}
+test a_download_needs_the_folder ... ok {"spans_in_the_download":52}
+test writer_and_reader_agree ... ok {"cursorPagesChecked":2,"deleteFiles":41,"gcRuns":4,"manifests":9,"manifestsAudited":7,"objectsNamed":359,"readerStatesSeen":5,"store":{"spans":721,"traces":177,"tracesReadWhole":177},"uploads":9,"writes":425}
+test killed_writer_restarts_from_bucket ... ok {"accepted":190,"inNewestManifest":150,"lost":40,"reportedUploadedBeforeKill":150,"store":{"spans":266,"traces":68,"tracesReadWhole":68}}
+test second_writer_is_refused_then_takes_over ... ok {"epochs":[1,2],"leaseRenewalsWhileIdle":3,"writes":100}
+test a_folder_and_its_bucket ... ok {"store":{"spans":196,"traces":49,"tracesReadWhole":49},"writes":120}
+test gc_and_a_slow_reader ... ok {"answersOfHeldManifest":0,"answersOfNewestManifest":72,"filesOfHeldManifest":12,"gcDeletedFiles":84,"gcDeletedManifests":10,"heldManifest":2,"manifestsLeft":4,"queries":72,"readerNotFound":1,"readerRetries":1}
+test cache_stays_under_its_limit ... ok {"blockBytes":16384,"evictedBlocks":530,"fetchedBytes":9569027,"limitBytes":1048576,"looksAtTheFolder":45867,"mostBytesInCacheDir":1048694,"searchesCompared":120,"store":{"spans":2072,"traces":600,"tracesReadWhole":600}}
+test cold_queries_count_requests ... ok {"fetchedBytesAtTheEnd":8318587,"open":{"bytes":716411,"requests":14},"queries":10,"requestsOfAllFirstRuns":7,"storeBytes":10732769}
+test crash_loop ... ok {"acceptedWritesLostWithTheDisk":6595,"kills":20,"roundsWhereTheStoreGrew":20,"writesInTheStoreAtTheEnd":16538}
+test a_prefix_with_special_characters ... ok {"manifestsOfTheFirst":10,"prefixes":["s02/team%prod","s02/with space","s02/café-世界","s02/a#b?c&d=e+f","s02/q[1]{2}~^`|\"<>*\\x","s02/100%25","s02/..x/.y"]}
+test a_reader_that_refreshes_too_slowly_does_not_start ... ok {"refused":1,"saidTooSlow":1}
+test a_big_file_goes_up_in_parts ... ok {"filesAbove10MiB":3,"largestFileBytes":40101073,"spans":512,"storeBytes":78159397,"textMb":32,"writerRequests":{"delete":0,"deleteBatches":1,"failed":1,"get":4,"head":0,"list":2,"multipartCalls":6,"multipartParts":8,"other":0,"put":20}}
+test a_lost_answer_of_the_same_manifest_is_found ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+test a_lost_answer_is_not_an_upload ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+test a_lost_renewal_is_not_an_upload ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+test a_stop_after_a_lost_answer_says_what_is_in_the_bucket ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+test a_lost_answer_of_the_start_check ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+test a_slow_bucket_does_not_pile_up_open_files ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+test a_writer_cut_off_from_the_bucket ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+test an_error_of_the_service_shows_no_url_and_no_key_id ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+test every_request_is_counted ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+requests to the S3 service, each try counted (a killed server: up to the last look at its status): 16012 billed; {"delete":0,"deleteBatches":99,"failed":62,"get":4343,"head":0,"list":590,"multipartCalls":14,"multipartParts":16,"other":0,"put":11049}
+test result: ok. 16 passed; 0 failed; 9 not run on this service (fault tests): a_lost_answer_of_the_same_manifest_is_found, a_lost_answer_is_not_an_upload, a_lost_renewal_is_not_an_upload, a_stop_after_a_lost_answer_says_what_is_in_the_bucket, a_lost_answer_of_the_start_check, a_slow_bucket_does_not_pile_up_open_files, a_writer_cut_off_from_the_bucket, an_error_of_the_service_shows_no_url_and_no_k
+s3-real-run: key check: the AWS CLI finds the manifests of the prefix test under exactly s02/team%prod/manifest/
+s3-real-run: cleanup: deleting everything under s3://magpie-s3-test-20261205-70dd16ae/magpie-real-20261205T090215Z-c4abce5770ff1842/ ...
+s3-real-run: cleanup: done. 2649 objects and versions deleted; a new list of versions and of unfinished uploads under the prefix is empty.
+s3-real-run: requests on the wire: 11669 PUT/POST/LIST (put 11049, multipart parts 16, multipart start/end 14, list 590, other 0); 4343 GET/HEAD; 99 DELETE (free); 62 of all had no answer or an error status
+s3-real-run: plus 22 calls of the AWS CLI by this script (checks and cleanup; a list or a delete of many objects can be several requests)
+s3-real-run: estimated request cost at us-east-1 prices: 0.0602 USD (an estimate: a killed server is counted up to its last status look; storage and data transfer are not in it)
+s3-real-run: result: /mnt/nvme/out/s3-real-run.json
+s3-real-run: PASS: every test that ran passed, the keys are right, nothing is left in the bucket.
