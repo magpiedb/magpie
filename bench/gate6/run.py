@@ -5,10 +5,12 @@ The rules it applies are frozen in docs/gate6/acceptance.md and bench/gate6/rule
 Stdlib only. Usage (always with `python3 -I`):
 
   run.py prepare  --bin-dir B --data-root D --work W --manifest W/manifest.json [--dry] [--profiles a,b] [...]
+                  [--base-bin-dir B0 --base-checkout C0]   row K: the build of the base commit, from its own checkout
   run.py verify   --manifest M      outside quiet time: oracles (answers, every page, the export), tests
   run.py preflight --manifest M     the checks of a quiet machine alone (exit 4 when not quiet)
   run.py sentinel --manifest M      row A in the window; writes the sentinel decision (exit 5 on a loss)
-  run.py measure  --manifest M      rows B..J in the window; resumable; refuses without a passed sentinel
+  run.py measure  --manifest M      rows B..K in the window; resumable; refuses without a passed sentinel
+                                    (`--only K`: row K alone, the default path against the base; needs no sentinel)
   run.py extend   --manifest M --stem <pair stem> --rounds N   more paired rounds for an OPEN row (append-only)
   run.py report   --manifest M --out W/report.md
   run.py cleanup  --manifest M      removes the kept stores (only stores; every log and result stays)
@@ -18,6 +20,9 @@ What it guarantees (docs/gate6/acceptance.md section 4):
   script the window runs (FROZEN_FILES), the case files and the inputs (full sha256 at each stage start; size and
   mtime_ns before each pair) against it, and refuses on a change (exit 3).
 - No build and no data generation in `sentinel` or `measure`. The only on/off difference is the runtime option.
+- Row K (the default path): pieces off on BOTH sides, the build of the base commit (`base-off`) against this build
+  (`off`), the same commands, paired rounds in turns. The base binaries and the script their checkout gives them are
+  hashed and checked as the others; a pair of row K whose plan names another binary or pieces on is refused.
 - A pair runs as an ATTEMPT (trials/<pair>/a<N>/<side>). Its record is written when both sides ran; then a pointer
   (checkpoints/<pair>.json, with the record's sha256) is replaced atomically. An interrupted attempt leaves the last
   complete attempt as it was. A complete pair is never run again: more samples are new rounds (`extend`). A pair that
@@ -50,7 +55,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-MANIFEST_SCHEMA = 'magpie-gate6-manifest/2'
+MANIFEST_SCHEMA = 'magpie-gate6-manifest/3'
 BINARIES = ['magpie-bench', 'magpie-scale', 'magpie-stress', 'magpie-server']
 # crates/core/src/store.rs: a library built with any test feature has this mark (all three share the prefix).
 TEST_FEATURE_MARK = b'magpiedb-built-with-test-feature:'
@@ -73,12 +78,25 @@ USER_PHRASE_KINDS = ['phrase_cut_2_6_user', 'phrase_cut_10_20_user']
 INPUTS = ['spans.ndjson', 'truth.json', 'q4-ref.ndjson', 'extra.ndjson', 'truth-extra.json']
 ENV_ALLOW = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'SDKROOT']
 SIDES = ['off', 'on']
+# Row K, the default path: the build of the base commit against this build, pieces off on both.
+BASE = 'base-off'
+DEFAULT_SIDES = [BASE, 'off']
+# The commands of row K: only what the base build has (it has no g6-* command).
+DEFAULT_COMMANDS = ['ingest', 'query', 'extra', 'query-extra', 'live']
+Q8 = [f'Q{i}' for i in range(1, 9)]
+# Q12..Q23 as the bench names its records (bench/magpie/src/main.rs `query_extra`): Q16 and Q21 have two each.
+Q_EXTRA = ['Q12', 'Q13', 'Q14', 'Q15', 'Q16a', 'Q16b', 'Q17', 'Q18', 'Q19', 'Q20', 'Q21a', 'Q21b', 'Q22', 'Q23']
 TOKEN = '.gate6-owned'
 # Every script the window executes besides the hashed binaries.
 FROZEN_FILES = ['bench/gate6/run.py', 'bench/gate6/rules.json', 'bench/import/run.sh', 'bench/fair-disk.mjs']
+# What the base bench binary runs from its OWN checkout: `query` calls <its checkout>/bench/fair-disk.mjs, a path
+# compiled into it (bench/magpie/src/main.rs `disk_cli`, CARGO_MANIFEST_DIR). That checkout must stay for the window.
+BASE_FROZEN_FILES = ['bench/fair-disk.mjs']
 # The acceptance protocol (acceptance.md 2.2): a non-dry run that asks for less is DIAGNOSTIC (no acceptance labels).
 PROTOCOL = {'profiles': PROFILES, 'load_rounds': 3, 'query_rounds': 5, 'query_repeats': 7, 'scale_spans': 10_000_000, 'max_load': 2.0,
-            'per_kind': 8, 'stress_secs': 120, 'variant': 'zstd9-b1048576', 'cpu_busy_pct': 30.0, 'monitor_seconds': 5.0}
+            'per_kind': 8, 'stress_secs': 120, 'variant': 'zstd9-b1048576', 'cpu_busy_pct': 30.0, 'monitor_seconds': 5.0,
+            # row K: five paired rounds against main before gate 6 (60ff0c8)
+            'default_rounds': 5, 'base_commit': '60ff0c8858a3d0032b5e68db0f9453e2ee34ec2f'}
 # Processes that make a timed run wrong (AGENTS.md rule 2): builds, tests, benchmarks, data tools, stores, Docker's VM.
 BUSY_NAMES = {'cargo', 'rustc', 'cc', 'clang', 'ld', 'ld64', 'make', 'ninja', 'maturin', 'pytest', 'xcodebuild', 'swift-build',
               'magpie-bench', 'magpie-scale', 'magpie-stress', 'magpie-server', 'magpie-tenants', 'cargo-nextest', 'qemu-system-aarch64'}
@@ -129,9 +147,9 @@ def die(msg, code=2):
     sys.exit(code)
 
 
-def git(*args):
+def git(*args, repo=None):
     try:
-        return subprocess.run(['git', '-C', str(REPO), *args], capture_output=True, text=True, check=True).stdout.strip()
+        return subprocess.run(['git', '-C', str(repo or REPO), *args], capture_output=True, text=True, check=True).stdout.strip()
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
 
@@ -576,6 +594,7 @@ class Planner:
     def __init__(self, cfg, work, run_id):
         self.c, self.w, self.run_id = cfg, Path(work), run_id
         self.bin = {b: str(Path(cfg['bin_dir']) / b) for b in BINARIES}
+        self.base = {b: str(Path(cfg['base_bin_dir']) / b) for b in BINARIES} if cfg.get('base_bin_dir') else None
 
     def data(self, p):
         return str(Path(self.c['data_root']) / p)
@@ -589,10 +608,13 @@ class Planner:
     def src_store(self, src_pid, side):
         return f'{self.w}/trials/{src_pid}/{SRC}/{side}/stores/store'
 
-    def bench(self, sid, side, *args, timed=False, env=None):
+    def bench(self, sid, side, *args, timed=False, env=None, own=False):
+        """A step of the bench binary of a side: the base build for `base-off` (row K), else this build. `own`: this
+        build on every side (a g6-* check of a store: the base build has no such command)."""
         e = {'MAGPIE_BENCH_PIECES': '1' if side == 'on' else '0'}
         e.update(env or {})
-        return {'id': sid, 'argv': [self.bin['magpie-bench'], *args], 'env': e, 'timed': timed}
+        binary = self.bin if own or side != BASE else self.base
+        return {'id': sid, 'argv': [binary['magpie-bench'], *args], 'env': e, 'timed': timed}
 
     def rest(self, sid, store):
         return {'id': sid, 'argv': ['node', str(REPO / 'bench/fair-disk.mjs'), 'rest', f'{store}.ingest.json'], 'env': {}, 'timed': False}
@@ -606,7 +628,8 @@ class Planner:
     def digest(self, side, p, store, pid):
         # The logical check of a measured store, outside its load's clock: its export (lines and a multiset digest) is
         # the export of the off store of verify (finding 2 of the review of a028a3a).
-        return self.bench('digest', side, 'g6-digest', store, self.c['variant'], f'{self.tdir(pid, side)}/digest.json', '--oracle', self.oracle('reads', p))
+        # On the base side of row K too it is this build that reads the store (read-only, after the load's process).
+        return self.bench('digest', side, 'g6-digest', store, self.c['variant'], f'{self.tdir(pid, side)}/digest.json', '--oracle', self.oracle('reads', p), own=True)
 
     def check_query(self, sid, side, p, store, out):
         # Q1..Q8 against the truth, each query once: a check of a store, never a timed result (MAGPIE_BENCH_RUNS=1).
@@ -617,11 +640,11 @@ class Planner:
         argv = ['/bin/sh', '-c', 'cp -c -R "$1" "$2" && { [ "$3" = 0 ] || cp -c "$1.ingest.json" "$2.ingest.json"; }', 'clone', src, dst, '1' if with_state else '0']
         return {'id': sid, 'argv': argv, 'env': {}, 'timed': False, 'measure': False}
 
-    def pair(self, stage, row, pid, rnd, steps_of, profile=None, kind=None, expect=None, source=None, keep=False):
-        order = SIDES if rnd % 2 == 1 else list(reversed(SIDES))
+    def pair(self, stage, row, pid, rnd, steps_of, profile=None, kind=None, expect=None, source=None, keep=False, sides=SIDES):
+        order = list(sides) if rnd % 2 == 1 else list(reversed(sides))
         return {'pair_id': pid, 'stem': re.sub(r'r\d+$', '', pid), 'stage': stage, 'row': row, 'profile': profile, 'round': rnd, 'order': order,
-                'kind': kind, 'source': source, 'keep_stores': keep,
-                'trials': {s: {'dir': self.tdir(pid, s), 'steps': steps_of(s), 'expect': (expect or (lambda s: {}))(s)} for s in SIDES}}
+                'sides': list(sides), 'kind': kind, 'source': source, 'keep_stores': keep,
+                'trials': {s: {'dir': self.tdir(pid, s), 'steps': steps_of(s), 'expect': (expect or (lambda s: {}))(s)} for s in sides}}
 
     def plan(self):
         c, groups = self.c, []
@@ -774,6 +797,52 @@ class Planner:
                 stress(cmd, s, cmd, '--secs', str(c['stress_secs']), '--workload', 'repeated-history', '--work-dir', self.store(pid, s, 'work'), '--out', f'{self.tdir(pid, s)}/{cmd}.json')],
                 None, 'stress', lambda s: {'pieces': s == 'on', 'workload': 'repeated-history'}))
         groups.append({'group': 'I', 'pairs': ip})
+        return groups + (self.plan_default() if self.base else [])
+
+    def plan_default(self):
+        """Row K, the default path: what a user gets who never turns pieces on. Pieces off on both sides: the build of
+        the base commit (`base-off`) against this build (`off`), in turns, `default_rounds` paired rounds. Only the
+        commands the base build has. K1: the load of each data set (the last round is kept for K2). K2: Q1..Q8 on the
+        kept load, and for small and heavy in EVERY round the extra load on a clone and Q12..Q23 (the rule needs each
+        round). K3: the live load of small. Each store: its Q1..Q8 against the truth (the binary of its side) and its
+        export digest against the off store of verify (this build, read-only)."""
+        c, groups = self.c, []
+        V, KR = c['variant'], c['default_rounds']
+        for p in c['profiles']:
+            pairs, keep, truth = [], f'K1-{p}-r{KR}', c['truth'][p]
+            extra = not p.startswith('real-')
+            for r in range(1, KR + 1):
+                pid = f'K1-{p}-r{r}'
+                def st(s, p=p, pid=pid, r=r, truth=truth):
+                    store = self.store(pid, s)
+                    steps = [self.bench('ingest', s, 'ingest', self.data(p), store, V, timed=True), self.rest('rest', store), self.digest(s, p, store, pid)]
+                    if r != KR and truth:  # the kept round's Q1..Q8 are K2
+                        steps.append(self.check_query('check', s, p, store, f'{self.tdir(pid, s)}/check.json'))
+                    return steps
+                pairs.append(self.pair('K', 'default-load', pid, r, st, p, 'default-load', lambda s: {'pieces': False}, keep=(r == KR), sides=DEFAULT_SIDES))
+            kept = lambda s, keep=keep: self.src_store(keep, s)
+            for r in range(1, (KR if truth else 0) + 1):  # no truth: no Q1..Q8 (as row C)
+                pid = f'K2-{p}-r{r}'
+                def st(s, p=p, pid=pid, kept=kept, extra=extra):
+                    steps = [self.bench('query', s, 'query', self.data(p), kept(s), V, p, f'{self.tdir(pid, s)}/q.json', timed=True)]
+                    if extra:
+                        clone = self.store(pid, s, 'clone')
+                        steps += [self.clone('clone', kept(s), clone), self.bench('extra', s, 'extra', self.data(p), clone, V, timed=True),
+                                  self.bench('query_extra', s, 'query-extra', self.data(p), clone, V, p, f'{self.tdir(pid, s)}/q.json', timed=True)]
+                    return steps
+                pairs.append(self.pair('K', 'default-q1-q8' + ('+q12-q23' if extra else ''), pid, r, st, p, 'default-q8',
+                                       lambda s, extra=extra: {'pieces': False, 'queries': len(Q8) + (len(Q_EXTRA) if extra else 0)}, source=keep, sides=DEFAULT_SIDES))
+            groups.append({'group': f'K-{p}', 'pairs': pairs})
+        small = 'small' if 'small' in c['profiles'] else c['profiles'][0]
+        live = []
+        for r in range(1, KR + 1):
+            pid = f'K3-{small}-r{r}'
+            def st(s, pid=pid):
+                store = self.store(pid, s)
+                return [self.bench('live', s, 'live', self.data(small), store, V, timed=True), self.rest('rest', store), self.digest(s, small, store, pid)] + \
+                    ([self.check_query('check', s, small, store, f'{self.tdir(pid, s)}/check.json')] if c['truth'][small] else [])
+            live.append(self.pair('K', 'default-live', pid, r, st, small, 'default-live', lambda s: {'pieces': False}, sides=DEFAULT_SIDES))
+        groups.append({'group': 'K-live', 'pairs': live})
         return groups
 
 
@@ -785,6 +854,8 @@ BLOCKED = [
     {'row': 'W/R/S allocator ledger (G6-BUDGET)', 'stage': 'all', 'blocker': 'the byte-lease primitive and whole-process allocation recorder of design step 1 do not exist yet'},
     {'row': 'J S3 cold requests', 'stage': 'J', 'blocker': 'needs the real S3 account (docs/LAUNCH.md); not certified by this runner'},
 ]
+NO_BASE = {'row': 'K the default path against the base (G6-DEFAULT)', 'stage': 'K',
+           'blocker': 'no base build: prepare with --base-bin-dir and --base-checkout (the binaries of the base commit, built in their own checkout and target folder)'}
 
 
 # ---------- manifest ----------
@@ -814,10 +885,24 @@ def check_frozen(m):
     for p, rec in m['cases'].items():
         if not Path(rec['path']).is_file() or sha256_file(rec['path']) != rec['sha256']:
             die(f'the case file of {p} changed after prepare ({rec["path"]})', 3)
+    for f, path, h in base_frozen(m):
+        if not path.is_file() or sha256_file(path) != h:
+            die(f'{f} of the base checkout ({path}) changed or is gone after prepare: the base build runs it (keep that checkout for the window)', 3)
+
+
+def base_frozen(m):
+    """(name, path, sha256) of every script the base build of row K runs from its own checkout."""
+    base = m.get('base') or {}
+    return [(f, Path(base['checkout']) / f, h) for f, h in (base.get('frozen') or {}).items()]
+
+
+def binary_records(m):
+    """(name, record) of every binary of the run: the build of --bin-dir, and the base build of row K."""
+    return list(m['binaries'].items()) + [(f'base {b}', rec) for b, rec in ((m.get('base') or {}).get('binaries') or {}).items()]
 
 
 def check_binaries(m):
-    bad = [b for b, rec in m['binaries'].items() if not Path(rec['path']).is_file() or sha256_file(rec['path']) != rec['sha256']]
+    bad = [b for b, rec in binary_records(m) if not Path(rec['path']).is_file() or sha256_file(rec['path']) != rec['sha256']]
     if bad:
         die(f'binaries changed since prepare: {bad} (no build between sides or rounds)', 3)
 
@@ -876,10 +961,67 @@ def protocol_of(cfg):
         dev.append(f"variant {cfg['variant']} != {PROTOCOL['variant']}")
     if sorted(cfg['profiles']) != sorted(PROTOCOL['profiles']):
         dev.append(f"profiles {cfg['profiles']} are not the seven")
+    if cfg.get('base_bin_dir'):  # row K is planned (without a base it is a BLOCKED row, not a deviation)
+        if cfg['default_rounds'] < PROTOCOL['default_rounds']:
+            dev.append(f"default_rounds {cfg['default_rounds']} < {PROTOCOL['default_rounds']}")
+        if cfg.get('base_commit') != PROTOCOL['base_commit']:
+            dev.append(f"base commit {cfg.get('base_commit')} is not {PROTOCOL['base_commit']}")
+        if cfg.get('base_dirty'):
+            dev.append('the base checkout has changes that are not committed')
     return {'acceptance': not dev, 'deviations': dev}
 
 
+def read_binaries(bin_dir, what=''):
+    """The four binaries of a build: path, sha256, size. Refuses a missing one and a build with a test feature."""
+    bins = {}
+    for b in BINARIES:
+        p = Path(bin_dir) / b
+        if not p.is_file():
+            die(f'{p}: missing{what} (build first: cargo build --release -p magpie-bench -p magpie-scale -p magpie-stress -p magpie-server)')
+        data = p.read_bytes()
+        if TEST_FEATURE_MARK in data:
+            die(f'{p} was built with a test feature: timing needs the release build, the runtime option is the only switch')
+        bins[b] = {'path': str(p.resolve()), 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+    return bins
+
+
+def built_from(binary, checkout):
+    """True when a bench binary was built from this checkout: the path of bench/magpie there is compiled into it
+    (CARGO_MANIFEST_DIR; it is how `query` finds bench/fair-disk.mjs)."""
+    data = Path(binary).read_bytes()
+    return any((str(Path(root) / 'bench' / 'magpie')).encode() in data for root in {os.path.abspath(checkout), os.path.realpath(checkout)})
+
+
+def base_of(bin_dir, checkout, bins, repo=None):
+    """The base side of row K: the four binaries of the base commit, built in their own checkout (a worktree of the
+    base commit) and their own target folder. Refuses the binaries of --bin-dir under another name, a bench binary
+    that was not built from the checkout it is said to come from (both builds), and a checkout that is not there."""
+    repo = Path(repo or REPO)
+    co = Path(checkout).resolve()
+    commit, status = git('rev-parse', 'HEAD', repo=co), git('status', '--porcelain', repo=co)
+    if not commit or status is None or not (co / 'bench' / 'magpie').is_dir():
+        die(f'--base-checkout {co}: not a checkout of this repo (git worktree add --detach <dir> <base commit>)')
+    if os.path.realpath(co) == os.path.realpath(repo):
+        die(f'--base-checkout {co} is this checkout: the base is another commit, in its own worktree')
+    base = read_binaries(bin_dir, ' (the base build of row K)')
+    same = [b for b in BINARIES if base[b]['sha256'] == bins[b]['sha256']]
+    if same:
+        die(f'the base binaries {same} are the binaries of --bin-dir: row K needs the build of the base commit (its own CARGO_TARGET_DIR)')
+    if not built_from(base['magpie-bench']['path'], co):
+        die(f"{base['magpie-bench']['path']} was not built from {co}: the base binaries must be the build of --base-checkout")
+    if built_from(bins['magpie-bench']['path'], co) or not built_from(bins['magpie-bench']['path'], repo):
+        die(f"{bins['magpie-bench']['path']} was not built from this checkout ({repo}): row K compares the builds of two checkouts, each from its own")
+    frozen = {}
+    for f in BASE_FROZEN_FILES:
+        if not (co / f).is_file():
+            die(f'{co / f}: missing (the base bench binary runs it)')
+        frozen[f] = sha256_file(co / f)
+    return {'commit': commit, 'dirty': bool(status), 'checkout': str(co), 'binaries': base, 'frozen': frozen}
+
+
 def cmd_prepare(a):
+    if bool(a.base_bin_dir) != bool(a.base_checkout):
+        die('--base-bin-dir and --base-checkout go together (row K: the binaries of the base commit and the checkout they were built from)')
     work = Path(a.work).resolve()
     if inside(work, REPO):
         die(f'--work {work} is inside the checkout: private case files must never be near results/ or git')
@@ -892,15 +1034,10 @@ def cmd_prepare(a):
     (work / TOKEN).write_text(run_id + '\n')
     for d in ['trials', 'results', 'checkpoints', 'private', 'oracles', 'logs', 'extensions']:
         make_owned(work / d, run_id, work)
-    bins = {}
-    for b in BINARIES:
-        p = Path(a.bin_dir) / b
-        if not p.is_file():
-            die(f'{p}: missing (build first: cargo build --release -p magpie-bench -p magpie-scale -p magpie-stress -p magpie-server)')
-        data = p.read_bytes()
-        if TEST_FEATURE_MARK in data:
-            die(f'{p} was built with a test feature: timing needs the release build, the runtime option is the only switch')
-        bins[b] = {'path': str(p.resolve()), 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+    bins = read_binaries(a.bin_dir)
+    base = base_of(a.base_bin_dir, a.base_checkout, bins) if a.base_bin_dir else None
+    if not base:
+        print('gate6: no --base-bin-dir: row K (the default path against the base) is BLOCKED', file=sys.stderr)
     profiles = a.profiles.split(',') if a.profiles else PROFILES
     unknown = [p for p in profiles if p not in PROFILES]
     if unknown:
@@ -932,7 +1069,9 @@ def cmd_prepare(a):
            'bigtrace_args': ['--sizes', '300,1000', '--span-mb', '1'] if dry else [],
            'upserts_args': ['--traces', '64', '--children', '3', '--stream', '64'] if dry else ['--traces', '2000', '--children', '6', '--stream', '2000'],
            'per_kind': a.per_kind, 'max_load': a.max_load, 'cpu_busy_pct': a.cpu_busy_pct, 'step_cap_seconds': a.step_cap_seconds, 'dry': dry,
-           'slot': None if a.slot == 'none' else (a.slot or default_slot()), 'slots_dir': slots_dir, 'monitor_seconds': a.monitor_seconds}
+           'slot': None if a.slot == 'none' else (a.slot or default_slot()), 'slots_dir': slots_dir, 'monitor_seconds': a.monitor_seconds,
+           'default_rounds': a.default_rounds, 'base_bin_dir': str(Path(a.base_bin_dir).resolve()) if base else None,
+           'base_commit': base['commit'] if base else None, 'base_dirty': base['dirty'] if base else None}
     # The case files: made here, outside quiet time, from the hashed inputs (private: words and ids of the data).
     cases = {}
     for p in profiles:
@@ -942,7 +1081,7 @@ def cmd_prepare(a):
         if rec['code'] != 'OK':
             die(f'g6-cases {p} failed ({rec["code"]}): {work}/logs/cases-{p}.err')
         cases[p] = {'path': str(out), 'sha256': sha256_file(out), 'per_kind': read_json(out)['cases_per_kind']}
-    m = build_manifest(run_id, work, cfg, bins, inputs, cases)
+    m = build_manifest(run_id, work, cfg, bins, inputs, cases, base)
     mp = Path(a.manifest)
     if not inside(mp.parent, work):
         die('--manifest must be inside --work')
@@ -953,16 +1092,18 @@ def cmd_prepare(a):
     print(json.dumps({'manifest': str(mp), 'run_id': run_id, 'pairs': n, 'profiles': profiles, 'need_bytes': m['need_bytes'], 'dry': dry, 'protocol': m['protocol']}))
 
 
-def build_manifest(run_id, work, cfg, bins, inputs, cases):
-    """The manifest (bench/gate6/manifest.schema.json): the plan with every exact command, and what it rests on."""
+def build_manifest(run_id, work, cfg, bins, inputs, cases, base=None):
+    """The manifest (bench/gate6/manifest.schema.json): the plan with every exact command, and what it rests on.
+    `base`: the base build of row K (`base_of`), or None: row K is then a blocked row."""
     dry, profiles = cfg['dry'], cfg['profiles']
     groups = Planner(cfg, work, run_id).plan()
     raws = [inputs[p]['spans.ndjson']['bytes'] for p in profiles]
-    # Disk: the kept loads of every data set on both sides stay until `cleanup` (a store is under its raw bytes),
-    # plus one data set's stores in flight, the 10 M scale stores and clones, and a reserve.
-    need = int(2 * sum(raws) + 2 * max(raws, default=0) + (0 if dry else 2 * 1.5 * cfg['scale_spans'] * 1000) + (2 if dry else 25) * (1 << 30))
+    # Disk: the kept loads of every data set on both sides stay until `cleanup` (a store is under its raw bytes; row K
+    # keeps its own two per data set), plus one data set's stores in flight, the 10 M scale stores and clones, and a
+    # reserve.
+    need = int((4 if base else 2) * sum(raws) + 2 * max(raws, default=0) + (0 if dry else 2 * 1.5 * cfg['scale_spans'] * 1000) + (2 if dry else 25) * (1 << 30))
     blocked = list(BLOCKED) + [{'row': f'C1 Q1-Q8 on {p}', 'stage': 'C', 'blocker': f'no truth.json for {p}: make its truth before prepare (acceptance G6-D13)'}
-                               for p in profiles if not cfg['truth'][p]]
+                               for p in profiles if not cfg['truth'][p]] + ([] if base else [NO_BASE])
     frozen = {f: sha256_file(REPO / f) for f in FROZEN_FILES}
     return {'schema': MANIFEST_SCHEMA, 'run_id': run_id, 'created_at': now(), 'work': str(work), 'dry': dry, 'protocol': protocol_of(cfg),
             'git': {'commit': git('rev-parse', 'HEAD'), 'dirty': bool(git('status', '--porcelain'))},
@@ -972,8 +1113,8 @@ def build_manifest(run_id, work, cfg, bins, inputs, cases):
             'runner': {'frozen': frozen, 'run_py_sha256': frozen['bench/gate6/run.py'], 'bench_sha256': {f: sha256_file(REPO / f) for f in [
                 'bench/magpie/src/main.rs', 'bench/magpie/src/gate6.rs', 'bench/scale/src/main.rs', 'stress/src/main.rs']}},
             'rules': {'sha256': frozen['bench/gate6/rules.json'], 'frozen': read_json(HERE / 'rules.json')},
-            'config': cfg, 'binaries': bins, 'inputs': inputs, 'cases': cases, 'need_bytes': need, 'groups': groups, 'blocked': blocked,
-            'order': 'sentinel (A) -> per data set: loads (B), Q1-Q8 (+Q12-Q23) and kinds (C), reads (D), reader states (J) -> live, upserts, restart (E, F), import and reload (G) -> scale (H) -> bigtrace and stress (I)'}
+            'config': cfg, 'binaries': bins, 'base': base, 'inputs': inputs, 'cases': cases, 'need_bytes': need, 'groups': groups, 'blocked': blocked,
+            'order': 'sentinel (A) -> per data set: loads (B), Q1-Q8 (+Q12-Q23) and kinds (C), reads (D), reader states (J) -> live, upserts, restart (E, F), import and reload (G) -> scale (H) -> bigtrace and stress (I) -> the default path against the base, pieces off on both sides (K): per data set its loads and Q1-Q8 (+Q12-Q23), then the live load'}
 
 
 # ---------- attempts, pointers, checkpoints ----------
@@ -1064,14 +1205,15 @@ def expect_check(m, pair, side, recs, td):
         if not cond:
             problems.append(code)
 
-    if kind in ('load', 'sentinel', 'live', 'restart'):
+    if kind in ('load', 'sentinel', 'live', 'restart', 'default-load', 'default-live'):
         s = jf('store.ingest.json')
         need(s is not None, 'NO_STATE_FILE')
         if s:
             need(s.get('pieces') == want_pieces, 'PIECES_OPTION_MISMATCH')
-            need(s.get('pieces_default_build') is False, 'TEST_FEATURE_BUILD')
+            # the base build of row K does not write the field (prepare refused a binary with a test feature)
+            need(s.get('pieces_default_build') is False or (side == BASE and 'pieces_default_build' not in s), 'TEST_FEATURE_BUILD')
             need(isinstance(s.get('snap'), dict) and s['snap'].get('complete') is True, 'NO_COMPLETE_AT_REST_SNAPSHOT')
-            if kind in ('load', 'sentinel'):
+            if kind in ('load', 'sentinel', 'default-load'):
                 need(s.get('spans') == m['config']['spans'].get(prof), 'SPAN_COUNT')
         # the logical check of every measured store (finding 2): its export is the off store's of verify
         d = jf('digest.json')
@@ -1106,12 +1248,15 @@ def expect_check(m, pair, side, recs, td):
             for mode in ['callers_one', 'callers_many']:
                 rs = [r for r in v.get('results', []) if r.get('state') == mode]
                 need(bool(rs) and all(r.get('ok') is True and r.get('calls', 0) > 0 and r.get('wrong_or_error') == 0 for r in rs), f'UNCHECKED_CONCURRENT_CALLS_{mode}')
-    if kind == 'q8':
+    if kind in ('q8', 'default-q8'):
         q = jf('q.json')
         need(q is not None, 'NO_QUERY_RESULT')
         if q:
             need(q.get('pieces') == want_pieces, 'PIECES_OPTION_MISMATCH')
-            need(all(x.get('ok') is True for x in q.get('queries', {}).values()) and len(q.get('queries', {})) >= 8, 'WRONG_ANSWER_Q')
+            # row K names its count: Q1..Q8, and Q12..Q23 too in every round of small and heavy
+            need(all(x.get('ok') is True for x in q.get('queries', {}).values()) and len(q.get('queries', {})) >= want.get('queries', 8), 'WRONG_ANSWER_Q')
+            if 'extra' in q:  # the extra load of Q12..Q23 ran with the same option
+                need(q['extra'].get('pieces') == want_pieces, 'PIECES_OPTION_MISMATCH_extra')
     if kind == 'import':
         res = list(td.glob('import-*.json'))
         need(len(res) == 1, 'NO_IMPORT_RESULT')
@@ -1171,7 +1316,41 @@ def cross_check(m, pair, side_dirs):
 
 # A pair's problems that are about the answers or the machine stop the window at once (never --keep-going).
 VALIDITY = ('WRONG_ANSWER', 'PIECES_OPTION', 'TEST_FEATURE', 'SPAN_COUNT', 'WORKLOAD', 'MACHINE_NOT_QUIET', 'CASES_CHANGED', 'OFF_ON_DIFFER',
-            'UNCHECKED_CONCURRENT', 'NO_COMPLETE_AT_REST', 'HARNESS_CHANGED', 'INPUT_CHANGED', 'SESSION_FAMILY', 'AGG_WITHOUT_SUMS')
+            'UNCHECKED_CONCURRENT', 'NO_COMPLETE_AT_REST', 'HARNESS_CHANGED', 'INPUT_CHANGED', 'SESSION_FAMILY', 'AGG_WITHOUT_SUMS', 'DEFAULT_PATH')
+
+
+def sides_of(pair):
+    """The two sides of a pair: off and on, or for row K the base build and this build (both with pieces off)."""
+    return pair.get('sides') or SIDES
+
+
+def default_problems(m, pair):
+    """Row K before a side runs: the plan of the pair must say the base build for `base-off` and this build for `off`
+    (the export digest: this build on both; the base has no such command), pieces off in every step, and only the
+    commands the base build has. Anything else is refused: the pair fails with no step run, and the window stops."""
+    if pair.get('stage') != 'K':
+        return []
+    base = (((m.get('base') or {}).get('binaries') or {}).get('magpie-bench') or {}).get('path')
+    own = (m['binaries'].get('magpie-bench') or {}).get('path')
+    if not base or not own or base == own:
+        return ['DEFAULT_PATH_NO_BASE: the manifest has no base build of its own']
+    probs = []
+    if sorted(pair['trials']) != sorted(DEFAULT_SIDES) or sorted(sides_of(pair)) != sorted(DEFAULT_SIDES):
+        probs.append(f"DEFAULT_PATH_SIDES: {sorted(pair['trials'])}, not {DEFAULT_SIDES}")
+    for side, t in pair['trials'].items():
+        for st in t['steps']:
+            argv, env, where = st['argv'], st.get('env', {}), f"{side}/{st['id']}"
+            if '--pieces' in argv or str(env.get('PIECES', '0')) != '0':
+                probs.append(f'DEFAULT_PATH_PIECES_ON {where}')
+            if argv[0] in ('node', '/bin/sh'):  # the at-rest snapshot and the clone: no store is opened
+                continue
+            if argv[0] != (own if side != BASE or st['id'] == 'digest' else base):
+                probs.append(f'DEFAULT_PATH_WRONG_BINARY {where}')
+            if env.get('MAGPIE_BENCH_PIECES') != '0':
+                probs.append(f'DEFAULT_PATH_PIECES_ON {where}')
+            if st['id'] != 'digest' and (len(argv) < 2 or argv[1] not in DEFAULT_COMMANDS):
+                probs.append(f'DEFAULT_PATH_COMMAND {where}')
+    return probs
 
 
 def keep_results(td, dst):
@@ -1195,12 +1374,15 @@ def harness_problems(m, profile=None):
     of a pair is published: the binaries, every script of the window, the case files, and the inputs of the pair's
     data set (size and mtime_ns; their content at each stage start and end). A problem marks the pair failed."""
     probs = []
-    for b, rec in m['binaries'].items():
+    for b, rec in binary_records(m):
         if not Path(rec['path']).is_file() or sha256_file(rec['path']) != rec['sha256']:
             probs.append(f'HARNESS_CHANGED binary {b}')
     for f, h in m['runner']['frozen'].items():
         if not (REPO / f).is_file() or sha256_file(REPO / f) != h:
             probs.append(f'HARNESS_CHANGED {f}')
+    for f, path, h in base_frozen(m):
+        if not path.is_file() or sha256_file(path) != h:
+            probs.append(f'HARNESS_CHANGED {f} of the base checkout')
     for p, rec in m['cases'].items():
         if not Path(rec['path']).is_file() or sha256_file(rec['path']) != rec['sha256']:
             probs.append(f'HARNESS_CHANGED cases of {p}')
@@ -1224,7 +1406,7 @@ def run_pair(m, pair, cap, log, watch=None, pointers=None):
         if not src:
             die(f"{pid} reads the store of {pair['source']}, which has no valid complete attempt: run it first", 2)
         src_att = src['attempt']
-        for s in SIDES:
+        for s in sides_of(pair):
             sp = Path(work) / 'trials' / pair['source'] / src_att / s / 'stores' / 'store'
             if not sp.is_dir():
                 die(f"{pid}: the kept store of {pair['source']} ({sp}) is gone (cleanup ran?): this pair cannot run again in this run", 2)
@@ -1244,7 +1426,7 @@ def run_pair(m, pair, cap, log, watch=None, pointers=None):
         make_owned(td / 'stores', run_id, work)
         side_dirs[side] = td
         recs = []
-        changed = harness_problems(m, pair['profile'])
+        changed = harness_problems(m, pair['profile']) + default_problems(m, pair)
         if changed:
             out['sides'][side] = {'steps': [], 'problems': changed, 'ok': False}
             break
@@ -1326,8 +1508,9 @@ def run_groups(m, group_names, args, log, probe=None):
     cap = m['config']['step_cap_seconds']
     watch = Watch(m, probe)
     groups = [g for g in m['groups'] if g['group'] in group_names]
-    if 'X' in group_names:
-        groups += [{'group': 'X', 'pairs': e['pairs']} for e in load_extensions(m)]
+    for name, of_k in [('X', False), ('K-X', True)]:  # the added rounds; those of row K apart (they need no sentinel)
+        if name in group_names:
+            groups += [{'group': name, 'pairs': [p for p in e['pairs'] if (p['stage'] == 'K') == of_k]} for e in load_extensions(m)]
     for g in groups:
         for pair in g['pairs']:
             if current(m, pair):
@@ -1462,9 +1645,8 @@ def cmd_sentinel(a):
         sys.exit(5)
 
 
-def cmd_measure(a):
-    m, log = stage_start(a, ['measure'])
-    need_oracles(m, m['config']['profiles'])
+def sentinel_gate(m, a, log):
+    """Rows B..J need a passed sentinel (row A, pieces on against off)."""
     # The decision is computed again from the current, verified attempts of row A (review of 74856ba, finding 2): a
     # saved file is never trusted; a changed, missing or stale sentinel attempt is a loss.
     sent = sentinel_decision(m)
@@ -1473,9 +1655,17 @@ def cmd_measure(a):
             die(f"no passed sentinel ({sent['losses'][:3]}): run `sentinel` first; after a loss, fix it (or run with --after-sentinel-loss: the run is then DIAGNOSTIC)", 5)
         write_atomic(Path(m['work']) / 'checkpoints' / 'override.json', {'after_sentinel_loss': True, 'at': now(), 'sentinel': sent})
         log('measure after a sentinel loss: DIAGNOSTIC (no acceptance verdicts)')
-    names = [g['group'] for g in m['groups'] if g['group'] != 'A'] + ['X']
+
+
+def cmd_measure(a):
+    m, log = stage_start(a, ['measure'])
+    need_oracles(m, m['config']['profiles'])
+    names = [g['group'] for g in m['groups'] if g['group'] != 'A'] + ['X', 'K-X']
     if a.only:
         names = [n for n in names if any(n == o or n.startswith(o) for o in a.only.split(','))]
+    # Row K alone (`--only K`) has no side with pieces on: it needs no sentinel, and a sentinel loss is not its loss.
+    if not (names and all(n.startswith('K-') for n in names)):
+        sentinel_gate(m, a, log)
     t0 = time.time()
     run_groups(m, names, a, log)
     stage_end(m, log)
@@ -1507,8 +1697,9 @@ def cmd_extend(a):
         rnd = last['round'] + k
         new_id = f'{a.stem}r{rnd}'
         p = json.loads(json.dumps(last).replace(f"/{last['pair_id']}/", f'/{new_id}/'))
-        p.update({'pair_id': new_id, 'round': rnd, 'order': SIDES if rnd % 2 == 1 else list(reversed(SIDES)), 'keep_stores': False, 'extension': True})
-        for s in SIDES:
+        sides = sides_of(last)
+        p.update({'pair_id': new_id, 'round': rnd, 'order': list(sides) if rnd % 2 == 1 else list(reversed(sides)), 'keep_stores': False, 'extension': True})
+        for s in sides:
             for st in p['trials'][s]['steps']:
                 if '--round' in st['argv']:
                     st['argv'][st['argv'].index('--round') + 1] = str(rnd)
@@ -1524,10 +1715,30 @@ def cmd_extend(a):
 
 # ---------- verify (outside quiet time) ----------
 
+def verify_steps(pl, m, p, side, sd):
+    """The untimed steps of one side of one data set in verify. off: the load, Q1..Q8 against the truth, then the
+    oracles are written from its store. on: the same, compared with the oracles. base-off (row K): the load and
+    Q1..Q8 with the base build, then its export against the off store's (this build reads it; the base has no g6-*)."""
+    work, V, cases = Path(m['work']), m['config']['variant'], m['cases'][p]['path']
+    store = str(Path(sd) / 'stores' / 'store')
+    orc = lambda what: str(work / 'oracles' / f'{what}-{p}.json')
+    out = lambda what: orc(what) if side == 'off' else str(Path(sd) / f'{what}.json')
+    o = lambda what: [] if side == 'off' else ['--oracle', orc(what)]
+    steps = [pl.bench('ingest', side, 'ingest', pl.data(p), store, V), pl.rest('rest', store)]
+    if m['config']['truth'][p]:
+        steps.append(pl.check_query('truth', side, p, store, str(Path(sd) / 'q.json')))
+    if side == BASE:
+        return steps + [pl.bench('digest', side, 'g6-digest', store, V, str(Path(sd) / 'digest.json'), '--oracle', orc('reads'), own=True)]
+    return steps + [pl.bench('kinds', side, 'g6-kinds', store, V, cases, out('kinds'), '--repeats', '0', *o('kinds')),
+                    pl.bench('reads', side, 'g6-reads', store, V, cases, out('reads'), '--repeats', '0', *o('reads')),
+                    pl.bench('walk', side, 'g6-walk', store, V, cases, out('walk'), *o('walk'))]
+
+
 def cmd_verify(a):
     """Outside quiet time: one untimed load per side and data set; from the off store (checked by Q1..Q8 where a truth
     exists) the oracles: every case's answers (kinds), every page of every case (walk), the reads and the export;
-    the on store compared with them. Only the stores are removed after. Optional: the prepared test executables."""
+    the on store compared with them. With a base build (row K): its load too, its Q1..Q8 against the truth and its
+    export against the off store's. Only the stores are removed after. Optional: the prepared test executables."""
     m = load_manifest(a.manifest)
     check_binaries(m)
     check_inputs(m, m['config']['profiles'], full=True)
@@ -1535,11 +1746,9 @@ def cmd_verify(a):
     vp = work / 'oracles' / 'verify.json'
     done = read_json(vp) if vp.exists() else {'profiles': {}}
     pl = Planner(m['config'], work, run_id)
-    V = m['config']['variant']
     for p in m['config']['profiles']:
         if done['profiles'].get(p, {}).get('ok'):
             continue
-        cases = m['cases'][p]['path']
         vid = f'verify-{p}'
         if not pdir(m, vid).exists():
             make_owned(pdir(m, vid), run_id, work)
@@ -1547,20 +1756,12 @@ def cmd_verify(a):
         vdir = make_owned(pdir(m, vid) / att, run_id, work)
         res = {'ok': False, 'attempt': att, 'steps': []}
         n_steps = 0
-        for side in ['off', 'on']:
+        sides = ['off', 'on'] + ([BASE] if m.get('base') else [])
+        for side in sides:
             sd = vdir / side
             sd.mkdir()
             make_owned(sd / 'stores', run_id, work)
-            store = str(sd / 'stores' / 'store')
-            orc = lambda what: str(work / 'oracles' / f'{what}-{p}.json')
-            out = lambda what: orc(what) if side == 'off' else str(sd / f'{what}.json')
-            o = lambda what: [] if side == 'off' else ['--oracle', orc(what)]
-            steps = [pl.bench('ingest', side, 'ingest', pl.data(p), store, V), pl.rest('rest', store)]
-            if m['config']['truth'][p]:
-                steps.append(pl.check_query('truth', side, p, store, str(sd / 'q.json')))
-            steps += [pl.bench('kinds', side, 'g6-kinds', store, V, cases, out('kinds'), '--repeats', '0', *o('kinds')),
-                      pl.bench('reads', side, 'g6-reads', store, V, cases, out('reads'), '--repeats', '0', *o('reads')),
-                      pl.bench('walk', side, 'g6-walk', store, V, cases, out('walk'), *o('walk'))]
+            steps = verify_steps(pl, m, p, side, sd)
             n_steps += len(steps)
             for st in steps:
                 rec = run_step(st, sd, m['config']['step_cap_seconds'], m['config'].get('slot'))
@@ -1575,7 +1776,7 @@ def cmd_verify(a):
         if res['ok']:
             for what in ['kinds', 'reads', 'walk']:
                 res[f'{what}_sha256'] = sha256_file(work / 'oracles' / f'{what}-{p}.json')
-        for side in ['off', 'on']:  # only the stores go; every step output stays
+        for side in sides:  # only the stores go; every step output stays
             if (vdir / side / 'stores').exists():
                 rm_owned(vdir / side / 'stores', run_id, work)
         done['profiles'][p] = res
@@ -1643,7 +1844,12 @@ class Report:
         self.ptr = {p['pair_id']: load_pointer(m, p['pair_id']) for p in all_pairs(m)}
         self.rows, self.rules = [], []
         self.lines = {r['id']: r.get('line') for r in m['rules']['frozen']['rules']}
-        self.invalid_profiles = set()
+        # data sets with a failed or invalid pair: of rows A..J (pieces on against off), and of row K (the default
+        # path against the base) apart: the two comparisons do not rest on each other's pairs
+        self.invalid_profiles, self.invalid_default = set(), set()
+
+    def invalid_of(self, pair):
+        return self.invalid_default if pair.get('stage') == 'K' else self.invalid_profiles
 
     def pairs(self, stem):
         """The rounds of ONE row: pair ids `<stem>r<N>` exactly (also the extension rounds). A plain prefix also took
@@ -1672,23 +1878,25 @@ class Report:
 
     def rounds(self, stem, metric):
         """One (off, on, ratio) per round of the row; None where a pair is not complete and valid. The rounds of a data
-        set with any failed or invalid pair are all None: a later failed check suppresses its loads' times too."""
+        set with any failed or invalid pair are all None: a later failed check suppresses its loads' times too.
+        Row K: (base, this build, this build / base), pieces off on both."""
         out = []
         for p in self.pairs(stem):
-            if not self.valid(p) or p.get('profile') in self.invalid_profiles:
+            if not self.valid(p) or p.get('profile') in self.invalid_of(p):
                 out.append((None, None, None))
                 continue
-            off, on = metric(p, 'off'), metric(p, 'on')
+            first, second = sides_of(p)
+            off, on = metric(p, first), metric(p, second)
             out.append((off, on, ratio(on, off)))
         return out
 
-    def rule(self, rid, scope, stem, rounds, below=False, unit='', profile=None):
+    def rule(self, rid, scope, stem, rounds, below=False, unit='', profile=None, default=False):
         line = self.lines[rid]
         v = verdict([r[2] for r in rounds], line, below) if rounds else 'NOT RUN'
         files = [f"results/{p['pair_id']}/{self.valid(p)['attempt']}" for p in self.pairs(stem) if self.valid(p)]
         self.rules.append({'rule': rid, 'scope': scope, 'profile': profile, 'stems': [stem], 'line': line, 'verdict': v, 'rounds': [r[2] for r in rounds],
                            'median_ratio': med([r[2] for r in rounds]), 'off_median': med([r[0] for r in rounds]), 'on_median': med([r[1] for r in rounds]),
-                           'unit': unit, 'files': files})
+                           'unit': unit, 'files': files, **({'default': True} if default else {})})
 
     def row(self, name, stem, rounds, unit, rule='none (reported)', note=None):
         self.rows.append({'row': name, 'stems': [stem] if stem else [], 'rounds': [r[2] for r in rounds], 'median_ratio': med([r[2] for r in rounds]),
@@ -1701,7 +1909,7 @@ class Report:
         for p in planned:
             r = self.ptr.get(p['pair_id'])
             if p.get('profile') and r is not None and (not r.get('ok') or r.get('invalid')):
-                self.invalid_profiles.add(p['profile'])
+                self.invalid_of(p).add(p['profile'])
         sidecar = lambda p, s, name='store.ingest.json': self.side_file(p, s, name) or {}
         # the synthetic session families that every valid round of E2 covered, on both sides, every case checked
         e2 = [p for p in self.pairs('E2-upserts-') if self.valid(p)]
@@ -1760,7 +1968,7 @@ class Report:
                     elif kind not in WORD_KINDS:
                         self.row(scope, f'C2-{prof}-', rr, 'ms', 'none (generated data: reported)')
             # C: Q1..Q8 (+Q12..Q23) warm medians, reported
-            for q in [f'Q{i}' for i in list(range(1, 9)) + list(range(12, 24))]:
+            for q in Q8 + Q_EXTRA:
                 rr = self.rounds(f'C1-{prof}-', lambda p, s, q=q: med(((self.side_file(p, s, 'q.json') or {}).get('queries', {}).get(q) or {}).get('warm_ms') or [None]))
                 if any(r[0] is not None for r in rr):
                     self.row(f'C {prof} {q}', f'C1-{prof}-', rr, 'ms', 'none (reported; kinds carry the rules)')
@@ -1879,6 +2087,7 @@ class Report:
                 v = self.side_file(p, s, f'{cmd}.json') or {}
                 return v.get(key) if key else (v.get('final_spans', 0) / v['secs'] if v.get('secs') else None)
             self.row(f'I {cmd} throughput (fixed time)', stem, self.rounds(stem, thr), 'upserts/s' if cmd == 'updates' else 'spans/s')
+        self.build_default(small, sidecar)
         # proofs that are not this runner's
         budget = next(b['blocker'] for b in m['blocked'] if 'G6-BUDGET' in b['row'])
         self.rules.append({'rule': 'G6-BUDGET', 'scope': 'W/R/S allocator ledger', 'verdict': 'BLOCKED', 'note': budget})
@@ -1893,10 +2102,51 @@ class Report:
         # of a data set names it: B, C, D, J and the absolute rules of G alike; review of 74856ba, finding 7)
         run_invalid = (Path(m['work']) / 'checkpoints' / 'invalid-run.json').is_file()
         for r in self.rules:
-            if run_invalid or (r.get('profile') and r['profile'] in self.invalid_profiles):
+            if run_invalid or (r.get('profile') and r['profile'] in (self.invalid_default if r.get('default') else self.invalid_profiles)):
                 r.update({'verdict': 'INVALID', 'rounds': [], 'median_ratio': None, 'off_median': None, 'on_median': None})
                 if run_invalid:
                     r['note'] = 'an input changed during the run (checkpoints/invalid-run.json)'
+
+    def build_default(self, small, sidecar):
+        """Row K (G6-DEFAULT): the default path, pieces off on both sides, this build over the base build, one ratio
+        per paired round. The line holds for the load time and the peak of each load (bulk and live) and for the sum
+        of the per-query medians of the warm runs. The best run of each round is shown beside it (a query under 1 ms
+        moves by 5 to 15% from round to round, F56): shown, never used to decide."""
+        m, c = self.m, self.m['config']
+        if not m.get('base'):
+            self.rules.append({'rule': 'G6-DEFAULT', 'scope': 'K the default path against the base', 'verdict': 'BLOCKED',
+                               'note': next((b['blocker'] for b in m['blocked'] if b['stage'] == 'K'), 'no base build')})
+            return
+
+        def qsum(qs, pick):
+            def f(p, s):
+                qd = (self.side_file(p, s, 'q.json') or {}).get('queries', {})
+                vals = [pick(qd[q]['warm_ms']) if (qd.get(q) or {}).get('warm_ms') else None for q in qs]
+                return sum(vals) if vals and None not in vals else None
+            return f
+        for prof in c['profiles']:
+            stem = f'K1-{prof}-'
+            self.rule('G6-DEFAULT', f'K {prof} load seconds', stem, self.rounds(stem, lambda p, s: sidecar(p, s).get('ingest_seconds')), unit='s', profile=prof, default=True)
+            self.rule('G6-DEFAULT', f'K {prof} load peak footprint', stem,
+                      self.rounds(stem, lambda p, s: (self.step(p, s, 'ingest') or {}).get('peak_memory_footprint_bytes')), unit='bytes', profile=prof, default=True)
+            self.row(f'K {prof} store W (folder_file_bytes)', stem, self.rounds(stem, lambda p, s: ((sidecar(p, s).get('snap') or {}).get('folder_file_bytes') or {}).get('bytes')), 'bytes')
+            if not c['truth'][prof]:
+                continue
+            stem = f'K2-{prof}-'
+            for name, qs in [('Q1-Q8', Q8)] + ([] if prof.startswith('real-') else [('Q12-Q23', Q_EXTRA)]):
+                self.rule('G6-DEFAULT', f'K {prof} {name} sum of the warm medians', stem, self.rounds(stem, qsum(qs, med)), unit='ms', profile=prof, default=True)
+                self.row(f'K {prof} {name} sum of the best warm runs', stem, self.rounds(stem, qsum(qs, min)), 'ms', 'none (the best run of each round, shown beside G6-DEFAULT)')
+                for q in qs:
+                    self.row(f'K {prof} {q}', stem, self.rounds(stem, qsum([q], med)), 'ms', 'none (reported; the sum carries G6-DEFAULT)')
+            if not prof.startswith('real-'):
+                self.row(f'K {prof} extra load seconds', stem, self.rounds(stem, lambda p, s: ((self.side_file(p, s, 'q.json') or {}).get('extra') or {}).get('extra_seconds')), 's')
+        stem = f'K3-{small}-'
+        self.rule('G6-DEFAULT', f'K live ({small}) seconds', stem, self.rounds(stem, lambda p, s: sidecar(p, s).get('ingest_seconds')), unit='s', profile=small, default=True)
+        self.rule('G6-DEFAULT', f'K live ({small}) peak footprint', stem,
+                  self.rounds(stem, lambda p, s: (self.step(p, s, 'live') or {}).get('peak_memory_footprint_bytes')), unit='bytes', profile=small, default=True)
+        self.row(f'K live ({small}) upserts per second (higher is better)', stem, self.rounds(stem, lambda p, s: sidecar(p, s).get('upserts_per_sec')), 'upserts/s')
+        for key in ['first_quarter_avg', 'last_quarter_avg', 'max']:
+            self.row(f'K live ({small}) commit ms {key}', stem, self.rounds(stem, lambda p, s, key=key: (sidecar(p, s).get('commit_ms') or {}).get(key)), 'ms')
 
     def diagnostic_reasons(self):
         why = list(self.m['protocol']['deviations'])
@@ -1907,8 +2157,11 @@ class Report:
     def render(self, evidence_note=None):
         m = self.m
         diag = self.diagnostic_reasons() + ([evidence_note] if evidence_note else [])
-        if diag:
-            for r in self.rules:
+        # A sentinel loss (pieces on against off) is not a loss of row K (pieces off on both sides): its rules keep
+        # their verdicts then. Every other reason (the protocol, a dry run, unchecked evidence) labels every rule.
+        whole = list(m['protocol']['deviations']) + ([evidence_note] if evidence_note else [])
+        for r in self.rules:
+            if whole or (diag and not r.get('default')):
                 r['verdict'] = f"{r['verdict']} (diagnostic)"
         verdicts = [r['verdict'] for r in self.rules]
         overall = 'PASS' if verdicts and all(v == 'PASS' for v in verdicts) and not diag else 'NOT PASS'
@@ -1921,13 +2174,17 @@ class Report:
         L += [f"Overall: **{overall}** ({', '.join(f'{k}: {v}' for k, v in counts.items())}). PASS needs every rule PASS, no row blocked or missing, the acceptance protocol, and a run that is not dry.", '',
               f"Commit {m['git']['commit']} (tree changed: {m['git']['dirty']}); variant {m['config']['variant']}; rounds: loads {m['config']['load_rounds']}, queries {m['config']['query_rounds']}, warm repeats {m['config']['query_repeats']}; scale {m['config']['scale_spans']:,} spans.",
               f"Rules: the frozen copy in the manifest (rules.json sha256 {m['rules']['sha256'][:16]}...). Statistic: {m['rules']['frozen']['statistic']}", '',
-              'Binaries: ' + ', '.join(f"{b} {r['sha256'][:12]}" for b, r in m['binaries'].items()), '',
-              '## Rules', '', '| rule | scope | line | verdict | ratio per round | median ratio | off | on | evidence |', '|---|---|---|---|---|---|---|---|---|']
+              'Binaries: ' + ', '.join(f"{b} {r['sha256'][:12]}" for b, r in m['binaries'].items()), '']
+        if m.get('base'):
+            L += [f"Base build (row K): commit {m['base']['commit']} (tree changed: {m['base']['dirty']}), checkout {m['base']['checkout']}; "
+                  + ', '.join(f"{b} {r['sha256'][:12]}" for b, r in m['base']['binaries'].items()) + f"; rounds: {m['config']['default_rounds']}.",
+                  'Row K has pieces off on both sides: its ratio is this build / the base build, its "off" column the base build, its "on" column this build.', '']
+        L += ['## Rules', '', '| rule | scope | line | verdict | ratio per round | median ratio | off (K: base) | on (K: this build) | evidence |', '|---|---|---|---|---|---|---|---|---|']
         f = lambda x: '-' if x is None else ((f'{x:.0f}' if abs(x) >= 1000 else f'{x:.3f}') if isinstance(x, float) else str(x))
         for r in self.rules:
             ev = (r['files'][0] + (f" (+{len(r['files']) - 1})" if len(r['files']) > 1 else '')) if r.get('files') else '-'
             L.append(f"| {r['rule']} | {r['scope']} | {r.get('line', '-')} | {r['verdict']} | {' '.join(f(x) for x in r.get('rounds', []))} | {f(r.get('median_ratio'))} | {f(r.get('off_median'))} | {f(r.get('on_median'))} | {ev} |" + (f" {r['note']}" if r.get('note') else ''))
-        L += ['', '## Other rows (no line, or reported for the record)', '', '| row | ratio per round | median ratio | off | on | unit | rule |', '|---|---|---|---|---|---|---|']
+        L += ['', '## Other rows (no line, or reported for the record)', '', '| row | ratio per round | median ratio | off (K: base) | on (K: this build) | unit | rule |', '|---|---|---|---|---|---|---|']
         for r in self.rows:
             L.append(f"| {r['row']} | {' '.join(f(x) for x in r.get('rounds', []))} | {f(r.get('median_ratio'))} | {f(r.get('off', r.get('value')))} | {f(r.get('on'))} | {r.get('unit', '')} | {r.get('rule', '')}{' ' + r['note'] if r.get('note') else ''} |")
         L += ['', '## Blocked rows', ''] + [f"- {b['row']} (stage {b['stage']}): {b['blocker']}" for b in m['blocked']]
@@ -1988,11 +2245,14 @@ def main(argv=None):
     p.add_argument('--slot', default=None, help='the heavy-job wrapper for prepare, verify and dry runs (default ~/magpie-work-notes/slot.sh if it exists; "none": no wrapper)')
     p.add_argument('--slots-dir', default=None, help='the slot folders the window holds (default ~/magpie-work-notes/slots if it exists; "none")')
     p.add_argument('--dry', action='store_true', help='tiny settings for a check of the harness; pre-flight problems are recorded, not enforced; nothing is a result')
+    p.add_argument('--base-bin-dir', default=None, help='row K: the four release binaries of the base commit, built in their own CARGO_TARGET_DIR')
+    p.add_argument('--base-checkout', default=None, help='row K: the checkout (worktree) of the base commit they were built from; it must stay until the window is done')
+    p.add_argument('--default-rounds', type=int, default=PROTOCOL['default_rounds'], help='row K: paired rounds of each load and query row')
     for name in ['verify', 'preflight', 'sentinel', 'measure', 'cleanup']:
         q = sub.add_parser(name)
         q.add_argument('--manifest', required=True)
         q.add_argument('--keep-going', action='store_true', help='go on after a failed step (never after a wrong answer, an option mismatch or a busy machine)')
-        q.add_argument('--only', default=None, help='measure: only these groups (prefixes: BCDJ-small, EFG, H, I, X)')
+        q.add_argument('--only', default=None, help='measure: only these groups (prefixes: BCDJ-small, EFG, H, I, K, X; K alone needs no sentinel)')
         q.add_argument('--after-sentinel-loss', action='store_true', help='measure after a sentinel loss: the whole run is DIAGNOSTIC')
         q.add_argument('--test-build-json', default=None, help='verify: the output of cargo test --release --no-run --message-format=json')
     e = sub.add_parser('extend')

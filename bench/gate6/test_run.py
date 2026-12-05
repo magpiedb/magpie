@@ -1,7 +1,9 @@
 """Tests of bench/gate6/run.py: path safety, a busy machine (before and during a step), step supervision, attempts and
-resume, frozen inputs and scripts, the checks of each side, the sentinel, the protocol, the plan, the report.
+resume, frozen inputs and scripts, the checks of each side, the sentinel, the protocol, the plan, the report, and
+row K (the default path: the base build against this build, pieces off on both sides).
 Run: python3 -I bench/gate6/test_run.py   (no build, no data, no network; each test makes its own temp folder)."""
-import importlib.util
+import contextlib
+import io
 import json
 import os
 import re
@@ -11,14 +13,29 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-# G6_PLANTED_RUN_PY: a copy of run.py with a planted bug (bench/gate6/planted.py): the tests must fail on it.
-spec = importlib.util.spec_from_file_location('gate6run', os.environ.get('G6_PLANTED_RUN_PY') or HERE / 'run.py')
-g6 = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(g6)
+RUN_PY = HERE / 'run.py'
+# G6_PLANTED_RUN_PY: a copy of run.py with a planted bug (bench/gate6/planted.py): the tests must fail on it. The copy
+# is compiled under the name of run.py: its HERE and REPO (rules.json, the frozen scripts, git) are this checkout's and
+# only its code differs. So an unchanged copy passes every test (planted.py checks that first), and a test that fails
+# on a planted copy fails because of the planted line. Loaded by its own path, a copy in a temp folder failed 29 tests
+# with no planted bug at all (it looked for rules.json next to itself), and "caught" proved nothing.
+PLANTED = os.environ.get('G6_PLANTED_RUN_PY')
+BOOT = ("import sys; src = open(sys.argv[1]).read(); del sys.argv[:2]; "
+        "exec(compile(src, sys.argv[0], 'exec'), {'__name__': '__main__', '__file__': sys.argv[0]})")
+g6 = types.ModuleType('gate6run')
+g6.__file__ = str(RUN_PY)
+exec(compile(Path(PLANTED or RUN_PY).read_text(), str(RUN_PY), 'exec'), g6.__dict__)
+
+
+def run_cli(*args):
+    """run.py as a command: the planted copy when there is one, under the name of run.py too."""
+    head = [sys.executable, '-I', '-c', BOOT, PLANTED, str(RUN_PY)] if PLANTED else [sys.executable, '-I', str(RUN_PY)]
+    return subprocess.run(head + [str(a) for a in args], capture_output=True, text=True)
 
 
 class FakeProbe(g6.Probe):
@@ -44,7 +61,9 @@ class FakeProbe(g6.Probe):
 
 
 class FakeWatch:
-    """A watch with chosen answers: `during` at every look while a step runs, `at_end` after it, `new` new processes."""
+    """A watch with chosen answers: `during` at every look while the step's process lives, `at_end` at the look after it
+    (the process is gone then), `new` new processes. So a finding of `during` is in the record only when run_step looked
+    while the step ran: with one list for both looks, the planted bug "no look while a step runs" passed."""
 
     def __init__(self, during=(), at_end=(), new=()):
         self.during, self.at_end, self.new, self.groups, self.calls = list(during), list(at_end), list(new), [], []
@@ -54,8 +73,13 @@ class FakeWatch:
             self.calls.append('now-before')
             return []
         self.groups.append(pgid)
-        self.calls.append('now')
-        return self.during + self.at_end if len(self.calls) > 1 else self.during
+        try:
+            os.kill(pgid, 0)
+            alive = True
+        except ProcessLookupError:
+            alive = False
+        self.calls.append('now-during' if alive else 'now-after')
+        return list(self.during if alive else self.at_end)
 
     def snapshot(self):
         self.calls.append('snapshot')
@@ -85,9 +109,18 @@ def plan_cfg(**kw):
          'query_repeats': 7, 'seed': 1, 'spans': {p: 1000 for p in g6.PROFILES}, 'truth': {p: p != 'real-swe-smith-full-history' for p in g6.PROFILES},
          'scale_spans': 10_000_000, 'scale_min_free_gb': 25, 'scale_conc_secs': 20, 'stress_secs': 120,
          'bigtrace_args': [], 'upserts_args': ['--traces', '2000'], 'per_kind': 8, 'max_load': 2.0, 'cpu_busy_pct': 30.0, 'step_cap_seconds': 14400,
-         'dry': False, 'slot': None, 'slots_dir': '/slots', 'monitor_seconds': 5.0}
+         'dry': False, 'slot': None, 'slots_dir': '/slots', 'monitor_seconds': 5.0,
+         'default_rounds': 5, 'base_bin_dir': '/base-bin', 'base_commit': g6.PROTOCOL['base_commit'], 'base_dirty': False}
     c.update(kw)
     return c
+
+
+def base_rec(cfg):
+    """The base build of row K as prepare records it (no files), or None for a plan without one."""
+    if not cfg.get('base_bin_dir'):
+        return None
+    return {'commit': cfg['base_commit'], 'dirty': False, 'checkout': '/base-src', 'frozen': {},
+            'binaries': {b: {'path': f"{cfg['base_bin_dir']}/{b}", 'sha256': 'b' * 64, 'bytes': 1} for b in g6.BINARIES}}
 
 
 def full_manifest(work, cfg=None, per_kind=None):
@@ -97,7 +130,7 @@ def full_manifest(work, cfg=None, per_kind=None):
     inputs = {p: {'spans.ndjson': {'path': '/data/x', 'sha256': '0' * 64, 'bytes': 10, 'lines': 1, 'mtime_ns': 0}} for p in cfg['profiles']}
     pk = per_kind if per_kind is not None else {k: 8 for k in g6.REQUIRED_KINDS}
     cases = {p: {'path': f'{work}/private/cases-{p}.json', 'sha256': 'c' * 64, 'per_kind': pk} for p in cfg['profiles']}
-    m = g6.build_manifest('run1', str(work), cfg, bins, inputs, cases)
+    m = g6.build_manifest('run1', str(work), cfg, bins, inputs, cases, base_rec(cfg))
     m['runner']['frozen'] = {}
     return m
 
@@ -120,8 +153,9 @@ def complete(m, pid, att='a1', ok=True, files=None, source=None, sides=None):
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text(json.dumps(data))
     hashes = {str(f.relative_to(work)): g6.sha256_file(f) for f in sorted((work / 'results' / pid / att).rglob('*')) if f.is_file()} if (work / 'results' / pid / att).exists() else {}
+    names = g6.DEFAULT_SIDES if pid.startswith('K') else g6.SIDES
     rec = {'pair_id': pid, 'attempt': att, 'ok': ok, 'source': source, 'files': hashes,
-           'sides': sides or {s: {'steps': [], 'problems': [] if ok else ['STEP_x_EXIT_1'], 'ok': ok} for s in g6.SIDES}}
+           'sides': sides or {s: {'steps': [], 'problems': [] if ok else ['STEP_x_EXIT_1'], 'ok': ok} for s in names}}
     (work / 'checkpoints' / pid).mkdir(parents=True, exist_ok=True)
     rp = work / 'checkpoints' / pid / f'{att}.json'
     g6.write_atomic(rp, rec)
@@ -204,8 +238,7 @@ class PathSafety(unittest.TestCase):
 
     def test_prepare_refuses_a_work_folder_in_the_checkout_or_not_empty(self):
         for work in [g6.REPO / 'bench', self.outside]:
-            r = subprocess.run([sys.executable, '-I', str(HERE / 'run.py'), 'prepare', '--bin-dir', str(self.tmp), '--data-root', str(self.tmp),
-                                '--work', str(work), '--manifest', str(work / 'm.json')], capture_output=True, text=True)
+            r = run_cli('prepare', '--bin-dir', self.tmp, '--data-root', self.tmp, '--work', work, '--manifest', work / 'm.json')
             self.assertEqual(r.returncode, 2, r.stderr)
             self.assertRegex(r.stderr, 'inside the checkout|not empty')
         self.assertTrue((self.outside / 'keep.txt').exists())
@@ -308,6 +341,9 @@ class Machine(unittest.TestCase):
             self.assertEqual(rec['code'], 'OK')
             self.assertEqual(rec['machine_problems'], ['BUSY: pid 1234: process cargo'])
             self.assertTrue(w.groups and all(g is not None for g in w.groups))
+            self.assertIn('now-during', w.calls)
+            self.assertEqual(w.calls[-1], 'snapshot')
+            self.assertEqual(w.calls[-2], 'now-after')
             m = {'dry': False, 'config': {'spans': {}}, 'cases': {}}
             pair = {'kind': None, 'profile': None, 'trials': {'off': {'expect': {}}}}
             self.assertIn('MACHINE_NOT_QUIET_s', g6.expect_check(m, pair, 'off', [rec], tmp))
@@ -323,13 +359,14 @@ class Machine(unittest.TestCase):
             self.assertIn('BUSY: pid 77: process rustc', rec['machine_problems'])
             self.assertIn('NEW_PROCESS: cargo (pid 78, user x)', rec['machine_problems'])
             self.assertEqual(w.calls[0], 'now-before')
+            self.assertNotIn('now-during', w.calls)
         finally:
             shutil.rmtree(tmp)
 
     def test_many_busy_processes_do_not_hide_a_new_process_in_the_record(self):
         tmp = Path(tempfile.mkdtemp(prefix='g6-watch-'))
         try:
-            w = FakeWatch(during=[f'BUSY: pid {i}: process rustc' for i in range(1000, 1060)], new=['NEW_PROCESS: cargo (pid 78, user x)'])
+            w = FakeWatch(at_end=[f'BUSY: pid {i}: process rustc' for i in range(1000, 1060)], new=['NEW_PROCESS: cargo (pid 78, user x)'])
             rec = g6.run_step({'id': 's', 'argv': ['/bin/sh', '-c', 'exit 0'], 'env': {}, 'timed': True}, tmp, 30, watch=w, interval=60)
             self.assertIn('NEW_PROCESS: cargo (pid 78, user x)', rec['machine_problems'])
             self.assertEqual(rec['machine_problem_count'], 61)
@@ -681,11 +718,15 @@ class Attempts(unittest.TestCase):
         p = g6.load_pointer(self.m, 'S-r1')
         self.assertFalse(p['ok'])
         self.assertIsNone(g6.current(self.m, self.S))
+        self.steps_run = len(calls)
         return [x for s in p['sides'].values() for x in s['problems']]
 
     def test_a_harness_change_between_the_sides_fails_the_pair(self):
         probs = self.harness_changes_after(1)
         self.assertTrue(any(x.startswith('HARNESS_CHANGED') for x in probs), probs)
+        # seen BEFORE the second side: no step of it ran with the changed file (the check at the end of the pair would
+        # see the change too, but only after the second side was timed with it)
+        self.assertEqual(self.steps_run, 1)
 
     def test_a_harness_change_after_the_last_side_fails_the_pair(self):
         probs = self.harness_changes_after(2)
@@ -1121,20 +1162,22 @@ class Plan(unittest.TestCase):
         self.pairs = [p for g in self.groups for p in g['pairs']]
 
     def test_every_stage_of_the_matrix_is_planned(self):
-        self.assertEqual(sorted({p['stage'] for p in self.pairs}), list('ABCDEFGHIJ'))
+        self.assertEqual(sorted({p['stage'] for p in self.pairs}), list('ABCDEFGHIJK'))
         for prof in g6.PROFILES:
             for stage in 'BCDJ':
                 self.assertTrue(any(p['stage'] == stage and p['profile'] == prof for p in self.pairs), (stage, prof))
 
     def test_rounds_alternate_and_both_sides_run(self):
         for p in self.pairs:
-            self.assertEqual(p['order'], ['off', 'on'] if p['round'] % 2 == 1 else ['on', 'off'], p['pair_id'])
+            self.assertEqual(p['sides'], g6.DEFAULT_SIDES if p['stage'] == 'K' else g6.SIDES, p['pair_id'])
+            self.assertEqual(sorted(p['trials']), sorted(p['sides']), p['pair_id'])
+            self.assertEqual(p['order'], p['sides'] if p['round'] % 2 == 1 else p['sides'][::-1], p['pair_id'])
         loads = [p for p in self.pairs if p['pair_id'].startswith('B-small-')]
         self.assertEqual([p['order'] for p in loads], [['off', 'on'], ['on', 'off'], ['off', 'on']])
 
     def test_the_runtime_option_is_the_only_switch(self):
         for p in self.pairs:
-            for side in g6.SIDES:
+            for side in p['sides']:
                 for st in p['trials'][side]['steps']:
                     argv, env = st['argv'], st['env']
                     self.assertNotIn('cargo', ' '.join(argv), 'no build in a trial')
@@ -1147,12 +1190,14 @@ class Plan(unittest.TestCase):
                         self.assertEqual('--pieces' in argv, on, (p['pair_id'], st['id']))
                     if argv[0].endswith('magpie-bench'):
                         self.assertIn('MAGPIE_BENCH_PIECES', env)
-                strip = lambda s: [a.replace('/on/', '/X/').replace('/off/', '/X/') for a in s['argv'] if a != '--pieces']
-                self.assertEqual([strip(s) for s in p['trials']['off']['steps']], [strip(s) for s in p['trials']['on']['steps']], p['pair_id'])
+                # the two sides run the same commands: only the side's folder differs, the option, and in row K the build
+                strip = lambda s: [a.replace('/on/', '/X/').replace('/base-off/', '/X/').replace('/off/', '/X/').replace('/base-bin/', '/bin-dir/') for a in s['argv'] if a != '--pieces']
+                first, second = p['sides']
+                self.assertEqual([strip(s) for s in p['trials'][first]['steps']], [strip(s) for s in p['trials'][second]['steps']], p['pair_id'])
 
     def test_every_written_path_is_in_the_work_folder(self):
         for p in self.pairs:
-            for side in g6.SIDES:
+            for side in p['sides']:
                 self.assertTrue(p['trials'][side]['dir'].startswith('/work/trials/'))
                 for st in p['trials'][side]['steps']:
                     for x in st['argv'][1:] + list(st['env'].values()):
@@ -1161,9 +1206,10 @@ class Plan(unittest.TestCase):
 
     def test_every_measured_store_gets_its_logical_check(self):
         for p in self.pairs:
-            ids = [s['id'] for s in p['trials']['on']['steps']]
-            if p['kind'] in ('load', 'sentinel', 'live', 'restart'):
-                self.assertIn('digest', ids, p['pair_id'])
+            for side in p['sides']:
+                ids = [s['id'] for s in p['trials'][side]['steps']]
+                if p['kind'] in ('load', 'sentinel', 'live', 'restart', 'default-load', 'default-live'):
+                    self.assertIn('digest', ids, (p['pair_id'], side))
             if p['kind'] == 'reimport':
                 self.assertEqual(p['trials']['on']['steps'][0]['env'].get('MAGPIE_BENCH_DIGEST'), '1')
 
@@ -1179,8 +1225,10 @@ class Plan(unittest.TestCase):
         fh = [p for p in self.pairs if p['profile'] == 'real-swe-smith-full-history']
         self.assertFalse([p for p in fh if p['stage'] == 'C' and p['row'].startswith('q1')])
         self.assertTrue([p for p in fh if p['row'] == 'kinds'] and [p for p in fh if p['row'] == 'reads'])
+        self.assertFalse([p for p in fh if p['row'].startswith('default-q1')])   # row K: no Q1..Q8 without a truth
+        self.assertEqual(len([p for p in fh if p['row'] == 'default-load']), 5)   # its loads are still compared
         for p in fh:
-            for side in g6.SIDES:
+            for side in p['sides']:
                 self.assertNotIn('check', [s['id'] for s in p['trials'][side]['steps']])
         m = full_manifest('/work')
         self.assertIn('C1 Q1-Q8 on real-swe-smith-full-history', [b['row'] for b in m['blocked']])
@@ -1191,6 +1239,461 @@ class Plan(unittest.TestCase):
         k = a[0]['trials']['on']['steps'][-1]['argv']
         self.assertIn(','.join(g6.SENTINEL_KINDS), k)
         self.assertIn('--oracle', k)
+
+
+# ---------- row K: the default path, the base build against this build (review of 6454718, section 3) ----------
+
+class DefaultPath(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='g6-k-'))
+        self.work = make_work(self.tmp)
+        self.groups = g6.Planner(plan_cfg(), '/work', 'run1').plan()
+        self.pairs = [p for g in self.groups for p in g['pairs'] if p['stage'] == 'K']
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_row_k_is_planned_for_every_data_set_in_five_paired_rounds(self):
+        by = lambda stem: [p for p in self.pairs if p['stem'] == stem]
+        for prof in g6.PROFILES:
+            loads = by(f'K1-{prof}-')
+            self.assertEqual([p['round'] for p in loads], [1, 2, 3, 4, 5], prof)
+            self.assertEqual([p['keep_stores'] for p in loads], [False] * 4 + [True], prof)
+            self.assertEqual([p['order'] for p in loads][:2], [['base-off', 'off'], ['off', 'base-off']], prof)
+            q = by(f'K2-{prof}-')
+            self.assertEqual(len(q), 0 if prof == 'real-swe-smith-full-history' else 5, prof)
+            real = prof.startswith('real-')
+            for p in q:
+                self.assertEqual(p['source'], f'K1-{prof}-r5', p['pair_id'])
+                self.assertIn(g6.SRC, json.dumps(p['trials']), p['pair_id'])
+                for side in p['sides']:  # Q12..Q23 in EVERY round of small and heavy: the rule needs each round
+                    self.assertEqual([s['id'] for s in p['trials'][side]['steps']], ['query'] if real else ['query', 'clone', 'extra', 'query_extra'], p['pair_id'])
+                    self.assertEqual(p['trials'][side]['expect'], {'pieces': False, 'queries': 8 if real else 22}, p['pair_id'])
+        self.assertEqual([p['round'] for p in by('K3-small-')], [1, 2, 3, 4, 5])
+        self.assertEqual({p['pair_id'].split('-')[0] for p in self.pairs}, {'K1', 'K2', 'K3'})
+        self.assertEqual([g['group'] for g in self.groups][-8:], [f'K-{p}' for p in g6.PROFILES] + ['K-live'])
+
+    def test_row_k_runs_the_base_build_against_this_build_with_pieces_off(self):
+        for p in self.pairs:
+            for side in p['sides']:
+                self.assertIs(p['trials'][side]['expect']['pieces'], False, p['pair_id'])
+                for st in p['trials'][side]['steps']:
+                    where = (p['pair_id'], side, st['id'])
+                    self.assertNotIn('--pieces', st['argv'], where)
+                    if st['argv'][0] in ('node', '/bin/sh'):
+                        continue
+                    # the store's export is read by this build on both sides (the base has no g6-* command)
+                    self.assertEqual(st['argv'][0], '/bin-dir/magpie-bench' if side == 'off' or st['id'] == 'digest' else '/base-bin/magpie-bench', where)
+                    self.assertEqual(st['env']['MAGPIE_BENCH_PIECES'], '0', where)
+                    if st['id'] != 'digest':
+                        self.assertIn(st['argv'][1], g6.DEFAULT_COMMANDS, where)
+            timed = lambda side: [(s['id'], s['argv'][1]) for s in p['trials'][side]['steps'] if s['timed']]
+            self.assertTrue(timed('off'), p['pair_id'])
+            self.assertEqual(timed('base-off'), timed('off'), p['pair_id'])
+            for side, binary in [('base-off', '/base-bin/magpie-bench'), ('off', '/bin-dir/magpie-bench')]:
+                self.assertEqual({s['argv'][0] for s in p['trials'][side]['steps'] if s['timed']}, {binary}, p['pair_id'])
+        m = full_manifest(self.work)
+        self.assertEqual([x for p in self.pairs for x in g6.default_problems(m, p)], [])
+
+    def k_run(self, name):
+        """A run with two pairs of row K whose two builds are scripts: each writes its name into the folder of its side.
+        K1 makes a store and keeps it; K2 reads the kept store of its own side (as the queries of row K do)."""
+        root = self.tmp / name
+        root.mkdir()
+        w = make_work(root)
+        bins = {}
+        for b in ['bin', 'base-bin']:
+            f = root / b / 'magpie-bench'
+            f.parent.mkdir()
+            f.write_text(f'#!/bin/sh\nmkdir -p "$2/stores/store"\necho {b} > "$2/ran"\n[ -z "$3" ] || test -d "$3"\n')
+            f.chmod(0o755)
+            bins[b] = {'path': str(f), 'sha256': g6.sha256_file(f), 'bytes': f.stat().st_size}
+
+        def side(pid, s, cmd, *more):
+            td = f'{w}/trials/{pid}/{g6.ATT}/{s}'
+            return {'dir': td, 'expect': {'pieces': False}, 'steps': [{'id': cmd, 'timed': False, 'measure': False, 'env': {'MAGPIE_BENCH_PIECES': '0'},
+                                                                      'argv': [bins['base-bin' if s == g6.BASE else 'bin']['path'], cmd, td, *more]}]}
+        common = {'stage': 'K', 'profile': None, 'round': 1, 'order': list(g6.DEFAULT_SIDES), 'sides': list(g6.DEFAULT_SIDES), 'kind': None}
+        pair = {**common, 'pair_id': 'K1-x-r1', 'stem': 'K1-x-', 'row': 'default-load', 'source': None, 'keep_stores': True,
+                'trials': {s: side('K1-x-r1', s, 'ingest') for s in g6.DEFAULT_SIDES}}
+        reader = {**common, 'pair_id': 'K2-x-r1', 'stem': 'K2-x-', 'row': 'default-q1-q8', 'source': 'K1-x-r1', 'keep_stores': False,
+                  'trials': {s: side('K2-x-r1', s, 'query', f'{w}/trials/K1-x-r1/{g6.SRC}/{s}/stores/store') for s in g6.DEFAULT_SIDES}}
+        m = {'run_id': 'run1', 'work': str(w), 'dry': True, 'groups': [{'group': 'K-x', 'pairs': [pair, reader]}], 'binaries': {'magpie-bench': bins['bin']}, 'cases': {},
+             'base': {'checkout': str(root), 'frozen': {}, 'binaries': {'magpie-bench': bins['base-bin']}}, 'runner': {'frozen': {}},
+             'config': {'step_cap_seconds': 30, 'slot': None, 'monitor_seconds': 1, 'max_load': 2.0, 'cpu_busy_pct': 30.0, 'spans': {}}}
+        return m, pair, bins, w
+
+    def test_a_pair_of_row_k_runs_each_side_with_its_own_build(self):
+        m, pair, bins, w = self.k_run('good')
+        g6.run_groups(m, ['K-x'], Args(), lambda s: None)
+        for pid in ['K1-x-r1', 'K2-x-r1']:   # K2 found the kept store of its own side (base-off and off, never `on`)
+            self.assertTrue(g6.load_pointer(m, pid)['ok'], pid)
+            ran = {s: (w / 'trials' / pid / 'a1' / s / 'ran').read_text().strip() for s in g6.DEFAULT_SIDES}
+            self.assertEqual(ran, {'base-off': 'base-bin', 'off': 'bin'}, pid)
+        self.assertEqual(g6.load_pointer(m, 'K2-x-r1')['source'], {'pair': 'K1-x-r1', 'attempt': 'a1'})
+        self.assertTrue(g6.current(m, pair) and g6.current(m, m['groups'][0]['pairs'][1]))
+
+    def test_a_pair_of_row_k_with_the_wrong_binary_or_pieces_on_is_refused(self):
+        step = lambda pair, side: pair['trials'][side]['steps'][0]
+        cases = [
+            ('this-build-on-the-base-side', lambda p, b: step(p, 'base-off')['argv'].__setitem__(0, b['bin']['path']), 'DEFAULT_PATH_WRONG_BINARY base-off/ingest'),
+            ('the-base-build-on-this-side', lambda p, b: step(p, 'off')['argv'].__setitem__(0, b['base-bin']['path']), 'DEFAULT_PATH_WRONG_BINARY off/ingest'),
+            ('pieces-on-this-side', lambda p, b: step(p, 'off')['env'].update(MAGPIE_BENCH_PIECES='1'), 'DEFAULT_PATH_PIECES_ON off/ingest'),
+            ('pieces-on-the-base-side', lambda p, b: step(p, 'base-off')['env'].update(MAGPIE_BENCH_PIECES='1'), 'DEFAULT_PATH_PIECES_ON base-off/ingest'),
+            ('pieces-by-the-script-variable', lambda p, b: step(p, 'off')['env'].update(PIECES='1'), 'DEFAULT_PATH_PIECES_ON off/ingest'),
+            ('pieces-by-a-flag', lambda p, b: step(p, 'off')['argv'].append('--pieces'), 'DEFAULT_PATH_PIECES_ON off/ingest'),
+            ('a-command-the-base-has-not', lambda p, b: step(p, 'off')['argv'].__setitem__(1, 'g6-kinds'), 'DEFAULT_PATH_COMMAND off/ingest'),
+            ('three-sides', lambda p, b: p['trials'].update(on=p['trials']['off']), "DEFAULT_PATH_SIDES: ['base-off', 'off', 'on'], not ['base-off', 'off']"),
+        ]
+        for name, change, code in cases:
+            m, pair, bins, w = self.k_run(name)
+            change(pair, bins)
+            self.assertIn(code, g6.default_problems(m, pair), name)
+            a = Args()
+            a.keep_going = True   # never passed: it is about what a time means
+            with self.assertRaises(SystemExit) as e:
+                g6.run_groups(m, ['K-x'], a, lambda s: None)
+            self.assertEqual(e.exception.code, 1, name)
+            rec = g6.load_pointer(m, 'K1-x-r1')
+            self.assertFalse(rec['ok'], name)
+            self.assertIn(code, [x for s in rec['sides'].values() for x in s['problems']], name)
+            self.assertEqual([s['steps'] for s in rec['sides'].values()], [[]], name)   # refused before any step
+            self.assertEqual(list((w / 'trials').rglob('ran')), [], name)                # neither build ran
+        # a run whose base build is the build of --bin-dir, and a run with no base at all
+        m, pair, bins, w = self.k_run('one-build')
+        m['base']['binaries']['magpie-bench'] = dict(m['binaries']['magpie-bench'])
+        self.assertTrue(g6.default_problems(m, pair)[0].startswith('DEFAULT_PATH_NO_BASE'))
+        self.assertTrue(g6.default_problems({**m, 'base': None}, pair)[0].startswith('DEFAULT_PATH_NO_BASE'))
+        self.assertTrue(all(x.startswith(g6.VALIDITY) for x in ['DEFAULT_PATH_WRONG_BINARY x', 'DEFAULT_PATH_PIECES_ON x', 'DEFAULT_PATH_COMMAND x', 'DEFAULT_PATH_NO_BASE: x']))
+
+    def test_a_side_of_row_k_that_ran_with_pieces_or_gave_too_few_answers_is_refused(self):
+        m = {'dry': True, 'work': str(self.tmp), 'config': {'spans': {'small': 5}}, 'cases': {}}
+        td = self.tmp / 'side'
+        (td / 'stores').mkdir(parents=True)
+        state = lambda **kw: (td / 'stores' / 'store.ingest.json').write_text(json.dumps({'pieces': False, 'spans': 5, 'snap': {'complete': True}, **kw}))
+        check = lambda kind, side, **expect: g6.expect_check(m, {'kind': kind, 'profile': 'small', 'trials': {side: {'expect': {'pieces': False, **expect}}}}, side, [], td)
+        (td / 'digest.json').write_text(json.dumps({'status': 'ok', 'pieces': False}))
+        state()  # the base build does not write pieces_default_build; this build must
+        self.assertEqual(check('default-load', 'base-off'), [])
+        self.assertEqual(check('default-load', 'off'), ['TEST_FEATURE_BUILD'])
+        state(pieces_default_build=True)
+        self.assertEqual(check('default-load', 'base-off'), ['TEST_FEATURE_BUILD'])
+        state(pieces_default_build=False)
+        self.assertEqual(check('default-load', 'off'), [])
+        self.assertEqual(check('default-live', 'off'), [])
+        state(pieces_default_build=False, pieces=True)
+        for kind in ['default-load', 'default-live']:
+            for side in g6.DEFAULT_SIDES:
+                self.assertEqual(check(kind, side), ['PIECES_OPTION_MISMATCH'], (kind, side))
+        state(pieces_default_build=False, spans=4)
+        self.assertEqual(check('default-load', 'off'), ['SPAN_COUNT'])
+        state(pieces_default_build=False)
+        (td / 'digest.json').write_text(json.dumps({'status': 'fail', 'pieces': False}))
+        self.assertEqual(check('default-load', 'base-off'), ['WRONG_ANSWER_digest.json'])
+        # the queries: the side's option, every answer, and the count the pair names (Q12..Q23 too on small)
+        q = lambda n, **kw: (td / 'q.json').write_text(json.dumps({'pieces': False, 'queries': {f'Q{i}': {'ok': True} for i in range(n)}, **kw}))
+        q(8)
+        self.assertEqual(check('default-q8', 'off', queries=8), [])
+        self.assertEqual(check('default-q8', 'off', queries=22), ['WRONG_ANSWER_Q'])
+        q(22, extra={'pieces': False})
+        self.assertEqual(check('default-q8', 'base-off', queries=22), [])
+        q(22, extra={'pieces': True})
+        self.assertEqual(check('default-q8', 'base-off', queries=22), ['PIECES_OPTION_MISMATCH_extra'])
+        q(22, pieces=True)
+        self.assertEqual(check('default-q8', 'off', queries=22), ['PIECES_OPTION_MISMATCH'])
+        (td / 'q.json').unlink()
+        self.assertEqual(check('default-q8', 'off', queries=8), ['NO_QUERY_RESULT'])
+
+    def test_a_changed_base_build_or_script_of_the_base_checkout_stops_the_window(self):
+        co = self.tmp / 'base-src'
+        (co / 'bench').mkdir(parents=True)
+        script, b = co / 'bench' / 'fair-disk.mjs', self.tmp / 'magpie-bench'
+        script.write_text('one\n')
+        b.write_text('the base build\n')
+        m = {'binaries': {}, 'cases': {}, 'runner': {'frozen': {}}, 'base': {'checkout': str(co), 'frozen': {'bench/fair-disk.mjs': g6.sha256_file(script)},
+                                                                              'binaries': {'magpie-bench': {'path': str(b), 'sha256': g6.sha256_file(b)}}}}
+        g6.check_binaries(m)
+        g6.check_frozen(m)
+        self.assertEqual(g6.harness_problems(m), [])
+        b.write_text('another build\n')
+        with self.assertRaises(SystemExit) as e:
+            g6.check_binaries(m)
+        self.assertEqual(e.exception.code, 3)
+        self.assertEqual(g6.harness_problems(m), ['HARNESS_CHANGED binary base magpie-bench'])
+        b.write_text('the base build\n')
+        for change in [lambda: script.write_text('two\n'), script.unlink]:  # changed; the checkout is gone
+            change()
+            with self.assertRaises(SystemExit) as e:
+                g6.check_frozen(m)
+            self.assertEqual(e.exception.code, 3)
+            self.assertEqual(g6.harness_problems(m), ['HARNESS_CHANGED bench/fair-disk.mjs of the base checkout'])
+
+    def test_prepare_refuses_a_base_that_is_not_the_build_of_its_own_checkout(self):
+        def checkout(name):
+            d = self.tmp / name
+            (d / 'bench' / 'magpie').mkdir(parents=True)
+            (d / 'bench' / 'magpie' / 'main.rs').write_text('// the bench\n')
+            (d / 'bench' / 'fair-disk.mjs').write_text(f'// the disk script of {name}\n')
+            for args in (['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '-m', 'x']):
+                subprocess.run(['git', '-C', str(d), *args], check=True, capture_output=True)
+            return d
+
+        def build(name, src, more=b''):   # a bench binary holds the path of the checkout it was built from
+            d = self.tmp / name
+            d.mkdir()
+            for b in g6.BINARIES:
+                (d / b).write_bytes(f'{b} of {name}\0'.encode() + str(src.resolve() / 'bench' / 'magpie').encode() + b'node\0' + more)
+            return d
+        repo, base = checkout('repo'), checkout('base')
+        own, base_bin = build('bin', repo), build('base-bin', base)
+        bins = g6.read_binaries(own)
+        rec = g6.base_of(base_bin, base, bins, repo=repo)
+        self.assertEqual(rec['commit'], subprocess.run(['git', '-C', str(base), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip())
+        self.assertEqual((rec['dirty'], rec['checkout']), (False, str(base.resolve())))
+        self.assertEqual(rec['frozen'], {'bench/fair-disk.mjs': g6.sha256_file(base / 'bench' / 'fair-disk.mjs')})
+        self.assertEqual({b: r['sha256'] for b, r in rec['binaries'].items()}, {b: g6.sha256_file(base_bin / b) for b in g6.BINARIES})
+
+        def refused(why, *a, **k):   # each refusal by its own check: its words are in the message
+            err = io.StringIO()
+            with self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(err):
+                g6.base_of(*a, **k)
+            self.assertEqual(e.exception.code, 2, why)
+            self.assertIn(why, err.getvalue())
+        both = build('both', repo, str(base.resolve() / 'bench' / 'magpie').encode())   # one build that names both checkouts
+        refused('are the binaries of --bin-dir', both, base, g6.read_binaries(both), repo=repo)
+        refused(f'was not built from {base.resolve()}', build('base-from-repo', repo), base, bins, repo=repo)
+        refused('was not built from this checkout', base_bin, base, g6.read_binaries(build('bin-from-base', base)), repo=repo)
+        refused('was not built from this checkout', base_bin, base, g6.read_binaries(build('bin-from-nowhere', self.tmp)), repo=repo)
+        refused('was not built from this checkout', base_bin, base, g6.read_binaries(both), repo=repo)   # it names the base checkout too
+        refused('is this checkout', base_bin, repo, bins, repo=repo)
+        refused('not a checkout of this repo', base_bin, self.tmp / 'nowhere', bins, repo=repo)
+        refused('not a checkout of this repo', base_bin, self.tmp, bins, repo=repo)
+        refused('was built with a test feature', build('base-marked', base, g6.TEST_FEATURE_MARK + b'pieces-default'), base, bins, repo=repo)
+        (base_bin / 'magpie-scale').unlink()
+        refused('missing (the base build of row K)', base_bin, base, bins, repo=repo)
+        # a base checkout with a change that is not committed: recorded, and the run is diagnostic
+        (base / 'bench' / 'magpie' / 'main.rs').write_text('// changed\n')
+        self.assertTrue(g6.base_of(build('base-bin-2', base), base, bins, repo=repo)['dirty'])
+        self.assertEqual(g6.protocol_of(plan_cfg(base_dirty=True))['deviations'], ['the base checkout has changes that are not committed'])
+        # the two options of prepare go together
+        r = run_cli('prepare', '--bin-dir', own, '--data-root', self.tmp, '--work', self.tmp / 'w', '--manifest', self.tmp / 'w' / 'm.json',
+                    '--base-bin-dir', base_bin)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn('go together', r.stderr)
+        self.assertFalse((self.tmp / 'w').exists())
+
+    def test_the_queries_of_row_k_are_the_records_of_the_bench(self):
+        src = (g6.REPO / 'bench/magpie/src/main.rs').read_text()
+        made = sorted(set(re.findall(r'q\.insert\("(Q\d+[a-z]?)"', src)), key=lambda q: (int(re.sub(r'\D', '', q)), q))
+        self.assertEqual(made, g6.Q8 + g6.Q_EXTRA)   # Q16 and Q21 have two records each: a sum over 'Q16' would find none
+        self.assertEqual((len(g6.Q8), len(g6.Q_EXTRA)), (8, 14))
+
+    def k_loads(self, m, prof, base_s, own_s, rounds=range(1, 6), att='a1'):
+        for i in rounds:
+            sides = {s: {'steps': [{'id': 'ingest', 'peak_memory_footprint_bytes': 1000 if s == g6.BASE else 1010}], 'problems': [], 'ok': True} for s in g6.DEFAULT_SIDES}
+            complete(m, f'K1-{prof}-r{i}', att, files={g6.BASE: {'store.ingest.json': {'ingest_seconds': base_s}}, 'off': {'store.ingest.json': {'ingest_seconds': own_s}}}, sides=sides)
+
+    def report(self, m):
+        r = g6.Report(m)
+        r.build()
+        return r, (lambda scope: next(x for x in r.rules if x['scope'] == scope)), (lambda name: next(x for x in r.rows if x['row'] == name))
+
+    def test_the_rule_of_row_k_is_this_build_over_the_base_in_every_round(self):
+        m = full_manifest(self.work, plan_cfg(profiles=['small', 'real-wildchat']))
+        self.k_loads(m, 'small', 10.0, 10.4)
+        r, rule, row = self.report(m)
+        x = rule('K small load seconds')
+        self.assertEqual((x['rule'], x['line'], x['verdict'], x['profile']), ('G6-DEFAULT', 1.05, 'PASS', 'small'))
+        self.assertEqual([round(v, 3) for v in x['rounds']], [1.04] * 5)   # this build / the base build
+        self.assertEqual((x['off_median'], x['on_median']), (10.0, 10.4))
+        self.assertEqual((rule('K small load peak footprint')['verdict'], rule('K small load peak footprint')['median_ratio']), ('PASS', 1.01))
+        self.assertEqual(rule('K real-wildchat load seconds')['verdict'], 'NOT RUN')
+        self.assertEqual(rule('K live (small) seconds')['verdict'], 'NOT RUN')
+        # the queries: the sum of the per-query medians of the warm runs decides; the best runs are shown beside it
+        q = lambda ms, qs: {'queries': {x: {'ok': True, 'warm_ms': [ms * 3, ms, ms + 1.0]} for x in qs}}
+        for i in range(1, 6):
+            complete(m, f'K2-small-r{i}', source={'pair': 'K1-small-r5', 'attempt': 'a1'},
+                     files={g6.BASE: {'q.json': q(10.0, g6.Q8 + g6.Q_EXTRA)}, 'off': {'q.json': q(12.0, g6.Q8 + g6.Q_EXTRA)}})
+            complete(m, f'K2-real-wildchat-r{i}', source={'pair': 'K1-real-wildchat-r5', 'attempt': 'a1'},
+                     files={g6.BASE: {'q.json': q(10.0, g6.Q8)}, 'off': {'q.json': q(10.2, g6.Q8)}})
+        self.k_loads(m, 'real-wildchat', 10.0, 10.0)
+        r, rule, row = self.report(m)
+        for name, n in [('Q1-Q8', 8), ('Q12-Q23', 14)]:
+            x = rule(f'K small {name} sum of the warm medians')
+            self.assertEqual((x['rule'], x['verdict'], x['off_median'], x['on_median']), ('G6-DEFAULT', 'FAIL', 11.0 * n, 13.0 * n), name)
+            self.assertEqual(round(row(f'K small {name} sum of the best warm runs')['median_ratio'], 3), 1.2, name)
+        self.assertEqual(round(row('K small Q16b')['median_ratio'], 3), round(13 / 11, 3))
+        self.assertEqual(rule('K real-wildchat Q1-Q8 sum of the warm medians')['verdict'], 'PASS')   # 11.2 / 11.0
+        self.assertFalse([x for x in r.rules if x['scope'].startswith('K real-wildchat Q12')])
+        # one round over the line: OPEN (more rounds, `extend`), never a pass; every round over it: FAIL
+        self.k_loads(m, 'small', 10.0, 10.6, rounds=[2], att='a2')
+        r, rule, row = self.report(m)
+        self.assertEqual(rule('K small load seconds')['verdict'], 'OPEN')
+        self.assertIn('K1-small-', [s for x in r.rules if x['verdict'] == 'OPEN' for s in x['stems']])
+        self.k_loads(m, 'small', 10.0, 10.6, att='a3')
+        self.assertEqual(self.report(m)[1]('K small load seconds')['verdict'], 'FAIL')
+        self.assertEqual(self.report(m)[1]('K small Q1-Q8 sum of the warm medians')['verdict'], 'NOT RUN')   # its source changed: stale
+
+    def test_a_sum_of_row_k_needs_every_query_on_both_sides(self):
+        """A side whose file lacks one query (another name, or no warm run) has no sum for that round: a sum of fewer
+        queries is smaller, and its ratio would pass the line for nothing. The first dry run of row K had this shape
+        (the runner asked for Q16, the bench wrote Q16a and Q16b)."""
+        m = full_manifest(self.work, plan_cfg(profiles=['small']))
+        self.k_loads(m, 'small', 10.0, 10.0)
+        q = lambda qs: {'queries': {x: {'ok': True, 'warm_ms': [10.0, 10.0, 10.0]} for x in qs}}
+        own = q(g6.Q8 + g6.Q_EXTRA)
+        own['queries']['Q23x'] = own['queries'].pop('Q23')   # 22 records, one under another name
+        own['queries']['Q8']['warm_ms'] = []                  # a record with no warm run
+        for i in range(1, 6):
+            complete(m, f'K2-small-r{i}', source={'pair': 'K1-small-r5', 'attempt': 'a1'},
+                     files={g6.BASE: {'q.json': q(g6.Q8 + g6.Q_EXTRA)}, 'off': {'q.json': own}})
+        r, rule, row = self.report(m)
+        for name in ['Q1-Q8', 'Q12-Q23']:
+            x = rule(f'K small {name} sum of the warm medians')
+            self.assertEqual((x['verdict'], x['rounds']), ('NOT RUN', [None] * 5), name)   # not 70 / 80 = 0.875, a PASS
+            self.assertEqual(row(f'K small {name} sum of the best warm runs')['rounds'], [None] * 5, name)
+        self.assertEqual(row('K small Q12')['rounds'], [1.0] * 5)   # a query with both records keeps its own row
+        self.assertEqual(row('K small Q8')['rounds'], [None] * 5)
+
+    def test_a_failed_pair_of_row_k_and_of_the_other_rows_do_not_void_each_other(self):
+        m = full_manifest(self.work, plan_cfg(profiles=['small']))
+        self.k_loads(m, 'small', 10.0, 10.4)
+        complete(m, 'B-small-r1', ok=False)
+        r, rule, row = self.report(m)
+        self.assertEqual(rule('B small peak footprint')['verdict'], 'INVALID')
+        self.assertEqual(rule('K small load seconds')['verdict'], 'PASS')
+        (self.tmp / 'second').mkdir()
+        m = full_manifest(make_work(self.tmp / 'second'), plan_cfg(profiles=['small']))
+        self.k_loads(m, 'small', 10.0, 10.4)
+        complete(m, 'K3-small-r1', ok=False)
+        r, rule, row = self.report(m)
+        for scope in ['K small load seconds', 'K small load peak footprint', 'K live (small) seconds', 'K small Q1-Q8 sum of the warm medians']:
+            self.assertEqual((rule(scope)['verdict'], rule(scope)['rounds']), ('INVALID', []), scope)
+        self.assertEqual(rule('B small peak footprint')['verdict'], 'NOT RUN')
+        self.assertEqual(next(x for x in r.rules if x['rule'] == 'G6-CORRECT')['verdict'], 'FAIL')
+
+    def test_a_sentinel_loss_is_not_a_loss_of_row_k_but_a_reduced_protocol_is(self):
+        m = full_manifest(self.work)
+        self.k_loads(m, 'small', 10.0, 10.4)
+        g6.write_atomic(self.work / 'checkpoints' / 'override.json', {'after_sentinel_loss': True})
+        r, rule, row = self.report(m)
+        text, overall = r.render()
+        self.assertEqual(overall, 'NOT PASS')
+        self.assertEqual(rule('K small load seconds')['verdict'], 'PASS')
+        self.assertTrue(all(x['verdict'].endswith('(diagnostic)') for x in r.rules if not x.get('default')))
+        self.assertIn('Row K has pieces off on both sides', text)
+        self.assertIn(g6.PROTOCOL['base_commit'], text)
+        (self.tmp / 'second').mkdir()
+        m = full_manifest(make_work(self.tmp / 'second'), plan_cfg(default_rounds=2))
+        self.k_loads(m, 'small', 10.0, 10.4, rounds=[1, 2])
+        r, rule, row = self.report(m)
+        r.render()
+        self.assertEqual(rule('K small load seconds')['verdict'], 'PASS (diagnostic)')
+
+    def test_fewer_rounds_or_another_base_commit_is_diagnostic(self):
+        self.assertTrue(g6.protocol_of(plan_cfg())['acceptance'])
+        self.assertEqual(g6.protocol_of(plan_cfg(default_rounds=2))['deviations'], ['default_rounds 2 < 5'])
+        self.assertEqual(g6.protocol_of(plan_cfg(base_commit='0' * 40))['deviations'], [f"base commit {'0' * 40} is not {g6.PROTOCOL['base_commit']}"])
+        self.assertTrue(g6.PROTOCOL['base_commit'].startswith('60ff0c8') and len(g6.PROTOCOL['base_commit']) == 40)
+
+    def test_without_a_base_build_row_k_is_a_blocked_row(self):
+        m = full_manifest(self.work, plan_cfg(base_bin_dir=None, base_commit=None, base_dirty=None))
+        self.assertIsNone(m['base'])
+        self.assertFalse([p for g in m['groups'] for p in g['pairs'] if p['stage'] == 'K'])
+        self.assertEqual([b['stage'] for b in m['blocked']].count('K'), 1)
+        self.assertTrue(m['protocol']['acceptance'])   # a blocked row (never a pass), not a deviation
+        r, rule, row = self.report(m)
+        self.assertEqual([(x['verdict'], x['scope']) for x in r.rules if x['rule'] == 'G6-DEFAULT'], [('BLOCKED', 'K the default path against the base')])
+        with_base = full_manifest(self.work)
+        self.assertNotIn('K', [b['stage'] for b in with_base['blocked']])
+        self.assertGreater(with_base['need_bytes'], m['need_bytes'])   # row K keeps its own loads
+
+    def test_row_k_alone_needs_no_sentinel(self):
+        m = full_manifest(self.work)
+        saved, ran = (g6.stage_start, g6.need_oracles, g6.run_groups, g6.stage_end), []
+        try:
+            g6.stage_start = lambda a, s: (m, lambda x: None)
+            g6.need_oracles = lambda m, p: None
+            g6.run_groups = lambda m, names, *a, **k: ran.append(names)
+            g6.stage_end = lambda m, log: None
+            a = Args()
+            a.only = 'K'
+            g6.cmd_measure(a)
+            self.assertEqual(ran, [[f'K-{p}' for p in g6.PROFILES] + ['K-live', 'K-X']])
+            self.assertFalse((self.work / 'checkpoints' / 'override.json').exists())
+            for only in ['K,EFG', 'K-small,X', 'X', None]:   # any other row with it: the sentinel decides
+                a.only = only
+                with self.assertRaises(SystemExit) as e:
+                    g6.cmd_measure(a)
+                self.assertEqual(e.exception.code, 5, only)
+            self.assertEqual(len(ran), 1)
+        finally:
+            g6.stage_start, g6.need_oracles, g6.run_groups, g6.stage_end = saved
+
+    def test_more_rounds_of_row_k_keep_its_sides_and_run_with_row_k(self):
+        m = full_manifest(self.work)
+        mp = self.work / 'manifest.json'
+        mp.write_text(json.dumps(m))
+        saved = g6.load_manifest, g6.Report.build, g6.run_pair, g6.check_binaries, g6.check_frozen, g6.check_inputs
+        seen = []
+        try:
+            g6.load_manifest = lambda p, check=True: m
+            g6.Report.build = lambda self: self.rules.append({'rule': 'G6-DEFAULT', 'verdict': 'OPEN', 'stems': ['K2-small-']})
+            g6.cmd_extend(type('A', (), {'manifest': str(mp), 'stem': 'K2-small-', 'rounds': 2})())
+            g6.Report.build = lambda self: self.rules.append({'rule': 'G6-WORD', 'verdict': 'OPEN', 'stems': ['C2-small-']})
+            g6.cmd_extend(type('A', (), {'manifest': str(mp), 'stem': 'C2-small-', 'rounds': 1})())
+            ext = g6.load_extensions(m)[0]['pairs']
+            self.assertEqual([p['pair_id'] for p in ext], ['K2-small-r6', 'K2-small-r7'])
+            self.assertEqual([p['order'] for p in ext], [['off', 'base-off'], ['base-off', 'off']])
+            self.assertEqual([(p['sides'], p['source'], sorted(p['trials'])) for p in ext], [(g6.DEFAULT_SIDES, 'K1-small-r5', ['base-off', 'off'])] * 2)
+            self.assertIn('/K2-small-r6/', json.dumps(ext[0]['trials']))
+            self.assertEqual([x for p in ext for x in g6.default_problems(m, p)], [])
+            g6.run_pair = lambda m, pair, *a, **k: seen.append(pair['pair_id']) or {'ok': True}
+            g6.check_binaries = g6.check_frozen = lambda m: None
+            g6.check_inputs = lambda *a, **k: None
+            g6.run_groups(m, ['K-X'], Args(), lambda s: None, FakeProbe())
+            self.assertEqual(seen, ['K2-small-r6', 'K2-small-r7'])
+            g6.run_groups(m, ['X'], Args(), lambda s: None, FakeProbe())
+            self.assertEqual(seen, ['K2-small-r6', 'K2-small-r7', 'C2-small-r6'])
+        finally:
+            g6.load_manifest, g6.Report.build, g6.run_pair, g6.check_binaries, g6.check_frozen, g6.check_inputs = saved
+
+    def test_verify_loads_the_base_build_too_and_checks_its_export(self):
+        m = full_manifest(self.work, plan_cfg(profiles=['small']))
+        pl = g6.Planner(m['config'], self.work, 'run1')
+        steps = g6.verify_steps(pl, m, 'small', g6.BASE, self.work / 'v')
+        self.assertEqual([s['id'] for s in steps], ['ingest', 'rest', 'truth', 'digest'])
+        self.assertEqual([s['argv'][0] for s in steps if s['id'] != 'rest'], ['/base-bin/magpie-bench'] * 2 + ['/bin-dir/magpie-bench'])
+        self.assertEqual(steps[-1]['argv'][1], 'g6-digest')
+        self.assertEqual(steps[-1]['argv'][-2:], ['--oracle', str(self.work / 'oracles' / 'reads-small.json')])
+        self.assertEqual({s['env'].get('MAGPIE_BENCH_PIECES') for s in steps if s['id'] != 'rest'}, {'0'})
+        self.assertEqual([s['id'] for s in g6.verify_steps(pl, m, 'small', 'on', self.work / 'v')], ['ingest', 'rest', 'truth', 'kinds', 'reads', 'walk'])
+        # the whole command: three sides with a base build; a failed check of the base side fails the data set
+        for what in ['kinds', 'reads', 'walk']:
+            (self.work / 'oracles' / f'{what}-small.json').write_text('{}')
+        saved, ran, fail = (g6.load_manifest, g6.check_binaries, g6.check_inputs, g6.run_step), [], [False]
+
+        def step(st, td, *a, **k):
+            ran.append((Path(td).name, st['id']))
+            return {'id': st['id'], 'code': 'EXIT_1' if fail[0] and ran[-1] == ('base-off', 'digest') else 'OK'}
+        try:
+            g6.load_manifest = lambda p, check=True: m
+            g6.check_binaries = lambda m: None
+            g6.check_inputs = lambda *a, **k: None
+            g6.run_step = step
+            args = type('A', (), {'manifest': 'x', 'test_build_json': None})()
+            fail[0] = True
+            with self.assertRaises(SystemExit) as e:
+                g6.cmd_verify(args)
+            self.assertEqual(e.exception.code, 1)
+            self.assertFalse(json.loads((self.work / 'oracles' / 'verify.json').read_text())['profiles']['small']['ok'])
+            fail[0] = False
+            del ran[:]
+            g6.cmd_verify(args)
+            self.assertEqual([s for s, i in ran if i == 'ingest'], ['off', 'on', 'base-off'])
+            self.assertTrue(json.loads((self.work / 'oracles' / 'verify.json').read_text())['profiles']['small']['ok'])
+        finally:
+            g6.load_manifest, g6.check_binaries, g6.check_inputs, g6.run_step = saved
 
 
 class Verdicts(unittest.TestCase):
