@@ -965,6 +965,23 @@ esac`;
   expect(img.start >= 0 && /^image inspect clickhouse\/clickhouse-server:/m.test(img.dockerCalls), `CONTROL IMG: with the image there, the step starts (step started ${img.start >= 0})`);
 }
 
+// GW (2026-12-05): the legacy size walk of a RUNNING server's folder (fair.pathBytes; GreptimeDB uses it now) must not
+// crash when the server deletes files during the walk: GreptimeDB's own walk stopped its dev step with ENOENT. Another
+// process deletes and makes again 40 folders of 10 files in a loop (it ends by itself after 6 s; lessons: a test's
+// helper never outlives it) while the test walks for 3 s. Measured on 2026-12-05: the old helper crashed after 40 walks,
+// GreptimeDB's walk after 5.
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-gw-'));
+  for (let d = 0; d < 40; d++) { fs.mkdirSync(path.join(root, `d${d}`)); for (let i = 0; i < 10; i++) fs.writeFileSync(path.join(root, `d${d}`, `f${i}`), 'x'); }
+  const churn = spawn(process.execPath, ['-e', `const fs=require('fs'),p=require('path');const end=Date.now()+6000;while(Date.now()<end){for(let d=0;d<40;d++){const D=p.join(${JSON.stringify(root)},'d'+d);fs.rmSync(D,{recursive:true,force:true});fs.mkdirSync(D);for(let i=0;i<10;i++)fs.writeFileSync(p.join(D,'f'+i),'x')}}`], { stdio: 'ignore' });
+  await new Promise(r => setTimeout(r, 300));
+  let walks = 0, err = null;
+  for (const t0 = Date.now(); Date.now() - t0 < 3000; walks++) { try { fair.pathBytes(root); } catch (e) { err = e.code ?? String(e); break; } }
+  try { churn.kill('SIGKILL'); } catch {}
+  expect(err === null && walks > 20, `[red on 73deaea] GW: the legacy walk of a folder whose files are deleted during it does not crash (${walks} walks, ${err ? `error ${err}` : 'no error'})`);
+  fs.rmSync(root, { recursive: true, force: true });
+}
+
 // M4 (first round): begin refuses to start when an input the plan reads is not there yet.
 {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-inputs-'));
