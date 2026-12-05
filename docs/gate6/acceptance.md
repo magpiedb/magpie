@@ -21,8 +21,8 @@ All ratios are on / off of the same build. The statistic is in section 2.2.
 | G6-LOAD-PEAK | Peak memory (whole-process `phys_footprint`, from `/usr/bin/time -l`) of the load process | ratio ≤ 1.25 | B, each of the seven data sets | DESIGN-PIECES gate 6 ("peak memory of a load more than 25% up") |
 | G6-WORD | A word search (`text: words`): kinds `word`, `word_common`, `word_miss`, `and_kind`, `or_words`, `not_kind`; each of count, newest 50, threaded count | ratio ≤ 1.20 | C, every data set | DESIGN-PIECES gate 6 ("a word search more than 1.2 times today's") |
 | G6-KIND3 | Every search kind of gates 4 and 5 (section 3.2), each of count, newest 50, threaded count | ratio ≤ 3 | C, the five `real-*` data sets | DESIGN-PIECES gates 4, 5 ("a kind more than 3 times today on real data") |
-| G6-TRACE-PHRASE | A phrase with a trace id | ratio ≤ 1.5 | C kind `phrase_trace`, every data set | gate 4c (design 3) |
-| G6-USER-PHRASE | A phrase with a user id | ratio ≤ 3 | C kind `phrase_user`, every data set | gate 4c (design 3) |
+| G6-TRACE-PHRASE | A phrase with a trace id, each of count, newest 50, threaded count | ratio ≤ 1.5 | C kind `phrase_trace`, the `real-*` data sets | gate 4c stop rule (DESIGN-PIECES, "on real data") |
+| G6-USER-PHRASE | A phrase with a user id, each of count, newest 50, threaded count | ratio ≤ 3 | C kind `phrase_user`, the `real-*` data sets | gate 4c stop rule (DESIGN-PIECES, "on real data") |
 | G6-DEPTH | "Segments that cover one moment" (`spans.depth_mean` of `magpie-scale segments`) of the 10 M store WITH pieces, canonical layout | absolute ≤ 1.0 | H canonical; off and `depth_max` shown | DESIGN-PIECES gate 6 |
 | G6-BYTES | The store at rest is smaller with pieces, in W (`folder_file_bytes`) and in L (`published_file_bytes`) | ratio < 1.0 | B, each of the seven data sets | DESIGN-PIECES section 14 risk 1 (inherited byte gate) |
 | G6-3D-WHOLE | Trace hours that end whole after the second import of `small` | absolute ≤ 0.05 | G small, on side | D248/D249, gate 3d |
@@ -36,7 +36,7 @@ All ratios are on / off of the same build. The statistic is in section 2.2.
 ### 2.1 Choices made in the lines (frozen)
 
 - G6-DEPTH is an absolute line on the on side, as `docs/DESIGN-PIECES.md` gate 6 writes it ("above 1.0 on a 10 M store"), not an on/off ratio. The design table says "all ratios are on / off"; for this line the source text wins. The value of off and `depth_max` are shown next to it. The line applies to the canonical layout (G6-D7); the other layouts are reported with their depth, never dropped.
-- G6-KIND3 applies to the `real-*` sets only ("on real data"). On `small` and `heavy` every kind is reported; G6-WORD, G6-TRACE-PHRASE and G6-USER-PHRASE apply to all seven.
+- G6-KIND3, G6-TRACE-PHRASE and G6-USER-PHRASE apply to the `real-*` sets only, as their sources say ("on real data"). On `small` and `heavy` those kinds are reported. G6-WORD applies to all seven (its source has no such limit). Gate 4c named two kinds out of its rule (D193: `contains` of several words, a long phrase over a cut on the full history); gate 6 names none (design 4.1: "No named exclusion survives Gate 6").
 - G6-BYTES needs both W and L smaller. W counts every file (also the write log and metadata); L counts the segment files the two `meta.json` name (`bench/fair-disk.mjs`, contract `fair-disk-4`). Both at rest, after the load process exited.
 - Load-time ratios of the six other data sets have no line: they are reported (design 3: only `real-wildchat` has a load-time stop).
 

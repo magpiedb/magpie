@@ -1077,13 +1077,14 @@ class Report:
                     scope = f'C {prof} {kind} {mode}'
                     if kind in WORD_KINDS:
                         self.rule('G6-WORD', scope, rr, 1.2, unit='ms')
-                    if kind == 'phrase_trace':
+                    real = prof.startswith('real-')
+                    if kind == 'phrase_trace' and real:
                         self.rule('G6-TRACE-PHRASE', scope, rr, 1.5, unit='ms')
-                    if kind == 'phrase_user':
+                    if kind == 'phrase_user' and real:
                         self.rule('G6-USER-PHRASE', scope, rr, 3.0, unit='ms')
-                    if prof.startswith('real-'):
+                    if real:
                         self.rule('G6-KIND3', scope, rr, 3.0, unit='ms')
-                    elif kind not in WORD_KINDS + ['phrase_trace', 'phrase_user']:
+                    elif kind not in WORD_KINDS:
                         self.rows.append({'row': scope, 'rounds': [r[2] for r in rr], 'median_ratio': med([r[2] for r in rr]), 'off': med([r[0] for r in rr]), 'on': med([r[1] for r in rr]), 'unit': 'ms', 'rule': 'none (not real data)'})
             if not c['truth'].get(prof, True):
                 self.rows.append({'row': f'C {prof} Q1-Q8', 'note': 'no truth.json for this data set: not run; its kinds and reads are checked by parity with the off store only', 'rule': 'G6-CORRECT (parity only)'})
