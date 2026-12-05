@@ -5,7 +5,7 @@
     {
       "kind": "few words, many times: 40 texts of 100 kB",
       "scan_of_today_over_the_budget": false,
-      "scan_of_today_peak_bytes": 16021751,
+      "scan_of_today_peak_bytes": 16222624,
       "spans_found": 41,
       "streaming_scan": {
         "counts": {
@@ -30,10 +30,10 @@
           "turns of the scan lock": 1,
           "walks of the columns for one owner": 0
         },
-        "in_use_outside_the_workspace": 0,
-        "peak_bytes_first_count": 4023876,
-        "peak_bytes_second_count": 4034557,
-        "reserved_at_most": 4247597
+        "in_use_outside_the_workspace": 194469,
+        "peak_bytes_first_count": 4441560,
+        "peak_bytes_second_count": 4232569,
+        "reserved_at_most": 4247091
       },
       "streaming_scan_workspace_12_MiB": null,
       "text_bytes_with_a_pointer": 4000000
@@ -41,7 +41,7 @@
     {
       "kind": "many different words: 40 texts of 100 kB",
       "scan_of_today_over_the_budget": false,
-      "scan_of_today_peak_bytes": 62563123,
+      "scan_of_today_peak_bytes": 62565903,
       "spans_found": 1,
       "streaming_scan": {
         "counts": {
@@ -67,9 +67,9 @@
           "walks of the columns for one owner": 0
         },
         "in_use_outside_the_workspace": 0,
-        "peak_bytes_first_count": 4019823,
+        "peak_bytes_first_count": 4069299,
         "peak_bytes_second_count": 4030532,
-        "reserved_at_most": 4247300
+        "reserved_at_most": 4246932
       },
       "streaming_scan_workspace_12_MiB": null,
       "text_bytes_with_a_pointer": 4000000
@@ -77,7 +77,7 @@
     {
       "kind": "Han: 40 texts of 100 kB",
       "scan_of_today_over_the_budget": false,
-      "scan_of_today_peak_bytes": 19006501,
+      "scan_of_today_peak_bytes": 19114980,
       "spans_found": 41,
       "streaming_scan": {
         "counts": {
@@ -102,10 +102,10 @@
           "turns of the scan lock": 1,
           "walks of the columns for one owner": 0
         },
-        "in_use_outside_the_workspace": 0,
-        "peak_bytes_first_count": 4043440,
-        "peak_bytes_second_count": 4051186,
-        "reserved_at_most": 4263806
+        "in_use_outside_the_workspace": 18823,
+        "peak_bytes_first_count": 4281989,
+        "peak_bytes_second_count": 4156729,
+        "reserved_at_most": 4263166
       },
       "streaming_scan_workspace_12_MiB": null,
       "text_bytes_with_a_pointer": 3999920
@@ -113,7 +113,7 @@
     {
       "kind": "escape variants: 40 texts of 100 kB",
       "scan_of_today_over_the_budget": false,
-      "scan_of_today_peak_bytes": 21315078,
+      "scan_of_today_peak_bytes": 21405636,
       "spans_found": 41,
       "streaming_scan": {
         "counts": {
@@ -138,10 +138,10 @@
           "turns of the scan lock": 1,
           "walks of the columns for one owner": 0
         },
-        "in_use_outside_the_workspace": 0,
-        "peak_bytes_first_count": 4024413,
-        "peak_bytes_second_count": 4035206,
-        "reserved_at_most": 4247890
+        "in_use_outside_the_workspace": 68140,
+        "peak_bytes_first_count": 4315380,
+        "peak_bytes_second_count": 4122813,
+        "reserved_at_most": 4247240
       },
       "streaming_scan_workspace_12_MiB": null,
       "text_bytes_with_a_pointer": 4000000
@@ -149,7 +149,7 @@
     {
       "kind": "one text of 6 MB (F67: 115 MB with the scan of today)",
       "scan_of_today_over_the_budget": true,
-      "scan_of_today_peak_bytes": 115445888,
+      "scan_of_today_peak_bytes": 115448668,
       "spans_found": 1,
       "streaming_scan": {
         "counts": {
@@ -175,9 +175,9 @@
           "walks of the columns for one owner": 0
         },
         "in_use_outside_the_workspace": 0,
-        "peak_bytes_first_count": 6095992,
+        "peak_bytes_first_count": 6139499,
         "peak_bytes_second_count": 6056592,
-        "reserved_at_most": 6260883
+        "reserved_at_most": 6276773
       },
       "streaming_scan_workspace_12_MiB": {
         "counts": {
@@ -203,14 +203,14 @@
           "walks of the columns for one owner": 0
         },
         "peak_bytes": 6056592,
-        "reserved_at_most": 6260883
+        "reserved_at_most": 6276773
       },
       "text_bytes_with_a_pointer": 6000000
     },
     {
       "kind": "one text of 12 MB, every word another one",
       "scan_of_today_over_the_budget": true,
-      "scan_of_today_peak_bytes": 219536003,
+      "scan_of_today_peak_bytes": 219538783,
       "spans_found": 1,
       "streaming_scan": {
         "counts": {
@@ -236,9 +236,9 @@
           "walks of the columns for one owner": 0
         },
         "in_use_outside_the_workspace": 0,
-        "peak_bytes_first_count": 12096936,
+        "peak_bytes_first_count": 12183624,
         "peak_bytes_second_count": 12056592,
-        "reserved_at_most": 12260883
+        "reserved_at_most": 12276773
       },
       "streaming_scan_workspace_12_MiB": {
         "counts": {
@@ -263,15 +263,15 @@
           "turns of the scan lock": 1,
           "walks of the columns for one owner": 0
         },
-        "peak_bytes": 12056592,
-        "reserved_at_most": 12260883
+        "peak_bytes": 12063064,
+        "reserved_at_most": 12276773
       },
       "text_bytes_with_a_pointer": 12000000
     },
     {
       "kind": "31 texts of 1 MB, few different words (F69)",
       "scan_of_today_over_the_budget": false,
-      "scan_of_today_peak_bytes": 24933282,
+      "scan_of_today_peak_bytes": 25306865,
       "spans_found": 31,
       "streaming_scan": {
         "counts": {
@@ -296,10 +296,10 @@
           "turns of the scan lock": 7,
           "walks of the columns for one owner": 0
         },
-        "in_use_outside_the_workspace": 0,
-        "peak_bytes_first_count": 8086473,
-        "peak_bytes_second_count": 8097141,
-        "reserved_at_most": 8269053
+        "in_use_outside_the_workspace": 583878,
+        "peak_bytes_first_count": 8852437,
+        "peak_bytes_second_count": 8467881,
+        "reserved_at_most": 8268559
       },
       "streaming_scan_workspace_12_MiB": {
         "counts": {
@@ -324,15 +324,15 @@
           "turns of the scan lock": 7,
           "walks of the columns for one owner": 0
         },
-        "peak_bytes": 8097141,
-        "reserved_at_most": 8269053
+        "peak_bytes": 8467601,
+        "reserved_at_most": 8268559
       },
       "text_bytes_with_a_pointer": 31000000
     },
     {
       "kind": "every candidate matches: 20,000 texts of 1.2 kB",
       "scan_of_today_over_the_budget": false,
-      "scan_of_today_peak_bytes": 26634969,
+      "scan_of_today_peak_bytes": 26637897,
       "spans_found": 20001,
       "streaming_scan": {
         "counts": {
@@ -358,9 +358,9 @@
           "walks of the columns for one owner": 0
         },
         "in_use_outside_the_workspace": 0,
-        "peak_bytes_first_count": 5266849,
+        "peak_bytes_first_count": 5301339,
         "peak_bytes_second_count": 5277503,
-        "reserved_at_most": 5484895
+        "reserved_at_most": 5484535
       },
       "streaming_scan_workspace_12_MiB": {
         "counts": {
@@ -386,14 +386,14 @@
           "walks of the columns for one owner": 0
         },
         "peak_bytes": 5277503,
-        "reserved_at_most": 5484895
+        "reserved_at_most": 5484535
       },
       "text_bytes_with_a_pointer": 24000000
     },
     {
       "kind": "a large map: 5,000 owners in one trace and hour, 20 texts of 200 pointers",
       "scan_of_today_over_the_budget": false,
-      "scan_of_today_peak_bytes": 14625587,
+      "scan_of_today_peak_bytes": 14628448,
       "spans_found": 2,
       "streaming_scan": {
         "counts": {
@@ -419,12 +419,48 @@
           "walks of the columns for one owner": 0
         },
         "in_use_outside_the_workspace": 0,
-        "peak_bytes_first_count": 1230255,
+        "peak_bytes_first_count": 1287154,
         "peak_bytes_second_count": 1229650,
-        "reserved_at_most": 1431406
+        "reserved_at_most": 1447509
       },
       "streaming_scan_workspace_12_MiB": null,
       "text_bytes_with_a_pointer": 243090
+    },
+    {
+      "kind": "pointers into 40 blocks of 1 MB: 20 texts of 40 pointers",
+      "scan_of_today_over_the_budget": false,
+      "scan_of_today_peak_bytes": 15423275,
+      "spans_found": 21,
+      "streaming_scan": {
+        "counts": {
+          "a block asked for that the pool held": 409,
+          "blocks dropped from the pool for room": 406,
+          "blocks of the document store unpacked whole": 411,
+          "bytes of those blocks, unpacked": 820910024,
+          "bytes of those texts": 800000,
+          "column visits for maps and walks": 60,
+          "documents read as a stream (their block had no room)": 0,
+          "long words passed with no byte kept": 0,
+          "maps of a trace and hour made": 1,
+          "maps with no room (owners found by a walk)": 0,
+          "owner documents listed": 800,
+          "pieces of recipes walked": 800,
+          "pointer pieces among them": 800,
+          "reservations refused": 0,
+          "results of a segment kept as a bit set": 1,
+          "rounds of the tokenizer pass with no plain sign near the end": 0,
+          "streams of a block started": 0,
+          "texts read as a stream": 20,
+          "turns of the scan lock": 1,
+          "walks of the columns for one owner": 0
+        },
+        "in_use_outside_the_workspace": 0,
+        "peak_bytes_first_count": 8116584,
+        "peak_bytes_second_count": 8077773,
+        "reserved_at_most": 8293021
+      },
+      "streaming_scan_workspace_12_MiB": null,
+      "text_bytes_with_a_pointer": 800000
     },
     {
       "kind": "a span of 30 MB in 600 own pieces, and a span that points to all of them",
@@ -455,9 +491,9 @@
           "walks of the columns for one owner": 0
         },
         "in_use_outside_the_workspace": 0,
-        "peak_bytes_first_count": 30041930,
+        "peak_bytes_first_count": 30186600,
         "peak_bytes_second_count": 30052263,
-        "reserved_at_most": 30286447
+        "reserved_at_most": 30286083
       },
       "streaming_scan_workspace_12_MiB": {
         "counts": {
@@ -483,7 +519,7 @@
           "walks of the columns for one owner": 0
         },
         "peak_bytes": 4860147,
-        "reserved_at_most": 5157287
+        "reserved_at_most": 5156923
       },
       "text_bytes_with_a_pointer": 30000036
     }

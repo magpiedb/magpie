@@ -114,12 +114,13 @@ fn closed(word: &str) -> bool {
         }"""),
     # 5. The test hooks: the reference is the query of the store with its switch on.
     (STREAM, """    pub fn reference(store: &Store, filter: &Filter) -> Result<Box<dyn Query>> {
-        crate::store::testing::query(store, filter)
+        let q = crate::store::testing::query(store, filter);
+        Ok(plain(&*q?))
     }""", """    pub fn reference(store: &Store, filter: &Filter) -> Result<Box<dyn Query>> {
         let was = crate::store::testing::scan_reference(store, true);
         let q = crate::store::testing::query(store, filter);
         crate::store::testing::scan_reference(store, was);
-        q
+        Ok(plain(&*q?))
     }"""),
     # 6. The zstd library has a name in the manifest (D-g6s-11): nothing new in the build.
     (CARGO, """hashbrown = { version = "0.17", default-features = false }

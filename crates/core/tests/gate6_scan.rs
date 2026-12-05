@@ -748,7 +748,9 @@ fn check(case: &Case, seed: u64, tally: &mut Tally, counts: &mut [u64; NAMES.len
                 Text::Contains(t) => ("contains", t.len()),
                 Text::Prefix(t) => ("prefix", t.len()),
             }));
-            match (stream::reference(store, &filter), stream::query(store, &filter, &ws)) {
+            // Against the fast search: the query of the store as it is (a narrowed level too).
+            let reference = if fast { testing::query(store, &filter) } else { stream::reference(store, &filter) };
+            match (reference, stream::query(store, &filter, &ws)) {
                 (Ok(today), Ok(streaming)) => {
                     let one_part = text_parts(&filter) == 1 && !fast;
                     tally.fast += u64::from(fast);

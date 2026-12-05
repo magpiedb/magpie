@@ -1208,6 +1208,10 @@ pub mod testing {
             }
             return Ok(Box::new(StreamScan::new(scan.today.box_clone(), needs_of(&words, inside), scan.which, scan.fields, scan.state.clone(), scan.every, ws)));
         }
+        if let Some(narrow) = q.downcast_ref::<crate::narrow::Narrow>() {
+            // A narrowed level (gate 4b): today's query of the level, with the streaming scan in it.
+            return change(&*narrow.whole, parts, ws);
+        }
         if let Some(b) = q.downcast_ref::<BooleanQuery>() {
             let clauses = b.clauses().iter().map(|(occur, sub)| Ok((*occur, change(&**sub, parts, ws)?))).collect::<Result<Vec<_>>>()?;
             return Ok(Box::new(BooleanQuery::with_minimum_required_clauses(clauses, b.get_minimum_number_should_match())));
@@ -1229,11 +1233,27 @@ pub mod testing {
         }
     }
 
-    /// The query that the store makes for a filter with the scans of today (scan.rs) in it: the reference of the
-    /// streaming scan. (Until the streaming scan is wired into `Store::build`, that is the query of the store as it
-    /// is; integration changes the body of this function, and no test.)
+    /// The query with every narrowed level (`narrow::Narrow`, gate 4b) as today's query of the level: the scans of
+    /// its text parts answer, and no way around them.
+    fn plain(q: &dyn Query) -> Box<dyn Query> {
+        if let Some(narrow) = q.downcast_ref::<crate::narrow::Narrow>() {
+            return plain(&*narrow.whole);
+        }
+        if let Some(b) = q.downcast_ref::<BooleanQuery>() {
+            let clauses = b.clauses().iter().map(|(occur, sub)| (*occur, plain(&**sub))).collect();
+            return Box::new(BooleanQuery::with_minimum_required_clauses(clauses, b.get_minimum_number_should_match()));
+        }
+        q.box_clone()
+    }
+
+    /// The query that the store makes for a filter with the scans of scan.rs in it, and no narrowed level: the
+    /// reference of the streaming scan. A test gives the fast search of the store no room
+    /// (`testing::state_budget(&store, 1)`), so the scan of scan.rs answers for every text with a pointer. (Until
+    /// the streaming scan is wired in, the scans of the store's query are those; integration changes the body of
+    /// this function, and no test.)
     pub fn reference(store: &Store, filter: &Filter) -> Result<Box<dyn Query>> {
-        crate::store::testing::query(store, filter)
+        let q = crate::store::testing::query(store, filter);
+        Ok(plain(&*q?))
     }
 
     /// The first scan of field `which` (0 the input, 1 the output) of the query of a filter, alone: the scan of today
