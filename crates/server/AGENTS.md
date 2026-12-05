@@ -36,7 +36,7 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 
 ## A full disk (F-FULL)
 
-- The one local store of the binary is a `local::Local` (`Server::local`): the task of `main.rs` calls `look` once a second (the first look at once). A new owner of a store must do what it does, in this order: ask `internals::open_room` before it closes a store that cannot write (a failed store still answers queries); after an open for writing that failed, `local::open_read_only` (the repair alone, then read-only); log a change of state once, never per request. `/healthz` is `Server::health`: fixed texts only (the route is public). The design and the eight things that real disk images changed in it: `crates/core/docs/agent-storage.md`, "A full disk". Tests: `tests/disk_full.rs` (macOS, `hdiutil`).
+- Before you change `local.rs`, the reopen in `tenants.rs` or `/healthz`: `crates/core/docs/agent-storage.md`, "A full disk" (the rules for the owner of a store). Tests: `tests/disk_full.rs` (macOS).
 
 ## Routes and answers
 
