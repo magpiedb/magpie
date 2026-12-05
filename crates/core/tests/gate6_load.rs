@@ -268,11 +268,13 @@ fn a_load_never_holds_more_than_it_reserved() -> Result<()> {
 /// Budgets from 192 KiB up, in steps of 2 KiB or 1/32 of the budget, until a load is admitted, then the budget it reserved, one byte
 /// less, and one byte more: a load is refused at the step that would pass its budget (the open, the first pass, the
 /// second pass, the identities), in that order as the budget grows; a refusal before the identities reads no
-/// document; some budget is refused in the first pass; the budget a load reserved admits it again, one byte less
+/// document; some budget is refused in the first pass, and for some shape after the first pass looked at a span
+/// (the room for the projection as it grows, D-g6l-2); the budget a load reserved admits it again, one byte less
 /// does not. Never over what it reserved. Cold readers.
 #[test]
 fn each_budget_is_refused_at_its_step_or_admitted() -> Result<()> {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut projection = false;
     for (k, shape) in shapes().iter().enumerate() {
         let d = make(&format!("sweep-{k}"), shape)?;
         let (mut last_phase, mut first_pass, mut admitted) = (0u64, false, None);
@@ -288,6 +290,7 @@ fn each_budget_is_refused_at_its_step_or_admitted() -> Result<()> {
             assert!(r.phase >= last_phase, "{} under {budget}: refused in phase {}, a smaller budget got to phase {last_phase}", shape.name, r.phase);
             assert!(r.phase >= 4 || r.docs == 0, "{} under {budget}: a refusal before the identities read {} documents", shape.name, r.docs);
             first_pass |= r.phase == 2;
+            projection |= r.phase == 2 && r.visited > 0;
             last_phase = r.phase;
             budget += (2 << 10).max(budget / 32);
         }
@@ -301,6 +304,7 @@ fn each_budget_is_refused_at_its_step_or_admitted() -> Result<()> {
         assert!(first_pass, "{}: no budget was refused in the first pass", shape.name);
         std::fs::remove_dir_all(&d)?;
     }
+    assert!(projection, "no budget was refused in the first pass after it looked at a span: the projection is not reserved as it grows");
     Ok(())
 }
 

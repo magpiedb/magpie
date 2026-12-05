@@ -457,7 +457,8 @@ mod tests {
     /// Opening each column of a load allocates no more than its preflight bound (the counting allocator of the unit
     /// tests, this thread): columns that are full, optional and of many values, bitpacked and blockwise (starts that
     /// jump every 512 spans: a line for each block), and of strings. And the bound is not loose by more than a few
-    /// hundred bytes a column.
+    /// hundred bytes a column. Then a segment of 400,000 spans: an optional index of several blocks of 65,536 rows
+    /// (on a small segment it allocates under 50 bytes, less than the slack of the other parts of a bound).
     #[test]
     fn a_column_allocates_no_more_than_its_bound() -> crate::Result<()> {
         let mut spans = varied(3_000);
@@ -467,16 +468,43 @@ mod tests {
             s.ended_at = s.ended_at.map(|_| s.started_at + 10);
         }
         let (st, dir) = store("columns", Options { pieces: true, ..Default::default() }, spans)?;
+        let (checked, blockwise, _) = check_columns(&st)?;
+        eprintln!("{checked} columns checked, {blockwise} blockwise");
+        assert!(blockwise >= 2 && checked >= 28, "{checked} columns, {blockwise} blockwise: the test does not cover them");
+        drop(st);
+        std::fs::remove_dir_all(dir)?;
+        let many: Vec<Span> = (0..400_000)
+            .map(|i| {
+                let mut s = Span::new(format!("t{}", i / 8), format!("s{i:06}"), "tool_call", i as i64);
+                s.ended_at = (i % 4 != 0).then_some(i as i64 + 5);
+                s
+            })
+            .collect();
+        let (st, dir) = store("columns-many", Options { writer_heap_bytes: 1 << 30, ..Default::default() }, many)?;
+        let (checked, _, blocks) = check_columns(&st)?;
+        eprintln!("400,000 spans: {checked} columns checked, an optional index of {blocks} blocks");
+        assert!(blocks >= 4, "the longest optional index has {blocks} blocks: the test does not cover a long one");
+        drop(st);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    /// `a_column_allocates_no_more_than_its_bound` for each column of a load in each segment of `st`: (columns
+    /// checked, blockwise ones, the most blocks of an optional index of a column of numbers).
+    fn check_columns(st: &Store) -> crate::Result<(usize, usize, usize)> {
         let s = st.searcher();
-        let (mut blockwise, mut checked) = (0, 0);
+        let (mut blockwise, mut checked, mut blocks) = (0, 0, 0);
         let dict = columns_dictionary(s.schema()).expect("no JSON column");
         for seg in s.segment_readers() {
             let ff = seg.fast_fields();
             for (name, ty) in crate::load::fact_columns() {
                 let Some(h) = ff.dynamic_column_handle(name, ty)? else { continue };
                 let bound = column(&h).expect("a layout the preflight knows");
-                let codec = h.file_slice().read_bytes()?.as_slice().to_vec();
-                blockwise += usize::from(ty != ColumnType::Str && codec_of(&codec) == Some(2));
+                let bytes = h.file_slice().read_bytes()?.as_slice().to_vec();
+                if ty != ColumnType::Str {
+                    blockwise += usize::from(codec_of(&bytes) == Some(2));
+                    blocks = blocks.max(optional_blocks(&bytes).unwrap_or(0));
+                }
                 let from = counting::mark();
                 let open = h.open()?;
                 let (held, peak) = counting::since(from);
@@ -492,11 +520,19 @@ mod tests {
                 checked += 1;
             }
         }
-        eprintln!("{checked} columns checked, {blockwise} blockwise");
-        assert!(blockwise >= 2 && checked >= 28, "{checked} columns, {blockwise} blockwise: the test does not cover them");
-        drop(st);
-        std::fs::remove_dir_all(dir)?;
-        Ok(())
+        Ok((checked, blockwise, blocks))
+    }
+
+    /// The blocks of 65,536 rows of the optional index of a column of numbers (none for another kind of index).
+    fn optional_blocks(b: &[u8]) -> Option<usize> {
+        let end = b.len().checked_sub(4)?;
+        let ci = u32_at(b, end)? as usize;
+        let index = b.get(..ci)?;
+        if *index.first()? != 1 {
+            return None;
+        }
+        let mut o = &index[1..];
+        Some((vint(&mut o)? as usize).div_ceil(1 << 16))
     }
 
     /// The codec of the values of a column of numbers (`numbers`), for the test above.
