@@ -1,0 +1,42 @@
+bug g14: GONE: Tables::attach and the fixed window of 32 MiB are gone (D-g6-2, D-g6-4): the tables of a load are W's own from their birth. The same mistake today: j2 (the handoff gives the bytes back to W too)
+bug g14b: GONE: Tables::attach is gone (D-g6-2): no map of a load has a lease of another account that could stay. The same mistake today: j1 (the tables stay in the reload sublimit)
+bug g1: its code of today is in this script: BVec::room charges through grow_by_steps since the review of steps 1 and 2 (M1)
+bug g2: its code of today is in this script: give_back takes the phase of the lease's account (the join: one recorder, the handoff between phases)
+bug g3: its code of today is in this script: admit takes the phase (the join)
+bug g11: its code of today is in this script: BMap::insert looks for the key of a full map before it makes room (the review of steps 1 and 2, L1)
+the unchanged code passes the run alloc
+the unchanged code passes the run model
+the unchanged code passes the run pointers
+the unchanged code passes the run unit
+the unchanged code passes the run writer
+bug g1: CAUGHT by alloc: growth not charged: a BVec grows with no charge (the destination is not reserved)
+bug g2: CAUGHT by alloc: a release twice: a lease that shrinks gives the bytes back twice
+bug g3: CAUGHT by alloc: a refusal above keeps a half charge below: the sublimit keeps the bytes the parent refused
+bug g4: CAUGHT by alloc: the charge goes back before the buffer is freed (the lease drops first)
+bug g5: CAUGHT by alloc: a map made again is charged for its new room only after it is made
+bug g6: CAUGHT by writer: W of a text is not charged (its string is made with no reservation)
+bug g7: CAUGHT by writer: the stitches are charged for the seams found before the table changed in a plan, not for every pair that can be one
+bug g8: CAUGHT by alloc: a new word of the cache is not charged for its id in the hash table
+bug g9: CAUGHT by writer: the analyzer is charged for a fixed base only, not for the words of its largest piece
+bug g10: CAUGHT by writer: an own-text fallback keeps the cache of the text: its records stay under numbers the text did not take
+bug g11: CAUGHT by writer: a table with no room learns anyway past its room (no stop place), so its maps grow uncharged
+bug g12: CAUGHT by writer: a trial with no room for its words is kept with no words (W and the stitches of the kept text are lost)
+bug g13: CAUGHT by writer: an error inside apply keeps the word cache of its batch (F69's limits: the code before)
+bug c12b: CAUGHT by writer: the seams of a trial: two pointers that follow each other are glued whatever the table says (a kept text loses the stitch where one text of its owner ends and the next begins)
+bug g15: NOT CAUGHT: eviction for room takes a trace that a pending write holds (its cached facts go in the middle of a commit)
+bug g16: CAUGHT by writer: the word cache keeps a record of a piece that was refused halfway (its words so far)
+bug d1: CAUGHT by unit: D170 bug 1 again: the words of a piece keep only its first STITCH positions for the stitches
+bug d2: CAUGHT by unit: D170 bug 2 again: the last STITCH positions of a piece are one too few
+bug d3: CAUGHT by unit: D170 bug 3 again: the own words get no mark (W has the words of the own pieces too)
+bug d4: CAUGHT by unit: D170 bug 4 again: the same piece again in one text is taken by its identity alone
+bug d5: CAUGHT by unit: D170 bug 5 again: a stitch takes words only from the piece after the seam
+bug d6: CAUGHT by unit: D170 bug 6 again: the positions of a piece are the position after it in the text, not its count
+bug d7: CAUGHT by unit: D170 bug 7 again: the mark of W is not new (the second pass takes the marks of the first)
+bug d8: NOT CAUGHT: D170 bug 8 again: a word met twice in a piece is counted twice in its record (no stamp per piece)
+bug c1: CAUGHT by unit: 3c bug 1 again: a text is kept when only its entries agree: no hash of the text
+bug c5a: CAUGHT by unit: 3c bug 5a again: a kept text gets only its numbers, not its values again
+bug c5b: CAUGHT by pointers: 3c bug 5b again: a kept text gets no W and no stitches
+bug c8: CAUGHT by pointers: 3c bug 8 again: the old text in memory is not compared
+bug c12: CAUGHT by writer: the seams of a trial: a pair of pointers is glued whatever the table says (the read-only seams of the trial)
+writer: 29 bugs, 27 caught, 0 did not build; the scratch copy is its commit again
+exit 0

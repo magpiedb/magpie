@@ -1,0 +1,47 @@
+warning: field `publish` is never read
+  --> crates/core/src/load.rs:95:9
+   |
+83 | pub(crate) struct Loaded {
+   |                   ------ field in this struct
+...
+95 |     pub publish: usize,
+   |         ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (lib) generated 1 warning
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+    Finished `release` profile [optimized] target(s) in 1.76s
+     Running tests/gate6_writer.rs (/tmp/g6w-target/release/deps/gate6_writer-e89dae9d37b18786)
+
+running 7 tests
+tiny: W high 546286 of 2097152, words high 262110, notes [0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], refusals [0, 0, 0, 0, 0, 0, 0], recorder over -2288 peak 433952
+
+thread 'a_tiny_budget_holds_and_answers_the_same' (1858907) panicked at crates/core/tests/gate6_writer.rs:481:5:
+texts own, tables stopped, the cache emptied: [0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test a_tiny_budget_holds_and_answers_the_same ... FAILED
+test f69_many_pieces_with_few_words ... ignored, heavy: 2 x 240 MB of text; run with --ignored
+test f69_one_text_of_five_million_words ... ignored, heavy: 2 x 60 MB of text with 5 million words; run with --ignored
+after the error the writer thread holds 3.5 MB more than before the write (at its most 14.2 MB)
+test f69_an_error_keeps_no_cache ... ok
+test real_compare ... ignored, GATE6_REAL_COMPARE=<store on>:<store off>:<sample>:<result>
+test real_load ... ignored, a real load: GATE6_REAL=<data>:<on|off>:<store>:<result>
+the workload asks W 2071 times; refusals at 639 places, once and from there on
+test pressure_at_every_reserve_point has been running for over 60 seconds
+the counts of the budget over all runs: [1953, 27776, 136, 44, 148, 2213, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+thread 'pressure_at_every_reserve_point' (1859230) panicked at crates/core/tests/gate6_writer.rs:544:9:
+the transition 6 happened in some run: [1953, 27776, 136, 44, 148, 2213, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+test pressure_at_every_reserve_point ... FAILED
+
+failures:
+
+failures:
+    a_tiny_budget_holds_and_answers_the_same
+    pressure_at_every_reserve_point
+
+test result: FAILED. 1 passed; 2 failed; 4 ignored; 0 measured; 0 filtered out; finished in 1271.11s
+
+error: test failed, to rerun pass `-p magpiedb --test gate6_writer`
+exit=101

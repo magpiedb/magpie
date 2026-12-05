@@ -93,7 +93,7 @@ struct NarrowWeight {
 }
 
 /// Why the direct path stopped.
-enum Stop {
+pub(crate) enum Stop {
     Fuel,
     Room,
 }
@@ -109,7 +109,7 @@ enum Outcome {
     Stopped(Stop),
 }
 
-type Go<T> = Result<T, Stop>;
+pub(crate) type Go<T> = Result<T, Stop>;
 
 impl NarrowWeight {
     fn reader(&self) -> &crate::fast::ReaderState {
@@ -375,7 +375,7 @@ impl NarrowWeight {
                 Some(t.to_string())
             }
         };
-        let mut ids = Ids { kept: None, col: None, blocks: None, known: std::collections::HashMap::new() };
+        let mut ids = Ids::direct();
         // 4. Each part, on the candidates left: a part holds when its input or its output holds.
         for (pi, part) in self.n.parts.iter().enumerate() {
             if cands.is_empty() {
@@ -524,8 +524,14 @@ fn stop_of(m: &Meter) -> Stop {
     }
 }
 
-/// The trace ids of a segment's candidates, by their ordinals in the column (TEXT by the largest block).
-struct Ids {
+/// The trace ids of a segment's candidates, by their ordinals in the column (TEXT by the largest block). For the
+/// direct path (`direct`), and for the whole answer of gate 4 (`whole`: a free meter on the search budget of the
+/// call).
+pub(crate) struct Ids {
+    /// The direct path: the kept column is MADE when the reader state has none (paid by the call). The whole answer
+    /// (false) makes none (D190's bound): it takes a kept column that exists, else opens the column for its query,
+    /// reserved by the preflight.
+    make: bool,
     /// The column `trace_id` of the segment, kept in the reader state (gate 4c, D302): its look-up, open and the walk
     /// of its dictionary's blocks are paid once for the life of the segment, not for each call.
     kept: Option<Arc<crate::fast::TraceIds>>,
@@ -539,22 +545,38 @@ struct Ids {
 }
 
 impl Ids {
-    fn of(&mut self, fw: &FastWeight, seg: &SegmentReader, d: DocId, m: &mut Meter) -> tantivy::Result<Go<&str>> {
+    fn direct() -> Ids {
+        Ids { make: true, kept: None, col: None, blocks: None, known: std::collections::HashMap::new() }
+    }
+
+    /// For the whole answer (fast.rs `long`).
+    pub(crate) fn whole() -> Ids {
+        Ids { make: false, ..Ids::direct() }
+    }
+
+    /// The id of the trace of document `d` ("" when it has none). A stop: no fuel or no room.
+    pub(crate) fn of(&mut self, fw: &FastWeight, seg: &SegmentReader, d: DocId, m: &mut Meter) -> tantivy::Result<Go<&str>> {
         if self.kept.is_none() && self.col.is_none() {
-            let mut declined = false;
-            match fw.ids_metered(seg, &mut m.tank, &mut declined)? {
-                Some(k) => {
-                    // The buffer that each text decompresses its block into and the zstd context of the decode
-                    // (Tantivy's, one at a time, made in each call; D302 version 2 (c)): reserved once for the call,
-                    // as when the column was opened for the call.
-                    if !fw.grow(m, k.blocks.0 as usize + crate::fast::ZSTD_DCTX_BYTES) {
-                        return Ok(Err(stop_of(m)));
+            let kept = match self.make {
+                true => {
+                    let mut declined = false;
+                    match fw.ids_metered(seg, &mut m.tank, &mut declined)? {
+                        Some(k) => Some(k),
+                        None if declined => None,
+                        None => return Ok(Err(stop_of(m))),
                     }
-                    self.blocks = Some(k.blocks);
-                    self.kept = Some(k);
                 }
-                None if declined => {}
-                None => return Ok(Err(stop_of(m))),
+                false => fw.ids_kept(seg),
+            };
+            if let Some(k) = kept {
+                // The buffer that each text decompresses its block into and the zstd context of the decode
+                // (Tantivy's, one at a time, made in each call; D302 version 2 (c)): reserved once for the call,
+                // as when the column was opened for the call.
+                if !fw.grow(m, k.blocks.0 as usize + crate::fast::ZSTD_DCTX_BYTES) {
+                    return Ok(Err(stop_of(m)));
+                }
+                self.blocks = Some(k.blocks);
+                self.kept = Some(k);
             }
         }
         if self.kept.is_none() && self.col.is_none() {
@@ -572,6 +594,17 @@ impl Ids {
             m.tank.read(prim::READ_DIRECTORY);
             let handle = seg.fast_fields().dynamic_column_handles(f::TRACE_ID)?.into_iter().find(|h| h.column_type() == tantivy::columnar::ColumnType::Str);
             let Some(handle) = handle else { return Err(tantivy::TantivyError::InternalError("a segment with spans has trace ids".into())) };
+            // The whole answer comes here for every segment whose column is not kept: its open is reserved by the
+            // preflight of the column (bytes of the file: a record for each block of 512 ordinals when they rise
+            // with the documents; the fixed reservation above covers the open of a small segment only). The direct
+            // path comes here only for a layout that the preflight declined.
+            if !self.make {
+                if let Some(look) = crate::fast::look_ids(seg.fast_fields())? {
+                    if !fw.grow(m, look.bytes) {
+                        return Ok(Err(stop_of(m)));
+                    }
+                }
+            }
             if !m.pay(Prim::ColumnOpen, prim::column_open(handle.num_bytes().get_bytes())) {
                 return Ok(Err(Stop::Fuel));
             }
@@ -624,6 +657,11 @@ impl Ids {
         let mut id = String::with_capacity(content);
         trace.ord_to_str(ord, &mut id)?;
         id.shrink_to_fit();
+        if !self.make {
+            // The whole answer reads the id of every trace of its candidates: each keeps the reservation of what it
+            // holds, not of the block it was decoded from.
+            drop(m.lease.split(content.saturating_sub(id.capacity())));
+        }
         Ok(Ok(self.known.entry(ord).or_insert(id)))
     }
 }

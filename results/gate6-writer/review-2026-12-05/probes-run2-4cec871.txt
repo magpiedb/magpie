@@ -1,0 +1,33 @@
+warning: field `publish` is never read
+  --> crates/core/src/load.rs:95:9
+   |
+83 | pub(crate) struct Loaded {
+   |                   ------ field in this struct
+...
+95 |     pub publish: usize,
+   |         ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1.09s
+     Running tests/review_g6w.rs (/tmp/review-g6w-target/release/deps/review_g6w-175e1454a7e815b8)
+
+running 2 tests
+test r2b_a_text_that_fills_the_word_cache_is_copied_for_every_word ... w5: a text of 2070000 bytes, 345000 different words of 5 bytes
+r2b-w5-control (words limit Some(268435456)): blocks of 1 MiB or more asked for: 128 (0.26 GB); the word cache: 1678 admissions, high 17226136; texts own for room 0, caches emptied 0; late 0, over -2288; count of the word 1; 2.3 s (for information)
+r2b-w5-default (words limit None): blocks of 1 MiB or more asked for: 77907 (187.61 GB); the word cache: 79473 admissions, high 16775368; texts own for room 1, caches emptied 0; late 0, over -2288; count of the word 1; 6.4 s (for information)
+w5: large blocks: 77907 with the default word cache, 128 with room; bytes 187.61 GB against 0.26 GB
+w31: a text of 5120000 bytes, 160000 different words of 31 bytes
+r2b-w31-control (words limit Some(268435456)): blocks of 1 MiB or more asked for: 123 (0.32 GB); the word cache: 4048 admissions, high 16890816; texts own for room 0, caches emptied 0; late 0, over -2288; count of the word 1; 8.0 s (for information)
+r2b-w31-default (words limit None): blocks of 1 MiB or more asked for: 23862 (105.60 GB); the word cache: 27696 admissions, high 16767968; texts own for room 1, caches emptied 0; late 0, over -2288; count of the word 1; 9.6 s (for information)
+w31: large blocks: 23862 with the default word cache, 123 with room; bytes 105.60 GB against 0.32 GB
+ok
+test r2c_a_chat_that_sends_a_large_text_again ... r2c-control (words limit Some(268435456)): blocks of 1 MiB or more asked for: 122 (0.31 GB); the word cache: 4048 admissions, high 16890816; texts own for room 0, caches emptied 0; late 0, over -2288; count of the word 2; 8.2 s (for information)
+r2c-default (words limit None): blocks of 1 MiB or more asked for: 23859 (105.57 GB); the word cache: 27696 admissions, high 16767968; texts own for room 1, caches emptied 0; late 0, over -2288; count of the word 2; 7.6 s (for information)
+R2c: large blocks: 23859 with the default word cache, 122 with room; bytes 105.57 GB against 0.31 GB
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 46.56s
+
+exit 0

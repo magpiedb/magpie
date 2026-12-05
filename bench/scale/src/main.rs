@@ -68,6 +68,15 @@ struct Cli {
     /// `touch`: one trace in this many; with rebuilds forced (the test hook).
     every: u64,
     rebuild: bool,
+    /// `--pieces` (gate 6): every store this process opens to write (`run`, `delete`, `retention`, `scores`, `touch`)
+    /// opens with `Options::pieces`. Default false, written in the result (`flags.pieces`, `pieces`).
+    pieces: bool,
+}
+
+/// `--pieces` of this process (`Cli::pieces`), for the writer opens of the modules.
+static PIECES: AtomicBool = AtomicBool::new(false);
+pub fn pieces() -> bool {
+    PIECES.load(Relaxed)
 }
 
 impl Cli {
@@ -77,7 +86,7 @@ impl Cli {
             cluster: false, durability: "none".into(), heap_mb: 1024, commit_mb: 256, max_rss_gb: 6.0, min_free_gb: 25.0, keep: false, query_only: false,
             out: None, interleave: 0, seed: 1, verify: false, disk_factor: 1.5, conc_secs: 20, conc_threads: 8,
             keep_share: 0.5, steps: 1, rewrite_dead: false, user: "user_0".into(), scores: 1_000_000,
-            zstd_level: 9, block_bytes: Options::default().docstore_block_bytes, every: 100, rebuild: false,
+            zstd_level: 9, block_bytes: Options::default().docstore_block_bytes, every: 100, rebuild: false, pieces: false,
         };
         let mut it = args.iter();
         while let Some(a) = it.next() {
@@ -112,6 +121,7 @@ impl Cli {
                 "--block-bytes" => c.block_bytes = val(&mut it)?.replace('_', "").parse().map_err(bad(a))?,
                 "--every" => c.every = val(&mut it)?.parse::<u64>().map_err(bad(a))?.max(1),
                 "--rebuild" => c.rebuild = true,
+                "--pieces" => c.pieces = true,
                 "--cluster" => c.cluster = true,
                 "--durability" => c.durability = val(&mut it)?,
                 "--keep" => c.keep = true,
@@ -142,7 +152,7 @@ impl Cli {
             "store": self.dir(), "name": self.name(), "threads": self.threads, "cluster": self.cluster, "zstd_level": self.zstd_level, "docstore_block_bytes": self.block_bytes, "durability": self.durability, "heap_mb": self.heap_mb,
             "commit_mb": self.commit_mb, "max_rss_gb": self.max_rss_gb, "min_free_disk_gb": self.min_free_gb, "keep": self.keep,
             "query_only": self.query_only, "out": self.out(), "interleave": self.interleave, "seed": self.seed,
-            "verify": self.verify, "disk_factor": self.disk_factor, "conc_secs": self.conc_secs, "conc_threads": self.conc_threads})
+            "verify": self.verify, "disk_factor": self.disk_factor, "conc_secs": self.conc_secs, "conc_threads": self.conc_threads, "pieces": self.pieces})
     }
 }
 
@@ -452,6 +462,7 @@ fn cmd_run(cli: Cli) -> i32 {
             compression: magpiedb::Compression::Zstd(cli.zstd_level),
             docstore_block_bytes: cli.block_bytes,
             durability: match cli.durability.as_str() { "os" => magpiedb::Durability::Os, "disk" => magpiedb::Durability::Disk, _ => magpiedb::Durability::None },
+            pieces: cli.pieces,
             ..Options::default() };
         let store = match Store::open(&dir, opts) {
             Ok(s) => s,
@@ -501,6 +512,8 @@ fn cmd_run(cli: Cli) -> i32 {
             return fail(&e);
         }
         let (truth, all) = producer.join().unwrap();
+        // What the pointer writer did (counts; gate 6: a run with --pieces that made no pointer measures nothing of it).
+        res["writer_counts"] = magpiedb::testing::PIECE_NAMES.iter().zip(magpiedb::testing::piece_counts(&store)).map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<String, Value>>().into();
         if let Err(e) = store.close() {
             cleanup(false);
             return fail(&format!("close: {e}"));
@@ -614,7 +627,8 @@ fn cmd_retention(cli: Cli, what: &str) -> i32 {
         _ => retention::run(&cli.dir(), cli.keep_share, cli.steps, cli.rewrite_dead),
     };
     match res {
-        Ok(v) => {
+        Ok(mut v) => {
+            v["pieces"] = cli.pieces.into(); // the option of every writer open of this command
             let text = serde_json::to_string_pretty(&v).unwrap();
             println!("{text}");
             if let Some(out) = &cli.out {
@@ -628,13 +642,16 @@ fn cmd_retention(cli: Cli, what: &str) -> i32 {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let usage = "usage: magpie-scale <run|gen-only|pages|segments|retention|delete|scores|touch> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T]\n  retention: [--keep-share 0.5] [--steps 1] [--rewrite-dead]\n  delete: [--user user_0]\n  scores: [--scores 1000000]\n  touch: [--every 100] [--rebuild]";
+    let usage = "usage: magpie-scale <run|gen-only|pages|segments|retention|delete|scores|touch> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T]\n  retention: [--keep-share 0.5] [--steps 1] [--rewrite-dead]\n  delete: [--user user_0]\n  scores: [--scores 1000000]\n  touch: [--every 100] [--rebuild]\n  run, delete, retention, scores, touch: [--pieces] (Options::pieces on every writer open; default off)";
     let Some(cmd) = args.first() else {
         eprintln!("{usage}");
         std::process::exit(2);
     };
     let cli = match Cli::parse(&args[1..]) {
-        Ok(c) => c,
+        Ok(c) => {
+            PIECES.store(c.pieces, Relaxed);
+            c
+        }
         Err(e) => {
             eprintln!("{e}\n{usage}");
             std::process::exit(2);

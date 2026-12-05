@@ -1,0 +1,16 @@
+head 70ea57e; cargo test --release -p magpiedb --test gate6_writer -- --ignored --test-threads=1 --nocapture f69_
+    Finished `release` profile [optimized] target(s) in 1.30s
+     Running tests/gate6_writer.rs (/tmp/g6w2-target/release/deps/gate6_writer-83846994061e97b4)
+
+running 2 tests
+test f69_many_pieces_with_few_words ... a text of 1200188 bytes has 4490 pieces
+f69-many pieces false: writer thread 5.5 MB at its most (5.5 MB without the documents for the index, 0 MB of them), process 271.5 MB, W high Some(0), words high Some(0), over -9223372036854775808, late 0, notes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], export (14958709993537911820, 100, 240056858), counts [100, 100, 100, 0]
+f69-many pieces true: writer thread 180.5 MB at its most (126.4 MB without the documents for the index, 56.3 MB of them), process 541.7 MB, W high Some(133472462), words high Some(16777118), over -2288, late 0, notes [0, 0, 0, 0, 9, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0], export (14958709993537911820, 100, 240056858), counts [100, 100, 100, 0]
+ok
+test f69_one_text_of_five_million_words ... f69-one pieces false: writer thread 5.2 MB at its most (5.2 MB without the documents for the index, 0 MB of them), process 1249.5 MB, W high Some(0), words high Some(0), over -9223372036854775808, late 0, notes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], export (12154957256718282937, 1, 60000337), counts [0, 0, 1, 0]
+f69-one pieces true: writer thread 163.9 MB at its most (22 MB without the documents for the index, 154.4 MB of them), process 1301.3 MB, W high Some(24062372), words high Some(16176996), over -2288, late 0, notes [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], export (12154957256718282937, 1, 60000337), counts [0, 0, 1, 0]
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 33.72s
+
+exit=0

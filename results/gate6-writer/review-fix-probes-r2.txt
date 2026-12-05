@@ -1,0 +1,23 @@
+head 8ecb59e; the review's probes (--ignored r2b r2c), the file copied into crates/core/tests for the run
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+    Finished `release` profile [optimized] target(s) in 1.83s
+     Running tests/review_g6w_probes.rs (/tmp/g6w2-target/release/deps/review_g6w_probes-0a5dd90c7facaefc)
+
+running 2 tests
+test r2b_a_text_that_fills_the_word_cache_is_copied_for_every_word ... w5: a text of 2070000 bytes, 345000 different words of 5 bytes
+r2b-w5-control (words limit Some(268435456)): blocks of 1 MiB or more asked for: 81 (0.17 GB); the word cache: 1678 admissions, high 17226136; texts own for room 0, caches emptied 0; late 0, over -2288; count of the word 1; 0.3 s (for information)
+r2b-w5-default (words limit None): blocks of 1 MiB or more asked for: 81 (0.17 GB); the word cache: 1678 admissions, high 16177560; texts own for room 0, caches emptied 0; late 0, over -2288; count of the word 1; 0.3 s (for information)
+w5: large blocks: 81 with the default word cache, 81 with room; bytes 0.17 GB against 0.17 GB
+w31: a text of 5120000 bytes, 160000 different words of 31 bytes
+r2b-w31-control (words limit Some(268435456)): blocks of 1 MiB or more asked for: 78 (0.18 GB); the word cache: 4048 admissions, high 16890816; texts own for room 0, caches emptied 0; late 0, over -2288; count of the word 1; 0.7 s (for information)
+r2b-w31-default (words limit None): blocks of 1 MiB or more asked for: 78 (0.18 GB); the word cache: 4048 admissions, high 14859200; texts own for room 0, caches emptied 0; late 0, over -2288; count of the word 1; 0.7 s (for information)
+w31: large blocks: 78 with the default word cache, 78 with room; bytes 0.18 GB against 0.18 GB
+ok
+test r2c_a_chat_that_sends_a_large_text_again ... r2c-control (words limit Some(268435456)): blocks of 1 MiB or more asked for: 81 (0.18 GB); the word cache: 4048 admissions, high 16890816; texts own for room 0, caches emptied 0; late 0, over -2288; count of the word 2; 1.3 s (for information)
+r2c-default (words limit None): blocks of 1 MiB or more asked for: 81 (0.18 GB); the word cache: 4048 admissions, high 14859200; texts own for room 0, caches emptied 0; late 0, over -2288; count of the word 2; 0.7 s (for information)
+R2c: large blocks: 81 with the default word cache, 81 with room; bytes 0.18 GB against 0.18 GB
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 4.33s
+
+exit=0

@@ -1,0 +1,22 @@
+   Compiling magpiedb v0.1.0 (/private/tmp/g6s/integ/crates/core)
+    Finished `release` profile [optimized] target(s) in 28.89s
+     Running tests/gate6_scan.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/gate6_scan-8be76bfabd99f293)
+
+running 11 tests
+test a_lost_owner_is_an_error_of_both_scans ... ok
+test a_refused_reservation_is_a_slower_way_or_an_error ... ok
+test a_scorer_keeps_its_matches_in_the_workspace ... ok
+test scans_at_once_take_turns ... ok
+test the_real_stores ... ignored
+test the_scan_of_today_holds_the_budget ... ignored
+test the_matcher_is_todays_query ... ok
+test the_streaming_scan_holds_the_budget ... ok
+test the_streaming_scan_is_the_scan_of_today_on_stores_by_hand has been running for over 60 seconds
+test the_streaming_scan_is_the_scan_of_today_on_written_stores has been running for over 60 seconds
+test the_streaming_scan_is_the_scan_of_today_on_stores_by_hand ... ok
+test the_streaming_scan_is_the_scan_of_today_on_written_stores ... ok
+test the_words_of_a_text_in_parts ... ok
+
+test result: ok. 9 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 302.99s
+
+exit=0

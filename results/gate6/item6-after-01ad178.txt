@@ -1,0 +1,38 @@
+# Gate 6 integration, item 6: the three tests of results/gate6/failing-first-item6-87370ff.txt and T22 on the joined code (01ad178), after the fixes. Synthetic data only. 2026-12-05.
+# cargo test --release -p magpiedb --test gate6_writer --test ids --test ids_owned -- --nocapture w_counts_what the_whole_answer_reserves an_owned_read
+     Running tests/gate6_writer.rs (target/release/deps/gate6_writer-83846994061e97b4)
+
+running 1 test
+1000 small traces (1000 texts planned, 1848 new pieces): W reserves 1865216 (1865 a trace), the phase holds 1657344 (1657 a trace): in use / reserved 0.89
+test w_counts_what_the_tables_of_a_small_trace_hold ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.22s
+
+     Running tests/ids.rs (target/release/deps/ids-ec13b67572b88210)
+
+running 1 test
+the whole answer tested 6 spans with the default search budget, 0 with 64 KiB (a zstd context: 95984 bytes); the phrase "cw880 cw881 cw882 cw883 cw884 cw885 cw886 cw887 cw888 cw889 cw890 cw891" is in 15 spans
+test the_whole_answer_reserves_the_decode_of_a_trace_id ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.33s
+
+     Running tests/ids_owned.rs (target/release/deps/ids_owned-aaa34009b67d2da9)
+
+running 1 test
+owned columns of the pieces: 67834 bytes in the seven files, 67834 bytes of owned reads kept, lease 133498, estimate 133498
+owned column of trace ids: 731357 bytes in the file, 731357 bytes kept, lease 741597, estimate 741597
+test an_owned_read_of_the_column_of_trace_ids_is_reserved ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.27s
+
+exit 0
+# cargo test --release -p magpiedb --test alloc_cols -- --nocapture
+     Running tests/alloc_cols.rs (target/release/deps/alloc_cols-837de4fd0281afb0)
+
+running 1 test
+200,000 spans, 25,000 trace ids in time order: the preflight allocated 3938 bytes, the open 36504 (the old fixed reservation: 9216), its estimate 52096
+test the_preflight_and_the_open_of_a_kept_column ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.53s
+
+exit 0

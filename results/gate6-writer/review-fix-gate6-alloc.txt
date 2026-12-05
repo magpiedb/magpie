@@ -1,0 +1,19 @@
+head 70ea57e; cargo test --release -p magpiedb --test gate6_alloc -- --test-threads=1
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+    Finished `release` profile [optimized] target(s) in 28.77s
+     Running tests/gate6_alloc.rs (/tmp/g6w2-target/release/deps/gate6_alloc-da49e3998d51328f)
+
+running 7 tests
+test a_buffer_near_its_limit_grows_by_steps ... ok
+test a_refused_growth_changes_nothing ... ok
+test an_insert_of_a_key_it_has_does_not_grow_a_full_map ... ok
+test full_growth_is_charged_before_it_is_made ... ok
+test racing_admissions_stay_inside_every_limit ... ok
+test the_bytes_of_a_table_are_an_upper_bound ... ok
+test the_final_holder_gives_the_bytes_back ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+exit=0
