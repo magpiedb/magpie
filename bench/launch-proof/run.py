@@ -1660,8 +1660,16 @@ def esc(s):
 # publish (timed runs only): PASS and LOSS rows to results/launch-proof/<date>/<id>/, after a scan for private text
 
 
+def tool_text(repo):
+    """The source text of the tools that write the result files: a long string that is a literal there is a note of
+    the tool (magpie-stress writes a 524-byte note at /footprint), not text of a data set."""
+    return "\n".join(f.read_text(errors="replace") for d in ("stress/src", "bench/launch-proof/src") for f in sorted((repo / d).glob("*.rs")))
+
+
 def private_hits(files, repo):
-    """Text of a real data set in a result file: a needle of a real profile's truth.json, or a long string value."""
+    """Text of a real data set in a result file: a needle of a real profile's truth.json, or a long string value
+    that is not a literal of a tool's source."""
+    src = tool_text(repo)
     needles = set()
     for t in (repo / "data").glob("real-*/truth.json"):
         tr = load_json(t) or {}
@@ -1679,7 +1687,7 @@ def private_hits(files, repo):
                 hits.append(f"{f}: a needle of a real data set")
         if f.suffix == ".json":
             for path, s in strings(load_json(f)):
-                if len(s) > 400 and not s.startswith("/"):
+                if len(s) > 400 and not s.startswith("/") and s not in src:
                     hits.append(f"{f}: a long text at {path}")
     return hits
 

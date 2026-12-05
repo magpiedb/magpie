@@ -621,6 +621,13 @@ class Publish(unittest.TestCase):
             self.assertTrue(run.private_hits([f], repo))
             run.write_json(f, {"preview": "x" * 500})
             self.assertTrue(run.private_hits([f], repo))
+            note = "the note of a tool, " * 30
+            (repo / "stress" / "src").mkdir(parents=True)
+            (repo / "stress" / "src" / "main.rs").write_text(f'let v = json!({{"footprint": "{note}"}});')
+            run.write_json(f, {"footprint": note})
+            self.assertEqual(run.private_hits([f], repo), [])  # a literal of the tool's source is its note
+            run.write_json(f, {"footprint": note + "and a line of a chat"})
+            self.assertTrue(run.private_hits([f], repo))
 
 
     def test_publish_pass_keeps_a_loss_out_of_results(self):
