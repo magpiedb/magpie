@@ -125,7 +125,8 @@ fi
 stop() { # name, signal, how the output is kept (file|tee), the flags of the script
   local name=$1 sig=$2 how=$3 flags=$4 log=$work/$1.log rc prefix left servers cmd
   wanted "$name" || return 0
-  if [ "$how" = tee ]; then cmd="'$script' $flags --only crash_loop 2>&1 | tee '$log'"; else cmd="'$script' $flags --only crash_loop > '$log' 2>&1"; fi
+  # (tee's own output goes nowhere: the pipe from the script to tee is what the check is about.)
+  if [ "$how" = tee ]; then cmd="'$script' $flags --only crash_loop 2>&1 | tee '$log' > /dev/null"; else cmd="'$script' $flags --only crash_loop > '$log' 2>&1"; fi
   rc=$(S3_BUCKET=$bucket python3 "$work/group.py" "$sig" 20 "running the S3 tests" "$log" "$cmd" < /dev/null)
   prefix=$(prefix_of "$log")
   if [ -z "$prefix" ] || [ "$rc" = no-marker ] || [ "$rc" = timeout ]; then
@@ -150,10 +151,10 @@ stop() { # name, signal, how the output is kept (file|tee), the flags of the scr
       fi ;;
   esac
 }
-stop stop-file-int SIGINT file "--endpoint $endpoint"
-stop stop-tee-int SIGINT tee "--endpoint $endpoint"
-stop stop-tee-hup SIGHUP tee "--endpoint $endpoint"
-stop stop-file-term SIGTERM file "--endpoint $endpoint"
+stop stop-file-int SIGINT file "--endpoint $endpoint --time-scale 1"
+stop stop-tee-int SIGINT tee "--endpoint $endpoint --time-scale 1"
+stop stop-tee-hup SIGHUP tee "--endpoint $endpoint --time-scale 1"
+stop stop-file-term SIGTERM file "--endpoint $endpoint --time-scale 1"
 stop stop-dry-run SIGINT file "--minio $MINIO_BIN"
 
 # ---------- the prefix of the test program ----------
@@ -187,7 +188,7 @@ esac
 exec "$real_aws" "\$@"
 EOF
   chmod +x "$work/shim/aws"
-  PATH=$work/shim:$PATH S3_BUCKET=$bucket "$script" --endpoint "$endpoint" --only restore_refuses > "$work/permission.log" 2>&1 < /dev/null
+  PATH=$work/shim:$PATH S3_BUCKET=$bucket "$script" --endpoint "$endpoint" --time-scale 1 --only restore_refuses > "$work/permission.log" 2>&1 < /dev/null
   rc=$?
   prefix=$(prefix_of "$work/permission.log")
   left=$(under "${prefix:-magpie-real-}")

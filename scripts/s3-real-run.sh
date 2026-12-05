@@ -5,14 +5,17 @@
 #   S3_BUCKET=<bucket> AWS_REGION=<region> AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... scripts/s3-real-run.sh
 #
 # The bucket must be there already. The run works only under one new prefix in it,
-# `magpie-real-<UTC time>-<random>/`, and deletes everything under that prefix at its end: also after a failure and
-# after Ctrl-C. It never prints a key, a token or a secret.
+# `magpie-real-<UTC time>-<random>/`, and deletes everything under that prefix at its end: also after a failure,
+# after Ctrl-C (also with the output in a pipe: `... | tee run.log`), and when the terminal is closed. It never
+# prints a key, a token or a secret, also not under `bash -x`. The permissions it needs: docs/S3.md, section 8.
 #
 # What it does, in this order:
 #   1. Refuses to start without a bucket, a region, credentials in the environment, the AWS CLI, jq and cargo.
 #   2. Asks the service who it is (AWS only) and shows the account, the region and the bucket. `--account <id>`
 #      refuses any other account.
-#   3. Refuses when anything is under the new prefix already. Installs the cleanup.
+#   3. Refuses when anything is under the new prefix already. Installs the cleanup. Then proves, BEFORE any
+#      test, that this credential can clean up: it makes one object and one unfinished multipart upload under the
+#      prefix and deletes them with the cleanup itself. A missing permission stops the run here, by its name.
 #   4. Runs every S3 test of crates/server/tests/s3.rs against the bucket: the writer and reader tests, the
 #      loop of kills (`--kills`, default 20), the fence test, the prefix test, and the load with a file above
 #      10 MiB (a multipart upload). The fault tests need a proxy on plain HTTP: on AWS they are listed as NOT RUN.
@@ -27,8 +30,9 @@
 #   --endpoint <url>      a service that is not AWS (plain http is taken as it is)
 #   --account <id>        the AWS account the run must be in
 #   --kills <n>           how often the crash loop kills the writer (default 20)
-#   --max-requests <n>    stop the tests when more requests than this went out (default 400000: under 2 USD of
-#                         requests by the price list of us-east-1)
+#   --max-requests <n>    start no more test when more requests than this went out (looked at before each test:
+#                         one test can go above it; default 400000: under 2 USD of requests by the price list
+#                         of us-east-1)
 #   --time-scale <n>      every lease and wait of the tests is n times longer (default 4)
 #   --only <part>         only the tests whose name holds this (for a short look; a whole run has no --only)
 #   --instance-role       take the role of the machine (EC2) when the environment has no credentials
@@ -36,7 +40,14 @@
 #                         it, with test keys. Proves the script, says nothing about real S3.
 #   --out <file>          where the result goes (default: results are printed only)
 # Exit status: 0 only when every test passed (the fault tests may be NOT RUN on a service with TLS), the keys are
-# right and the cleanup left nothing.
+# right and the cleanup left nothing. 2: the run could not start (nothing is left in the bucket). 130: stopped by
+# a signal, after its cleanup.
+#
+# The checks of this script (a stop in the middle, a trace, a missing permission): crates/server/tests/s3-real-run-check.sh.
+set +x   # FIRST: no shell trace (`bash -x`, SHELLOPTS=xtrace). A trace prints the value of every variable it tests.
+# The output can be a pipe whose reader ends before this script does (`| tee`, and Ctrl-C goes to both): a write
+# into it must not end the script before its cleanup.
+trap '' PIPE
 set -uo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -52,13 +63,26 @@ while (($#)); do
     --instance-role) instance_role=1; shift ;;
     --minio) minio_bin=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
-    -h|--help) sed -n '2,41p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^# The checks of this script/p' "$0"; exit 0 ;;
     *) echo "s3-real-run: unknown flag $1 (see --help)" >&2; exit 2 ;;
   esac
 done
 
-say() { printf 's3-real-run: %s\n' "$*"; }
-die() { printf 's3-real-run: %s\n' "$*" >&2; exit 2; }
+# A line of this script. It never fails the script: the reader of the output may be gone (a dead pipe, a closed
+# terminal), and the cleanup must still run.
+say() { printf 's3-real-run: %s\n' "$*" 2> /dev/null || :; }
+die() { say "$*" >&2; exit 2; }
+
+# The service is the one of --endpoint (or S3_ENDPOINT), or AWS. A variable of another tool that names a service
+# would send the server (AWS_ENDPOINT_URL_S3 wins there over the flag) and the AWS CLI to that service while this
+# script says another one.
+if [ -z "$minio_bin" ]; then
+  for name in AWS_ENDPOINT_URL_S3 AWS_ENDPOINT_URL AWS_ENDPOINT; do
+    if [ -n "${!name:+x}" ] && [ "${!name}" != "$endpoint" ]; then
+      die "$name is set. This script takes the service from --endpoint (or S3_ENDPOINT) only, and goes to AWS with none. Unset $name, or give --endpoint with the same value."
+    fi
+  done
+fi
 
 for tool in aws jq cargo; do
   command -v "$tool" > /dev/null || die "$tool is not installed. The run needs the AWS CLI (the cleanup and the key check), jq and cargo."
@@ -77,9 +101,13 @@ if [ -n "$minio_bin" ]; then
   # Test values, clearly not real keys. They replace whatever the caller has: a dry run never uses a real key.
   export AWS_ACCESS_KEY_ID=magpie-dry-run-user AWS_SECRET_ACCESS_KEY=magpie-dry-run-not-a-secret AWS_REGION=us-east-1
   unset AWS_SESSION_TOKEN AWS_PROFILE AWS_ENDPOINT_URL AWS_ENDPOINT_URL_S3
+  # In a process group of its own (job control): a Ctrl-C at the terminal goes to the group of this script, and
+  # the MinIO must outlive it, or the cleanup has no service to talk to.
+  set -m
   MINIO_ROOT_USER=$AWS_ACCESS_KEY_ID MINIO_ROOT_PASSWORD=$AWS_SECRET_ACCESS_KEY MINIO_BROWSER=off \
     "$minio_bin" server --address 127.0.0.1:0 "$tmp/minio" > "$tmp/minio.log" 2>&1 &
   minio_pid=$!
+  set +m
   for _ in $(seq 1 150); do
     port=$(sed -n 's/.*API: http:\/\/127\.0\.0\.1:\([0-9][0-9]*\).*/\1/p' "$tmp/minio.log" | head -n 1)
     [ -n "${port:-}" ] && [ "$port" != 0 ] && break
@@ -105,15 +133,16 @@ region=${AWS_REGION:-${AWS_DEFAULT_REGION:-}}
 export AWS_REGION=$region
 # Credentials as magpie-server reads them (the object_store crate): keys in the environment, or the variables that
 # a role sets. Not a profile and not an SSO login: the server cannot read those.
+# (`${NAME:+x}` is `x` when NAME is set and not empty: no line here holds the value of a key.)
 has_keys=0 has_role=0
-[ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] && has_keys=1
-{ [ -n "${AWS_WEB_IDENTITY_TOKEN_FILE:-}" ] && [ -n "${AWS_ROLE_ARN:-}" ]; } && has_role=1
-[ -n "${AWS_CONTAINER_CREDENTIALS_RELATIVE_URI:-}${AWS_CONTAINER_CREDENTIALS_FULL_URI:-}" ] && has_role=1
+[ -n "${AWS_ACCESS_KEY_ID:+x}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:+x}" ] && has_keys=1
+{ [ -n "${AWS_WEB_IDENTITY_TOKEN_FILE:+x}" ] && [ -n "${AWS_ROLE_ARN:+x}" ]; } && has_role=1
+[ -n "${AWS_CONTAINER_CREDENTIALS_RELATIVE_URI:+x}${AWS_CONTAINER_CREDENTIALS_FULL_URI:+x}" ] && has_role=1
 if [ $has_keys = 0 ] && [ $has_role = 0 ] && [ $instance_role = 0 ]; then
   stop_minio; rm -rf "$tmp"
   die "no credentials in the environment. Set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (and AWS_SESSION_TOKEN for a session), or run where a role sets its variables, or give --instance-role on EC2. A profile or an SSO login alone does not work: magpie-server cannot read them. From a profile: eval \"\$(aws configure export-credentials --profile <name> --format env)\"."
 fi
-if [ -n "${AWS_PROFILE:-}" ] && [ $has_keys = 0 ] && [ $has_role = 0 ]; then
+if [ -n "${AWS_PROFILE:+x}" ] && [ $has_keys = 0 ] && [ $has_role = 0 ]; then
   stop_minio; rm -rf "$tmp"
   die "AWS_PROFILE is set, but magpie-server does not read profiles. Export the keys of the profile: eval \"\$(aws configure export-credentials --profile \"\$AWS_PROFILE\" --format env)\"."
 fi
@@ -191,7 +220,7 @@ test_pid= swept=0 cleaned=0
 cleanup() {
   [ $cleaned = 1 ] && return
   cleaned=1
-  trap '' INT TERM   # the cleanup itself is not stopped halfway by a second Ctrl-C
+  trap '' INT TERM HUP   # the cleanup itself is not stopped halfway by a second Ctrl-C (its commands inherit that)
   if [ -n "$test_pid" ]; then
     # The tests run in a process group of their own (cargo, the test program, its servers). All of it must be
     # gone before the bucket is emptied: a server that lives on would write again.
@@ -218,10 +247,54 @@ cleanup() {
   stop_minio
 }
 clean_ok=0
-trap 'say "stopped"; cleanup; rm -rf "$tmp"; exit 130' INT TERM
+trap 'say "stopped"; cleanup; rm -rf "$tmp"; exit 130' INT TERM HUP
 trap 'cleanup; rm -rf "$tmp"' EXIT
 
 say "the prefix of this run: s3://$bucket/$prefix/"
+
+# ---------- 3b: can this credential clean up? ----------
+# Before any test: one object and one unfinished multipart upload under the prefix, read and listed, then deleted
+# by `sweep`, the cleanup of the end. A run must never end with objects that it cannot delete. `need` names the
+# permission of the step that failed (docs/S3.md, section 8, has the whole list).
+need= pre_upload=
+preflight() {
+  local key=$prefix/preflight/object
+  need="s3:PutObject on arn:aws:s3:::$bucket/magpie-real-*"
+  s3api put-object --bucket "$bucket" --key "$key" --body "$0" > /dev/null 2> "$tmp/pre.err" || return 1
+  need="s3:GetObject on arn:aws:s3:::$bucket/magpie-real-*"
+  s3api get-object --bucket "$bucket" --key "$key" "$tmp/pre.body" > /dev/null 2> "$tmp/pre.err" || return 1
+  need="s3:ListBucket on arn:aws:s3:::$bucket"
+  s3api list-objects-v2 --bucket "$bucket" --prefix "$prefix/" --max-items 5 > /dev/null 2> "$tmp/pre.err" || return 1
+  need="s3:PutObject on arn:aws:s3:::$bucket/magpie-real-* (the start of a multipart upload)"
+  pre_upload=$(s3api create-multipart-upload --bucket "$bucket" --key "$prefix/preflight/upload" 2> "$tmp/pre.err" | jq -r '.UploadId // ""' 2> /dev/null)
+  [ -n "$pre_upload" ] || return 1
+  need="s3:ListBucketMultipartUploads on arn:aws:s3:::$bucket"
+  s3api list-multipart-uploads --bucket "$bucket" --prefix "$prefix/" > /dev/null 2> "$tmp/pre.err" || return 1
+  need="s3:ListBucketVersions on arn:aws:s3:::$bucket, and s3:AbortMultipartUpload, s3:DeleteObject and s3:DeleteObjectVersion on arn:aws:s3:::$bucket/magpie-real-*"
+  sweep || { cp "$tmp/sweep.err" "$tmp/pre.err" 2> /dev/null; return 1; }
+  # A service that does not list an unfinished upload by a prefix (MinIO lists only by the whole key) leaves it
+  # to this: the upload of the check is given up by its id. On AWS the cleanup did it already (an error here).
+  s3api abort-multipart-upload --bucket "$bucket" --key "$prefix/preflight/upload" --upload-id "$pre_upload" > /dev/null 2>&1
+  need=
+}
+if ! preflight; then
+  # Take back the two things of the check by their names (the cleanup itself is what does not work).
+  [ -n "$pre_upload" ] && s3api abort-multipart-upload --bucket "$bucket" --key "$prefix/preflight/upload" --upload-id "$pre_upload" > /dev/null 2>&1
+  s3api delete-object --bucket "$bucket" --key "$prefix/preflight/object" > /dev/null 2>&1
+  left=$(s3api list-object-versions --bucket "$bucket" --prefix "$prefix/" 2> /dev/null | jq '[(.Versions // []), (.DeleteMarkers // [])] | add | length' 2> /dev/null)
+  cleaned=1   # no test ran: there is nothing else to clean
+  stop_minio
+  say "NOT STARTED: this credential cannot do what the run needs. Missing, or refused by the service: $need." >&2
+  [ -s "$tmp/pre.err" ] && sed 's/^/  /' "$tmp/pre.err" >&2
+  case ${left:-unknown} in
+    0) say "No test ran. Nothing is left under s3://$bucket/$prefix/." >&2 ;;
+    *) say "No test ran. Left under s3://$bucket/$prefix/: ${left:-not known (the list is refused too)} objects or versions of the check itself (one small object, perhaps one unfinished upload). Delete them with a credential that may." >&2 ;;
+  esac
+  say "The permissions of the run: docs/S3.md, section 8." >&2
+  exit 2
+fi
+swept=0   # the count of the cleanup starts after the check
+say "this credential can clean up after the run: checked with one object and one unfinished multipart upload"
 
 # ---------- 4: the tests ----------
 say "building the tests ..."
