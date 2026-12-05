@@ -417,116 +417,10 @@ class Verifiers(unittest.TestCase):
         self.assertEqual(row.verify(self.c, self.d, ex)["status"], "PASS")
 
 
-def manifest(results, codes=(), untimed=True, publishable=False, statuses=None):
-    steps = []
-    for name, r in results.items():
-        steps.append({"step": f"{r['engine']}:{r['variant']}", "result_file": name, "codes": list(codes),
-                      "statuses": statuses or {q: "ok" for q in r["queries"]}, "result_sha256": None})
-    return {"contract": "fair-manifest-1", "untimed": untimed, "steps": steps,
-            "summary": {"codes": {"UNTIMED": 1} if untimed else {}, "publishable": publishable}}
-
-
-def rival(engine, ms, l_bytes=None, load=1.0):
-    r = {"engine": engine, "variant": "v", "profile": "dev", "ingest_seconds": load,
-         "queries": {q: {"status": "ok", "ok": True, "warm_ms": [ms] * 7} for q in ("Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8")}}
-    if l_bytes:
-        r["disk_inventory"] = {"snapshots": [{"phase": "at-rest", "complete": True, "published_file_bytes": {"bytes": l_bytes},
-                                              "folder_allocated_bytes": {"bytes": l_bytes + 10}}]}
-    return r
-
-
-class Race(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.c = ctx_in(self.tmp.name)
-        for rid in ("R1-race-nodocker", "R2-race-docker"):
-            run.write_json(self.c.rowdir(rid) / "status.json", {"status": "PASS"})
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def put(self, rid, results, **kw):
-        d = self.c.rowdir(rid) / "results" / "pinned"
-        m = manifest(results, **kw)
-        for st, (name, r) in zip(m["steps"], results.items()):
-            run.write_json(d / name, r)
-            st["result_sha256"] = run.sha256_file(d / name)
-        run.write_json(d / "manifest-dev-x.json", m)
-        return d
-
-    def test_manifest_rules(self):
-        r = {"a.json": rival("magpie", 1.0)}
-        self.assertEqual(run.manifest_problems(manifest(r), dry=True), [])
-        self.assertTrue(run.manifest_problems(manifest(r), dry=False))  # an untimed manifest never counts as timed
-        self.assertEqual(run.manifest_problems(manifest(r, untimed=False, publishable=True), dry=False), [])
-        bad = manifest(r, codes=["QUERY_Q1_FAIL"])
-        bad["summary"]["codes"]["QUERY_Q1_FAIL"] = 1
-        self.assertTrue(run.manifest_problems(bad, dry=True))
-        self.assertTrue(run.manifest_problems(manifest(r, statuses={"Q1": "FAIL"}), dry=True))
-        self.assertTrue(run.manifest_problems(None, dry=True))
-
-    def test_speed_pass_and_loss(self):
-        self.put("R1-race-nodocker", {"m.json": rival("magpie", 1.0), "t.json": rival("tantivy", 0.1)})
-        self.put("R2-race-docker", {"q.json": rival("quickwit", 2.0)})
-        o = run.v_claim_speed(("Q1",), "x")(self.c, None, [])
-        self.assertEqual(o["status"], "PASS")  # raw Tantivy is a reference, not a rival
-        self.put("R2-race-docker", {"q.json": rival("quickwit", 0.5)})
-        o = run.v_claim_speed(("Q1",), "x")(self.c, None, [])
-        self.assertEqual(o["status"], "LOSS")
-        self.assertIn("quickwit", o["why"])
-        self.assertEqual(o["headline"]["dev Q1 Magpie ms"], 1.0)
-
-    def test_a_result_changed_after_its_manifest_does_not_count(self):
-        d = self.put("R1-race-nodocker", {"m.json": rival("magpie", 1.0)})
-        r = rival("magpie", 0.001)
-        run.write_json(d / "m.json", r)  # a faster time written after the manifest
-        o = run.v_claim_speed(("Q1",), "x")(self.c, None, [])
-        self.assertEqual(o["status"], "FAIL")
-
-    def test_disk_bar(self):
-        self.put("R1-race-nodocker", {"m.json": rival("magpie", 1.0, l_bytes=104)})
-        self.put("R2-race-docker", {"q.json": rival("quickwit", 1.0, l_bytes=100)})
-        self.assertEqual(run.v_claim_disk(self.c, None, [])["status"], "PASS")
-        self.put("R1-race-nodocker", {"m.json": rival("magpie", 1.0, l_bytes=106)})
-        o = run.v_claim_disk(self.c, None, [])
-        self.assertEqual(o["status"], "LOSS")
-        self.assertAlmostEqual(o["headline"]["dev L ratio (derived: Magpie/Quickwit)"], 1.06)
-
-    def race_row(self):
-        d = self.c.rowdir("R1-race-nodocker")
-        for lane, p, part, only in run.race_plan(self.c, "nodocker"):
-            ld = d / "results" / lane
-            res = {"a.json": rival("magpie", 1.0)}
-            m = manifest(res)
-            run.write_json(ld / "a.json", res["a.json"])
-            m["steps"][0]["result_sha256"] = run.sha256_file(ld / "a.json")
-            run.write_json(ld / f"manifest-{p}-{part}.json", m)
-        return d
-
-    def test_v_race_and_planted_manifest(self):
-        d = self.race_row()
-        ex = [{"step": "s", "exit": 0, "ok": True}]
-        self.assertEqual(run.v_race("nodocker")(self.c, d, ex)["status"], "PASS")
-        run.plant_corrupt(d)  # a.json sorts before the manifest: the plant must still hit the manifest
-        self.assertIn("manifest-", (d / "PLANTED").read_text())
-        self.assertEqual(run.v_race("nodocker")(self.c, d, ex)["status"], "FAIL")
-
-    def test_v_race_refuses_a_result_changed_after_its_manifest(self):
-        d = self.race_row()
-        ex = [{"step": "s", "exit": 0, "ok": True}]
-        f = sorted((d / "results").rglob("a.json"))[0]
-        r = run.load_json(f)
-        r["queries"]["Q1"]["ok"] = False
-        run.write_json(f, r)
-        o = run.v_race("nodocker")(self.c, d, ex)
-        self.assertEqual(o["status"], "FAIL")
-        self.assertIn("changed after its manifest", o["why"])
-
-
 class SizesAndRows(unittest.TestCase):
     def test_set_changes_a_size_and_refuses_a_typo(self):
-        s = run.load_sizes(HERE / "sizes.json", ["scale.spans=[3000000]", "ingest.step_secs=5"])
-        self.assertEqual(s["scale"]["spans"], [3000000])
+        s = run.load_sizes(HERE / "sizes.json", ["scale.threads=4", "ingest.step_secs=5"])
+        self.assertEqual(s["scale"]["threads"], 4)
         self.assertEqual(s["ingest"]["step_secs"], 5)
         with self.assertRaises(SystemExit):
             run.load_sizes(HERE / "sizes.json", ["scale.spanz=[1]"])
@@ -535,7 +429,9 @@ class SizesAndRows(unittest.TestCase):
 
     def test_the_real_sizes_are_the_research_defaults(self):
         s = run.load_sizes(HERE / "sizes.json", [])
-        self.assertEqual(s["scale"]["spans"][1:], [3_000_000, 10_000_000, 30_000_000, 100_000_000, 1_000_000_000])
+        # the scale points are only what the AWS 1 B run does not give; the cost table needs disk at 1K, 25K and 50K
+        self.assertEqual(s["scale"]["points"], [[1_000_000, 1000], [1_000_000, 25_000], [1_000_000, 50_000], [30_000_000, 1000]])
+        self.assertEqual(s["scale"]["ops_on"], [30_000_000, 1000])
         self.assertEqual([t["peak_spans_per_s"] for t in s["tiers"]], [2, 12, 120, 1200])
         self.assertEqual((s["sustained"]["rate"], s["sustained"]["span_bytes"], s["sustained"]["durability"]), (1000, 50000, "disk"))
         self.assertIn("30M", s["bigspan"]["must_accept"])
@@ -546,14 +442,15 @@ class SizesAndRows(unittest.TestCase):
             c = ctx_in(t)
             c.sizes = run.load_sizes(HERE / "sizes.json", [])
             rows = {r.id: r for r in run.scale_rows(c)}
-            self.assertIn("SC-100M-1K", rows)
-            self.assertIn("SC-1G-50K", rows)
-            self.assertEqual(rows["SC-1G-1K"].window, "aws")
+            self.assertEqual(sorted(rows), ["SC-1M-1K", "SC-1M-25K", "SC-1M-50K", "SC-30M-1K"])
+            self.assertTrue(all(r.window == "2" for r in rows.values()))
+            ops = {rid for rid, r in rows.items() if any(st.name == "magpie-scale delete" for st in r.steps(c, c.rowdir(rid)))}
+            self.assertEqual(ops, {"SC-30M-1K"})  # delete, retention, scores, pages: only on ops_on
+            c.sizes = run.load_sizes(HERE / "sizes.json", ["scale.points=[[1000000000, 1000]]"])
+            row = run.scale_rows(c)[0]
+            self.assertEqual((row.id, row.window), ("SC-1G-1K", "aws"))
             c.os = "Darwin"
-            self.assertIn("AWS only", rows["SC-1G-1K"].needs[0](c))
-            c.os = "Linux"
-            why = rows["SC-1G-50K"].needs[0](c)
-            self.assertTrue(why is None or "disk guard" in why)  # on Linux only the disk can stop it
+            self.assertIn("AWS only", row.needs[0](c))
 
     def test_requests_fit_the_default_body_limit(self):
         # a row that does not raise --max-body-bytes must send requests under 16 MiB (L8c once sent 50 MB: 413)
@@ -573,18 +470,6 @@ class SizesAndRows(unittest.TestCase):
         s = run.load_sizes(HERE / "sizes.json", [])["scale"]
         self.assertAlmostEqual(run.scale_need_gb(s, 100_000_000, 1000), 175.0)  # F21: 100M x 1 KB needs ~175 GB free
 
-    def test_a_dry_race_lets_the_manifest_decide(self):
-        with tempfile.TemporaryDirectory() as t:
-            dry = ctx_in(t)
-            timed = ctx_in(Path(t) / "b", dry=False)
-            rows = {r.id: r for r in run.all_rows(dry)}
-            d = dry.rowdir("R1-race-nodocker")
-            self.assertTrue(all(st.ok == (0, 1) for st in rows["R1-race-nodocker"].steps(dry, d)))  # untimed: never publishable, exit 1
-            self.assertTrue(all(st.env["SERVER_CPUS"] == "2" for st in rows["R2-race-docker"].steps(dry, dry.rowdir("R2-race-docker"))))
-            rows_t = {r.id: r for r in run.all_rows(timed)}
-            self.assertTrue(all(st.ok == (0,) for st in rows_t["R1-race-nodocker"].steps(timed, timed.rowdir("R1-race-nodocker"))))
-            self.assertTrue(all("SERVER_CPUS" not in st.env for st in rows_t["R2-race-docker"].steps(timed, timed.rowdir("R2-race-docker"))))
-
     def test_fixed_order_and_setup_rows(self):
         with tempfile.TemporaryDirectory() as t:
             c = ctx_in(t)
@@ -592,15 +477,22 @@ class SizesAndRows(unittest.TestCase):
             sel = run.select(c, rows, {"1"}, set())
             ids = [r.id for r in sel]
             self.assertEqual(ids[0], "B0-build")
-            self.assertLess(ids.index("R1-race-nodocker"), ids.index("R2-race-docker"))
-            derived = [i for i in ids if i.startswith("C")]
-            self.assertEqual(ids[-1 - len(derived)], "R2-race-docker")  # Docker on only at the end of the window
-            self.assertTrue(derived and all(ids.index(i) > ids.index("R2-race-docker") for i in derived))  # C1..C5 read R1 and R2
-            self.assertIn("B2-race-setup", ids)
+            self.assertFalse([i for i in ids if i.startswith(("R1", "R2", "R4", "C", "B2"))])  # the race is the AWS run's
             sel = run.select(c, rows, set(), {"L1-ingest-http-1k"})
             self.assertEqual([r.id for r in sel], ["B0-build", "L1-ingest-http-1k"])
             with self.assertRaises(SystemExit):
                 run.select(c, rows, set(), {"NOPE"})
+            # in a window: Docker-off rows, then Docker-on rows, then the rows that read other rows
+            own = [run.all_rows(c)[0], fake_row("D", window="1", deps=("A",)), fake_row("A", window="1", docker="on"), fake_row("B", window="1")]
+            self.assertEqual([r.id for r in run.select(c, own, {"1"}, set())], ["B0-build", "B", "A", "D"])
+
+    def test_answer_rows_are_not_in_a_quiet_window(self):
+        with tempfile.TemporaryDirectory() as t:
+            c = ctx_in(t)
+            rows = {r.id: r for r in run.all_rows(c)}
+            for rid in ("L1c-sdk-batch-http", "L1c-sdk-batch-grpc", "L3-ingest-json-messages", "L8c-bigtrace-50k", "S3-minio",
+                        "L7-bigspan-default", "L9b-tenants-high", "K1-killsoak-disk", "D1-diskfull"):
+                self.assertEqual((rid, rows[rid].window, rows[rid].quiet), (rid, "any", False))
 
     def test_every_row_id_is_unique_and_cost_is_last(self):
         with tempfile.TemporaryDirectory() as t:

@@ -535,233 +535,6 @@ def v_mask(ctx, d, exits):
     return outcome("PASS", "", heads, srcs)
 
 
-# --- the race (bench/run-fair.sh) -------------------------------------------------------------------------------
-
-def race_plan(ctx, which):
-    """The run-fair.sh calls of a race row: [(lane, profile, part, ONLY or None)]."""
-    s = ctx.sizes["race"]
-    out = []
-    if which == "nodocker":
-        for p in s["window1_profiles"]:
-            out.append(("pinned", p, "nodocker", None))
-            if not ctx.dry:
-                out.append(("latest", p, "nodocker", "lancedb"))
-    elif which == "docker":
-        for p in s["window1_profiles"]:
-            if ctx.dry:
-                out.append(("pinned", p, "docker", s["dry_docker_engines"]))
-                continue
-            out.append(("pinned", p, "docker", s["docker_engines_real"] if p.startswith("real-") else s["docker_engines"]))
-            out.append(("latest", p, "docker", "greptimedb" if p.startswith("real-") else s["latest_docker_engines"]))
-    elif which == "heavy-nodocker":
-        for p in s["window2_profiles"]:
-            out.append(("pinned", p, "nodocker", None))
-            if not ctx.dry:
-                out.append(("latest", p, "nodocker", "lancedb"))
-    elif which == "heavy-docker":
-        for p in s["window2_profiles"]:
-            if ctx.dry:
-                out.append(("pinned", p, "docker", s["dry_docker_engines"]))
-                continue
-            out.append(("pinned", p, "docker", s["docker_engines"]))
-            out.append(("latest", p, "docker", s["latest_docker_engines"]))
-    return out
-
-
-def race_steps(which):
-    def steps(ctx, d):
-        out = []
-        for lane, p, part, only in race_plan(ctx, which):
-            env = {"RESULTS": d / "results" / lane, "LANE": lane}
-            if only:
-                env["ONLY"] = only
-            if ctx.dry:
-                env["FAIR_UNTIMED"] = "1"
-                # a dry race checks answers only: a small server lane fits the capped Docker VM of this Mac (4 CPUs,
-                # ~6 GB); a timed race keeps the lane's 8 CPUs and 6g (bench/lane.sh), so its VM needs more
-                env["SERVER_CPUS"] = "2"
-                env["SERVER_MEM"] = "2g"
-            # an untimed run is never publishable, so run-fair.sh ends with 1 also when every step passed: in a dry
-            # run the manifest decides (v_race); 2 (refused, setup) still stops the row
-            out.append(Step(f"race {lane} {p} {part}", ["sh", "bench/run-fair.sh", p, part], cwd=ctx.repo, env=env,
-                            timeout=12 * 3600, ok=(0, 1) if ctx.dry else (0,)))
-        return out
-    return steps
-
-
-def manifest_problems(m, dry):
-    """What keeps a fair-race manifest from counting: [] when it counts."""
-    if m is None:
-        return ["no manifest"]
-    probs = []
-    allowed = {"UNTIMED"} if dry else set()
-    codes = set((m.get("summary") or {}).get("codes") or {})
-    if codes - allowed:
-        probs.append("codes " + ",".join(sorted(codes - allowed)))
-    if dry and m.get("untimed") is not True:
-        probs.append("a dry race must be untimed")
-    if not dry and (m.get("summary") or {}).get("publishable") is not True:
-        probs.append("not publishable")
-    for st in m.get("steps") or []:
-        bad = [c for c in st.get("codes") or [] if c not in allowed]
-        if bad:
-            probs.append(f"{st.get('step')}: {','.join(bad)}")
-        qb = [q for q, v in (st.get("statuses") or {}).items() if v not in ("ok", "unsupported")]
-        if qb:
-            probs.append(f"{st.get('step')}: {','.join(qb)}")
-    if not m.get("steps"):
-        probs.append("no steps")
-    return probs
-
-
-def v_race(which):
-    def verify(ctx, d, exits):
-        srcs, heads, probs = [], {}, []
-        for lane, p, part, only in race_plan(ctx, which):
-            f = d / "results" / lane / f"manifest-{p}-{part}.json"
-            srcs.append(f)
-            m = load_json(f)
-            pr = manifest_problems(m, ctx.dry)
-            for st in (m or {}).get("steps") or []:
-                if st.get("result_sha256") and sha256_file(f.parent / st["result_file"]) != st["result_sha256"]:
-                    pr.append(f"{st['result_file']} changed after its manifest")
-            if pr:
-                probs.append(f"{lane} {p} {part}: " + "; ".join(pr[:5]))
-            else:
-                heads[f"{lane} {p} {part}: steps ok"] = len(m["steps"])
-        if probs:
-            return outcome("FAIL", " | ".join(probs), sources=srcs)
-        if not exits_ok(exits):
-            return outcome("FAIL", first_bad(exits), sources=srcs)
-        return outcome("PASS", "", heads, srcs)
-    return verify
-
-
-def race_results(ctx, rows, profile):
-    """Every result of `profile` that a counted manifest of the race rows lists: [(engine label, result, path)]."""
-    out = []
-    for rid in rows:
-        d = ctx.rowdir(rid)
-        for mf in sorted((d / "results").glob(f"*/manifest-{profile}-*.json")):
-            m = load_json(mf)
-            if manifest_problems(m, ctx.dry):
-                continue
-            lane = mf.parent.name
-            for st in m["steps"]:
-                f = mf.parent / st["result_file"]
-                r = load_json(f)
-                if r is None or (r.get("profile") not in (None, profile)):
-                    continue
-                if sha256_file(f) != st.get("result_sha256"):
-                    continue  # a file changed after its manifest: never counted
-                eng = r.get("engine") or st["step"].split(":")[0]
-                out.append((eng if lane == "pinned" else f"{eng} ({lane})", r, f))
-    return out
-
-
-def q_median(q):
-    if not q or q.get("status") != "ok" or q.get("ok") is False:
-        return None
-    if isinstance(q.get("warm_median_ms"), (int, float)):
-        return q["warm_median_ms"]
-    return median(q.get("warm_ms") or [])
-
-
-def v_claim_speed(queries, title):
-    """PASS when Magpie's warm median is the lowest of every rival product on every query of the group and every
-    table profile; LOSS (numbers shown) otherwise. Only results of counted manifests take part."""
-    def verify(ctx, d, exits):
-        not_rivals = set(ctx.sizes["race"].get("not_rivals", []))
-        heads, losses, srcs = {}, [], []
-        profiles = ctx.sizes["race"]["table_profiles"]
-        for p in profiles:
-            res = race_results(ctx, ("R1-race-nodocker", "R2-race-docker"), p)
-            mag = [(e, r, f) for e, r, f in res if e == "magpie"]
-            if not mag:
-                return outcome("FAIL", f"no counted Magpie result for {p}")
-            srcs += [f for _, _, f in res]
-            for q in queries:
-                mq = min((x for x in (q_median(r["queries"].get(q)) for _, r, _ in mag) if x is not None), default=None)
-                if mq is None:
-                    return outcome("FAIL", f"{p} {q}: Magpie has no checked answer", sources=srcs)
-                best = None
-                for e, r, f in res:
-                    if e == "magpie" or e.split(" ")[0] in not_rivals:
-                        continue
-                    t = q_median((r.get("queries") or {}).get(q))
-                    if t is not None and (best is None or t < best[1]):
-                        best = (e, t)
-                heads[f"{p} {q} Magpie ms"] = mq
-                if best:
-                    heads[f"{p} {q} best rival"] = f"{best[0]} {fmt(best[1])} ms"
-                    heads[f"{p} {q} rival/Magpie (derived)"] = best[1] / mq if mq else None
-                    if best[1] < mq:
-                        losses.append(f"{p} {q}: {best[0]} is faster")
-        heads = {k: v for k, v in heads.items() if v is not None}
-        if losses:
-            return outcome("LOSS", "; ".join(losses), heads, srcs)
-        return outcome("PASS", "", heads, srcs)
-    return verify
-
-
-def at_rest(r):
-    for s in get(r, "disk_inventory", "snapshots", default=[]) or []:
-        if s.get("phase") == "at-rest" and s.get("complete"):
-            return get(s, "published_file_bytes", "bytes"), get(s, "folder_allocated_bytes", "bytes")
-    return None, None
-
-
-def v_claim_disk(ctx, d, exits):
-    """Magpie's L at rest against Quickwit's on each table profile; the launch bar (docs/LAUNCH.md 15a): within
-    `race.disk_bar` (1.05 = 5%) on every one. A and the ratio are shown."""
-    bar = ctx.sizes["race"]["disk_bar"]
-    heads, losses, srcs = {}, [], []
-    profiles = ctx.sizes["race"]["table_profiles"]
-    for p in profiles:
-        res = race_results(ctx, ("R1-race-nodocker", "R2-race-docker"), p)
-        mag = [(r, f) for e, r, f in res if e == "magpie"]
-        qw = [(r, f) for e, r, f in res if e == "quickwit"]
-        if not mag or not qw:
-            return outcome("FAIL", f"{p}: no counted {'Magpie' if not mag else 'Quickwit'} result")
-        (mr, mf), (qr, qf) = mag[0], qw[0]
-        srcs += [mf, qf]
-        ml, ma = at_rest(mr)
-        ql, qa = at_rest(qr)
-        if not ml or not ql:
-            return outcome("FAIL", f"{p}: no at-rest L for {'Magpie' if not ml else 'Quickwit'}", sources=srcs)
-        heads[f"{p} Magpie L bytes"] = ml
-        heads[f"{p} Quickwit L bytes"] = ql
-        heads[f"{p} L ratio (derived: Magpie/Quickwit)"] = ml / ql
-        if ma and qa:
-            heads[f"{p} A ratio (derived)"] = ma / qa
-        if ml / ql > bar:
-            losses.append(f"{p}: L is {fmt((ml / ql - 1) * 100)}% over Quickwit (bar {fmt((bar - 1) * 100)}%)")
-    if losses:
-        return outcome("LOSS", "; ".join(losses), heads, srcs)
-    return outcome("PASS", "", heads, srcs)
-
-
-def v_claim_load(ctx, d, exits):
-    heads, losses, srcs = {}, [], []
-    not_rivals = set(ctx.sizes["race"].get("not_rivals", []))
-    for p in ctx.sizes["race"]["table_profiles"]:
-        res = race_results(ctx, ("R1-race-nodocker", "R2-race-docker"), p)
-        srcs += [f for _, _, f in res]
-        mag = [r.get("ingest_seconds") for e, r, f in res if e == "magpie" and isinstance(r.get("ingest_seconds"), (int, float))]
-        if not mag:
-            return outcome("FAIL", f"{p}: no counted Magpie load time")
-        best = min(((e, r["ingest_seconds"]) for e, r, f in res if e != "magpie" and e.split(" ")[0] not in not_rivals
-                    and isinstance(r.get("ingest_seconds"), (int, float))), key=lambda x: x[1], default=None)
-        heads[f"{p} Magpie load s"] = min(mag)
-        if best:
-            heads[f"{p} fastest rival load"] = f"{best[0]} {fmt(best[1])} s"
-            if best[1] < min(mag):
-                losses.append(f"{p}: {best[0]} loads faster")
-    if losses:
-        return outcome("LOSS", "; ".join(losses), heads, srcs)
-    return outcome("PASS", "", heads, srcs)
-
-
 # ----------------------------------------------------------------------------------------------------------------
 # the rows
 
@@ -805,49 +578,26 @@ def stress_step(ctx, d, name, args, result, timeout=6 * 3600):
 
 
 def scale_rows(ctx):
+    """Only the points the AWS 1 B run does not give (sizes.json scale.points, `_points_why`)."""
     s = ctx.sizes["scale"]
-    rows = []
-    grid = sorted(((n, b) for n in s["spans"] for b in s["span_bytes"]), key=lambda x: x[0] * x[1])
-    for n, b in grid:
-        rows.append(scale_row(ctx, n, b))
-    if s.get("fit_largest_1k"):
-        rows.append(scale_row(ctx, None, 1000))
-    return rows
+    return [scale_row(ctx, n, b) for n, b in sorted(s["points"], key=lambda x: x[0] * x[1])]
 
 
 def scale_need_gb(s, n, b):
     return s["disk_factor"] * n * b / GB + s["min_free_disk_gb"]
 
 
-def fit_largest(ctx, b):
-    s = ctx.sizes["scale"]
-    free = free_bytes(ctx.run) / GB
-    n = int((free - s["min_free_disk_gb"]) / s["disk_factor"] * GB / b)
-    n = (n // 1_000_000) * 1_000_000
-    return min(n, s["laptop_max_spans"])
-
-
 def scale_row(ctx, n, b):
     s = ctx.sizes["scale"]
-    rid = f"SC-{short(n)}-{short(b)}" if n else f"SC-fit-{short(b)}"
-    aws = n is not None and n > s["laptop_max_spans"]
+    rid = f"SC-{short(n)}-{short(b)}"
+    aws = n > s["laptop_max_spans"]
     window = "aws" if aws else "2"
-
-    def spans_of(c):
-        return n if n else fit_largest(c, b)
 
     def need(c):
         if aws and c.os == "Darwin":
             return f"AWS only: {short(n)} spans is over laptop_max_spans ({short(s['laptop_max_spans'])}); run it on Linux"
         free = free_bytes(c.run) / GB
-        if not n:
-            # the largest store that fits, only when the largest laptop row of this span size does not fit
-            top = max((g for g in s["spans"] if g <= s["laptop_max_spans"]), default=0)
-            if top and scale_need_gb(s, top, b) <= free:
-                return f"SC-{short(top)}-{short(b)} fits the disk: it is the largest"
-            if spans_of(c) < 1_000_000:
-                return "less than 1M spans fit the free disk"
-        k = spans_of(c)
+        k = n
         need_gb = scale_need_gb(s, k, b)
         if free < need_gb:
             return (f"the disk guard: {short(k)} x {short(b)} B needs {need_gb:.0f} GB free "
@@ -855,7 +605,7 @@ def scale_row(ctx, n, b):
         return None
 
     def steps(c, d):
-        k = spans_of(c)
+        k = n
         store = d / "work" / "store"
         out = [Step("magpie-scale run", [c.exe("magpie-scale"), "run", "--spans", k, "--span-bytes", b, "--store", store,
                                          "--out", d / "scale.json", "--keep", "--name", rid, "--threads", s["threads"],
@@ -863,7 +613,7 @@ def scale_row(ctx, n, b):
                     cwd=c.repo, timeout=48 * 3600, result="scale.json")]
         out.append(Step("store-bytes", [c.exe("magpie-proof"), "store-bytes", "--store", store, "--out", d / "store-bytes.json",
                                         "--label", c.label], cwd=d, timeout=3600, result="store-bytes.json"))
-        if [k, b] == s["ops_on"] or (n and [n, b] == s["ops_on"]):
+        if [k, b] == s["ops_on"]:
             for sub, extra in (("pages", []), ("segments", []), ("scores", ["--scores", s["ops_scores"]]),
                                ("delete", ["--user", "user_0"]), ("retention", ["--keep-share", 0.5])):
                 out.append(Step(f"magpie-scale {sub}", [c.exe("magpie-scale"), sub, "--store", store, "--out", d / f"{sub}.json"] + extra,
@@ -871,7 +621,7 @@ def scale_row(ctx, n, b):
         return out
 
     est = "derived from F21 (100M x 1 KB: ~943 s load + checks); scales with spans x bytes; an ESTIMATE"
-    return Row(rid, window, f"scale {short(n) if n else 'largest that fits'} spans x {short(b)} B",
+    return Row(rid, window, f"scale {short(n)} spans x {short(b)} B",
                "the scale limit: load, every checked query, bytes per span on disk (L and A), peak memory, at this size",
                steps, v_scale, needs=(need,), est=est, kind="scale")
 
@@ -972,15 +722,6 @@ def all_rows(ctx):
                  "every row reads the same hashed data", data_steps, data_verify, prepare=data_prepare,
                  est="0 s to 1 min per generated profile (FAIR-RUN); a clone costs no disk", quiet=False))
 
-    def race_setup_steps(c, d):
-        return [Step("pnpm install (root)", ["pnpm", "install", "--frozen-lockfile"], cwd=c.repo, timeout=3600),
-                Step("pnpm install (latest lane)", ["pnpm", "install", "--frozen-lockfile"], cwd=c.repo / "bench" / "lanes" / "latest", timeout=3600),
-                Step("fair-test", ["node", "bench/fair-test.mjs"], cwd=c.repo, timeout=3600),
-                Step("fair_test.py", ["python3", "-I", "bench/fair_test.py"], cwd=c.repo, timeout=3600)]
-    R.append(Row("B2-race-setup", "setup", "race packages and the race's self-tests",
-                 "the fair race's own rules hold on this checkout before it runs", race_setup_steps, v_exits(),
-                 est="~5-15 min (estimate)", quiet=False))
-
     # --- window 0: gate 6 (pieces on vs off) ---------------------------------------------------------------------
     def gate6_steps(c, d):
         g = ["python3", "-I", "bench/gate6/run.py"]
@@ -1012,37 +753,12 @@ def all_rows(ctx):
             return outcome("FAIL", first_bad(exits), sources=src)
         return outcome("PASS", "", {"report": "gate 6 report (pieces on vs off, every row)"}, src)
     R.append(Row("G6-pieces", "0", "gate 6: memory pieces on vs off",
-                 "the pieces claim (disk saved, speed kept) on every data set; it sets the default the race measures",
+                 "the pieces claim (disk saved, speed kept) on every data set; it sets the default the launch ships",
                  gate6_steps, gate6_verify, needs=(need_file("bench/gate6/run.py", "branch t3/gate6-harness-acceptance not merged"),),
                  est="4-8 h (bench/gate6/README.md, an estimate)", data=("dev", "small", "heavy", "real-wildchat", "real-swe-smith", "real-lmcache")
                  if not ctx.dry else ("dev",), kind="gate6"))
 
     # --- window 1 ---------------------------------------------------------------------------------------------
-    w1 = tuple(sz["race"]["window1_profiles"])
-    R.append(Row("R1-race-nodocker", "1", "the fair race, in-process engines (Docker off)",
-                 "search, whole-trace and sum speed, load time and disk against the in-process rivals; every answer checked",
-                 race_steps("nodocker"), v_race("nodocker"), data=w1, docker="off",
-                 est="~1.5-2 h for dev+small+real-wildchat (FAIR-RUN, an estimate)", kind="race"))
-    R.append(Row("C1-trace-queries", "1", "claim: whole-trace queries are fast (Q4, Q5, Q7)",
-                 "Magpie's warm median against the best rival product on each table profile", lambda c, d: [],
-                 v_claim_speed(("Q4", "Q5", "Q7"), "trace"), needs=(lambda c: need_rows(c, ("R1-race-nodocker", "R2-race-docker")),),
-                 est="seconds (reads the race results)", quiet=False, kind="derived", deps=("R1-race-nodocker", "R2-race-docker")))
-    R.append(Row("C2-sums", "1", "claim: sums are fast (Q6)", "Magpie's warm median of the sum query against the best rival",
-                 lambda c, d: [], v_claim_speed(("Q6",), "sums"), needs=(lambda c: need_rows(c, ("R1-race-nodocker", "R2-race-docker")),),
-                 est="seconds", quiet=False, kind="derived", deps=("R1-race-nodocker", "R2-race-docker")))
-    R.append(Row("C3-search", "1", "claim: full-text search is fast (Q1, Q2, Q3, Q8)",
-                 "Magpie's warm median of each text query against the best rival", lambda c, d: [],
-                 v_claim_speed(("Q1", "Q2", "Q3", "Q8"), "search"), needs=(lambda c: need_rows(c, ("R1-race-nodocker", "R2-race-docker")),),
-                 est="seconds", quiet=False, kind="derived", deps=("R1-race-nodocker", "R2-race-docker")))
-    R.append(Row("C4-disk", "1", "claim: disk close to Quickwit (L at rest, bar race.disk_bar)",
-                 "the launch disk bar (docs/LAUNCH.md 15a) on each table profile", lambda c, d: [], v_claim_disk,
-                 needs=(lambda c: need_rows(c, ("R1-race-nodocker", "R2-race-docker")),), est="seconds", quiet=False, kind="derived",
-                 deps=("R1-race-nodocker", "R2-race-docker")))
-    R.append(Row("C5-load", "1", "load time against the rivals (information; no public claim yet)",
-                 "Magpie's load time against the fastest rival", lambda c, d: [], v_claim_load,
-                 needs=(lambda c: need_rows(c, ("R1-race-nodocker", "R2-race-docker")),), est="seconds", quiet=False, kind="derived",
-                 deps=("R1-race-nodocker", "R2-race-docker")))
-
     ing = sz["ingest"]
     R.append(Row("L1-ingest-http-1k", "1", "highest sustained ingest, OTLP/HTTP protobuf, 1 KB spans",
                  "where the server slows or refuses (clients step up until > stop-share refusals); every accepted span read back",
@@ -1064,15 +780,15 @@ def all_rows(ctx):
                 "--min-free-gb", c.sizes["ingest"]["min_free_gb"]])]
         return steps
     nspan = sb["batch_traces"] * sb["spans_per_trace"]
-    R.append(Row("L1c-sdk-batch-http", "1", f"an OTel SDK's default export: {nspan} spans of {short(sb['span_bytes'])} B in one OTLP/HTTP request, default limits",
+    R.append(Row("L1c-sdk-batch-http", "any", f"an OTel SDK's default export: {nspan} spans of {short(sb['span_bytes'])} B in one OTLP/HTTP request, default limits",
                  "the default --max-body-bytes takes the default batch of a real SDK with typical LLM spans (ANU-87, D341); every accepted span read back",
                  sdk_batch("http"), v_proof(headline=h_ingest), est="~5 min (estimate)", kind="proof"))
-    R.append(Row("L1c-sdk-batch-grpc", "1", f"the same through OTLP/gRPC ({nspan} spans of {short(sb['span_bytes'])} B, default limits)",
+    R.append(Row("L1c-sdk-batch-grpc", "any", f"the same through OTLP/gRPC ({nspan} spans of {short(sb['span_bytes'])} B, default limits)",
                  "the gRPC door with the same batch", sdk_batch("grpc"), v_proof(headline=h_ingest), est="~5 min (estimate)", kind="proof"))
     R.append(Row("L2-ingest-grpc-1k", "1", "highest sustained ingest, OTLP/gRPC, 1 KB spans", "the gRPC door's limit",
                  lambda c, d: [proof_step(c, d, "ingest", "ingest", ["--proto", "grpc"] + ingest_args(c, "1k"))],
                  v_proof(headline=h_ingest), est="~15 min (estimate)", kind="proof"))
-    R.append(Row("L3-ingest-json-messages", "1", "ingest, OTLP/HTTP JSON with gen_ai message lists",
+    R.append(Row("L3-ingest-json-messages", "any", "ingest, OTLP/HTTP JSON with gen_ai message lists",
                  "the JSON door and the message mapping under load (stored text 'user: ...' read back exactly)",
                  lambda c, d: [proof_step(c, d, "ingest", "ingest", ["--proto", "http-json", "--shape", "messages", "--steps",
                                                                      ",".join(map(str, ing["steps"][:6])), "--step-secs", ing["step_secs"]])],
@@ -1219,33 +935,20 @@ def all_rows(ctx):
                  lambda c, d, e: v_import(c.sizes["import"]["profile"])(c, d, e),
                  data=(ip["profile"],), est="~10 min (estimate)", kind="import"))
 
-    # --- docker rows of window 1 last (Docker on) ---------------------------------------------------------------
-    R.append(Row("R2-race-docker", "1", "the fair race, server engines (Docker on, one container at a time)",
-                 "the same against the server rivals (ClickHouse, Quickwit, Elasticsearch, GreptimeDB, Postgres, ParadeDB, OpenObserve)",
-                 race_steps("docker"), v_race("docker"), data=w1, docker="on",
-                 est="~2 h for dev+small+real-wildchat (FAIR-RUN, an estimate)", kind="race"))
-
     # --- window 2 ---------------------------------------------------------------------------------------------
     R.extend(scale_rows(ctx))
-    R.append(Row("L8c-bigtrace-50k", "2", "one trace of 100,000 spans of 50 KB", "the edge trace at the research's typical span size",
+    R.append(Row("L8c-bigtrace-50k", "any", "one trace of 100,000 spans of 50 KB", "the edge trace at the research's typical span size",
                  lambda c, d: [proof_step(c, d, "bigtrace", "bigtrace", ["--spans", bt["heavy_spans"], "--span-bytes", bt["heavy_span_bytes"],
                                                                          "--batch-spans", bt["heavy_batch_spans"]])],
                  v_proof(), est="~20 min (estimate)", kind="proof",
                  disk_gb=lambda c: num(c.sizes["bigtrace"]["heavy_spans"]) * c.sizes["bigtrace"]["heavy_span_bytes"] * 2 / GB + 25))
     s3 = sz["s3"]
-    R.append(Row("S3-minio", "2", "S3 mode on a local MinIO: writer, read-only reader, requests counted",
+    R.append(Row("S3-minio", "any", "S3 mode on a local MinIO: writer, read-only reader, requests counted",
                  "every accepted span read back from the reader; S3 requests per hour and per GB (the cost table's input)",
                  lambda c, d: [proof_step(c, d, "s3", "s3", ["--minio", os.path.expanduser(s3["minio"]), "--secs", s3["secs"], "--rate", s3["rate"],
                                                             "--span-bytes", s3["span_bytes"], "--queries", s3["queries"]],
                                           timeout=s3["secs"] * 3 + 3600)],
                  v_proof(), needs=(need_minio,), est=f"{s3['secs'] / 60:.1f} min + read-back (estimate)", kind="proof"))
-    R.append(Row("R4-race-heavy", "2", "the fair race on heavy, in-process engines (Docker off)", "the race at the largest generated profile",
-                 race_steps("heavy-nodocker"), v_race("heavy-nodocker"), data=tuple(sz["race"]["window2_profiles"]), docker="off",
-                 est="~4 h (FAIR-RUN, scaled; an estimate)", kind="race"))
-    R.append(Row("R4b-race-heavy-docker", "2", "the fair race on heavy, server engines (Docker on, one container at a time)",
-                 "the same against the server rivals", race_steps("heavy-docker"), v_race("heavy-docker"),
-                 data=tuple(sz["race"]["window2_profiles"]), docker="on", est="~4 h (FAIR-RUN, scaled; an estimate)", kind="race"))
-
     # --- last: the cost table ----------------------------------------------------------------------------------
     R.append(Row("Z-cost", "last", "the cost table per company tier (measured inputs + public prices)",
                  "what Magpie costs to run per tier, next to each vendor's list price; FAILS if any input is missing",
@@ -1579,12 +1282,11 @@ def select(ctx, rows, windows, only):
     work = [r for r in sel if r.window != "setup"]
     need = {"B0-build": True,
             "B0b-stress-tree": any(r.kind == "stress" for r in work),
-            "B1-data": any(r.data for r in work),
-            "B2-race-setup": any(r.kind == "race" for r in work)}
+            "B1-data": any(r.data for r in work)}
     sel = [r for r in sel if r.window != "setup" or r.id in only or need.get(r.id, True)]
     idx = {r.id: i for i, r in enumerate(rows)}
-    # fixed order: by window, and inside a window the Docker rows last (Docker on only at the end of a window)
-    # in a window: Docker-off rows, then Docker-on rows, then the rows that read other rows' results (C1..C5 read R1 and R2)
+    # fixed order: by window; in a window: Docker-off rows, then Docker-on rows (Docker on only at the end of a window),
+    # then the rows that read other rows' results
     sel.sort(key=lambda r: (order[r.window], 2 if r.deps else (1 if r.docker == "on" else 0), idx[r.id]))
     return sel
 

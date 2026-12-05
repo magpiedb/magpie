@@ -50,10 +50,12 @@ python3 -I bench/launch-proof/run.py run --dry --window 1             # a dry ru
   timed row waits for a quiet machine up to `--quiet-wait-min` (30) and is then NOT RUN with the reason. A dry run
   records the readings and does not wait. Rows of the window `any` (correctness and failure rows) do not need a quiet
   machine; their times are labelled and never a speed result.
-- Docker: `--docker as-is` (default) never starts or stops it; a Docker row is NOT RUN when Docker is off.
-  `--docker start-and-quit` starts Docker Desktop before the first Docker row and quits it after the last one, only if
-  the orchestrator started it. Inside a window the Docker rows run last.
-- Publish (timed runs only): the result files of PASS and LOSS rows are copied to
+- Docker: no row needs it since the race moved to AWS; a quiet row is NOT RUN while Docker runs. `--docker as-is`
+  (default) never starts or stops it; `--docker start-and-quit` starts Docker Desktop before the first Docker row and
+  quits it after the last one, only if the orchestrator started it.
+- Labels: a quiet row of a non-dry run is "timed, quiet machine"; a row of window `any` is "answers only, busy
+  machine: its times are not results", also in a non-dry run.
+- Publish (non-dry runs only; `--publish pass-loss` by default, `pass` or `none`): the result files of PASS and LOSS rows are copied to
   `results/launch-proof/<date>/<id>/` with a `MANIFEST.json` of their sha256, after a scan: a needle of a real data
   set's `truth.json` or a string over 400 characters refuses the copy of that row (the row says so). A dry run never
   writes into `results/`.
@@ -75,9 +77,9 @@ file holds (`test_run.py`, class `NeverATimeOfAFail`).
 
 ## The rows
 
-Windows: `setup` (builds, data), `0` (gate 6, quiet), `1` (the launch table and the claims, quiet), `2` (heavy,
-scale, soak, quiet), `any` (correctness and failure rows, a busy machine is fine), `aws` (Linux only), `last` (the
-cost table). The exact command of every row, with the sizes of the call, is printed by `run.py plan --commands`; the
+Windows: `setup` (builds, data), `0` (gate 6, quiet), `1` (the server's and the library's limits, quiet), `2` (scale
+points, quiet), `any` (rows that check answers only, a busy machine is fine), `aws` (Linux only; no row today),
+`last` (the cost table). The exact command of every row, with the sizes of the call, is printed by `run.py plan --commands`; the
 table gives its form. `<P>` = `rows/<id>`, `S` = `sizes.json`.
 
 ### Setup
@@ -87,33 +89,36 @@ table gives its form. `<P>` = `rows/<id>`, `S` = `sizes.json`.
 | B0-build | every row runs the binaries of one commit | `cargo build --release -p magpie-server -p magpie-bench -p magpie-scale -p magpie-proof` (target `<run>/target`) | exit 0, the four binaries exist; their sha256 in `binaries.json` | ~10 min |
 | B0b-stress-tree | `magpie-stress` writes its results into its own tree, never into this checkout's `results/` | `git archive HEAD` into `<run>/stress-tree`, `cargo build -p magpie-stress` there (its own target folder) | exit 0 | ~10 min |
 | B1-data | every row reads the same hashed data | `node bench/gen.mjs <p>`, `bench/q4-ref.mjs`, `bench/extra.mjs` when missing; `real-*` cloned from `--data-from` (`cp -c`: no disk used) | every needed profile has `spans.ndjson` + `truth.json`; sha256 in `data.json` | 0 s to 1 min per profile |
-| B2-race-setup | the race's own rules hold on this checkout | `pnpm install --frozen-lockfile` (root and `bench/lanes/latest`), `node bench/fair-test.mjs`, `python3 -I bench/fair_test.py` | exit 0 of each | ~5 to 15 min |
 
 ### Window 0: gate 6 (pieces on vs off)
 
 | row | claim / question | workload, data | command | check, pass rule | records | estimate |
 |---|---|---|---|---|---|---|
-| G6-pieces | the pieces claim (disk saved, speed kept); it sets the default of `pieces`, which the race then measures | gate 6's rows on `dev`, `small`, `heavy`, `real-wildchat`, `real-swe-smith`, `real-lmcache` | `bench/gate6/run.py prepare`, `verify`, `preflight`, `sentinel`, `measure`, `report` (README of `bench/gate6`) | gate 6's own rules (`docs/gate6/acceptance.md`); sentinel exit 5 = LOSS; preflight exit 4 = NOT RUN | gate 6's report | 4 to 8 h (gate 6 README) |
+| G6-pieces | the pieces claim (disk saved, speed kept); it sets the default of `pieces` that the launch ships | gate 6's rows on `dev`, `small`, `heavy`, `real-wildchat`, `real-swe-smith`, `real-lmcache` | `bench/gate6/run.py prepare`, `verify`, `preflight`, `sentinel`, `measure`, `report` (README of `bench/gate6`) | gate 6's own rules (`docs/gate6/acceptance.md`); sentinel exit 5 = LOSS; preflight exit 4 = NOT RUN | gate 6's report | 4 to 8 h (gate 6 README) |
 
 NOT RUN until branch `t3/gate6-harness-acceptance` (and the memory work it needs) merges: the row needs
 `bench/gate6/run.py` in the checkout.
 
-### Window 1: the launch table and the claims (quiet machine, about 6 to 7 h)
+### Dropped: what the AWS runs already give (2026-12-05)
+
+- The fair race (R1, R2, R4, R4b) and the claim rows read from it (C1 to C5) are gone from the laptop plan. The race runs
+  on AWS (main session): every engine in process and in Docker, the pinned and the latest lanes, `dev`, `small` and
+  `real-wildchat` (and `heavy` if it fits), each with load time, W, A and L disk, and Q1 to Q8 p50/p99. That answers
+  C1 (Q4, Q5, Q7), C2 (Q6), C3 (Q1, Q2, Q3, Q8), C4 (L against Quickwit) and C5 (load) on one Linux machine. None is
+  kept.
+- The scale grid at 1 KB is gone: the AWS 1 B run gives the load rate, bytes per span at 100M, 300M and 1B, the checked
+  queries at the end and the reopen. The scale rows that stay (window 2) measure only what it does not.
+- Moved to window `any` (answers only, no quiet machine): L1c (the SDK batch is accepted: an answer), L3 (the JSON
+  door's mapping: an answer), L8c (one big trace read back: an answer), S3-minio (request counts per hour and per GB:
+  counts at a fixed rate, the cost table's input; it runs in the same run folder as Z-cost, after the quiet rows).
+
+### Window 1: the server's and the library's limits (quiet machine, about 2.2 to 2.5 h)
 
 | row | claim / question | workload, data | command | check, pass rule | records | estimate |
 |---|---|---|---|---|---|---|
-| R1-race-nodocker | search, whole-trace and sum speed, load time and disk against the in-process rivals | `dev`, `small`, `real-wildchat`; pinned lane + latest LanceDB | `bench/run-fair.sh <p> nodocker` (`RESULTS=<P>/results/<lane>`) | each manifest: publishable (timed) or only `UNTIMED` (dry); every step's Q1..Q8 `ok` | the race's result files and manifests | ~1.5 to 2 h |
-| R2-race-docker | the same against the server rivals (ClickHouse, Quickwit, Elasticsearch, GreptimeDB, Postgres, ParadeDB, OpenObserve) | same profiles; `real-wildchat` without Postgres and ParadeDB (they refuse U+0000); Doris left out (never publishable) | `ONLY="..." bench/run-fair.sh <p> docker`, latest lane for Postgres and GreptimeDB | as R1 | as R1 | ~2 h |
-| C1-trace-queries | "whole-trace queries" are fast (Q4, Q5, Q7) | R1 + R2 results of `small`, `real-wildchat` | in the orchestrator (no run) | each query: Magpie's warm median is the lowest of every rival product → PASS, else LOSS with the faster rival | Magpie ms, best rival and its ms, ratio (derived) | seconds |
-| C2-sums | sums are fast (Q6) | as C1 | as C1 | as C1 | as C1 | seconds |
-| C3-search | full-text search is fast (Q1, Q2, Q3, Q8) | as C1 | as C1 | as C1 | as C1 | seconds |
-| C4-disk | disk close to Quickwit (docs/LAUNCH.md 15a) | at-rest L of Magpie and Quickwit (`bench/fair-disk.mjs`) | as C1 | L(Magpie) / L(Quickwit) ≤ `race.disk_bar` (1.05) on each profile → PASS, else LOSS | both L, the ratio, the A ratio | seconds |
-| C5-load | load time against the rivals (information: no public claim yet) | as C1 | as C1 | Magpie's load time is the lowest → PASS, else LOSS | load seconds | seconds |
 | L1-ingest-http-1k | the highest sustained ingest through OTLP/HTTP protobuf | 1 KB spans, 10 per trace, 50 traces per request; clients step up `S.ingest.steps` (1 to 256) for `step_secs` (60) each, until more than half of the answers are not OK or the server ends | `magpie-proof ingest --proto http` | every accepted span read back whole and once (all 13 fields); the store's count equals the export; a clean stop (exit 0) and the same count after a restart; the lightest step all OK; every refusal a documented one (429 BUSY, 503 BODY_TIMEOUT, ...) | per step: accepted spans/s, MB/s, p50/p99 of accepted writes, answers by class, retries, server CPU per span, server peak memory; the best step; the first step with refusals | ~15 min |
 | L1b-ingest-http-50k | the same with 50 KB spans (the research's typical size) | `steps_50k`, `step_secs_50k`, 2 traces per request; a free-disk guard per step | `magpie-proof ingest --span-bytes 50000` | as L1 | as L1 | ~10 to 20 min |
-| L1c-sdk-batch-http / -grpc | the default `--max-body-bytes` (64 MiB since D341, ANU-87) takes an OpenTelemetry SDK's default export (512 spans, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`) of typical 50 KB LLM spans (~26 MB) | `S.sdk_batch`: 64 traces of 8 spans of 50 KB per request; 1 and 4 clients; default server flags | `magpie-proof ingest --batch-traces 64 --spans-per-trace 8 --span-bytes 50000` | as L1: must PASS (fixed by ANU-87, cf2c9d1) | as L1 | ~5 min each |
 | L2-ingest-grpc-1k | the same through OTLP/gRPC | as L1 | `magpie-proof ingest --proto grpc` | as L1 (gRPC codes: UNAVAILABLE BUSY, ...) | as L1 | ~15 min |
-| L3-ingest-json-messages | the JSON door and the GenAI message mapping under load | OTLP/HTTP JSON, `gen_ai.input.messages` lists | `magpie-proof ingest --proto http-json --shape messages` | as L1; the stored text (`user: ...`) equal byte for byte | as L1 | ~8 min |
 | L4-sustained | edge row: 1,000 spans/s of 50 KB, `--durability disk`, for 600 s | 16 clients, 1 trace of 10 spans per request, an absolute schedule | `magpie-proof ingest --rates 1000 --must-sustain 0.97` | as L1; target: accepted spans ≥ 0.97 × rate × seconds (a miss is a LOSS with its numbers) | the rate held, p50/p99, server CPU cores and peak memory | ~20 min (30 GB raw) |
 | L4b-peaks | the tier peak above the sustained rate | `S.sustained.peaks` (1,200 and 2,000 spans/s) for `peak_secs` (120) | as L4 | as L4 | as L4 | ~10 min |
 | L5-under-load-q1 / -q8 | query p50/p99 of the 8 checked queries while ingest runs at the tier peaks (2, 12, 120, 1,200 spans/s) | base store `small` (library load), background spans that change no answer; 1 and 8 query threads | `magpie-proof under-load` | every answer equal to `truth.json` in every phase; every background span read back; the base spans counted | per phase and query: n, p50, p99, max; the background record | ~10 min each |
@@ -121,26 +126,28 @@ NOT RUN until branch `t3/gate6-harness-acceptance` (and the memory work it needs
 | L10-mask-lib | the price of "masked on write" in the library | `small` and `real-wildchat`, mask off and on (`bench/magpie/mask-10-rules.json`), back to back, `rounds` (2) | `MASK=... bench/magpie/run.sh <p> zstd9-b1048576` | every query `ok` in each run; the on run says it was masked | load seconds off/on (median), the cost in % (derived) | ~20 to 40 min |
 | L10b-mask-server | the same through the server | best ingest step, off vs on (`--mask`) | `magpie-proof ingest` twice | as L1, both | both best steps | ~15 min |
 
-### Window 2: heavy, scale, S3 (quiet machine, about 11 to 14 h; can be split)
+### Window 2: scale points the 1 B run does not give (quiet machine, about 0.6 to 1.4 h)
 
-| row | claim / question | workload, data | command | check, pass rule | records | estimate |
+| row | what only this row measures | workload | command | check, pass rule | records | estimate |
 |---|---|---|---|---|---|---|
-| SC-<spans>-<bytes> | the scale limit at this size | generated spans in time order (the scale generator), `S.scale.spans` (1M, 3M, 10M, 30M, 100M, 1G) × `S.scale.span_bytes` (1K, 5K, 25K, 50K), smallest first | `magpie-scale run --keep --store <P>/work/store`, then `magpie-proof store-bytes`; at `ops_on` (100M × 1K) also `pages`, `segments`, `scores`, `delete`, `retention` | `ok` and every query `ok`; L read from the store's commit (`CommitPoint::files`) and L ≤ W; each extra command's checks | load spans/s and MB/s (the library, `magpie-scale`'s default durability `none`, as F21), L, A and raw bytes per span, peak RSS, each query's warm median | 100M × 1K: ~943 s load (F21) + checks; others scale with spans × bytes |
-| SC-fit-1K | the largest 1 KB store this machine's disk allows, when the largest grid row does not fit | `fit_largest`: (free − 25 GB) / 1.5 / 1,000 B, in whole millions, at most `laptop_max_spans` | as SC | as SC | as SC | as SC |
-| L8c-bigtrace-50k | edge row: one trace of 100,000 spans of 50 KB | one trace, requests of 1,000 spans | `magpie-proof bigtrace --spans 100000 --span-bytes 50000` | as L8 | as L8 | ~20 min |
-| S3-minio | S3 mode at scale on a local MinIO | writer at `S.s3.rate` (120 spans/s, the scale-up peak) of 50 KB for `secs` (1,800); a read-only reader | `magpie-proof s3 --minio <binary>` | every accepted span read back from the READER, 0 missing, 0 changed; a writer killed and started again has the same count | S3 requests per hour and per GB uploaded (writer), per query (reader), fetched bytes, the cold first query | ~40 min |
-| R4-race-heavy / R4b-race-heavy-docker | the race at the largest generated profile | `heavy`; R4 the in-process engines (Docker off), R4b the server engines (Docker on, one container at a time) | `bench/run-fair.sh heavy nodocker`; `... heavy docker` | as R1 | as R1 | ~4 h each (FAIR-RUN, scaled; an estimate) |
+| SC-1M-1K | the 1 KB point at the same span count as the large-span rows, on this machine (the cost table's 1 KB disk input) | 1M spans x 1 KB (1 GB raw), the scale generator, time order | `magpie-scale run --keep`, then `magpie-proof store-bytes` | `ok` and every query `ok`; L from the store's commit, L ≤ W | load spans/s and MB/s, L, A and raw bytes per span, peak RSS, each query's warm median | ~1 to 3 min |
+| SC-1M-25K | bytes per span and load at 25 KB spans (the cost table needs disk at 25K; the AWS 5 KB steps were cancelled, the 1 B run is 1 KB only) | 1M x 25 KB (25 GB raw) | as SC-1M-1K | as SC-1M-1K | as SC-1M-1K | ~6 to 12 min |
+| SC-1M-50K | the same at 50 KB, the research's typical span size | 1M x 50 KB (50 GB raw) | as SC-1M-1K | as SC-1M-1K | as SC-1M-1K | ~12 to 25 min |
+| SC-30M-1K | delete by filter, retention, 100,000 scores, the page walk and the segment list on a big store (the 1 B run does none of them) | 30M x 1 KB (30 GB raw); `ops_on` | as SC-1M-1K, then `magpie-scale pages`, `segments`, `scores --scores 100000`, `delete --user user_0`, `retention --keep-share 0.5` | as SC; each extra command's checks | as SC; each command's time and counts | ~20 to 45 min |
 
-A scale row is NOT RUN when the bench/scale guard would refuse it: it needs `disk_factor × spans × bytes +
-min_free_disk_gb` free (1.5 × raw + 25 GB; 100M × 1 KB needs 175 GB). On this Mac (about 170 to 180 GB free) that
-means: every 1M row, 3M up to 25 KB, 10M at 1K and 5K, 30M at 1K, and 100M × 1K only when 175 GB are free (else
-SC-fit-1K takes the largest that fits). These are the guard's arithmetic, not a measurement; the orchestrator reads
-the free disk at the row's start.
+The points are `S.scale.points` (`_points_why` says why each). A scale row is NOT RUN when the bench/scale guard would
+refuse it: `disk_factor x spans x bytes + min_free_disk_gb` free (1.5 x raw + 25 GB): SC-1M-50K needs 100 GB,
+SC-30M-1K 70 GB. The estimates come from F21 (100M x 1 KB: ~943 s load, about 9.4 s per GB raw) plus generation,
+checks and the extra commands: ESTIMATES, not measurements.
 
 ### Window any: correctness and failure (a busy machine is fine; times are labelled, never results)
 
 | row | claim / question | workload | command | check, pass rule | records |
 |---|---|---|---|---|---|
+| L1c-sdk-batch-http / -grpc | the default `--max-body-bytes` (64 MiB since D341, ANU-87) takes an OpenTelemetry SDK's default export (512 spans, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`) of typical 50 KB LLM spans (~26 MB) | `S.sdk_batch`: 64 traces of 8 spans of 50 KB per request; 1 and 4 clients; default server flags | `magpie-proof ingest --batch-traces 64 --spans-per-trace 8 --span-bytes 50000` | as L1: must PASS (fixed by ANU-87, cf2c9d1) | as L1 | ~5 min each |
+| L3-ingest-json-messages | the JSON door and the GenAI message mapping under load | OTLP/HTTP JSON, `gen_ai.input.messages` lists | `magpie-proof ingest --proto http-json --shape messages` | as L1; the stored text (`user: ...`) equal byte for byte | as L1 | ~8 min |
+| L8c-bigtrace-50k | edge row: one trace of 100,000 spans of 50 KB | one trace, requests of 1,000 spans | `magpie-proof bigtrace --spans 100000 --span-bytes 50000` | as L8 | as L8 | ~20 min |
+| S3-minio | S3 mode at scale on a local MinIO | writer at `S.s3.rate` (120 spans/s, the scale-up peak) of 50 KB for `secs` (1,800); a read-only reader | `magpie-proof s3 --minio <binary>` | every accepted span read back from the READER, 0 missing, 0 changed; a writer killed and started again has the same count | S3 requests per hour and per GB uploaded (writer), per query (reader), fetched bytes, the cold first query | ~40 min |
 | L7-bigspan-default | the largest span with the default limits; edge row: one span of 30 MB must be accepted | one span per size: 1, 5, 20, 30, 60, 100 MB (100 MB is over the 64 MiB body limit) | `magpie-proof bigspan --sizes 1M,5M,20M,30M,60M,100M --must-accept 30M` | an accepted span: read back byte for byte, a 16+ letter word at its end found, a phrase of its last 3 words found; a refused one: a documented 413 class that reaches a client which reads the answer after its whole body (D341 reads and drops the rest), nothing of the trace stored; 30 MB not accepted is a LOSS | per size: answer, write time, server peak memory |
 | L7g-bigspan-grpc | the same through OTLP/gRPC | as L7 | `... --proto grpc` | as L7 (refused: `ResourceExhausted TOO_LARGE`) | as L7 |
 | L7c-lib-bigspan | the library's own big-span limit | `magpie-stress bigspan` | stress tree | `pass` | its sizes |
@@ -177,18 +184,18 @@ back by themselves).
 
 | row | claim / question | command |
 |---|---|---|
-| SC-1G-<bytes> | the large tier: 1 billion spans (10M/day for 90 days is 900M) | on a Linux machine: `python3 -I bench/launch-proof/run.py run --window aws --run-dir <big disk>/lp-run` |
+| (none) | the fair race and the 1 B scale run are the main session's AWS runs, not rows of this plan | - |
 
 Budget (the owner, 2026-12-05): the AWS spend stays under 2,500 INR and is used by the race and the 1 B run of the main
-session. This campaign's timed rows run on the laptop only; on the laptop the SC-1G rows are NOT RUN by design (over
-`laptop_max_spans`). On Linux the orchestrator has no `pmset` and no `slot.sh` (steps run directly), the run folder on
-the given disk, the same guard. The real S3 run of `scripts/s3-real-run.sh` stays with the main session.
+session. This campaign's rows run on the laptop only. A scale point over `laptop_max_spans` (with `--set
+scale.points=...`) gets window `aws` and is NOT RUN on macOS; on Linux the orchestrator has no `pmset` and no
+`slot.sh` (steps run directly). The real S3 run of `scripts/s3-real-run.sh` stays with the main session.
 
 ### Last: the cost table
 
 | row | what | inputs | pass rule |
 |---|---|---|---|
-| Z-cost | what Magpie costs to run per company tier, next to each vendor's list price | `inputs.json` written by the orchestrator from the rows' results (only PASS rows; L4 also as LOSS): disk bytes per span (SC rows: L and A), ingest spans/s and server CPU per span (L1, L1b, L2), sustained (L4, L4b), memory (SC peak RSS), query latency (SC, L5), S3 requests (S3-minio), the EC2 test when `results/ec2-deploy-2026-12-05/cost-inputs.json` exists; `prices/aws-prices.json` (made by `prices/fetch-aws.sh` with the owner's `aws login`, us-east-1, the query and the date kept); `prices/vendors.json` (from the scale research, each with its link and read date). L5 is not an input (its base store is a bench profile, not a store of a tier's span size) | `cost.py` exits 0; it exits 1 and names each missing input |
+| Z-cost | what Magpie costs to run per company tier, next to each vendor's list price | `inputs.json` written by the orchestrator from the rows' results (only PASS rows; L4 also as LOSS): disk bytes per span (SC rows: L and A), ingest spans/s and server CPU per span (L1, L1b, L2), sustained (L4, L4b), memory (SC peak RSS), query latency (SC, L5), S3 requests (S3-minio), the EC2 test when `results/ec2-deploy-2026-12-05/cost-inputs.json` exists; `<run>/prices/aws-prices.json` (made by `prices/fetch-aws.sh <run>/prices` with an `aws login` session, us-east-1, the query and the date kept); `prices/vendors.json` (from the scale research, each with its link and read date). L5 is not an input (its base store is a bench profile, not a store of a tier's span size) | `cost.py` exits 0; it exits 1 and names each missing input |
 
 Every cell of the cost table has its source or "derived: <formula>"; an estimate is never shown as a measurement. A dry
 run's inputs carry `"fixture": true` and the table says DRY in every cell.
@@ -205,46 +212,51 @@ estimates, not measurements):
 | scale-up | 1,000,000 | 90 days | 90,000,000 | 120 |
 | large | 10,000,000 | 90 days | 900,000,000 | 1,200 |
 
-Scale steps 3M (the startup month), 10M, 30M (the scale-up month), 100M (scale-up 90 days; the laptop headline), 1G
-(the large tier; AWS). Span sizes 1 KB, 5 KB, 25 KB and 50 KB (the typical one) where the disk allows. Edge rows: one
-trace of 100,000 spans, one span of 30 MB, 1,000 spans/s of 50 KB with `--durability disk`. Change any of them in
-`sizes.json` or with `--set` (for example `--set scale.spans=[3000000,10000000]`).
+Scale: the tiers' span counts (3M, 90M, 900M) are the AWS 1 B run's (1 KB spans); this plan keeps the points it does
+not give (`S.scale.points`: 1M at 1 KB, 25 KB and 50 KB, and 30M at 1 KB with the extra commands). Edge rows: one trace
+of 100,000 spans, one span of 30 MB, 1,000 spans/s of 50 KB with `--durability disk`. Change any of them in
+`sizes.json` or with `--set` (for example `--set 'scale.points=[[3000000,25000]]'`).
 
 ## Window plan
 
-Every hour below is an ESTIMATE from the rows' estimates (FAIR-RUN's untimed runs, F21, gate 6's README), never a
-measurement. All on this laptop (Rule 2: one window at a time, nothing else running, AC power; the preflight checks
-power, load, slots and Docker before each timed row). No AWS: 0 INR. Quiet windows 0, 1, 2a, 2b: about 22 to 29 h;
-with the `any` rows about 30 to 37 h.
+Trimmed on 2026-12-05 (the owner: laptop time): the race and the 1 KB scale grid are the AWS runs' (section "Dropped"),
+the answer-only rows run on a busy machine. Every hour below is an ESTIMATE from the rows' estimates (F21, gate 6's
+README), never a measurement. All on this laptop (Rule 2: one window at a time, nothing else running, AC power, Docker
+off; the preflight checks power, load, slots and Docker before each quiet row). No AWS: 0 INR.
 
 | window | rows | machine | estimate |
 |---|---|---|---|
-| 0 | G6-pieces | quiet, nothing else (gate 6 holds every slot) | 4 to 8 h |
-| 1 | R1; L1, L1b, L1c (2), L2, L3, L4, L4b, L5 (2), L6, L10, L10b; then R2 (Docker on); then C1..C5 | quiet; Docker off, then on for R2 | ~7 h (R1 ~2 h, R2 ~2 h, L4 ~0.5 h, L10 ~0.5 h, the rest ~2 h) |
-| 2a | R4-race-heavy, then R4b-race-heavy-docker | quiet; Docker off for R4, on for R4b | ~8 h |
-| 2b | SC grid that fits the disk (11 rows: 1M to 100M x 1K, 1M to 10M x 5K, 1M and 3M x 25K, 1M x 50K; 364 GB raw in all), L8c, S3-minio | quiet; Docker off; 186 GB free needed for 100M x 1K | 3 to 6 h (load alone ~1 h from F21's 9.4 s per GB; generation, checks and extra commands the rest) |
-| any | L7, L7g, L7c, L8, L8b, L9, L9b, K1 (2), K2, K3, D1, S6, S7, S8 | not timed (answers only), but not during a timed window: they load the machine | ~7.5 h (K1-disk 2 h, K3 2 h, K1-os 1 h, K2 ~0.75 h, the rest ~1.5 h) |
-| last | Z-cost | anywhere, after `prices/fetch-aws.sh` (a free price-list call) | seconds |
+| any (started 2026-12-05) | L7, L7g, L7c, L8, L8b, L9, L9b, K1-disk, K1-os, K2, K3, D1, S6, S7, S8 | busy machine OK (answers only); not during a quiet window | ~8 h of wall time, 0 quiet hours |
+| 0 | G6-pieces | quiet; gate 6 holds every slot | 4 to 8 h (gate 6 README) |
+| 1 | L1, L1b, L2, L4, L4b, L5-q1, L5-q8, L6, L10, L10b | quiet | 2.2 to 2.5 h |
+| 2 | SC-1M-1K, SC-1M-25K, SC-1M-50K, SC-30M-1K | quiet; 100 GB free for SC-1M-50K | 0.6 to 1.4 h |
+| any, after 1 and 2 (same run folder) | L1c (2), L3, L8c, S3-minio, then Z-cost | busy machine OK | ~1.3 h of wall time, 0 quiet hours |
 
-Order: window 0 first, because gate 6 decides the default of `pieces`, and the race (window 1) must measure the
-default the launch ships. Window 1 next: it makes the launch table (LAUNCH item 10, 11) and the claim rows. Window 2
-then gives the scale and cost numbers (the 1 B row is the main session's AWS run). The `any` rows can run in any gap, before or between windows.
+Quiet total: 6.8 to 11.9 h (G6 4 to 8, window 1 2.2 to 2.5, window 2 0.6 to 1.4). G6 is most of it, and its range is
+its own README's.
 
-Must merge first:
+The quiet run, one call (G6 first: it sets the default of `pieces` that the launch ships; then 1, 2, the any rows of
+the cost table, Z-cost last):
 
-1. Gate 6: the harness (`t3/gate6-harness-acceptance`) and the memory work it measures; without them G6-pieces is
-   NOT RUN, and window 1 would measure a default that may change.
-2. The doc-store level (LAUNCH item 7, branch `t3/docstore-zstd-levels`): it changes the disk of every store, so C4
-   and every SC row must run after it.
-3. Done: the disk-full fixes and D322 (a refused delete by filter must not stop a store from opening) are on `main`
-   at 4ac8f75 and merged into this branch.
-4. Not a merge, a setting: the Docker Desktop VM needs at least 8 CPUs and more than 6 GB for R2 and R4b (the server
-   lane asks 8 CPUs and 6g, `bench/lane.sh`); on 2026-12-05 this Mac's VM had 4 CPUs and 6.2 GB, and `run-fair.sh`
-   refuses that with exit 2 ("the Docker VM has 4 CPUs, the lane asks 8"). Every pinned image of the race was on this
-   Docker on 2026-12-05. A dry run asks a 2-CPU, 2g lane instead (answers only). The orchestrator quits a Docker it
-   started before the next row that does not need it, and a timed quiet row is NOT RUN while Docker runs.
-5. For the cost table: `prices/aws-prices.json` (the owner runs `bench/launch-proof/prices/fetch-aws.sh` after
-   `aws login`) and, when it lands, `results/ec2-deploy-2026-12-05/`.
+```sh
+python3 -I bench/launch-proof/run.py run --data-from <a checkout with data/real-*> \
+  --only G6-pieces,L1-ingest-http-1k,L1b-ingest-http-50k,L2-ingest-grpc-1k,L4-sustained,L4b-peaks,L5-under-load-q1,L5-under-load-q8,L6-lib-ingest-max,L10-mask-lib,L10b-mask-server,SC-1M-1K,SC-1M-25K,SC-1M-50K,SC-30M-1K,L1c-sdk-batch-http,L1c-sdk-batch-grpc,L3-ingest-json-messages,L8c-bigtrace-50k,S3-minio,Z-cost
+```
+
+Before it:
+
+1. Gate 6: the harness (`t3/gate6-harness-acceptance`) and the memory work it measures must be on `main`; without
+   them G6-pieces is NOT RUN.
+2. Prices for Z-cost: `bench/launch-proof/prices/fetch-aws.sh <run>/prices` with an `aws login` session (free
+   Price List API calls). `~/magpie-work-notes/2026-12-05/scale-1b/prices-candidates.tsv` is not enough: it has
+   on-demand prices of 19 instances of 3xlarge and larger only (of the script's list only `i4g.4xlarge` and
+   `i4i.4xlarge`), and no query records, which `cost.py` needs for every price. Missing (us-east-1, on demand, Linux,
+   shared): EC2 USD per hour of `t4g.small` to `t4g.xlarge`, `m7g.medium` to `m7g.4xlarge`, `c7g`, `r7g`, `m7i`,
+   `c7i`, `r7i` `large` to `4xlarge`, `i4g` and `i4i` `large` to `2xlarge`; EBS gp3 USD per GB-month; S3 Standard
+   storage USD per GB-month (first tier); S3 requests Tier1 (PUT, COPY, POST, LIST) and Tier2 (GET, SELECT) USD per
+   1,000.
+3. Done, no longer needed: the doc-store levels stay as they are, 9/3 (the branch `t3/docstore-zstd-levels` is not
+   merged and will not be; its A/B is the AWS run's, by the rule); the Docker VM setting (no row needs Docker); the disk-full fixes (4ac8f75).
 
 ## Claims this campaign checks, and wording found out of date
 
@@ -253,8 +265,8 @@ and the landing page (`~/magpie-site`, read only) on 2026-12-05:
 
 | claim (where) | row |
 |---|---|
-| "Small and fast, against 13 engines"; disk size, phrase search, whole-trace query, sums by model, load time (landing page, Bench panel) | R1, R2, R4, R4b, C1..C5 |
-| "Full-text search ..., whole-trace queries and token/cost sums, in one engine" (README) | C1, C2, C3, S6, S8 |
+| "Small and fast, against 13 engines"; disk size, phrase search, whole-trace query, sums by model, load time (landing page, Bench panel) | the AWS fair race (main session; every engine, both lanes) |
+| "Full-text search ..., whole-trace queries and token/cost sums, in one engine" (README) | the AWS fair race; S6, S8 |
 | "OTLP over HTTP (protobuf or JSON) and gRPC, with the GenAI conventions mapped" (README) | L1, L2, L3, S7 |
 | "Crash-safe writes: tested by killing it mid-write" (landing page); "a kill -9 loses no accepted write" (guide) | K1, K2, K3 |
 | "Masked on write" (landing page, README) | L10, L10b (its price; what it masks is F53) |
@@ -262,7 +274,7 @@ and the landing page (`~/magpie-site`, read only) on 2026-12-05:
 | large traces "30,000 and 100,000 spans in one trace, a 30 MB span" (MARKET) | L7, L8, L8b, L8c |
 | tenants: "at most 100 open tenant stores"; "the 293rd store fails" (guide) | L9, L9b |
 | S3: "tested on a local MinIO only" (README) | S3-minio (still MinIO; the real S3 run is the main session's) |
-| "Speed of the server is not measured"; "No rate limit" (guide limits) | L1..L5 measure it; the limits page must change after window 1 |
+| "Speed of the server is not measured"; "No rate limit" (guide limits) | L1, L1b, L2, L4, L4b, L5 measure it; the limits page must change after window 1 |
 
 Out of date or in conflict (for the main session; this branch changes none of them):
 

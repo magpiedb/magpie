@@ -32,26 +32,6 @@
   25000,
   50000
  ],
- "race": {
-  "window1_profiles": [
-   "dev"
-  ],
-  "window2_profiles": [
-   "dev"
-  ],
-  "table_profiles": [
-   "dev"
-  ],
-  "docker_engines": "clickhouse quickwit greptimedb postgres paradedb elasticsearch openobserve",
-  "docker_engines_real": "clickhouse quickwit greptimedb elasticsearch openobserve",
-  "latest_docker_engines": "postgres greptimedb",
-  "dry_docker_engines": "quickwit",
-  "not_rivals": [
-   "tantivy"
-  ],
-  "disk_bar": 1.05,
-  "about": "not_rivals: raw Tantivy is the library Magpie is built on, a reference, not a product; disk_bar: docs/LAUNCH.md 15a (within about 5% of Quickwit's L)"
- },
  "ingest": {
   "steps": [
    1,
@@ -136,19 +116,26 @@
   "server_step_secs": 3
  },
  "scale": {
-  "spans": [
-   20000,
-   60000,
-   1000000
+  "points": [
+   [
+    20000,
+    1000
+   ],
+   [
+    20000,
+    25000
+   ],
+   [
+    20000,
+    50000
+   ],
+   [
+    60000,
+    1000
+   ]
   ],
-  "span_bytes": [
-   1000,
-   5000,
-   25000,
-   50000
-  ],
+  "_points_why": "only what the AWS 1 B run (1 KB spans: load rate, bytes per span at 100M, 300M and 1B, checked queries, reopen) does not give: bytes per span and load at 25 KB and 50 KB spans (the cost table needs disk at 1K, 25K and 50K; the AWS 5 KB steps were cancelled), the 1 KB point at the same span count on this machine, and delete, retention, scores and the page walk on a 30M-span store (ops_on)",
   "laptop_max_spans": 60000,
-  "fit_largest_1k": true,
   "min_free_disk_gb": 25,
   "disk_factor": 1.5,
   "threads": 4,
