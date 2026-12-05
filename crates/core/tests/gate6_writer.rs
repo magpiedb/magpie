@@ -780,7 +780,7 @@ fn real_compare() -> Result<()> {
     // is a scan on this code (no fast search before gate 4), so a few hundred would take hours.
     let all: Vec<String> = std::fs::read_to_string(parts[2])?.lines().filter_map(|l| l.split('\t').nth(1).map(str::to_string)).collect();
     let words: Vec<&String> = all.iter().step_by((all.len() / 16).max(1)).take(16).collect();
-    let mut texts: Vec<Text> = words.iter().map(|w| Text::words(w)).collect();
+    let mut texts: Vec<Text> = words.iter().map(|w| Text::words(w.as_str())).collect();
     texts.extend(words.chunks(2).take(4).filter(|p| p.len() == 2).map(|p| Text::phrase(&format!("{} {}", p[0], p[1]))));
     texts.extend(words.iter().filter(|w| w.len() > 5).take(4).map(|w| Text::contains(&w[1..w.len() - 1])));
     let (mut same, mut differ) = (0, Vec::new());
