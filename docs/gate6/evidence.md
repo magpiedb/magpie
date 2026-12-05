@@ -8,15 +8,18 @@ A window is one work folder (`G6_RUN`, outside the checkout). Everything of a ve
 
 | File | What | Private? |
 |---|---|---|
-| `manifest.json` + `manifest.json.sha256` | the frozen plan: every exact command, the binaries' and inputs' sha256, the rules' sha256, the runner's sha256, git commit, tools, host | no (paths and hashes) |
+| `manifest.json` + `manifest.json.sha256` | the frozen plan: every exact command, the protocol (acceptance or diagnostic), the sha256 of the binaries, inputs, case files, rules and every script the window runs; git commit, tools, host | no (paths and hashes) |
 | `private/cases-<profile>.json` | the query strings and ids of each data set | **yes**: never copied out |
-| `oracles/kinds-<profile>.json`, `oracles/reads-<profile>.json`, `oracles/verify.json` | the answers (sha256, counts) of the off store, checked against the truth | no (hashes and counts; the case ids only) |
-| `checkpoints/<pair>.json` | per pair: both sides' steps, exit codes, wall time, peak footprint, max RSS, the problems found | no |
-| `trials/<pair>/<side>/*.json` | the raw outputs: state files, result files of each command | the stdout/stderr files of `real-*` steps may quote data: they stay here |
-| `logs/preflight-*.json`, `logs/run.log` | each pre-flight record (power, disk, load, other processes, memory pressure, thermal), the order of events | no |
-| `report.md`, `report.md.json` | `run.py report`: every rule with its rounds and verdict, every other row, the blocked rows, every pair | no |
+| `oracles/{kinds,reads,walk}-<profile>.json`, `oracles/verify.json` | the answers of the off store (sha256 of rows and cursors, counts, the export digest, every page of every case), checked against the truth where it exists; the on store's comparison | no (hashes and counts; the case ids only) |
+| `trials/<pair>/a<N>/<side>/` | every step's stdout, stderr and `/usr/bin/time` record (also the import's timer logs in `import-logs/`), the result files the commands wrote; `stores/` only until the pair ends (kept loads of B: until `run.py cleanup`) | the stdout/stderr of `real-*` steps may quote data: they stay here |
+| `results/<pair>/a<N>/<side>/` | copies of the result files of the attempt (JSON, `hours.out`) | no |
+| `checkpoints/<pair>/a<N>.json`, `checkpoints/<pair>.json` | the record of each attempt (both sides' steps, exit codes, wall time, peak footprint, max RSS, what the machine monitor saw, the problems, the source attempt, the sha256 of every result file) and the pointer to the last complete attempt (with the record's sha256) | no |
+| `checkpoints/sentinel.json`, `checkpoints/override.json` | the sentinel decision; a measure after a sentinel loss | no |
+| `extensions/NNN.json`, `extensions/log.txt` | rounds added to OPEN rows, append-only, each with its sha256 | no |
+| `logs/preflight-*.json`, `logs/machine-stop-*.json`, `logs/run.log` | each pre-flight record (power, disk, load, other processes, memory pressure, thermal), a stop for a busy machine, the order of events | no |
+| `report.md`, `report.md.json` | `run.py report`: every rule with its rounds, verdict and evidence folder, every other row, the blocked rows, every pair and its attempt | no |
 
-To publish a result: copy `manifest.json`, `checkpoints/`, the result JSON files of `trials/` and the report into `results/gate6-<date>/`, after a check by hand that no file holds text of a real data set (root `AGENTS.md`). Never copy `private/` or the `.out`/`.err` files of `real-*` steps.
+To publish a result: copy `manifest.json` (+ `.sha256`), `checkpoints/`, `results/` and the report into `results/gate6-<date>/`, after a check by hand that no file holds text of a real data set (root `AGENTS.md`). Never copy `private/` or the `.out`/`.err` files of `real-*` steps.
 
 ## 2. Status per rule before the window
 

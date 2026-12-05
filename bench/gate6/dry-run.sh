@@ -26,9 +26,13 @@ echo "dry run in $DRY"
 $G6 prepare --dry --slot "${GATE6_SLOT:-none}" --bin-dir "$BIN" --data-root "$DRY/data" --work "$DRY/work" --manifest "$M" \
   --load-rounds 2 --query-rounds 2 --query-repeats 1 --per-kind 2 --scale-spans 20000 --stress-secs 3
 $G6 verify --manifest "$M"
-$G6 sentinel --manifest "$M"
+# The sentinel exits 5 when it finds a loss (on a busy machine and tiny data it often does); a dry run goes on to
+# every row anyway (--after-sentinel-loss: the run is labelled DIAGNOSTIC, as a dry run already is).
+src=0
+$G6 sentinel --manifest "$M" || src=$?
+[ $src = 0 ] || [ $src = 5 ] || exit $src
 rc=0
-$G6 measure --manifest "$M" || rc=$?
+if [ $src = 5 ]; then $G6 measure --manifest "$M" --after-sentinel-loss || rc=$?; else $G6 measure --manifest "$M" || rc=$?; fi
 $G6 report --manifest "$M" --out "$DRY/work/report.md"
-echo "work folder: $DRY (measure exit $rc)"
+echo "work folder: $DRY (sentinel exit $src, measure exit $rc)"
 exit $rc

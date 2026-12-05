@@ -1,11 +1,11 @@
-"""Tests of bench/gate6/run.py: path safety, the refusal of a busy machine, step supervision, the plan, the verdicts.
+"""Tests of bench/gate6/run.py: path safety, a busy machine (before and during a step), step supervision, attempts and
+resume, frozen inputs and scripts, the checks of each side, the sentinel, the protocol, the plan, the report.
 Run: python3 -I bench/gate6/test_run.py   (no build, no data, no network; each test makes its own temp folder)."""
 import importlib.util
 import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -21,10 +21,10 @@ spec.loader.exec_module(g6)
 
 
 class FakeProbe(g6.Probe):
-    """A machine with chosen answers (the same calls the real pre-flight makes)."""
+    """A machine with chosen answers (the same calls the real pre-flight makes). rows=None: ps failed."""
 
     def __init__(self, power="Now drawing from 'AC Power'", rows=(), load=(0.5, 0.5, 0.5), free=10**12):
-        self._p, self._rows, self._load, self._free = power, list(rows), load, free
+        self._p, self._rows, self._load, self._free = power, (None if rows is None else list(rows)), load, free
 
     def pmset(self):
         return self._p + '\n -InternalBattery-0 (id=1)\t90%; charged;'
@@ -42,9 +42,66 @@ class FakeProbe(g6.Probe):
         return {}
 
 
-def row(pid, comm, args='', cpu=0.0):
-    return {'pid': pid, 'pgid': pid, 'cpu': cpu, 'comm': comm, 'args': args or comm}
+def row(pid, comm, args='', cpu=0.0, pgid=None):
+    return {'pid': pid, 'pgid': pgid or pid, 'cpu': cpu, 'comm': comm, 'args': args or comm}
 
+
+def plan_cfg(**kw):
+    c = {'bin_dir': '/bin-dir', 'data_root': '/data', 'variant': 'zstd9-b1048576', 'profiles': list(g6.PROFILES), 'load_rounds': 3, 'query_rounds': 5,
+         'query_repeats': 7, 'seed': 1, 'spans': {p: 1000 for p in g6.PROFILES}, 'truth': {p: p != 'real-swe-smith-full-history' for p in g6.PROFILES},
+         'scale_spans': 10_000_000, 'scale_min_free_gb': 25, 'scale_conc_secs': 20, 'stress_secs': 120,
+         'bigtrace_args': [], 'upserts_args': ['--traces', '2000'], 'per_kind': 8, 'max_load': 2.0, 'cpu_busy_pct': 30.0, 'step_cap_seconds': 14400,
+         'dry': False, 'slot': None, 'slots_dir': None, 'monitor_seconds': 5.0}
+    c.update(kw)
+    return c
+
+
+def full_manifest(work, cfg=None, per_kind=None):
+    """A manifest as prepare builds it, for a temp work folder (no binaries, no data)."""
+    cfg = cfg or plan_cfg()
+    bins = {b: {'path': f'/bin-dir/{b}', 'sha256': '0' * 64, 'bytes': 1} for b in g6.BINARIES}
+    inputs = {p: {'spans.ndjson': {'path': '/data/x', 'sha256': '0' * 64, 'bytes': 10, 'lines': 1, 'mtime_ns': 0}} for p in cfg['profiles']}
+    pk = per_kind if per_kind is not None else {k: 8 for k in g6.REQUIRED_KINDS}
+    cases = {p: {'path': f'{work}/private/cases-{p}.json', 'sha256': 'c' * 64, 'per_kind': pk} for p in cfg['profiles']}
+    m = g6.build_manifest('run1', str(work), cfg, bins, inputs, cases)
+    m['runner']['frozen'] = {}
+    return m
+
+
+def make_work(tmp, run_id='run1'):
+    work = Path(tmp) / 'work'
+    work.mkdir()
+    (work / g6.TOKEN).write_text(run_id + '\n')
+    for d in ['trials', 'results', 'checkpoints', 'private', 'oracles', 'logs', 'extensions']:
+        g6.make_owned(work / d, run_id, work)
+    return work
+
+
+def complete(m, pid, att='a1', ok=True, files=None, source=None, sides=None):
+    """A complete attempt as run_pair leaves it: result files, the record with their sha256, the pointer."""
+    work = Path(m['work'])
+    for s, content in (files or {}).items():
+        for name, data in content.items():
+            f = work / 'results' / pid / att / s / name
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps(data))
+    hashes = {str(f.relative_to(work)): g6.sha256_file(f) for f in sorted((work / 'results' / pid / att).rglob('*')) if f.is_file()} if (work / 'results' / pid / att).exists() else {}
+    rec = {'pair_id': pid, 'attempt': att, 'ok': ok, 'source': source, 'files': hashes,
+           'sides': sides or {s: {'steps': [], 'problems': [] if ok else ['STEP_x_EXIT_1'], 'ok': ok} for s in g6.SIDES}}
+    (work / 'checkpoints' / pid).mkdir(parents=True, exist_ok=True)
+    rp = work / 'checkpoints' / pid / f'{att}.json'
+    g6.write_atomic(rp, rec)
+    g6.publish_pointer(m, pid, att, rp)
+    return rec
+
+
+class Args:
+    keep_going = False
+    only = None
+    after_sentinel_loss = False
+
+
+# ---------- path safety ----------
 
 class PathSafety(unittest.TestCase):
     def setUp(self):
@@ -65,7 +122,7 @@ class PathSafety(unittest.TestCase):
         self.assertFalse(d.exists())
 
     def test_refuses_outside_the_work_folder(self):
-        (self.outside / g6.TOKEN).write_text('run1\n')  # even with a token
+        (self.outside / g6.TOKEN).write_text('run1\n')
         with self.assertRaises(RuntimeError):
             g6.rm_owned(self.outside, 'run1', self.work)
         self.assertTrue((self.outside / 'keep.txt').exists())
@@ -102,12 +159,13 @@ class PathSafety(unittest.TestCase):
 
     def test_kept_results_are_the_small_files_only(self):
         td = self.work / 'trial'
-        (td / 'store').mkdir(parents=True)
-        for name in ['store.ingest.json', 'kinds.json', 'hours.out', 'ingest.out', 'ingest.err', 'q.json']:
+        (td / 'stores' / 'store').mkdir(parents=True)
+        for name in ['kinds.json', 'hours.out', 'ingest.out', 'ingest.err', 'q.json']:
             (td / name).write_text('{}')
+        (td / 'stores' / 'store.ingest.json').write_text('{}')
         (td / 'link.json').symlink_to(self.outside / 'keep.txt')
         kept = g6.keep_results(td, self.work / 'results' / 'p' / 'off')
-        self.assertEqual(kept, ['hours.out', 'kinds.json', 'q.json', 'store.ingest.json'])
+        self.assertEqual(sorted(kept), ['hours.out', 'kinds.json', 'q.json', 'store.ingest.json'])
         self.assertFalse((self.work / 'results' / 'p' / 'off' / 'store').exists())
 
     def test_prepare_refuses_a_work_folder_in_the_checkout_or_not_empty(self):
@@ -119,19 +177,32 @@ class PathSafety(unittest.TestCase):
         self.assertTrue((self.outside / 'keep.txt').exists())
 
 
-class Preflight(unittest.TestCase):
+# ---------- the machine (finding 3) ----------
+
+class Machine(unittest.TestCase):
     def test_quiet_machine_passes(self):
-        ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=[row(10, '/usr/sbin/syslogd')]))
+        ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=[row(10, '/usr/sbin/syslogd', cpu=2.0)]))
         self.assertTrue(ok, rec['problems'])
 
-    def test_refuses_a_build_a_test_or_another_benchmark(self):
+    def test_refuses_a_build_a_test_a_benchmark_or_a_data_tool(self):
         for r in [row(11, '/Users/x/.rustup/toolchains/stable/bin/cargo'), row(12, '/x/rustc'),
                   row(13, '/x/target/release/deps/magpiedb-0123456789abcdef', '/x/target/release/deps/magpiedb-0123456789abcdef --test-threads=2'),
                   row(14, '/x/release/magpie-bench'), row(15, '/usr/local/bin/node', 'node bench/fair-test.mjs'),
-                  row(16, '/Applications/Docker.app/Contents/MacOS/com.docker.backend')]:
+                  row(16, '/Applications/Docker.app/Contents/MacOS/com.docker.backend'),
+                  row(17, '/usr/local/bin/node', 'node bench/gen.mjs heavy'), row(18, '/usr/bin/python3', 'python3 bench/real/check.py'),
+                  row(19, '/opt/homebrew/bin/pnpm', 'pnpm build'), row(20, '/bin/zsh', '/bin/zsh /Users/x/magpie-work-notes/slot.sh cargo test')]:
             ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=[r]))
             self.assertFalse(ok, r)
             self.assertEqual([p['code'] for p in rec['problems']], ['BUSY'], r)
+
+    def test_refuses_a_process_that_uses_much_cpu(self):
+        ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=[row(21, '/usr/bin/yes', cpu=95.0)]))
+        self.assertEqual([p['code'] for p in rec['problems']], ['BUSY'])
+
+    def test_fails_closed_when_the_process_list_cannot_be_read(self):
+        ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=None))
+        self.assertFalse(ok)
+        self.assertIn('PROBE_FAILED', [p['code'] for p in rec['problems']])
 
     def test_refuses_battery_disk_and_load(self):
         ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(power="Now drawing from 'Battery Power'"))
@@ -143,22 +214,21 @@ class Preflight(unittest.TestCase):
         ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(load=(9.0, 3.0, 1.0)), check_load=False)
         self.assertTrue(ok)
 
-    def test_this_process_and_its_parents_are_not_busy(self):
-        rows = [row(os.getpid(), '/x/cargo')]
-        ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=rows))
+    def test_this_process_and_a_steps_own_group_are_not_busy(self):
+        ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=[row(os.getpid(), '/x/cargo')]))
+        self.assertTrue(ok, rec['problems'])
+        ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=[row(5555, '/x/magpie-bench', pgid=777)]), exclude_pgids=(777,))
         self.assertTrue(ok, rec['problems'])
 
     def test_a_real_process_named_cargo_is_seen(self):
-        # A real process of the machine: sleep started through a link named `cargo` (a copy of a system binary is
-        # stopped by macOS code signing), started here and stopped by its own pid.
         tmp = Path(tempfile.mkdtemp(prefix='g6-busy-'))
         try:
             fake = tmp / 'cargo'
-            fake.symlink_to('/bin/sleep')
+            fake.symlink_to('/bin/sleep')  # a copy of a system binary is stopped by macOS code signing
             p = subprocess.Popen([str(fake), '30'])
             try:
                 time.sleep(0.3)
-                ok, rec = g6.preflight(str(tmp), 10, 1000.0, g6.Probe())
+                ok, rec = g6.preflight(str(tmp), 10, 1000.0, g6.Probe(), cpu_limit=1000.0)
                 self.assertFalse(ok)
                 self.assertIn(p.pid, [b['pid'] for b in rec['busy']])
             finally:
@@ -168,23 +238,90 @@ class Preflight(unittest.TestCase):
             shutil.rmtree(tmp)
 
     def test_measure_refuses_to_start_on_a_busy_machine(self):
-        # stage_start with a manifest that is not dry: the pre-flight refusal stops it (exit 4) before any trial.
         tmp = Path(tempfile.mkdtemp(prefix='g6-stage-'))
+        saved = g6.preflight, g6.load_manifest, g6.check_binaries, g6.check_inputs
         try:
-            m = {'config': {'max_load': 2.0}, 'need_bytes': 10, 'work': str(tmp), 'dry': False}
-            saved = g6.preflight, g6.load_manifest, g6.check_binaries
+            m = {'config': {'max_load': 2.0, 'cpu_busy_pct': 30.0, 'profiles': [], 'slots_dir': None}, 'need_bytes': 10, 'work': str(tmp), 'dry': False}
             g6.load_manifest = lambda p, check=True: m
             g6.check_binaries = lambda m: None
-            g6.preflight = lambda work, need, ml, probe=None, check_load=True: saved[0](work, need, ml, FakeProbe(rows=[row(99, '/x/cargo')]), check_load)
+            g6.check_inputs = lambda *a, **k: None
+            g6.preflight = lambda work, need, ml, probe=None, **k: saved[0](work, need, ml, FakeProbe(rows=[row(99, '/x/cargo')]), **k)
             (tmp / 'logs').mkdir()
             with self.assertRaises(SystemExit) as e:
                 g6.stage_start(type('A', (), {'manifest': 'x'})(), ['measure'])
             self.assertEqual(e.exception.code, 4)
             self.assertEqual(len(list((tmp / 'logs').glob('preflight-*.json'))), 1)
         finally:
-            g6.preflight, g6.load_manifest, g6.check_binaries = saved
+            g6.preflight, g6.load_manifest, g6.check_binaries, g6.check_inputs = saved
             shutil.rmtree(tmp)
 
+    def test_the_preflight_command_exits_4_on_a_busy_machine(self):
+        saved = g6.preflight, g6.load_manifest
+        try:
+            g6.load_manifest = lambda p, check=True: {'work': '/', 'need_bytes': 10, 'config': {'max_load': 2.0, 'cpu_busy_pct': 30.0, 'slots_dir': None}}
+            g6.preflight = lambda work, need, ml, probe=None, **k: saved[0](work, need, ml, FakeProbe(rows=[row(99, '/x/cargo')]), **k)
+            with self.assertRaises(SystemExit) as e:
+                g6.cmd_preflight(type('A', (), {'manifest': 'x'})())
+            self.assertEqual(e.exception.code, 4)
+        finally:
+            g6.preflight, g6.load_manifest = saved
+
+    def test_the_machine_is_watched_while_a_step_runs(self):
+        tmp = Path(tempfile.mkdtemp(prefix='g6-watch-'))
+        try:
+            seen_groups = []
+
+            def monitor(pgid=None):
+                seen_groups.append(pgid)
+                return ['BUSY: pid 1234: process cargo']
+            rec = g6.run_step({'id': 's', 'argv': ['/bin/sleep', '1.2'], 'env': {}, 'timed': True}, tmp, 30, monitor=monitor, interval=0.3)
+            self.assertEqual(rec['code'], 'OK')
+            self.assertEqual(rec['machine_problems'], ['BUSY: pid 1234: process cargo'])
+            self.assertTrue(seen_groups and all(g is not None for g in seen_groups))
+            m = {'dry': False, 'config': {'spans': {}}, 'cases': {}}
+            pair = {'kind': None, 'profile': None, 'trials': {'off': {'expect': {}}}}
+            self.assertIn('MACHINE_NOT_QUIET_s', g6.expect_check(m, pair, 'off', [rec], tmp))
+            self.assertNotIn('MACHINE_NOT_QUIET_s', g6.expect_check({**m, 'dry': True}, pair, 'off', [rec], tmp))
+        finally:
+            shutil.rmtree(tmp)
+
+
+class SlotHold(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='g6-slots-'))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_the_window_holds_every_slot_and_releases_only_its_own(self):
+        s = g6.Slots(self.tmp, count=4)
+        self.assertIsNone(s.acquire())
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ['1', '2', '3', '4'])
+        self.assertTrue(all((self.tmp / n / 'pid').read_text().strip() == str(os.getpid()) for n in '1234'))
+        s.release()
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_a_slot_held_by_a_live_process_refuses_the_window(self):
+        p = subprocess.Popen(['/bin/sleep', '30'])
+        try:
+            (self.tmp / '3').mkdir()
+            (self.tmp / '3' / 'pid').write_text(f'{p.pid}\n')
+            s = g6.Slots(self.tmp, count=4)
+            self.assertRegex(s.acquire() or '', 'slot 3 is held')
+            self.assertEqual(sorted(x.name for x in self.tmp.iterdir()), ['3'])  # its own taken slots went back
+        finally:
+            p.kill()
+            p.wait()
+
+    def test_a_slot_of_a_holder_that_is_gone_is_taken(self):
+        (self.tmp / '2').mkdir()
+        (self.tmp / '2' / 'pid').write_text('999999\n')
+        s = g6.Slots(self.tmp, count=2)
+        self.assertIsNone(s.acquire())
+        s.release()
+
+
+# ---------- steps ----------
 
 class Steps(unittest.TestCase):
     def setUp(self):
@@ -218,8 +355,8 @@ class Steps(unittest.TestCase):
         os.environ['PIECES'] = '1'
         os.environ['MAGPIE_BENCH_RUNS'] = '1'
         try:
-            r = g6.run_step({'id': 's', 'argv': ['/bin/sh', '-c', 'echo "${PIECES:-unset} ${MAGPIE_BENCH_RUNS:-unset} $MAGPIE_BENCH_PIECES"'],
-                             'env': {'MAGPIE_BENCH_PIECES': '0'}, 'measure': False}, self.tmp, 30)
+            g6.run_step({'id': 's', 'argv': ['/bin/sh', '-c', 'echo "${PIECES:-unset} ${MAGPIE_BENCH_RUNS:-unset} $MAGPIE_BENCH_PIECES"'],
+                         'env': {'MAGPIE_BENCH_PIECES': '0'}, 'measure': False}, self.tmp, 30)
         finally:
             del os.environ['PIECES'], os.environ['MAGPIE_BENCH_RUNS']
         self.assertEqual((self.tmp / 's.out').read_text().strip(), 'unset unset 0')
@@ -231,21 +368,416 @@ class Steps(unittest.TestCase):
         r = g6.run_step({'id': 's', 'argv': ['/bin/sh', '-c', 'exit 5'], 'env': {}}, self.tmp, 30, str(slot))
         self.assertEqual((r['exit'], r['code'], r['slot']), (5, 'EXIT_5', True))
         self.assertTrue((self.tmp / 'slot-args').read_text().startswith('/usr/bin/time -l /bin/sh'))
-        self.assertLess(r['real_seconds'], 0.9)  # the wrapper's own wait (1 s) is not in the time
+        self.assertLess(r['real_seconds'], 0.9)
 
     def test_parse_time(self):
         t = g6.parse_time('        1.25 real         0.50 user         0.10 sys\n  123456  maximum resident set size\n  98765  peak memory footprint\n')
         self.assertEqual(t, {'real_seconds': 1.25, 'max_rss_bytes': 123456, 'peak_memory_footprint_bytes': 98765})
 
 
-def plan_cfg(**kw):
-    c = {'bin_dir': '/bin-dir', 'data_root': '/data', 'variant': 'zstd9-b1048576', 'profiles': list(g6.PROFILES), 'load_rounds': 3, 'query_rounds': 5,
-         'query_repeats': 7, 'seed': 1, 'spans': {p: 1000 for p in g6.PROFILES},
-         'truth': {p: p != 'real-swe-smith-full-history' for p in g6.PROFILES}, 'scale_spans': 10_000_000, 'scale_min_free_gb': 25, 'scale_conc_secs': 20, 'stress_secs': 120,
-         'bigtrace_args': [], 'upserts_args': ['--traces', '2000'], 'per_kind': 8, 'max_load': 2.0, 'step_cap_seconds': 14400, 'dry': False, 'slot': None}
-    c.update(kw)
-    return c
+# ---------- attempts and resume (finding 4) ----------
 
+class Attempts(unittest.TestCase):
+    """A source pair S (writes a result, keeps its store) and a pair D that reads S's store (like C reads B)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='g6-att-'))
+        self.work = make_work(self.tmp)
+        w = self.work
+
+        def steps(script):
+            return {s: {'dir': f'{w}/trials/X/{g6.ATT}/{s}', 'expect': {}, 'steps': [{'id': 'x', 'timed': False, 'measure': False, 'env': {},
+                    'argv': ['/bin/sh', '-c', script, 'x', f'{w}/trials/@P@/{g6.ATT}/{s}', f'{w}/trials/S-r1/{g6.SRC}/{s}/stores']}]} for s in g6.SIDES}
+        S = {'pair_id': 'S-r1', 'stem': 'S-', 'stage': 'B', 'row': 'load', 'profile': None, 'round': 1, 'order': ['off', 'on'], 'kind': None, 'source': None,
+             'keep_stores': True, 'trials': steps('mkdir -p "$1/stores/store" && echo \'{"v": 1}\' > "$1/r.json"')}
+        D = {'pair_id': 'D-r1', 'stem': 'D-', 'stage': 'C', 'row': 'kinds', 'profile': None, 'round': 1, 'order': ['off', 'on'], 'kind': None, 'source': 'S-r1',
+             'keep_stores': False, 'trials': steps('test -d "$2/store" && echo \'{"d": 1}\' > "$1/r.json"')}
+        for p in (S, D):
+            for s in g6.SIDES:
+                p['trials'][s]['steps'][0]['argv'][4] = p['trials'][s]['steps'][0]['argv'][4].replace('@P@', p['pair_id'])
+        self.S, self.D = S, D
+        self.m = {'run_id': 'run1', 'work': str(w), 'dry': True, 'groups': [{'group': 'T', 'pairs': [S, D]}], 'binaries': {}, 'cases': {},
+                  'runner': {'frozen': {}}, 'config': {'step_cap_seconds': 30, 'slot': None, 'monitor_seconds': 1, 'max_load': 2.0, 'cpu_busy_pct': 30.0, 'spans': {}}}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def run_groups(self):
+        g6.run_groups(self.m, ['T'], Args(), lambda s: None)
+
+    def test_a_complete_pair_is_not_run_again(self):
+        self.run_groups()
+        self.run_groups()
+        self.assertEqual(sorted(p.name for p in (self.work / 'trials' / 'S-r1').iterdir() if p.name.startswith('a')), ['a1'])
+        self.assertEqual(g6.load_pointer(self.m, 'D-r1')['source'], {'pair': 'S-r1', 'attempt': 'a1'})
+
+    def test_an_interrupted_attempt_leaves_no_pointer_and_runs_again(self):
+        real, calls = g6.run_step, []
+
+        def stop_on_the_second_side(step, td, *a, **k):
+            calls.append(td)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return real(step, td, *a, **k)
+        g6.run_step = stop_on_the_second_side
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_groups()
+        finally:
+            g6.run_step = real
+        self.assertIsNone(g6.load_pointer(self.m, 'S-r1'))
+        self.run_groups()
+        self.assertEqual(g6.load_pointer(self.m, 'S-r1')['attempt'], 'a2')
+        self.assertTrue((self.work / 'trials' / 'S-r1' / 'a1' / 'off' / 'x.out').exists())  # the interrupted attempt stays
+
+    def test_an_interruption_before_the_pointer_keeps_the_old_pointer(self):
+        complete(self.m, 'S-r1', 'a1', ok=False)  # a failed attempt: the pair runs again
+        real = g6.publish_pointer
+
+        def boom(*a):
+            raise KeyboardInterrupt
+        g6.publish_pointer = boom
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_groups()
+        finally:
+            g6.publish_pointer = real
+        p = g6.load_pointer(self.m, 'S-r1')
+        self.assertEqual((p['attempt'], p['ok']), ('a1', False))
+        self.assertTrue((self.work / 'checkpoints' / 'S-r1' / 'a2.json').exists())
+        self.run_groups()
+        self.assertEqual(g6.load_pointer(self.m, 'S-r1')['attempt'], 'a3')
+
+    def test_a_dependent_pair_is_stale_when_its_source_changes(self):
+        self.run_groups()
+        self.assertTrue(g6.current(self.m, self.D))
+        for s in g6.SIDES:
+            (self.work / 'trials' / 'S-r1' / 'a2' / s / 'stores' / 'store').mkdir(parents=True)
+        complete(self.m, 'S-r1', 'a2', ok=True)
+        self.assertIsNone(g6.current(self.m, self.D))
+        self.run_groups()
+        self.assertEqual(g6.load_pointer(self.m, 'D-r1')['source']['attempt'], 'a2')
+
+    def test_changed_evidence_makes_the_pair_invalid(self):
+        self.run_groups()
+        f = self.work / 'results' / 'S-r1' / 'a1' / 'off' / 'r.json'
+        f.write_text('{"v": 2}')
+        self.assertTrue(g6.load_pointer(self.m, 'S-r1')['invalid'].startswith('RESULT_FILE_CHANGED'))
+        self.assertIsNone(g6.current(self.m, self.S))
+        f.write_text('{"v": 1}\n')
+        rec = self.work / 'checkpoints' / 'S-r1' / 'a1.json'
+        rec.write_text(rec.read_text().replace('"ok": true', '"ok": true ', 1))
+        self.assertEqual(g6.load_pointer(self.m, 'S-r1')['invalid'], 'ATTEMPT_RECORD_CHANGED')
+
+    def test_only_stores_are_deleted(self):
+        self.run_groups()
+        d = self.work / 'trials' / 'D-r1' / 'a1' / 'off'
+        self.assertFalse((d / 'stores').exists())
+        self.assertTrue((d / 'x.out').exists() and (d / 'x.err').exists())
+        self.assertTrue((self.work / 'trials' / 'S-r1' / 'a1' / 'off' / 'stores' / 'store').exists())  # a kept load stays for its readers
+        self.assertTrue((self.work / 'results' / 'D-r1' / 'a1' / 'off' / 'r.json').exists())
+        for st in (self.work / 'trials').glob('*/a*/*/stores'):
+            g6.rm_owned(st, 'run1', self.work)
+        self.assertTrue((self.work / 'trials' / 'S-r1' / 'a1' / 'off' / 'x.out').exists())
+
+
+# ---------- frozen scripts, cases, evidence (finding 5) ----------
+
+class Frozen(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='g6-frz-'))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_every_rule_is_in_the_acceptance_document(self):
+        rules = json.loads((HERE / 'rules.json').read_text())['rules']
+        doc = (g6.REPO / 'docs/gate6/acceptance.md').read_text()
+        for r in rules:
+            self.assertIn(r['id'], doc, r['id'])
+
+    def test_a_changed_script_between_rounds_is_refused(self):
+        m = {'runner': {'frozen': {'bench/gate6/rules.json': '0' * 64}}, 'cases': {}}
+        with self.assertRaises(SystemExit) as e:
+            g6.check_frozen(m)
+        self.assertEqual(e.exception.code, 3)
+        g6.check_frozen({'runner': {'frozen': {f: g6.sha256_file(g6.REPO / f) for f in g6.FROZEN_FILES}}, 'cases': {}})
+
+    def test_a_changed_case_with_the_same_id_is_refused(self):
+        c = self.tmp / 'cases.json'
+        c.write_text(json.dumps({'cases': [{'id': 'word_miss-0', 'filter': {'text': {'words': 'zqxva'}}}]}))
+        m = {'runner': {'frozen': {}}, 'cases': {'small': {'path': str(c), 'sha256': g6.sha256_file(c)}}}
+        g6.check_frozen(m)
+        c.write_text(json.dumps({'cases': [{'id': 'word_miss-0', 'filter': {'text': {'words': 'zqxvb'}}}]}))
+        with self.assertRaises(SystemExit) as e:
+            g6.check_frozen(m)
+        self.assertEqual(e.exception.code, 3)
+
+    def test_a_result_of_other_cases_is_refused(self):
+        td = self.tmp / 'side'
+        td.mkdir()
+        (td / 'kinds.json').write_text(json.dumps({'status': 'ok', 'pieces': True, 'pieces_default_build': False, 'cases_sha256': 'd' * 64}))
+        m = {'dry': True, 'config': {'spans': {}}, 'cases': {'small': {'sha256': 'c' * 64}}}
+        pair = {'kind': 'kinds', 'profile': 'small', 'trials': {'on': {'expect': {'pieces': True}}}}
+        self.assertIn('CASES_CHANGED_kinds.json', g6.expect_check(m, pair, 'on', [], td))
+
+    def test_a_changed_input_is_refused(self):
+        f = self.tmp / 'spans.ndjson'
+        f.write_text('{}\n')
+        st = f.stat()
+        m = {'inputs': {'p': {'spans.ndjson': {'path': str(f), 'sha256': g6.sha256_file(f), 'bytes': st.st_size, 'mtime_ns': st.st_mtime_ns}}}}
+        g6.check_inputs(m, ['p'], full=True)
+        f.write_text('[]\n')
+        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+        with self.assertRaises(SystemExit) as e:
+            g6.check_inputs(m, ['p'], full=True)  # same size, same time: only the content hash sees it
+        self.assertEqual(e.exception.code, 3)
+
+    def test_the_report_reads_the_frozen_rules_of_the_manifest(self):
+        work = make_work(self.tmp)
+        m = full_manifest(work)
+        for r in m['rules']['frozen']['rules']:
+            if r['id'] == 'G6-WORD':
+                r['line'] = 100.0
+        self.assertEqual(g6.Report(m).lines['G6-WORD'], 100.0)
+
+    def test_the_report_refuses_a_changed_manifest_unless_diagnostic(self):
+        work = make_work(self.tmp)
+        mp = work / 'manifest.json'
+        mp.write_text(json.dumps(full_manifest(work)))
+        (work / 'manifest.json.sha256').write_text('0' * 64 + '  manifest.json\n')
+        args = type('A', (), {'manifest': str(mp), 'out': str(work / 'r.md'), 'diagnostic': False})()
+        with self.assertRaises(SystemExit) as e:
+            g6.cmd_report(args)
+        self.assertEqual(e.exception.code, 3)
+        args.diagnostic = True
+        g6.cmd_report(args)
+        self.assertIn('DIAGNOSTIC', (work / 'r.md').read_text())
+
+    def test_a_built_manifest_has_every_key_of_the_schema(self):
+        schema = json.loads((HERE / 'manifest.schema.json').read_text())
+        m = full_manifest('/work')
+
+        def check(v, s, where):
+            for k in s.get('required', []):
+                self.assertIn(k, v, f'{where}: {k}')
+            for k, sub in s.get('properties', {}).items():
+                if k in v and isinstance(sub, dict):
+                    if sub.get('type') == 'array' and 'items' in sub:
+                        for i, x in enumerate(v[k]):
+                            check(x, sub['items'], f'{where}.{k}[{i}]')
+                    elif sub.get('type') == 'object':
+                        check(v[k], sub, f'{where}.{k}')
+            ap = s.get('additionalProperties')
+            if isinstance(ap, dict) and isinstance(v, dict):
+                for k, x in v.items():
+                    if k not in s.get('properties', {}):
+                        check(x, ap, f'{where}.{k}')
+        check(m, schema, 'manifest')
+        json.dumps(m)
+
+    def test_a_changed_manifest_is_refused(self):
+        mp = self.tmp / 'm.json'
+        mp.write_text(json.dumps({'schema': g6.MANIFEST_SCHEMA}))
+        (self.tmp / 'm.json.sha256').write_text(g6.sha256_file(mp) + '  m.json\n')
+        mp.write_text(json.dumps({'schema': g6.MANIFEST_SCHEMA, 'x': 1}))
+        with self.assertRaises(SystemExit) as e:
+            g6.load_manifest(mp)
+        self.assertEqual(e.exception.code, 3)
+
+
+# ---------- the checks of a side (findings 1, 2) ----------
+
+class SideChecks(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='g6-side-'))
+        self.td = self.tmp / 'side'
+        (self.td / 'stores').mkdir(parents=True)
+        self.m = {'dry': True, 'work': str(self.tmp), 'config': {'spans': {'small': 5}}, 'cases': {'small': {'sha256': 'c' * 64}}}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def pair(self, kind):
+        return {'kind': kind, 'profile': 'small', 'trials': {'on': {'expect': {'pieces': True}}}}
+
+    def test_concurrent_calls_must_each_be_checked(self):
+        base = {'status': 'ok', 'pieces': True, 'pieces_default_build': False, 'cases_sha256': 'c' * 64}
+        rec = lambda state, ok=True, wrong=0: {'key': f'{state}/word-0/count', 'state': state, 'ok': ok, 'calls': 7, 'wrong_or_error': wrong}
+        (self.td / 'readers.json').write_text(json.dumps({**base, 'results': [rec('fresh_open')]}))
+        probs = g6.expect_check(self.m, self.pair('readers'), 'on', [], self.td)
+        self.assertIn('UNCHECKED_CONCURRENT_CALLS_callers_many', probs)
+        (self.td / 'readers.json').write_text(json.dumps({**base, 'results': [rec('callers_one'), rec('callers_many', ok=False, wrong=1)]}))
+        self.assertIn('UNCHECKED_CONCURRENT_CALLS_callers_many', g6.expect_check(self.m, self.pair('readers'), 'on', [], self.td))
+        (self.td / 'readers.json').write_text(json.dumps({**base, 'results': [rec('callers_one'), rec('callers_many')]}))
+        self.assertEqual(g6.expect_check(self.m, self.pair('readers'), 'on', [], self.td), [])
+
+    def test_a_measured_load_needs_its_export_digest(self):
+        (self.td / 'stores' / 'store.ingest.json').write_text(json.dumps({'pieces': True, 'pieces_default_build': False, 'spans': 5, 'snap': {'complete': True}}))
+        self.assertIn('WRONG_ANSWER_digest.json', g6.expect_check(self.m, self.pair('load'), 'on', [], self.td))
+        (self.td / 'digest.json').write_text(json.dumps({'status': 'ok', 'pieces': True}))
+        self.assertEqual(g6.expect_check(self.m, self.pair('load'), 'on', [], self.td), [])
+
+    def test_each_reimport_pass_must_be_the_oracle_export(self):
+        (self.tmp / 'oracles').mkdir()
+        (self.tmp / 'oracles' / 'reads-small.json').write_text(json.dumps({'results': [{'key': 'export', 'answer': {'lines': 5, 'multiset': 'ab'}}]}))
+        good = {'lines': 5, 'multiset': 'ab'}
+        (self.td / 'stores' / 'store.reimport.json').write_text(json.dumps({'pieces': True, 'passes': [{'export_digest': good}, {'export_digest': {'lines': 5, 'multiset': 'ac'}}]}))
+        self.assertIn('WRONG_ANSWER_REIMPORT', g6.expect_check(self.m, self.pair('reimport'), 'on', [], self.td))
+        (self.td / 'stores' / 'store.reimport.json').write_text(json.dumps({'pieces': True, 'passes': [{'export_digest': good}, {'export_digest': good}]}))
+        self.assertEqual(g6.expect_check(self.m, self.pair('reimport'), 'on', [], self.td), [])
+
+    def test_off_and_on_must_agree_after_a_refresh(self):
+        dirs = {s: self.tmp / s for s in g6.SIDES}
+        for s, n in [('off', 3), ('on', 4)]:
+            dirs[s].mkdir()
+            (dirs[s] / 'readers.json').write_text(json.dumps({'results': [{'key': 'first_after_refresh/word-0/count', 'answer': {'count': n}}]}))
+        self.assertTrue(g6.cross_check({}, {'kind': 'readers'}, dirs))
+        (dirs['on'] / 'readers.json').write_text((dirs['off'] / 'readers.json').read_text())
+        self.assertEqual(g6.cross_check({}, {'kind': 'readers'}, dirs), [])
+
+
+# ---------- the sentinel (finding 8) and the protocol (finding 9) ----------
+
+class SentinelAndProtocol(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='g6-sent-'))
+        self.work = make_work(self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def sentinel_files(self, slow):
+        kinds = lambda ms: {'results': [{'kind': k, 'key': f'{k}-0/{mode}', 'warm_ms': [ms]} for k in g6.SENTINEL_KINDS for mode in ['count', 'newest50', 'threaded_count']]}
+        state = {'ingest_seconds': 1.0}
+        return {'off': {'kinds.json': kinds(1.0), 'store.ingest.json': state}, 'on': {'kinds.json': kinds(slow), 'store.ingest.json': state}}
+
+    def test_the_sentinel_decides_on_its_ratios(self):
+        m = full_manifest(self.work, plan_cfg(profiles=['small']))
+        sides = {s: {'steps': [{'id': 'ingest', 'peak_memory_footprint_bytes': 100}], 'problems': [], 'ok': True} for s in g6.SIDES}
+        complete(m, 'A-small-r1', files=self.sentinel_files(10.0), sides=sides)
+        d = g6.sentinel_decision(m)
+        self.assertFalse(d['pass'])
+        self.assertTrue(any('word' in x for x in d['losses']))
+        complete(m, 'A-small-r1', 'a2', files=self.sentinel_files(1.1), sides=sides)
+        self.assertTrue(g6.sentinel_decision(m)['pass'], g6.sentinel_decision(m)['losses'])
+
+    def test_measure_refuses_without_a_passed_sentinel(self):
+        m = full_manifest(self.work, plan_cfg(profiles=['small']))
+        saved = g6.stage_start, g6.need_oracles, g6.run_groups
+        try:
+            g6.stage_start = lambda a, s: (m, lambda x: None)
+            g6.need_oracles = lambda m, p: None
+            g6.run_groups = lambda *a, **k: None
+            with self.assertRaises(SystemExit) as e:
+                g6.cmd_measure(Args())
+            self.assertEqual(e.exception.code, 5)
+            g6.write_atomic(self.work / 'checkpoints' / 'sentinel.json', {'pass': False, 'losses': ['x'], 'rows': []})
+            with self.assertRaises(SystemExit):
+                g6.cmd_measure(Args())
+            a = Args()
+            a.after_sentinel_loss = True
+            g6.cmd_measure(a)
+            self.assertTrue((self.work / 'checkpoints' / 'override.json').exists())
+            self.assertIn('after a sentinel loss', ' '.join(g6.Report(m).diagnostic_reasons()))
+        finally:
+            g6.stage_start, g6.need_oracles, g6.run_groups = saved
+
+    def test_a_reduced_protocol_is_diagnostic(self):
+        self.assertTrue(g6.protocol_of(plan_cfg())['acceptance'])
+        p = g6.protocol_of(plan_cfg(load_rounds=1, scale_spans=20000, max_load=1000.0, profiles=['small']))
+        self.assertFalse(p['acceptance'])
+        self.assertEqual(len(p['deviations']), 4)
+        m = full_manifest(self.work, plan_cfg(load_rounds=1))
+        r = g6.Report(m)
+        r.build()
+        text, overall = r.render()
+        self.assertEqual(overall, 'NOT PASS')
+        self.assertTrue(all(x['verdict'].endswith('(diagnostic)') for x in r.rules))
+
+    def test_extend_adds_rounds_to_an_open_row_only_and_is_append_only(self):
+        m = full_manifest(self.work)
+        mp = self.work / 'manifest.json'
+        mp.write_text(json.dumps(m))
+        (self.work / 'manifest.json.sha256').write_text(g6.sha256_file(mp) + '  manifest.json\n')
+        saved = g6.load_manifest, g6.Report.build
+        try:
+            g6.load_manifest = lambda p, check=True: m
+            args = type('A', (), {'manifest': str(mp), 'stem': 'C2-real-wildchat-', 'rounds': 2})()
+            with self.assertRaises(SystemExit) as e:
+                g6.cmd_extend(args)
+            self.assertEqual(e.exception.code, 2)
+            g6.Report.build = lambda self: self.rules.append({'rule': 'G6-WORD', 'verdict': 'OPEN', 'stems': ['C2-real-wildchat-']})
+            g6.cmd_extend(args)
+        finally:
+            g6.load_manifest, g6.Report.build = saved
+        ext = g6.load_extensions(m)
+        self.assertEqual([p['pair_id'] for p in ext[0]['pairs']], ['C2-real-wildchat-r6', 'C2-real-wildchat-r7'])
+        self.assertEqual([p['order'] for p in ext[0]['pairs']], [['on', 'off'], ['off', 'on']])
+        self.assertIn('/C2-real-wildchat-r6/', json.dumps(ext[0]['pairs'][0]['trials']))
+        self.assertEqual(len(g6.Report(m).pairs('C2-real-wildchat-')), 7)
+        f = self.work / 'extensions' / '001.json'
+        f.chmod(0o644)
+        f.write_text(f.read_text().replace('"rounds": 2', '"rounds": 3'))
+        with self.assertRaises(SystemExit) as e:
+            g6.load_extensions(m)
+        self.assertEqual(e.exception.code, 3)
+
+
+# ---------- coverage and the report (findings 2, 6) ----------
+
+class ReportRows(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='g6-rep-'))
+        self.work = make_work(self.tmp)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def test_a_row_takes_its_own_rounds_only(self):
+        m = full_manifest(self.work)
+        r = g6.Report(m)
+        for stem, n in [('D-real-swe-smith-', 5), ('D-real-swe-smith-full-history-', 5), ('B-real-lmcache-', 3), ('B-real-lmcache-new-', 3),
+                        ('H1-canonical-', 3), ('E1-small-', 3), ('E2-upserts-', 3), ('I1-bigtrace-plain-', 3), ('I1-bigtrace-repeated-history-', 3)]:
+            got = [p['pair_id'] for p in r.pairs(stem)]
+            self.assertEqual(len(got), n, (stem, got))
+
+    def test_a_failed_pair_of_a_data_set_makes_its_rules_invalid(self):
+        m = full_manifest(self.work, plan_cfg(profiles=['small', 'real-wildchat']))
+        for i in (1, 2, 3):
+            complete(m, f'B-small-r{i}')
+        complete(m, 'C2-small-r1', ok=False, source={'pair': 'B-small-r3', 'attempt': 'a1'})
+        r = g6.Report(m)
+        r.build()
+        peak = [x for x in r.rules if x['scope'] == 'B small peak footprint'][0]
+        self.assertEqual(peak['verdict'], 'INVALID')
+        other = [x for x in r.rules if x['scope'] == 'B real-wildchat peak footprint'][0]
+        self.assertEqual(other['verdict'], 'NOT RUN')
+        self.assertTrue(any(x['row'] == 'C real-wildchat scan reads with pieces' and 'NOT RUN' in x.get('note', '') for x in r.rows))
+
+    def test_every_required_kind_is_a_row_or_blocked(self):
+        pk = {k: 8 for k in g6.REQUIRED_KINDS if k not in g6.SESSION_KINDS and k != 'contains_words'}
+        m = full_manifest(self.work, plan_cfg(profiles=['real-wildchat']), per_kind=pk)
+        r = g6.Report(m)
+        r.build()
+        blocked = [x['scope'] for x in r.rules if x['rule'] == 'G6-COVERAGE' and x['verdict'] == 'BLOCKED' and 'kind' in x['scope']]
+        self.assertIn('C real-wildchat kind contains_words', blocked)
+        self.assertIn('C real-wildchat kind word_session', blocked)  # no synthetic sessions ran yet
+        complete(m, 'E2-upserts-r1')
+        r = g6.Report(m)
+        r.build()
+        blocked = [x['scope'] for x in r.rules if x['rule'] == 'G6-COVERAGE' and x['verdict'] == 'BLOCKED' and 'kind' in x['scope']]
+        self.assertEqual(blocked, ['C real-wildchat kind contains_words'])
+
+    def test_the_required_kinds_are_the_kinds_of_the_case_generator(self):
+        src = (g6.REPO / 'bench/magpie/src/gate6.rs').read_text()
+        made = re.findall(r'^\s*\("([a-z0-9_]+)", "', src[src.index('pub const INHERITED'):src.index('pub const SESSION_KINDS')], re.M)
+        self.assertEqual(made, g6.REQUIRED_KINDS)
+        sess = re.search(r'pub const SESSION_KINDS: \[&str; \d+\] = \[([^\]]*)\]', src).group(1)
+        self.assertEqual(re.findall(r'"([a-z0-9_]+)"', sess), g6.SESSION_KINDS)
+
+
+# ---------- the plan ----------
 
 class Plan(unittest.TestCase):
     def setUp(self):
@@ -260,7 +792,6 @@ class Plan(unittest.TestCase):
 
     def test_rounds_alternate_and_both_sides_run(self):
         for p in self.pairs:
-            self.assertEqual(sorted(p['order']), ['off', 'on'])
             self.assertEqual(p['order'], ['off', 'on'] if p['round'] % 2 == 1 else ['on', 'off'], p['pair_id'])
         loads = [p for p in self.pairs if p['pair_id'].startswith('B-small-')]
         self.assertEqual([p['order'] for p in loads], [['off', 'on'], ['on', 'off'], ['off', 'on']])
@@ -280,7 +811,6 @@ class Plan(unittest.TestCase):
                         self.assertEqual('--pieces' in argv, on, (p['pair_id'], st['id']))
                     if argv[0].endswith('magpie-bench'):
                         self.assertIn('MAGPIE_BENCH_PIECES', env)
-                # the off and on steps are the same commands but for the side's folder and option
                 strip = lambda s: [a.replace('/on/', '/X/').replace('/off/', '/X/') for a in s['argv'] if a != '--pieces']
                 self.assertEqual([strip(s) for s in p['trials']['off']['steps']], [strip(s) for s in p['trials']['on']['steps']], p['pair_id'])
 
@@ -293,33 +823,38 @@ class Plan(unittest.TestCase):
                         if isinstance(x, str) and x.startswith('/') and not x.startswith(('/bin-dir', '/data', str(g6.REPO), '/bin/')):
                             self.assertTrue(x.startswith('/work/'), (p['pair_id'], st['id'], x))
 
-    def test_a_data_set_without_truth_has_no_q1_q8_and_no_truth_check(self):
+    def test_every_measured_store_gets_its_logical_check(self):
+        for p in self.pairs:
+            ids = [s['id'] for s in p['trials']['on']['steps']]
+            if p['kind'] in ('load', 'sentinel', 'live', 'restart'):
+                self.assertIn('digest', ids, p['pair_id'])
+            if p['kind'] == 'reimport':
+                self.assertEqual(p['trials']['on']['steps'][0]['env'].get('MAGPIE_BENCH_DIGEST'), '1')
+
+    def test_readers_of_a_kept_store_name_their_source(self):
+        for p in self.pairs:
+            if p['stage'] in 'CDJ':
+                self.assertEqual(p['source'], f"B-{p['profile']}-r3", p['pair_id'])
+                self.assertIn(g6.SRC, json.dumps(p['trials']), p['pair_id'])
+            if p['pair_id'] == 'B-small-r3':
+                self.assertTrue(p['keep_stores'])
+
+    def test_a_data_set_without_truth_has_no_q1_q8_and_its_row_is_blocked(self):
         fh = [p for p in self.pairs if p['profile'] == 'real-swe-smith-full-history']
         self.assertFalse([p for p in fh if p['stage'] == 'C' and p['row'].startswith('q1')])
         self.assertTrue([p for p in fh if p['row'] == 'kinds'] and [p for p in fh if p['row'] == 'reads'])
         for p in fh:
             for side in g6.SIDES:
                 self.assertNotIn('check', [s['id'] for s in p['trials'][side]['steps']])
-        self.assertTrue(any(s['id'] == 'check' for p in self.pairs if p['pair_id'] == 'B-small-r1' for s in p['trials']['on']['steps']))
+        m = full_manifest('/work')
+        self.assertIn('C1 Q1-Q8 on real-swe-smith-full-history', [b['row'] for b in m['blocked']])
 
     def test_the_sentinel_uses_its_kinds_and_the_oracle(self):
         a = [p for p in self.pairs if p['stage'] == 'A']
         self.assertEqual([p['profile'] for p in a], g6.SENTINEL_PROFILES)
         k = a[0]['trials']['on']['steps'][-1]['argv']
-        self.assertIn(g6.SENTINEL_KINDS, k)
+        self.assertIn(','.join(g6.SENTINEL_KINDS), k)
         self.assertIn('--oracle', k)
-
-
-class ReportRows(unittest.TestCase):
-    def test_a_row_takes_its_own_rounds_only(self):
-        m = {'groups': g6.Planner(plan_cfg(), '/work', 'run1').plan(), 'work': '/work'}
-        r = g6.Report.__new__(g6.Report)
-        r.m = m
-        for stem, n in [('D-real-swe-smith-', 5), ('D-real-swe-smith-full-history-', 5), ('B-real-lmcache-', 3), ('B-real-lmcache-new-', 3),
-                        ('H1-canonical-', 3), ('E1-small-', 3), ('E2-upserts-', 3), ('I1-bigtrace-plain-', 3), ('I1-bigtrace-repeated-history-', 3)]:
-            got = [p['pair_id'] for p in r.pairs(stem)]
-            self.assertEqual(len(got), n, (stem, got))
-            self.assertTrue(all(g[len(stem):].startswith('r') for g in got), (stem, got))
 
 
 class Verdicts(unittest.TestCase):
@@ -331,53 +866,6 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(g6.verdict([], 1.2), 'NOT RUN')
         self.assertEqual(g6.verdict([0.9, 0.99], 1.0, below=True), 'PASS')
         self.assertEqual(g6.verdict([1.0, 0.99], 1.0, below=True), 'OPEN')
-
-
-class Frozen(unittest.TestCase):
-    def test_every_rule_is_in_the_acceptance_document(self):
-        rules = json.loads((HERE / 'rules.json').read_text())['rules']
-        doc = (g6.REPO / 'docs/gate6/acceptance.md').read_text()
-        for r in rules:
-            self.assertIn(r['id'], doc, r['id'])
-
-    def test_a_built_manifest_has_every_key_of_the_schema(self):
-        schema = json.loads((HERE / 'manifest.schema.json').read_text())
-        cfg = plan_cfg()
-        bins = {b: {'path': f'/bin-dir/{b}', 'sha256': '0' * 64, 'bytes': 1} for b in g6.BINARIES}
-        inputs = {p: {'spans.ndjson': {'path': '/data/x', 'sha256': '0' * 64, 'bytes': 10, 'lines': 1, 'mtime': 0}} for p in cfg['profiles']}
-        cases = {p: {'path': '/work/private/c.json', 'sha256': '0' * 64, 'per_kind': {}} for p in cfg['profiles']}
-        m = g6.build_manifest('run1', '/work', cfg, bins, inputs, cases)
-
-        def check(v, s, where):
-            for k in s.get('required', []):
-                self.assertIn(k, v, f'{where}: {k}')
-            for k, sub in s.get('properties', {}).items():
-                if k in v and isinstance(sub, dict):
-                    if sub.get('type') == 'array' and 'items' in sub:
-                        for i, x in enumerate(v[k]):
-                            check(x, sub['items'], f'{where}.{k}[{i}]')
-                    elif sub.get('type') == 'object':
-                        check(v[k], sub, f'{where}.{k}')
-            ap = s.get('additionalProperties')
-            if isinstance(ap, dict) and isinstance(v, dict):
-                for k, x in v.items():
-                    if k not in s.get('properties', {}):
-                        check(x, ap, f'{where}.{k}')
-        check(m, schema, 'manifest')
-        json.dumps(m)  # serialisable
-
-    def test_a_changed_manifest_is_refused(self):
-        tmp = Path(tempfile.mkdtemp(prefix='g6-man-'))
-        try:
-            mp = tmp / 'm.json'
-            mp.write_text(json.dumps({'schema': g6.MANIFEST_SCHEMA}))
-            (tmp / 'm.json.sha256').write_text(g6.sha256_file(mp) + '  m.json\n')
-            mp.write_text(json.dumps({'schema': g6.MANIFEST_SCHEMA, 'x': 1}))
-            with self.assertRaises(SystemExit) as e:
-                g6.load_manifest(mp)
-            self.assertEqual(e.exception.code, 3)
-        finally:
-            shutil.rmtree(tmp)
 
 
 if __name__ == '__main__':

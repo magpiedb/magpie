@@ -17,14 +17,14 @@ python3 -I bench/gate6/run.py verify --manifest "$G6_RUN/manifest.json" --test-b
 
 Heavy jobs on this Mac start through `~/magpie-work-notes/slot.sh` (at most 4 at once, load under 24): wrap the two cargo lines above in it. The runner wraps its own heavy steps of `prepare`, `verify` and dry runs (`--slot`, default that file); never the window's.
 
-`prepare` hashes the binaries (and refuses a `pieces-default` build), every input file, `run.py` and `rules.json`, makes the private case files, and writes the read-only manifest with every exact command. `verify` loads each data set once per side (untimed), checks Q1-Q8 against the truth, makes the oracles from the off store and checks the on store against them; with `--test-build-json` it also runs the prepared test executables (`--test-threads=2`).
+`prepare` hashes the binaries (and refuses a test-feature build), every input file, every script the window runs, the rules, makes the private case files (the 27 kinds of `real_search.rs` and the gate 6 kinds, from the real cut) and writes the read-only manifest with every exact command and its protocol (acceptance, or diagnostic with the reasons). `verify` loads each data set once per side (untimed), checks Q1-Q8 against the truth where it exists, makes the oracles from the off store (every case's answers, every page of every case, the reads, the export digest) and checks the on store against them; with `--test-build-json` it also runs the prepared test executables (`--test-threads=2`).
 
 ## 2. The window (quiet machine: nothing else runs)
 
 ```sh
-python3 -I bench/gate6/run.py preflight --manifest "$G6_RUN/manifest.json"   # exit 1 = not quiet; read its problems
-python3 -I bench/gate6/run.py sentinel  --manifest "$G6_RUN/manifest.json"   # row A; stop here if known losses persist
-python3 -I bench/gate6/run.py measure   --manifest "$G6_RUN/manifest.json"   # rows B-J, resumable: run it again after a stop
+python3 -I bench/gate6/run.py preflight --manifest "$G6_RUN/manifest.json"   # exit 4 = not quiet (or a heavy-job slot held); read its problems
+python3 -I bench/gate6/run.py sentinel  --manifest "$G6_RUN/manifest.json"   # row A; exit 5 = a loss: stop, fix, then a new run
+python3 -I bench/gate6/run.py measure   --manifest "$G6_RUN/manifest.json"   # rows B-J; refuses without a passed sentinel; resumable
 python3 -I bench/gate6/run.py report    --manifest "$G6_RUN/manifest.json" --out "$G6_RUN/report.md"
 ```
 
@@ -34,22 +34,27 @@ One line for the whole window, after `prepare` and `verify`:
 M=$G6_RUN/manifest.json; G6="python3 -I bench/gate6/run.py"; $G6 preflight --manifest "$M" && $G6 sentinel --manifest "$M" && $G6 measure --manifest "$M"; $G6 report --manifest "$M" --out "$G6_RUN/report.md"
 ```
 
+Then, for a row whose rule is OPEN (its rounds straddle the line), in the same window: `$G6 extend --manifest "$M" --stem <row, e.g. C2-real-wildchat-> --rounds 2`, `$G6 measure --manifest "$M"`, `$G6 report ...` again. At the end: `$G6 cleanup --manifest "$M"` (removes the kept stores; every log and result stays).
+
 Length (design 4.4, an **estimate**, not measured): 4 to 8 hours booked; about 2.3 to 7.3 hours of runs before setup; raw loads 22 to 50 minutes for three pairs of seven data sets. The report keeps the real time of every pair for the next estimate.
 
-- `sentinel` and `measure` refuse to start without AC power, the manifest's free disk, a 1-minute load of at most 2.0, and no other build, test, benchmark, store process or Docker VM (exit 4, the record in `logs/`). Between pairs they check power and processes again and stop when one fails. They never stop another process.
-- A pair is complete when both sides ran; then its checkpoint is written. After a stop, `measure` again: complete pairs are kept, a half pair runs again. `--redo <pair>` runs one again; `--only BCDJ-small,EFG,H,I` limits the groups.
-- A wrong answer, an option mismatch or a changed binary stops the window at once. `--keep-going` passes other failed steps (never these).
+- `sentinel` and `measure` refuse to start without AC power, the manifest's free disk, a 1-minute load of at most 2.0, and with any other build, test, benchmark, data tool, store process, Docker VM or process over 30% CPU (exit 4, the record in `logs/`). In the window they hold every slot of `~/magpie-work-notes/slots` (no other helper starts a heavy job) and refuse while another holds one. During each timed step they check the machine every 5 s; a finding invalidates the pair and stops the window. They never stop another process.
+- A pair runs as an attempt; its record and then its pointer are written when both sides ran. After a stop, `measure` again: complete pairs are kept, an interrupted attempt runs again as a new attempt. A complete pair is never run again (more samples: `extend`). `--only BCDJ-small,EFG,H,I,X` limits the groups (X: the extensions).
+- A wrong answer, an unchecked concurrent call, an option mismatch, changed cases, a busy machine or a changed binary, script, case file or input stops the window at once. `--keep-going` passes other failed steps (never these).
 - Nothing in the window builds or makes data.
 
 ## 3. Where things are
 
 ```
-$G6_RUN/manifest.json (+ .sha256)   the frozen plan, read-only
-$G6_RUN/private/                    PRIVATE case files (words and ids of the data): never copy out
-$G6_RUN/oracles/                    the answers of the off store (hashes and counts)
-$G6_RUN/trials/<pair>/<side>/       each step's output, state and result files (real-* stderr may quote data)
-$G6_RUN/checkpoints/<pair>.json     both sides: exit codes, wall time, peak footprint, problems
-$G6_RUN/logs/                       pre-flight records, run.log
+$G6_RUN/manifest.json (+ .sha256)      the frozen plan, read-only
+$G6_RUN/private/                       PRIVATE case files (words and ids of the data): never copy out
+$G6_RUN/oracles/                       the answers of the off store (hashes and counts), every page of every case
+$G6_RUN/trials/<pair>/a<N>/<side>/     each step's output and /usr/bin/time record (real-* stderr may quote data); stores/ until the pair ends
+$G6_RUN/results/<pair>/a<N>/<side>/    the result files of the attempt
+$G6_RUN/checkpoints/<pair>/a<N>.json   the record of an attempt (sha256 of every result file); <pair>.json: the pointer
+$G6_RUN/checkpoints/sentinel.json      the sentinel decision
+$G6_RUN/extensions/                    added rounds (append-only)
+$G6_RUN/logs/                          pre-flight records, machine stops, run.log
 ```
 
 ## 4. A dry run of the harness (untimed, tiny, allowed on a busy machine)
@@ -60,7 +65,7 @@ $G6_RUN/logs/                       pre-flight records, run.log
 
 ## 5. Harness switches this runner uses
 
-- `magpie-bench`: `MAGPIE_BENCH_PIECES=0|1` (anything else stops it); `ingest` with `MAGPIE_BENCH_REOPEN_AT=<n>` (a restart in the middle of a bulk load); `query` refuses a side that is not the store's; the `g6-*` commands (`bench/magpie/src/gate6.rs`).
-- `bench/import/run.sh`: `FAIR_PREBUILT=1`, `GATE6_BIN`, `GATE6_DATA`, `GATE6_WORK` (a new folder), `GATE6_VARIANT`, `GATE6_HTTP_PORT`, `GATE6_GRPC_PORT`; result field `timing`.
+- `magpie-bench`: `MAGPIE_BENCH_PIECES=0|1` (anything else stops it); `ingest` with `MAGPIE_BENCH_REOPEN_AT=<n>` (a restart in the middle of a bulk load); `reimport` with `MAGPIE_BENCH_DIGEST=1` (the export digest of each pass); `query` refuses a side that is not the store's; the `g6-*` commands (`bench/magpie/src/gate6.rs`: cases, kinds, walk, reads, digest, upserts, readers).
+- `bench/import/run.sh`: `FAIR_PREBUILT=1`, `GATE6_BIN`, `GATE6_DATA`, `GATE6_WORK` (a new folder), `GATE6_LOGS` (its timer logs are kept), `GATE6_VARIANT`, `GATE6_HTTP_PORT`, `GATE6_GRPC_PORT`; result field `timing`.
 - `magpie-scale`: `--pieces` on every writer open (`run`, `delete`, `retention`, `scores`, `touch`); `flags.pieces`, `pieces`, `writer_counts` in the results.
 - `magpie-stress`: `--workload plain|long-texts|repeated-history` apart from `--pieces`; `bigtrace --pieces`; `--work-dir <new folder>`, `--out <file>`; `bigtrace --sizes a,b --span-mb m` for dry runs only.

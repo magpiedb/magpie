@@ -291,7 +291,11 @@ fn reimport(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
             let s: Vec<&magpiedb::SegmentInfo> = segs.iter().filter(|s| s.index == index).collect();
             json!({"segments": s.len(), "docs": s.iter().map(|s| s.docs as u64).sum::<u64>(), "deleted_docs": s.iter().map(|s| s.deleted_docs as u64).sum::<u64>()})
         };
-        passes.push(json!({"writer_counts": counts, "disk_bytes": ro.disk_bytes()?, "spans": ro.span_count(), "segments": ro.segment_count(), "seconds": seconds, "segment_files": {"spans": of("spans"), "traces": of("traces")}}));
+        // Gate 6 (MAGPIE_BENCH_DIGEST=1): the export of each pass as a digest (lines and a multiset digest, any
+        // order), outside the pass's clock; bench/gate6/run.py compares it with the export of the off store of verify.
+        let digest = if std::env::var("MAGPIE_BENCH_DIGEST").as_deref() == Ok("1") { gate6::export_digest(&ro)? } else { Value::Null };
+        passes.push(json!({"writer_counts": counts, "disk_bytes": ro.disk_bytes()?, "spans": ro.span_count(), "segments": ro.segment_count(), "seconds": seconds,
+            "segment_files": {"spans": of("spans"), "traces": of("traces")}, "export_digest": digest}));
     }
     let stats = json!({"reimport": true, "spans": spans.len(), "text_bytes": text_bytes, "pieces": pieces(), "passes": passes});
     println!("reimport {stats}");
