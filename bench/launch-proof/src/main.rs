@@ -10,11 +10,13 @@ mod ingest;
 mod load;
 mod readback;
 mod server;
+mod storebytes;
 
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: magpie-proof <command> --flag value ...
-  ingest       the highest sustained OTLP ingest rate (steps of clients), every accepted span read back
+  ingest       the highest sustained OTLP ingest rate (steps of clients, or fixed rates), every accepted span read back
+  store-bytes  W, A and L of a store folder at rest (the disk contract's three sizes)
   (each command: --server <magpie-server> --work <new dir> --out <result.json> [--label TEXT] [--plant none|lost|wrong|refused])
 See docs/launch-proof.md for every command and flag.";
 
@@ -34,6 +36,7 @@ fn main() -> ExitCode {
     };
     let r = match cmd.as_str() {
         "ingest" => ingest::run(args),
+        "store-bytes" => storebytes::run(args),
         _ => Err(common::Stop::Usage(format!("unknown command {cmd:?}\n{USAGE}"))),
     };
     match r {

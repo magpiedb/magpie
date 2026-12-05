@@ -11,6 +11,8 @@ description = "The launch proof campaign's client: OTLP load through the real ma
 # reqwest stream through object_store, tokio rt-multi-thread/macros/net/sync/time/signal). So a workspace build with
 # this package builds every other package with the same features (docs/agents/lessons.md, the `raw_value` lesson).
 [dependencies]
+# store-bytes: L of a store at rest by the core's own rule (CommitPoint::files), as bench/magpie does.
+magpiedb = { path = "../../crates/core" }
 serde.workspace = true
 serde_json.workspace = true
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "trace"] }

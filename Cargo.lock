@@ -1293,6 +1293,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "libc",
+ "magpiedb",
  "opentelemetry-proto",
  "prost",
  "reqwest",
