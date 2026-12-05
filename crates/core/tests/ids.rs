@@ -389,11 +389,13 @@ fn the_decode_of_a_trace_id_is_reserved_with_its_context() -> Result<()> {
 /// The test: the policy Whole, and a phrase of 10 positions or more over a seam of a span with a pointer (only such
 /// a phrase is tested against the recipes: D). With the default search budget the whole answer tests spans against
 /// their recipes. With a search budget under one zstd context it cannot decode an id: it tests no span (it stops for
-/// room before the decode, and the scan answers), and the answer is the control's.
+/// room before the decode, and the scan answers), and the answer is the control's. And the whole answer makes NO kept
+/// column of trace ids (D-g6-7): only the direct path makes one, and pays for it.
 #[test]
 fn the_whole_answer_reserves_the_decode_of_a_trace_id() -> Result<()> {
     let (stores, dirs) = two("whole-dctx", &[commit_spans(0..3, 200, "a")])?;
     let [st, control] = &stores;
+    assert_eq!(kept(st), 0); // starts the list of the parts of the reader state
     let at = testing::FAST_NAMES.iter().position(|n| *n == "spans tested against their recipes (D)").expect("the count of D");
     let tested = |st: &Store| testing::fast_counts(st)[at];
     let phrase = over_the_seam();
@@ -404,6 +406,7 @@ fn the_whole_answer_reserves_the_decode_of_a_trace_id() -> Result<()> {
     assert!(want > 0, "the phrase {phrase:?} is in the store");
     let with_room = tested(st) - before;
     assert!(with_room > 0, "with the default search budget the whole answer tests the spans with a pointer (the phrase {phrase:?})");
+    assert_eq!(kept(st), 0, "the whole answer made a kept column of trace ids: only the direct path makes one");
     let dctx = dctx_bytes();
     assert!(dctx > 64 << 10, "a zstd context is {dctx} bytes: the budget of this test is under it");
     testing::search_budget(st, 64 << 10);
