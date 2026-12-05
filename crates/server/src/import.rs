@@ -42,7 +42,6 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 
 use magpiedb::{Score, Span, Store};
-use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use serde::Serialize;
 use serde_json::Value;
 use sort::{Key, Rec, Sorter};
@@ -54,6 +53,8 @@ use crate::genai;
 pub const SLOT_MS: i64 = 60_000;
 /// The report names at most this many bad lines.
 const MAX_PROBLEMS: usize = 10;
+// A line gives its first refused spans as text only (`genai::Refused::KEEP`): never fewer than the report keeps.
+const _: () = assert!(MAX_PROBLEMS <= genai::Refused::KEEP);
 /// Spans per `upsert` call, and the most bytes of lines in one.
 const BATCH: usize = 1000;
 const BATCH_BYTES: usize = 4 << 20;
@@ -188,6 +189,9 @@ pub struct Report {
     pub skipped_lines: u64,
     /// Spans and scores refused inside lines that were read (OTLP: a span with bad ids or no start time).
     pub refused: u64,
+    /// OTLP lines: lone halves of UTF-16 surrogate pairs (a text cut inside an emoji) that were stored as U+FFFD
+    /// (D-ur-1).
+    pub replaced_characters: u64,
     /// The first skipped lines and refused spans, with the reason.
     pub first_problems: Vec<Problem>,
     /// The earliest and the latest start (ms) of the spans written.
@@ -285,8 +289,10 @@ impl Drop for TempDir {
 /// The records of one line. Ok: the spans or scores inside it that were refused, with the reason. Err: the line
 /// gives nothing, and why.
 /// `caps`: what one OTLP line may become (`genai::check`).
-fn parse(format: Format, line: &str, caps: genai::Caps, mut add: impl FnMut(i64, String, bool, String)) -> Result<Vec<String>, String> {
-    let mut refused = Vec::new();
+/// `replaced_out`: the lone halves of UTF-16 surrogate pairs of an OTLP line that were read as U+FFFD are added to it.
+/// Ok: the spans refused inside the line (their count, and the first as lines: `genai::Refused`).
+fn parse(format: Format, line: &str, caps: genai::Caps, replaced_out: &mut u64, mut add: impl FnMut(i64, String, bool, String)) -> Result<genai::Refused, String> {
+    let mut refused = genai::Refused::default();
     match format {
         // `read_json`: a deep line needs no stack of the thread of the import (F65).
         Format::Magpie => match magpiedb::internals::read_json::<Span>(line.as_bytes()) {
@@ -308,21 +314,23 @@ fn parse(format: Format, line: &str, caps: genai::Caps, mut add: impl FnMut(i64,
             if cost.bytes > caps.bytes {
                 return Err(format!("DECODE_TOO_LARGE: decoding the line would take about {} bytes, more than {} (a quarter of --memory-mb)", cost.bytes, caps.bytes));
             }
-            // The same call as live ingest of an OTLP/JSON body (`otlp_http`).
-            let req: ExportTraceServiceRequest = magpiedb::internals::read_json(line.as_bytes()).map_err(|e| format!("not an OTLP/JSON trace request: {}", crate::redact::json(&e)))?;
+            // The same calls as live ingest of an OTLP/JSON body (`otlp_http`): a wrong value refuses its span only.
+            let read = crate::otlp_json::read(line.as_bytes()).map_err(|e| format!("not an OTLP/JSON trace request: {}", crate::redact::json(&e)))?;
+            let crate::otlp_json::Read { req, refused: refused_before, replaced } = read;
             // Unknown fields are ignored, as OTLP asks: a line of another format reads as an empty request.
             if req.resource_spans.is_empty() && magpiedb::internals::plain_json(line).ok().is_none_or(|v| v.get("resourceSpans").is_none()) {
                 return Err("no resourceSpans: not an OTLP/JSON trace request".into());
             }
             genai::check(&req, caps)?;
-            let (spans, reasons) = genai::spans(req);
-            refused = reasons;
+            *replaced_out += replaced;
+            let (spans, mut reasons) = genai::spans_with(req, &refused_before);
             for s in spans {
                 match s.validate() {
                     Ok(()) => add(s.started_at, s.trace_id.clone(), false, json_of(&s)),
-                    Err(e) => refused.push(crate::redact::error(&e)),
+                    Err(e) => reasons.line(|| crate::redact::error(&e)),
                 }
             }
+            refused = reasons;
         }
         Format::Langsmith => {
             // The plain reader: a key of a run is a key (magpiedb json.rs).
@@ -438,16 +446,17 @@ pub fn import(store: &Store, inputs: Vec<Input>, opts: &Options, progress: &mut 
             p.lines += 1;
             let mut in_line = 0u64;
             let mut found: Vec<Rec> = Vec::new();
-            let parsed = parse(opts.format, text, caps, |at, trace, score, line| {
+            let parsed = parse(opts.format, text, caps, &mut run.report.replaced_characters, |at, trace, score, line| {
                 let seq = this * PER_LINE + in_line.min(PER_LINE - 1);
                 in_line += 1;
                 found.push(Rec { key: Key { slot: at.div_euclid(SLOT_MS), trace, at, seq }, score, line });
             });
             match parsed {
                 Ok(refused) => {
-                    p.skipped_lines += u64::from(found.is_empty() && !refused.is_empty());
-                    run.report.refused += refused.len() as u64;
-                    for reason in refused {
+                    p.skipped_lines += u64::from(found.is_empty() && refused.count > 0);
+                    run.report.refused += refused.count as u64;
+                    // The report keeps the first problems only (`MAX_PROBLEMS`, not above `Refused::KEEP`).
+                    for reason in refused.first {
                         run.problem(this, reason)?;
                     }
                 }
@@ -540,7 +549,7 @@ pub fn import(store: &Store, inputs: Vec<Input>, opts: &Options, progress: &mut 
 }
 
 /// Days since 1970-01-01 of a date of the Gregorian calendar (Howard Hinnant's `days_from_civil`).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let (era, yoe) = (y.div_euclid(400), y.rem_euclid(400));
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
