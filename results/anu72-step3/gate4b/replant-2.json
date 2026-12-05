@@ -1,0 +1,58 @@
+[
+ {
+  "step": "gate 4b",
+  "n": "N28",
+  "bug": "holds steps over every piece of a run while it is charged for each run",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            let mut e = crate::prim::partition_point(&index, &mut w.meter.done, |x| x.0 < run.start);",
+    "planted": "            w.meter.done += run.end - run.start;\n            let mut e = crate::prim::partition_point(&index, &mut w.meter.done, |x| x.0 < run.start);"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "5185f29"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N29",
+  "bug": "the positions are read before their charge (a refusal after the work)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/prim.rs",
+    "code": "        out.clear();\n        if !t.pay(Prim::Positions, positions(self.list.term_freq())) {\n            return None;\n        }\n        self.list.positions(out);\n        t.read(1);",
+    "planted": "        out.clear();\n        self.list.positions(out);\n        t.read(1);\n        if !t.pay(Prim::Positions, positions(self.list.term_freq())) {\n            return None;\n        }"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "the_fuel"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:406:9: fuel 12904: reads [6, 1], paid 6 opens and 0 positions"
+  ],
+  "code_at": "5185f29"
+ }
+]

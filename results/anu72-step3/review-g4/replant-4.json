@@ -1,0 +1,187 @@
+[
+ {
+  "step": "gate 4",
+  "n": "G13",
+  "bug": "a query waits while it holds cells: with no room in its search it waits (90 s) for room",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            let Some((_, y)) = victim.min_by_key(|v| v.0) else { return false };",
+    "planted": "            let Some((_, y)) = victim.min_by_key(|v| v.0) else {\n                drop(m);\n                std::thread::sleep(std::time::Duration::from_secs(90));\n                return false;\n            };"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "a_query_that_falls_back_after_it_filled_cells",
+    "parallel_segment_fallback_releases_query_leases"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:520:13: the query waited for one minute",
+   "crates/core/tests/fast.rs:601:17: the query waited for one minute"
+  ],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "gate 4",
+  "n": "E4",
+  "bug": "1e-match-in-its-first-piece: a match of a cell is the first piece it lies in",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "cell.ranges.push((nth(&own, j0), nth(&own, j1)));",
+    "planted": "cell.ranges.push((nth(&own, j0), nth(&own, j0)));"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "dead_owners_and_dead_pointers"
+   ],
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"dbw39 dcw0\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: Non",
+   "crates/core/tests/model.rs:4955:13: too few of \"spans tested against their recipes (D)\" in the stores of model_cut: 20 (floor 40)"
+  ],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "gate 4",
+  "n": "E9",
+  "bug": "1e-phrase-first-place-only: a match in an owner is looked for at the first place of its word only",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            for q in &places[part.of[first]] {",
+    "planted": "            for q in places[part.of[first]].iter().take(1) {"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/model.rs:4026:13: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:4026:13: seed 5008 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 16000000, inde",
+   "crates/core/tests/model.rs:4026:13: seed 5013 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 61000000, indexing",
+   "crates/core/tests/model.rs:4026:13: seed 5020 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 16000000,",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked"
+  ],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "gate 4",
+  "n": "E11",
+  "bug": "1e-candidates-own-only (and 1e-lead-own-only): a candidate of D needs every word in its own text (W is not looked at)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "if info.has_w[which] { winv.get_term_info(&Term::from_field_text(wfield, word))? } else { None }",
+    "planted": "None"
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "a_query_that_falls_back_after_it_filled_cells",
+    "an_owner_text_of_two_runs",
+    "d_tests_every_word_of_the_phrase",
+    "dead_owners_and_dead_pointers",
+    "parallel_segment_fallback_releases_query_leases",
+    "the_fast_search_answers_as_the_scan_and_the_control",
+    "the_places_of_a_word_in_an_owner_are_reserved"
+   ],
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:525:5: assertion `left == right` failed",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"r290xw14 r290xw15 r290xw16 r290xw17 r290xw18 r290xw19 minew0 minew1 minew2 minew3 minew4 minew5\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, sess",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"aw28 aw29 aw30 aw31 aw32 aw33 aw34 aw35 aw36 aw37 aw38 aw39 bw0 bw1 bw2 bw3 bw4 bw5 bw6 bw7\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_",
+   "crates/core/tests/fast.rs:820:9: assertion `left == right` failed",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"dbw34 dbw35 dbw36 dbw37 dbw38 dbw39 minew0 minew1 minew2 minew3 minew4 minew5\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, name",
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"t0q5w38 t0q5w39 t0q5w40 t0q5w41 t0q5w42 t0q5w43 t0q5w44 t0q5w45 t0q5w46 t0q5w47 t0q5w48 t0q5w49 t0a5w0 t0a5w1 t0a5w2 t0a5w3 t0a5w4 t0a5w5 t0a5w6 t0a5w7 t0a5w8 t0a5w9 t0a5w10 t0a5",
+   "crates/core/tests/fast.rs:606:9: assertion `left == right` failed",
+   "crates/core/tests/model.rs:4026:13: seed 5003 cfg Cfg { big_numbers: true, drop_pct: 15, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:4026:13: seed 5005 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 61000000, indexing",
+   "crates/core/tests/model.rs:4026:13: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
+   "crates/core/tests/model.rs:4026:13: seed 5009 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 61000000, inde",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked"
+  ],
+  "code_at": "1649d27"
+ },
+ {
+  "step": "gate 4",
+  "n": "E12",
+  "bug": "1e-candidate-needs-a-word-in-w: a segment with no words field has no candidate of D",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "        let work = Arc::new(Mutex::new(DWork::new(",
+    "planted": "        if !info.has_w[which] {\n            cands.clear();\n        }\n        let work = Arc::new(Mutex::new(DWork::new("
+   }
+  ],
+  "runs": [
+   "fast",
+   "model",
+   "pointers",
+   "pieces"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fast": [
+    "a_pointer_text_with_an_empty_w"
+   ],
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"ew30 ew31 ew32 ew33 ew34 ew35 ew36 ew37 ew38 ew39 ew39 ew38 ew37 ew36 ew35 ew34\")), error_text: None, trace_id: None, kind: None, model: None, user_id: None, session_id: None, na",
+   "crates/core/tests/model.rs:4026:13: seed 5007 cfg Cfg { big_numbers: true, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 1000, writer_heap_bytes: 16000000, ",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked"
+  ],
+  "code_at": "1649d27"
+ }
+]

@@ -17,9 +17,13 @@ const expect = (cond, what) => {
 };
 
 // Review TB1: this suite writes and deletes only inside temp trees it made. A test that runs a real harness script runs
-// it in its OWN copy of bench/ (sandbox(): a fresh mkdtemp tree, data/ and node_modules/ linked in), never in this
-// checkout, where other runs keep their stores. The guard: every entry of this checkout's bench/*/.data that existed
-// before the suite must still be there, the same inode, at its end.
+// it in its OWN copy of bench/ (sandbox(): a fresh mkdtemp tree, node_modules/ linked in), never in this checkout, where
+// other runs keep their stores. The guard: every entry of this checkout's bench/*/.data that existed before the suite
+// must still be there, the same inode, at its end.
+// The data (RB5 gap, 2026-12-04): data/ is not in git, and the sandbox once linked this checkout's data/: on a clean
+// checkout the harness runs had no data/dev and two RB5 checks failed. Each sandbox now makes its OWN data/dev with
+// bench/gen.mjs (75 ms, 3 MB; it needs /usr/share/dict/words, see bench/AGENTS.md "Generated data"): the suite needs no
+// data of the checkout and never writes into it (a harness makes q4-ref.ndjson next to the data it reads).
 const BENCH = import.meta.dirname;
 const realData = () => fs.readdirSync(BENCH).flatMap(h => {
   const d = path.join(BENCH, h, '.data');
@@ -32,7 +36,12 @@ const sandbox = () => {
   fs.mkdirSync(foreign);
   fs.writeFileSync(path.join(foreign, 'sentinel'), 'not this test\'s tree'); // outside the tree: must survive its cleanup
   fs.cpSync(BENCH, path.join(tree, 'bench'), { recursive: true, filter: s => !/\/(\.data|target|\.venv|node_modules)$/.test(s) });
-  for (const n of ['data', 'node_modules']) fs.symlinkSync(path.join(BENCH, '..', n), path.join(tree, n));
+  fs.symlinkSync(path.join(BENCH, '..', 'node_modules'), path.join(tree, 'node_modules'));
+  // The pinned lane's package.json (bench/fair-manifest.mjs plannedVersions reads its LanceDB pin at `begin`).
+  fs.copyFileSync(path.join(BENCH, '..', 'package.json'), path.join(tree, 'package.json'));
+  fs.mkdirSync(path.join(tree, 'data'));
+  const g = spawnSync(process.execPath, [path.join(tree, 'bench', 'gen.mjs'), 'dev', path.join(tree, 'data', 'dev')], { encoding: 'utf8' });
+  if (g.status !== 0) throw new Error(`sandbox: node bench/gen.mjs dev failed (it reads /usr/share/dict/words; on Debian or Ubuntu: apt-get install wamerican): ${g.stderr}`);
   return {
     bench: path.join(tree, 'bench'),
     done(what) {
@@ -341,7 +350,8 @@ const valid = (harness = 'sqlite', { run = 'R', config = 'C' } = {}) => {
     disk_inventory: { contract: disk.DISK_CONTRACT, headline_phase: HEAD, snapshots: [snapFix(HEAD, server), snapFix('after-queries', server)] },
     durability: 'RAM', durability_note: 'the tier and its call', caches_checked: structuredClone(CACHE_FIX[harness]),
     ...(harness === 'lancedb' ? { packages: { '@lancedb/lancedb': PINNED.lancedb } } : {}),
-    runtime: server ? { container: { id: 'cid1', image_ref: PINNED.images?.[harness], image_id: 'sha256:x', repo_digests: ['img@sha256:y'],
+    runtime: server ? { container: { id: 'cid1', image_ref: PINNED.images?.[harness], image_id: 'sha256:x',
+      repo_digests: [`img@${manifest.digestOf(PINNED.images?.[harness]) ?? 'sha256:y'}`],
       memory_bytes: 6442450944, memory_swap_bytes: 6442450944, nano_cpus: 8e9, docker_vm: { id: 'D1' } } }
       : { memory: { ingest_peak_rss_bytes: 1, query_peak_rss_bytes: 1 } },
     fair_run: { run_id: run, config_sha256: config },
@@ -374,6 +384,19 @@ const throwsAny = f => { try { f(); return false; } catch { return true; } };
 // RB3: a gate that accepts no evidence is no gate.
 {
   const cut = (f, h = 'sqlite', c = ctx()) => { const r = valid(h); f(r); return codesOf(r, h, c); };
+  // OO7 (2026-12-05): OpenObserve Q7 may be unsupported only on a data set where no span has an error (truth q7_traces 0:
+  // its schema then has no `error` field and its SQL refuses the filter); anywhere else, or for another engine, refused.
+  const q7u = (h, truth) => cut(r => { r.queries.Q7 = { ok: false, status: 'unsupported', cold_ms: null, warm_ms: [], note: 'not supported: x' }; }, h, ctx({ truth }))
+    .includes('UNSUPPORTED_NOT_ALLOWED_Q7');
+  expect(!q7u('openobserve', { q7_traces: 0 }), '[red on 8138007] OO7: OpenObserve Q7 unsupported where the truth has no Q7 trace (no span has an error) is allowed');
+  expect(q7u('openobserve', { q7_traces: 5 }) && q7u('openobserve', undefined) && q7u('elasticsearch', { q7_traces: 0 }),
+    'CONTROL OO7: refused where the truth has Q7 traces, without a truth, or for another engine');
+  // OO (2026-12-05): the open-source build of OpenObserve v1.2.0 has no streaming_aggregation_enabled in its config answer
+  // (enterprise only): null with build_type opensource passes with the counters and the env; any other build, or true, is refused.
+  const oo = server => cut(r => { r.caches_checked.server = server; }, 'openobserve').includes('NO_CACHE_EVIDENCE');
+  expect(!oo({ streaming_aggregation_enabled: null, build_type: 'opensource' }), '[red on 439afa3] OO: an open-source build without the switch in its answer passes on its counters and env');
+  expect(oo({ streaming_aggregation_enabled: null, build_type: 'enterprise' }) && oo({ streaming_aggregation_enabled: true, build_type: 'opensource' }) && oo({}),
+    'CONTROL OO: no switch in an enterprise build, a switch that is on, or no record: refused');
   expect(cut(r => { r.caches_checked.counters_before_queries = {}; r.caches_checked.counters_after_queries = {}; delete r.caches_checked.container_env; }, 'openobserve').includes('NO_CACHE_EVIDENCE'),
     '[red on 3d3475f] RB3: OpenObserve cache evidence of EMPTY counter objects and no container env is refused');
   expect(cut(r => { delete r.caches_checked.events_after_queries.QueryCacheHits; }, 'clickhouse').includes('NO_CACHE_EVIDENCE'), 'CONTROL RB3: ClickHouse evidence without one of its four cache events is refused');
@@ -405,6 +428,14 @@ const throwsAny = f => { try { f(); return false; } catch { return true; } };
   const ver = (h, f) => cut(f, h, ctx({ versions: PINNED })).includes('VERSION_NOT_PLANNED');
   expect(ver('postgres', r => { r.runtime.container.image_ref = 'postgres:17'; }), '[red on 6d0b7a3] TM2: a Postgres result of an image the pinned plan did not choose is refused');
   expect(ver('lancedb', r => { r.packages['@lancedb/lancedb'] = '0.1.0'; }), '[red on 6d0b7a3] TM2: a LanceDB result of a package the pinned plan did not choose is refused');
+  // PIN (2026-12-04): every server image of both lanes is pinned by its tag AND its digest, and a result must show that
+  // digest among the repo digests of the image that ran.
+  const unpinned = ['pinned', 'latest'].flatMap(l => Object.entries(manifest.plannedVersions(l).images)
+    .filter(([, ref]) => !/^[^@\s]+:[^@\s/]+@sha256:[0-9a-f]{64}$/.test(ref)).map(([h, ref]) => `${l}:${h}=${ref}`));
+  expect(unpinned.length === 0, `[red on bd2685c] PIN: every server image of both lanes is pinned by tag and digest (not: ${unpinned.join(', ') || 'none'})`);
+  expect(ver('clickhouse', r => { r.runtime.container.repo_digests = ['clickhouse/clickhouse-server@sha256:' + '0'.repeat(64)]; }),
+    '[red on bd2685c] PIN: a result whose image has another digest than the pin is refused');
+  expect(!ver('clickhouse', () => {}), 'CONTROL PIN: a result with the pinned image and digest passes');
 }
 
 // The report reads the sizes from the snapshot, one source (RB3).
@@ -426,7 +457,8 @@ const checksOf = (steps, code = 'OK') => steps.flatMap(st => [{ step: `container
 const finishWith = ({ planned, records, results = {}, manifestExtra = {}, opts = { checkConfig: false } }) => {
   const rdir = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-manifest-'));
   fs.writeFileSync(path.join(rdir, 'manifest-p.json'), JSON.stringify({ contract: 'fair-manifest-1', profile: 'p', private: false, run_id: 'R', config_sha256: 'C',
-    inputs: { 'spans.ndjson': { bytes: 100 } }, required_inputs: [], server_lane: LANE, versions: PINNED, planned, ...manifestExtra }));
+    inputs: { 'spans.ndjson': { bytes: 100 } }, required_inputs: [], server_lane: LANE, versions: PINNED, planned,
+    untimed: false, heavy_wrap: null, quiet_gate: { max_load: 12, timed_max_load: 2, min_free_pct: 40 }, ...manifestExtra }));
   fs.writeFileSync(path.join(rdir, 'steps-p.ndjson'), records.map(x => JSON.stringify(x)).join('\n') + '\n');
   for (const [f, r] of Object.entries(results)) fs.writeFileSync(path.join(rdir, f), JSON.stringify(r));
   const env = process.env.FAIR_PART;
@@ -438,7 +470,8 @@ const finishWith = ({ planned, records, results = {}, manifestExtra = {}, opts =
   return m;
 };
 {
-  const ok = { step: 'sqlite:v', run_id: 'R', exit: 0, code: 'OK' };
+  // the step started at a load the gate accepted for a timed run (bench/fair-step.mjs `gate`)
+  const ok = { step: 'sqlite:v', run_id: 'R', exit: 0, code: 'OK', gate: { load: 1.1, free: 70, max_load: 2 } };
   const res = { 'sqlite-v-p.json': valid('sqlite') };
   const noInput = { inputs: {} };
   const clean = finishWith({ planned: ['sqlite:v'], records: [ok, ...checksOf(['sqlite:v'])], results: res, manifestExtra: noInput });
@@ -455,6 +488,21 @@ const finishWith = ({ planned, records, results = {}, manifestExtra = {}, opts =
     `CONTROL manifest: a time-out and a record of another run are failures (got ${JSON.stringify(codes)})`);
   const stale = finishWith({ planned: ['sqlite:v'], records: [ok, ...checksOf(['sqlite:v'])], results: { 'sqlite-v-p.json': valid('sqlite', { run: 'OLD' }) }, manifestExtra: noInput });
   expect(stale?.summary?.publishable === false, 'CONTROL B4: an old result under a new, successful step record is refused');
+  // F1 (review of 926e036): `publishable` knows whether the machine was quiet. A timed run is not publishable with a
+  // heavy-job wrapper (other sessions run), with gate limits other than the defaults, or with a step that started at a
+  // load of 2 or more (Rule 2) or has no gate reading. An untimed run is never publishable anyway (UNTIMED).
+  const quiet = (extra, records = [ok]) => finishWith({ planned: ['sqlite:v'], records: [...records, ...checksOf(['sqlite:v'])], results: res, manifestExtra: { ...noInput, ...extra } });
+  const codesF1 = m => [...(m?.steps?.[0]?.codes ?? []), ...Object.keys(m?.summary?.codes ?? {})];
+  const wrap = quiet({ heavy_wrap: '/x/slot.sh' });
+  expect(wrap?.summary?.publishable === false && codesF1(wrap).includes('HEAVY_WRAP'), `[red on 926e036] F1: a timed run under a heavy-job wrapper is not publishable (HEAVY_WRAP) (got ${JSON.stringify(wrap?.summary?.codes)})`);
+  const loose = quiet({ quiet_gate: { max_load: 12, timed_max_load: 1000, min_free_pct: 40 } });
+  expect(loose?.summary?.publishable === false && codesF1(loose).includes('QUIET_GATE_CHANGED'), `[red on 926e036] F1: a timed run whose gate limit was raised is not publishable (QUIET_GATE_CHANGED) (got ${JSON.stringify(loose?.summary?.codes)})`);
+  const busy = quiet({}, [{ ...ok, gate: { load: 11.9, free: 70, max_load: 12 } }]);
+  expect(busy?.summary?.publishable === false && codesF1(busy).includes('BUSY_AT_START'), `[red on 926e036] F1: a timed step that started at a load of 11.9 is not publishable (BUSY_AT_START) (got ${JSON.stringify(busy?.summary?.codes)})`);
+  const blind = quiet({}, [{ ...ok, gate: undefined }]);
+  expect(blind?.summary?.publishable === false && codesF1(blind).includes('NO_GATE_RECORD'), `[red on 926e036] F1: a timed step with no gate reading is not publishable (NO_GATE_RECORD) (got ${JSON.stringify(blind?.summary?.codes)})`);
+  const untimedBusy = quiet({ untimed: true }, [{ ...ok, gate: { load: 11.9, free: 70, max_load: 12 } }]);
+  expect(!codesF1(untimedBusy).includes('BUSY_AT_START') && codesF1(untimedBusy).includes('UNTIMED'), 'CONTROL F1: an untimed run is judged by UNTIMED alone (no per-step load code)');
 }
 
 // ---- Shell code, with a fake docker on PATH (no Docker is started). ----
@@ -605,8 +653,9 @@ const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs
 {
   const saved = process.env.POSTGRES_IMAGE;
   process.env.POSTGRES_IMAGE = 'postgres:17';
-  expect(manifest.plannedVersions('pinned').images.postgres === 'postgres:18.7', '[new API] TM2: the pinned plan is the pin of postgres/run.sh, whatever the shell says');
-  expect(manifest.plannedVersions('latest').images.postgres === 'postgres:19.0', '[new API] TM2: the latest lane takes its image from bench/lanes/latest.env');
+  // The pins carry a digest since 2026-12-04 (PIN below): compare the tag part.
+  expect(manifest.plannedVersions('pinned').images.postgres?.split('@')[0] === 'postgres:18.7', '[new API] TM2: the pinned plan is the pin of postgres/run.sh, whatever the shell says');
+  expect(manifest.plannedVersions('latest').images.postgres?.split('@')[0] === 'postgres:19.0', '[new API] TM2: the latest lane takes its image from bench/lanes/latest.env');
   if (saved === undefined) delete process.env.POSTGRES_IMAGE; else process.env.POSTGRES_IMAGE = saved;
 }
 
@@ -766,12 +815,16 @@ const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs
 // -shm file), and records that the load process had exited.
 {
   const sb = sandbox();
+  const own = path.join(path.dirname(sb.bench), 'data');
+  expect(!fs.lstatSync(own).isSymbolicLink() && fs.existsSync(path.join(own, 'dev', 'spans.ndjson')),
+    '[red on bd2685c] RB5 gap: the sandbox has its own data/dev made by bench/gen.mjs, not a link to the checkout\'s data/ (a clean checkout has none)');
   const res = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-rb5-'));
-  spawnSync('bash', [path.join(sb.bench, 'sqlite', 'run.sh'), 'dev', 'fts5-os'], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, RESULTS: res, FAIR_RUN_ID: '' } });
+  const h = spawnSync('bash', [path.join(sb.bench, 'sqlite', 'run.sh'), 'dev', 'fts5-os'], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, RESULTS: res, FAIR_RUN_ID: '' } });
   sb.done('RB5');
   const f = path.join(res, 'sqlite-fts5-os-dev.json');
   const r = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null;
   const head = r?.disk_inventory?.snapshots?.[0];
+  expect(h.status === 0 && !!r, `[red on bd2685c, clean checkout] RB5: the SQLite harness ran on the sandbox's dev data (exit ${h.status}${h.status ? `, ${(h.stderr ?? '').trim().split('\n').pop()}` : ''})`);
   expect(!!head && !head.folder_file_bytes.by_kind?.wal, `RB5: the SQLite headline is measured with the connection closed (wal kind: ${JSON.stringify(head?.folder_file_bytes.by_kind?.wal ?? null)})`);
   expect(head?.lifecycle?.load_process === 'exited', 'RB5: the headline records that the load process had exited');
   fs.rmSync(res, { recursive: true, force: true });
@@ -842,6 +895,211 @@ const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs
   if (code === 'still running') { try { sup.kill('SIGKILL'); } catch {} if (leader > 0) try { process.kill(-leader, 'SIGKILL'); } catch {} }
   try { process.kill(sentinel.pid, 'SIGKILL'); } catch {}
   fs.rmSync(tmp, { recursive: true, force: true });
+}
+
+// QG (2026-12-04, Anurag: "the laptop must never hang"): no step starts an engine or a load while the 1-minute load is
+// 12 or more or the free memory 40% or less (bench/fair-quiet.mjs). The real bench/run-fair.sh runs in a sandbox, with
+// stubs first on PATH: sysctl and memory_pressure (the readings), pmset (AC), docker (off: the nodocker part), cargo
+// and uv (the builds pass at once). The step is the real SQLite harness on the sandbox's dev data.
+{
+  const quiet = await import('./fair-quiet.mjs');
+  expect(quiet.parseLoad('{ 40.36 22.38 19.76 }\n') === 40.36 && quiet.parseLoad('') === null, '[new API] QG: the 1-minute load of `sysctl -n vm.loadavg`');
+  expect(quiet.parseFree('Pageouts: 1\n\nSystem-wide memory free percentage: 72%\n') === 72 && quiet.parseFree('x') === null, '[new API] QG: the free memory of `memory_pressure`');
+  const lim = { maxLoad: 12, minFree: 40, pollMs: 0, maxWaitMs: 1000 };
+  expect(quiet.isQuiet({ load: 11.9, free: 41 }, lim) && !quiet.isQuiet({ load: 12, free: 72 }, lim) && !quiet.isQuiet({ load: 1, free: 40 }, lim)
+    && !quiet.isQuiet({ load: null, free: 72 }, lim) && !quiet.isQuiet({ load: 1, free: null }, lim), '[new API] QG: quiet = load < 12 and free > 40%; a value not read is not quiet');
+  const seq = [{ load: 1, free: 30 }, { load: 1, free: 30 }, { load: 1, free: 70 }];
+  let t = 0, i = 0;
+  const lines = [];
+  const w = await quiet.waitQuiet({ lim: { ...lim, pollMs: 30_000, maxWaitMs: 1_800_000 }, reader: () => seq[Math.min(i++, 2)], sleep: async ms => { t += ms; }, now: () => t, log: l => lines.push(l) });
+  expect(w.quiet && w.checks === 3 && lines.filter(l => l.startsWith('waiting')).length === 2, `[new API] QG: low free memory alone makes the gate wait (checks ${w.checks})`);
+  t = 0;
+  const g = await quiet.waitQuiet({ lim: { ...lim, pollMs: 30_000, maxWaitMs: 1_800_000 }, reader: () => ({ load: 40, free: 70 }), sleep: async ms => { t += ms; }, now: () => t });
+  expect(!g.quiet && g.waited_ms >= 1_800_000, '[new API] QG: the gate gives up after its max wait');
+
+  // The real bench/run-fair.sh in a sandbox, with stub commands first on PATH. Default stubs: AC power, Docker off, the
+  // builds pass, memory 72% free, and the load: the n-th reading of `sysctl -n vm.loadavg` is loads[n-1], the last one
+  // again after the list. The runner reads it: 1 its "Load now" line, 2 the gate before the slot, 3 the step's start
+  // line, 4 the gate inside the slot, then again for the next step.
+  // results: (sandbox tree) => the RESULTS to give, or null to give none (default: a fresh temp folder).
+  const runFair = ({ loads = [1], part = 'nodocker', only = 'sqlite:fts5-os', stubs: extra = {}, env = {}, results } = {}) => {
+    const sb = sandbox();
+    // The runner asks for the installed packages (node_modules/@duckdb/node-api); the SQLite harness needs none of them,
+    // so the sandbox gets an empty stand-in, and the test also runs before `pnpm install`.
+    const nm = path.join(path.dirname(sb.bench), 'node_modules');
+    fs.unlinkSync(nm);
+    fs.mkdirSync(path.join(nm, '@duckdb', 'node-api'), { recursive: true });
+    const stubs = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-qg-stubs-'));
+    const res = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-qg-res-'));
+    fs.writeFileSync(path.join(stubs, 'loads'), loads.join('\n') + '\n');
+    const all = {
+      sysctl: `if [ "$1 $2" = "-n vm.loadavg" ]; then echo x >> "${stubs}/load-reads"; n=$(wc -l < "${stubs}/load-reads")
+  v=$(sed -n "\${n}p" "${stubs}/loads"); [ -n "$v" ] || v=$(tail -1 "${stubs}/loads"); echo "{ $v $v $v }"
+else exec /usr/sbin/sysctl "$@"; fi`,
+      memory_pressure: 'echo "System-wide memory free percentage: 72%"',
+      pmset: 'echo "Now drawing from \'AC Power\'"',
+      docker: 'exit 1', cargo: 'exit 0', uv: 'exit 0', ...extra,
+      // a wrapper whose own shell puts another `node` first on PATH (as ~/.zshenv did under slot.sh)
+      wrap: `PATH="${stubs}/shadow:$PATH"; export PATH; "$@"`,
+    };
+    fs.mkdirSync(path.join(stubs, 'shadow'));
+    fs.writeFileSync(path.join(stubs, 'shadow', 'node'), `#!/bin/sh\necho "$*" >> "${stubs}/shadow-node.calls"\nexec "${process.execPath}" "$@"\n`);
+    fs.chmodSync(path.join(stubs, 'shadow', 'node'), 0o755);
+    for (const [n, body] of Object.entries(all)) { fs.writeFileSync(path.join(stubs, n), `#!/bin/sh\necho "$*" >> "${stubs}/${n}.calls"\n${body}\n`); fs.chmodSync(path.join(stubs, n), 0o755); }
+    const tree = path.dirname(sb.bench);
+    const given = results === undefined ? res : results(tree);
+    // The shell that starts this suite may have run settings of its own: none of them reaches a sandbox run unless given.
+    const inherited = { ...process.env };
+    for (const k of ['FAIR_UNTIMED', 'FAIR_MAX_LOAD', 'FAIR_TIMED_MAX_LOAD', 'FAIR_MIN_FREE', 'KEEP_STORES', 'LANE', 'SERVER_MEM', 'SERVER_CPUS', 'STEP_SECONDS']) delete inherited[k];
+    const runEnv = { ...inherited, PATH: `${stubs}:${process.env.PATH}`, RESULTS: given, ONLY: only, FAIR_QUIET_POLL: '0.2', FAIR_QUIET_MAX_WAIT: '60', FAIR_HEAVY_WRAP: '',
+      ...(env.FAIR_HEAVY_WRAP === 'stub' ? { ...env, FAIR_HEAVY_WRAP: path.join(stubs, 'wrap') } : env) };
+    if (given === null) delete runEnv.RESULTS;
+    const r = spawnSync('sh', [path.join(sb.bench, 'run-fair.sh'), 'dev', part], { encoding: 'utf8', timeout: 180_000, env: runEnv });
+    const inResults = fs.existsSync(path.join(tree, 'results')) && fs.readdirSync(path.join(tree, 'results'), { recursive: true }).some(f => String(f).endsWith(`${only.replace(':', '-')}-dev.json`));
+    const log = fs.existsSync(path.join(res, 'run-dev.log')) ? fs.readFileSync(path.join(res, 'run-dev.log'), 'utf8') : '';
+    const [h, v] = only.split(':');
+    const ran = fs.existsSync(path.join(res, `${h}-${v}-dev.json`));
+    const calls = n => (fs.existsSync(path.join(stubs, `${n}.calls`)) ? fs.readFileSync(path.join(stubs, `${n}.calls`), 'utf8') : '');
+    const mf = path.join(res, `manifest-dev-${part}.json`);
+    const manifestAfter = fs.existsSync(mf) ? JSON.parse(fs.readFileSync(mf, 'utf8')) : null;
+    const dockerCalls = calls('docker');
+    const wrapped = calls('wrap');
+    const shadowNode = calls('shadow-node');
+    sb.done('QG');
+    fs.rmSync(stubs, { recursive: true, force: true });
+    fs.rmSync(res, { recursive: true, force: true });
+    return { status: r.status, stderr: r.stderr, log, ran, inResults, dockerCalls, wrapped, shadowNode, manifest: manifestAfter, start: log.indexOf(`=== ${only} | start`), waits: log.split('\n').filter(l => l.includes(`waiting before ${only}`)).length };
+  };
+  const ctl = runFair({ env: { FAIR_HEAVY_WRAP: 'stub' } });
+  expect(ctl.ran && ctl.start >= 0, `CONTROL QG: a quiet machine: the step runs (exit ${ctl.status})`);
+  expect(/fair-step\.mjs .*--step sqlite:fts5-os/.test(ctl.wrapped) && /(^| )cargo build --release -p magpie-bench$/m.test(ctl.wrapped),
+    '[new API] FAIR_HEAVY_WRAP: each build and the step\'s supervisor run under the given command (a heavy-job slot), and the step still runs');
+  expect(ctl.manifest?.steps?.[0]?.gate?.load === 1 && Object.keys(ctl.manifest?.summary?.codes ?? {}).includes('HEAVY_WRAP') && ctl.manifest?.summary?.publishable === false,
+    `[red on 926e036] F1: the real runner writes the gate's reading into the step record (load ${ctl.manifest?.steps?.[0]?.gate?.load}) and a run under a wrapper is not publishable (codes ${JSON.stringify(ctl.manifest?.summary?.codes)})`);
+  const timedHigh = runFair({ loads: [1, 1, 1, 3], env: { FAIR_QUIET_MAX_WAIT: '1' } });
+  expect(!timedHigh.ran && /NOT QUIET before sqlite:fts5-os/.test(timedHigh.log),
+    `[red on 926e036] F1: a timed run waits for a load under 2 (Rule 2), not 12: at a load of 3 the step never starts (result written ${timedHigh.ran})`);
+  const untimedHigh = runFair({ loads: [3], env: { FAIR_UNTIMED: '1' } });
+  expect(untimedHigh.ran, `CONTROL F1: an untimed check of answers still starts at a load of 3 (its limit is 12) (exit ${untimedHigh.status})`);
+  expect(ctl.ran && ctl.shadowNode === '', `[red on 055a2be] FAIR_HEAVY_WRAP: a wrapper that changes PATH does not change the step's tools: the runner's node runs it (the other node ran ${ctl.shadowNode.split('\n').filter(Boolean).length} times)`);
+  // Readings 1 to 3 busy: the "Load now" line and two checks of the first gate; then quiet.
+  const busy = runFair({ loads: [40, 40, 40, 1] });
+  expect(busy.waits >= 1 && busy.start > busy.log.lastIndexOf(`waiting before sqlite:fts5-os`) && busy.ran,
+    `[red on bd2685c] QG: a load of 40 makes the runner wait before the step, then the step runs (waits ${busy.waits}, step started ${busy.start >= 0})`);
+  const never = runFair({ loads: [40], env: { FAIR_QUIET_MAX_WAIT: '1' } });
+  expect(never.status !== 0 && never.start === -1 && !never.ran && /NOT QUIET before sqlite:fts5-os/.test(never.log),
+    `[red on bd2685c] QG: a machine that stays busy past the max wait: the run stops before the step, no engine started (exit ${never.status}, step started ${never.start >= 0})`);
+
+  // QG2: quiet at the first check, busy inside the heavy-job slot (a slot came free minutes later, under another load):
+  // the gate inside the slot waits, gives up, and the step never starts.
+  const late = runFair({ loads: [1, 1, 1, 40], env: { FAIR_QUIET_MAX_WAIT: '1', FAIR_HEAVY_WRAP: 'stub' } });
+  expect(late.status !== 0 && !late.ran && /NOT QUIET before sqlite:fts5-os/.test(late.log) && /sqlite:fts5-os did not start/.test(late.log),
+    `[red on a0fe871] QG2: a load of 40 read again inside the slot, just before the step: the step never starts and the run stops (exit ${late.status}, result written ${late.ran})`);
+
+  // UT (2026-12-05): the in-process part refuses a running Docker (its VM takes RAM and CPU), unless FAIR_UNTIMED=1: an
+  // untimed check of answers, which the manifest records and never calls publishable (code UNTIMED).
+  const dockerUp = 'case "$1" in info|version) echo up; exit 0 ;; *) exit 1 ;; esac';
+  const refused = runFair({ stubs: { docker: dockerUp } });
+  expect(refused.status === 2 && !refused.ran, `CONTROL UT: Docker on: the in-process part is refused (exit ${refused.status})`);
+  const untimed = runFair({ stubs: { docker: dockerUp }, env: { FAIR_UNTIMED: '1' } });
+  expect(untimed.ran && untimed.manifest?.untimed === true && untimed.manifest?.summary?.publishable === false && 'UNTIMED' in (untimed.manifest?.summary?.codes ?? {}),
+    `[new API] UT: FAIR_UNTIMED=1 with Docker on: the step runs, and the manifest says untimed and NOT publishable (codes ${JSON.stringify(untimed.manifest?.summary?.codes ?? null)})`);
+  expect(ctl.manifest?.untimed === false && !('UNTIMED' in (ctl.manifest?.summary?.codes ?? {})), 'CONTROL UT: a run without the flag is not marked untimed');
+
+  // F3 (review of 926e036): an untimed run never writes into results/: there its files would replace timed ones of the
+  // same name, and bench/report.mjs reads no manifest. FAIR_UNTIMED=1 without RESULTS, or with RESULTS under results/
+  // (also through ..), is refused before any step; a RESULTS outside results/ runs (CONTROL: UT above).
+  const unRes = runFair({ env: { FAIR_UNTIMED: '1' }, results: () => null });
+  expect(unRes.status === 2 && !unRes.inResults && /FAIR_UNTIMED=1 needs RESULTS/.test(unRes.stderr),
+    `[red on 926e036] F3: FAIR_UNTIMED=1 with no RESULTS is refused, nothing written into results/ (exit ${unRes.status}, a result in results/: ${unRes.inResults})`);
+  const inRes = runFair({ env: { FAIR_UNTIMED: '1' }, results: tree => path.join(tree, 'bench', '..', 'results', 'fair-untimed') });
+  expect(inRes.status === 2 && !inRes.inResults && /is under results\//.test(inRes.stderr),
+    `[red on 926e036] F3: FAIR_UNTIMED=1 with RESULTS under results/ (through ..) is refused (exit ${inRes.status}, a result in results/: ${inRes.inResults})`);
+
+  // IMG (2026-12-04): a step never pulls. Every image of the plan must be on the run's Docker before the first step; a
+  // pull hung on Docker's credential helper that day. A stub Docker: up, one daemon, a VM large enough for the lane, and
+  // `image inspect` as given; every other call fails (a step that starts fails at its `docker run`).
+  const fakeDockerUp = (inspect, ps = '') => `case "$1 $2" in
+  "context inspect") echo "unix:///nonexistent/fair-test.sock" ;;
+  "info -f") case "$3" in *NCPU*) echo "10 17179869184" ;; *) echo FAIR-TEST-DAEMON ;; esac ;;
+  "image inspect") exit ${inspect} ;;
+  "ps -q") ${ps === 'fail' ? 'exit 1' : `printf '%s' '${ps}'`} ;;
+  *) exit 1 ;;
+esac`;
+  // F1 (review of 926e036): a timed docker part needs Docker to itself: another container running, or a `docker ps` that
+  // fails, stops it before the first step; an untimed check of answers may share Docker.
+  const busyDocker = runFair({ part: 'docker', only: 'clickhouse:textindex-pos', stubs: { docker: fakeDockerUp(0, 'abc123def456') } });
+  expect(busyDocker.status === 2 && busyDocker.start === -1 && !/^run /m.test(busyDocker.dockerCalls) && /other container\(s\) run on this Docker/.test(busyDocker.stderr),
+    `[red on 926e036] F1: another container on Docker stops a timed docker part before its first step (exit ${busyDocker.status}, step started ${busyDocker.start >= 0})`);
+  const psFails = runFair({ part: 'docker', only: 'clickhouse:textindex-pos', stubs: { docker: fakeDockerUp(0, 'fail') } });
+  expect(psFails.status === 2 && psFails.start === -1, `[red on 926e036] F1: a docker ps that fails stops a timed docker part (exit ${psFails.status})`);
+  const sharedUntimed = runFair({ part: 'docker', only: 'clickhouse:textindex-pos', stubs: { docker: fakeDockerUp(0, 'abc123def456') }, env: { FAIR_UNTIMED: '1' } });
+  expect(sharedUntimed.start >= 0, `CONTROL F1: an untimed docker part may share Docker (step started ${sharedUntimed.start >= 0})`);
+  const noImg = runFair({ part: 'docker', only: 'clickhouse:textindex-pos', stubs: { docker: fakeDockerUp(1) } });
+  expect(noImg.status === 2 && noImg.start === -1 && !/^run /m.test(noImg.dockerCalls) && /clickhouse\/clickhouse-server:[^ ]* is not on this Docker/.test(noImg.stderr),
+    `[red on bd2685c] IMG: an image of the plan that is not on Docker stops the run before the first step, nothing pulled or run (exit ${noImg.status}, step started ${noImg.start >= 0})`);
+  const img = runFair({ part: 'docker', only: 'clickhouse:textindex-pos', stubs: { docker: fakeDockerUp(0) } });
+  expect(img.start >= 0 && /^image inspect clickhouse\/clickhouse-server:/m.test(img.dockerCalls), `CONTROL IMG: with the image there, the step starts (step started ${img.start >= 0})`);
+}
+
+// F2 (review of 926e036): the Quickwit wait after each start (bench/quickwit/wait.mjs) must see an empty searcher pool. A
+// fake Quickwit answers the count of all spans at once (Quickwit answers it from split metadata, without the pool) and
+// fails the count with a start time after all data (it assigns jobs) with "no available searcher nodes" for the first 3
+// tries. The wait returns only after the pool answered, through its CLI as bench/quickwit/run.sh calls it.
+{
+  const { AFTER_ALL_DATA } = await import('./quickwit/wait.mjs');
+  const http = await import('node:http');
+  const fake = poolFailures => {
+    const seen = { count: 0, pool: 0 };
+    const srv = http.createServer((req, res) => {
+      let b = '';
+      req.on('data', d => (b += d));
+      req.on('end', () => {
+        const body = JSON.parse(b || '{}');
+        if (body.start_timestamp === AFTER_ALL_DATA) {
+          if (seen.pool++ < poolFailures) { res.statusCode = 500; res.end(JSON.stringify({ message: 'internal error: `failed to assign search jobs: there are no available searcher nodes in the cluster`' })); }
+          else res.end(JSON.stringify({ num_hits: 0, hits: [] }));
+        } else { seen.count++; res.end(JSON.stringify({ num_hits: 7, hits: [] })); }
+      });
+    });
+    return new Promise(r => srv.listen(0, '127.0.0.1', () => r({ srv, seen, base: `http://127.0.0.1:${srv.address().port}` })));
+  };
+  const cli = (base, want, timeout) => new Promise(r => {
+    const c = spawn(process.execPath, [path.join(import.meta.dirname, 'quickwit', 'wait.mjs'), base, String(want), String(timeout)], { stdio: 'ignore' });
+    c.on('exit', code => r(code));
+  });
+  const a = await fake(3);
+  const code = await cli(a.base, 7, 20);
+  a.srv.close();
+  expect(code === 0 && a.seen.pool === 4, `[new API, planted: red without step 2] F2: the Quickwit wait returns only after the searcher pool answered (exit ${code}, pool tries ${a.seen.pool}, want 4)`);
+  const b = await fake(1e9);
+  const never = await cli(b.base, 7, 1);
+  b.srv.close();
+  expect(never === 1 && b.seen.count >= 1, `[new API] F2: a pool that never answers: the wait fails after its time (exit ${never})`);
+  const c = await fake(0);
+  const wrong = await cli(c.base, 8, 1);
+  c.srv.close();
+  expect(wrong === 1 && c.seen.pool === 0, `CONTROL F2: a count that is not the truth's: the wait fails at step 1 (exit ${wrong}, pool tries ${c.seen.pool})`);
+  const qw = fs.readFileSync(path.join(import.meta.dirname, 'quickwit', 'run.sh'), 'utf8');
+  expect(/fair_rest "\$DIR" "\$CID"\nwait_ready\nwait_searchable/.test(qw) && /wait_searchable\(\) \{ node "\$DIR\/wait\.mjs"/.test(qw),
+    'F2: bench/quickwit/run.sh runs the wait (wait.mjs) after the restart of the at-rest step');
+}
+
+// GW (2026-12-05): the legacy size walk of a RUNNING server's folder (fair.pathBytes; GreptimeDB uses it now) must not
+// crash when the server deletes files during the walk: GreptimeDB's own walk stopped its dev step with ENOENT. Another
+// process deletes and makes again 40 folders of 10 files in a loop (it ends by itself after 6 s; lessons: a test's
+// helper never outlives it) while the test walks for 3 s. Measured on 2026-12-05: the old helper crashed after 40 walks,
+// GreptimeDB's walk after 5.
+{
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-gw-'));
+  for (let d = 0; d < 40; d++) { fs.mkdirSync(path.join(root, `d${d}`)); for (let i = 0; i < 10; i++) fs.writeFileSync(path.join(root, `d${d}`, `f${i}`), 'x'); }
+  const churn = spawn(process.execPath, ['-e', `const fs=require('fs'),p=require('path');const end=Date.now()+6000;while(Date.now()<end){for(let d=0;d<40;d++){const D=p.join(${JSON.stringify(root)},'d'+d);fs.rmSync(D,{recursive:true,force:true});fs.mkdirSync(D);for(let i=0;i<10;i++)fs.writeFileSync(p.join(D,'f'+i),'x')}}`], { stdio: 'ignore' });
+  await new Promise(r => setTimeout(r, 300));
+  let walks = 0, err = null;
+  for (const t0 = Date.now(); Date.now() - t0 < 3000; walks++) { try { fair.pathBytes(root); } catch (e) { err = e.code ?? String(e); break; } }
+  try { churn.kill('SIGKILL'); } catch {}
+  expect(err === null && walks > 20, `[red on 73deaea] GW: the legacy walk of a folder whose files are deleted during it does not crash (${walks} walks, ${err ? `error ${err}` : 'no error'})`);
+  fs.rmSync(root, { recursive: true, force: true });
 }
 
 // M4 (first round): begin refuses to start when an input the plan reads is not there yet.

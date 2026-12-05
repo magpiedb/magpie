@@ -9,7 +9,7 @@ case "$VARIANT" in default|best_compression) ;; *) echo "unknown variant $VARIAN
 case "$PROFILE" in ''|*[!A-Za-z0-9_-]*) echo "bad profile $PROFILE" >&2; exit 1 ;; esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lane.sh"
-IMAGE=${ELASTICSEARCH_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:9.5.7}
+IMAGE=${ELASTICSEARCH_IMAGE:-docker.elastic.co/elasticsearch/elasticsearch:9.5.7@sha256:8aa3b18f6a26880f4c2fa1ffb37a48213e201b0b6a1a47412c66b1f5d533de91}
 MIB=$(lane_mib)
 HEAP=$((MIB / 2))m   # heap = half of the lane memory, the rest for Lucene's OS file cache (as before)
 export IMAGE HEAP

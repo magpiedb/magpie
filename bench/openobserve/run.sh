@@ -6,7 +6,7 @@ set -euo pipefail
 PROFILE=${1:?profile}; VARIANT=${2:-fts}
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lane.sh"
-IMAGE=${OPENOBSERVE_IMAGE:-public.ecr.aws/zinclabs/openobserve:v1.2.0}
+IMAGE=${OPENOBSERVE_IMAGE:-public.ecr.aws/zinclabs/openobserve:v1.2.0@sha256:896361d533cac56ef346d940b1ddd6664e04d5f9606bd80b4a2e28069a33020e}
 # One store per variant (bench/fair-disk.mjs variantPaths) = ZO_DATA_DIR (wal/, stream/, db/, cache/, tmp/, mmdb/ below it by
 # default). State file and lane record are siblings, outside it. The server logs to stdout (ZO_LOG_FILE_DIR empty).
 export IMAGE

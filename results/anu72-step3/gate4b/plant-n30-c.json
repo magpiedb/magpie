@@ -1,0 +1,66 @@
+[
+ {
+  "step": "gate 4b",
+  "n": "N30",
+  "bug": "the preflight opens the column to learn its counts (the review of D196: an opener in the preflight)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    Ok(Some(Look { handle: Some(h), bytes: READER_BYTES + ib + vb, work: 64 + iw + vw, codec, cardinality: card }))",
+    "planted": "    let _ = h.open()?;\n    Ok(Some(Look { handle: Some(h), bytes: READER_BYTES + ib + vb, work: 64 + iw + vw, codec, cardinality: card }))"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "alloc_cols",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc_cols": [
+    "the_preflight_and_the_open_of_a_kept_column"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc_cols.rs:102:13: segment 0 started_at: the preflight allocated 13104 bytes, over its reservation 8192 (it must not open the column)"
+  ],
+  "code_at": "e9a04c4"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N31",
+  "bug": "the blocks of a blockwise-linear column guessed from its compressed bytes (bytes / 4,000; the review of D196)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "            let blocks = rows.div_ceil(512);\n            Some((2 * blocks as usize * BLOCK_BYTES, blocks, 2))",
+    "planted": "            let _ = rows;\n            let blocks = (end - at) as u64 / 4_000;\n            Some((2 * blocks as usize * BLOCK_BYTES, blocks, 2))"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "alloc_cols",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "alloc_cols": [
+    "the_preflight_and_the_open_of_a_kept_column"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/alloc_cols.rs:108:13: segment 0 started_at: the open allocated 9152 bytes, over its estimate 3200"
+  ],
+  "code_at": "e9a04c4"
+ }
+]

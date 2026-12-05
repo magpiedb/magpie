@@ -1,0 +1,171 @@
+[
+ {
+  "step": "gate 4b",
+  "n": "N33",
+  "bug": "no prune in the direct path (the parts of gone segments stay until pressure)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if let Some(s) = scoring.searcher() {\n            self.state.reader.prune(s);\n        }",
+    "planted": "        let _ = scoring.searcher();"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "alloc_cols",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "an_old_query_across_a_merge_and_a_late_part"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:767:5: 4 kept column parts for 2 segments: the parts of the gone segments were swept"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N34",
+  "bug": "a missing positions slice of an unused text field taken as damage",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    Ok(Some(PosPart { lease, slices: [composite.open_read(fs.input), composite.open_read(fs.output)] }))",
+    "planted": "    let need = |f| composite.open_read(f).ok_or_else(|| internal(\"a text field with no positions\")).map(Some);\n    Ok(Some(PosPart { lease, slices: [need(fs.input)?, need(fs.output)?] }))"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "alloc_cols",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "a_number_with_no_live_owner_is_an_error",
+    "escape_variants_han_thai_and_long_words_in_the_direct_test",
+    "segments_with_input_only_and_output_only"
+   ],
+   "model": [
+    "model_cut"
+   ],
+   "alloc": [
+    "the_temporaries_are_reserved"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:559:5: the scan: Err(\"index: Internal error: 'io: the store is damaged: piece 1 of the input of span \\\"a\\\" of trace \\\"t\\\" has no live owner in its trace and hour'\") Err(\"index: Internal error: 'io: the store is damaged: piece 1 of the input of spa",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"o0a2w37 o0a2w38 o0a2w39 o0q3w0 o0q3w1 o0q3w2\")), error_text: None, trace_id: Some(\"o0\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, envi",
+   "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"see\\\\nRefund policy\")), error_text: None, trace_id: Some(\"e0\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None,",
+   "crates/core/tests/model.rs:3764:9: seed 5001 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 61000000, ",
+   "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
+   "Error: Index(InternalError(\"the fast search: a text field with no positions\"))"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4b",
+  "n": "N35",
+  "bug": "the check of a recipe builds the kept columns (a store with no pieces would make parts)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    if let Some(c) = state.peek::<Cols>(seg.segment_id(), COLS) {",
+    "planted": "    if let Some(c) = cols_of(&Ask::new(state), state, seg, &mut crate::prim::Tank::free())? {"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "alloc_cols",
+   "prim"
+  ],
+  "caught": true,
+  "caught_by": {
+   "narrow": [
+    "k_t_and_a_time_range",
+    "no_pieces_and_the_joins_of_a_trace_query",
+    "the_fuel"
+   ],
+   "fast": [
+    "the_fast_search_answers_as_the_scan_and_the_control"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/narrow.rs:482:5: assertion `left == right` failed: a store with no pieces",
+   "crates/core/tests/narrow.rs:355:9: Some(1002) Some(1005): a VALUE of started_at for each of the 8 candidates: [] []",
+   "crates/core/tests/narrow.rs:393:9: 0: every cursor was paid before it was opened: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 8, 5, 3, 5, 0, 31, 18, 0, 40264, 0, 8, 0] []",
+   "crates/core/tests/fast.rs:155:5: assertion `left == right` failed: a store with no pieces searches as before"
+  ],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4b",
+  "n": "V3",
+  "bug": "MUST PASS: the fuel with no end",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "pub(crate) const FUEL: u64 = 1_000_000;",
+    "planted": "pub(crate) const FUEL: u64 = u64::MAX / 4;"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "alloc_cols",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "933709e"
+ },
+ {
+  "step": "gate 4b",
+  "n": "V5",
+  "bug": "MUST PASS: the direct path whatever the length of the shortest key (T = u32::MAX)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "pub(crate) const NARROW: u32 = 1_024;",
+    "planted": "pub(crate) const NARROW: u32 = u32::MAX;"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "model",
+   "fast",
+   "alloc",
+   "alloc_cols",
+   "prim"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "933709e"
+ }
+]

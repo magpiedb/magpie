@@ -1,0 +1,11 @@
+# The same list on the merge BEFORE the two test fixes: what failed, and why (see F88).
+test killed_writer_restarts_from_bucket ... FAILED
+---- killed_writer_restarts_from_bucket ----
+the refusal does not say why: killed-w2 ended (exit status: 2): magpie-server: --s3-upload-interval must be at most half of --s3-lease
+Run `magpie-server --help` for every flag.
+test an_error_of_the_service_shows_no_url_and_no_key_id ... FAILED
+---- an_error_of_the_service_shows_no_url_and_no_key_id ----
+lastError is "cleanup: S3 request failed (LIST probe): no permission, HTTP 403 InvalidAccessKeyId"; expected it to hold "S3 request failed (LIST manifest): no permission, HTTP 403 InvalidAccessKeyId"
+test result: FAILED. 23 passed; 2 failed: killed_writer_restarts_from_bucket, an_error_of_the_service_shows_no_url_and_no_key_id
+error: test failed, to rerun pass `-p magpie-server --test s3`
+test result: FAILED. 23 passed; 2 failed: killed_writer_restarts_from_bucket, an_error_of_the_service_shows_no_url_and_no_key_id

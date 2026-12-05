@@ -1,0 +1,40 @@
+{
+  "billedRequests": 66,
+  "failed": 0,
+  "notRun": 0,
+  "passed": 1,
+  "service": "a bucket that was there before, on AWS (region us-east-1)",
+  "tests": [
+    {
+      "counts": {
+        "refused": 1,
+        "saidTooSlow": 1
+      },
+      "result": "ok",
+      "seconds": 27,
+      "test": "a_reader_that_refreshes_too_slowly_does_not_start"
+    }
+  ],
+  "timeScale": 4,
+  "what": "crates/server/tests/s3.rs",
+  "wire": {
+    "delete": 0,
+    "deleteBatches": 2,
+    "failed": 2,
+    "get": 30,
+    "head": 0,
+    "list": 10,
+    "multipartCalls": 0,
+    "multipartParts": 0,
+    "other": 0,
+    "put": 26
+  },
+  "ok": true,
+  "keyCheck": true,
+  "cleanup": {
+    "nothingLeft": true,
+    "deleted": 22
+  },
+  "awsCliCalls": 19,
+  "crashKills": 20
+}

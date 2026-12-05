@@ -56,6 +56,7 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 | queries, sums, scores, the tokenizer | `crates/core/AGENTS.md`, then `crates/core/docs/agent-queries.md` |
 | pieces (ANU-72) | `crates/core/AGENTS.md`, then `crates/core/docs/agent-pieces.md` |
 | the server | `crates/server/AGENTS.md` |
+| the web viewer (`web/viewer/`, its build in `crates/server/viewer/`) | `crates/server/AGENTS.md`, section "The viewer" |
 | S3 | `crates/s3/AGENTS.md` |
 | Node, Python, Mastra, `testdata/` | `bindings/AGENTS.md` |
 | benchmarks, data sets, results | `bench/AGENTS.md` |
@@ -93,9 +94,10 @@ All commands: `docs/agents/commands.md`.
 
 ```
 crates/core/        the engine
-crates/server/      magpie-server
+crates/server/      magpie-server (viewer/: the built web viewer, committed)
 crates/s3/          magpie-s3
 bindings/           Node, Python, Mastra
+web/viewer/         the web viewer of magpie-server (React, Vite; pnpm)
 bench/              benchmarks, data sets
 stress/             stress tests
 results/            raw result files. Never edit by hand.

@@ -1,0 +1,374 @@
+{
+  "billedRequests": 25267,
+  "failed": 0,
+  "notRun": 0,
+  "passed": 25,
+  "service": "a bucket that was there before, on the service of S3_TEST_ENDPOINT",
+  "tests": [
+    {
+      "counts": {
+        "refused": 5
+      },
+      "result": "ok",
+      "seconds": 1,
+      "test": "prepare_changes_nothing_for_a_store_it_refuses"
+    },
+    {
+      "counts": {},
+      "result": "ok",
+      "seconds": 0,
+      "test": "restore_refuses_before_the_first_byte"
+    },
+    {
+      "counts": {
+        "spans": 3
+      },
+      "result": "ok",
+      "seconds": 0,
+      "test": "a_reader_keeps_its_manifest_and_says_why"
+    },
+    {
+      "counts": {
+        "steps": 11
+      },
+      "result": "ok",
+      "seconds": 0,
+      "test": "a_restore_keeps_its_mark_until_the_store_is_whole"
+    },
+    {
+      "counts": {
+        "spans_in_the_download": 52
+      },
+      "result": "ok",
+      "seconds": 1,
+      "test": "a_download_needs_the_folder"
+    },
+    {
+      "counts": {
+        "cursorPagesChecked": 2,
+        "deleteFiles": 180,
+        "gcRuns": 36,
+        "manifests": 67,
+        "manifestsAudited": 66,
+        "objectsNamed": 804,
+        "readerStatesSeen": 19,
+        "store": {
+          "spans": 721,
+          "traces": 177,
+          "tracesReadWhole": 177
+        },
+        "uploads": 67,
+        "writes": 425
+      },
+      "result": "ok",
+      "seconds": 11,
+      "test": "writer_and_reader_agree"
+    },
+    {
+      "counts": {
+        "accepted": 190,
+        "inNewestManifest": 160,
+        "lost": 30,
+        "reportedUploadedBeforeKill": 160,
+        "store": {
+          "spans": 279,
+          "traces": 71,
+          "tracesReadWhole": 71
+        }
+      },
+      "result": "ok",
+      "seconds": 9,
+      "test": "killed_writer_restarts_from_bucket"
+    },
+    {
+      "counts": {
+        "epochs": [
+          1,
+          2
+        ],
+        "leaseRenewalsWhileIdle": 3,
+        "writes": 100
+      },
+      "result": "ok",
+      "seconds": 11,
+      "test": "second_writer_is_refused_then_takes_over"
+    },
+    {
+      "counts": {
+        "store": {
+          "spans": 196,
+          "traces": 49,
+          "tracesReadWhole": 49
+        },
+        "writes": 120
+      },
+      "result": "ok",
+      "seconds": 4,
+      "test": "a_folder_and_its_bucket"
+    },
+    {
+      "counts": {
+        "answersOfHeldManifest": 0,
+        "answersOfNewestManifest": 72,
+        "filesOfHeldManifest": 25,
+        "gcDeletedFiles": 3124,
+        "gcDeletedManifests": 407,
+        "heldManifest": 5,
+        "manifestsLeft": 4,
+        "queries": 72,
+        "readerNotFound": 1,
+        "readerRetries": 1
+      },
+      "result": "ok",
+      "seconds": 143,
+      "test": "gc_and_a_slow_reader"
+    },
+    {
+      "counts": {
+        "blockBytes": 16384,
+        "evictedBlocks": 575,
+        "fetchedBytes": 9957145,
+        "limitBytes": 1048576,
+        "looksAtTheFolder": 11351,
+        "mostBytesInCacheDir": 1048676,
+        "searchesCompared": 120,
+        "store": {
+          "spans": 2072,
+          "traces": 600,
+          "tracesReadWhole": 600
+        }
+      },
+      "result": "ok",
+      "seconds": 16,
+      "test": "cache_stays_under_its_limit"
+    },
+    {
+      "counts": {
+        "fetchedBytesAtTheEnd": 9452982,
+        "open": {
+          "bytes": 2112950,
+          "requests": 53
+        },
+        "queries": 10,
+        "requestsOfAllFirstRuns": 8,
+        "storeBytes": 10819462
+      },
+      "result": "ok",
+      "seconds": 10,
+      "test": "cold_queries_count_requests"
+    },
+    {
+      "counts": {
+        "acceptedWritesLostWithTheDisk": 178,
+        "kills": 20,
+        "roundsWhereTheStoreGrew": 20,
+        "writesInTheStoreAtTheEnd": 676
+      },
+      "result": "ok",
+      "seconds": 78,
+      "test": "crash_loop"
+    },
+    {
+      "counts": {
+        "manifestsOfTheFirst": 14,
+        "prefixes": [
+          "s02/team%prod",
+          "s02/with space",
+          "s02/café-世界",
+          "s02/a#b?c&d=e+f",
+          "s02/q[1]{2}~^`|\"<>*\\x",
+          "s02/100%25",
+          "s02/..x/.y"
+        ]
+      },
+      "result": "ok",
+      "seconds": 25,
+      "test": "a_prefix_with_special_characters"
+    },
+    {
+      "counts": {
+        "refused": 1,
+        "saidTooSlow": 1
+      },
+      "result": "ok",
+      "seconds": 2,
+      "test": "a_reader_that_refreshes_too_slowly_does_not_start"
+    },
+    {
+      "counts": {
+        "filesAbove10MiB": 3,
+        "largestFileBytes": 40101073,
+        "spans": 512,
+        "storeBytes": 78159367,
+        "textMb": 32,
+        "writerRequests": {
+          "delete": 0,
+          "deleteBatches": 1,
+          "failed": 1,
+          "get": 2,
+          "head": 0,
+          "list": 2,
+          "multipartCalls": 6,
+          "multipartParts": 8,
+          "other": 0,
+          "put": 19
+        }
+      },
+      "result": "ok",
+      "seconds": 24,
+      "test": "a_big_file_goes_up_in_parts"
+    },
+    {
+      "counts": {
+        "lostAnswers": 2,
+        "writes": 22
+      },
+      "result": "ok",
+      "seconds": 7,
+      "test": "a_lost_answer_of_the_same_manifest_is_found"
+    },
+    {
+      "counts": {
+        "manifestOfTheLostAnswer": 5,
+        "store": {
+          "spans": 66,
+          "traces": 19,
+          "tracesReadWhole": 19
+        },
+        "writes": 32
+      },
+      "result": "ok",
+      "seconds": 7,
+      "test": "a_lost_answer_is_not_an_upload"
+    },
+    {
+      "counts": {
+        "manifestOfTheLostRenewal": 3
+      },
+      "result": "ok",
+      "seconds": 2,
+      "test": "a_lost_renewal_is_not_an_upload"
+    },
+    {
+      "counts": [
+        {
+          "finish": false,
+          "gate": true,
+          "inTheBucket": 2,
+          "reported": 2
+        },
+        {
+          "finish": true,
+          "gate": false,
+          "inTheBucket": 3,
+          "reported": 3
+        }
+      ],
+      "result": "ok",
+      "seconds": 6,
+      "test": "a_stop_after_a_lost_answer_says_what_is_in_the_bucket"
+    },
+    {
+      "counts": [
+        {
+          "case": "first-lost",
+          "testObjectsLeft": 0
+        },
+        {
+          "case": "first-500",
+          "testObjectsLeft": 0
+        },
+        {
+          "case": "second-lost",
+          "testObjectsLeft": 0
+        },
+        {
+          "case": "delete-refused",
+          "testObjectsLeft": 1
+        },
+        {
+          "case": "claim-0",
+          "epoch": 2
+        },
+        {
+          "case": "claim-1",
+          "epoch": 3
+        }
+      ],
+      "result": "ok",
+      "seconds": 8,
+      "test": "a_lost_answer_of_the_start_check"
+    },
+    {
+      "counts": {
+        "commitsWhileSlow": 40,
+        "filesOfTheStore": 91,
+        "moreOpenFiles": 91
+      },
+      "result": "ok",
+      "seconds": 24,
+      "test": "a_slow_bucket_does_not_pile_up_open_files"
+    },
+    {
+      "counts": {
+        "acceptedWhileCutOff": 10,
+        "inTheBucket": 20,
+        "notUploadedForMs": 5290
+      },
+      "result": "ok",
+      "seconds": 12,
+      "test": "a_writer_cut_off_from_the_bucket"
+    },
+    {
+      "counts": {
+        "shown": [
+          "S3 request failed (PUT seg): no permission, HTTP 403 SignatureDoesNotMatch",
+          "S3 request failed (PUT manifest): an error answer, HTTP 400 ExpiredToken",
+          "cleanup: S3 request failed (LIST probe): no permission, HTTP 403 InvalidAccessKeyId"
+        ]
+      },
+      "result": "ok",
+      "seconds": 9,
+      "test": "an_error_of_the_service_shows_no_url_and_no_key_id"
+    },
+    {
+      "counts": {
+        "delete": 0,
+        "deleteBatches": 7,
+        "failed": 3,
+        "get": 6,
+        "head": 0,
+        "list": 16,
+        "multipartCalls": 0,
+        "multipartParts": 0,
+        "other": 0,
+        "put": 80
+      },
+      "result": "ok",
+      "seconds": 5,
+      "test": "every_request_is_counted"
+    }
+  ],
+  "timeScale": 1,
+  "what": "crates/server/tests/s3.rs",
+  "wire": {
+    "delete": 0,
+    "deleteBatches": 627,
+    "failed": 274,
+    "get": 4360,
+    "head": 0,
+    "list": 11901,
+    "multipartCalls": 6,
+    "multipartParts": 8,
+    "other": 0,
+    "put": 8992
+  },
+  "ok": true,
+  "keyCheck": true,
+  "cleanup": {
+    "nothingLeft": true,
+    "deleted": 3263
+  },
+  "awsCliCalls": 22,
+  "crashKills": 20
+}

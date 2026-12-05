@@ -1,0 +1,7 @@
+T30 (the fuel bound) on cef2d4c, before the fix of the review's M2, 2026-12-05
+thread 'a_stop_makes_nothing_and_the_fuel_pays_the_making' (10479295) panicked at crates/core/tests/ids.rs:208:5:
+assertion `left == right` failed: a column of trace ids was made after the stop: [0, 2, 0, 0, 0, 0, 0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1, 0, 2, 4, 1, 21887, 0, 2, 1, 0, 0, 0, 0, 1, 0, 1]
+  left: 1
+ right: 0
+test a_stop_makes_nothing_and_the_fuel_pays_the_making ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 11.32s

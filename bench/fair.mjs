@@ -224,10 +224,15 @@ export const runtimeFields = ({ ingest_peak_rss_bytes = null, laneFile = null } 
 
 // Bytes of every file under a path (file lengths, not allocated blocks): only for the legacy disk_bytes of a harness
 // that counted this way before. A missing path gives 0 here: never use it for the fair sizes (bench/fair-disk.mjs).
+// It walks a RUNNING server's folder: a file or folder the server deletes during the walk (a compaction, a flush) counts
+// 0, never a crash (GreptimeDB's own walk stopped its step with ENOENT on dev, 2026-12-05).
+const gone = e => e?.code === 'ENOENT';
 export const pathBytes = p => {
-  if (!fs.existsSync(p)) return 0;
-  const st = fs.lstatSync(p); // a symlink counts 0: ClickHouse/chDB link data/<db> to store/<uuid>
-  if (st.isSymbolicLink()) return 0;
+  let st;
+  try { st = fs.lstatSync(p); } catch (e) { if (gone(e)) return 0; throw e; }
+  if (st.isSymbolicLink()) return 0; // a symlink counts 0: ClickHouse/chDB link data/<db> to store/<uuid>
   if (!st.isDirectory()) return st.size;
-  return fs.readdirSync(p).reduce((n, f) => n + pathBytes(path.join(p, f)), 0);
+  let names;
+  try { names = fs.readdirSync(p); } catch (e) { if (gone(e)) return 0; throw e; }
+  return names.reduce((n, f) => n + pathBytes(path.join(p, f)), 0);
 };

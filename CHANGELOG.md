@@ -18,7 +18,7 @@ The first release. Written from `main` at `40a6e05` (2026-12-04); before the tag
 - Retention (`drop_before`, and the option `retention` for a drop every 10 minutes), deletes for privacy (by user, session, trace ids or filter) and `purge_deleted`.
 - Masking of private data before the write log (built-in and own rules), and cost from a price table at write time.
 - A write log with three durability levels (`none`, `os`, `disk`).
-- Store format 13. Every open reads the compatibility number of the store (`store.json` and the commit payloads) and refuses another number before it changes a byte.
+- Store format 14. The word lists and word places (`.idx`, `.pos`) are packed in blocks of 16 KiB (zstd level 1, a checksum for each block): a store is about 9% smaller, with the same answers; a damaged block is an error, never another answer. On macOS a new segment file gives back the disk blocks that the file system kept past its end (about 35 MB less allocated disk on a store of 500 MB). Every open reads the compatibility number of the store (`store.json` and the commit payloads) and refuses another number before it changes a byte.
 
 ### Node package (`magpiedb` on npm)
 
@@ -35,7 +35,7 @@ The first release. Written from `main` at `40a6e05` (2026-12-04); before the tag
 - Takes OpenTelemetry traces over OTLP (HTTP with protobuf or JSON, and gRPC), maps the GenAI conventions to spans, and serves the JSON query API.
 - Ready-to-run archives for macOS arm64 and x64 (macOS 11 or newer) and Linux x64 and arm64 (glibc 2.17 or newer), with `SHA256SUMS`; the image `ghcr.io/intojhanurag/magpie-server` for amd64 and arm64 (Debian 13 slim, a user without rights, a health check).
 - Tenants (one store each), API keys with read and write rights, TLS, a read-only web viewer, masking, price tables, retention, and `import` of old traces (Magpie JSON, OTLP, LangSmith).
-- S3 mode (a writer uploads its commits; read-only servers read through a local cache). Tested on a local MinIO only, not on real Amazon S3.
+- S3 mode (a writer uploads its commits; read-only servers read through a local cache). Tested on a local MinIO only, not on real Amazon S3; the faults of a real service (an answer that is lost after the write, `503`, a slow bucket) are made on purpose in the tests. The status says how far the bucket is behind the local store and counts every request to the service; an error of the service shows its kind, status and code, never a URL or a key id. What to set up on AWS: `docs/S3.md`, section 7.
 
 ### Limits
 

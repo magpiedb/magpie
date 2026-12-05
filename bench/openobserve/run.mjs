@@ -219,15 +219,32 @@ const container = JSON.parse(fs.readFileSync(process.env.LANE_FILE, 'utf8')).id;
 const env = Object.fromEntries(JSON.parse(execFileSync('docker', ['inspect', '-f', '{{json .Config.Env}}', container], { encoding: 'utf8' }))
   .map(e => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]).filter(([k]) => k in CACHE_ENV));
 const serverCfg = await call('/api/default/config', 'GET');
+// streaming_aggregation_enabled is a field of the config answer only in an ENTERPRISE build (#[cfg(feature = "enterprise")]
+// in ConfigResponse, src/api/management/src/request/status/mod.rs at v1.2.0); the pinned image is the open-source build
+// (build_type "opensource", commit 511456cd; its answer has 96 keys and not this one, probe of 2026-12-05). When the key is
+// there it must be false; when it is not, the build must be open source, and the evidence is the counters and the env.
+const aggKey = 'streaming_aggregation_enabled' in (serverCfg ?? {});
+if (aggKey) checkSettings({ streaming_aggregation_enabled: false }, serverCfg, 'openobserve GET /api/default/config');
+else if (serverCfg?.build_type !== 'opensource') throw new Error(`openobserve GET /api/default/config: no streaming_aggregation_enabled, and the build is not open source (${serverCfg?.build_type})`);
 const caches_checked = {
-  server: checkSettings({ streaming_aggregation_enabled: false }, serverCfg, 'openobserve GET /api/default/config'),
+  server: { streaming_aggregation_enabled: aggKey ? serverCfg.streaming_aggregation_enabled : null, build_type: serverCfg?.build_type ?? null,
+    version: serverCfg?.version ?? null, commit_hash: serverCfg?.commit_hash ?? null,
+    ...(aggKey ? {} : { why_null: 'an open-source build has no such field (enterprise only at v1.2.0): the counters and the container env are the evidence' }) },
   counters_before_queries: checkSettings(NO_ENTRIES, await cacheCounters(), 'openobserve GET /node/status before the queries'),
   container_env: checkSettings(CACHE_ENV, env, 'openobserve container env (docker inspect)'),
   note: 'v1.2.0 has no endpoint that returns ZO_RESULT_CACHE_ENABLED or ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED; container_env is the env Docker gave the container (docker inspect), ' +
     'not a value read from the server. The cache counters of GET /node/status were 0 before the queries and after them.',
 };
 
-const queries = await runQueries(Q);
+// Q7 filters on `error is not null`. OpenObserve keeps no field that only ever held null: when no span of the data set has
+// an error (real-wildchat: all 454,445 null, truth q7_traces 0), the stream schema has no `error` field and its SQL
+// refuses the query ("unknown field 'error'", code 20004; untimed run of 2026-12-05). Read from the engine before any
+// timer: then Q7 is unsupported on purpose (bench/AGENTS.md: never answered in the client), and the gate allows that only
+// where the truth's Q7 count is 0 (bench/fair-manifest.mjs ALLOWED_UNSUPPORTED_IF).
+const schemaFields = ((await call('/api/default/streams/spans/schema?type=logs', 'GET')).schema ?? []).map(f => f.name);
+if (!schemaFields.includes('traceid')) throw new Error(`openobserve: the stream schema was not read (fields: ${schemaFields.length})`); // fail closed
+const unsupported = schemaFields.includes('error') ? {} : { Q7: 'the stream schema has no field "error" (no span of this data set holds an error; OpenObserve keeps no all-null field) and its SQL refuses `error is not null`' };
+const queries = await runQueries(Q, { unsupported });
 caches_checked.counters_after_queries = checkSettings(NO_ENTRIES, await cacheCounters(), 'openobserve GET /node/status after the queries');
 const ing = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 const after_queries = snapshot({ phase: 'after-queries', roots: [ooData], rules: RULES,

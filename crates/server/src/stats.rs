@@ -1,0 +1,334 @@
+//! `POST /v1/traces/stats`: the numbers of the viewer's summary strip (D-ui-4). For the traces of a trace query:
+//! how many failed, the typical and the slow duration, the tokens and the cost, and the count of traces (and of
+//! failed ones) per time bucket; and how many match, when all of them were read. Read-only, and made from
+//! `Store::find_traces` alone: the engine has no sum per trace, so this reads the summaries of the newest matching
+//! traces, at most `MAX_TRACES`.
+//!
+//! The work is bounded before it runs (D-ui-9): the traces are read newest first in time windows that double
+//! (`FIRST_WINDOW`, then 2, 4, 8 ... times it), back from the newest trace of the store, and in each window every span
+//! condition of the query gets the window's start as its lowest start time. That bound changes no answer (every span of
+//! a trace that starts in the window starts at or after the window's start), and it keeps the engine's joins and counts
+//! to the spans and traces of the windows read. The reading stops at `MAX_TRACES`: a store with more matches does no
+//! more work.
+
+use magpiedb::{Error, Filter, Sort, Store, TraceFilter, TraceQuery};
+use serde::{Deserialize, Serialize};
+
+/// The most traces one call reads (the newest ones). More matching traces: `complete` is false, `count` is none, and
+/// every number is of the newest `MAX_TRACES`.
+pub const MAX_TRACES: usize = 100_000;
+/// Traces per call of `find_traces` (the API's own most).
+const PAGE: usize = 10_000;
+/// The first time window, back from the query's end (or now): one minute.
+const FIRST_WINDOW: i64 = 60_000;
+/// Bars when the request names none, and the fewest and the most it may ask for. Two at least: a window that holds
+/// the epoch (1970) is always cut there, whatever the width.
+pub const DEFAULT_BARS: u32 = 48;
+pub const MIN_BARS: u32 = 2;
+pub const MAX_BARS: u32 = 200;
+
+/// The request: the conditions of a trace query (as for `/v1/traces/find`; its `limit`, `cursor`, `sort` and
+/// `previewChars` are not used) and the number of bars of the time chart.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StatsIn {
+    #[serde(default)]
+    pub query: TraceQuery,
+    #[serde(default)]
+    pub bars: Option<u32>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stats {
+    /// Every trace that matches (as `count` of `/v1/traces/find`), when all of them were read (`complete`); none
+    /// when the reading stopped at `MAX_TRACES` (counting the rest would be the work the cap avoids).
+    pub count: Option<u64>,
+    /// The traces read for every number below: the newest `scanned` matching traces.
+    pub scanned: u64,
+    /// Every matching trace was read.
+    pub complete: bool,
+    /// Read traces with at least one failed span.
+    pub failed: u64,
+    /// Read traces that have an end: the durations are of these only.
+    pub ended: u64,
+    /// Durations (ms, end minus start of the trace) by the nearest-rank rule, as the engine's percentiles: the value
+    /// at rank `ceil(p / 100 * n)` of the `n` durations in ascending order. None: no trace has ended.
+    pub duration_p50_ms: Option<u64>,
+    pub duration_p95_ms: Option<u64>,
+    /// Sums over the read traces (saturating).
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_nanos: u64,
+    /// The chart: buckets of trace start times, `bucket_ms` wide, aligned to the Unix epoch, from the bucket of
+    /// `from` to the bucket of `to - 1`, every bucket (zeros too), oldest first, at most the bars asked for. `from`
+    /// is the query's `filter.from`, else the oldest read trace; `to` the query's `filter.to`, else now when
+    /// `filter.from` is set, else just after the newest read trace. No window (no trace and no `from`): no buckets.
+    pub bucket_ms: Option<i64>,
+    pub from: Option<i64>,
+    pub to: Option<i64>,
+    pub buckets: Vec<Bucket>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Bucket {
+    /// The start of the bucket, ms.
+    pub at: i64,
+    pub count: u64,
+    pub failed: u64,
+}
+
+/// What the reading cost the engine, for the tests: the calls of `find_traces`, and the sum of their `count` (the
+/// matching traces the engine counted, one count per call).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    pub calls: u64,
+    pub counted: u64,
+}
+
+const S: i64 = 1000;
+const M: i64 = 60 * S;
+const H: i64 = 60 * M;
+const D: i64 = 24 * H;
+/// Bucket widths, so that labels fall on round times.
+const STEPS: [i64; 21] = [S, 5 * S, 15 * S, 30 * S, M, 2 * M, 5 * M, 10 * M, 15 * M, 30 * M, H, 2 * H, 3 * H, 6 * H, 12 * H, D, 2 * D, 7 * D, 14 * D, 30 * D, 90 * D];
+const YEAR: i64 = 365 * D;
+
+/// The number of buckets of width `w` aligned to the epoch that cover `[from, to)` (`to > from`).
+fn count(from: i64, to: i64, w: i128) -> i128 {
+    (to as i128 - 1).div_euclid(w) - (from as i128).div_euclid(w) + 1
+}
+
+/// The buckets of width `w` aligned to the epoch that cover `[from, to)`: the first bucket start and the count.
+fn aligned(from: i64, to: i64, w: i64) -> (i64, i64) {
+    (from.div_euclid(w) * w, count(from, to, w as i128) as i64)
+}
+
+/// The smallest round width whose buckets, aligned to the epoch, cover `[from, to)` with at most `bars` of them
+/// (`to > from`; fewer than `MIN_BARS` counts as `MIN_BARS`). Past 90 days the width is whole years, and for a very
+/// long window not the smallest number of years: it grows by an eighth until it fits (a few dozen steps at most).
+pub fn bucket_width(from: i64, to: i64, bars: i64) -> i64 {
+    let bars = bars.max(MIN_BARS as i64) as i128;
+    if let Some(w) = STEPS.iter().copied().find(|&w| count(from, to, w as i128) <= bars) {
+        return w;
+    }
+    let year = YEAR as i128;
+    let mut years = ((to as i128 - from as i128) / year / bars).max(1);
+    // With two bars or more, a width as wide as the farthest end from the epoch always fits: the loop ends.
+    while count(from, to, years * year) > bars {
+        years += (years / 8).max(1);
+    }
+    (years * year).min(i64::MAX as i128) as i64
+}
+
+/// Nearest rank of a sorted list: the value at rank `ceil(p / 100 * n)`, at least 1.
+fn rank(sorted: &[u64], p: u64) -> Option<u64> {
+    if sorted.is_empty() {
+        return None;
+    }
+    let n = sorted.len() as u64;
+    let r = ((p * n).div_ceil(100)).max(1);
+    Some(sorted[(r - 1) as usize])
+}
+
+/// Every span condition of a trace filter, with `at` as its lowest start (`Filter::from`): the conditions at the top
+/// of the filter, in `and`, `or` and `not` (in `not` too: on traces that start at or after `at`, every span does).
+fn bound_filter(f: &mut TraceFilter, at: i64) {
+    for c in f.root.iter_mut().chain(f.any_span.iter_mut()) {
+        bound_span(c, at);
+    }
+    for c in &mut f.and {
+        bound_filter(c, at);
+    }
+    for c in f.or.iter_mut().flatten() {
+        bound_filter(c, at);
+    }
+    if let Some(c) = &mut f.not {
+        bound_filter(c, at);
+    }
+}
+
+fn bound_span(c: &mut Filter, at: i64) {
+    c.from = Some(c.from.map_or(at, |f| f.max(at)));
+}
+
+/// The numbers of the newest `MAX_TRACES` matching traces. `now`: the server's clock (ms), the end of a window
+/// that has a start and no end.
+pub fn compute(store: &Store, query: &TraceQuery, bars: u32, now: i64) -> Result<Stats, Error> {
+    Ok(compute_counted(store, query, bars, now, MAX_TRACES)?.0)
+}
+
+pub fn compute_with(store: &Store, query: &TraceQuery, bars: u32, now: i64, max: usize) -> Result<Stats, Error> {
+    Ok(compute_counted(store, query, bars, now, max)?.0)
+}
+
+pub fn compute_counted(store: &Store, query: &TraceQuery, bars: u32, now: i64, max: usize) -> Result<(Stats, Work), Error> {
+    let mut work = Work::default();
+    // (start, failed) of every read trace, and the durations of the ended ones.
+    let mut starts: Vec<(i64, bool)> = Vec::new();
+    let mut durations: Vec<u64> = Vec::new();
+    let (mut failed, mut input, mut output, mut cost) = (0u64, 0u64, 0u64, 0u64);
+    // No trace starts before the oldest trace of the store: one summary of a column, no condition, no join.
+    let oldest = store.find_traces(&TraceQuery { sort: Sort::Oldest, limit: 1, ..Default::default() })?.traces.first().map(|t| t.started_at);
+    let (lo, hi) = (query.filter.from, query.filter.to);
+    let mut complete = true;
+    let mut total = 0u64;
+    if let Some(oldest) = oldest {
+        let floor = lo.map_or(oldest, |l| l.max(oldest));
+        // The windows go back from the newest trace of the store (or from the query's end when that is earlier), not
+        // from the clock: for a store whose newest trace is old (an import), a window from the clock would be long and
+        // hold all its matches (re-check of e934aff, N1: 3,300 counted for a cap of 100 at 912 days).
+        let newest = store.find_traces(&TraceQuery { sort: Sort::Newest, limit: 1, ..Default::default() })?.traces.first().map_or(oldest, |t| t.started_at);
+        let anchor = hi.map_or(newest.saturating_add(1), |h| h.min(newest.saturating_add(1)));
+        let (mut upper, mut width) = (hi, FIRST_WINDOW);
+        'windows: loop {
+            // The window [start, upper): the first one has the query's end (none: also traces after now).
+            let start = anchor.saturating_sub(width).max(floor);
+            if upper.is_some_and(|u| u <= start) {
+                if start <= floor {
+                    break;
+                }
+                width = width.saturating_mul(2);
+                continue;
+            }
+            let mut q = query.clone();
+            q.sort = Sort::Newest;
+            q.preview_chars = None;
+            q.cursor = None;
+            q.filter.from = Some(start);
+            q.filter.to = upper;
+            bound_filter(&mut q.filter, start);
+            for c in q.root.iter_mut().chain(q.any_span.iter_mut()) {
+                bound_span(c, start);
+            }
+            loop {
+                if starts.len() >= max {
+                    complete = false;
+                    break 'windows;
+                }
+                q.limit = PAGE.min(max - starts.len());
+                let page = store.find_traces(&q)?;
+                work.calls += 1;
+                work.counted += page.count;
+                if q.cursor.is_none() {
+                    total += page.count;
+                }
+                for t in &page.traces {
+                    let bad = t.error_count > 0;
+                    failed += bad as u64;
+                    input = input.saturating_add(t.input_tokens);
+                    output = output.saturating_add(t.output_tokens);
+                    cost = cost.saturating_add(t.cost_nanos);
+                    if let Some(end) = t.ended_at {
+                        durations.push(end.saturating_sub(t.started_at).max(0) as u64);
+                    }
+                    starts.push((t.started_at, bad));
+                }
+                match page.next_cursor {
+                    Some(c) if !page.traces.is_empty() => q.cursor = Some(c),
+                    _ => break,
+                }
+            }
+            if start <= floor {
+                break;
+            }
+            upper = Some(start);
+            width = width.saturating_mul(2);
+        }
+    }
+    // A window that ends exactly at the cap is complete only when nothing older matches; the loop above leaves
+    // `complete` true only when it read down to the floor.
+    if complete && starts.len() as u64 != total {
+        complete = false;
+    }
+    durations.sort_unstable();
+    let scanned = starts.len() as u64;
+
+    let from = lo.or_else(|| starts.iter().map(|s| s.0).min());
+    let to = hi.or_else(|| if lo.is_some() { Some(now) } else { starts.iter().map(|s| s.0.saturating_add(1)).max() });
+    let (mut bucket_ms, mut buckets) = (None, Vec::new());
+    if let (Some(f), Some(t)) = (from, to) {
+        if t > f {
+            let w = bucket_width(f, t, bars.max(1) as i64);
+            let (first, n) = aligned(f, t, w);
+            buckets = (0..n).map(|i| Bucket { at: first.saturating_add(i.saturating_mul(w)), count: 0, failed: 0 }).collect();
+            let end = first as i128 + n as i128 * w as i128;
+            for &(at, bad) in &starts {
+                if at >= first && (at as i128) < end {
+                    let b = &mut buckets[((at - first) / w) as usize];
+                    b.count += 1;
+                    b.failed += bad as u64;
+                }
+            }
+            bucket_ms = Some(w);
+        }
+    }
+    let stats = Stats {
+        count: complete.then_some(scanned),
+        scanned,
+        complete,
+        failed,
+        ended: durations.len() as u64,
+        duration_p50_ms: rank(&durations, 50),
+        duration_p95_ms: rank(&durations, 95),
+        input_tokens: input,
+        output_tokens: output,
+        cost_nanos: cost,
+        bucket_ms,
+        from,
+        to,
+        buckets,
+    };
+    Ok((stats, work))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widths_are_round_and_give_at_most_the_bars() {
+        assert_eq!(bucket_width(0, 24 * H, 48), 30 * M);
+        assert_eq!(bucket_width(0, H, 48), 2 * M);
+        assert_eq!(bucket_width(0, 7 * D, 48), 6 * H);
+        assert_eq!(bucket_width(0, 1, 48), S);
+        assert_eq!(bucket_width(0, 10 * 365 * D, 48), 90 * D);
+        assert_eq!(bucket_width(0, 100 * 365 * D, 48), 3 * 365 * D);
+        // A window that is not on the grid (the review's case: 49 buckets of 30 minutes for 48 bars).
+        assert_eq!(aligned(1, 86_400_001, bucket_width(1, 86_400_001, 48)).1, 24 + 1);
+        assert_eq!(bucket_width(1, 86_400_001, 49), 30 * M, "a rolling day in 30 minutes needs 49 bars");
+        // Any window, any bars: never more buckets than bars, and the buckets cover the window.
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..20_000 {
+            let from = (next() % 4_000_000_000_000) as i64 - 1_000_000_000_000;
+            let span = [1, 999, 61_000, 86_400_001, 31 * D + 7, 400 * D, 9000 * D][(next() % 7) as usize] + (next() % 1000) as i64;
+            let bars = [2, 3, 7, 48, 49, 200][(next() % 6) as usize];
+            let w = bucket_width(from, from + span, bars);
+            let (first, n) = aligned(from, from + span, w);
+            assert!(n <= bars && n >= 1, "{from} {span} {bars}: {n} buckets of {w}");
+            assert!(first <= from && first + n * w >= from + span, "{from} {span} {bars}");
+        }
+        // The far ends of the time line, across the epoch, with the fewest bars.
+        for (from, to) in [(i64::MIN / 2, i64::MAX / 2), (-1, 1), (i64::MIN + 1, i64::MAX), (-345_885_323_945, 431_714_676_519)] {
+            let w = bucket_width(from, to, 2);
+            assert!(count(from, to, w as i128) <= 2, "{from}..{to}: width {w}");
+        }
+    }
+
+    #[test]
+    fn nearest_rank() {
+        assert_eq!(rank(&[], 50), None);
+        assert_eq!(rank(&[7], 50), Some(7));
+        assert_eq!(rank(&[7], 95), Some(7));
+        let v: Vec<u64> = (1..=20).collect();
+        assert_eq!((rank(&v, 50), rank(&v, 95)), (Some(10), Some(19)));
+        let v: Vec<u64> = (1..=21).collect();
+        assert_eq!((rank(&v, 50), rank(&v, 95)), (Some(11), Some(20)));
+    }
+}

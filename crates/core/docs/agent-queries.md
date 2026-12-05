@@ -23,6 +23,7 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 ## Text search and the tokenizer
 
 - A text query names its fields once, in the loop of `Store::build`. A second place that named `input` and `output` made `contains` on `errorText` search the input (F39).
+- The text conditions go LAST in the AND of `Store::build` (D181): Tantivy then asks no text query for a segment that another condition rules out. Keep them last when you add a condition.
 - JSON text in `input`/`output` is fine: a word right after a JSON escape (`\nRefund`) is indexed as written and without the escape letter, at the same position.
 - The tokenizer (`tokenizer.rs`, D37) has three kinds of characters: Han and kana (one word each), pair scripts (`is_pair`: Thai, Lao, Khmer, Burmese, Korean syllables; pairs of characters that overlap), and all others (runs of letters, digits and the marks after them). `tests/model.rs` has a copy of the rules; `bench/real/convert.mjs` has a short copy for its needles (Latin words between spaces). Change them together, and bump `SCHEMA_VERSION`.
 - A words query is split at white space, and each part is a phrase of its own (D39): `e-mail` is `e` next to `mail`, a run of Thai or Chinese characters is that run. The rule is in `Store::build` (`query.rs`) and in `matches` of `tests/model.rs`: change them together.
@@ -30,6 +31,7 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 - A test word for a script without spaces must come from inside a run of text. A word between two spaces passes with a broken tokenizer (it happened in `query-examples.json`).
 - `contains` and `prefix` (`contains.rs`, D48) are Tantivy's `RegexQuery` (one piece) and `RegexPhraseQuery` (several) on patterns made from the tokenizer's words. They walk the term dictionary of every segment: the cost is per segment. Do not add an n-gram field for this without a new decision.
 - Several pieces may match at most 16,384 words per segment (`MAX_WORDS`). The error comes from Tantivy while the query runs; `From<TantivyError>` in `lib.rs` maps it to `InvalidQuery` by the start of its message. If the Tantivy version changes, the test `inside_a_word_limit` must still pass.
+- On a segment with pieces the limit is counted by `expand::walk` on own words and W (D320 to D324; `crates/core/docs/agent-pieces.md`): if the Tantivy version changes, it must still count as `regex_phrase_weight.rs` does (`tests/limit.rs`).
 - The rule of `contains` is in `contains::query` and in `phrase_in` of `tests/model.rs`: change them together.
 
 ## Lists, cursors, previews, reads

@@ -262,8 +262,9 @@ pub fn json(buf: &[u8], per_object: u64) -> Cost {
 }
 
 /// Every value and every key `NODE` bytes, every text its bytes; each of them again for every OTLP `AnyValue` it is
-/// in (serde reads `AnyValue` through a `flatten` field, which copies the whole object, and an `AnyValue` in an
-/// `arrayValue` copies it once more); each object its price (`per_object`, or in OTLP `otlp_object`, the first item
+/// in (the serde code of `opentelemetry-proto` read `AnyValue` through a `flatten` field, which copied the whole
+/// object, and an `AnyValue` in an `arrayValue` once more; the server's own reader, `otlp_json.rs` (D-ur-2), makes no
+/// such copy, so this count is more careful than it needs to be, and stays so: it must be above every reader); each object its price (`per_object`, or in OTLP `otlp_object`, the first item
 /// of a list twice: a `Vec` of one item has room for 4); the bytes of
 /// the body twice. An `AnyValue` is the object of a `"value"` key, or an item of a `"values"` array (also a
 /// `kvlistValue`'s, which only counts more). Meant to be above the decode: `tests/budget_alloc.rs` measures the real

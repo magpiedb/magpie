@@ -12,7 +12,7 @@ Magpie is not released yet (`docs/LAUNCH.md`). These limits are of the code of `
 - **No upgrade in place before release 1.** A build opens only a store of its own format version (13 today). A store of another version is refused, and nothing is changed. To move it: export with the old build, import with the new one. ([operations.md, "Upgrades"](operations.md#upgrades-and-the-store-version); `crates/core/src/door.rs`; D250, D251 in `docs/PLAN.md`.)
 - **No backup command.** Export and import, or stop the server and copy the folder; both were run for [operations.md, "Backup"](operations.md#backup). A copy of the folder while a writer runs is not tested.
 - **Threads and memory per open store.** 21 threads and about 7 MB before any write, 11 to 25 MB after small writes. On the test Mac the 293rd open store in one process failed (macOS stops a process at 6,144 threads). (`docs/FINDINGS.md` F25, `results/tenants-*.json`.)
-- **New data is searchable after the next commit**: the store commits every 0.5 s by default. On the test machine, with other builds running, a span sent over OTLP was found 1.1 to 1.2 s after its send (two runs while this guide was tested, 2026-12-04; not a benchmark).
+- **New data is searchable after the next commit**: the store commits 0.5 s after the first write that waits, and the commit itself takes time, more on a busy machine. On the test machine, with other builds running, a span sent over OTLP was found 1.1 to 1.2 s after its send (two runs while this guide was tested, 2026-12-04; not a benchmark).
 
 ## Queries
 
@@ -52,14 +52,18 @@ From the rules of the engine; each has a case in [`testdata/query-examples.json`
 - **Not stored from OTLP:** span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. `tags` are never set from OTLP. (The server README, "Limits".)
 - **The GenAI conventions are still in development.** When they change, the mapping gets a new version; spans already stored keep the old one. (The server README, "Mapping".)
 - **The memory count of a write is an estimate**, checked against the real decode for the body shapes in `crates/server/tests/budget_alloc.rs`, not a proof. Not measured on Linux. ([`SECURITY.md`](../../SECURITY.md); `docs/FINDINGS.md` F78.)
-- **The viewer is a first look**, not a dashboard: read-only, no charts, no saved views. Tested in Chrome only. A new viewer is being built (`docs/LAUNCH.md`, item 8).
+- **The viewer is a first look**, not a dashboard: read-only, no saved views, no edits. Tested in Chromium, Firefox and WebKit (Playwright, headless), not in Safari itself or on a phone. Its summary strip reads the newest 100,000 matching traces and says so when there are more. Its files are sent compressed when the browser takes Brotli or gzip (a first visit of the trace list: about 269 KB, `docs/FINDINGS.md` F85). (The server README, "Viewer".)
 
 ## S3
 
-- **Tested only with MinIO on one machine**, not on Amazon S3. Not measured: times, requests per day, cost, memory. ([`docs/S3.md`](../S3.md), section 5; `docs/LAUNCH.md`, item 12.)
+- **Tested only with MinIO on one machine**, not on Amazon S3. Not measured: times, requests per day, cost, memory. The faults of a real service are made on purpose by a test proxy; the IAM policy, KMS, the roles and the real error answers of AWS are read from its documentation, not run. ([`docs/S3.md`](../S3.md), sections 5 to 8; `docs/FINDINGS.md` F88; `docs/LAUNCH.md`, item 12.)
+- **While the bucket cannot be reached, nothing limits how far it falls behind.** The writer goes on taking writes; they are on its disk only. The status shows it (`notUploadedForMs`); no flag refuses writes. ([operations.md](operations.md#s3).)
+- **Not supported on AWS:** directory buckets (S3 Express One Zone), Object Lock with a default retention, access points, a profile or SSO login without exported keys, archive storage classes. A lifecycle rule that expires current objects under the prefix deletes live data. ([`docs/S3.md`](../S3.md), section 7.)
+- **One file of a store in a bucket: at most about 97.6 GiB** (10,000 parts of 10 MiB). ([`docs/S3.md`](../S3.md), section 7.)
+- **In a bucket with versioning, a delete and the cleanup leave the old versions**, also of data deleted for privacy, until a lifecycle rule expires them. ([`docs/S3.md`](../S3.md), section 7.)
 - **The write log is not in the bucket.** Writes after the last upload live on the writer's disk only. ([`crates/server/README.md`, "What can be lost"](../../crates/server/README.md#what-can-be-lost).)
 - **The service must refuse a second create of an object** (`If-None-Match: *`). The server checks it at start. AWS S3 does since August 2024; it was checked on MinIO only. (The same README, "Limits of S3".)
-- **Big files** (above 10 MB, a multipart upload) were not uploaded by any S3 test. ([`docs/S3.md`](../S3.md), section 5.)
+- **Big files** (above 10 MiB, a multipart upload) are uploaded by one test, on MinIO only. ([`docs/S3.md`](../S3.md), section 5.)
 - **An import writes to a local folder only.** To import into a store in a bucket, stop the writer, import into its folder, start it again. (The server README, "Limits of S3".)
 
 ## Libraries (Rust, Node, Python)

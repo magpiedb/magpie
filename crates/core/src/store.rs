@@ -36,6 +36,7 @@ use tantivy::{
 use crate::cut::Cutter;
 use crate::plan::{adopt, keep, plan, trial, CutText, Here, Planned, Tables, Trial, MAX_PIECE, TABLE_LIMIT};
 use crate::dir::{IndexDir, Pinned};
+use crate::packed::{Cache as PackedCache, Packed};
 use crate::merge::{committed_of, segment_times, Cap, CappedMerges};
 use crate::query::{stored_texts, time_range, NumSet, Of, Want};
 use crate::rollup::{self, Delta, RowKey, Totals, HOUR_MS};
@@ -658,6 +659,15 @@ const SCORE_DELETE_IDS: usize = 50_000;
 /// For tests only.
 #[doc(hidden)]
 pub mod testing {
+    /// What the cache of the packed `.idx` and `.pos` files of a store did (packed.rs).
+    pub use crate::packed::Counts as PackedCounts;
+    /// The cache of one store, in bytes.
+    pub use crate::packed::CACHE_BYTES as PACKED_CACHE_BYTES;
+
+    pub fn packed_counts(st: &super::Store) -> PackedCounts {
+        st.packed.counts()
+    }
+
     /// Abort the process between the two commits of a store commit.
     pub static ABORT_BETWEEN_COMMITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// The same, but only in the commit of a drop (`Store::drop_before`), not in the commit of the writes before it.
@@ -874,7 +884,8 @@ pub mod testing {
         #[cfg(not(feature = "pieces-default"))]
         false
     }
-    pub use crate::scan::{documents, pieces_of, IndexedSpan, SpanPieces, TextPieces};
+    pub use crate::scan::{documents, limit_cost, pieces_of, IndexedSpan, SpanPieces, TextPieces};
+    pub use crate::expand::{letters, walk_cap, walk_room, walks, WALK_COUNT, WALK_NAMES};
     /// The index query that the store makes for a filter on spans, as its searches run it (`Store::build`). A test
     /// runs it on an index that it made by hand, with documents that no writer makes yet (a gap between two runs
     /// of pieces): the schema is `internals::store_schema()`, the analyzer `internals::field_analyzer()`.
@@ -932,6 +943,239 @@ pub mod testing {
         let s = store.searcher();
         let pool = tantivy::Executor::multi_thread(threads, "magpie-test-search-")?;
         Ok(s.search_with_executor(&*q, &tantivy::collector::Count, &pool, tantivy::query::EnableScoring::disabled_from_searcher(&s))? as u64)
+    }
+    /// The fast search of pieces (fast.rs, ANU-72 gate 4): what it did in this process, one number for each name of
+    /// `FAST_NAMES`. Counts, not times. `fast_counts` gives the same numbers for one store.
+    pub use crate::fast::{FAST_COUNT, FAST_DONE, FAST_NAMES};
+    pub fn fast_counts(store: &super::Store) -> [u64; FAST_COUNT] {
+        std::array::from_fn(|i| store.scan.reader.counts[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// The reader budget of one store (fast.rs `BUDGET`, 64 MiB, when 0). The parts that no search holds are
+    /// dropped, so that the budget acts at once. Returns what it was.
+    pub fn state_budget(store: &super::Store, bytes: usize) -> usize {
+        let was = store.scan.reader.budget.swap(bytes, std::sync::atomic::Ordering::Relaxed);
+        store.scan.reader.forget();
+        was
+    }
+    /// What one search of one store may keep for itself (fast.rs `SEARCH_BUDGET`, 16 MiB, when 0). Returns what it
+    /// was.
+    pub fn search_budget(store: &super::Store, bytes: usize) -> usize {
+        store.scan.reader.search_budget.swap(bytes, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The bytes reserved now in the reader budget of one store: every part, cell and work of the fast search that
+    /// is alive (in the cache, or held by a running search).
+    pub fn state_used(store: &super::Store) -> usize {
+        store.scan.reader.used.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The parts, cells and works of the fast search of one store that are alive now and were made since the first
+    /// call of this: (what, bytes reserved, bytes allocated: the capacities of its containers). The first call
+    /// starts the list (and gives nothing): a store keeps none until a test asks.
+    pub fn state_parts(store: &super::Store) -> Vec<(&'static str, usize, usize)> {
+        let mut live = store.scan.reader.live.lock().unwrap_or_else(|e| e.into_inner());
+        match live.as_mut() {
+            None => {
+                *live = Some(Vec::new());
+                Vec::new()
+            }
+            Some(l) => {
+                l.retain(|w| w.strong_count() > 0);
+                l.iter().filter_map(|w| w.upgrade()).map(|p| p.measure()).collect()
+            }
+        }
+    }
+    /// The search inside a filter (narrow.rs, gate 4b): how a store chooses for a segment.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Narrow {
+        /// By the length of the shortest key's list (`narrow_threshold`), with the fallback to the whole answer.
+        Adaptive,
+        /// The direct path on every segment it can take, whatever the length, and NO fallback: a stop for no fuel or
+        /// no room is an error (so that a wrong direct test cannot hide behind a right whole answer).
+        Direct,
+        /// The whole answer always (gate 4 as built).
+        Whole,
+    }
+    /// Sets the policy of one store. Returns what it was.
+    pub fn narrow(store: &super::Store, policy: Narrow) -> Narrow {
+        let code = match policy {
+            Narrow::Adaptive => crate::narrow::ADAPTIVE,
+            Narrow::Direct => crate::narrow::DIRECT,
+            Narrow::Whole => crate::narrow::WHOLE,
+        };
+        match store.scan.reader.narrow.swap(code, std::sync::atomic::Ordering::Relaxed) {
+            crate::narrow::DIRECT => Narrow::Direct,
+            crate::narrow::WHOLE => Narrow::Whole,
+            _ => Narrow::Adaptive,
+        }
+    }
+    /// `T` of one store (narrow.rs `NARROW` when 0). Returns what it was.
+    pub fn narrow_threshold(store: &super::Store, t: u32) -> u32 {
+        store.scan.reader.narrow_t.swap(t, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// Where the direct path starts (gate 4c, D300): `Adaptive` the shorter of the key's list and the rarest word's
+    /// four lists; `Key` and `Word` force that start on every segment where the level is eligible (with the policy
+    /// `Direct`, whatever the lengths; with `Adaptive`, a forced start still needs its list at most `T`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Start {
+        Adaptive,
+        Key,
+        Word,
+    }
+    /// Sets the start of one store. Returns what it was.
+    pub fn narrow_start(store: &super::Store, start: Start) -> Start {
+        let code = match start {
+            Start::Adaptive => 0,
+            Start::Key => 1,
+            Start::Word => 2,
+        };
+        match store.scan.reader.narrow_start.swap(code, std::sync::atomic::Ordering::Relaxed) {
+            1 => Start::Key,
+            2 => Start::Word,
+            _ => Start::Adaptive,
+        }
+    }
+    /// `F`, the steps of the direct path of one call of one store (narrow.rs `FUEL` when 0). Returns what it was.
+    pub fn narrow_fuel(store: &super::Store, steps: u64) -> u64 {
+        store.scan.reader.fuel.swap(steps, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// What the direct path of one call of one store may hold (fast.rs `DIRECT_BUDGET`, 4 MiB, when 0).
+    pub fn direct_budget(store: &super::Store, bytes: usize) -> usize {
+        store.scan.reader.direct_budget.swap(bytes, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// A hook between the read of a request count of a call and its change (B2 of the review of 2026-12-03):
+    /// `which` 0 the direct count, 1 the search count. The first `parties` admissions to that count wait there for
+    /// each other (5 s at most). The probe tells if they met, and the largest value the count reached.
+    pub fn admission(store: &super::Store, which: u8, parties: usize) -> AdmissionProbe {
+        let a = std::sync::Arc::new(crate::fast::Admission::new(which, parties));
+        *store.scan.reader.admit.lock().unwrap_or_else(|e| e.into_inner()) = Some(a.clone());
+        store.scan.reader.admit_on.store(true, std::sync::atomic::Ordering::Relaxed);
+        AdmissionProbe(a)
+    }
+    /// Takes the hook of `admission` away.
+    pub fn admission_off(store: &super::Store) {
+        store.scan.reader.admit_on.store(false, std::sync::atomic::Ordering::Relaxed);
+        *store.scan.reader.admit.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    pub struct AdmissionProbe(std::sync::Arc<crate::fast::Admission>);
+    impl AdmissionProbe {
+        /// The parties met (each waited for the others, not for the time out).
+        pub fn met(&self) -> bool {
+            self.0.met.load(std::sync::atomic::Ordering::Relaxed)
+        }
+        /// The largest value of the count after an admission.
+        pub fn peak(&self) -> usize {
+            self.0.peak.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+    /// With `on`, the fuel of each call of one store keeps a log of its charges; `fuel_log` gives the log of the
+    /// last call: (the primitive, the steps charged), in order.
+    pub fn log_fuel(store: &super::Store, on: bool) {
+        store.scan.reader.fuel_log.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+    /// The preflight of the kept columns of the pieces (D196) of every segment of the store's searcher: (segment
+    /// number, column, bytes its open may allocate, work, codec (255: no values), cardinality). None: declined.
+    pub fn preflight(store: &super::Store) -> crate::Result<Vec<(usize, &'static str, Option<(usize, u64, u8, u8)>)>> {
+        let s = store.searcher();
+        let mut out = Vec::new();
+        for (i, seg) in s.segment_readers().iter().enumerate() {
+            for name in crate::fast::kept_names() {
+                let look = crate::fast::look_column(seg.fast_fields(), name)?;
+                out.push((i, name, look.map(|l| (l.bytes, l.work, l.codec, l.cardinality))));
+            }
+        }
+        Ok(out)
+    }
+    /// What the preflight of one column may allocate (its reservation, fast.rs `LOOK_BYTES`).
+    pub const LOOK_BYTES: usize = crate::fast::LOOK_BYTES;
+    /// One numeric column of segment `seg`, for a test that measures its preflight alone (`look`) and then its open
+    /// alone (`open`, from the handle the preflight kept). The reader is cloned here, outside both measures.
+    pub struct Probe {
+        reader: tantivy::SegmentReader,
+        name: String,
+        look: Option<crate::fast::Look>,
+    }
+    impl Probe {
+        /// The preflight: the bytes its estimate gives the open (an error: declined).
+        pub fn look(&mut self) -> crate::Result<usize> {
+            let look = crate::fast::look_column(self.reader.fast_fields(), &self.name)?.ok_or_else(|| crate::Error::InvalidQuery("declined".into()))?;
+            let bytes = look.bytes;
+            self.look = Some(look);
+            Ok(bytes)
+        }
+        pub fn open(&self) -> crate::Result<()> {
+            Ok(crate::fast::open_looked(&self.reader, &self.name, self.look.as_ref().expect("look first"))?)
+        }
+    }
+    pub fn probe(store: &super::Store, seg: usize, name: &str) -> Probe {
+        Probe { reader: store.searcher().segment_readers()[seg].clone(), name: name.to_string(), look: None }
+    }
+    /// The column of trace ids of segment `seg` (gate 4c, D302), for a test that measures its preflight alone
+    /// (`look`) and then its open with the walk of its dictionary's blocks (`open`, from the handle the preflight
+    /// kept).
+    pub struct ProbeIds {
+        reader: tantivy::SegmentReader,
+        look: Option<crate::fast::Look>,
+    }
+    impl ProbeIds {
+        /// The preflight: the bytes its estimate gives the open (an error: declined).
+        pub fn look(&mut self) -> crate::Result<usize> {
+            let look = crate::fast::look_ids(self.reader.fast_fields())?.ok_or_else(|| crate::Error::InvalidQuery("declined".into()))?;
+            let bytes = look.bytes;
+            self.look = Some(look);
+            Ok(bytes)
+        }
+        /// The open and the walk, stopped at the blocks that the index counts: (the largest block of the dictionary
+        /// once decompressed, its blocks). An error: more blocks than the index counts.
+        pub fn open(&self) -> crate::Result<(u64, u64)> {
+            Ok(crate::fast::open_ids(self.look.as_ref().expect("look first"))?)
+        }
+        /// The blocks of the dictionary that its index counts (the preflight's; `look` first).
+        pub fn index_blocks(&self) -> u64 {
+            self.look.as_ref().expect("look first").dict_blocks
+        }
+        /// The terms of the dictionary of the column (opened here, outside both measures).
+        pub fn terms(&self) -> crate::Result<usize> {
+            let h = self.reader.fast_fields().dynamic_column_handles(crate::span::f::TRACE_ID)?;
+            let h = h.into_iter().find(|h| h.column_type() == tantivy::columnar::ColumnType::Str).ok_or_else(|| crate::Error::InvalidQuery("no column".into()))?;
+            match h.open()? {
+                tantivy::columnar::DynamicColumn::Str(c) => Ok(c.dictionary().num_terms()),
+                _ => Err(crate::Error::InvalidQuery("not a string column".into())),
+            }
+        }
+    }
+    pub fn probe_ids(store: &super::Store, seg: usize) -> ProbeIds {
+        ProbeIds { reader: store.searcher().segment_readers()[seg].clone(), look: None }
+    }
+    /// The reads of Tantivy of the last call with the log on (`log_fuel`), counted at the read: [cursors opened,
+    /// positions read]. A read before its charge shows as more reads than charges of OPEN or POSITIONS in its log.
+    pub fn fuel_reads(store: &super::Store) -> [u64; 5] {
+        let last = store.scan.reader.last_fuel.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        last.map(|f| f.reads()).unwrap_or_default()
+    }
+    pub fn fuel_log(store: &super::Store) -> Vec<(String, u64)> {
+        fuel_log_all(store).into_iter().filter(|(p, _)| p != "Room" && p != "RoomCursor").collect()
+    }
+    thread_local! {
+        /// True while this thread runs the direct path of a segment (narrow.rs `choose_and_test`): a counting
+        /// allocator of a test reads it to see what the direct path allocates (B1 of the reviews of 2026-12-03).
+        pub static IN_DIRECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// True while this thread opens a list (prim.rs `opening`): what it allocates then is the heap of a cursor.
+        pub static IN_CURSOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// True while this thread runs gate 4's fast search of a segment (`FastWeight::answer`; not the scan that
+        /// answers when it has no room, which runs today's queries).
+        pub static IN_FAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// True while this thread runs gate 5's work of a segment and text field (`ScanWeight::answer`: the count of a
+        /// `contains` or `prefix` of several pieces, its own answer, the fast prefix; not the scan or today's query).
+        pub static IN_GATE5: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    /// The log of the last call with its reservations too (`Room` and `RoomCursor`, bytes, not a charge), in order.
+    pub fn fuel_log_all(store: &super::Store) -> Vec<(String, u64)> {
+        let last = store.scan.reader.last_fuel.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        last.map(|f| f.log().into_iter().map(|(p, n)| (format!("{p:?}"), n)).collect()).unwrap_or_default()
+    }
+    /// The next segment that the fast search of one store answers waits on this hold once it holds its parts and
+    /// cells (before it gives its answer).
+    pub fn fast_hold(store: &super::Store, hold: std::sync::Arc<Hold>) {
+        *store.scan.reader.hold.lock().unwrap_or_else(|e| e.into_inner()) = Some(hold);
     }
     /// A number for a text (FNV-1a, 64 bits). The scan search adds it up for every text it puts together
     /// (`scan_read`): a test that adds up the numbers of the texts it wrote sees a text with a byte too few or
@@ -2950,8 +3194,8 @@ fn check_schema(index: &Index, what: &str) -> Result<()> {
 
 /// Opens one of the two indexes of a store for its writer (`i`: 0 spans, 1 traces). Returns it and the
 /// write-log number of its last commit (None: no commit of ours yet).
-fn open_index(dir: &Path, opts: &Options, commits: &Arc<Commits>, i: usize) -> Result<(Index, Option<u64>)> {
-    let mut index = Index::open(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?.telling(commits, i))?;
+fn open_index(dir: &Path, opts: &Options, commits: &Arc<Commits>, i: usize, packed: &Arc<PackedCache>) -> Result<(Index, Option<u64>)> {
+    let mut index = Index::open(Packed::new(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?.telling(commits, i), packed))?;
     // The doc store settings are not part of the file format: each doc store file names its decompressor and the
     // places of its blocks. So this writer's options hold for the files it writes, whatever the store had before.
     (index.settings_mut().docstore_compression, index.settings_mut().docstore_blocksize) = doc_store(opts, i);
@@ -3004,7 +3248,7 @@ fn doc_store(opts: &Options, i: usize) -> (Compressor, usize) {
 }
 
 /// Called only when the folder has no index yet (no meta.json).
-fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool, commits: &Arc<Commits>, i: usize) -> Result<Index> {
+fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool, commits: &Arc<Commits>, i: usize, packed: &Arc<PackedCache>) -> Result<Index> {
     fs::create_dir_all(dir)?;
     let (docstore_compression, docstore_blocksize) = doc_store(opts, i);
     let settings = IndexSettings {
@@ -3013,7 +3257,7 @@ fn create_index(dir: &Path, opts: &Options, sort_by_trace: bool, commits: &Arc<C
         sort_by_field: sort_by_trace.then(|| IndexSortByField { field: crate::span::f::TRACE_ID.into(), order: Order::Asc }),
         ..IndexSettings::default()
     };
-    Ok(Index::builder().schema(schema()).settings(settings).open_or_create(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?.telling(commits, i))?)
+    Ok(Index::builder().schema(schema()).settings(settings).open_or_create(Packed::new(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?.telling(commits, i), packed))?)
 }
 
 /// The files of a commit's segments. A segment's delete file only if it has deletes (Tantivy lists one always).
@@ -3205,7 +3449,7 @@ impl Follow {
     }
 
     /// Opens both indexes at the newest commit that both hold. Waits up to `read_wait()` for one.
-    fn open(spans: Box<dyn Directory>, traces: Box<dyn Directory>, what: String, prefetch: bool) -> Result<Follow> {
+    fn open(spans: Packed, traces: Packed, what: String, prefetch: bool) -> Result<Follow> {
         let dirs = [Pinned::new(spans), Pinned::new(traces)];
         let deadline = Instant::now() + read_wait();
         let mut indexes: Option<[Index; 2]> = None;
@@ -3297,11 +3541,12 @@ impl Follow {
         Ok(files)
     }
 
-    /// Bytes of the files of the snapshot, from the folders' file lengths (on S3: the sizes in the manifest).
+    /// Bytes of the files of the snapshot, from the folders' file lengths (on S3: the sizes in the manifest): of a
+    /// packed file its length on disk, not its logical length.
     fn bytes(&self) -> u64 {
         let at = self.at.lock().unwrap();
         let metas: u64 = at.0.iter().map(|m| m.len() as u64).sum();
-        metas + (0..2).flat_map(|i| at.1[i].iter().map(move |f| (i, f))).filter_map(|(i, f)| self.dirs[i].get_file_handle(f).ok()).map(|h| h.len() as u64).sum::<u64>()
+        metas + (0..2).flat_map(|i| at.1[i].iter().map(move |f| (i, f))).filter_map(|(i, f)| self.dirs[i].inner.stored_len(f).ok()).map(|n| n as u64).sum::<u64>()
     }
 }
 
@@ -3354,6 +3599,8 @@ pub struct Store {
     pub(crate) owner_counts: crate::owners::Counts,
     /// `testing::piece_counts`: what the pointer writer of the store did.
     planned: Arc<[std::sync::atomic::AtomicU64; 31]>,
+    /// The cache of the unpacked blocks of the packed `.idx` and `.pos` files of both indexes (packed.rs).
+    packed: Arc<PackedCache>,
 }
 
 /// The scan search of one store (scan.rs): if its test switch is on (`testing::SCAN_SEARCH`), what it read
@@ -3379,6 +3626,10 @@ pub(crate) struct ScanState {
     pub log: Mutex<Option<Vec<String>>>,
     /// `testing::scan_hold`: the next turn waits here once it has the lock.
     pub hold: Mutex<Option<Arc<testing::Hold>>>,
+    /// The reader state of the fast search and its budget (fast.rs; docs/DESIGN-PIECES.md 6.7).
+    pub reader: crate::fast::ReaderState,
+    /// The walks of the word lists by a `contains` or `prefix` of several pieces (expand.rs, `testing::walks`).
+    pub walks: crate::expand::Walks,
 }
 
 impl ScanState {
@@ -3571,17 +3822,19 @@ impl Store {
         let commits = Arc::new(Commits::default());
         // From here on, however this open or this store ends: the fence is closed before the folder is free.
         lock.fence = Some(commits.clone());
+        // The unpacked blocks of the packed `.idx` and `.pos` files of both indexes (packed.rs, D-s2-4).
+        let packed = PackedCache::new(crate::packed::CACHE_BYTES);
         // Write-log number of the last commit of each index. None: no commit of ours yet (a new store, or a crash
         // between creating it and the first commit).
         let (index, span_seq) = if path.join("meta.json").exists() {
-            open_index(&path, &opts, &commits, 0)?
+            open_index(&path, &opts, &commits, 0, &packed)?
         } else {
-            (create_index(&path, &opts, opts.cluster_by_trace, &commits, 0)?, None)
+            (create_index(&path, &opts, opts.cluster_by_trace, &commits, 0, &packed)?, None)
         };
         let (tindex, trace_seq) = if tpath.join("meta.json").exists() {
-            open_index(&tpath, &opts, &commits, 1)?
+            open_index(&tpath, &opts, &commits, 1, &packed)?
         } else if span_seq.is_none() {
-            (create_index(&tpath, &opts, false, &commits, 1)?, None)
+            (create_index(&tpath, &opts, false, &commits, 1, &packed)?, None)
         } else {
             return Err(refuse(format!("{}: the traces index is missing", path.display())));
         };
@@ -3688,6 +3941,7 @@ impl Store {
                     rebuilt: rebuilt.clone(),
                     owner_counts: owner_counts.clone(),
                     planned: planned.clone(),
+                    packed: packed.clone(),
                 },
                 opts: opts.clone(),
                 back,
@@ -3801,6 +4055,7 @@ impl Store {
             rebuilt,
             owner_counts,
             planned,
+            packed,
         })
     }
 
@@ -3828,7 +4083,13 @@ impl Store {
         if spans.exists(record).unwrap_or(false) {
             crate::door::check_record(&spans.atomic_read(record).map_err(tantivy::TantivyError::from)?, &format!("{what}: {}", crate::door::RECORD))?;
         }
-        let follow = Arc::new(Follow::open(spans, traces, what, path.is_none())?);
+        // Every read of the two folders goes through the folder of the packed `.idx` and `.pos` files (packed.rs),
+        // also on S3: the bucket holds the files as the writer made them.
+        let packed = PackedCache::new(crate::packed::CACHE_BYTES);
+        let follow = Arc::new(Follow::open(Packed::new(spans, &packed), Packed::new(traces, &packed), what, path.is_none())?);
+        // No path: folders given by the caller (S3, a folder of a test), whose reads may allocate: a `.fast` file is
+        // not packed, so its reads are the folder's own (D302, the review of `cef2d4c`, M1).
+        let owned_reads = path.is_none();
         let mut watches = vec![];
         if path.is_some() {
             for d in &follow.dirs {
@@ -3858,11 +4119,16 @@ impl Store {
             refs: false,
             keep: false,
             read_back: Arc::default(),
-            scan: ScanState::new(),
+            scan: {
+                let scan = ScanState::new();
+                scan.reader.owned_reads.store(owned_reads, std::sync::atomic::Ordering::Relaxed);
+                scan
+            },
             force: Arc::default(),
             rebuilt: Arc::default(),
             owner_counts: crate::owners::counts(),
             planned: Arc::default(),
+            packed,
         })
     }
 

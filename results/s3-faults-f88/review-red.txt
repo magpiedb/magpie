@@ -1,0 +1,17 @@
+# The checks of the review of d8ecfe9 on the code BEFORE its fixes (commit 4573633: the branch merged with main d76bd1f, plus the checks). 2026-12-05.
+# Made by: MINIO_BIN=<minio> crates/server/tests/s3-real-run-check.sh, and cargo test --release -p magpie-s3 the_cleanup_of_a_test_run
+# (In the two tee lines the status held the output of tee: cut here. The check script keeps them apart now.)
+check trace ... FAILED: 4 lines of a shell trace hold a canary key, secret or token
+check stop-file-int ... ok: after SIGINT to the group (output: file): 0 objects left under the prefix, no server left, status 130
+check stop-tee-int ... FAILED: after SIGINT to the group (output: tee): 335 objects left under the prefix, 0 servers left, status not kept
+check stop-tee-hup ... FAILED: after SIGHUP to the group (output: tee): 355 objects left under the prefix, 0 servers left, status not kept
+check stop-file-term ... ok: after SIGTERM to the group (output: file): 0 objects left under the prefix, no server left, status -15
+check stop-dry-run ... FAILED: after SIGINT to the group (output: file): 1 CLEANUP FAILED lines, 0 cleanup-done lines, 0 servers left, status 130
+check prefix-root ... FAILED: S3_TEST_PREFIX=/: exit 0, 693 objects in the bucket before and 0 after, 2 tests ran
+check prefix-used ... FAILED: S3_TEST_PREFIX=used-prefix: exit 0, 1 objects in the bucket before and 0 after, 2 tests ran
+check permission ... FAILED: with no right to list unfinished uploads: exit 1, the tests ran, the permission is not named, 21 objects left under the prefix
+
+## the unit test
+thread 'tests::the_cleanup_of_a_test_run_refuses_the_top_of_a_bucket' panicked at crates/s3/src/lib.rs:556:13:
+s3://some-bucket: S3 request failed (LIST): could not connect, after 10 retries
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 6.26s

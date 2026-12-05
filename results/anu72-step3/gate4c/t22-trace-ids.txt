@@ -1,0 +1,2 @@
+T22 with the dictionary case of D302 (trace_id), 2026-12-04; T22_PRINT=1
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.88s

@@ -1,0 +1,48 @@
+{
+  "billedRequests": 582,
+  "failed": 0,
+  "notRun": 0,
+  "passed": 1,
+  "service": "a bucket that was there before, on AWS (region us-east-1)",
+  "tests": [
+    {
+      "counts": {
+        "manifestsOfTheFirst": 10,
+        "prefixes": [
+          "s02/team%prod",
+          "s02/with space",
+          "s02/café-世界",
+          "s02/a#b?c&d=e+f",
+          "s02/q[1]{2}~^`|\"<>*\\x",
+          "s02/100%25",
+          "s02/..x/.y"
+        ]
+      },
+      "result": "ok",
+      "seconds": 126,
+      "test": "a_prefix_with_special_characters"
+    }
+  ],
+  "timeScale": 4,
+  "what": "crates/server/tests/s3.rs",
+  "wire": {
+    "delete": 0,
+    "deleteBatches": 10,
+    "failed": 10,
+    "get": 281,
+    "head": 0,
+    "list": 53,
+    "multipartCalls": 0,
+    "multipartParts": 0,
+    "other": 0,
+    "put": 248
+  },
+  "ok": true,
+  "keyCheck": true,
+  "cleanup": {
+    "nothingLeft": true,
+    "deleted": 228
+  },
+  "awsCliCalls": 20,
+  "crashKills": 20
+}
