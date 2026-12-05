@@ -3,13 +3,18 @@
 (`git worktree add --detach <dir> <commit of the branch>`), so the patch is the `git diff` of a tree that was built
 and tested, not a text written by hand. Each edit replaces `code` (in the file once) with `new`.
 
+The edits are for main after gate 4 (the fast search of fast.rs is in `scan.rs` `ScanWeight::answer`; the scan is
+what it falls back to): the streaming scan takes the place of the scan there, and the scan of scan.rs stays behind
+a test switch as the reference.
+
 Usage: integrate.py <scratch repo>
 Then, in the scratch copy: build and run the suites (through `~/magpie-work-notes/slot.sh`), and
 `git diff > docs/gate6/scan-integration.patch` (with the explanation in front of it)."""
 import os, sys
 
 repo = sys.argv[1]
-SCAN = "crates/core/src/scan_stream.rs"
+STREAM = "crates/core/src/scan_stream.rs"
+SCAN = "crates/core/src/scan.rs"
 STORE = "crates/core/src/store.rs"
 QUERY = "crates/core/src/query.rs"
 CONTAINS = "crates/core/src/contains.rs"
@@ -19,7 +24,7 @@ CARGO = "crates/core/Cargo.toml"
 EDITS = [
     # 1. The rule "no longer word has this word in it" has one copy again.
     (CONTAINS, "fn closed(word: &str) -> bool {", "pub(crate) fn closed(word: &str) -> bool {"),
-    (SCAN, """/// No longer word has this word in it (`contains::closed`, which is private there; integration makes that one
+    (STREAM, """/// No longer word has this word in it (`contains::closed`, which is private there; integration makes that one
 /// `pub(crate)` and removes this copy): a Han or kana character is a word of its own, and a pair of characters of a
 /// pair script is never a part of a longer word.
 fn closed(word: &str) -> bool {
@@ -28,7 +33,7 @@ fn closed(word: &str) -> bool {
 }
 
 """, ""),
-    (SCAN, "use crate::span::{f, Fields};\nuse crate::store::ScanState;", "use crate::contains::closed;\nuse crate::span::{f, Fields};\nuse crate::store::ScanState;"),
+    (STREAM, "use crate::span::{f, Fields};\nuse crate::store::ScanState;", "use crate::contains::closed;\nuse crate::span::{f, Fields};\nuse crate::store::ScanState;"),
     # 2. The store holds the workspace of its scan, and a test switch for the reference.
     (STORE, """pub(crate) struct ScanState {
     pub on: AtomicBool,
@@ -36,12 +41,13 @@ fn closed(word: &str) -> bool {
     pub on: AtomicBool,
     /// The byte lease of the streaming scan of this store (scan_stream.rs; gate 6 step 4, D-g6s-5): 64 MiB.
     pub stream: Arc<crate::scan_stream::Workspace>,
-    /// `testing::scan_reference`: the scan of scan.rs (whole texts in a small index in memory) answers, as the
-    /// reference of the streaming scan. Never on in a store of the product.
+    /// `testing::scan_reference`: the scan of scan.rs (whole texts in a small index in memory) answers where the
+    /// streaming scan would, as its reference. Never on in a store of the product.
     pub reference: AtomicBool,
 """),
-    (STORE, """    /// What the scan search of one store read since the store was opened: [stored spans, the bytes of their""", """    /// Makes the text conditions of one open store use the scan of scan.rs (whole texts in a small index in
-    /// memory): the reference of the streaming scan, with no byte bound. Returns what it was.
+    (STORE, """    /// What the scan search of one store read since the store was opened: [stored spans, the bytes of their""", """    /// Makes the queries that one open store builds from now on use the scan of scan.rs (whole texts in a small index
+    /// in memory) where the streaming scan would answer: the reference of the streaming scan, with no byte bound.
+    /// Returns what it was.
     pub fn scan_reference(store: &super::Store, on: bool) -> bool {
         store.scan.reference.swap(on, std::sync::atomic::Ordering::Relaxed)
     }
@@ -50,17 +56,64 @@ fn closed(word: &str) -> bool {
         store.scan.stream.clone()
     }
     /// What the scan search of one store read since the store was opened: [stored spans, the bytes of their"""),
-    # 3. `Store::build` makes the streaming scan.
-    (QUERY, """                        Some(which) => Box::new(crate::scan::Scan { today: today(*fld)?, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone() }),""",
-     """                        // The streaming scan (scan_stream.rs, gate 6): the same answers with a byte lease. The scan
-                        // of scan.rs only as the reference of a test.
-                        Some(which) if !self.scan.reference.load(std::sync::atomic::Ordering::Relaxed) => {
-                            Box::new(crate::scan_stream::StreamScan::new(today(*fld)?, crate::scan_stream::needs_of(&words, inside), which, *fs, self.scan.clone(), scan, &self.scan.stream)?)
-                        }
-                        Some(which) => Box::new(crate::scan::Scan { today: today(*fld)?, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone() }),"""),
-    # 4. The test hooks: the reference is the query of the store with its switch on; a query of the store has
-    #    streaming scans already, and `query` gives them the workspace of the test.
-    (SCAN, """    pub fn reference(store: &Store, filter: &Filter) -> Result<Box<dyn Query>> {
+    # 3. `Store::build` gives each scan the requirements of its part, and the switch.
+    (QUERY, """                let fast = crate::fast::Part::new(&words, inside, ask.clone()).map(std::sync::Arc::new);
+""", """                let fast = crate::fast::Part::new(&words, inside, ask.clone()).map(std::sync::Arc::new);
+                // The same part for the streaming scan (scan_stream.rs, gate 6): what answers a text with a pointer
+                // when the fast search does not.
+                let needs = std::sync::Arc::new(crate::scan_stream::Needs::new(crate::scan_stream::needs_of(&words, inside)));
+                let reference = self.scan.reference.load(std::sync::atomic::Ordering::Relaxed);
+"""),
+    (QUERY, "counts: self.owner_counts.clone(), fast: fast.clone() }),", "counts: self.owner_counts.clone(), fast: fast.clone(), needs: needs.clone(), reference }),"),
+    # 4. scan.rs: where the weight scanned its candidates, the streaming scan answers.
+    (SCAN, """    pub fast: Option<Arc<crate::fast::Part>>,
+}
+""", """    pub fast: Option<Arc<crate::fast::Part>>,
+    /// The requirements of the part for the streaming scan (scan_stream.rs, gate 6): what scans the candidates.
+    pub needs: Arc<crate::scan_stream::Needs>,
+    /// The test switch `testing::scan_reference` when the query was built: the scan of THIS file scans the
+    /// candidates (whole texts in a small index), as the reference of the streaming scan.
+    pub reference: bool,
+}
+"""),
+    (SCAN, "counts: self.counts.clone(), fast: self.fast.clone() }", "counts: self.counts.clone(), fast: self.fast.clone(), needs: self.needs.clone(), reference: self.reference }"),
+    (SCAN, """            every: self.every,
+            counts: self.counts.clone(),
+        }))""", """            every: self.every,
+            counts: self.counts.clone(),
+            part: crate::scan_stream::Part { needs: self.needs.clone(), which: self.which, fields: self.fields, searcher: scoring.searcher().cloned(), state: self.state.clone(), every: self.every, ws: self.state.stream.clone() },
+            reference: self.reference,
+        }))"""),
+    (SCAN, """    every: bool,
+    counts: Counts,
+}
+""", """    every: bool,
+    counts: Counts,
+    /// The streaming scan of this part and field (gate 6): the scan of the product.
+    part: crate::scan_stream::Part,
+    reference: bool,
+}
+"""),
+    (SCAN, """        match self.candidates(seg)? {
+            c if c.is_empty() => Ok(None),
+            c => Ok(Some(self.scan(seg, c, boost)?)),
+        }""", """        // The scan of the candidates. The scan of this file (no byte bound) only as the reference of a test.
+        if self.reference {
+            return match self.candidates(seg)? {
+                c if c.is_empty() => Ok(None),
+                c => Ok(Some(self.scan(seg, c, boost)?)),
+            };
+        }
+        // The streaming scan (scan_stream.rs): the candidates are asked from the columns, each text is read as a
+        // stream under the byte lease of the store, and the scorer keeps the candidates that matched. Today's
+        // answer first: a query that today's search refuses for this segment is refused here too, before a text
+        // is read.
+        match self.part.first(seg)? {
+            None => Ok(None),
+            Some((candidates, first)) => Ok(Some(self.part.scorer(seg, candidates, first, self.today.scorer(seg, boost)?, boost)?)),
+        }"""),
+    # 5. The test hooks: the reference is the query of the store with its switch on.
+    (STREAM, """    pub fn reference(store: &Store, filter: &Filter) -> Result<Box<dyn Query>> {
         crate::store::testing::query(store, filter)
     }""", """    pub fn reference(store: &Store, filter: &Filter) -> Result<Box<dyn Query>> {
         let was = crate::store::testing::scan_reference(store, true);
@@ -68,18 +121,7 @@ fn closed(word: &str) -> bool {
         crate::store::testing::scan_reference(store, was);
         q
     }"""),
-    (SCAN, """        if let Some(b) = q.downcast_ref::<BooleanQuery>() {
-            let clauses = b.clauses().iter().map(|(occur, sub)| Ok((*occur, change(&**sub, parts, ws)?))).collect::<Result<Vec<_>>>()?;""",
-     """        if let Some(scan) = q.downcast_ref::<StreamScan>() {
-            // A scan of the store itself: the same scan on the workspace of the test.
-            parts.pop_front().ok_or_else(mismatch)?;
-            let mut scan = scan.clone();
-            scan.ws = ws.clone();
-            return Ok(Box::new(scan));
-        }
-        if let Some(b) = q.downcast_ref::<BooleanQuery>() {
-            let clauses = b.clauses().iter().map(|(occur, sub)| Ok((*occur, change(&**sub, parts, ws)?))).collect::<Result<Vec<_>>>()?;"""),
-    # 5. The zstd library has a name in the manifest (D-g6s-11): nothing new in the build.
+    # 6. The zstd library has a name in the manifest (D-g6s-11): nothing new in the build.
     (CARGO, """hashbrown = { version = "0.17", default-features = false }
 """, """hashbrown = { version = "0.17", default-features = false }
 # The zstd library, already in the tree (tantivy's feature `zstd-compression` links it): `store_stream.rs` reads a
@@ -101,5 +143,7 @@ for path, code, new in EDITS:
     full = os.path.join(repo, path)
     text = open(full).read()
     assert text.count(code) == 1, f"{path}: the code of an edit is there {text.count(code)} times:\n{code[:200]}"
+    if os.environ.get("CHECK"):
+        continue
     open(full, "w").write(text.replace(code, new, 1))
-print(f"{len(EDITS)} edits made in {repo}")
+print(f"{len(EDITS)} edits {'checked' if os.environ.get('CHECK') else 'made'} in {repo}")

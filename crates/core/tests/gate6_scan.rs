@@ -427,6 +427,10 @@ struct Case {
     store: Store,
     /// The size of the blocks of its document store.
     block: usize,
+    /// The writer of pointers made the store: its pieces end between two words, and the fast search of the store
+    /// (fast.rs) can be asked too. A store laid out by hand with a piece cut inside a word is outside what the fast
+    /// search is built for (it searches piece by piece): only the two scans, which read whole texts, agree there.
+    written: bool,
     /// The texts that were written (some belong to spans that are gone).
     texts: Vec<String>,
 }
@@ -492,7 +496,7 @@ fn written(seed: u64) -> Case {
         store.delete_trace("t0").unwrap();
     }
     store.commit().unwrap();
-    Case { _dir: dir, store, block, texts }
+    Case { _dir: dir, store, block, written: true, texts }
 }
 
 /// A store laid out by hand (`testing::BY_HAND`): the pieces of a text are cut at ANY byte between two characters
@@ -571,7 +575,7 @@ fn by_hand(seed: u64) -> Case {
     }
     store.commit().unwrap();
     testing::BY_HAND.with_borrow_mut(|m| m.clear());
-    Case { _dir: dir, store, block, texts }
+    Case { _dir: dir, store, block, written: false, texts }
 }
 
 #[derive(Default)]
@@ -723,14 +727,15 @@ fn workspace(how: usize, block: usize) -> Arc<Workspace> {
 /// THE REFERENCE. Since gate 4 a text with a pointer is answered by the fast search (fast.rs), and by the scan of
 /// scan.rs only when the fast search has no room. So the store gets a reader budget of one byte: the fast search
 /// has no room, and the reference is the scan of scan.rs (whole texts in a small index), whose reads are compared.
-/// Every fifth filter runs with the reader budget of the store as it is: then the fast search answers for the
-/// texts with a pointer, a third answer to the same question (the texts read are not compared: it reads none).
+/// On a store that the writer of pointers made, every fifth filter runs with the reader budget of the store as it
+/// is: then the fast search answers for the texts with a pointer, a third answer to the same question (the texts
+/// read are not compared: it reads none). Not on a store laid out by hand (`Case::written`).
 fn check(case: &Case, seed: u64, tally: &mut Tally, counts: &mut [u64; NAMES.len()]) {
     let rng = Rng::new(seed ^ 0x5EED);
     let store = &case.store;
     for (i, filter) in filters(&rng, &case.texts, 14).into_iter().enumerate() {
         for every in [false, true] {
-            let fast = i % 5 == 4 && !every;
+            let fast = case.written && i % 5 == 4 && !every;
             let budget = testing::state_budget(store, if fast { 0 } else { 1 });
             let was = testing::scan_search(store, every);
             let ws = workspace(i + usize::from(every), case.block);
@@ -1139,7 +1144,7 @@ fn pressed() -> (Case, Vec<Filter>) {
     testing::BY_HAND.with_borrow_mut(|m| m.clear());
     // A text condition alone: with another condition in front of it Tantivy can find no span before it asks the text.
     let filters = filters(&rng, &texts, 6).into_iter().filter(|f| f.text.is_some() && f.and.is_empty() && f.kind.is_none()).take(5).collect();
-    (Case { _dir: dir, store, block: 4096, texts }, filters)
+    (Case { _dir: dir, store, block: 4096, written: false, texts }, filters)
 }
 
 /// PRESSURE AT EVERY RESERVATION. A query is run once with room, and its reservations are counted; then again and
@@ -1153,6 +1158,7 @@ fn a_refused_reservation_is_a_slower_way_or_an_error() {
     let _one = alone();
     let (case, mut filters) = pressed();
     let store = &case.store;
+    testing::state_budget(store, 1); // the reference is the scan of scan.rs
     filters.retain(|f| stream::reference(store, f).is_ok()); // a needle of signs only has no word
     assert!(filters.len() >= 3);
     let (mut runs, mut answers, mut errors, mut by_stream, mut by_walk, mut dropped) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
