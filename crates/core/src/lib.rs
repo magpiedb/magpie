@@ -46,6 +46,7 @@ mod packed;
 mod plan;
 mod percentile;
 mod pfast;
+#[doc(hidden)] pub mod piece_memory;
 mod prices;
 mod prim;
 mod query;

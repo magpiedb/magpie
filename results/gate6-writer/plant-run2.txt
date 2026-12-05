@@ -1,0 +1,9 @@
+unchanged: pass
+g7 the stitches are charged for the seams found before the table changed in a plan, not for every pair that can be one caught by {'writer': ['a_refusal_inside_the_words_of_one_batch', 'a_refused_trial_is_a_changed_text', 'a_tiny_budget_holds_and_answers_the_same', 'pressure_at_every_reserve_point', 'seams_everywhere_and_a_long_word_are_charged_first']}
+g9 the analyzer is charged for a fixed base only, not for the words of its largest piece caught by {'writer': ['seams_everywhere_and_a_long_word_are_charged_first']}
+g10 an own-text fallback keeps the cache of the text: its records stay under numbers the text did not take caught by {'writer': ['a_refusal_inside_the_words_of_one_batch']}
+g14b the published tables of a load are never charged to W: their maps keep the leases of the load (unmetered), and the window goes back caught by {'writer': ['pressure_at_every_reserve_point']}
+c12b the seams of a trial: two pointers that follow each other are glued whatever the table says (a kept text loses the stitch where one text of its owner ends and the next begins) caught by {'writer': ['a_kept_text_keeps_the_seam_between_two_texts']}
+g16 the word cache keeps a record of a piece that was refused halfway (its words so far) NOT CAUGHT
+put back: the scratch copy is its commit again
+exit=0

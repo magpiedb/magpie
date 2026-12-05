@@ -1,0 +1,23 @@
+# F69 many pieces (gate6_writer.rs f69_many_pieces_with_few_words): the writer thread's most, pieces off and on, on three commits.
+# 4cec871: the branch before the merge; 22125b5: the merge with main, before the review fixes; fb150e3: the merge with the fixes.
+# Single runs (chain and bisect, 13:22 to 13:28 IST), then 3 rounds one at a time (repeat.sh). Counts only; a busy machine (load in each line).
+
+single runs:
+fb150e3 f69-many pieces false: writer thread 5.5 MB at its most, process 271.5 MB, W high Some(0), words high Some(0), over -9223372036854775808, late 0, notes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+fb150e3 f69-many pieces true: writer thread 214.8 MB at its most, process 555.3 MB, W high Some(133472462), words high Some(16777118), over -2288, late 0, notes [0, 0, 0, 0, 9, 0, 0, 0, 0, 1, 0, 0, 0,
+4cec871 f69-many pieces false: writer thread 5.4 MB at its most, process 271.4 MB, W high Some(0), words high Some(0), over -9223372036854775808, late 0, notes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+4cec871 f69-many pieces true: writer thread 130.2 MB at its most, process 541.7 MB, W high Some(133472462), words high Some(16777118), over -2288, late 0, notes [0, 0, 0, 0, 9, 0, 0, 0, 0, 1, 0, 0, 0,
+22125b5 f69-many pieces false: writer thread 5.5 MB at its most, process 274.7 MB, W high Some(0), words high Some(0), over -9223372036854775808, late 0, notes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+22125b5 f69-many pieces true: writer thread 181.2 MB at its most, process 541.7 MB, W high Some(133472462), words high Some(16777118), over -2288, late 0, notes [0, 0, 0, 0, 9, 0, 0, 0, 0, 1, 0, 0, 0,
+
+start Sat Dec  5 13:29:52 IST 2026
+round 1 4cec871 exit=0 load { 5.17 7.95 7.74 } | f69-many pieces false: writer thread 5.4 MB at its most, process 273.5 MB;f69-many pieces true: writer thread 134.3 MB at its most, process 541.7 MB;
+round 1 22125b5 exit=101 load { 4.61 7.69 7.65 } | f69-many pieces false: writer thread 5.5 MB at its most, process 272.6 MB;f69-many pieces true: writer thread 212.6 MB at its most, process 554.1 MB;
+round 1 fb150e3 exit=101 load { 5.42 7.71 7.65 } | f69-many pieces false: writer thread 5.5 MB at its most, process 275.6 MB;f69-many pieces true: writer thread 181.7 MB at its most, process 541.7 MB;
+round 2 4cec871 exit=101 load { 4.56 7.35 7.53 } | f69-many pieces false: writer thread 5.4 MB at its most, process 271.4 MB;f69-many pieces true: writer thread 192.2 MB at its most, process 545.1 MB;
+round 2 22125b5 exit=101 load { 4.42 7.19 7.47 } | f69-many pieces false: writer thread 5.5 MB at its most, process 279.5 MB;f69-many pieces true: writer thread 206 MB at its most, process 551.7 MB;
+round 2 fb150e3 exit=0 load { 5.11 7.20 7.46 } | f69-many pieces false: writer thread 5.5 MB at its most, process 272.6 MB;f69-many pieces true: writer thread 144.1 MB at its most, process 541.7 MB;
+round 3 4cec871 exit=0 load { 4.79 7.02 7.40 } | f69-many pieces false: writer thread 5.4 MB at its most, process 271.4 MB;f69-many pieces true: writer thread 131.9 MB at its most, process 541.7 MB;
+round 3 22125b5 exit=101 load { 4.47 6.84 7.32 } | f69-many pieces false: writer thread 5.5 MB at its most, process 271.5 MB;f69-many pieces true: writer thread 298.6 MB at its most, process 588.9 MB;
+round 3 fb150e3 exit=0 load { 4.58 6.75 7.28 } | f69-many pieces false: writer thread 5.5 MB at its most, process 272.6 MB;f69-many pieces true: writer thread 128.6 MB at its most, process 541.7 MB;
+end Sat Dec  5 13:32:09 IST 2026

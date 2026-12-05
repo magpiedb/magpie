@@ -1,0 +1,11 @@
+
+running 3 tests
+test a_refusal_inside_the_words_of_one_batch ... the word cache is asked 69 times in the batch; the counts over all runs: [0, 0, 7, 0, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+ok
+test a_refused_trial_is_a_changed_text ... refused trials: notes [0, 0, 2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], piece counts [6, 0, 0, 0, 0, 10, 14260, 2, 0]
+ok
+test seams_everywhere_and_a_long_word_are_charged_first ... seams: invariants saw [4, 1, 46, 46, 46, 50, 1, 0, 0, 45]; W high 108302 late 0, words high 22190; over -2288
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 27.65s
+

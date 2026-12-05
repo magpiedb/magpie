@@ -1,0 +1,68 @@
+# check-sources.py on the section as committed at 22125b5 (the logs not committed, the text before the fixes).
+cited and not committed: results/gate6-writer/failing-first-2fd538e.log
+cited and not committed: results/gate6-writer/final-tests.log
+cited and not committed: results/gate6-writer/plant-run3.log
+cited and not committed: results/gate6-writer/suite-*.log
+cited and not committed: results/gate6-writer/writer-run1-full-sweep.log
+in the folder and not committed: results/gate6-writer/alloc-new-code.log
+in the folder and not committed: results/gate6-writer/check-sources.py
+in the folder and not committed: results/gate6-writer/failing-first-2fd538e.log
+in the folder and not committed: results/gate6-writer/final-lib.log
+in the folder and not committed: results/gate6-writer/final-tests.log
+in the folder and not committed: results/gate6-writer/lib-new-code.log
+in the folder and not committed: results/gate6-writer/new-tests.log
+in the folder and not committed: results/gate6-writer/plant-run1.log
+in the folder and not committed: results/gate6-writer/plant-run2.log
+in the folder and not committed: results/gate6-writer/plant-run3.log
+in the folder and not committed: results/gate6-writer/suite-core-pieces-default.log
+in the folder and not committed: results/gate6-writer/suite-core.log
+in the folder and not committed: results/gate6-writer/suite-server.log
+in the folder and not committed: results/gate6-writer/writer-new-code.log
+in the folder and not committed: results/gate6-writer/writer-run1-full-sweep.log
+a number with no source: 16.77
+a number with no source: 23.9
+a number with no source: 24.7
+a number with no source: 35
+a number with no source: 45
+a number with no source: 46
+a number with no source: 49
+a number with no source: 72
+a number with no source: 81
+a number with no source: 113
+a number with no source: 133.5
+a number with no source: 150.6
+a number with no source: 163.9
+a number with no source: 176
+a number with no source: 189
+a number with no source: 262.9
+a number with no source: 263
+a number with no source: 268.2
+a number with no source: 279.3
+a number with no source: 281
+a number with no source: 288
+a number with no source: 376
+a number with no source: 380
+a number with no source: 395
+a number with no source: 541.7
+a number with no source: 653.3
+a number with no source: 818
+a number with no source: 823.5
+a number with no source: 1249.4
+a number with no source: 1301.2
+a number with no source: 1387
+a number with no source: 2071
+a number with no source: 2100
+a number with no source: 2600
+a number with no source: 4490
+a number with no source: 49148
+a number with no source: 49152
+a number with no source: 180672
+a number with no source: 227392
+a number with no source: 229376
+a number with no source: 1361104
+a number with no source: 1398144
+a number with no source: 5000000
+DERIVED has 799, which the section no longer has
+DERIVED has 160, which the section no longer has
+9 cited paths, 8 tracked files, 128 numbers; 65 problems
+exit=1

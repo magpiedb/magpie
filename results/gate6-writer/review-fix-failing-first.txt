@@ -1,0 +1,159 @@
+# The two new tests of gate6_alloc.rs on the code before the fix (the merge 22125b5 with the tests added; piece_memory.rs as at 22125b5).
+start Sat Dec  5 13:03:38 IST 2026 head 22125b5 piece_memory 946065481869
+test exit=101
+end Sat Dec  5 13:04:51 IST 2026
+   Compiling libc v0.2.191
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.229
+   Compiling syn v3.0.10
+   Compiling jobserver v0.1.35
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.16
+   Compiling serde v1.0.229
+   Compiling cc v1.12.0
+   Compiling cfg-if v1.0.5
+   Compiling pkg-config v0.3.34
+   Compiling crossbeam-utils v0.8.23
+   Compiling getrandom v0.3.4
+   Compiling zstd-sys v2.2.0+zstd.1.6.0
+   Compiling crunchy v0.2.4
+   Compiling zerocopy v0.8.66
+   Compiling memchr v2.8.3
+   Compiling serde_derive v1.0.229
+   Compiling deranged v0.5.9
+   Compiling powerfmt v0.2.1
+   Compiling stable_deref_trait v1.2.1
+   Compiling byteorder v1.5.0
+   Compiling crossbeam-epoch v0.9.21
+   Compiling time-core v0.1.9
+   Compiling zstd-safe v8.4.0
+   Compiling num-conv v0.2.2
+   Compiling strsim v0.11.1
+   Compiling ident_case v1.0.1
+   Compiling autocfg v1.5.1
+   Compiling regex-syntax v0.8.12
+   Compiling darling_core v0.24.1
+   Compiling num-traits v0.2.19
+   Compiling time v0.3.55
+   Compiling ownedbytes v0.9.0
+   Compiling async-trait v0.1.92
+   Compiling prettyplease v0.3.0
+   Compiling crossbeam-deque v0.8.8
+   Compiling typeid v1.0.3
+   Compiling zmij v1.0.23
+   Compiling getrandom v0.4.3
+   Compiling rustix v1.1.6
+   Compiling either v1.19.0
+   Compiling ppv-lite86 v0.2.21
+   Compiling tantivy-common v0.27.0
+   Compiling rand_core v0.9.5
+   Compiling bitpacking v0.9.3
+   Compiling darling_macro v0.24.1
+   Compiling futures-macro v0.3.34
+   Compiling errno v0.3.15
+   Compiling utf8-ranges v1.0.5
+   Compiling slab v0.4.12
+   Compiling futures-task v0.3.34
+   Compiling rustversion v1.0.23
+   Compiling erased-serde v0.4.11
+   Compiling rayon-core v1.13.0
+   Compiling serde_json v1.0.154
+   Compiling pin-project-lite v0.2.19
+   Compiling futures-core v0.3.34
+   Compiling bitflags v2.13.2
+   Compiling zstd v0.14.5
+   Compiling futures-util v0.3.34
+   Compiling tantivy-bitpacker v0.27.0
+   Compiling tantivy-fst v0.5.0
+   Compiling darling v0.24.1
+   Compiling rand_chacha v0.9.0
+   Compiling itertools v0.14.0
+   Compiling aho-corasick v1.1.5
+   Compiling typetag v0.2.23
+   Compiling minimal-lexical v0.2.1
+   Compiling foldhash v0.2.0
+   Compiling murmurhash32 v0.4.0
+   Compiling once_cell v1.21.4
+   Compiling thiserror v2.0.21
+   Compiling crc32fast v1.5.6
+   Compiling itoa v1.0.19
+   Compiling tantivy-stacker v0.27.0
+   Compiling hashbrown v0.17.2
+   Compiling nom v7.1.3
+   Compiling tantivy-sstable v0.27.0
+   Compiling regex-automata v0.4.19
+   Compiling bon-macros v3.10.3
+   Compiling rand v0.9.5
+   Compiling ordered-float v5.5.1
+   Compiling thiserror-impl v2.0.21
+   Compiling typetag-impl v0.2.23
+   Compiling fnv v1.0.7
+   Compiling downcast-rs v2.0.2
+   Compiling inventory v0.3.25
+   Compiling log v0.4.35
+   Compiling fastrand v2.5.0
+   Compiling fastdivide v0.4.2
+   Compiling tantivy-columnar v0.27.0
+   Compiling tempfile v3.27.0
+   Compiling bon v3.10.3
+   Compiling measure_time v0.9.0
+   Compiling tantivy-query-grammar v0.27.0
+   Compiling arc-swap v1.9.5
+   Compiling rayon v1.12.0
+   Compiling regex v1.13.2
+   Compiling lru v0.18.5
+   Compiling uuid v1.29.3
+   Compiling fs4 v0.13.1
+   Compiling tantivy-tokenizer-api v0.7.0
+   Compiling serde-tuple-vec-map v1.0.1
+   Compiling sketches-ddsketch v0.4.2
+   Compiling crossbeam-channel v0.5.17
+   Compiling ring v0.17.14
+   Compiling memmap2 v0.9.12
+   Compiling smallvec v1.16.6
+   Compiling oneshot v0.1.13
+   Compiling lz4_flex v0.14.2
+   Compiling htmlescape v0.3.1
+   Compiling base64 v0.23.1
+   Compiling frostem v1.20260821.8
+   Compiling datasketches v0.5.0
+   Compiling census v0.4.2
+   Compiling unwrap-infallible v1.0.0
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+   Compiling rustc-hash v2.1.3
+   Compiling levenshtein_automata v0.2.1
+   Compiling tantivy v0.27.0
+   Compiling getrandom v0.2.17
+   Compiling untrusted v0.9.0
+    Finished `release` profile [optimized] target(s) in 1m 12s
+     Running tests/gate6_alloc.rs (/tmp/g6w2-target/release/deps/gate6_alloc-da49e3998d51328f)
+
+running 2 tests
+test a_buffer_near_its_limit_grows_by_steps ... FAILED
+test an_insert_of_a_key_it_has_does_not_grow_a_full_map ... FAILED
+
+failures:
+
+---- a_buffer_near_its_limit_grows_by_steps stdout ----
+
+thread 'a_buffer_near_its_limit_grows_by_steps' (28501663) panicked at crates/core/tests/gate6_alloc.rs:165:13:
+BVec: made again 9 times near its limit ([262145, 262146, 262147, 262148, 262149, 262150, 262151, 262152, 262153])
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- an_insert_of_a_key_it_has_does_not_grow_a_full_map stdout ----
+
+thread 'an_insert_of_a_key_it_has_does_not_grow_a_full_map' (28501690) panicked at crates/core/tests/gate6_alloc.rs:223:9:
+assertion `left == right` failed: forced false: (capacity, charged bytes, reserved, late, forced) changed
+  left: (56, 7680, 7680, 0, 0)
+ right: (28, 7680, 7680, 0, 0)
+
+
+failures:
+    a_buffer_near_its_limit_grows_by_steps
+    an_insert_of_a_key_it_has_does_not_grow_a_full_map
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p magpiedb --test gate6_alloc`
