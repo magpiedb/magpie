@@ -44,9 +44,9 @@ pub enum Fault {
     AnswerLost { status: u16, body: String },
     /// Passed on (the service does the request). The connection is then reset: no answer.
     Lose,
-    /// Passed on at once; the answer is held back this long.
+    /// Passed on at once; the answer is held back this long, or until the rule is taken away.
     Hold(Duration),
-    /// Passed on after this long.
+    /// Passed on after this long, or when the rule is taken away.
     Delay(Duration),
 }
 
@@ -163,6 +163,8 @@ struct Slot {
     named: u64,
     /// Requests that got its fault.
     fired: u64,
+    /// Of those: the fault is made. For a fault that passes the request on: the service has done the request.
+    done: u64,
 }
 
 #[derive(Default)]
@@ -224,7 +226,7 @@ impl Proxy {
         let mut st = self.shared.state.lock().unwrap();
         st.next_id += 1;
         let id = st.next_id;
-        st.rules.push(Slot { id, rule, named: 0, fired: 0 });
+        st.rules.push(Slot { id, rule, named: 0, fired: 0, done: 0 });
         RuleId(id)
     }
 
@@ -237,9 +239,17 @@ impl Proxy {
         self.shared.state.lock().unwrap().rules.clear();
     }
 
-    /// How many requests got the fault of this rule. 0 when the rule is gone.
+    /// How many requests got the fault of this rule (also one that still waits in a `Delay`). 0 when the rule is
+    /// gone.
     pub fn fired(&self, id: RuleId) -> u64 {
         self.shared.state.lock().unwrap().rules.iter().find(|s| s.id == id.0).map_or(0, |s| s.fired)
+    }
+
+    /// How many faults of this rule are made. For a fault that passes its request on (`AnswerLost`, `Lose`,
+    /// `Hold`, `Delay`): the service has done the request, so what it wrote can be read now. A test that looks at
+    /// the service after a fault waits for this, not for `fired`: a rule fires before its request is passed on.
+    pub fn done(&self, id: RuleId) -> u64 {
+        self.shared.state.lock().unwrap().rules.iter().find(|s| s.id == id.0).map_or(0, |s| s.done)
     }
 
     /// Every request seen so far, oldest first.
@@ -356,6 +366,22 @@ fn reset(client: &TcpStream) {
     // The drop of the last handle closes the socket, and with linger 0 that is a reset.
 }
 
+/// The fault of `rule` is made (`Proxy::done`).
+fn done(shared: &Shared, rule: u64) {
+    if let Some(slot) = shared.state.lock().unwrap().rules.iter_mut().find(|s| s.id == rule) {
+        slot.done += 1;
+    }
+}
+
+/// Waits `d`, or until the rule is taken away (`Proxy::remove`, `Proxy::clear`): a test that is done with a slow
+/// service does not wait for the rest of the delay.
+fn wait(shared: &Shared, rule: u64, d: Duration) {
+    let end = Instant::now() + d;
+    while Instant::now() < end && shared.state.lock().unwrap().rules.iter().any(|s| s.id == rule) {
+        std::thread::sleep(Duration::from_millis(20).min(end.saturating_duration_since(Instant::now())));
+    }
+}
+
 /// The service's answer to a request: its head and its body, as on the wire. Answers "100 Continue" are dropped.
 fn round_trip(up: &mut Option<BufReader<TcpStream>>, upstream: &str, request: &[u8], head_only: bool) -> io::Result<(Head, Vec<u8>)> {
     for attempt in 0..2 {
@@ -417,12 +443,13 @@ fn serve(client: TcpStream, shared: &Shared) -> io::Result<()> {
                 slot.named += 1;
                 if slot.named > slot.rule.skip && slot.fired < slot.rule.times {
                     slot.fired += 1;
-                    fault = Some(slot.rule.fault.clone());
+                    fault = Some((slot.id, slot.rule.fault.clone()));
                     break;
                 }
             }
             fault
         };
+        let (rule, fault) = fault.map_or((0, None), |(id, f)| (id, Some(f)));
         let head_only = method == "HEAD";
         let mut seen = Seen { method, target, body_bytes: body.len(), body: if body.len() <= KEEP_BODY { body.clone() } else { Vec::new() }, fault: fault.as_ref().map(Fault::name), passed_on: false, status: None, at: Instant::now() };
         let note = |seen: Seen| shared.state.lock().unwrap().seen.push(seen);
@@ -430,14 +457,16 @@ fn serve(client: TcpStream, shared: &Shared) -> io::Result<()> {
             Some(Fault::Refuse { status, body }) => {
                 seen.status = answer(&mut out, *status, body, head_only).ok().map(|()| *status);
                 note(seen);
+                done(shared, rule);
                 continue;
             }
             Some(Fault::Cut) => {
                 note(seen);
+                done(shared, rule);
                 reset(&out);
                 return Ok(());
             }
-            Some(Fault::Delay(d)) => std::thread::sleep(*d),
+            Some(Fault::Delay(d)) => wait(shared, rule, *d),
             _ => {}
         }
         let mut request = head.raw;
@@ -451,6 +480,9 @@ fn serve(client: TcpStream, shared: &Shared) -> io::Result<()> {
             }
         };
         seen.passed_on = true;
+        if fault.is_some() {
+            done(shared, rule); // the service has done the request
+        }
         match &fault {
             Some(Fault::AnswerLost { status, body }) => {
                 seen.status = answer(&mut out, *status, body, head_only).ok().map(|()| *status);
@@ -465,7 +497,7 @@ fn serve(client: TcpStream, shared: &Shared) -> io::Result<()> {
             Some(Fault::Hold(d)) => {
                 // Noted before the wait: a test can see that the service has done the request.
                 note(seen.clone());
-                std::thread::sleep(*d);
+                wait(shared, rule, *d);
                 let _ = out.write_all(&answer_head.raw).and_then(|()| out.write_all(&answer_body));
                 let _ = out.shutdown(Shutdown::Both);
                 return Ok(());
@@ -613,6 +645,7 @@ mod tests {
         assert!(ask(&mut c, "PUT", "/b/lose/1", "x").is_err());
         assert_eq!(*got.lock().unwrap(), ["did PUT /b/lose/1 1"], "the service must have done the request");
         assert_eq!((p.fired(cut), p.fired(lose)), (1, 1));
+        assert_eq!((p.done(cut), p.done(lose)), (1, 1));
         let seen = p.seen();
         assert!(!seen[0].passed_on && seen[1].passed_on && seen.iter().all(|s| s.status.is_none()));
     }
@@ -646,6 +679,8 @@ mod tests {
         let mut c = connect(&p);
         let t = Instant::now();
         write!(c.get_mut(), "PUT /b/held/1 HTTP/1.1\r\nhost: t\r\ncontent-length: 1\r\n\r\nx").unwrap();
+        let held = p.add(Rule::on("PUT", "/held2/", Fault::Hold(Duration::from_secs(60))));
+        assert_eq!(p.done(held), 0);
         while got.lock().unwrap().len() < 2 {
             assert!(t.elapsed() < Duration::from_secs(10), "the held request did not reach the service");
             std::thread::sleep(Duration::from_millis(5));
@@ -653,6 +688,22 @@ mod tests {
         assert!(t.elapsed() < Duration::from_millis(500), "the request was passed on only after {:?}", t.elapsed());
         let head = read_head(&mut c).unwrap().unwrap();
         assert!(head.first.contains("200") && t.elapsed() >= Duration::from_millis(600), "{} after {:?}", head.first, t.elapsed());
+    }
+
+    #[test]
+    fn a_delay_ends_when_its_rule_is_taken_away() {
+        let (addr, _) = service(false);
+        let p = Arc::new(Proxy::start(&addr).unwrap());
+        let rule = p.add(Rule::on("GET", "/slow/", Fault::Delay(Duration::from_secs(60))));
+        let later = p.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            later.remove(rule);
+        });
+        let mut c = connect(&p);
+        let t = Instant::now();
+        assert_eq!(ask(&mut c, "GET", "/b/slow/1", "").unwrap().0, 200);
+        assert!(t.elapsed() >= Duration::from_millis(300) && t.elapsed() < Duration::from_secs(20), "the delay was {:?}", t.elapsed());
     }
 
     #[test]
