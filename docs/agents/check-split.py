@@ -50,15 +50,15 @@ ALLOW = {
     "- The planted bugs of ANU-72 build steps 1 and 2 are in `results/planted-bugs-anu72-step2.jsonl` (38: the script `results/anu72-step2/plant.py`; the file of step 1 is the record of that step). After a change of `cut.rs`, of `field_analyzer`, of the text code of `Store::build`, of the texts in `to_doc`, of `Fields::text` or `text_start`, of `number_pieces`, of the commit payload, or of `Gen::cut_text` and `Gen::cut_needles` in the model test: plant them again.":
         "`number_pieces` is gone since ANU-72 change 3b-2: the list of what makes these bugs be planted again names `plan.rs` and `Fields::put_texts`",
     "bench/magpie/run.sh <profile> zstd<level>-b<block bytes>   # a load with given doc store settings. zstd9-b1048576 is the default of the core (D74); the variant `zstd` is zstd 3 with 16 KB blocks, the default until F50":
-        "the default of the core is zstd19-b1048576 since D-ds-1 (F91); the line names both and the fixed level of the traces index",
+        "the default of the core is zstd19-b1048576 since D-ds-1 (F-docstore); the line names both and the fixed level of the traces index",
     "- The traces index always has doc store blocks of 16,384 bytes and zstd 3 (`doc_store(opts, i)` in `store.rs`, D72). Never give it the span index's block size: a list of traces would unpack big blocks again.":
-        "the traces index has zstd 19 since D-ds-1 (F91)",
+        "the traces index has zstd 19 since D-ds-1 (F-docstore)",
     "- The doc store settings are not part of the file format (D69). A writer applies `compression` and `docstore_block_bytes` at each open. A merge with no deletes copies whole blocks, so old data keeps its block size.":
-        "the merge rule of Tantivy 0.27 was read and tested (F91, D-ds-3): a merge copies blocks only of a segment with no deletes and 6 blocks or more; the line says that, and why no compatibility number is needed (D-ds-2)",
+        "the merge rule of Tantivy 0.27 was read and tested (F-docstore, D-ds-3): a merge copies blocks only of a segment with no deletes and 6 blocks or more; the line says that, and why no compatibility number is needed (D-ds-2)",
     "- The default doc store settings of the span index are zstd 9 and blocks of 1 MB (D74, F50). A read of one stored span unpacks its whole block: a whole trace takes 0.3 to 0.5 ms, a page of 50 search results with previews 2.9 to 6.2 ms (one stored span per row). Lists of traces and sessions read no stored span (D71). Never add a read of a stored span to a list without a count of the blocks it unpacks.":
-        "the default level of the stored spans is 19 since D-ds-1 (F91)",
+        "the default level of the stored spans is 19 since D-ds-1 (F-docstore)",
     "- In `bench/magpie` the variant `zstd` means zstd 3 with 16 KB blocks, not the default: a result file named `magpie-zstd-*` is not a result of the default settings. The default is `zstd9-b1048576`.":
-        "the default variant is zstd19-b1048576 since D-ds-1 (F91, D-ds-4)",
+        "the default variant is zstd19-b1048576 since D-ds-1 (F-docstore, D-ds-4)",
 }
 
 old = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE}:AGENTS.md"],

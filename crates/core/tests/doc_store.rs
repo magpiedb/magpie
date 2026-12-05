@@ -1,4 +1,4 @@
-//! The doc store of both indexes (D-ds-1 to D-ds-4, F91): the zstd level of the blocks that each index
+//! The doc store of both indexes (D-ds-1 to D-ds-4, F-docstore): the zstd level of the blocks that each index
 //! writes, what a merge does with the blocks of its segments, and that blocks of an older level stay readable.
 //!
 //! A `.store` file (Tantivy 0.27 `store/writer.rs`, `store/compression_zstd_block.rs`, `store/footer.rs`): blocks

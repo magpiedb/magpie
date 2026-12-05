@@ -6328,9 +6328,9 @@ Suites of this round, on the merge with `main` `e2e8c47` and the fixes (logs wit
 
 **Limit (re-check of `630642d`, m3, ANU-81):** a key written twice INSIDE a span, resource, scope or attribute (for example `attributes` twice in one span) still keeps the last copy, with `200` and no word; `main` before this change answered `400`. Only the frame keys (`resourceSpans`, `scopeSpans`, `spans`) are refused when doubled. No known encoder writes a key twice. Report: `~/magpie-work-notes/2026-12-05/recheck-otlp.md`.
 
-## F91. The stored documents of both indexes at zstd 19: on the product path L is 9,790,222 bytes smaller on `small` and 18,311,843 on `real-wildchat` (99.6% and 99.3% of the offline rewrite of F82), every checked answer is the same, and a load does about three times the CPU work (busy machine, to re-run in the quiet window); the level waits for a quiet-window A/B of the load wall time
+## F-docstore (number at merge). The stored documents of both indexes at zstd 19: on the product path L is 9,790,222 bytes smaller on `small` and 18,311,843 on `real-wildchat` (99.6% and 99.3% of the offline rewrite of F82), every checked answer is the same, and a load does about three times the CPU work (busy machine, to re-run in the quiet window); the level waits for a quiet-window A/B of the load wall time
 
-Decisions D-ds-1 to D-ds-4. Raw numbers: `results/docstore-levels.json` (counts, bytes, instructions and hashes; no text of a data set; it names this section `F91`, its name before the number). Code base of the runs: `5feeb1e` (schema 12) with the change of this section, and again after the merge of stage 2 (schema 14, `dde97ef`): "With stage 2" below, `results/docstore-levels-stage2.json`.
+Decisions D-ds-1 to D-ds-4. Raw numbers: `results/docstore-levels.json` (counts, bytes, instructions and hashes; no text of a data set). Code base of the runs: `5feeb1e` (schema 12) with the change of this section, and again after the merge of stage 2 (schema 14, `dde97ef`): "With stage 2" below, `results/docstore-levels-stage2.json`.
 
 **What a merge does with the blocks of a doc store** (Tantivy 0.27 source, and `crates/core/tests/doc_store.rs`). A block on disk is a u32 (its bytes before compression) and one zstd frame (`store/compression_zstd_block.rs`). The footer of a `.store` file names the kind of compressor only (`store/footer.rs` 23; `Decompressor::Zstd` has no level, `store/decompressors.rs` 17-28). A merge (`store/plugin.rs` 75-93) STACKS a segment that has no deletes, at least 6 blocks and the same kind of compressor: its compressed blocks are copied byte for byte (`StoreWriter::stack`, `store/writer.rs` 126-131; the open block is flushed short before). Every other segment (deletes, fewer than 6 blocks; and every segment of a store sorted by trace, lines 47-74) is read document by document and compressed again with the writer's level and block size. The tests: a segment of level 9 with 6 blocks or more is in the merged file byte for byte, a segment of level 9 with fewer than 6 blocks comes out at level 19, a segment with one deleted span comes out all at level 19, and every span reads back from the mixed file. A level change therefore applies to new segments and to the segments that a merge reads again; old blocks keep their level. No setting of 0.27 makes a merge compress every block again (`StorePlugin` is built in): that needs a fork (D-ds-3).
 
@@ -6453,13 +6453,13 @@ The decision waits for a quiet-window A/B of the bulk-load WALL time (Anurag, 20
 **The A/B, ready for the quiet window** (`bench/magpie/docstore-ab.sh`; rule 2: AC power, no build, no test, no other agent, no slot job):
 
 ```sh
-# Needs `sudo -n purge` with no password (the file cache of macOS is emptied before each load), or PURGE=0.
-bench/magpie/docstore-ab.sh /tmp/docstore-ab-<date> 3      # 3 rounds; about an hour a round
-# Optional: PAIRS="9/3 15/15 18/19 19/19" PROFILES="small real-wildchat" PIECES=1 PURGE=1 DATA=<data folder>
+PURGE=0 bench/magpie/docstore-ab.sh /tmp/docstore-ab-<date> 3      # 3 rounds; about an hour a round
+# PURGE=0 (the default): no purge of the file cache, because sudo needs a password on this Mac. PURGE=1 only with
+# `sudo -n purge` working. Optional: PAIRS="9/3 15/15 18/19 19/19" PROFILES="small real-wildchat" PIECES=1 DATA=<data folder>
 ```
 
 - Build: one copy of the committed tree (`git archive HEAD`) and one `magpie-bench` for each traces level of `PAIRS` (`TRACES_DOC_STORE` set in the copy and checked; its own target folder), all before the first load. The spans level is the variant `zstd<spans>-b1048576`. The checkout is not changed.
-- Load: `magpie-bench ingest` with `MAGPIE_BENCH_PIECES=1` under `/usr/bin/time -l`; the wall time is `ingest_seconds` (open, writes, commits, close with its merges), as in the loads above. Before each load: the power check (it stops when not on AC), `sudo -n purge`, and a log line with the 1-minute load and the count of compiler processes.
+- Load: `magpie-bench ingest` with `MAGPIE_BENCH_PIECES=1` under `/usr/bin/time -l`; the wall time is `ingest_seconds` (open, writes, commits, close with its merges), as in the loads above. Before each load: the power check (it stops when not on AC), `sudo -n purge` only with `PURGE=1`, and a log line with the 1-minute load and the count of compiler processes.
 - After each load (not timed): `bench/fair-disk.mjs rest` (W, A, L), Q1..Q8 once (`MAGPIE_BENCH_RUNS=1`; a time counts only with right answers), then the store is deleted by its path.
 - Rounds: the order of the pairs turns by one place each round; `small` then `real-wildchat` in each round.
 - Read: `<out>/summary.json` and the table it prints: per data set and pair the median and the best `ingest_seconds`, the ratio of the medians to 9/3, L, and whether every answer of every round was right. `<out>/run.log` has the load line of every step: a step with a high load or compilers is not quiet.

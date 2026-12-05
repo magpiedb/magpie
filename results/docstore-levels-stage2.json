@@ -1,5 +1,5 @@
 {
- "what": "F91 with stage 2 (schema 14): the live-store bytes of the doc store level pairs (spans, traces) on small and real-wildchat, one load each with pieces on (bench/magpie/docstore-ab.sh, 1 round, PURGE=0). L = the files both meta.json name (bench/fair-disk.mjs rest), by index and kind (checked to add up to L). Bytes, counts and hashes only: the machine was busy, so no time is in this file.",
+ "what": "F-docstore with stage 2 (schema 14): the live-store bytes of the doc store level pairs (spans, traces) on small and real-wildchat, one load each with pieces on (bench/magpie/docstore-ab.sh, 1 round, PURGE=0). L = the files both meta.json name (bench/fair-disk.mjs rest), by index and kind (checked to add up to L). Bytes, counts and hashes only: the machine was busy, so no time is in this file.",
  "base": "dde97ef96483019375efca7665e253643b9420cd",
  "pieces": 1,
  "data": {

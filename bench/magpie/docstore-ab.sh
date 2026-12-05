@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# F91, D-ds-1: the quiet-window A/B of the doc store levels. The bulk-load WALL time of (spans, traces) zstd
+# F-docstore, D-ds-1: the quiet-window A/B of the doc store levels. The bulk-load WALL time of (spans, traces) zstd
 # level pairs on `small` and `real-wildchat`, with pieces on, in rounds that alternate the pairs. The rule of the
 # decision (Anurag, 2026-12-04): the highest pair whose bulk-load wall time stays within about +10% of 9/3 (the levels
 # before D-ds-1) on both data sets.
@@ -11,9 +11,10 @@
 # About 50 minutes a round with the defaults. Environment (all optional):
 #   PAIRS="9/3 15/15 18/19 19/19"   <spans level>/<traces level>
 #   PROFILES="small real-wildchat"
-#   PIECES=1                         MAGPIE_BENCH_PIECES of the loads (1: as the bytes of F91)
-#   PURGE=1                          `sudo -n purge` (the file cache of macOS) before each load; needs sudo with no
-#                                    password for `purge` (checked at the start). PURGE=0: no purge, said in the log.
+#   PIECES=1                         MAGPIE_BENCH_PIECES of the loads (1: as the bytes of F-docstore)
+#   PURGE=0                          the default: no purge (sudo needs a password on this Mac), said in the log.
+#                                    PURGE=1: `sudo -n purge` (the file cache of macOS) before each load; needs sudo
+#                                    with no password for `purge` (checked at the start).
 #   DATA=<folder with the data sets> default: data/ of this checkout
 #
 # What it does:
@@ -35,7 +36,7 @@ ROUNDS=${2:-3}
 PAIRS=(${PAIRS:-9/3 15/15 18/19 19/19})
 PROFILES=(${PROFILES:-small real-wildchat})
 PIECES=${PIECES:-1}
-PURGE=${PURGE:-1}
+PURGE=${PURGE:-0}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 DATA=${DATA:-$REPO/data}
 [ -e "$OUT" ] && { echo "$OUT exists: give a new folder" >&2; exit 2; }

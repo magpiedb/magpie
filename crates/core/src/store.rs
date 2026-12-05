@@ -61,10 +61,10 @@ pub enum Compression {
     Zstd(i32),
 }
 
-/// The zstd levels of the doc stores, ONE pair (D-ds-1, F91): (the stored spans with the default options, that is
+/// The zstd levels of the doc stores, ONE pair (D-ds-1, F-docstore): (the stored spans with the default options, that is
 /// `Options::compression`; the traces index, always: `TRACES_DOC_STORE`). NOT DECIDED: the quiet-window A/B of the
 /// bulk-load wall time picks it among (9, 3), (15, 15), (18, 19), (19, 19) (`bench/magpie/docstore-ab.sh` sets this
-/// line in a copy of the tree, F91). Every build reads blocks of every level. The tests have the pair as text: change
+/// line in a copy of the tree, F-docstore). Every build reads blocks of every level. The tests have the pair as text: change
 /// `SPANS_LEVEL` and `TRACES_LEVEL` in `tests/doc_store.rs` and the traces level in `tests/previews.rs` with it.
 const DOC_STORE_LEVELS: (i32, i32) = (19, 19);
 
@@ -98,7 +98,7 @@ pub struct Options {
     pub writer_heap_bytes: usize,
     /// Threads that build the index. More threads write faster on many-core machines.
     pub indexing_threads: usize,
-    /// The compression of the stored spans. Default: zstd level 19 (D-ds-1, F91: on `small` and
+    /// The compression of the stored spans. Default: zstd level 19 (D-ds-1, F-docstore: on `small` and
     /// `real-wildchat` the span doc store is 5.4% and 7.8% smaller than at level 9, and a read unpacks the same
     /// blocks; the price is CPU at each write, about three times the work of a load at level 9, measured on a busy
     /// machine and to be measured again in a quiet window). A writer uses it for the blocks it writes: when a
@@ -163,7 +163,7 @@ impl Default for Options {
             writer_heap_bytes: 256 << 20,
             indexing_threads: 1,
             // zstd: 17 to 29% less disk than LZ4 on the benchmark, same query times (FINDINGS F15). Blocks of 1 MB:
-            // 9 to 42% less disk than level 3 with 16 KB blocks (F46, F50). Level 19, not 9 (D-ds-1, F91).
+            // 9 to 42% less disk than level 3 with 16 KB blocks (F46, F50). Level 19, not 9 (D-ds-1, F-docstore).
             compression: Compression::Zstd(DOC_STORE_LEVELS.0),
             docstore_block_bytes: 1 << 20,
             cluster_by_trace: false,
@@ -3180,8 +3180,8 @@ fn reader(index: &Index) -> Result<IndexReader> {
 /// `Options::docstore_block_bytes` and the level in `Options::compression` say. Its documents are read one at a time
 /// for lists (a summary holds the previews of its trace): a read must unpack little, so the blocks stay small. Big
 /// blocks would make every list slower (FINDINGS F46: 17 to 25 times, for spans). Level 19, not 3 (D-ds-1,
-/// F91): the summaries of `real-wildchat` take 8.8% less disk (3,006,471 bytes). The price is CPU at every
-/// commit and every merge of summaries, and a little more work to decompress a block; F91 has the counts,
+/// F-docstore): the summaries of `real-wildchat` take 8.8% less disk (3,006,471 bytes). The price is CPU at every
+/// commit and every merge of summaries, and a little more work to decompress a block; F-docstore has the counts,
 /// made on a busy machine and to be measured again in a quiet window. Only the kind of compression follows the
 /// options: a store opened with LZ4 has LZ4 in both indexes.
 const TRACES_DOC_STORE: (i32, usize) = (DOC_STORE_LEVELS.1, 16_384);

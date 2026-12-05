@@ -104,7 +104,7 @@ fn to_span_v(i: &In, full: bool) -> Span {
 fn doc_store(variant: &str) -> (Compression, usize) {
     // `lz4` and `zstd` keep the settings of the result files made with these names (zstd 3 and 16 KB blocks were
     // the default of the core until F50). The default of the core now is the variant `zstd19-b1048576` (D-ds-1; it was
-    // `zstd9-b1048576` from F50 to F91). A variant sets the stored spans only: the traces index has its own
+    // `zstd9-b1048576` from F50 to F-docstore). A variant sets the stored spans only: the traces index has its own
     // fixed level and blocks (`TRACES_DOC_STORE` in the core: zstd 19 and 16 KB blocks since D-ds-1, zstd 3 before).
     match one_segment(variant).0 {
         "lz4" => (Compression::Lz4, 16_384),
