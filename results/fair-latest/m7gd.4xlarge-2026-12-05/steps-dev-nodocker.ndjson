@@ -1,0 +1,3 @@
+{"step":"lancedb:default","harness":"lancedb","variant":"default","run_id":"fair-dev-nodocker-20261205T122314-108054-44138136","gate":{"load":1.35,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":1.774,"started_at":"2026-12-05T12:23:45.589Z","left_behind":0}
+{"step":"containers:lancedb:default","run_id":"fair-dev-nodocker-20261205T122314-108054-44138136","code":"OK"}
+{"step":"root:lancedb:default","run_id":"fair-dev-nodocker-20261205T122314-108054-44138136","code":"OK"}

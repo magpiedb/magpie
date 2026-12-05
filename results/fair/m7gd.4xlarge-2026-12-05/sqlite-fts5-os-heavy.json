@@ -1,0 +1,311 @@
+{
+ "engine": "sqlite",
+ "variant": "fts5-os",
+ "profile": "heavy",
+ "version": "SQLite 3.50.4 (node:sqlite, Node 24.11.0)",
+ "settings": "node:sqlite (bundled SQLite). Load pragmas: journal_mode = WAL, synchronous = NORMAL, cache_size = -262144, temp_store = MEMORY (WAL + NORMAL: OS-buffered at commit, synced at checkpoint, https://sqlite.org/pragma.html#pragma_synchronous; 256 MB page cache; temp b-trees in RAM). Rows inserted in transactions of 5000 with one prepared statement; secondary indexes and FTS built after the load (FTS rebuild + optimize), then pragma optimize (recommended after CREATE INDEX, https://sqlite.org/pragma.html#pragma_optimize) and wal_checkpoint(TRUNCATE). FTS5 content='spans', content_rowid='id', tokenize='unicode61 remove_diacritics 0', detail=full (https://sqlite.org/fts5.html: remove_diacritics 0 keeps words unchanged). Indexes: spans(traceId), spans(userId, startedAt), spans(spanType, startedAt). Query process: read-only open, pragmas cache_size = -262144, temp_store = MEMORY (per connection); cold_ms = first run in a new process, OS file cache may be warm. Word = FTS5 MATCH on the quoted token; phrase = FTS5 phrase \"a b c\" (must be adjacent, in order, inside one column). No answer cache exists in SQLite to turn off.",
+ "compile_options": [
+  "ATOMIC_INTRINSICS=1",
+  "COMPILER=gcc-12.2.1 20221121 (Red Hat 12.2.1-7)",
+  "DEFAULT_AUTOVACUUM",
+  "DEFAULT_CACHE_SIZE=-2000",
+  "DEFAULT_FILE_FORMAT=4",
+  "DEFAULT_JOURNAL_SIZE_LIMIT=-1",
+  "DEFAULT_MEMSTATUS=0",
+  "DEFAULT_MMAP_SIZE=0",
+  "DEFAULT_PAGE_SIZE=4096",
+  "DEFAULT_PCACHE_INITSZ=20",
+  "DEFAULT_RECURSIVE_TRIGGERS",
+  "DEFAULT_SECTOR_SIZE=4096",
+  "DEFAULT_SYNCHRONOUS=2",
+  "DEFAULT_WAL_AUTOCHECKPOINT=1000",
+  "DEFAULT_WAL_SYNCHRONOUS=2",
+  "DEFAULT_WORKER_THREADS=0",
+  "DIRECT_OVERFLOW_READ",
+  "ENABLE_COLUMN_METADATA",
+  "ENABLE_DBSTAT_VTAB",
+  "ENABLE_FTS3",
+  "ENABLE_FTS3_PARENTHESIS",
+  "ENABLE_FTS5",
+  "ENABLE_GEOPOLY",
+  "ENABLE_MATH_FUNCTIONS",
+  "ENABLE_PREUPDATE_HOOK",
+  "ENABLE_RBU",
+  "ENABLE_RTREE",
+  "ENABLE_SESSION",
+  "MALLOC_SOFT_LIMIT=1024",
+  "MAX_ATTACHED=10",
+  "MAX_COLUMN=2000",
+  "MAX_COMPOUND_SELECT=500",
+  "MAX_DEFAULT_PAGE_SIZE=8192",
+  "MAX_EXPR_DEPTH=1000",
+  "MAX_FUNCTION_ARG=1000",
+  "MAX_LENGTH=1000000000",
+  "MAX_LIKE_PATTERN_LENGTH=50000",
+  "MAX_MMAP_SIZE=0x7fff0000",
+  "MAX_PAGE_COUNT=0xfffffffe",
+  "MAX_PAGE_SIZE=65536",
+  "MAX_SQL_LENGTH=1000000000",
+  "MAX_TRIGGER_DEPTH=1000",
+  "MAX_VARIABLE_NUMBER=32766",
+  "MAX_VDBE_OP=250000000",
+  "MAX_WORKER_THREADS=8",
+  "MUTEX_PTHREADS",
+  "SYSTEM_MALLOC",
+  "TEMP_STORE=1",
+  "THREADSAFE=1"
+ ],
+ "ingest_seconds": 287.902122522,
+ "ingest_spans_per_sec": 439,
+ "raw_bytes": 4757883053,
+ "durability": "OS-buffered",
+ "durability_note": "journal_mode=WAL, synchronous=NORMAL: a commit (every 5000 rows) is in the WAL with no sync; the WAL is synced before a checkpoint and the db after it, so the load is synced (fsync, not F_FULLFSYNC) at its final wal_checkpoint(TRUNCATE). https://sqlite.org/pragma.html#pragma_synchronous",
+ "caches_off": "SQLite and FTS5 have no answer or intermediate-result cache (none in https://sqlite.org/pragma.html or https://sqlite.org/fts5.html); prepared statements are reused (plans, not rows). Page cache stays on: cache_size=-262144 (256 MiB) in the query connection.",
+ "caches_checked": {
+  "note": "SQLite and FTS5 have no answer or intermediate-result cache; the page cache of the query connection is read back",
+  "cache_size": -262144,
+  "mmap_size": 0,
+  "journal_mode": "wal",
+  "synchronous": 2,
+  "temp_store": 2
+ },
+ "disk_contract": "fair-disk-4",
+ "disk_inventory": {
+  "contract": "fair-disk-4",
+  "headline_phase": "at-rest",
+  "snapshots": [
+   {
+    "phase": "at-rest",
+    "at": "2026-12-05T15:07:40.422Z",
+    "roots": [
+     "bench/sqlite/.data/run-ZYOojb2r/store"
+    ],
+    "boundary": "",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+     "load_process": "exited",
+     "load_pid": 255957,
+     "server": "none"
+    },
+    "folder_file_bytes": {
+     "bytes": 6848827392,
+     "files": 1,
+     "dirs": 1,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "data": {
+       "bytes": 6848827392,
+       "files": 1
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 6848827392,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": 6848827392,
+     "exact": true,
+     "method": "st_size of spans.db after pragma wal_checkpoint(TRUNCATE) (busy 0, every WAL frame checkpointed) and close: the whole file, free pages included",
+     "files": 1,
+     "cross_check": {
+      "used_page_bytes": 6827487232,
+      "page_size": 4096
+     }
+    }
+   },
+   {
+    "phase": "after-queries",
+    "at": "2026-12-05T15:07:44.275Z",
+    "roots": [
+     "bench/sqlite/.data/run-ZYOojb2r/store"
+    ],
+    "boundary": "",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "folder_file_bytes": {
+     "bytes": 6848860160,
+     "files": 3,
+     "dirs": 1,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "data": {
+       "bytes": 6848827392,
+       "files": 1
+      },
+      "wal": {
+       "bytes": 32768,
+       "files": 2
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 6848860160,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured after the queries (read-only connection; the db file does not change)"
+    }
+   }
+  ]
+ },
+ "disk_bytes": 6848827392,
+ "disk_bytes_legacy": "LEGACY, not comparable between engines: lengths of the db, -wal and -shm files after the load process closed the db",
+ "fair_run": {
+  "run_id": "fair-heavy-nodocker-20261205T145439-254893-8eb29276",
+  "config_sha256": "713a21307cb5a4a40a59fa58df68642500bb607696a0c9a131739bbbef9e0cb0"
+ },
+ "runtime": {
+  "node": "24.11.0",
+  "host": "linux arm64",
+  "memory": {
+   "ingest_peak_rss_bytes": 884350976,
+   "query_peak_rss_bytes": 444686336,
+   "method": "getrusage ru_maxrss of the harness process, the engine runs in it; counts mapped file pages, not the engine heap; no memory cap is set (macOS has none per process)"
+  }
+ },
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 0.287,
+   "warm_ms": [
+    0.034,
+    0.015,
+    0.015,
+    0.035,
+    0.016,
+    0.012,
+    0.011
+   ],
+   "note": "count=39"
+  },
+  "Q2": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 15.45,
+   "warm_ms": [
+    3.515,
+    3.463,
+    3.509,
+    3.432,
+    3.498,
+    3.433,
+    3.401
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 0.202,
+   "warm_ms": [
+    0.053,
+    0.043,
+    0.043,
+    0.04,
+    0.04,
+    0.039,
+    0.044
+   ],
+   "note": "count=119"
+  },
+  "Q4": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 0.338,
+   "warm_ms": [
+    0.38,
+    0.24,
+    0.319,
+    0.382,
+    0.324,
+    0.39,
+    0.246
+   ],
+   "note": "payload_chars=9270352"
+  },
+  "Q5": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 0.827,
+   "warm_ms": [
+    0.165,
+    0.122,
+    0.103,
+    0.107,
+    0.099,
+    0.099,
+    0.095
+   ],
+   "note": "rows=21"
+  },
+  "Q6": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 45.206,
+   "warm_ms": [
+    16.632,
+    16.407,
+    16.723,
+    17.189,
+    17.581,
+    17.402,
+    17.726
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 491.798,
+   "warm_ms": [
+    424.28,
+    425.151,
+    408.805,
+    419.847,
+    420.971,
+    422.601,
+    426.122
+   ],
+   "note": "count=374"
+  },
+  "Q8": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 5.389,
+   "warm_ms": [
+    4.575,
+    4.644,
+    4.641,
+    4.555,
+    4.48,
+    4.582,
+    4.671
+   ],
+   "note": "count=160"
+  }
+ }
+}

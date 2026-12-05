@@ -1,0 +1,307 @@
+{
+ "engine": "doris",
+ "variant": "inverted",
+ "profile": "small",
+ "version": "doris-4.1.5-release-917b20be838",
+ "settings": "Docker apache/doris:all-in-one-4.1.5@sha256:7c9c0348659d3229c667246926bb8cc72d0593cef9945126c5cf8fda92fcebab (all-in-one: 1 FE + 1 BE in one container), new container per run in the server lane of bench/lane.sh (SERVER_MEM=6g, SERVER_CPUS=8, swap off; the limits Docker applied and the image digest are in runtime.container), FE_HEAP=1536m (1/4 of the lane memory) and BE mem_limit=65% (image default 40% made Stream Load fail with MEM_LIMIT_EXCEEDED at 3g; leaves ~10% for OS/page cache), BE storage, FE meta and both log folders bind-mounted from a fresh run root bench/doris/.data/run-XXXXXXXX/store (bench/lane.sh) (native Docker on Linux: a folder of the local disk). vm.max_map_count is 2000000 on this host (bench/ec2/fair-user-data.sh sets 2000000) and the image sets SKIP_CHECK_ULIMIT, so no other host workaround was needed. Image defaults that matter: force_olap_table_replication_num=1, disable_balance=true. Table: DUPLICATE KEY (traceId, startedAt), HASH(traceId) 4 buckets, replication_num=1 (one BE). Key = traceId first so Q4 (all spans of a trace) is a prefix-index lookup that also prunes to one bucket; startedAt second keeps a trace time-ordered. Q2/Q5 sort by startedAt but are driven by inverted indexes, so a time-first key was not needed. Key columns are varchar(64) because Doris cuts string keys at 36 bytes of prefix index; input/output are STRING (up to 2 GB). Inverted indexes (default storage format of 4.1.5, V3): input and output with parser=english (split on spaces and punctuation, no stemming), lower_case=true, stopwords=none (the default list would drop words like \"a\", \"is\", \"the\"), support_phrase=true (https://doris.apache.org/docs/4.x/table-design/index/inverted-index/overview/); spanType, model, userId, error unparsed. Word = (input MATCH_ANY w OR output MATCH_ANY w); phrase = MATCH_PHRASE on input OR output, no slop = adjacent and in order (a phrase across the input/output boundary would not match; the data has none). Load: Stream Load (format=json, read_json_by_line=true), ~32 MB chunks PUT (128 MB failed on heavy with MEM_LIMIT_EXCEEDED); a chunk that fails with MEM_LIMIT_EXCEEDED is retried after 5 s, up to 20 times (0 retries in this run, wait time is inside ingest_seconds) to the BE HTTP port directly, one label each; indexes are built at load. Ingest time includes a full compaction of every tablet (POST /api/compaction/run compact_type=full, then wait until /api/compaction/run_status says not running for every tablet AND VERSION_COUNT <= 2; a wait over 1800 s fails the run; trigger answers that were not Success: none). Session caches (read back after SET): {\"enable_sql_cache\":\"false\",\"enable_query_cache\":\"false\",\"enable_condition_cache\":\"false\",\"enable_inverted_index_query_cache\":\"false\"}. SQL goes over the MySQL protocol (port 9030) from a small client in run.mjs. Queries run after a container restart (new FE and BE processes); cold_ms: OS file cache may be warm.",
+ "ingest_seconds": 28.722928504,
+ "ingest_spans_per_sec": 28200,
+ "raw_bytes": 1132541551,
+ "durability": "OS-buffered",
+ "durability_note": "Read at run time: BE sync_file_on_close=true, sync_tablet_meta=false; FE master_sync_policy=SYNC. A Stream Load answers Success after the load transaction is committed and published. With the 4.1.5 defaults a file writer fsyncs on close (sync_file_on_close=true, \"sync when closing a file writer\"; that the load path asks for it was not traced), but the tablet meta is not fsynced (sync_tablet_meta=false, \"sync tablet_meta when modifying meta\"). Our reading (not tested): the acknowledged load then depends on OS buffers until the meta is synced, so the tier here is OS-buffered unless all three settings sync. Sources: be/src/common/config.cpp and fe-common Config.java at 4.1.5-release (https://raw.githubusercontent.com/apache/doris/4.1.5-release/be/src/common/config.cpp). No doc was found that says when a Stream Load is fsynced. Docker runs natively on this Linux host: the fsync of the container is the host kernel's, on a bind mount of a folder of the machine's local disk; Linux has no F_FULLFSYNC (fsync is its strongest sync call).",
+ "caches_off": "Session variables set to false and read back: enable_sql_cache (https://doris.apache.org/docs/4.x/query-acceleration/sql-cache-manual/), enable_query_cache (https://doris.apache.org/docs/4.x/query-acceleration/query-cache/), enable_condition_cache (https://doris.apache.org/docs/4.x/query-acceleration/condition-cache/), enable_inverted_index_query_cache (match bitmaps; SessionVariable.java at 4.1.5-release). Partition cache: removed in 4.1.5, nothing to turn off. Kept on: enable_inverted_index_query (the index itself), page cache, segment cache, inverted index searcher cache (open index readers). Known gap, not verified (bench/FAIR-RUN.md limits): the BE reads the NULL bitmap of an inverted index through the same query cache without checking the session switch (inverted_index_reader.cpp read_null_bitmap at 4.1.5-release); that can matter for \"error is not null\" in Q7.",
+ "caches_checked": {
+  "enable_sql_cache": "false",
+  "enable_query_cache": "false",
+  "enable_condition_cache": "false",
+  "enable_inverted_index_query_cache": "false"
+ },
+ "disk_contract": "fair-disk-4",
+ "disk_inventory": {
+  "contract": "fair-disk-4",
+  "headline_phase": "at-rest",
+  "snapshots": [
+   {
+    "phase": "at-rest",
+    "at": "2026-12-05T13:05:43.828Z",
+    "roots": [
+     "bench/doris/.data/run-FXfiNcUx/store"
+    ],
+    "boundary": "the root holds the BE storage root (be/), the FE meta dir (fe/), and the BE and FE log folders (be-log/, fe-log/; fe-log/ 5 entries, be-log/ 7 entries when this was written: an empty one means the image wrote its logs elsewhere and W misses them). Outside the root: the console stream of the FE (docker logs), the FE temp_dir and conf edits of the entrypoint (the image layer).",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+     "load_process": "exited",
+     "load_pid": 189035,
+     "server": "stopped",
+     "container": "02bd8509a09695a778a138a96c76412f24c75bb41715b7e536e7d2609cb8c499",
+     "shutdown": {
+      "running_before_stop": true,
+      "exit_code": 0,
+      "oom_killed": false,
+      "error": "",
+      "stop_ms": 2944,
+      "stop_timeout_s": 300
+     }
+    },
+    "folder_file_bytes": {
+     "bytes": 1793741567,
+     "files": 297,
+     "dirs": 1092,
+     "symlinks": 2,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 1953682,
+       "files": 19
+      },
+      "data": {
+       "bytes": 1790824547,
+       "files": 260
+      },
+      "other": {
+       "bytes": 36843,
+       "files": 8
+      },
+      "logs": {
+       "bytes": 926495,
+       "files": 10
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 1874989056,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": 472927001,
+     "exact": false,
+     "method": "sum of TABLET_LOCAL_SIZE of the tablets of bench.spans from information_schema.backend_tablets: the BE sums total_disk_size (data + inverted index) of each current rowset (schema_tablets_scanner.cpp at 4.1.5-release; https://doris.apache.org/docs/4.x/admin-manual/system-tables/information_schema/backend_tablets/)",
+     "cross_check": {
+      "tablets": 4,
+      "max_version_count": 1
+     }
+    }
+   },
+   {
+    "phase": "after-queries",
+    "at": "2026-12-05T13:06:03.741Z",
+    "roots": [
+     "bench/doris/.data/run-FXfiNcUx/store"
+    ],
+    "boundary": "the root holds the BE storage root (be/), the FE meta dir (fe/), and the BE and FE log folders (be-log/, fe-log/; fe-log/ 6 entries, be-log/ 8 entries when this was written: an empty one means the image wrote its logs elsewhere and W misses them). Outside the root: the console stream of the FE (docker logs), the FE temp_dir and conf edits of the entrypoint (the image layer).",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "folder_file_bytes": {
+     "bytes": 1793135480,
+     "files": 301,
+     "dirs": 1092,
+     "symlinks": 2,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 367434,
+       "files": 20
+      },
+      "data": {
+       "bytes": 1790824547,
+       "files": 260
+      },
+      "other": {
+       "bytes": 59684,
+       "files": 9
+      },
+      "logs": {
+       "bytes": 1883815,
+       "files": 12
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 1876553728,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured after the queries"
+    }
+   }
+  ]
+ },
+ "disk_bytes": 1873838080,
+ "disk_bytes_legacy": "LEGACY, not comparable between engines: du -sk of the BE storage dir after the full compaction: allocated blocks on the Linux host of tablet files, tablet meta, old rowsets not yet removed and trash; no FE metadata, no logs",
+ "fair_run": {
+  "run_id": "fair-small-docker-20261205T130455-184038-95688dcb",
+  "config_sha256": "4d15df776b6ab2b38dda4d06c3e3037465366b70f8f96480e302d072e20e4995"
+ },
+ "runtime": {
+  "node": "24.11.0",
+  "host": "linux arm64",
+  "container": {
+   "id": "02bd8509a09695a778a138a96c76412f24c75bb41715b7e536e7d2609cb8c499",
+   "name": "frosty_bassi",
+   "image_ref": "apache/doris:all-in-one-4.1.5@sha256:7c9c0348659d3229c667246926bb8cc72d0593cef9945126c5cf8fda92fcebab",
+   "image_id": "sha256:990999a41ed91b06d2acc530203d77c5de2f41bbc1c43292ea4f6bb7c20b110d",
+   "repo_digests": [
+    "apache/doris@sha256:7c9c0348659d3229c667246926bb8cc72d0593cef9945126c5cf8fda92fcebab"
+   ],
+   "platform": "linux/arm64",
+   "memory_bytes": 6442450944,
+   "memory_swap_bytes": 6442450944,
+   "nano_cpus": 8000000000,
+   "lane": {
+    "server_mem": "6g",
+    "server_cpus": "8",
+    "run": "fair-small-docker-20261205T130455-184038-95688dcb"
+   },
+   "docker_vm": {
+    "id": "d67927bf-954d-450b-ab9f-1190202b19e2",
+    "host": "unix:///var/run/docker.sock",
+    "ncpu": 16,
+    "mem_total_bytes": 66198306816,
+    "server_version": "25.0.18",
+    "os": "Amazon Linux 2023.12.20261204"
+   }
+  }
+ },
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 605.537,
+   "warm_ms": [
+    36.189,
+    36.591,
+    34.826,
+    46.247,
+    26.325,
+    25.177,
+    24.984
+   ],
+   "note": "count=102"
+  },
+  "Q2": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 49.05,
+   "warm_ms": [
+    26.396,
+    22.898,
+    23.782,
+    22.994,
+    21.901,
+    21.168,
+    21.229
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 26.526,
+   "warm_ms": [
+    24.614,
+    23.291,
+    22.93,
+    23.49,
+    23.009,
+    23.009,
+    22.182
+   ],
+   "note": "count=381"
+  },
+  "Q4": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 14.901,
+   "warm_ms": [
+    12.664,
+    11.972,
+    11.715,
+    11.333,
+    10.861,
+    10.766,
+    10.541
+   ],
+   "note": "payload_chars=148949"
+  },
+  "Q5": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 21.563,
+   "warm_ms": [
+    16.497,
+    16.191,
+    16.054,
+    15.736,
+    15.57,
+    16.06,
+    16.443
+   ],
+   "note": "rows=50"
+  },
+  "Q6": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 59.321,
+   "warm_ms": [
+    28.11,
+    27.92,
+    28.126,
+    27.945,
+    28.205,
+    27.395,
+    28.422
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 179.041,
+   "warm_ms": [
+    95.73,
+    93.514,
+    91.504,
+    91.268,
+    90.306,
+    88.341,
+    89.45
+   ],
+   "note": "count=2515"
+  },
+  "Q8": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 27.646,
+   "warm_ms": [
+    19.135,
+    19.472,
+    19.536,
+    19.411,
+    19.354,
+    18.942,
+    20.481
+   ],
+   "note": "count=867"
+  }
+ }
+}

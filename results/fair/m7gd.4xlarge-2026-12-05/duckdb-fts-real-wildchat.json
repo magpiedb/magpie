@@ -1,0 +1,257 @@
+{
+ "engine": "duckdb",
+ "variant": "fts",
+ "profile": "real-wildchat",
+ "version": "DuckDB v2.0.1 (source 8d78114e90), fts extension 623ee80e0b, @duckdb/node-api 2.0.1-r.1",
+ "settings": "FTS extension, create_fts_index(stemmer='none', stopwords='none', ignore='[^\\p{L}\\p{N}]+', strip_accents=0, lower=1) (https://duckdb.org/docs/2.0/core_extensions/full_text_search); word = match_bm25(conjunctive := 1) not null; phrase = FTS candidates, then per field the index's own tokens (fts_main_spans.tokenize) joined by one space must contain ' a b c ', inside the timed query; no ART index; fsync_mode=STANDARD (https://duckdb.org/docs/2.0/configuration/overview); load: create table as select from read_json (one transaction), then indexes, then CHECKPOINT; INSTALL fts before the timer, LOAD fts timed; other settings default (threads = cores, memory_limit = 80% of RAM: the values in caches_checked); query process: READ_ONLY open; cold_ms = first run in a new process, OS file cache may be warm",
+ "ingest_seconds": 11.194070632999999,
+ "ingest_spans_per_sec": 40597,
+ "raw_bytes": 899301207,
+ "durability": "disk-synced",
+ "durability_note": "fsync_mode=STANDARD: each commit syncs the WAL (WriteAheadLog::Flush -> Sync) and CHECKPOINT syncs the database file; STANDARD uses fsync()/fdatasync() (Linux: the strongest sync call there). The load is acknowledged after its final CHECKPOINT. https://duckdb.org/docs/2.0/configuration/overview; src/common/local_file_system.cpp and src/storage/write_ahead_log.cpp at v2.0.1.",
+ "caches_off": "DuckDB 2.0 has no answer or intermediate-result cache (none in https://duckdb.org/docs/2.0/configuration/overview; the external file, Parquet metadata and HTTP caches are for external files, not used here). Buffer pool stays on.",
+ "caches_checked": {
+  "note": "DuckDB 2.0 has no answer or intermediate-result cache (enable_external_file_cache is for external files; none is read here); settings of the query connection read back",
+  "access_mode": "read_only",
+  "enable_external_file_cache": "true",
+  "memory_limit": "49.3 GiB",
+  "temp_directory": "bench/duckdb/.data/run-7wPMgPyo/store/spans.duckdb.tmp",
+  "threads": "16"
+ },
+ "disk_contract": "fair-disk-4",
+ "disk_inventory": {
+  "contract": "fair-disk-4",
+  "headline_phase": "at-rest",
+  "snapshots": [
+   {
+    "phase": "at-rest",
+    "at": "2026-12-05T12:06:59.301Z",
+    "roots": [
+     "bench/duckdb/.data/run-7wPMgPyo/store"
+    ],
+    "boundary": "",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+     "load_process": "exited",
+     "load_pid": 102755,
+     "server": "none"
+    },
+    "folder_file_bytes": {
+     "bytes": 1522544640,
+     "files": 1,
+     "dirs": 1,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "data": {
+       "bytes": 1522544640,
+       "files": 1
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 1522544640,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": 1522544640,
+     "exact": true,
+     "method": "st_size of spans.duckdb after CHECKPOINT (empty or no WAL) and close: the whole file, free blocks and the catalog included",
+     "files": 1,
+     "cross_check": {
+      "used_block_bytes": 1522532352,
+      "free_blocks": 0,
+      "block_size": 262144
+     }
+    }
+   },
+   {
+    "phase": "after-queries",
+    "at": "2026-12-05T12:07:05.125Z",
+    "roots": [
+     "bench/duckdb/.data/run-7wPMgPyo/store"
+    ],
+    "boundary": "",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "folder_file_bytes": {
+     "bytes": 1522544640,
+     "files": 1,
+     "dirs": 1,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "data": {
+       "bytes": 1522544640,
+       "files": 1
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 1522544640,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured after the queries (READ_ONLY open; the file does not change)"
+    }
+   }
+  ]
+ },
+ "disk_bytes": 1522544640,
+ "disk_bytes_legacy": "LEGACY, not comparable between engines: lengths of the .duckdb and .wal files after close",
+ "fair_run": {
+  "run_id": "fair-real-wildchat-nodocker-20261205T120215-101262-1315e90a",
+  "config_sha256": "4d15df776b6ab2b38dda4d06c3e3037465366b70f8f96480e302d072e20e4995"
+ },
+ "runtime": {
+  "node": "24.11.0",
+  "host": "linux arm64",
+  "memory": {
+   "ingest_peak_rss_bytes": 5975212032,
+   "query_peak_rss_bytes": 1800347648,
+   "method": "getrusage ru_maxrss of the harness process, the engine runs in it; counts mapped file pages, not the engine heap; no memory cap is set (macOS has none per process)"
+  }
+ },
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 95.713,
+   "warm_ms": [
+    72.83,
+    71.922,
+    73.097,
+    69.412,
+    70.377,
+    69.752,
+    70.936
+   ],
+   "note": "count=16"
+  },
+  "Q2": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 79.719,
+   "warm_ms": [
+    75.953,
+    78.689,
+    82.214,
+    79.267,
+    78.913,
+    81.152,
+    78.994
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 328.339,
+   "warm_ms": [
+    270.298,
+    276.692,
+    273.444,
+    274.031,
+    274.004,
+    271.251,
+    269.841
+   ],
+   "note": "count=87"
+  },
+  "Q4": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 8.439,
+   "warm_ms": [
+    8.319,
+    8.232,
+    8.266,
+    8.128,
+    8.153,
+    8.182,
+    8.295
+   ],
+   "note": "payload_chars=87730"
+  },
+  "Q5": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 4.125,
+   "warm_ms": [
+    3.699,
+    3.979,
+    4.261,
+    3.951,
+    4.475,
+    4.332,
+    4.329
+   ],
+   "note": "rows=50"
+  },
+  "Q6": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 4.34,
+   "warm_ms": [
+    3.908,
+    3.96,
+    3.766,
+    3.793,
+    3.734,
+    3.933,
+    3.867
+   ],
+   "note": "groups=2"
+  },
+  "Q7": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 10.525,
+   "warm_ms": [
+    8.843,
+    8.79,
+    8.526,
+    8.485,
+    8.968,
+    8.076,
+    8.376
+   ],
+   "note": "count=0"
+  },
+  "Q8": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 75.113,
+   "warm_ms": [
+    74.441,
+    74.861,
+    73.828,
+    73.523,
+    73.314,
+    77.123,
+    74.343
+   ],
+   "note": "count=0"
+  }
+ }
+}

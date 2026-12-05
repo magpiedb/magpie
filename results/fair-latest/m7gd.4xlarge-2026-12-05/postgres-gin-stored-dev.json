@@ -1,0 +1,304 @@
+{
+ "engine": "postgres",
+ "variant": "gin-stored",
+ "profile": "dev",
+ "version": "PostgreSQL 19.0 (Debian 19.0-2.pgdg13+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+ "settings": "Docker postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e image, fresh container per run in the server lane of bench/lane.sh (SERVER_MEM=6g, SERVER_CPUS=8, swap off; the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from a fresh run root bench/postgres/.data/run-XXXXXXXX/store (bench/lane.sh) (native Docker on Linux: a folder of the local disk). Non-default: autovacuum_worker_slots=16, DateStyle=ISO, MDY, default_text_search_config=pg_catalog.english, dynamic_shared_memory_type=posix, effective_cache_size=4608MB, lc_messages=en_US.utf8, lc_monetary=en_US.utf8, lc_numeric=en_US.utf8, lc_time=en_US.utf8, listen_addresses=*, log_timezone=Etc/UTC, maintenance_work_mem=1GB, max_connections=100, max_wal_size=8GB, min_wal_size=80MB, shared_buffers=1536MB, TimeZone=Etc/UTC, work_mem=64MB (shared_buffers = 1/4 and effective_cache_size = 3/4 of the lane memory; maintenance_work_mem 1GB: faster GIN/B-tree builds; work_mem 64MB: sorts in RAM; max_wal_size 8GB: no forced checkpoints during COPY). Load: COPY FROM STDIN (text format) via pg-copy-streams, then B-tree spans(traceId), spans(userId, startedAt), spans(spanType, startedAt), generated STORED columns tsv_input = to_tsvector('simple', input), tsv_output = to_tsvector('simple', output) (computed during COPY), GIN on each column, VACUUM ANALYZE (empties the GIN pending lists), CHECKPOINT. One vector per field, positions kept (no strip()): a phrase cannot cross from input to output (https://www.postgresql.org/docs/18/textsearch-controls.html). Word = vector(input) @@ to_tsquery('simple', w) OR vector(output) @@ ...; phrase = per field: plainto_tsquery (every word, GIN) AND (phraseto_tsquery a <-> b <-> c on the positions, or a word-bounded regex on the raw text when tsv_capped(vector): a lexeme with 256 positions or a position at 16383, the limits of https://www.postgresql.org/docs/18/textsearch-limitations.html; the regex is the exact fallback the limits need). Rows with a capped vector in this data: input 0, output 0. Other limits: a tsvector is at most 1 MB per field (a longer text fails the load), a lexeme below 2 KB. The 'simple' config lowercases with the default parser: it keeps URLs, emails and hyphenated words as tokens too (https://www.postgresql.org/docs/18/textsearch-parsers.html); the generated data has plain words. Queries run after a container restart (new server process); cold_ms: OS file cache may be warm.",
+ "durability": "disk-synced",
+ "durability_note": "fsync=on, synchronous_commit=on, full_page_writes=on, wal_sync_method=fdatasync (defaults): a commit returns after its WAL is flushed with fdatasync (https://www.postgresql.org/docs/18/runtime-config-wal.html, https://www.postgresql.org/docs/18/wal-reliability.html). The load is one COPY = one commit. Docker runs natively on this Linux host: the fsync of the container is the host kernel's, on a bind mount of a folder of the machine's local disk; Linux has no F_FULLFSYNC (fsync is its strongest sync call).",
+ "caches_off": "PostgreSQL core has no answer or intermediate-result cache (https://www.postgresql.org/docs/18/runtime-config-resource.html: shared_buffers is a page cache). Nothing to turn off; shared_buffers and the OS page cache stay warm.",
+ "caches_checked": {
+  "statement": "PostgreSQL core has no query-answer or intermediate-result cache (https://www.postgresql.org/docs/18/runtime-config-resource.html: shared_buffers is a page cache): nothing to turn off. pg_settings of the query session, read before the first timed query:",
+  "pg_settings": {
+   "effective_cache_size": "4608MB",
+   "maintenance_work_mem": "1GB",
+   "max_wal_size": "8GB",
+   "shared_buffers": "1536MB",
+   "work_mem": "64MB"
+  }
+ },
+ "disk_contract": "fair-disk-4",
+ "disk_inventory": {
+  "contract": "fair-disk-4",
+  "headline_phase": "at-rest",
+  "snapshots": [
+   {
+    "phase": "at-rest",
+    "at": "2026-12-05T12:53:51.476Z",
+    "roots": [
+     "bench/postgres/.data/run-sT6OjwFB/store"
+    ],
+    "boundary": "the root is the bind mount of /var/lib/postgresql (PGDATA /var/lib/postgresql/19/docker below it). Server log: logging_collector=off (the log goes to stderr = docker logs, outside the root). Outside the root and holding no data at rest: the socket folder /var/run/postgresql and /dev/shm (--shm-size).",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+     "load_process": "exited",
+     "load_pid": 156811,
+     "server": "stopped",
+     "container": "620ced91b4a1cbf69c59caec601e696fe2731e38ed982c532c297ce5ca12aac7",
+     "shutdown": {
+      "running_before_stop": true,
+      "exit_code": 0,
+      "oom_killed": false,
+      "error": "",
+      "stop_ms": 598,
+      "stop_timeout_s": 300
+     }
+    },
+    "folder_file_bytes": {
+     "bytes": 71688430,
+     "files": 987,
+     "dirs": 29,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 787121,
+       "files": 72
+      },
+      "data": {
+       "bytes": 37346877,
+       "files": 913
+      },
+      "wal": {
+       "bytes": 33554432,
+       "files": 2
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 75350016,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": 13729792,
+     "exact": true,
+     "method": "pg_total_relation_size('spans'): the server stats each file of the table (every fork), its TOAST table and TOAST index and every index (dbsize.c calculate_relation_size at REL_18_7; https://www.postgresql.org/docs/18/functions-admin.html#FUNCTIONS-ADMIN-DBSIZE)",
+     "cross_check": {
+      "pg_table_size": 7839744,
+      "pg_indexes_size": 5890048,
+      "note": "parts of L for a check (table + indexes = L), never added to it"
+     }
+    }
+   },
+   {
+    "phase": "after-queries",
+    "at": "2026-12-05T12:53:52.978Z",
+    "roots": [
+     "bench/postgres/.data/run-sT6OjwFB/store"
+    ],
+    "boundary": "",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "folder_file_bytes": {
+     "bytes": 71551301,
+     "files": 987,
+     "dirs": 29,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 649992,
+       "files": 72
+      },
+      "data": {
+       "bytes": 37346877,
+       "files": 913
+      },
+      "wal": {
+       "bytes": 33554432,
+       "files": 2
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 75214848,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured after the queries"
+    }
+   }
+  ]
+ },
+ "disk_bytes": 13729792,
+ "disk_bytes_legacy": "LEGACY, not comparable between engines: pg_total_relation_size('spans') after VACUUM ANALYZE and CHECKPOINT: heap, TOAST, every index (in gin-stored the stored vectors too); the same number as published_file_bytes after the load, no WAL, catalog or other file of the cluster",
+ "fair_run": {
+  "run_id": "fair-dev-docker-20261205T125258-151213-8cc262e5",
+  "config_sha256": "4d15df776b6ab2b38dda4d06c3e3037465366b70f8f96480e302d072e20e4995"
+ },
+ "runtime": {
+  "node": "24.11.0",
+  "host": "linux arm64",
+  "container": {
+   "id": "620ced91b4a1cbf69c59caec601e696fe2731e38ed982c532c297ce5ca12aac7",
+   "name": "festive_hofstadter",
+   "image_ref": "postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e",
+   "image_id": "sha256:0b9282c26220c9d285240dd8bc8158c6faac4fa49ddfb76d3b335b2215239f60",
+   "repo_digests": [
+    "postgres@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
+   ],
+   "platform": "linux/arm64/v8",
+   "memory_bytes": 6442450944,
+   "memory_swap_bytes": 6442450944,
+   "nano_cpus": 8000000000,
+   "lane": {
+    "server_mem": "6g",
+    "server_cpus": "8",
+    "run": "fair-dev-docker-20261205T125258-151213-8cc262e5"
+   },
+   "docker_vm": {
+    "id": "d67927bf-954d-450b-ab9f-1190202b19e2",
+    "host": "unix:///var/run/docker.sock",
+    "ncpu": 16,
+    "mem_total_bytes": 66198306816,
+    "server_version": "25.0.18",
+    "os": "Amazon Linux 2023.12.20261204"
+   }
+  }
+ },
+ "ingest_seconds": 0.565737108,
+ "ingest_spans_per_sec": 2353,
+ "raw_bytes": 3147583,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 2.663,
+   "warm_ms": [
+    0.549,
+    0.422,
+    0.504,
+    0.483,
+    0.41,
+    0.359,
+    0.394
+   ],
+   "note": "count=23"
+  },
+  "Q2": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 10.059,
+   "warm_ms": [
+    5.412,
+    5.11,
+    5.058,
+    5.004,
+    4.982,
+    5.017,
+    4.944
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 8.388,
+   "warm_ms": [
+    7.833,
+    7.8,
+    7.775,
+    7.764,
+    7.793,
+    7.769,
+    7.776
+   ],
+   "note": "count=29"
+  },
+  "Q4": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 0.418,
+   "warm_ms": [
+    0.37,
+    0.403,
+    0.38,
+    0.356,
+    0.331,
+    0.38,
+    0.321
+   ],
+   "note": "payload_chars=325045"
+  },
+  "Q5": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 0.475,
+   "warm_ms": [
+    0.279,
+    0.243,
+    0.239,
+    0.249,
+    0.248,
+    0.245,
+    0.231
+   ],
+   "note": "rows=1"
+  },
+  "Q6": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 0.74,
+   "warm_ms": [
+    0.398,
+    0.401,
+    0.364,
+    0.35,
+    0.435,
+    0.357,
+    0.35
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 2.374,
+   "warm_ms": [
+    2.025,
+    1.884,
+    1.892,
+    1.861,
+    1.963,
+    1.869,
+    1.881
+   ],
+   "note": "count=1"
+  },
+  "Q8": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 0.565,
+   "warm_ms": [
+    0.46,
+    0.448,
+    0.433,
+    0.403,
+    0.387,
+    0.382,
+    0.384
+   ],
+   "note": "count=41"
+  }
+ }
+}

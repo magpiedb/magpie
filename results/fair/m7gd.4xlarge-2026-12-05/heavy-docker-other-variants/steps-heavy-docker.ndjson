@@ -1,0 +1,15 @@
+{"step":"clickhouse:textindex","harness":"clickhouse","variant":"textindex","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","gate":{"load":1.7,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":137.839,"started_at":"2026-12-05T17:53:44.651Z","left_behind":0}
+{"step":"containers:clickhouse:textindex","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","code":"OK"}
+{"step":"root:clickhouse:textindex","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","code":"OK"}
+{"step":"clickhouse:mastra","harness":"clickhouse","variant":"mastra","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","gate":{"load":1.43,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":498.101,"started_at":"2026-12-05T17:57:02.760Z","left_behind":0}
+{"step":"containers:clickhouse:mastra","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","code":"OK"}
+{"step":"root:clickhouse:mastra","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","code":"OK"}
+{"step":"greptimedb:fulltext","harness":"greptimedb","variant":"fulltext","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","gate":{"load":1.29,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":167.378,"started_at":"2026-12-05T18:06:21.141Z","left_behind":0}
+{"step":"containers:greptimedb:fulltext","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","code":"OK"}
+{"step":"root:greptimedb:fulltext","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","code":"OK"}
+{"step":"postgres:gin-stored","harness":"postgres","variant":"gin-stored","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","gate":{"load":1.58,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":897.882,"started_at":"2026-12-05T18:09:38.764Z","left_behind":0}
+{"step":"containers:postgres:gin-stored","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","code":"OK"}
+{"step":"root:postgres:gin-stored","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","code":"OK"}
+{"step":"elasticsearch:best_compression","harness":"elasticsearch","variant":"best_compression","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","gate":{"load":1.54,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":486.994,"started_at":"2026-12-05T18:25:06.891Z","left_behind":0}
+{"step":"containers:elasticsearch:best_compression","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","code":"OK"}
+{"step":"root:elasticsearch:best_compression","run_id":"fair-heavy-docker-20261205T175340-297613-8e3a8dcc","code":"OK"}

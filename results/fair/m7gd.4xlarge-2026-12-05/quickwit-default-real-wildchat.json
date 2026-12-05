@@ -1,0 +1,335 @@
+{
+ "engine": "quickwit",
+ "variant": "default",
+ "profile": "real-wildchat",
+ "version": "v0.9.3",
+ "settings": "Docker quickwit/quickwit:v0.9.3@sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd (QUICKWIT_IMAGE overrides; the doc and source links are for the pin v0.9.3), a fresh container per step, every container (index creation, local-ingest, server) in the server lane SERVER_MEM=6g SERVER_CPUS=8 (bench/lane.sh: --memory = --memory-swap, --cpus; what Docker applied is in runtime.container); before ANU-70 Quickwit ran with no memory limit. Quickwit's own budgets are its defaults (not sized to the lane). After each start (also the restart of the at-rest step), run.sh waits (bench/quickwit/wait.mjs) until a count of all spans (query *, max_hits 0) answers the truth's count AND the same count with a start time after all data answers 0 (it assigns jobs, so it needs a searcher in the pool, and opens no split). readyz alone said ready while every search failed (all 64 query runs of a dev step, 2026-12-05). In a probe on dev (2026-12-05: 1 start and 10 restarts; bench/quickwit/restart-probe.sh, results/fair-prep/quickwit-restart-probe-dev.txt) readyz was ready after 17 to 82 ms; the pool count failed with no available searcher nodes, then both counts first answered at the same poll, 0.7 to 1.0 s after the start; no cache counter (split footer, partial request, predicate, short-lived) and no leaf-search counter moved during the waits, and a real search right after answered every time: the first timed query stays the cold one. Node config bench/quickwit/node.yaml: searcher.partial_request_cache_capacity=0 and searcher.predicate_cache_capacity=0 (answer and intermediate-result caches off), all else default (file metastore + local file storage). Index config bench/quickwit/index.yaml: mode strict; input/output default tokenizer with record:position (phrase queries); ids/userId/spanType/model raw tokenizer, fast where filtered/aggregated; startedAt datetime timestamp_field, fast, ms precision; inputTokens/outputTokens u64 fast; index_field_presence:true (non-default, for error:* = IS NOT NULL in Q7). Default indexing_settings and merge policy. Ingest via `quickwit tool local-ingest` (single process bulk file load, no 10MiB ingest-API request limit); its exit status is kept and its \"Indexed N documents\" must equal the span count; ingest_seconds = that process wall time incl. docker start (ends after splits published). server_ready_seconds = new server start until all spans searchable, not in ingest_seconds. disk_bytes (legacy) = du of qwdata/indexes/spans (splits + metastore.json), as before. Caches read back before the queries (GET /api/v1/config): {\"partial_request_cache_capacity\":0,\"predicate_cache_capacity\":0}. Their counters after the queries (/metrics): quickwit_cache_cache_evict_total{component_name=\"predicate\"} 0; quickwit_cache_cache_evict_total{component_name=\"partial_request\"} 0; quickwit_cache_cache_evict_bytes{component_name=\"predicate\"} 0; quickwit_cache_cache_evict_bytes{component_name=\"partial_request\"} 0; quickwit_cache_cache_misses_total{component_name=\"partial_request\"} 432; quickwit_cache_cache_misses_total{component_name=\"predicate\"} 208; quickwit_cache_cache_hits_bytes{component_name=\"predicate\"} 0; quickwit_cache_cache_hits_bytes{component_name=\"partial_request\"} 0; quickwit_cache_cache_hits_total{component_name=\"predicate\"} 0; quickwit_cache_cache_hits_total{component_name=\"partial_request\"} 0; quickwit_cache_in_cache_num_bytes{component_name=\"partial_request\"} 0; quickwit_cache_in_cache_num_bytes{component_name=\"predicate\"} 0; quickwit_cache_in_cache_count{component_name=\"partial_request\"} 0; quickwit_cache_in_cache_count{component_name=\"predicate\"} 0.",
+ "durability": "disk-synced",
+ "durability_note": "The load is `quickwit tool local-ingest`: its end (= the acknowledgment) comes after every split is published. Local file storage put() writes a temp file, flush + sync_data (fdatasync), rename, then sync_data on the parent directory (quickwit/quickwit-storage/src/local_file_storage.rs at v0.9.3); the file metastore is written through the same storage. Not traced: that every split upload goes through put(). The ingest API (not used here) has its own WAL with another policy. Docker runs natively on this Linux host: the fsync of the container is the host kernel's, on a bind mount of a folder of the machine's local disk; Linux has no F_FULLFSYNC (fsync is its strongest sync call).",
+ "caches_off": "searcher.partial_request_cache_capacity=0 (the leaf results of a request per split; \"It can be disabled by setting the size to 0\", https://github.com/quickwit-oss/quickwit/blob/v0.9.3/docs/configuration/node-config.md) and searcher.predicate_cache_capacity=0 (the matching documents per split and query AST, an intermediate-result cache, default 256 MB: quickwit/quickwit-search/src/leaf_cache.rs at v0.9.3), both in bench/quickwit/node.yaml; a capacity of 0 admits no entry (quickwit/quickwit-storage/src/cache/base_cache.rs). Fast-field and split-footer caches stay on (data caches).",
+ "caches_checked": {
+  "config_before_queries": {
+   "partial_request_cache_capacity": 0,
+   "predicate_cache_capacity": 0
+  },
+  "cache_hits_after_queries": 0,
+  "counters_after_queries": [
+   "quickwit_cache_cache_evict_total{component_name=\"predicate\"} 0",
+   "quickwit_cache_cache_evict_total{component_name=\"partial_request\"} 0",
+   "quickwit_cache_cache_evict_bytes{component_name=\"predicate\"} 0",
+   "quickwit_cache_cache_evict_bytes{component_name=\"partial_request\"} 0",
+   "quickwit_cache_cache_misses_total{component_name=\"partial_request\"} 432",
+   "quickwit_cache_cache_misses_total{component_name=\"predicate\"} 208",
+   "quickwit_cache_cache_hits_bytes{component_name=\"predicate\"} 0",
+   "quickwit_cache_cache_hits_bytes{component_name=\"partial_request\"} 0",
+   "quickwit_cache_cache_hits_total{component_name=\"predicate\"} 0",
+   "quickwit_cache_cache_hits_total{component_name=\"partial_request\"} 0",
+   "quickwit_cache_in_cache_num_bytes{component_name=\"partial_request\"} 0",
+   "quickwit_cache_in_cache_num_bytes{component_name=\"predicate\"} 0",
+   "quickwit_cache_in_cache_count{component_name=\"partial_request\"} 0",
+   "quickwit_cache_in_cache_count{component_name=\"predicate\"} 0"
+  ]
+ },
+ "disk_contract": "fair-disk-4",
+ "disk_inventory": {
+  "contract": "fair-disk-4",
+  "headline_phase": "at-rest",
+  "snapshots": [
+   {
+    "phase": "at-rest",
+    "at": "2026-12-05T13:40:51.532Z",
+    "roots": [
+     "bench/quickwit/.data/run-BIcjAyO2/store"
+    ],
+    "boundary": "one root: the store of this variant = the data_dir /quickwit/qwdata (splits, file metastore, queues, indexing scratch). Outside on purpose: Quickwit logs to stdout (docker logs), the read-only node.yaml mount, the image.",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+     "load_process": "exited",
+     "load_pid": 234136,
+     "server": "stopped",
+     "container": "b51facc55de20b7c8654eecd10efb38cdda01ecbfa6b34ba5504d2b44c2eb42a",
+     "shutdown": {
+      "running_before_stop": true,
+      "exit_code": 0,
+      "oom_killed": false,
+      "error": "",
+      "stop_ms": 10597,
+      "stop_timeout_s": 300
+     }
+    },
+    "folder_file_bytes": {
+     "bytes": 759982246,
+     "files": 8,
+     "dirs": 11,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "other": {
+       "bytes": 149,
+       "files": 1
+      },
+      "metadata": {
+       "bytes": 22899,
+       "files": 3
+      },
+      "data": {
+       "bytes": 491523699,
+       "files": 1
+      },
+      "wal": {
+       "bytes": 268435499,
+       "files": 3
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 491565056,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": 491523699,
+     "exact": true,
+     "method": "st_size of <index_uri>/<split_id>.split of every Published split in indexes/spans/metastore.json of the stopped store",
+     "files": 1,
+     "cross_check": {
+      "size_published_splits": 491523699,
+      "num_published_splits": 1
+     }
+    }
+   },
+   {
+    "phase": "after-queries",
+    "at": "2026-12-05T13:40:54.290Z",
+    "roots": [
+     "bench/quickwit/.data/run-BIcjAyO2/store"
+    ],
+    "boundary": "one root: the store of this variant = the data_dir /quickwit/qwdata (splits, file metastore, queues, indexing scratch). Outside on purpose: Quickwit logs to stdout (docker logs), the read-only node.yaml mount, the image.",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "folder_file_bytes": {
+     "bytes": 759982246,
+     "files": 8,
+     "dirs": 14,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "other": {
+       "bytes": 149,
+       "files": 1
+      },
+      "metadata": {
+       "bytes": 22899,
+       "files": 3
+      },
+      "data": {
+       "bytes": 491523699,
+       "files": 1
+      },
+      "wal": {
+       "bytes": 268435499,
+       "files": 3
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 491565056,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured after the queries"
+    }
+   }
+  ]
+ },
+ "disk_bytes": 491532288,
+ "disk_bytes_legacy": "LEGACY, not comparable between engines: du -sk (allocated KiB x 1024) of qwdata/indexes/spans after the load: the split files and metastore.json of the index, not the rest of the data_dir",
+ "fair_run": {
+  "run_id": "fair-real-wildchat-docker-20261205T133519-227975-f101e1ad",
+  "config_sha256": "4d15df776b6ab2b38dda4d06c3e3037465366b70f8f96480e302d072e20e4995"
+ },
+ "runtime": {
+  "node": "24.11.0",
+  "host": "linux arm64",
+  "container": {
+   "id": "b51facc55de20b7c8654eecd10efb38cdda01ecbfa6b34ba5504d2b44c2eb42a",
+   "name": "epic_kapitsa",
+   "image_ref": "quickwit/quickwit:v0.9.3@sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd",
+   "image_id": "sha256:64319e20a8b731d554e8a3ba540f95b919a97f607fee4f8a108edad97a265696",
+   "repo_digests": [
+    "quickwit/quickwit@sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd"
+   ],
+   "platform": "linux/arm64",
+   "memory_bytes": 6442450944,
+   "memory_swap_bytes": 6442450944,
+   "nano_cpus": 8000000000,
+   "lane": {
+    "server_mem": "6g",
+    "server_cpus": "8",
+    "run": "fair-real-wildchat-docker-20261205T133519-227975-f101e1ad"
+   },
+   "docker_vm": {
+    "id": "d67927bf-954d-450b-ab9f-1190202b19e2",
+    "host": "unix:///var/run/docker.sock",
+    "ncpu": 16,
+    "mem_total_bytes": 66198306816,
+    "server_version": "25.0.18",
+    "os": "Amazon Linux 2023.12.20261204"
+   }
+  }
+ },
+ "ingest_seconds": 33.901,
+ "ingest_spans_per_sec": 13405,
+ "raw_bytes": 899301207,
+ "splits": 1,
+ "server_ready_seconds": 1.632,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 7.59,
+   "warm_ms": [
+    3.06,
+    2.76,
+    2.67,
+    2.7,
+    2.54,
+    2.62,
+    2.51
+   ],
+   "median_warm_ms": 2.67,
+   "note": "cold = 1st run after server restart, OS cache may be warm",
+   "status": "ok"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 30.73,
+   "warm_ms": [
+    26.35,
+    26.24,
+    25.77,
+    25.52,
+    25.44,
+    25.46,
+    25.51
+   ],
+   "median_warm_ms": 25.52,
+   "note": "sort startedAt desc in engine; id tie-break in client (Quickwit cannot sort on text fields). cold = 1st run after server restart, OS cache may be warm",
+   "status": "ok"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 2.85,
+   "warm_ms": [
+    2.38,
+    2.31,
+    2.22,
+    2.19,
+    2.27,
+    2.1,
+    2.16
+   ],
+   "median_warm_ms": 2.22,
+   "note": "cold = 1st run after server restart, OS cache may be warm",
+   "status": "ok"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 3.46,
+   "warm_ms": [
+    3.4,
+    3.32,
+    3.41,
+    3.19,
+    3.36,
+    3.22,
+    3.36
+   ],
+   "median_warm_ms": 3.36,
+   "note": "per run: median ms over 20 traces, each fetched with all fields incl. full input+output; every span checked field by field outside the timer. cold = 1st run after server restart, OS cache may be warm",
+   "status": "ok"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 28.48,
+   "warm_ms": [
+    27.62,
+    27.06,
+    26.97,
+    26.96,
+    26.98,
+    26.83,
+    26.84
+   ],
+   "median_warm_ms": 26.97,
+   "note": "sort startedAt desc in engine; id tie-break in client (Quickwit cannot sort on text fields). cold = 1st run after server restart, OS cache may be warm",
+   "status": "ok"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 5.75,
+   "warm_ms": [
+    5.04,
+    4.86,
+    4.74,
+    4.69,
+    4.55,
+    4.51,
+    4.47
+   ],
+   "median_warm_ms": 4.69,
+   "note": "cold = 1st run after server restart, OS cache may be warm",
+   "status": "ok"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 2,
+   "warm_ms": [
+    1.95,
+    1.9,
+    1.94,
+    2.03,
+    2.08,
+    1.91,
+    1.89
+   ],
+   "median_warm_ms": 1.94,
+   "note": "3 round trips: terms agg (failed tool_call traceIds) -> terms agg (model filter + traceId IN set) -> newest 50 roots. cold = 1st run after server restart, OS cache may be warm",
+   "status": "ok"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 1.98,
+   "warm_ms": [
+    1.88,
+    1.79,
+    1.86,
+    1.8,
+    1.78,
+    1.78,
+    1.75
+   ],
+   "median_warm_ms": 1.79,
+   "note": "cold = 1st run after server restart, OS cache may be warm",
+   "status": "ok"
+  }
+ }
+}

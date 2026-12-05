@@ -1,0 +1,333 @@
+{
+ "engine": "clickhouse",
+ "variant": "textindex",
+ "profile": "dev",
+ "version": "26.10.3.7",
+ "settings": "docker clickhouse/clickhouse-server:26.10.3.7@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce (CLICKHOUSE_IMAGE overrides; the doc and source links below are for the pin 26.10.3.7), server lane SERVER_MEM=6g SERVER_CPUS=8 (bench/lane.sh: --memory = --memory-swap, --cpus; what Docker applied is in runtime.container; ClickHouse caps itself at 90% of the cgroup memory), --ulimit nofile=262144 (ClickHouse docs recommend it). Ingest: one streaming INSERT ... SELECT FROM input() FORMAT JSONEachRow over HTTP from the ndjson file, then OPTIMIZE TABLE FINAL on both tables (included in ingest time). Ingest setting max_insert_block_size_bytes=268402944 (default 0 = no byte cap; needed so 50 KB spans do not form 1M-row blocks). Schema: Mastra v-next mastra_span_events (ReplacingMergeTree, PARTITION BY toDate(endedAt), ORDER BY (traceId, endedAt, spanId, dedupeKey), no codecs, no skip indexes) + mastra_trace_roots (ORDER BY (startedAt, traceId, dedupeKey), bloom_filter(traceId)) filled by Mastra's MV. disk_bytes counts both tables. Mapping as Mastra spanRecordToRow: dedupeKey=traceId:spanId, input/output/error JSON-encoded, model+usage in attributes JSON. textindex: INDEX text(tokenizer = splitByNonAlpha) on input and on output, default granularity; all text-index query settings default. Queries: no FINAL (data merged by OPTIMIZE FINAL, no duplicate dedupeKeys). use_query_cache=0 and use_query_condition_cache=0 on every query (ANU-70; the condition cache is on by default: results before ANU-70 ran with it). Read back in the query session before the first timed query: {\"use_query_cache\":\"0\",\"use_query_condition_cache\":\"0\"}; the four query-cache and condition-cache events stayed 0 (caches_checked). HTTP compression off in client; send_progress_in_http_headers=1 (10 s) so long ingest/OPTIMIZE requests stay alive.",
+ "ingest_seconds": 0.4185616,
+ "ingest_spans_per_sec": 3180,
+ "disk_bytes": 3263696,
+ "raw_bytes": 3147583,
+ "parts": [
+  {
+   "table": "mastra_trace_roots",
+   "b": 407655,
+   "r": 150,
+   "n": 30
+  },
+  {
+   "table": "mastra_span_events",
+   "b": 2856041,
+   "r": 1331,
+   "n": 30
+  }
+ ],
+ "skip_indexes": [
+  {
+   "table": "mastra_span_events",
+   "name": "idx_input",
+   "b": 656168
+  },
+  {
+   "table": "mastra_span_events",
+   "name": "idx_output",
+   "b": 629762
+  },
+  {
+   "table": "mastra_trace_roots",
+   "name": "idx_traceId",
+   "b": 1011
+  }
+ ],
+ "durability": "OS-buffered",
+ "durability_note": "MergeTree fsync_after_insert=0, fsync_part_directory=0 (defaults false: src/Storages/MergeTree/MergeTreeSettings.cpp at v26.10.3.7-stable; https://clickhouse.com/docs/reference/settings/merge-tree-settings): an INSERT returns after its part files are written to the OS, not fsynced; MergeTree has no write-ahead log (the in-memory-part WAL settings are obsolete). Docker runs natively on this Linux host: the files are on a bind mount of a folder of the machine's local disk.",
+ "caches_off": "use_query_cache=0 (query cache, https://clickhouse.com/docs/operations/query-cache) and use_query_condition_cache=0 (query condition cache, https://clickhouse.com/docs/operations/query-condition-cache), sent with every query; both exist in src/Core/Settings.cpp at v26.10.3.7-stable. Read back: {\"use_query_cache\":\"0\",\"use_query_condition_cache\":\"0\"}. Mark, uncompressed, primary-index and text-index (tokens, header, postings) caches stay on: data caches.",
+ "caches_checked": {
+  "settings_before_queries": {
+   "use_query_cache": "0",
+   "use_query_condition_cache": "0"
+  },
+  "events_after_queries": {
+   "QueryCacheHits": 0,
+   "QueryCacheMisses": 0,
+   "QueryConditionCacheHits": 0,
+   "QueryConditionCacheMisses": 0
+  }
+ },
+ "disk_contract": "fair-disk-4",
+ "disk_inventory": {
+  "contract": "fair-disk-4",
+  "headline_phase": "at-rest",
+  "snapshots": [
+   {
+    "phase": "at-rest",
+    "at": "2026-12-05T12:25:34.100Z",
+    "roots": [
+     "bench/clickhouse/.data/run-jFBjwwjr/store"
+    ],
+    "boundary": "one root: the store of this variant, lib/ = /var/lib/clickhouse and log/ = /var/log/clickhouse-server (the text logs of the image's config.xml, logger.log and logger.errorlog at v26.10.3.7). Outside on purpose: the image and its config (/etc/clickhouse-server), the container's stdout.",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+     "load_process": "exited",
+     "load_pid": 111640,
+     "server": "stopped",
+     "container": "4f0ffd0fe5fbbc04482407e1e0655280a57572751586a1e6364ae0a2204422d1",
+     "shutdown": {
+      "running_before_stop": true,
+      "exit_code": 0,
+      "oom_killed": false,
+      "error": "",
+      "stop_ms": 3802,
+      "stop_timeout_s": 300
+     }
+    },
+    "folder_file_bytes": {
+     "bytes": 9490427,
+     "files": 2506,
+     "dirs": 182,
+     "symlinks": 13,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 1484254,
+       "files": 35
+      },
+      "data": {
+       "bytes": 7565246,
+       "files": 2469
+      },
+      "logs": {
+       "bytes": 440927,
+       "files": 2
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 18460672,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": 3600362,
+     "exact": true,
+     "method": "st_size of every regular file under the active part folders of the 3 tables of database tracestore (a part is active unless another part folder contains it, as ClickHouse loads a table), read from the stopped store, each inode once",
+     "files": 1170
+    }
+   },
+   {
+    "phase": "after-queries",
+    "at": "2026-12-05T12:25:37.651Z",
+    "roots": [
+     "bench/clickhouse/.data/run-jFBjwwjr/store"
+    ],
+    "boundary": "one root: the store of this variant, lib/ = /var/lib/clickhouse and log/ = /var/log/clickhouse-server (the text logs of the image's config.xml, logger.log and logger.errorlog at v26.10.3.7). Outside on purpose: the image and its config (/etc/clickhouse-server), the container's stdout.",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "folder_file_bytes": {
+     "bytes": 12840140,
+     "files": 2507,
+     "dirs": 182,
+     "symlinks": 13,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 1484309,
+       "files": 36
+      },
+      "data": {
+       "bytes": 7565246,
+       "files": 2469
+      },
+      "logs": {
+       "bytes": 3790585,
+       "files": 2
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 22618112,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured after the queries"
+    }
+   }
+  ]
+ },
+ "disk_bytes_legacy": "LEGACY, not comparable between engines: sum of bytes_on_disk of the active parts of both tracestore tables in system.parts after OPTIMIZE FINAL (the parts only: no inactive parts, metadata, system tables or logs)",
+ "fair_run": {
+  "run_id": "fair-dev-docker-20261205T122516-109168-e195dddd",
+  "config_sha256": "4d15df776b6ab2b38dda4d06c3e3037465366b70f8f96480e302d072e20e4995"
+ },
+ "runtime": {
+  "node": "24.11.0",
+  "host": "linux arm64",
+  "container": {
+   "id": "4f0ffd0fe5fbbc04482407e1e0655280a57572751586a1e6364ae0a2204422d1",
+   "name": "vibrant_tesla",
+   "image_ref": "clickhouse/clickhouse-server:26.10.3.7@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce",
+   "image_id": "sha256:0ba5c7fa971253d217f9ad47569ea748fad8457965e7131b5bf8fb7e7a16eace",
+   "repo_digests": [
+    "clickhouse/clickhouse-server@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce"
+   ],
+   "platform": "linux/arm64",
+   "memory_bytes": 6442450944,
+   "memory_swap_bytes": 6442450944,
+   "nano_cpus": 8000000000,
+   "lane": {
+    "server_mem": "6g",
+    "server_cpus": "8",
+    "run": "fair-dev-docker-20261205T122516-109168-e195dddd"
+   },
+   "docker_vm": {
+    "id": "d67927bf-954d-450b-ab9f-1190202b19e2",
+    "host": "unix:///var/run/docker.sock",
+    "ncpu": 16,
+    "mem_total_bytes": 66198306816,
+    "server_version": "25.0.18",
+    "os": "Amazon Linux 2023.12.20261204"
+   }
+  }
+ },
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 13.27,
+   "warm_ms": [
+    9.3,
+    9.06,
+    8.84,
+    9.24,
+    9.38,
+    8.11,
+    8.42
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. hasToken(input) OR (output) via text index",
+   "status": "ok"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 12.89,
+   "warm_ms": [
+    11.91,
+    11.96,
+    11.7,
+    11.53,
+    12.05,
+    11.82,
+    11.73
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. hasToken(input) OR (output) via text index",
+   "status": "ok"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 10.76,
+   "warm_ms": [
+    9.79,
+    9.72,
+    9.73,
+    9.82,
+    9.59,
+    9.65,
+    9.85
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. hasPhrase(input) OR hasPhrase(output) via text index (no positions: index as a hint, rows rechecked)",
+   "status": "ok"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 8.02,
+   "warm_ms": [
+    7.93,
+    7.92,
+    7.59,
+    7.83,
+    7.8,
+    7.72,
+    7.76
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. value per run = median over 19 traces; input/output JSON.parse'd in client; every span checked field by field outside the timer",
+   "status": "ok"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 15.91,
+   "warm_ms": [
+    8.56,
+    8.52,
+    8.52,
+    7.56,
+    8.66,
+    8.58,
+    8.73
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared",
+   "status": "ok"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 12.49,
+   "warm_ms": [
+    9.02,
+    8.82,
+    28.17,
+    8.78,
+    8.79,
+    8.76,
+    8.77
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared",
+   "status": "ok"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 13.44,
+   "warm_ms": [
+    12.81,
+    12.89,
+    46.24,
+    12.73,
+    12.84,
+    12.85,
+    13.02
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared",
+   "status": "ok"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 10.29,
+   "warm_ms": [
+    10.53,
+    10.12,
+    9.94,
+    10.08,
+    10.19,
+    10.05,
+    9.76
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. hasToken(input) OR (output) via text index",
+   "status": "ok"
+  }
+ }
+}

@@ -1,0 +1,265 @@
+{
+ "engine": "lancedb",
+ "variant": "default",
+ "profile": "real-wildchat",
+ "version": "0.42.1",
+ "settings": "@lancedb/lancedb 0.42.1 (embedded, local disk). One table, explicit Arrow schema (Utf8 strings, Int64 startedAt/endedAt, Int32 tokens). Ingest: stream ndjson, table.add() per batch (<=64 MB or 50000 rows; Node 0.41 createTable/add cannot take a stream), then optimize({cleanupOlderThan: now, deleteUnverified: true}) to compact fragments and delete superseded versions (non-default: default keeps 7 days, which would double disk_bytes), then FTS index on input and on output {\"withPosition\":true,\"baseTokenizer\":\"simple\",\"lowercase\":true,\"stem\":false,\"removeStopWords\":false,\"asciiFolding\":false,\"maxTokenLength\":40} (stem/removeStopWords/asciiFolding set explicitly off for exact words), scalar indexes {\"traceId\":\"btree\",\"userId\":\"bitmap\",\"spanType\":\"bitmap\",\"model\":\"bitmap\",\"startedAt\":\"btree\",\"error\":\"bitmap\"} (bitmap for <1000 distinct values, btree otherwise, per docs; error added because Q7 filters on it), then optimize() again. maxTokenLength 40 = documented default, set explicitly; FTS blockSize default 128 (256 is the experimental V3 format) (https://docs.lancedb.com/oss/v0-41-0/indexing/fts-index.md). Word = FTS MultiMatchQuery(W, [input, output]); phrase = BooleanQuery SHOULD of a field-specific PhraseQuery per column (a phrase cannot cross fields); FTS limit k = countRows() so every match is returned (FTS is BM25 top-k only; the docs show no count or all-matches API: https://docs.lancedb.com/oss/v0-41-0/search/full-text-search.md). So Q1/Q3/Q8 count by fetching every ranked match, and Q2 sorts all ranked matches in the engine: no native count path over FTS exists in 0.41 Node. SQL contains_tokens() was NOT used: lance-index 14.0.2 (scalar/inverted.rs can_accelerate_queries) uses the FTS index for it only when max_token_length is None, and the Node 0.41 binding cannot set None (nodejs/src/index.rs: a missing value keeps the default Some(40)), so it is a full scan. Q6 not supported (no grouped sum in the OSS Node query API: the only way is to read every span's tokens into JS). Q7 client_side: 3 engine calls, set intersection in JS. Durability: OS-buffered (see durability_note). Disk: the three sizes of bench/fair-disk.mjs over the whole database folder; legacy disk_bytes = du -sk of the table folder (allocated blocks).",
+ "packages": {
+  "@lancedb/lancedb": "0.42.1",
+  "apache-arrow": "21.2.0"
+ },
+ "ingest_seconds": 45.063370761,
+ "ingest_spans_per_sec": 10085,
+ "raw_bytes": 899301207,
+ "durability": "OS-buffered",
+ "durability_note": "table.add() returns after an atomic commit of a new table version (https://docs.lancedb.com/oss/v0-41-0/basics/guarantees.md); the docs say nothing about fsync. Source of the pinned lance 14.0.2: lance-io/src/object_store/providers/local.rs builds object_store LocalFileSystem::new(), whose fsync flag is false (object_store 0.14.2 src/local.rs: \"if true, fsync written files ...\"; set only by with_fsync, never called by lance); lance-io/src/object_writer.rs LocalWriter writes a temp file and renames it; no sync_all/sync_data in lance, lance-io, lance-table, lance-file, lance-index 14.0.2. So an acknowledged write survives a crash of the process, not of the machine. No setting to turn fsync on was found in the 0.41 Node API.",
+ "caches_off": "nothing to turn off: no answer or intermediate-result cache in LanceDB OSS 0.41 Embedded (none in the docs or in the Node typings; connect() has only the deprecated indexCacheSize). The session index and metadata caches stay on (warm runs), as for every engine.",
+ "caches_checked": "nothing to read back: LanceDB OSS embedded has no answer or intermediate-result cache setting (connect() options and the Node typings checked for the version in packages)",
+ "disk_contract": "fair-disk-4",
+ "disk_inventory": {
+  "contract": "fair-disk-4",
+  "headline_phase": "at-rest",
+  "snapshots": [
+   {
+    "phase": "at-rest",
+    "at": "2026-12-05T12:25:15.791Z",
+    "roots": [
+     "bench/lancedb/.data/run-AFnWYe2P/store"
+    ],
+    "boundary": "",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+     "load_process": "exited",
+     "load_pid": 109001,
+     "server": "none"
+    },
+    "folder_file_bytes": {
+     "bytes": 980677981,
+     "files": 20,
+     "dirs": 14,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "data": {
+       "bytes": 980675551,
+       "files": 17
+      },
+      "metadata": {
+       "bytes": 2430,
+       "files": 3
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 980729856,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": 980675551,
+     "exact": false,
+     "method": "table.stats().totalBytes after the load: the sizes the current manifest records for data, overlay and index files (not deletion files, not files without a recorded size)",
+     "cross_check": {
+      "deletion_files": 0,
+      "fragments": 1
+     }
+    }
+   },
+   {
+    "phase": "after-queries",
+    "at": "2026-12-05T12:25:16.664Z",
+    "roots": [
+     "bench/lancedb/.data/run-AFnWYe2P/store"
+    ],
+    "boundary": "",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "folder_file_bytes": {
+     "bytes": 980677981,
+     "files": 20,
+     "dirs": 14,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "data": {
+       "bytes": 980675551,
+       "files": 17
+      },
+      "metadata": {
+       "bytes": 2430,
+       "files": 3
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 980729856,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured after the queries"
+    }
+   }
+  ]
+ },
+ "disk_bytes": 980729856,
+ "disk_bytes_legacy": "LEGACY, not comparable between engines: du -sk of the table folder spans.lance only (allocated blocks), after the load",
+ "fair_run": {
+  "run_id": "fair-real-wildchat-nodocker-20261205T122428-108809-c7eae13a",
+  "config_sha256": "4d15df776b6ab2b38dda4d06c3e3037465366b70f8f96480e302d072e20e4995"
+ },
+ "runtime": {
+  "node": "24.11.0",
+  "host": "linux arm64",
+  "memory": {
+   "ingest_peak_rss_bytes": 3372756992,
+   "query_peak_rss_bytes": 414470144,
+   "method": "getrusage ru_maxrss of the harness process, the engine runs in it; counts mapped file pages, not the engine heap; no memory cap is set (macOS has none per process)"
+  }
+ },
+ "adds": 12,
+ "fragments": 1,
+ "indices": [
+  "error_idx:Bitmap",
+  "input_idx:FTS",
+  "model_idx:Bitmap",
+  "output_idx:FTS",
+  "spanType_idx:Bitmap",
+  "startedAt_idx:BTree",
+  "traceId_idx:BTree",
+  "userId_idx:Bitmap"
+ ],
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 87.25,
+   "warm_ms": [
+    2.18,
+    1.94,
+    1.84,
+    1.93,
+    1.67,
+    1.55,
+    1.47
+   ],
+   "note": "FTS MultiMatch input|output, k=rows: the count is the length of the list of every ranked match (no count API over FTS); count=16 want 16"
+  },
+  "Q2": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 15.8,
+   "warm_ms": [
+    12.44,
+    11.55,
+    12.83,
+    11.42,
+    11.5,
+    11.14,
+    10.86
+   ],
+   "note": "FTS k=rows (every ranked match) + engine orderBy, first 50 in client; rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 3.96,
+   "warm_ms": [
+    1.5,
+    1.36,
+    1.23,
+    1.3,
+    1.17,
+    1.17,
+    1.13
+   ],
+   "note": "FTS field-specific PhraseQuery (positions) per column, k=rows: count = length of every ranked match (no count API over FTS); count=87 want 87"
+  },
+  "Q4": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 3.63,
+   "warm_ms": [
+    2.46,
+    2.45,
+    2.32,
+    2.38,
+    2.3,
+    2.3,
+    2.25
+   ],
+   "note": "median ms over 20 traces, all columns; every span checked: all 14 values equal to its data line in q4-ref.ndjson, outside the timed part; payload_chars=87730"
+  },
+  "Q5": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 5.94,
+   "warm_ms": [
+    4.41,
+    4.49,
+    4.62,
+    4.55,
+    4.58,
+    4.45,
+    4.51
+   ],
+   "note": "rows=50"
+  },
+  "Q6": {
+   "ok": false,
+   "status": "unsupported",
+   "cold_ms": null,
+   "warm_ms": [],
+   "note": "not supported: LanceDB OSS 0.41 Node has no grouped sum (query API: filter, select, orderBy, limit; SQL is Enterprise only). Summing in the harness would read every model_generation span (model, inputTokens, outputTokens) into JS: SPEC Rules call that not supported."
+  },
+  "Q7": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 1.97,
+   "warm_ms": [
+    1.13,
+    1.1,
+    0.98,
+    0.89,
+    0.88,
+    0.94,
+    0.87
+   ],
+   "note": "count=0 want 0; client_side: 3 engine calls (traceIds of failed tool_call spans; traceIds of Q7_MODEL generations IN that list; the newest 50 roots IN the result, sorted in the engine), distinct sets and the count in JS. cold = 1st run in a new process, OS cache may be warm",
+   "client_side": true
+  },
+  "Q8": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 7.77,
+   "warm_ms": [
+    3.63,
+    3.64,
+    3.45,
+    3.5,
+    3.41,
+    3.38,
+    3.44
+   ],
+   "note": "FTS + index prefilter, k=rows: count = length of every ranked match (no count API over FTS); count=0 want 0"
+  }
+ }
+}
