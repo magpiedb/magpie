@@ -252,6 +252,21 @@ class Preflight(unittest.TestCase):
             self.assertTrue(st["preflight"]["problems"])
             self.assertFalse(st["preflight"]["enforced"])
 
+    def test_start_and_quit_starts_docker_also_in_a_dry_run(self):
+        state = {"docker": False}
+        started = []
+        real = run.start_docker
+        run.start_docker = lambda ctx: started.append(1) or state.update(docker=True)
+        try:
+            with tempfile.TemporaryDirectory() as t:
+                c = ctx_in(t, dry=True, readings=lambda: dict(QUIET, docker=state["docker"]), docker_mode="start-and-quit")
+                st, _ = run.run_row(c, fake_row(window="2", docker="on"))
+                self.assertEqual(started, [1])
+                self.assertEqual(st["status"], "PASS")
+                self.assertEqual(st["preflight"]["problems"], [])
+        finally:
+            run.start_docker = real
+
 
 class Steps(unittest.TestCase):
     def test_slot_nice_and_path(self):

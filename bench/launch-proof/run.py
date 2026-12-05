@@ -1547,16 +1547,19 @@ def run_row(ctx, row, again=False):
             return finish_row(ctx, row, d, rec, outcome("NOT RUN", f"needs {need:.0f} GB free, {free:.0f} GB free"), []), False
     # the preflight: timed rows wait for a quiet machine up to --quiet-wait-min, then NOT RUN; dry rows record it
     waited = 0.0
+    tried_docker = False
     while True:
         r = readings(ctx)
         probs = preflight_problems(ctx, row, r)
+        docker_probs = [p for p in probs if "Docker" in p]
+        # --docker start-and-quit starts Docker for a row that needs it, also in a dry run (once per row)
+        if docker_probs and ctx.docker_mode == "start-and-quit" and row.docker == "on" and not r.get("docker") and not tried_docker:
+            tried_docker = True
+            start_docker(ctx)
+            continue
         rec["preflight"] = {"reading": r, "problems": probs, "enforced": not ctx.dry, "waited_min": round(waited, 1)}
         if not probs or ctx.dry:
             break
-        docker_probs = [p for p in probs if "Docker" in p]
-        if docker_probs and ctx.docker_mode == "start-and-quit" and row.docker == "on" and not r.get("docker"):
-            start_docker(ctx)
-            continue
         if waited >= ctx.quiet_wait_min or docker_probs:
             return finish_row(ctx, row, d, rec, outcome("NOT RUN", "preflight: " + "; ".join(probs)), []), False
         time.sleep(30)
