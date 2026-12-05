@@ -1090,6 +1090,34 @@ esac`;
   expect(hard.length === 0, `[red on bca6344] LX: no server harness writes the macOS storage path into its notes by itself (still: ${hard.join(', ') || 'none'})`);
 }
 
+// SUM (2026-12-05): bench/fair-summary.mjs, the tables of a race. p99 of 7 warm runs is the slowest (nearest rank); a rival
+// counts only with every check of its manifest step passed; L only where it is exact; a query that is not ok shows its status.
+{
+  const S = await import('./fair-summary.mjs');
+  expect(S.p99([1, 2, 3, 4, 5, 6, 70]) === 70 && S.median([5, 1, 3]) === 3 && S.median([1, 2, 3, 4]) === 2.5, '[new API] SUM: p50 is the median, p99 of 7 runs the slowest');
+  const rows = [{ eng: 'magpie', name: 'magpie/x', codes: 'OK', v: 5 }, { eng: 'a', name: 'a/x', codes: 'OK', v: 7 },
+    { eng: 'b', name: 'b/x', codes: 'UNCLEAN_SHUTDOWN', v: 1 }, { eng: 'c', name: 'c/x', codes: 'OK', v: 3, inexact: true }];
+  const best = S.bestRival(rows, r => r.v);
+  expect(best?.[0] === 'c/x' && S.bestRival(rows, r => r.v, r => !r.inexact)?.[0] === 'a/x' && S.bestRival([rows[0], rows[2]], r => r.v) === null,
+    `[new API] SUM: the best rival skips Magpie and a step that failed a check, and a filter (an inexact L) (got ${JSON.stringify(best)})`);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-sum-'));
+  const d = path.join(root, 'fair', 'M');
+  fs.mkdirSync(d, { recursive: true });
+  const res = (eng, v, load, q2warm, q3status = 'ok') => ({ engine: eng, variant: v, profile: 'dev', ingest_seconds: load,
+    disk_inventory: { snapshots: [{ folder_file_bytes: { bytes: 2e6 }, folder_allocated_bytes: { bytes: 3e6 }, published_file_bytes: { bytes: 1e6, exact: true } }] },
+    queries: Object.fromEntries(['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8'].map(id => [id, id === 'Q3' && q3status !== 'ok' ? { status: q3status, ok: false }
+      : { status: 'ok', ok: true, cold_ms: 9, warm_ms: id === 'Q2' ? q2warm : [1, 1, 1, 1, 1, 1, 1] }])) });
+  fs.writeFileSync(path.join(d, 'magpie-zstd9-b1048576-dev.json'), JSON.stringify(res('magpie', 'zstd9-b1048576', 10, [1, 1, 1, 2, 2, 2, 9])));
+  fs.writeFileSync(path.join(d, 'sqlite-fts5-disk-dev.json'), JSON.stringify(res('sqlite', 'fts5-disk', 4, [3, 3, 3, 3, 3, 3, 3], 'fail')));
+  fs.writeFileSync(path.join(d, 'manifest-dev-nodocker.json'), JSON.stringify({ profile: 'dev', lane: 'pinned', planned: ['magpie:zstd9-b1048576', 'sqlite:fts5-disk'],
+    steps: [{ step: 'magpie:zstd9-b1048576', codes: [] }, { step: 'sqlite:fts5-disk', codes: ['QUERY_Q3_FAIL'] }] }));
+  const t = S.summary(root, 'M');
+  expect(/\| magpie\/zstd9-b1048576 \| OK \| 10\.0 \| 2\.0 \| 3\.0 \| 1\.0 \|/.test(t) && /\| 2\.0 \/ 9\.0 \|/.test(t) && /\| sqlite\/fts5-disk \| QUERY_Q3_FAIL \|.*\| FAIL \|/.test(t),
+    '[new API] SUM: the table row: load, W, A, L in MB, Q2 p50 / p99, the manifest code, a failed query as FAIL');
+  expect(/- load: -/.test(t), '[new API] SUM: a rival whose step failed a check is no best rival (load: no rival left)');
+  fs.rmSync(root, { recursive: true, force: true });
+}
+
 // F2 (review of 926e036): the Quickwit wait after each start (bench/quickwit/wait.mjs) must see an empty searcher pool. A
 // fake Quickwit answers the count of all spans at once (Quickwit answers it from split metadata, without the pool) and
 // fails the count with a start time after all data (it assigns jobs) with "no available searcher nodes" for the first 3
