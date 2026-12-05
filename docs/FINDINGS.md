@@ -6241,6 +6241,95 @@ One machine (Apple M5, macOS, APFS), shared and busy: no time here is a result. 
 
 **What a check covers.** A raw block that a read gives back as a slice of the mmap is a view of the file: a change of the file AFTER the read, while Tantivy still holds that slice, is seen through it, as for every mmap file of Tantivy (`.term`, `.fast`, `.store`); the next read of the block checks it again (the S3 reader copies its bytes). A change of the zstd framing of a block that unpacks to the same bytes gives the right bytes, not an error: "never other bytes" holds, "every changed byte is an error" does not. An empty logical file has no read of block 0, so its head is never checked (Tantivy writes no empty file: every file ends with its footer).
 
+## F88. S3 before the first run on Amazon S3: a proxy that makes the faults of a real service; three bugs seen to fail and fixed; what only AWS can prove
+
+**Status: FIXED and TESTED on MinIO with a fault proxy. NOT RUN on Amazon S3: no request of Magpie has gone to AWS yet.** Date: 2026-12-05. Branch `t3/s3-real-readiness`. Linear ANU-24. Source: a review of the S3 code against the public AWS documentation and the source of `object_store` 0.14.2 (24 points, S01 to S24; `s3-real-readiness.md` in Anurag's notes folder, not in this repo: a reading of the source, nothing in it was run), and the tests and result files named below. Design and the contract for a deployment: `docs/S3.md`, sections 6 to 8.
+
+**In plain words.** MinIO on one machine answers every request at once. Real S3 sometimes answers late, with `500` or `503`, or not at all, and the write may have happened all the same. Three places in Magpie went wrong then. Each was first seen to fail in a test, then fixed:
+
+- **A write that the server reported as uploaded could be missing from the bucket** (S01). After the loss of the writer's disk it was gone.
+- **A store under a prefix with `%` or a letter that is not ASCII could not be opened again** (S02): its manifests could not be seen.
+- **One lost answer at a start stopped the start** (S08).
+
+To see them fail without AWS, the tests now have a **fault proxy** (`crates/s3-fault`, test code only) between Magpie and MinIO. It passes requests on as they came and, by rule, refuses one (`503 SlowDown`, `500 InternalError`, `403`), delays it, or loses the answer AFTER the service did the request.
+
+### Seen to fail first
+
+The new tests on the code of `main` (`e2e8c47`) with no fix (commit `d1829e9`: the tests, the proxy, one test hook). `results/s3-faults-f88/red-on-main.txt`:
+
+| Point | Test | On the code of `main` |
+|---|---|---|
+| S01, two uploads | `a_lost_answer_is_not_an_upload` | FAILED: "the writer reports write 32 as uploaded, but the newest manifest in the bucket (5) holds write 31" |
+| S01, a renewal then an upload | `a_lost_renewal_is_not_an_upload` | FAILED: reports write 2, the bucket holds write 1 |
+| S01, the last upload of a stop | `a_stop_after_a_lost_answer_says_what_is_in_the_bucket` | FAILED: reports write 3 after the stop, the bucket holds write 2 |
+| S08 | `a_lost_answer_of_the_start_check` | FAILED: "the writer did not start after a lost answer of its start-up check" |
+| S02 | `a_prefix_with_special_characters` | FAILED: a read-only server on `s02/team%prod`: "no manifest. Has a writer uploaded the store yet?" |
+| S06 | `a_slow_bucket_does_not_pile_up_open_files` | FAILED: 40 commits while the bucket was slow left 2,736 more files open (the store has 91 files) |
+| the control | `a_lost_answer_of_the_same_manifest_is_found` | ok (no newer commit: the same manifest is sent again and found) |
+
+### What changed
+
+| Point | Now | Test |
+|---|---|---|
+| S01 | A manifest number that is taken by this writer's own id is READ and compared with the manifest that was sent (writer epoch, write number, both `meta.json`, every file; not the time). The same publication: done. Another one of this writer (an older commit, a renewal): it becomes the writer's newest, and the new manifest goes out under the next number. `manifest` and `walSeq` of the status never say more than the bucket holds. | the three S01 tests; unit test `a_manifest_sent_again_is_the_same_publication_and_another_commit_is_not` |
+| S08 | The start-up check reads its test object after every create with no clear answer; the manifest that takes the store at a start is read back in the same way. The test object is deleted on every way out. | `a_lost_answer_of_the_start_check` (4 cases of the test object, 2 of the claim, 1 that must not start) |
+| S02 | A key is exactly the prefix and the name. A prefix that cannot be a key (an empty part, `.` or `..`, a control character, above 800 bytes) is refused at the start with the reason. A listed key is taken off its prefix as text, never by a length. | `a_prefix_with_special_characters` (7 prefixes; the folder of each in MinIO's data folder has the name that was given); unit tests of `crates/s3` |
+| S06 | Only the newest commit waits for the uploader; the files of the ones before it are closed. | `a_slow_bucket_does_not_pile_up_open_files`: 90 more files open after the same 40 commits |
+| S05 | The status says how far the bucket is behind (`walSeq`, `localWalSeq`, `notUploadedForMs`, `lastManifestAgeMs`). No write is refused for it. | `a_writer_cut_off_from_the_bucket`: 10 writes accepted while cut off; after the lease a second writer starts with no flag at write 20; the first is fenced when the network is back, and its 10 writes are in its folder only |
+| S07 | The manifest names the writer's cleanup grace time. A read-only server whose `--s3-refresh` is above half of it does not start. | `a_reader_that_refreshes_too_slowly_does_not_start` |
+| S04 | A read-only server whose look at the bucket fails goes on answering and says since when and why (`lastRefreshAgeMs`, `lastRefreshError`). No answer is refused for its age. | in `an_error_of_the_service_shows_no_url_and_no_key_id` |
+| S15 | An error of the service is cut down where it comes in to: what was done, the kind, the HTTP status, the service's error code, the retries. | `an_error_of_the_service_shows_no_url_and_no_key_id`; unit tests of `redact.rs` |
+| S14 | A directory bucket (a name that ends in `--x-s3`, or `AWS_S3_EXPRESS`) is refused at the start. | unit test `a_directory_bucket_is_refused` |
+| S19, S20 | Every request is counted where it leaves the process, each try, by the kinds of the price list (`wire` in the status). The test list runs against any bucket (`S3_TEST_BUCKET`). | `every_request_is_counted` (the proxy saw exactly the same requests); the dry run below |
+| S24, S09 | One test uploads files above 10 MiB (multipart). The limit of one file (about 97.6 GiB) is written down, not lifted. | `a_big_file_goes_up_in_parts`: 3 files above 10 MiB, the largest 40,101,073 bytes; 6 multipart starts and ends and 8 parts counted |
+| S21 | The text on 409 and 412 in `docs/S3.md` was wrong for this `object_store`; it is right now. | (text) |
+| S03, S10 to S13, S17, S18 | Written down as what a deployment must set up and what is not supported: `docs/S3.md` section 7, `docs/guide/operations.md`. | (text; not run) |
+
+### The runs
+
+One machine (the laptop, other builds running), MinIO RELEASE.2025-10-15T17-29-55Z on localhost, made-up data. No time here is a result.
+
+- **The S3 test list on MinIO, with the fixes: 25 passed, 0 failed** (the 13 tests from before, 3 new ones that need only a bucket, 9 fault tests; the crash loop with 20 kills: the store grew in 20 of 20 rounds, no wrong store). `results/s3-faults-f88/green-minio.txt`.
+- Unit tests: 11 in `magpie-s3`, 8 in the proxy. `cargo test --release -p magpie-server`: 127 passed, 0 failed (the S3 tests of that command were run in the step before). `cargo test --release -p magpiedb -- --test-threads=4`: 433 passed, 0 failed, 26 ignored. `cargo check --workspace --all-targets`: no error.
+- **Planted bugs: 15 planted, 15 caught; 8 control runs with no bug planted pass.** The three bugs of this finding, planted one at a time into the servers (`own-id-is-enough`, `escaped-prefix`, `probe-no-read-back`), each make their test fail, and the same build with no bug passes. The 12 bugs of ANU-67 were planted again after the change of the writer, each with the test that caught it before: 12 of 12 make that test fail. `results/s3-faults-f88/planted.jsonl`.
+- **The dry run of the script of the real run** (`scripts/s3-real-run.sh --minio <binary>`: the script starts a MinIO and treats it as a bucket that was there before): PASS. 25 tests passed, 0 failed, 0 not run (on MinIO the fault tests run too). The AWS CLI, a tool that is not Magpie, found the manifests of the prefix test under exactly `s02/team%prod/manifest/`. 18,034 billed requests were counted on the wire (8,997 PUT; 8 parts and 6 starts and ends of multipart uploads; 4,687 pages of lists; 4,336 GET; the 533 delete requests are free), plus 11 calls of the AWS CLI by the script: 0.0703 USD by the us-east-1 price list of 2026-11-29 (an estimate; no storage, no data transfer). The cleanup deleted 3,185 objects and versions, and a new list of versions and of unfinished uploads under the prefix was empty. The count changes much from run to run: the same list in the test's own MinIO mode counted 53,706 (`green-minio.txt`), because one test lists the bucket as fast as the machine goes (against a bucket that is far away it lists 4 times a second). `results/s3-faults-f88/dry-run-minio.json`.
+- A dry run that is stopped by SIGINT in the middle: SIGINT 20 s into the crash loop, with a server of the run alive. The script stopped its tests (their whole process group), deleted the 91 objects and versions under its prefix, found the lists empty, and ended with status 130; no server, test program or MinIO of the run was left. `results/s3-faults-f88/dry-run-stopped.txt`.
+
+### The flaky "connection reset" of ANU-76
+
+One reset of the connection of the first request that is not idempotent stopped a start: the red run's line for S08 is `cannot start as the writer of s3://...: Generic S3 error: Error performing PUT http://127.0.0.1:PORT/.../probe/<id> ... HTTP error: error sending request`. `object_store` sends a request again after a reset only when it is idempotent (its source, `client/retry.rs`); the two creates of a start (the test object, the claim manifest) are not. Both are read back now, so a reset there no longer stops a start. Not shown: where a reset came from in the flaky run (no reset happened by itself in these runs).
+
+### What only a run on AWS can prove
+
+Nothing below was run. The script is ready for it (`docs/S3.md`, section 8).
+
+1. That AWS takes the requests at all: the signature for a real region, TLS, the path-style address.
+2. The IAM policy of `docs/S3.md` section 7 (it is made from the calls in the code): that nothing is missing, and that a missing object answers 404 under it, not 403.
+3. The real answers of AWS: 412 against 409 on a second create, real `SlowDown`, the real error bodies (the tests use bodies in the shape of the documentation).
+4. Multipart uploads on AWS, and the prefixes with special characters there (on MinIO a key is a folder name).
+5. The time of the bucket against this machine's clock (whole seconds on AWS): the lease and the cleanup compare the two.
+6. The real number of requests and the bill. The dry run on MinIO counted 18,034 billed requests (0.07 USD by the us-east-1 price list); on AWS every lease and wait is 4 times longer, so the count will differ.
+7. Not in the script, and not tested anywhere: SSE-KMS, a versioned bucket, a role of EC2, ECS or EKS (their rows in `docs/S3.md` are read from the source of `object_store`), Object Lock, a lifecycle rule.
+
+### Limits, and what is left (for ANU-81)
+
+- The fault tests run on MinIO only: the proxy needs plain HTTP. They test Magpie's own rules, which do not depend on the service.
+- One file of a store can be at most about 97.6 GiB (10,000 parts of 10 MiB): written down, not lifted.
+- `AWS_ENDPOINT_URL_S3` wins over `--s3-endpoint`: written down, not changed.
+- Uploads, the renewal of the lease and the cleanup still share one thread. No write is refused when the bucket is far behind, and no answer of a reader for its age: the status shows both.
+- No end-to-end check of the bytes of a file (S16): a download checks the length only.
+- The cleanup lists every object of the three folders each time (S19). No test has more than 1,000 objects under one prefix.
+- No test moves a clock (S07).
+- The prototype commands of `magpie-s3` were not run again.
+- A manifest has one new field (`gc_grace_ms`). An older build reads such a manifest (it has no rule against a field it does not know: unit test `a_manifest_of_a_build_before_the_grace_time_is_read`, for the other direction), but no test ran two builds against one bucket.
+
+### Decisions
+
+- A writer's own id on a taken number is never proof of an upload; only the content is (`Manifest::same_publication`).
+- The key of an object is exactly the text of the prefix, for every prefix that can be a key; the others are refused. (The other way, to refuse every prefix with a character that `object_store` escapes, was not needed: `Path::parse` keeps the text, and the test on MinIO shows the folder names.)
+- A read-only server that would refresh less often than half of the writer's grace time does not start. `gc_and_a_slow_reader` now starts its reader under a writer with a long grace time and brings the writer back with a short one; `cold_queries_count_requests` uses `--s3-refresh 15m`. Both test what they tested.
+- The fault tests are not run against AWS (a proxy in front of AWS would need plain HTTP to AWS, one more thing that can fail on the day of the run).
+
 ## F89. The published crate refuses its test features (LAUNCH item 14b, D340)
 
 **What was wrong.** A user of crates.io who wrote `magpiedb = { version = "...", features = ["test-pieces-by-hand"] }` (or `pieces-default`, or `test-record-blocks`) got a build with test behaviour: the writer of span documents by hand, `Options::default().pieces` on, or the size of the log blocks set by a variable. `.github/release-check.sh` guards only the Node and Python files that our own workflows build. Seen to fail first: `.github/package-check.sh` (new) makes the package as `cargo publish` would, unpacks it, and builds a small program against it with each feature in the dependency line. On the code of main at `eeab3ab` each of the three built, and the program printed the test switches it saw (`results/launch-14b/package-check-before.txt`: `test switches on: testing::PIECES_DEFAULT, Options::default().pieces`, `testing::RECORD_BLOCK_SWITCH`, `testing::BY_HAND_SWITCH`; exit 1).
