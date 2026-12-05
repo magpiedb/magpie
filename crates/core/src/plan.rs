@@ -934,8 +934,12 @@ fn finish(bw: &BatchWords, cut: &CutText, is: &[Is], number: &[u64], seam: &[boo
             out.stitches = Some(PreTokenizedString { text: String::new(), tokens });
         }
     }
-    debug_assert!(held <= lease.bytes(), "the plan holds {held} bytes, over its charge of {}", lease.bytes());
-    lease.set(held.min(lease.bytes()), Why::Plan).expect("a lease gives back");
+    // What the plan holds is at most what it charged before; more is charged now and counted (`Account::late`):
+    // never in a correct build (the tests assert 0).
+    match held.checked_sub(lease.bytes()) {
+        Some(more) if more > 0 => lease.late(more),
+        _ => lease.set(held, Why::Plan).expect("a lease gives back"),
+    }
     out.lease = Held(Some(lease));
     out
 }

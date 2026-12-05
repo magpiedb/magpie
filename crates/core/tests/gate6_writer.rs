@@ -542,6 +542,7 @@ fn pressure_at_every_reserve_point() -> Result<()> {
             run(&st, &workload()).unwrap_or_else(|e| panic!("refusal at {k} (all {all}): an accepted call failed: {e}"));
             let s = seen();
             assert!(s.over[WRITER] <= 0, "refusal at {k} (all {all}): {} bytes over the reservation", s.over[WRITER]);
+            assert_eq!(w.late(), 0, "refusal at {k} (all {all}): a charge after its allocation");
             for (f, n) in fallbacks.iter_mut().zip(w.notes()) {
                 *f += n;
             }
@@ -596,6 +597,7 @@ fn a_refused_trial_is_a_changed_text() -> Result<()> {
     eprintln!("refused trials: notes {n:?}, piece counts {:?}", &testing::piece_counts(&st)[15..24]);
     assert!(n[5] > 0, "trials failed for room: {n:?}");
     assert!(s.over[WRITER] <= 0, "{} bytes over the reservation", s.over[WRITER]);
+    assert_eq!(w.late() + words.late(), 0, "a charge after its allocation");
     invariants::check(&st).map_err(Error::InvalidQuery)?;
     same_reads("a refused trial", &reads(&st)?, &want);
     st.close()?;
@@ -646,6 +648,7 @@ fn a_refusal_inside_the_words_of_one_batch() -> Result<()> {
         st.commit()?;
         let s = seen();
         assert!(s.over[WRITER] <= 0, "refusal at {k}: {} bytes over the reservation", s.over[WRITER]);
+        assert_eq!(w.late(), 0, "refusal at {k}: a charge after its allocation");
         for (f, n) in fallbacks.iter_mut().zip(w.notes()) {
             *f += n;
         }
@@ -656,6 +659,48 @@ fn a_refusal_inside_the_words_of_one_batch() -> Result<()> {
     }
     eprintln!("the word cache is asked {total} times in the batch; the counts over all runs: {fallbacks:?}");
     assert!(fallbacks[2] > 0 && fallbacks[4] > 0, "texts own and the cache emptied, in some run: {fallbacks:?}");
+    Ok(())
+}
+
+/// Gate 6: the parts of a plan that are largest for their text are charged before they are made. A text whose every
+/// pair of pieces is a seam (its pieces are the pieces of two earlier texts, one from each in turn: every pair is two
+/// pointers that do not follow each other), so its stitches are as many as they can be; and a text with a pointer and
+/// a word of 200,000 letters (no index keeps it, but the analyzer's buffers hold it while the word cache tokenizes its
+/// piece). No allocation of the writer's pieces passed what W reserved, nothing was charged late, every read is the
+/// control's and the invariants hold.
+#[test]
+fn seams_everywhere_and_a_long_word_are_charged_first() -> Result<()> {
+    let _one = one();
+    let m = marker();
+    let a: Vec<String> = (0..24).map(|i| small_pieces(1_000 + i, 200, &m)).collect();
+    let b: Vec<String> = (0..24).map(|i| small_pieces(2_000 + i, 200, &m)).collect();
+    let (ta, tb): (String, String) = (a.concat(), b.concat());
+    let mixed: String = a.iter().zip(&b).map(|(x, y)| format!("{x}{y}")).collect();
+    let block: String = (0..300).map(|i| format!("lw{i} ")).collect();
+    let long = format!("{block}{} {block}", "x".repeat(200_000));
+    let spans = vec![sp("s", "a", 1_000, &ta, ""), sp("s", "b", 1_001, &tb, ""), sp("s", "c", 1_002, &mixed, ""), sp("l", "a", 2_000, &long, "")];
+    let dc = dir("seams-control");
+    let c = Store::open(&dc, manual(false))?;
+    c.write(spans.clone())?;
+    c.commit()?;
+    let want = reads(&c)?;
+    c.close()?;
+    std::fs::remove_dir_all(&dc)?;
+    let d = dir("seams");
+    let (st, accounts) = open(&d, manual(true))?;
+    let [w, words] = accounts.expect("a writer with gate 6 has its accounts");
+    mark();
+    st.write(spans)?;
+    st.commit()?;
+    let s = seen();
+    let seen_inv = invariants::check(&st).map_err(Error::InvalidQuery)?;
+    eprintln!("seams: invariants saw {seen_inv:?}; W high {} late {}, words high {}; over {}", w.high(), w.late(), words.high(), s.over[WRITER]);
+    assert!(seen_inv[4] >= 30, "the mixed text has a stitch at almost every seam: {seen_inv:?}");
+    assert!(s.over[WRITER] <= 0, "{} bytes over the reservation", s.over[WRITER]);
+    assert_eq!(w.late() + words.late(), 0, "nothing was charged after its allocation");
+    same_reads("seams everywhere and a long word", &reads(&st)?, &want);
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
     Ok(())
 }
 
