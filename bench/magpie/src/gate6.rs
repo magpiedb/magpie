@@ -406,7 +406,7 @@ fn cases(data: &Path, out: &Path, seed: u64, per_kind: usize) -> R<()> {
             out_cases.push(json!({"id": format!("{id}-{n}"), "kind": id, "filter": filter, "join": join, "cuts_crossed": cuts, "words": words, "modes": modes}));
             n += 1;
         }
-        tries_used.insert(id, tries);
+        tries_used.insert(*id, tries);
     }
     // The traces of the reads (D): the smallest, the typical (median span count) and the largest trace.
     let mut sizes: Vec<(&String, &(u64, Vec<String>))> = per_trace.iter().collect();
