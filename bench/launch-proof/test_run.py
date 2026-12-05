@@ -510,6 +510,20 @@ class SizesAndRows(unittest.TestCase):
             why = rows["SC-1G-50K"].needs[0](c)
             self.assertTrue(why is None or "disk guard" in why)  # on Linux only the disk can stop it
 
+    def test_requests_fit_the_default_body_limit(self):
+        # a row that does not raise --max-body-bytes must send requests under 16 MiB (L8c once sent 50 MB: 413)
+        for name in ("sizes.json", "sizes-dry.json"):
+            s = run.load_sizes(HERE / name, [])
+            limit = 16 << 20
+            bt = s["bigtrace"]
+            self.assertLess(bt["heavy_batch_spans"] * bt["heavy_span_bytes"], limit, name)
+            self.assertLess(1000 * bt["span_bytes"], limit, name)  # L8: magpie-proof bigtrace's default --batch-spans 1000
+            ing = s["ingest"]
+            self.assertLess(ing["batch_traces"] * ing["spans_per_trace"] * 1000, limit, name)
+            self.assertLess(ing["batch_traces_50k"] * 10 * 50000, limit, name)
+            su = s["sustained"]
+            self.assertLess(su["batch_traces"] * su["spans_per_trace"] * su["span_bytes"], limit, name)
+
     def test_disk_guard_rule(self):
         s = run.load_sizes(HERE / "sizes.json", [])["scale"]
         self.assertAlmostEqual(run.scale_need_gb(s, 100_000_000, 1000), 175.0)  # F21: 100M x 1 KB needs ~175 GB free

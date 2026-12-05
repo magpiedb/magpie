@@ -1206,7 +1206,8 @@ def all_rows(ctx):
     # --- window 2 ---------------------------------------------------------------------------------------------
     R.extend(scale_rows(ctx))
     R.append(Row("L8c-bigtrace-50k", "2", "one trace of 100,000 spans of 50 KB", "the edge trace at the research's typical span size",
-                 lambda c, d: [proof_step(c, d, "bigtrace", "bigtrace", ["--spans", bt["heavy_spans"], "--span-bytes", bt["heavy_span_bytes"]])],
+                 lambda c, d: [proof_step(c, d, "bigtrace", "bigtrace", ["--spans", bt["heavy_spans"], "--span-bytes", bt["heavy_span_bytes"],
+                                                                         "--batch-spans", bt["heavy_batch_spans"]])],
                  v_proof(), est="~20 min (estimate)", kind="proof",
                  disk_gb=lambda c: num(c.sizes["bigtrace"]["heavy_spans"]) * c.sizes["bigtrace"]["heavy_span_bytes"] * 2 / GB + 25))
     s3 = sz["s3"]

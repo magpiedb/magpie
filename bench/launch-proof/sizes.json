@@ -136,7 +136,9 @@
   "spans": "3000,10000,30000,100000",
   "span_bytes": 1000,
   "heavy_spans": "100000",
-  "heavy_span_bytes": 50000
+  "heavy_span_bytes": 50000,
+  "heavy_batch_spans": 200,
+  "_heavy_batch_why": "200 spans of 50 KB is ~10 MB per request, under the default --max-body-bytes 16 MiB (1,000 of them, the default batch, was 50 MB: 413)"
  },
  "tenants": {
   "steps": "10,100,300,1000,3000",
