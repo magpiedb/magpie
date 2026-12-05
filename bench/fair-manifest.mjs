@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DISK_CONTRACT, STOP_SECONDS, atRest } from './fair-disk.mjs';
 import { GATE_DEFAULTS } from './fair-quiet.mjs';
+import { machine as hostMachine, power as hostPower } from './fair-host.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 export const QUERY_IDS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8'];
@@ -31,7 +32,7 @@ const INPUTS = ['spans.ndjson', 'truth.json', 'q4-ref.ndjson', 'extra.ndjson', '
 const SKIP = new Set(['.data', 'index', 'target', '.venv', 'node_modules', '__pycache__']);
 const HARNESSES = ['magpie/run.sh', 'magpie/Cargo.toml', 'magpie/src/main.rs', 'sqlite', 'duckdb', 'tantivy', 'lancedb', 'chdb', 'clickhouse', 'quickwit',
   'greptimedb', 'postgres', 'paradedb', 'elasticsearch', 'doris', 'openobserve', 'lanes'];
-const SHARED = ['bench/fair.mjs', 'bench/fair.py', 'bench/fair-disk.mjs', 'bench/fair-step.mjs', 'bench/fair-quiet.mjs', 'bench/fair-manifest.mjs', 'bench/lane.sh',
+const SHARED = ['bench/fair.mjs', 'bench/fair.py', 'bench/fair-disk.mjs', 'bench/fair-step.mjs', 'bench/fair-quiet.mjs', 'bench/fair-host.mjs', 'bench/fair-manifest.mjs', 'bench/lane.sh',
   'bench/run-fair.sh', 'bench/q4-ref.mjs', 'bench/report.mjs', 'package.json', 'pnpm-lock.yaml', 'Cargo.lock'];
 
 const sha256File = f => {
@@ -109,8 +110,9 @@ export const begin = (profile, dir, planned, { dataDir = path.join(ROOT, 'data',
     contract: 'fair-manifest-1', profile, private: isPrivate(profile), run_id: process.env.FAIR_RUN_ID ?? null,
     part: process.env.FAIR_PART ?? null, lane: process.env.LANE ?? 'pinned', started_at: new Date().toISOString(),
     git: { commit: tryRun('git', ['-C', ROOT, 'rev-parse', 'HEAD']), dirty: (tryRun('git', ['-C', ROOT, 'status', '--porcelain']) ?? '') !== '' },
-    host: { os: `${os.type()} ${os.release()}`, arch: os.arch(), cpus: os.cpus().length, cpu_model: os.cpus()[0]?.model ?? null, mem_bytes: os.totalmem(),
-      power: (tryRun('pmset', ['-g', 'batt']) ?? '').split('\n')[0] || null, loadavg_at_start: os.loadavg() },
+    // The machine (bench/fair-host.mjs): its type (an EC2 instance type, a Mac model), the power check of the runner.
+    host: { os: `${os.type()} ${os.release()}`, platform: process.platform, arch: os.arch(), cpus: os.cpus().length, cpu_model: os.cpus()[0]?.model ?? null,
+      mem_bytes: os.totalmem(), machine: hostMachine(), power: hostPower(), loadavg_at_start: os.loadavg() },
     tools: { node: process.versions.node, sqlite_in_node: process.versions.sqlite ?? null, pnpm: tryRun('pnpm', ['-v']), rustc: tryRun('rustc', ['-V']),
       chdb_python: tryRun(path.join(ROOT, 'bench/chdb/.venv/bin/python'), ['-V']), docker: tryRun('docker', ['version', '-f', '{{.Server.Version}}']) },
     server_lane: { SERVER_MEM: process.env.SERVER_MEM ?? '6g', SERVER_CPUS: process.env.SERVER_CPUS ?? '8' }, // the defaults of bench/lane.sh

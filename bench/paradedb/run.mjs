@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pipeline } from 'node:stream/promises';
-import { resultFile as fairResultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, exitOnWrong } from '../fair.mjs';
+import { resultFile as fairResultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, exitOnWrong, dockerSyncNote, dockerMountWord } from '../fair.mjs';
 import { diskFields, variantPaths } from '../fair-disk.mjs';
 import { paradedbPlan, pgAfterQueries } from '../postgres/disk.mjs'; // one disk rule for both Postgres harnesses (ParadeDB: L a proxy, M2)
 
@@ -196,7 +196,7 @@ const dur = Object.fromEntries((await rows(`select name, setting from pg_setting
 fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'paradedb', variant, profile, version: `${version} + pg_search ${pgs}`,
   settings: `Docker ${process.env.IMAGE} image (pg_search ${pgs}), new container per run in the server lane of bench/lane.sh (SERVER_MEM=${process.env.SERVER_MEM}, SERVER_CPUS=${process.env.SERVER_CPUS}, swap off; ` +
-    'the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from a fresh run root bench/paradedb/.data/run-XXXXXXXX/store (bench/lane.sh) (Docker Desktop virtiofs). ' +
+    'the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from a fresh run root bench/paradedb/.data/run-XXXXXXXX/store (bench/lane.sh) ' + dockerMountWord() + '. ' +
     `Non-default: ${conf.map(x => `${x.name}=${x.v}`).join(', ')} ` +
     '(same Postgres settings as bench/postgres: shared_buffers = 1/4 and effective_cache_size = 3/4 of the lane memory, maintenance_work_mem 1GB, work_mem 64MB, max_wal_size 8GB). ' +
     `pg_search settings (read in the query session): ${Object.entries(caches_checked.paradedb_settings).map(([k, v]) => `${k}=${v}`).join(', ')}. ` +
@@ -212,7 +212,7 @@ fs.writeFileSync(resultFile, JSON.stringify({
     durability: dur.fsync === 'on' && dur.synchronous_commit === 'on' ? 'disk-synced' : 'OS-buffered',
     durability_note: `fsync=${dur.fsync}, synchronous_commit=${dur.synchronous_commit}, wal_sync_method=${dur.wal_sync_method}, full_page_writes=${dur.full_page_writes} (read at run time): ` +
       'the COPY commit is acknowledged after its WAL is flushed (https://www.postgresql.org/docs/18/runtime-config-wal.html); the indexes are built after the COPY and the load ends with CHECKPOINT. ' +
-      'The fsync runs in the Linux VM of Docker Desktop on a virtiofs bind mount of a macOS folder; whether the host then does a full flush (F_FULLFSYNC) was not checked.',
+      '' + dockerSyncNote() + '.',
     caches_off: 'No answer or intermediate-result cache exists to turn off: Postgres has none, and no query-result cache was found in the pg_search 0.27.1 settings (https://www.paradedb.com/docs/reference/configuration). ' +
       'Kept on: shared_buffers (page cache) and the OS file cache; pg_search bitmap postings (an index structure, built at index time: https://www.paradedb.com/docs/reference/indexing/bitmap-postings).',
     caches_checked,

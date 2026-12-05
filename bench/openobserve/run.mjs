@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
-import { resultFile as fairResultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong } from '../fair.mjs';
+import { resultFile as fairResultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong, dockerSyncNote, hostWord } from '../fair.mjs';
 import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'fts'] = process.argv.slice(2);
@@ -277,13 +277,13 @@ fs.writeFileSync(resultFile, JSON.stringify({
   ...fairFields({
     durability: 'disk-synced',
     durability_note: 'ZO_WAL_FSYNC_DISABLED=false: the WAL writer calls sync_data after each write (src/wal/src/writer.rs at v1.2.0), and the logs ingest awaits that write before it returns (src/core/src/logs/mod.rs); ' +
-      'that the HTTP answer comes after it was read in the code, not tested. The fsync runs in the Linux VM of Docker Desktop on a virtiofs bind mount of a macOS folder; whether the host then does a full flush (F_FULLFSYNC) was not checked.',
+      'that the HTTP answer comes after it was read in the code, not tested. ' + dockerSyncNote() + '.',
     caches_off: 'ZO_RESULT_CACHE_ENABLED=false (query result cache) and ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED=false (tantivy result cache; turned off by its switch, not by a 0 limit, which the code replaces with 10000: config.rs at v1.2.0). ' +
       'ZO_FEATURE_QUERY_STREAMING_AGGS=false (an aggregation cache, default true; used only for requests with streaming_output, src/search/src/datafusion/optimizer/context.rs, which this harness does not send: off so no request shape can use it). ' +
       'Kept on: OS file cache, index footer and file stat caches (index structures, not answers).',
     caches_checked,
     disk: diskFields([ing.snap, after_queries], { bytes: ing.disk,
-      note: 'du -sk (allocated KiB x 1024) on the macOS host of stream/ + wal/ + db/ after the load settled: not the caches, tmp/ or the GeoIP data' }),
+      note: 'du -sk (allocated KiB x 1024) on ' + hostWord() + ' of stream/ + wal/ + db/ after the load settled: not the caches, tmp/ or the GeoIP data' }),
   }),
   ...runtimeFields({ laneFile: process.env.LANE_FILE }),
   queries,

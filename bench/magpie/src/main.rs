@@ -232,10 +232,14 @@ fn disk_cli(args: &[&str]) -> Value {
 
 /// The durability fields of the fair re-run (bench/fair.mjs fairFields) for the tier the load ran with.
 fn durability_fields(d: &str) -> (&'static str, String) {
-    let commit = "A Store::commit puts every segment file on stable storage before meta.json names it (fsync per file, F_FULLFSYNC of the folder, meta.json written with F_FULLFSYNC and renamed: crates/core/src/dir.rs).";
+    let commit = if cfg!(target_os = "macos") {
+        "A Store::commit puts every segment file on stable storage before meta.json names it (fsync per file, F_FULLFSYNC of the folder, meta.json written with F_FULLFSYNC and renamed: crates/core/src/dir.rs)."
+    } else {
+        "A Store::commit puts every segment file on stable storage before meta.json names it (fdatasync per file, fsync of the folder, meta.json written with fsync and renamed: crates/core/src/dir.rs; Linux has no F_FULLFSYNC)."
+    };
     match d {
         "os" => ("OS-buffered", format!("MAGPIE_DURABILITY=os (Durability::Os): each write is in the write log in the OS's memory when write returns: it survives a crash of the process, not of the machine. {commit}")),
-        "disk" => ("disk-synced", format!("MAGPIE_DURABILITY=disk (Durability::Disk): each write is in the write log on disk (F_FULLFSYNC on macOS) before write returns. {commit}")),
+        "disk" => ("disk-synced", format!("MAGPIE_DURABILITY=disk (Durability::Disk): each write is in the write log on disk ({}) before write returns. {commit}", if cfg!(target_os = "macos") { "F_FULLFSYNC on macOS" } else { "fdatasync on Linux" })),
         _ => ("disk-synced", format!("Durability::None (no write log, the bench default): the load is acknowledged by Store::commit, one per 64 MiB of input and a final one, as bench/tantivy. {commit} A write between two commits is in memory only.")),
     }
 }

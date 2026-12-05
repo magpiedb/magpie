@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createClient } from '@clickhouse/client';
-import { resultFile, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong, finishQueries, errorNote } from '../fair.mjs';
+import { resultFile, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong, finishQueries, errorNote, dockerFilesNote } from '../fair.mjs';
 import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 
 const [phase, profile, variant] = process.argv.slice(2);
@@ -335,7 +335,7 @@ async function query() {
     durability: 'OS-buffered',
     durability_note: `MergeTree fsync_after_insert=${mt.fsync_after_insert}, fsync_part_directory=${mt.fsync_part_directory} (defaults false: src/Storages/MergeTree/MergeTreeSettings.cpp at v26.10.3.7-stable; ` +
       'https://clickhouse.com/docs/reference/settings/merge-tree-settings): an INSERT returns after its part files are written to the OS, not fsynced; MergeTree has no write-ahead log (the in-memory-part WAL settings are obsolete). ' +
-      'In Docker the files are on a virtiofs bind mount of the Linux VM of Docker Desktop.',
+      dockerFilesNote(),
     caches_off: 'use_query_cache=0 (query cache, https://clickhouse.com/docs/operations/query-cache) and use_query_condition_cache=0 (query condition cache, https://clickhouse.com/docs/operations/query-condition-cache), ' +
       `sent with every query; both exist in src/Core/Settings.cpp at v26.10.3.7-stable. Read back: ${JSON.stringify(eff)}. Mark, uncompressed, primary-index and text-index (tokens, header, postings) caches stay on: data caches.`,
     caches_checked: { settings_before_queries: eff, events_after_queries: events },

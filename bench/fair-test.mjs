@@ -1006,6 +1006,16 @@ else exec /usr/sbin/sysctl "$@"; fi`,
     `[new API] UT: FAIR_UNTIMED=1 with Docker on: the step runs, and the manifest says untimed and NOT publishable (codes ${JSON.stringify(untimed.manifest?.summary?.codes ?? null)})`);
   expect(ctl.manifest?.untimed === false && !('UNTIMED' in (ctl.manifest?.summary?.codes ?? {})), 'CONTROL UT: a run without the flag is not marked untimed');
 
+  // LX (2026-12-05): on Linux Docker is a service that holds nothing while no container runs. The in-process part runs
+  // with it on when no container runs, and refuses a running container or a `docker ps` that fails (a stub uname says Linux).
+  const dockerUpPs = ps => `case "$1" in info|version) echo up ;; ps) ${ps === 'fail' ? 'exit 1' : `printf '%s' '${ps}'`} ;; *) exit 1 ;; esac`;
+  const linIdle = runFair({ stubs: { uname: 'echo Linux', docker: dockerUpPs('') } });
+  expect(linIdle.ran && /Docker runs natively \(Linux\) with no container/.test(linIdle.log), `[new API] LX: Linux, Docker on with no container: the in-process part runs (exit ${linIdle.status})`);
+  const linBusy = runFair({ stubs: { uname: 'echo Linux', docker: dockerUpPs('abc123def456') } });
+  expect(linBusy.status === 2 && !linBusy.ran && /container\(s\) run: the in-process engines need the machine/.test(linBusy.stderr), `LX: Linux, a container runs: the in-process part is refused (exit ${linBusy.status})`);
+  const linBlind = runFair({ stubs: { uname: 'echo Linux', docker: dockerUpPs('fail') } });
+  expect(linBlind.status === 2 && !linBlind.ran, `LX: Linux, docker ps fails: refused (fail closed) (exit ${linBlind.status})`);
+
   // F3 (review of 926e036): an untimed run never writes into results/: there its files would replace timed ones of the
   // same name, and bench/report.mjs reads no manifest. FAIR_UNTIMED=1 without RESULTS, or with RESULTS under results/
   // (also through ..), is refused before any step; a RESULTS outside results/ runs (CONTROL: UT above).
@@ -1040,6 +1050,44 @@ esac`;
     `[red on bd2685c] IMG: an image of the plan that is not on Docker stops the run before the first step, nothing pulled or run (exit ${noImg.status}, step started ${noImg.start >= 0})`);
   const img = runFair({ part: 'docker', only: 'clickhouse:textindex-pos', stubs: { docker: fakeDockerUp(0) } });
   expect(img.start >= 0 && /^image inspect clickhouse\/clickhouse-server:/m.test(img.dockerCalls), `CONTROL IMG: with the image there, the step starts (step started ${img.start >= 0})`);
+}
+
+// LX (2026-12-05): the race runs on Linux too (one EC2 machine). bench/fair-host.mjs reads the machine on both systems,
+// fail closed; the result notes say what is true where the run was (no macOS storage path on Linux).
+{
+  const H = await import('./fair-host.mjs');
+  expect(JSON.stringify(H.parseLoads('{ 40.36 22.38 19.76 }\n')) === '[40.36,22.38,19.76]' && JSON.stringify(H.parseLoads('0.52 0.40 0.31 2/345 6789\n')) === '[0.52,0.4,0.31]'
+    && H.parseLoads('') === null, '[new API] LX: the loads of macOS sysctl and of Linux /proc/loadavg');
+  expect(H.parseMeminfo('MemTotal:       65000000 kB\nMemFree:  1000 kB\nMemAvailable:   48750000 kB\n') === 75 && H.parseMeminfo('MemTotal: 10 kB\n') === null,
+    '[new API] LX: the free memory of Linux /proc/meminfo is MemAvailable / MemTotal; without MemAvailable it is not read');
+  const fake = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-lx-'));
+  const sys = path.join(fake, 'sys'), proc = path.join(fake, 'proc');
+  fs.mkdirSync(path.join(sys, 'class', 'power_supply'), { recursive: true });
+  fs.mkdirSync(proc);
+  fs.writeFileSync(path.join(proc, 'loadavg'), '1.50 1.20 0.90 3/400 1234\n');
+  fs.writeFileSync(path.join(proc, 'meminfo'), 'MemTotal: 1000 kB\nMemAvailable: 600 kB\n');
+  const lin = { platform: 'linux', sys, proc };
+  expect(H.power(lin).ok === true, `[new API] LX: a Linux machine with no power supply (a server, a cloud machine) passes the power check (${H.power(lin).why})`);
+  fs.mkdirSync(path.join(sys, 'class', 'power_supply', 'AC'));
+  fs.writeFileSync(path.join(sys, 'class', 'power_supply', 'AC', 'type'), 'Mains\n');
+  expect(H.power(lin).ok === true, 'CONTROL LX: a mains supply alone is no battery');
+  fs.mkdirSync(path.join(sys, 'class', 'power_supply', 'BAT0'));
+  fs.writeFileSync(path.join(sys, 'class', 'power_supply', 'BAT0', 'type'), 'Battery\n');
+  expect(H.power(lin).ok === false, '[new API] LX: a Linux machine with a battery (a laptop) is refused');
+  expect(H.power({ platform: 'linux', sys: path.join(fake, 'nosys'), proc }).ok === false, '[new API] LX: no /sys/class/power_supply to read: refused (fail closed)');
+  expect(H.power({ platform: 'win32' }).ok === false, '[new API] LX: an unknown platform is refused');
+  const quiet = await import('./fair-quiet.mjs');
+  const r = quiet.read(lin);
+  expect(r.load === 1.5 && r.free === 60, `[new API] LX: the gate reads Linux /proc (load ${r.load}, free ${r.free})`);
+  expect(quiet.read({ platform: 'linux', sys, proc: path.join(fake, 'noproc') }).load === null, 'LX: no /proc/loadavg: no reading, so the gate says busy (fail closed)');
+  fs.rmSync(fake, { recursive: true, force: true });
+  const mac = fair.dockerSyncNote('darwin'), lnx = fair.dockerSyncNote('linux');
+  expect(/Docker Desktop/.test(mac) && /F_FULLFSYNC/.test(mac) && !/macOS|Docker Desktop|virtiofs/.test(lnx) && /natively/.test(lnx) && fair.hostWord('linux') === 'the Linux host',
+    '[new API] LX: the storage note of a Docker engine says what is true on each system');
+  // No harness note names the macOS storage path by itself any more: they all take it from bench/fair.mjs.
+  const hard = ['elasticsearch/run.mjs', 'greptimedb/run.mjs', 'postgres/run.mjs', 'paradedb/run.mjs', 'doris/run.mjs', 'openobserve/run.mjs', 'quickwit/query.mjs', 'clickhouse/bench.mjs']
+    .filter(f => /Docker Desktop|on the macOS host|reaches the Mac disk/.test(fs.readFileSync(path.join(import.meta.dirname, f), 'utf8')));
+  expect(hard.length === 0, `[red on bca6344] LX: no server harness writes the macOS storage path into its notes by itself (still: ${hard.join(', ') || 'none'})`);
 }
 
 // F2 (review of 926e036): the Quickwit wait after each start (bench/quickwit/wait.mjs) must see an empty searcher pool. A

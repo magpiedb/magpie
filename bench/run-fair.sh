@@ -73,12 +73,12 @@ export FAIR_RUN_ID FAIR_PART FAIR_RUNNER
 STEPS=$RESULTS/steps-$P-$PART.ndjson
 MANIFEST=$RESULTS/manifest-$P-$PART.json
 
-# Rule 2 of AGENTS.md: AC power, nothing else running.
-pmset -g batt | grep -q "AC Power" || { echo "not on AC power (pmset -g batt): stop" >&2; exit 2; }
+# Rule 2 of AGENTS.md: AC power (macOS: pmset; Linux: no battery at all, a server; bench/fair-host.mjs), nothing else running.
+node bench/fair-host.mjs power || { echo "the power of this machine is not proven fit for a timed run: stop" >&2; exit 2; }
 [ -f "data/$P/spans.ndjson" ] || { echo "no data/$P/spans.ndjson (node bench/gen.mjs $P)" >&2; exit 2; }
 # The reference of the Q4 value check (bench/q4-ref.mjs), made once before any timed step.
 [ -f "data/$P/q4-ref.ndjson" ] || node bench/q4-ref.mjs "$P" || { echo "bench/q4-ref.mjs $P failed: the data does not fit the truth" >&2; exit 2; }
-echo "Check by hand that no build, test, benchmark or other agent runs now. Load now: $(sysctl -n vm.loadavg)"
+echo "Check by hand that no build, test, benchmark or other agent runs now. Load now: $(node bench/fair-host.mjs load)"
 
 SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 [ -z "${SDKROOT:-}" ] && [ -d "$SDK26" ] && export SDKROOT="$SDK26"
@@ -154,7 +154,7 @@ step() { # $1 = harness:variant
   # It reads the load twice: here, before a heavy-job slot is asked for (no slot is held while it waits), and again
   # inside the slot, just before the step (below): a slot can come free minutes after this check.
   node bench/fair-quiet.mjs wait --log "$LOG" --step "$1" || stop_run "the machine was not quiet before step $1 (bench/fair-quiet.mjs)"
-  echo "=== $1 | start $(date +%T) load $(sysctl -n vm.loadavg)" | tee -a "$LOG"
+  echo "=== $1 | start $(date +%T) load $(node bench/fair-host.mjs load)" | tee -a "$LOG"
   OUT=$(mktemp)
   REPORT=$(mktemp)
   # A clean environment for the step (bench/fair-step.mjs ENV_ALLOW, review RB2): nothing else from this shell reaches it.
@@ -175,7 +175,7 @@ step() { # $1 = harness:variant
   fi
   if [ "$PRIVATE" = 1 ]; then
     { echo "=== $1"; cat "$OUT"; } >> "$RAW"
-    echo "=== output: sha256 $(shasum -a 256 < "$OUT" | cut -c1-16), $(wc -c < "$OUT" | tr -d ' ') bytes; the text is in $RAW, not in results/" | tee -a "$LOG"
+    echo "=== output: sha256 $(node -e 'process.stdout.write(require("crypto").createHash("sha256").update(require("fs").readFileSync(process.argv[1])).digest("hex").slice(0, 16))' "$OUT"), $(wc -c < "$OUT" | tr -d ' ') bytes; the text is in $RAW, not in results/" | tee -a "$LOG"
   else
     cat "$OUT" >> "$LOG"
   fi
@@ -209,8 +209,14 @@ finish() { # the status of the manifest check itself, not of a pipe (docs/agents
 nodocker() {
   # FAIR_UNTIMED=1: a check of answers only (the manifest says so and is never publishable, code UNTIMED); then a Docker
   # that another session uses may stay on (2026-12-05: an image build ran during the untimed prep).
+  # macOS: Docker Desktop must be off (its VM holds RAM and CPU). Linux: Docker runs natively and holds nothing while no
+  # container runs; so no container may run, and a Docker that answers but cannot list its containers is refused.
   if docker_up; then
     if [ "${FAIR_UNTIMED:-0}" = 1 ]; then echo "Docker is running: allowed for an untimed run (FAIR_UNTIMED=1; never publishable)" | tee -a "$LOG"
+    elif [ "$(uname -s)" = Linux ]; then
+      running=$(docker ps -q) || { echo "docker ps failed: no proof that no container runs" >&2; exit 2; }
+      [ -z "$running" ] || { echo "$(echo $running | wc -w | tr -d ' ') container(s) run: the in-process engines need the machine to themselves (Rule 2)" >&2; exit 2; }
+      echo "Docker runs natively (Linux) with no container: allowed for the in-process engines" | tee -a "$LOG"
     else echo "Docker is running: quit Docker Desktop for the in-process engines (its VM takes RAM and CPU)" >&2; exit 2; fi
   fi
   # Builds and installs first, so no build runs between two timed steps (the harnesses skip theirs: FAIR_PREBUILT=1).
@@ -260,7 +266,7 @@ case "$PART" in
   docker) docker_part ;;
   all)
     nodocker
-    open -a Docker
+    if [ "$(uname -s)" = Darwin ]; then open -a Docker; fi   # Linux: Docker is a service; the loop below waits for it
     i=0; until docker_up; do i=$((i + 1)); [ $i -gt 60 ] && { echo "Docker did not start in 5 min" >&2; exit 2; }; perl -e 'select(undef,undef,undef,5)'; done
     docker_part
     # Docker Desktop stays on: it is shared with other sessions and their containers; never stopped by this runner.

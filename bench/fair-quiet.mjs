@@ -15,21 +15,17 @@
 //   node bench/fair-quiet.mjs check                                 prints the reading; exit 0 = quiet now, 1 = not
 import fs from 'node:fs';
 import os from 'node:os';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { parseLoads, parseMemoryPressure, loads, freePct } from './fair-host.mjs';
 import { fileURLToPath } from 'node:url';
 
-// `sysctl -n vm.loadavg` prints "{ 1.23 4.56 7.89 }": the first number is the 1-minute load.
-export const parseLoad = text => {
-  const m = /\{\s*([0-9.]+)\s+[0-9.]+\s+[0-9.]+\s*\}/.exec(text ?? '');
-  return m ? Number(m[1]) : null;
-};
-// `memory_pressure` (no option: it only reads) ends with "System-wide memory free percentage: 72%".
-export const parseFree = text => {
-  const m = /System-wide memory free percentage:\s*(\d+)%/.exec(text ?? '');
-  return m ? Number(m[1]) : null;
-};
-const run = (cmd, args) => { try { return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 }); } catch { return null; } };
-export const read = () => ({ load: parseLoad(run('sysctl', ['-n', 'vm.loadavg'])), free: parseFree(run('memory_pressure', [])) });
+// The readings come from bench/fair-host.mjs: macOS `sysctl -n vm.loadavg` and `memory_pressure`, Linux /proc/loadavg
+// and /proc/meminfo (MemAvailable / MemTotal).
+// The 1-minute load of a reading ("{ 1.23 4.56 7.89 }" of macOS, or the line of /proc/loadavg).
+export const parseLoad = text => parseLoads(text)?.[0] ?? null;
+// The free memory of macOS `memory_pressure` ("System-wide memory free percentage: 72%").
+export const parseFree = parseMemoryPressure;
+export const read = o => ({ load: loads(o)?.[0] ?? null, free: freePct(o) });
 
 // The defaults. A TIMED run (FAIR_UNTIMED not 1) waits for a 1-minute load under FAIR_TIMED_MAX_LOAD (2: Rule 2, "nothing
 // else runs"; review F1 of 926e036: a load under 12 is a busy Mac with 10 cores); an untimed check of answers under
