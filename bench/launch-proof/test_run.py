@@ -492,6 +492,24 @@ class SizesAndRows(unittest.TestCase):
             own = [run.all_rows(c)[0], fake_row("D", window="1", deps=("A",)), fake_row("A", window="1", docker="on"), fake_row("B", window="1")]
             self.assertEqual([r.id for r in run.select(c, own, {"1"}, set())], ["B0-build", "B", "A", "D"])
 
+    def test_data_from_is_a_checkout(self):
+        # --data-from names a checkout (its help, the doc): the real data sets are in <checkout>/data/<profile>
+        with tempfile.TemporaryDirectory() as t:
+            other = Path(t) / "other"
+            for p, files in (("real-x", ("spans.ndjson", "truth.json")), ("real-swe-smith-full-history", ("spans.ndjson",))):
+                (other / "data" / p).mkdir(parents=True)
+                for f in files:
+                    (other / "data" / p / f).write_text("{}\n")
+            c = ctx_in(t, dry=False, data_from=other, repo=Path(t) / "repo")
+            c._selected = [fake_row("A", data=("real-x", "real-swe-smith-full-history"))]
+            b1 = {r.id: r for r in run.all_rows(c)}["B1-data"]
+            b1.prepare(c, c.rowdir("B1-data"))
+            clones = [st for st in b1.steps(c, c.rowdir("B1-data")) if st.name.startswith("clone ")]
+            self.assertEqual(sorted(st.name for st in clones), ["clone real-swe-smith-full-history", "clone real-x"])
+            srcs = {str(x) for st in clones for x in st.argv}
+            self.assertIn(str(other / "data" / "real-x" / "spans.ndjson"), srcs)
+            self.assertIn(str(other / "data" / "real-x" / "truth.json"), srcs)
+
     def test_gate6_setup_runs_before_its_window_and_keeps_its_folder(self):
         with tempfile.TemporaryDirectory() as t:
             c = ctx_in(t, dry=False)

@@ -734,7 +734,7 @@ def all_rows(ctx):
         clone = ["cp", "-c", "-p"] if c.os == "Darwin" else ["cp", "--reflink=auto", "-p"]
         for p in getattr(c, "_data_wanted", []):
             dd = c.data(p)
-            src = c.data_from / p if c.data_from else None
+            src = c.data_from / "data" / p if c.data_from else None  # --data-from is a checkout
             if src and (src / "spans.ndjson").exists():
                 # a clone (APFS: no disk) of every data file the other checkout has and this one lacks
                 files = [src / f for f in DATA_FILES if (src / f).exists() and not (dd / f).exists()]
