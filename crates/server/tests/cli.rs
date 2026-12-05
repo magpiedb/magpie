@@ -78,6 +78,9 @@ fn the_help_says_what_the_server_does() {
     };
     let body = flag("--body-timeout");
     assert!(body.contains("503") && body.contains("Retry-After") && body.contains("408") && body.contains("DEADLINE_EXCEEDED") && !body.contains("CANCELLED"), "{body}");
+    // The default body limit of the help is the one of the code (ANU-87: 64 MiB, the OTLP spec's default).
+    let body_limit = flag("--max-body-bytes");
+    assert!(body_limit.starts_with(&format!("[--max-body-bytes {}]", magpie_server::MAX_BODY)), "{body_limit}");
     let host = flag("--allowed-host");
     assert!(host.contains("localhost and IP addresses") && !host.contains("loopback addresses;") && !host.contains("only to localhost and loopback"), "{host}");
 }
@@ -128,7 +131,7 @@ fn copy_dir(from: &Path, to: &Path) {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn too_many_open_tenants_for_the_thread_limit_is_a_warning() {
     let limit = magpie_server::threads::tightest().expect("a thread limit");
-    for (max_open, warned) in [((limit.max / 21 + 1).to_string(), true), ("1".to_string(), false)] {
+    for (max_open, warned) in [((limit.max / 14 + 1).to_string(), true), ("1".to_string(), false)] {
         let dir = temp(&format!("threads-{warned}"));
         let mut cmd = server();
         cmd.args(["--tenants-dir", dir.to_str().unwrap(), "--auth", "trusted-header", "--no-ui", "--max-open-tenants", &max_open]);
@@ -138,7 +141,7 @@ fn too_many_open_tenants_for_the_thread_limit_is_a_warning() {
         let err = started.err.join().unwrap();
         assert_eq!(err.contains("WARNING: --max-open-tenants"), warned, "{err}");
         if warned {
-            assert!(err.contains("21 for each open store") && err.contains(&format!("allows {}", limit.max)), "{err}");
+            assert!(err.contains(&format!("{} for each open store", magpie_server::threads::store_threads())) && err.contains(&format!("allows {}", limit.max)), "{err}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

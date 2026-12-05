@@ -1,6 +1,6 @@
-//! The threads of this process and the limit that the system puts on them (ANU-88, D-anu88-2).
+//! The threads of this process and the limit that the system puts on them (ANU-88, D343).
 //!
-//! Why: an open store holds `STORE_THREADS` threads, and a commit starts a thread again each time (Tantivy 0.27,
+//! Why: an open store holds `store_threads()` threads (13 and one for each CPU up to 8), and a commit starts a thread again each time (Tantivy 0.27,
 //! `index_writer.rs`, `prepare_commit`). At the limit the system refuses a new thread (`EAGAIN`): a store does not
 //! open, and the commit of a store that is open fails. So the tenants' router asks here before it opens a store,
 //! and keeps a reserve.
@@ -13,9 +13,17 @@
 
 use magpiedb::Error;
 
-/// The threads that one open store holds before any write: measured by `an_open_store_holds_its_threads`
-/// (`tests/threads.rs`), which fails when the number changes.
-pub const STORE_THREADS: u64 = 21;
+/// The threads of one open store that are not of its search pool: the writer of the store, and for each of its two
+/// indexes an indexing worker, a segment updater and 4 merge threads.
+const STORE_THREADS_FIXED: u64 = 13;
+
+/// The threads that one open store holds, before any write and after a commit: 13, and one for each CPU up to 8 (its
+/// search pool, `magpiedb::internals::search_threads`): 21 on a machine with 8 or more CPUs, 17 with 4. Measured by
+/// `an_open_store_holds_its_threads` (`tests/threads.rs`), which fails when the number changes. Never under the
+/// real count: the router keeps room for this many before it opens a store.
+pub fn store_threads() -> u64 {
+    STORE_THREADS_FIXED + magpiedb::internals::search_threads() as u64
+}
 
 /// One limit of the system and how much of it is in use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,12 +45,12 @@ impl Limit {
 
     /// Is there room for one more open store, with the reserve?
     pub fn room_for_a_store(&self) -> bool {
-        self.used.saturating_add(STORE_THREADS).saturating_add(self.reserve()) <= self.max
+        self.used.saturating_add(store_threads()).saturating_add(self.reserve()) <= self.max
     }
 
     /// How many stores can be open at once under this limit, when `others` threads are not of a store.
     pub fn stores(&self, others: u64) -> u64 {
-        self.max.saturating_sub(self.reserve()).saturating_sub(others) / STORE_THREADS
+        self.max.saturating_sub(self.reserve()).saturating_sub(others) / store_threads()
     }
 }
 
@@ -176,10 +184,13 @@ mod tests {
     fn the_reserve_is_an_eighth_of_the_limit_between_16_and_512() {
         let l = |max| Limit { used: 0, max, what: "" };
         assert_eq!([l(64).reserve(), l(1024).reserve(), l(6144).reserve(), l(4_194_304).reserve()], [16, 128, 512, 512]);
+        // 13 threads and one for each CPU up to 8: 14 to 21.
+        let per = store_threads();
+        assert!((14..=21).contains(&per), "{per}");
         // macOS: 6,144 threads, 512 of them the reserve, 40 of the server itself.
-        assert_eq!(l(6144).stores(40), 266);
-        assert!(Limit { used: 6144 - 512 - 21, max: 6144, what: "" }.room_for_a_store());
-        assert!(!Limit { used: 6144 - 512 - 20, max: 6144, what: "" }.room_for_a_store());
+        assert_eq!(l(6144).stores(40), (6144 - 512 - 40) / per);
+        assert!(Limit { used: 6144 - 512 - per, max: 6144, what: "" }.room_for_a_store());
+        assert!(!Limit { used: 6144 - 512 - per + 1, max: 6144, what: "" }.room_for_a_store());
     }
 
     #[test]

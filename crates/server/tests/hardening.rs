@@ -146,7 +146,7 @@ async fn grpc(srv: &Server) -> (std::net::SocketAddr, tokio::sync::oneshot::Send
 
 /// The audit's request (ANU-84 item 1): 100 spans and one resource attribute of 8 KiB are 30 KB on the wire, under a
 /// body limit of 64 KiB, and the resource is copied into every span: 800 KiB. A request is measured before any copy
-/// is made, and refused when its spans with their copies are more than `--max-mapped-bytes` (default 4 times the body
+/// is made, and refused when its spans with their copies are more than `--max-mapped-bytes` (default 2 times the body
 /// limit) or more than `--max-spans-per-request` (D261). HTTP 413, gRPC RESOURCE_EXHAUSTED: do not send it again.
 #[tokio::test]
 async fn a_small_request_that_maps_to_much_is_refused() {
@@ -1276,7 +1276,7 @@ async fn the_json_count_holds_for_nested_values_scores_and_other_spans() {
     let dir = temp("json-count");
     let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
     let store = Arc::new(Store::open(dir.join("store"), opts).unwrap());
-    let app = Server::new(store.clone(), 16 << 20).http(); // the default body limit
+    let app = Server::new(store.clone(), magpie_server::MAX_BODY).http(); // the default body limit
     let json = Some("application/json");
     let zeros = |n: usize| format!("[{}]", vec!["0"; n].join(","));
     let lists = |k: usize| format!("[{}]", vec![zeros(10_000); k].join(","));
@@ -1326,7 +1326,7 @@ async fn the_array_form_of_a_struct_is_refused_before_its_decode() {
     let dir = temp("array-form");
     let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
     let store = Arc::new(Store::open(dir.join("store"), opts.clone()).unwrap());
-    let app = Server::new(store.clone(), 16 << 20).http(); // the default body limit
+    let app = Server::new(store.clone(), magpie_server::MAX_BODY).http(); // the default body limit
     let zeros = format!("[{}]", vec![format!("[{}]", vec!["0"; 10_000].join(",")); 100].join(","));
     let mut v = format!(r#"{{"zz":{zeros}}}"#);
     for _ in 0..30 {

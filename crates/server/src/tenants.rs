@@ -2,7 +2,7 @@
 //! its tenant in the `x-magpie-tenant` header. The store opens when a request needs it and closes when it has been
 //! idle, or when the limit of open stores is reached and it is the one used longest ago.
 //!
-//! Why a limit: an open store holds 21 threads and about 7 to 12 MB of memory (bench/tenants), and macOS allows
+//! Why a limit: an open store holds 14 to 21 threads (`threads::store_threads`) and about 7 to 12 MB of memory (bench/tenants), and macOS allows
 //! 6,144 threads per process. Tenants are apart by construction: each has its own folder, files and writer.
 
 use std::collections::HashMap;
@@ -39,10 +39,11 @@ pub struct Tenants {
     threads: Box<dyn Fn() -> Option<Limit> + Send + Sync>,
 }
 
-/// The longest wait of a request for the other requests that hold a store which cannot write (`get`).
+/// The longest wait of a read for the other requests that hold a store which cannot write (`get`). A write never
+/// waits.
 const LET_GO: Duration = Duration::from_secs(1);
 
-/// The answer when the system has no thread for one more open store (D-anu88-2). No id and no number in it.
+/// The answer when the system has no thread for one more open store (D343). No id and no number in it.
 pub const NO_THREADS: &str = "THREADS: the store of this tenant cannot be opened now: the server is at the limit of threads of its system, and every open store is in use. Send the request again. To end it: fewer stores open at once (--max-open-tenants) or a higher limit of threads (the pids limit of the container)";
 
 /// The wait before a store that did not open for writing is tried again.
@@ -79,20 +80,27 @@ impl Tenants {
         let mut open = self.open.lock().unwrap();
         // A store whose writer failed holds writes that were answered OK and that no query shows (they are in its
         // write log): it must be opened again, and that needs every request to let go of it. Under steady load
-        // there is always one that holds it, so this request waits for them and takes no handle; the requests that
-        // come after it wait too, and the ones that hold the store end. (ANU-88: before, a tenant with two
-        // requests at any time kept its failed store until the load stopped.) A request that takes longer than
-        // the wait keeps the failed store in use as before: it answers queries from its last commit. No wait when
-        // the volume has no room for the open (`open_room`, below): the store would not be opened again anyway.
-        let until = Instant::now() + LET_GO;
-        let waits = |open: &HashMap<String, (Arc<Store>, Instant)>| {
-            open.get(id).is_some_and(|(s, _)| Arc::strong_count(s) > 1 && matches!(s.health(), Health::Failed(_)))
-                && magpiedb::internals::open_room(&self.root.join(id), self.opts.min_free_bytes).is_none_or(|(have, need)| have >= need)
-        };
-        while waits(&open) && Instant::now() < until {
+        // there is always one that holds it, so a READ waits for them and takes no handle; the reads that come
+        // after it wait too, and the requests that hold the store end. (ANU-88: before, a tenant with two requests
+        // at any time kept its failed store until the load stopped.) A request that takes longer than the wait
+        // keeps the failed store in use as before: it answers queries from its last commit.
+        // Never a write (`create`): it holds one of the write places of ALL tenants while it is here
+        // (`Admission`: 16), so the writes of one failed tenant would hold up every other tenant (the review of
+        // 6eeb626: 1.91 s for the write of another tenant). A write goes on at once: it opens the store again when
+        // no request holds it, else the failed store refuses it (503), as before.
+        let held_failed = |open: &HashMap<String, (Arc<Store>, Instant)>| open.get(id).is_some_and(|(s, _)| Arc::strong_count(s) > 1 && matches!(s.health(), Health::Failed(_)));
+        if !create && held_failed(&open) {
             drop(open);
-            std::thread::sleep(Duration::from_millis(2));
+            // Asked once, and not under the lock of all tenants (it reads the volume and the folder). With no
+            // room for the open the store would not be opened again anyway (below): no wait.
+            let room = magpiedb::internals::open_room(&self.root.join(id), self.opts.min_free_bytes).is_none_or(|(have, need)| have >= need);
+            let until = Instant::now() + LET_GO;
             open = self.open.lock().unwrap();
+            while room && held_failed(&open) && Instant::now() < until {
+                drop(open);
+                std::thread::sleep(Duration::from_millis(2));
+                open = self.open.lock().unwrap();
+            }
         }
         // The store was open and could not write: it is opened again here (then also read-only, for any reason).
         let mut reopening = false;
@@ -483,5 +491,59 @@ mod tests {
         assert!(tenants.get("a", false).is_ok(), "an open store needs no new thread");
         assert!(tenants.close_all());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+
+    /// ANU-88, the review of 6eeb626 (its test). Tenant "a": its store failed and a long request (a query of 3 s)
+    /// holds it. Its 32 OTLP writes must not wait in `get` with their write place (16 for all tenants): tenant "b"
+    /// is healthy, and its write must not wait for "a". On 6eeb626 each write of "a" waited 1 s and the write of
+    /// "b" took 1 to 2 s; now the writes of "a" get their 503 at once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_writes_of_a_failed_tenant_do_not_hold_up_other_tenants() {
+        use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
+        use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span as OSpan};
+        use prost::Message;
+        use tower::ServiceExt;
+        let root = scratch("slots");
+        let tenants = Arc::new(Tenants::new(&root, with_log(), 8).unwrap());
+        let srv = crate::Server::with_tenants(tenants.clone(), 16 << 20);
+        let app = srv.http();
+        let send = |tenant: &'static str, i: u64| {
+            let app = app.clone();
+            let span = OSpan { trace_id: vec![1; 16], span_id: (i + 1).to_be_bytes().to_vec(), name: "x".into(), start_time_unix_nano: 1_764_000_000_000_000_000, end_time_unix_nano: 1_764_000_000_000_000_001, ..Default::default() };
+            let body = ExportTraceServiceRequest { resource_spans: vec![ResourceSpans { scope_spans: vec![ScopeSpans { spans: vec![span], ..Default::default() }], ..Default::default() }] }.encode_to_vec();
+            async move {
+                let req = axum::http::Request::post("/v1/traces").header("content-type", "application/x-protobuf").header(TENANT_HEADER, tenant).body(axum::body::Body::from(body)).unwrap();
+                let t = Instant::now();
+                let status = app.oneshot(req).await.unwrap().status();
+                (status, t.elapsed())
+            }
+        };
+        let (status, took) = send("b", 0).await;
+        eprintln!("REVIEW: b alone: {status} in {took:?}");
+        let t = tenants.clone();
+        let held = tokio::task::spawn_blocking(move || failed_tenant(&t, "a")).await.unwrap();
+        let hold = tokio::task::spawn_blocking(move || {
+            std::thread::sleep(Duration::from_secs(3)); // the long query of tenant a
+            drop(held);
+        });
+        let writers: Vec<_> = (0..32).map(|i| tokio::spawn(send("a", 100 + i))).collect();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let (status, took) = send("b", 1).await;
+        eprintln!("REVIEW: b while a waits: {status} in {took:?}");
+        let mut a = Vec::new();
+        for w in writers {
+            a.push(w.await.unwrap());
+        }
+        eprintln!("REVIEW: a: {:?}", a.iter().map(|(s, d)| (s.as_u16(), d.as_millis())).collect::<Vec<_>>());
+        let slowest = a.iter().map(|(_, d)| *d).max().unwrap();
+        hold.await.unwrap();
+        drop((srv, app));
+        assert!(tenants.close_all());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(took < Duration::from_millis(300), "tenant b waited {took:?} for the writes of tenant a (status {status})");
+        assert_eq!(status, StatusCode::OK);
+        assert!(a.iter().all(|(s, _)| *s == StatusCode::SERVICE_UNAVAILABLE), "a write of the failed store is refused: {a:?}");
+        assert!(slowest < Duration::from_millis(900), "a write of tenant a waited {slowest:?}");
     }
 }

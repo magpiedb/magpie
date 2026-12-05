@@ -49,8 +49,17 @@ const _: () = assert!(MAX_REASONS <= genai::Refused::KEEP);
 pub const MAX_SPANS: u64 = 100_000;
 /// `--max-list-items`: the most items of one list of a request (D271).
 pub const MAX_LIST_ITEMS: u64 = 10_000;
-/// `--max-mapped-bytes`, left out: this many times `--max-body-bytes` (D261).
-pub const MAPPED_PER_BODY: u64 = 4;
+/// `--max-body-bytes`: 64 MiB, the default limit that the OTLP spec recommends for a request, on both doors (D341).
+/// An SDK's full batch (512 spans) of model calls of 50 KB each is about 26 MB; the old 16 MiB refused it, and the
+/// client does not send a 413 again: the batch was lost.
+pub const MAX_BODY: usize = 64 << 20;
+/// `--max-mapped-bytes`, left out: this many times `--max-body-bytes` (D261, D341). An ordinary batch maps to about
+/// its own size; twice leaves a whole body of room for the copies of resources. Not 4: 16 requests of 256 MiB each.
+pub const MAPPED_PER_BODY: u64 = 2;
+/// An HTTP body over the limit by at most this many bytes (or by `--max-body-bytes`, if larger) is still read and
+/// dropped after its 413, within `--body-timeout` (`Drain`, D341): a client that sends its whole body before it reads
+/// the answer then gets the 413. A larger body: the connection closes, and such a client may see no answer.
+pub const DRAIN_BYTES: u64 = 64 << 20;
 
 /// The price table of `--prices <file>`: the JSON of `magpiedb::Prices` (dollars per million tokens, by model).
 pub fn prices(path: &std::path::Path) -> Result<magpiedb::Prices, String> {
@@ -171,24 +180,65 @@ impl Admission {
     }
 }
 
-/// The body of a request, read after the request has its place: at most `max` bytes, else 413.
-pub(crate) async fn read_body(headers: &HeaderMap, body: axum::body::Body, max: usize) -> Result<Bytes, Failure> {
+/// The body of a request, read after the request has its place: at most `max` bytes, else 413. `drain`: what is read
+/// and dropped of a body over the limit, so its client gets the 413 (`Drain`); None (gRPC: HTTP/2 ends one stream and
+/// its answer arrives): nothing.
+pub(crate) async fn read_body(headers: &HeaderMap, body: axum::body::Body, max: usize, drain: Option<Drain>) -> Result<Bytes, Failure> {
     use tokio_stream::StreamExt;
     let too_large = || (StatusCode::PAYLOAD_TOO_LARGE, format!("body is larger than {max} bytes"));
     let length = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
-    if length.is_some_and(|n| n > max as u64) {
+    let mut stream = body.into_data_stream();
+    if let Some(n) = length.filter(|n| *n > max as u64) {
+        // Nothing is read yet: the whole body, if it is over the limit by at most `bytes`.
+        if let Some(d) = drain.filter(|d| n - max as u64 <= d.bytes) {
+            d.spawn(headers, stream, n);
+        }
         return Err(too_large());
     }
-    let mut stream = body.into_data_stream();
     let mut buf = Vec::with_capacity(length.unwrap_or(0) as usize);
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| (StatusCode::BAD_REQUEST, "the body of the request could not be read".to_string()))?;
         if buf.len() + chunk.len() > max {
+            if let Some(d) = drain {
+                d.spawn(headers, stream, d.bytes);
+            }
             return Err(too_large());
         }
         buf.extend_from_slice(&chunk);
     }
     Ok(Bytes::from(buf))
+}
+
+/// The rest of an HTTP/1 body over the limit, read and dropped after the 413 is sent (D341). hyper reads no more of a
+/// body that nobody reads and closes the connection after the answer; the client, still sending, then gets a reset
+/// (`EPIPE`, `ECONNRESET`), and a client that reads the answer only after it has sent its whole body may never see the
+/// 413 (the launch proof's reqwest client: no answer in 3 of 13). So the rest is read in its own task, with no place and no
+/// copy: a body over the limit by at most `bytes` (a body that says it is longer is not read at all; one with no length
+/// is read for `bytes` more), within `time`. A request that asks `Expect: 100-continue` is not read: to read it would
+/// ask its client to send the body.
+#[derive(Clone, Copy)]
+pub(crate) struct Drain {
+    pub(crate) bytes: u64,
+    pub(crate) time: std::time::Duration,
+}
+
+impl Drain {
+    /// Reads at most `most` more bytes of `stream`, and drops them.
+    fn spawn(self, headers: &HeaderMap, mut stream: axum::body::BodyDataStream, most: u64) {
+        use tokio_stream::StreamExt;
+        if headers.get(header::EXPECT).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"100-continue")) {
+            return;
+        }
+        tokio::spawn(tokio::time::timeout(self.time, async move {
+            let mut read = 0u64;
+            while let Some(Ok(chunk)) = stream.next().await {
+                read += chunk.len() as u64;
+                if read > most {
+                    return;
+                }
+            }
+        }));
+    }
 }
 
 fn caps(max_body: usize) -> genai::Caps {
@@ -268,11 +318,13 @@ impl Server {
         self
     }
 
-    /// The body of a request: at most the body limit (else 413), within the body timeout (else 408; D264).
+    /// The body of a request: at most the body limit (else 413, and the rest is read and dropped: `Drain`), within the
+    /// body timeout (else 408; D264).
     pub(crate) async fn body(&self, headers: &HeaderMap, body: axum::body::Body) -> Result<Bytes, Failure> {
         let t = self.body_timeout;
         let late = || (StatusCode::REQUEST_TIMEOUT, format!("BODY_TIMEOUT: the body did not arrive within {t:?} (--body-timeout)"));
-        tokio::time::timeout(t, read_body(headers, body, self.max_body)).await.unwrap_or_else(|_| Err(late()))
+        let drain = Drain { bytes: DRAIN_BYTES.max(self.max_body as u64), time: t };
+        tokio::time::timeout(t, read_body(headers, body, self.max_body, Some(drain))).await.unwrap_or_else(|_| Err(late()))
     }
 
     /// Every request (but `/healthz`) needs an API key from `keys`, and the key's tenant is the request's tenant.
@@ -594,6 +646,9 @@ async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Re
                 let req = ExportTraceServiceRequest::decode(&body[..]).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {e}")))?;
                 otlp_json::Read { req, ..Default::default() }
             };
+            // The texts are copied out: the body is not needed for the mapping and the write (D341; gRPC drops
+            // its message in tonic before `export`).
+            drop(body);
             ingest(store, read, caps)
         })
         .await
@@ -757,7 +812,7 @@ impl Server {
         let place = self.admission.enter().await.map_err(refuse)?;
         let (mut parts, body) = req.into_parts();
         let max = self.max_body;
-        let raw = match read_body(&parts.headers, axum::body::Body::new(body), max + 5).await {
+        let raw = match read_body(&parts.headers, axum::body::Body::new(body), max + 5, None).await {
             Ok(raw) => raw,
             Err((StatusCode::PAYLOAD_TOO_LARGE, _)) => return Err(refuse((StatusCode::PAYLOAD_TOO_LARGE, too_large(max)))),
             Err((_, m)) => return Err(refuse((StatusCode::SERVICE_UNAVAILABLE, m))), // broken off: send it again

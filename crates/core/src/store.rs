@@ -3948,9 +3948,14 @@ impl WriterLock {
 }
 
 /// Threads for queries that visit many documents in many segments.
+/// The threads of the search pool of one open store: one for each CPU, at most 8. The server counts them for its
+/// thread limit (`internals::search_threads`, `crates/server/src/threads.rs`): the one copy of the rule.
+pub(crate) fn search_threads() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get()).min(8)
+}
+
 fn search_executor() -> Result<Executor> {
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
-    Ok(Executor::multi_thread(threads, "magpie-search-")?)
+    Ok(Executor::multi_thread(search_threads(), "magpie-search-")?)
 }
 
 impl Store {
