@@ -50,6 +50,15 @@ DONE = ("PASS", "LOSS", "FAIL")
 WINDOWS = ("setup", "0", "1", "2", "any", "aws", "last")
 DRY_LABEL = "dry, busy machine"
 TIMED_LABEL = "timed, quiet machine"
+# B0-build: the binaries of the commit. magpie-stress is here for gate 6, which runs it from its --bin-dir with its own
+# --out (the library stress rows use the one of <run>/stress-tree, whose result folder is fixed at build).
+BUILT = ("magpie-server", "magpie-bench", "magpie-scale", "magpie-proof", "magpie-stress")
+# The data files of a profile (bench/gen.mjs, bench/q4-ref.mjs, bench/extra.mjs); a real-* set has no extra data, and
+# a profile of SPANS_ONLY has no truth (gate 6 checks it by parity only).
+DATA_FILES = ("spans.ndjson", "truth.json", "q4-ref.ndjson", "extra.ndjson", "truth-extra.json")
+SPANS_ONLY = ("real-swe-smith-full-history",)
+# gate 6's seven data sets (bench/gate6/run.py PROFILES)
+GATE6_PROFILES = ("small", "heavy", "real-wildchat", "real-swe-smith", "real-lmcache-new", "real-lmcache", "real-swe-smith-full-history")
 ANSWERS_LABEL = "answers only, busy machine: its times are not results"
 RUN_LABEL = "timed rows on a quiet machine; window any rows: answers only, busy machine"
 GB = 1_000_000_000
@@ -295,7 +304,8 @@ def need_minio(ctx):
 
 
 def need_data(ctx, profiles):
-    miss = [p for p in profiles if not (ctx.data(p) / "spans.ndjson").exists() or not (ctx.data(p) / "truth.json").exists()]
+    miss = [p for p in profiles if not (ctx.data(p) / "spans.ndjson").exists()
+            or (p not in SPANS_ONLY and not (ctx.data(p) / "truth.json").exists())]
     if miss:
         return "no data for " + ", ".join(miss) + " (row B1-data makes the generated ones; real-* need --data-from)"
     return None
@@ -633,19 +643,18 @@ def all_rows(ctx):
 
     # --- setup -------------------------------------------------------------------------------------------------
     def build_steps(c, d):
-        return [Step("cargo build", ["cargo", "build", "--release", "-p", "magpie-server", "-p", "magpie-bench",
-                                     "-p", "magpie-scale", "-p", "magpie-proof"], cwd=c.repo, timeout=3 * 3600)]
+        return [Step("cargo build", ["cargo", "build", "--release"] + [x for b in BUILT for x in ("-p", b)], cwd=c.repo, timeout=3 * 3600)]
 
     def build_verify(c, d, exits):
         if not exits_ok(exits):
             return outcome("FAIL", first_bad(exits), sources=[d / "log.txt"])
         h = {}
-        for b in ("magpie-server", "magpie-bench", "magpie-scale", "magpie-proof"):
+        for b in BUILT:
             p = c.bin / b
             if not p.exists():
                 return outcome("FAIL", f"no {p}")
             h[b + " sha256"] = sha256_file(p)[:16]
-        write_json(d / "binaries.json", {b: sha256_file(c.bin / b) for b in ("magpie-server", "magpie-bench", "magpie-scale", "magpie-proof")})
+        write_json(d / "binaries.json", {b: sha256_file(c.bin / b) for b in BUILT})
         return outcome("PASS", "", h, [d / "binaries.json"])
     R.append(Row("B0-build", "setup", "build the binaries of the commit", "every row runs the binaries of this one commit",
                  build_steps, build_verify, est="~10 min (estimate)", quiet=False))
@@ -686,21 +695,29 @@ def all_rows(ctx):
 
     def data_steps(c, d):
         out = []
+        clone = ["cp", "-c", "-p"] if c.os == "Darwin" else ["cp", "--reflink=auto", "-p"]
         for p in getattr(c, "_data_wanted", []):
             dd = c.data(p)
-            if not (dd / "spans.ndjson").exists():
-                if p.startswith("real-"):
-                    if not (c.data_from and (c.data_from / p / "spans.ndjson").exists()):
-                        continue  # no data and nothing to clone: the rows that need it are NOT RUN
-                    clone = ["cp", "-c", "-p"] if c.os == "Darwin" else ["cp", "--reflink=auto", "-p"]
+            src = c.data_from / p if c.data_from else None
+            if src and (src / "spans.ndjson").exists():
+                # a clone (APFS: no disk) of every data file the other checkout has and this one lacks
+                files = [src / f for f in DATA_FILES if (src / f).exists() and not (dd / f).exists()]
+                if files:
                     out.append(Step(f"mkdir data/{p}", ["mkdir", "-p", dd], slot=False, nice=False))
-                    out.append(Step(f"clone {p}", clone + [c.data_from / p / "spans.ndjson", c.data_from / p / "truth.json", dd],
-                                    slot=False, nice=False))
-                else:
-                    out.append(Step(f"gen {p}", ["node", "bench/gen.mjs", p], cwd=c.repo, timeout=3600))
-            if not (dd / "q4-ref.ndjson").exists():
+                    out.append(Step(f"clone {p}", clone + files + [dd], slot=False, nice=False))
+                have = {f for f in DATA_FILES if (src / f).exists() or (dd / f).exists()}
+            elif not (dd / "spans.ndjson").exists():
+                if p.startswith("real-"):
+                    continue  # no data and nothing to clone: the rows that need it are NOT RUN
+                out.append(Step(f"gen {p}", ["node", "bench/gen.mjs", p], cwd=c.repo, timeout=3600))
+                have = {"spans.ndjson", "truth.json"} | {f for f in DATA_FILES if (dd / f).exists()}
+            else:
+                have = {f for f in DATA_FILES if (dd / f).exists()}
+            if p in SPANS_ONLY:
+                continue  # no truth: no q4 reference, no extra data
+            if "q4-ref.ndjson" not in have:
                 out.append(Step(f"q4-ref {p}", ["node", "bench/q4-ref.mjs", p], cwd=c.repo, timeout=3600))
-            if not p.startswith("real-") and not (dd / "extra.ndjson").exists():
+            if not p.startswith("real-") and "extra.ndjson" not in have:
                 out.append(Step(f"extra {p}", ["node", "bench/extra.mjs", p, f"data/{p}"], cwd=c.repo, timeout=3600))
         return out
 
@@ -708,7 +725,7 @@ def all_rows(ctx):
         rec, miss = {}, []
         for p in getattr(c, "_data_wanted", []):
             dd = c.data(p)
-            if not (dd / "spans.ndjson").exists() or not (dd / "truth.json").exists():
+            if not (dd / "spans.ndjson").exists() or (p not in SPANS_ONLY and not (dd / "truth.json").exists()):
                 miss.append(p)
                 continue
             t = load_json(dd / "truth.json") or {}
@@ -724,27 +741,54 @@ def all_rows(ctx):
                  est="0 s to 1 min per generated profile (FAIR-RUN); a clone costs no disk", quiet=False))
 
     # --- window 0: gate 6 (pieces on vs off) ---------------------------------------------------------------------
-    def gate6_steps(c, d):
+    # gate 6 in two rows: its setup (prepare, the test build, verify: "any time, builders may run", bench/gate6/README.md)
+    # as a setup row, and its window (preflight, sentinel, measure, report) in window 0
+    def g6_manifest(c):
+        # not under work*/: clean_work deletes what a row's tools made there, and the window needs all of it
+        return c.rowdir("B3-gate6-prepare") / "g6" / "manifest.json"
+
+    def gate6_setup_steps(c, d):
         g = ["python3", "-I", "bench/gate6/run.py"]
-        w = d / "work"
-        m = w / "manifest.json"
+        w, m = d / "g6", g6_manifest(c)
         if c.dry:
-            return [Step("gate6 dry-run", ["sh", "bench/gate6/dry-run.sh", c.bin], cwd=c.repo, timeout=6 * 3600)]
+            return [Step("gate6 dry-run", ["sh", "bench/gate6/dry-run.sh", c.bin], cwd=c.repo, env={"GATE6_DRY_PARENT": d},
+                         timeout=6 * 3600)]
+        # the outer step holds one slot (slot.sh): gate 6's own steps take none (--slot none)
         return [Step("gate6 test build", ["sh", "-c", f"cargo test --release -p magpiedb --no-run --message-format=json > {d / 'test-build.jsonl'}"],
                      cwd=c.repo, timeout=3 * 3600),
                 Step("gate6 prepare", g + ["prepare", "--bin-dir", c.bin, "--data-root", c.repo / "data", "--work", w, "--variant", "zstd9-b1048576",
-                                           "--load-rounds", 3, "--query-rounds", 5, "--query-repeats", 7, "--seed", 1, "--manifest", m], cwd=c.repo),
-                Step("gate6 verify", g + ["verify", "--manifest", m, "--test-build-json", d / "test-build.jsonl"], cwd=c.repo),
-                # the window holds slots 1-64 itself and refuses any other slot: never through slot.sh
-                Step("gate6 preflight", g + ["preflight", "--manifest", m], cwd=c.repo, slot=False, nice=False),
-                Step("gate6 sentinel", g + ["sentinel", "--manifest", m], cwd=c.repo, slot=False, nice=False, ok=(0, 5)),
-                Step("gate6 measure", g + ["measure", "--manifest", m], cwd=c.repo, slot=False, nice=False, timeout=10 * 3600),
-                Step("gate6 report", g + ["report", "--manifest", m, "--out", d / "report.md"], cwd=c.repo, slot=False, nice=False)]
+                                           "--load-rounds", 3, "--query-rounds", 5, "--query-repeats", 7, "--seed", 1, "--manifest", m,
+                                           "--slot", "none"], cwd=c.repo, timeout=3 * 3600),
+                Step("gate6 verify", g + ["verify", "--manifest", m, "--test-build-json", d / "test-build.jsonl"], cwd=c.repo, timeout=6 * 3600)]
+
+    def gate6_setup_verify(c, d, exits):
+        if not exits_ok(exits):
+            return outcome("FAIL", first_bad(exits), sources=[d / "log.txt"])
+        if not c.dry and not g6_manifest(c).exists():
+            return outcome("FAIL", f"no {g6_manifest(c)}", sources=[d / "log.txt"])
+        return outcome("PASS", "", {}, [d / "log.txt"])
+    R.append(Row("B3-gate6-prepare", "setup", "gate 6: prepare, the test build and verify (before its window)",
+                 "gate 6's frozen manifest, its oracles from the off store and the on store checked against them",
+                 gate6_setup_steps, gate6_setup_verify, data=GATE6_PROFILES if not ctx.dry else ("dev",),
+                 needs=(need_file("bench/gate6/run.py", "gate 6 is not in this checkout"),),
+                 est="about 1 to 2 h (an estimate: loads each data set once per side, untimed)", quiet=False, kind="gate6-setup"))
+
+    def gate6_steps(c, d):
+        if c.dry:
+            return []  # the dry run of gate 6 is all in B3 (bench/gate6/dry-run.sh)
+        g = ["python3", "-I", "bench/gate6/run.py"]
+        m = g6_manifest(c)
+        # the window holds slots 1-64 itself and refuses any other slot: never through slot.sh
+        return [Step("gate6 preflight", g + ["preflight", "--manifest", m], cwd=c.repo, slot=False, nice=False, timeout=600),
+                Step("gate6 sentinel", g + ["sentinel", "--manifest", m], cwd=c.repo, slot=False, nice=False, ok=(0, 5), timeout=4 * 3600),
+                Step("gate6 measure", g + ["measure", "--manifest", m], cwd=c.repo, slot=False, nice=False, timeout=12 * 3600),
+                Step("gate6 report", g + ["report", "--manifest", m, "--out", d / "report.md"], cwd=c.repo, slot=False, nice=False,
+                     timeout=3600)]
 
     def gate6_verify(c, d, exits):
         src = [d / "report.md"] if (d / "report.md").exists() else [d / "log.txt"]
         if c.dry:
-            return v_exits()(c, d, exits) if exits_ok(exits) else outcome("FAIL", first_bad(exits), sources=src)
+            return outcome("PASS", "", {"dry": "gate 6's dry run is row B3"}, src)
         codes = {e["step"]: e.get("exit") for e in exits}
         if codes.get("gate6 preflight") == 4:
             return outcome("NOT RUN", "gate 6 preflight: the machine was not quiet (exit 4)")
@@ -753,11 +797,10 @@ def all_rows(ctx):
         if not exits_ok(exits):
             return outcome("FAIL", first_bad(exits), sources=src)
         return outcome("PASS", "", {"report": "gate 6 report (pieces on vs off, every row)"}, src)
-    R.append(Row("G6-pieces", "0", "gate 6: memory pieces on vs off",
+    R.append(Row("G6-pieces", "0", "gate 6: memory pieces on vs off (its window)",
                  "the pieces claim (disk saved, speed kept) on every data set; it sets the default the launch ships",
-                 gate6_steps, gate6_verify, needs=(need_file("bench/gate6/run.py", "branch t3/gate6-harness-acceptance not merged"),),
-                 est="4-8 h (bench/gate6/README.md, an estimate)", data=("dev", "small", "heavy", "real-wildchat", "real-swe-smith", "real-lmcache")
-                 if not ctx.dry else ("dev",), kind="gate6"))
+                 gate6_steps, gate6_verify, needs=(lambda c: need_rows(c, ("B3-gate6-prepare",), ("PASS",)),),
+                 data=GATE6_PROFILES if not ctx.dry else ("dev",), est="4-8 h booked (bench/gate6/README.md, an estimate)", kind="gate6"))
 
     # --- window 1 ---------------------------------------------------------------------------------------------
     ing = sz["ingest"]
@@ -1285,7 +1328,8 @@ def select(ctx, rows, windows, only):
     work = [r for r in sel if r.window != "setup"]
     need = {"B0-build": True,
             "B0b-stress-tree": any(r.kind == "stress" for r in work),
-            "B1-data": any(r.data for r in work)}
+            "B1-data": any(r.data for r in work),
+            "B3-gate6-prepare": any(r.kind == "gate6" for r in work)}
     sel = [r for r in sel if r.window != "setup" or r.id in only or need.get(r.id, True)]
     idx = {r.id: i for i, r in enumerate(rows)}
     # fixed order: by window; in a window: Docker-off rows, then Docker-on rows (Docker on only at the end of a window),
@@ -1499,6 +1543,8 @@ def cmd_run(a):
     last_docker = max((i for i, r in enumerate(sel) if r.docker == "on"), default=None)
     try:
         for i, row in enumerate(sel):
+            if a.setup_only and row.window != "setup":
+                continue
             if row.docker != "on":
                 quit_docker(ctx)  # only a Docker this run started; the next Docker row starts it again
             run_row(ctx, row, again=row.id in again)
@@ -1704,6 +1750,8 @@ def main(argv=None):
             p.add_argument("--plant", action="append", help="ID=KIND: lost, wrong, refused (magpie-proof rows), corrupt (any row: "
                            "a wrong answer written into its result file), missing (Z-cost: one input taken out)")
             p.add_argument("--data-from", help="a checkout whose data/real-* to clone (APFS clone: no disk used)")
+            p.add_argument("--setup-only", action="store_true", help="run only the setup rows of the selection (builds, data, "
+                           "gate 6's prepare): busy machine OK, so the quiet window later starts with its first quiet row")
             p.add_argument("--prices", help="the folder prices/fetch-aws.sh wrote (aws-prices.json) for Z-cost; "
                                             "default <run>/prices")
             p.add_argument("--docker", default="as-is", choices=("as-is", "start-and-quit"))

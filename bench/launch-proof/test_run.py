@@ -492,6 +492,22 @@ class SizesAndRows(unittest.TestCase):
             own = [run.all_rows(c)[0], fake_row("D", window="1", deps=("A",)), fake_row("A", window="1", docker="on"), fake_row("B", window="1")]
             self.assertEqual([r.id for r in run.select(c, own, {"1"}, set())], ["B0-build", "B", "A", "D"])
 
+    def test_gate6_setup_runs_before_its_window_and_keeps_its_folder(self):
+        with tempfile.TemporaryDirectory() as t:
+            c = ctx_in(t, dry=False)
+            ids = [r.id for r in run.select(c, run.all_rows(c), {"0"}, set())]
+            self.assertEqual(ids, ["B0-build", "B1-data", "B3-gate6-prepare", "G6-pieces"])
+            rows = {r.id: r for r in run.all_rows(c)}
+            self.assertFalse(rows["B3-gate6-prepare"].quiet)  # gate 6's README: prepare and verify while builders run
+            self.assertTrue(rows["G6-pieces"].quiet)
+            argv = [str(x) for st in rows["B3-gate6-prepare"].steps(c, c.rowdir("B3-gate6-prepare")) for x in st.argv]
+            m = argv[argv.index("--manifest") + 1]
+            self.assertNotIn("/work", m)  # clean_work deletes rows/<id>/work*/ after a row: the window needs the manifest
+            self.assertEqual(argv[argv.index("--slot") + 1], "none")  # the outer step holds the slot
+            win = [st.argv for st in rows["G6-pieces"].steps(c, c.rowdir("G6-pieces"))]
+            self.assertTrue(all(a[a.index("--manifest") + 1] == m for a in win))
+            self.assertEqual(set(rows["G6-pieces"].data), set(run.GATE6_PROFILES))
+
     def test_answer_rows_are_not_in_a_quiet_window(self):
         with tempfile.TemporaryDirectory() as t:
             c = ctx_in(t)
