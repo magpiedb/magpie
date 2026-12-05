@@ -7705,7 +7705,7 @@ At `01ad178` (the joined code, before the merge of `main` at `1db7755`):
 | the crash test with pieces, `--durability disk`, 20 kills | 0 of 401 accepted writes lost; 2,585 texts cut | `results/stress-crash-g6int-disk.json` |
 | the crash test with pieces, `--durability os`, 20 kills | 0 of 419 accepted writes lost; 2,683 texts cut | `results/stress-crash-g6int-os.json` |
 | the tests of the window runner, `python3 -I bench/gate6/test_run.py` | 82 tests, OK | `results/gate6/harness-test_run.txt` |
-| the runner's own planted bugs, `python3 -I bench/gate6/planted.py` | 65 of 65 planted bugs caught | `results/gate6/harness-planted.txt` |
+| the runner's own planted bugs, `python3 -I bench/gate6/planted.py` | 65 of 65 planted bugs caught (NOT a proof, see F103: the tests failed on every copy, also on one with no bug) | `results/gate6/harness-planted.txt` |
 
 Again on the merged tree (`bf27518`: `main` at `1db7755` merged, the tests added after `01ad178`, the names of the decisions in the comments):
 
@@ -7745,7 +7745,7 @@ The tests added after `01ad178` (`results/gate6/tests-added-bf27518.txt`, run wi
 - **l7** (a load opens its columns with no hold of their bound). Its step caught it with the allocator check of `tests/gate6_load.rs` in rounds 1 and 2, and did not plant it again after its last fix (the holds of the packed reads). Since that fix the lease of a load always has more room in hand than the columns of a small segment hold (the room of a look-up, 128 KiB of it for zstd's context, which is C memory that no allocator of Rust sees), so the allocator check passes with the bug. The new unit test counts the four holds of a load; with the bug: caught by `l-unit`.
 - **j11** (the whole answer opens the column of trace ids with no reservation of its preflight) and **j12** (each id of the whole answer keeps the room of the block of the dictionary it was decoded from). The search count of a call has no log of its reservations and no test saw its high water. The two new tests compare two stores that differ in one thing. With j11 the two counts were equal (342,219 and 342,219, the preflights 12,160 and 2,048); with j12 the count rose by 83,244 bytes for a block 1,982 bytes larger (a block for each of 41 ids and one more), where 1,982 to 3,964 is right.
 - The lesson, as in F101: a planted bug is planted again after EVERY change of the code around it, also after the last fix of a step.
-- The harness has its own planted bugs (`bench/gate6/planted.py`): 65 of 65 caught (section 6).
+- The harness has its own planted bugs (`bench/gate6/planted.py`): 65 of 65 caught (section 6). Corrected in F103: that run proved nothing; the run that does is there.
 
 ### 8. Real data on the joined code (no time is a result)
 
@@ -7780,3 +7780,50 @@ The tests added after `01ad178` (`results/gate6/tests-added-bf27518.txt`, run wi
 - The timing window of gate 6 (`docs/gate6/acceptance.md`): NOT RUN. It runs on this laptop in a quiet window (Anurag, 2026-12-05: the AWS budget is used up), so `bench/gate6/run.py` needs no Linux path now. Until it passes, `Options::pieces` stays `false` by default.
 - A review of the joined code by another model, before the merge to `main`.
 - The S3 test `gc_and_a_slow_reader` failed once in five runs on the merged tree with a reset connection of its purge call (section 6), as F60 saw once before gate 6. Its cause is not known; not made to fail again (ANU-81).
+
+## F103. The gate 6 window gets row K (pieces off, this build against `main` before gate 6), and the planted-bug proof of its runner is made real: it had passed for every copy of the runner, also one with no bug
+
+**Status: BUILT and DRY-RUN only (untimed, `dev` data, a busy machine). The timed window is NOT RUN. No time in this section is a result.** Date: 2026-12-05. Base: `main` at `6454718`. Decisions D360 and D361 (`docs/PLAN.md`). The rules: `docs/gate6/acceptance.md` (rule `G6-DEFAULT`), `bench/gate6/rules.json`. How to run it: `bench/gate6/README.md`.
+
+**In plain words.** The window of gate 6 asked one question: is a store with pieces on good enough? The review of `6454718` asked a second one: gate 6 changed code that every store runs, so does a user who never turns pieces on pay for it? No row could answer: both sides of every row ran the new code. Row K answers it. And while its own planted bugs ran, the proof of the runner's tests turned out to be empty; it is fixed here.
+
+### 1. Row K (D360)
+
+- Two sides, pieces off on both: `base-off` is a build of `main` at `60ff0c8` (the last commit before gate 6), `off` is this build. They run in turns: round 1 the base first, round 2 this build first, five rounds.
+- Each round: the load of each of the seven data sets (K1), Q1-Q8 on the kept store of the same side for the six data sets with a truth, with the extra load and Q12-Q23 on a clone for `small` and `heavy` (K2), and `live` on `small` (K3). An acceptance plan has 254 pairs; 70 are row K (35, 30 and 5).
+- The rule `G6-DEFAULT`: this build / the base at most 1.05 in EVERY round, for the seconds and the peak footprint of each load and for the sum of the warm medians of the queries. The best run of each round is shown beside it and decides nothing (a query under 1 ms moves by 5 to 15% between rounds, F56).
+- A timed step runs only a command that the base binary has (`ingest`, `query`, `extra`, `query-extra`, `live`): the base has no `g6-*` command. The export digest of each store is made by this build on both sides, read-only; both builds write store format 14.
+- Seen while it was built: `magpie-bench` holds the path of its own checkout (`query` runs `<checkout>/bench/fair-disk.mjs`, `env!("CARGO_MANIFEST_DIR")`). So the base checkout must stay until the window is done; `prepare` hashes that script and the four base binaries, every pair of row K checks them again, and `prepare` refuses a bench binary that does not hold the path of its checkout.
+- Row K has its own INVALID domain, a loss of the sentinel does not make it diagnostic, and `measure --only K` needs no sentinel (D360).
+
+The proof:
+
+| What | Result | Source |
+|---|---|---|
+| the tests of the runner, `python3 -I bench/gate6/test_run.py` | 99 tests, OK; 17 of them are of row K (class `DefaultPath`) | `results/gate6/harness-test_run-rowk.txt` |
+| the runner's planted bugs, `python3 -I bench/gate6/planted.py` (section 2) | 114 of 114 planted bugs caught, after the tests passed on an unchanged copy of `run.py` and of `bench/import/run.sh` (run in four parts, `planted.py 1/4` to `4/4`) | `results/gate6/harness-planted-rowk.txt` |
+| a dry run of rows A to K on copies of `dev`, 2 rounds, with the base build: `bench/gate6/dry-run.sh <bin dir> <base bin dir> <base checkout>` | `prepare`: 127 pairs, 28 of row K; `verify`: 7 of 7 data sets, three sides each (off, on, the base); `measure`: exit 0, 127 of 127 pairs complete and valid, each pair of row K with the sides `base-off` and `off` in the planned order; the report: 24 rules `G6-DEFAULT`, each with a ratio for both rounds. The sentinel exited 5 (losses on a busy machine with tiny data: a dry run goes on) | a command (the log names processes of this Mac and is not in the repo) |
+| the same with `GATE6_ONLY=K` (row K alone), run again on the final runner | no sentinel ran and no pair of another row; `measure`: exit 0, 28 of 28 pairs of row K complete and valid; 24 rules `G6-DEFAULT`, each with a ratio for both rounds, none NOT RUN | a command |
+
+What the first dry run of row K found: the rule of Q12-Q23 said NOT RUN. The runner asked for records named `Q16` and `Q21`; the bench writes `Q16a`, `Q16b`, `Q21a`, `Q21b` (14 records, 22 with Q1-Q8). Fixed, and a test now reads the names from `bench/magpie/src/main.rs`.
+
+### 2. The planted bugs of the runner proved nothing (D361)
+
+- `bench/gate6/planted.py` writes a copy of `run.py` with one bug into a temp folder and runs `test_run.py` on it; "caught" was a non-zero exit. The tests loaded the copy from the temp folder, and the copy looked for `rules.json` and the frozen scripts next to itself. So the tests failed on EVERY copy.
+- Seen on `6454718`, in a scratch checkout: `python3 -I bench/gate6/test_run.py` there: 82 tests, OK. With `G6_PLANTED_RUN_PY=<an unchanged copy of run.py in a temp folder>`: 82 tests, 19 errors and 1 failure. "65 of 65 planted bugs caught" (F102, `results/gate6/harness-planted.txt`) was true as a count and proved nothing for a bug whose own test did not fail.
+- The fix: `test_run.py` compiles a planted copy under the name of `run.py` (the files it reads are the real ones, only its code differs), and the two tests that start `run.py` as a command start the copy. `planted.py` first runs the tests on an unchanged copy and stops with exit 2 when they fail; a bug is caught when a named test fails, and the names are printed.
+- With the fix, 4 of the 114 planted bugs (the 65 of F102 and 49 new ones of row K) passed every test. Each got its test and is caught now:
+  - "the watch does not look while a step runs" (one of the 65): the fake watch of the tests gave the same finding at the look after the step, so the look during the step was never asked for. It now tells the two looks apart.
+  - "a harness change before a side is not seen" (one of the 65): the check at the end of a pair saw the change too. The test now asks that no step of the second side ran with the changed file.
+  - "the build of `--bin-dir` may come from the base checkout" (row K): no test gave `prepare` a build that names both checkouts (a build that names only the base checkout is refused by the other half of the same check).
+  - "a query with no record is left out of the sum of row K" (row K): no test had a file with a query missing. A sum of fewer queries is smaller and passed the line for nothing; the new test has 22 records with one under another name, and one with no warm run.
+  - The runs: `results/gate6/harness-planted-rowk-run1-stopped.txt` (the first run, in three parts, stopped by hand after 66 bugs, with the tests of the first two changed while it ran: it shows the first two) and `results/gate6/harness-planted-rowk-run2.txt` (all 114 with those two tests fixed: 112 caught, the two of row K missed).
+- The final run, every bug on the final tests: 114 of 114 caught, in four parts (29, 29, 28 and 28), each part after the tests passed on the two unchanged copies. Each line of `results/gate6/harness-planted-rowk.txt` names the tests that failed for its bug.
+
+### 3. Limits
+
+- A dry run proves that every command runs, every check reads its files and the report renders. It proves no time, and its verdict words mean nothing.
+- Row K times the 22 benchmark queries, the loads and `live`. It does not time the query kinds of row D on the base: the base has no command for them.
+- The check "built from its checkout" is a search for the checkout's path in the bench binary. A build with remapped paths would be refused (not a wrong pass).
+- "Caught" means a named test failed on the planted copy and passed on the unchanged copy. That the test is the one of the bug's rule was read by eye in the printed names.
+- One Mac. The runner has no Linux path (F102, section 10).

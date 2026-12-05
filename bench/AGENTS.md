@@ -11,7 +11,7 @@ bench/node/run.mjs  the 8 queries through the Node package (checks only, writes 
 bench/python/run.py the 8 queries through the Python package (checks only, writes nothing to results/)
 bench/scale/        scale test: data generated in process, answers checked
 bench/import/       the proof of `magpie-server import`: shuffle, import, 8 checks, every span equal, files per moment, peak memory; F40
-bench/gate6/        the gate 6 window (README.md there: `PIECES` 0 or 1 only, the `g6-*` timers, the private case files)
+bench/gate6/        the gate 6 window (README.md there: `PIECES` 0 or 1 only, the `g6-*` timers, the private case files, row K)
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES.md

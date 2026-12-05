@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "magpie-gate6-manifest/2",
+  "$id": "magpie-gate6-manifest/3",
   "title": "Gate 6 run manifest (written once by bench/gate6/run.py prepare; read-only; its sha256 is beside it)",
   "type": "object",
   "required": [
@@ -17,6 +17,7 @@
     "rules",
     "config",
     "binaries",
+    "base",
     "inputs",
     "cases",
     "need_bytes",
@@ -26,7 +27,7 @@
   ],
   "properties": {
     "schema": {
-      "const": "magpie-gate6-manifest/2"
+      "const": "magpie-gate6-manifest/3"
     },
     "run_id": {
       "type": "string",
@@ -77,7 +78,7 @@
         "run_py_sha256",
         "bench_sha256"
       ],
-      "description": "frozen: the sha256 of every script the window runs (run.py, rules.json, import/run.sh, fair-disk.mjs); every stage and every pair refuses a change"
+      "description": "frozen: the sha256 of every script the window runs (run.py, rules.json, import/run.sh, fair-disk.mjs); every stage and every pair refuses a change. The script the base build runs from its own checkout is in base.frozen"
     },
     "rules": {
       "type": "object",
@@ -113,7 +114,11 @@
         "dry",
         "slot",
         "slots_dir",
-        "monitor_seconds"
+        "monitor_seconds",
+        "default_rounds",
+        "base_bin_dir",
+        "base_commit",
+        "base_dirty"
       ]
     },
     "binaries": {
@@ -131,6 +136,39 @@
           "sha256",
           "bytes"
         ]
+      }
+    },
+    "base": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "row K: the build of the base commit (prepare --base-bin-dir, --base-checkout), or null (row K is then a blocked row). binaries: the four of the base, hashed and checked at every stage as `binaries`. checkout: the worktree of the base commit they were built from; the base bench binary runs its bench/fair-disk.mjs (frozen: its sha256), so the checkout must stay until the window is done",
+      "required": [
+        "commit",
+        "dirty",
+        "checkout",
+        "binaries",
+        "frozen"
+      ],
+      "properties": {
+        "binaries": {
+          "type": "object",
+          "required": [
+            "magpie-bench",
+            "magpie-scale",
+            "magpie-stress",
+            "magpie-server"
+          ],
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "path",
+              "sha256",
+              "bytes"
+            ]
+          }
+        }
       }
     },
     "inputs": {
@@ -186,6 +224,7 @@
                 "profile",
                 "round",
                 "order",
+                "sides",
                 "kind",
                 "source",
                 "keep_stores",
@@ -199,10 +238,6 @@
                 },
                 "trials": {
                   "type": "object",
-                  "required": [
-                    "off",
-                    "on"
-                  ],
                   "additionalProperties": {
                     "type": "object",
                     "required": [
@@ -224,7 +259,14 @@
                         }
                       }
                     }
-                  }
+                  },
+                  "description": "one entry per side of `sides`"
+                },
+                "sides": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "description": "the two sides of the pair, the base of the ratio first: [off, on], or for row K [base-off, off] (the base build and this build, pieces off on both)"
                 }
               },
               "description": "trials.<side>.dir and the step paths hold @ATTEMPT@ (the attempt of the pair) and @SRC@ (the attempt of its source pair), set when the pair runs"
