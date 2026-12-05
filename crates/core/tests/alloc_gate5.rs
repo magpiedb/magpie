@@ -64,13 +64,15 @@ fn sp(trace: &str, id: &str, at: i64, input: &str) -> Span {
     s
 }
 
-/// A chat (pointers in the input of its later calls) and 6,000 short spans, each with a word of its own that starts
-/// with `pre` (a group of 6,000 words read whole, 6,000 places: about 48 KB of (document, position) pairs) and
-/// `alpha` (in every span: a list as a cursor). With a search budget of 32 KiB the pairs cannot be made: the work
-/// stops and today's query or the scan answers. No allocation of gate 5's work passes the budget.
+/// A chat (pointers in the input of its later calls) and 6,000 short spans: each has `alpha` (in every span: a list
+/// as a cursor) and 40 times one of 300 words that start with `pre` (each in 20 spans: read whole, 800 places a word).
+/// The kept words and the matcher's lists fit a search budget of 256 KiB, but the (document, position) pairs of the
+/// group `pre.*`
+/// (240,000 of them, about 1.9 MB) do not: the matcher stops for room and today's query or the scan answers. No
+/// allocation of gate 5's work passes the budget (an unreserved list of pairs would: planted bug M3).
 #[test]
 fn the_work_of_gate_5_reserves_what_grows_with_the_data() -> Result<()> {
-    const BUDGET: usize = 32 << 10;
+    const BUDGET: usize = 256 << 10;
     let dirs = [dir("on"), dir("off")];
     let opts = Options { commit_interval: None, durability: Durability::None, ..Default::default() };
     let mut stores = Vec::new();
@@ -84,7 +86,7 @@ fn the_work_of_gate_5_reserves_what_grows_with_the_data() -> Result<()> {
             history = format!("{input}{}", words(&format!("a{i}"), 60));
             spans.push(sp("chat", &format!("c{i}"), 1_000 + i as i64, &input));
         }
-        spans.extend((0..6_000).map(|i| sp(&format!("p{}", i / 50), &format!("s{i}"), 2_000 + i as i64, &format!("alpha pre{i}x omega"))));
+        spans.extend((0..6_000).map(|i| sp(&format!("p{}", i / 50), &format!("s{i}"), 2_000 + i as i64, &format!("alpha {}omega", format!("pre{}x ", i % 300).repeat(40)))));
         st.write(spans)?;
         st.commit()?;
         stores.push(st);
