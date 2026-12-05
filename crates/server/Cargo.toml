@@ -16,6 +16,8 @@ planted-bugs = ["magpie-s3/planted-bugs"]
 magpiedb = { path = "../core" }
 # --s3: the store in a bucket (README "S3").
 magpie-s3 = { path = "../s3" }
+# The threads of the process and the limit of the system (src/threads.rs).
+libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
 # The OTLP/JSON reader is the server's own (src/otlp_json.rs, D-ur-2): the serde code of the crate is for tests only.

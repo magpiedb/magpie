@@ -1,0 +1,8 @@
+{"answers":{"none":16},"case":"idle (no request)","flags":[],"peak_footprint_bytes":18219536}
+{"answers":{"200":16},"case":"SDK batch, OTLP/HTTP protobuf","flags":[],"peak_footprint_bytes":1257621040}
+{"answers":{"200":16},"case":"SDK batch, OTLP/HTTP JSON","flags":[],"peak_footprint_bytes":1036240408}
+{"answers":{"200":16},"case":"SDK batch, OTLP/gRPC","flags":[],"peak_footprint_bytes":1228998312}
+{"answers":{"200":16},"case":"64 MiB body of 50 KB spans, OTLP/HTTP protobuf","flags":[],"peak_footprint_bytes":2727119608}
+{"answers":{"200":16},"case":"64 MiB body of 50 KB spans, OTLP/HTTP JSON","flags":[],"peak_footprint_bytes":1979189384}
+{"answers":{"200":16},"case":"small requests that map to --max-mapped-bytes (default)","flags":[],"peak_footprint_bytes":5608265440}
+{"answers":{"200":16},"case":"small requests that map to 64 MiB (--max-mapped-bytes 67108864, the old default)","flags":["--max-mapped-bytes","67108864"],"peak_footprint_bytes":2831764672}

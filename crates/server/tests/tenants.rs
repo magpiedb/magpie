@@ -283,3 +283,19 @@ async fn retention_reaches_tenants_with_no_requests() {
     }
     e.finish();
 }
+
+/// ANU-88. A `503` says when to send again (`Retry-After: 1`), as a `429` does: the limit of open stores, the limit
+/// of threads, a store that does not open now. Here: the folder of the tenant is a file, so its store does not open.
+#[tokio::test]
+async fn a_503_of_a_tenant_store_has_retry_after() {
+    let e = env("retry-after", 2);
+    std::fs::write(e.dir.join("acme"), b"not a store").unwrap();
+    let otlp = Request::post("/v1/traces").header("content-type", "application/x-protobuf").header(H, "acme").body(Body::from(request(vec![]).encode_to_vec())).unwrap();
+    let query = Request::post("/v1/count").header("content-type", "application/json").header(H, "acme").body(Body::from("{}")).unwrap();
+    for req in [otlp, query] {
+        let resp = e.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers().get("retry-after").map(|v| v.to_str().unwrap()), Some("1"));
+    }
+    e.finish();
+}
