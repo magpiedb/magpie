@@ -1,0 +1,29 @@
+crates/core/tests/disk_space.rs (the four tests of the review of 99dd8a2: M1, M2, M3, and the room of a write of spans) on the code of 99dd8a2. Only the test file was new.
+cargo test --release -p magpiedb --test disk_space -- --test-threads=2 --nocapture a_finished_merge_must_give_back_its_room scores_must_count_their_text_and_pending_commit the_reopen_reserve_must_keep_the_default_cap the_room_of_a_write_is_never_less_than_its_record
+running 4 tests
+thread 'scores_must_count_their_text_and_pending_commit' (11159236) panicked at crates/core/tests/disk_space.rs:276:9:
+Os: a score of 1.1 MiB with 8 KiB above the reserve must give DISK_FULL, got Ok(1)
+test scores_must_count_their_text_and_pending_commit ... FAILED
+a volume of 994610155520 bytes: by default the open needs 49730507776, with a reserve of 1 MiB 49730507776, with none 49730507776
+thread 'the_reopen_reserve_must_keep_the_default_cap' (11159646) panicked at crates/core/tests/disk_space.rs:341:5:
+assertion `left == right` failed: the default reserve, with its upper limit (a volume of 994610155520 bytes)
+  left: 49730507776
+ right: 1073741824
+test the_reopen_reserve_must_keep_the_default_cap ... FAILED
+thread 'the_room_of_a_write_is_never_less_than_its_record' (11159650) panicked at crates/core/tests/disk_space.rs:321:5:
+a span with a record of 1 MiB and 64 KiB above the reserve must give DISK_FULL, got Ok(1)
+test the_room_of_a_write_is_never_less_than_its_record ... FAILED
+after the merge: 1 span segments, 1 traces segments, pending [0, 0, 144574, 94656]
+thread 'a_finished_merge_must_give_back_its_room' (11159235) panicked at crates/core/tests/disk_space.rs:245:5:
+assertion `left == right` failed: a merge that has ended still holds room: [0, 0, 144574, 94656]
+  left: [144574, 94656]
+ right: [0, 0]
+test a_finished_merge_must_give_back_its_room ... FAILED
+failures:
+failures:
+    a_finished_merge_must_give_back_its_room
+    scores_must_count_their_text_and_pending_commit
+    the_reopen_reserve_must_keep_the_default_cap
+    the_room_of_a_write_is_never_less_than_its_record
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 7 filtered out; finished in 22.98s
+exit code: 101

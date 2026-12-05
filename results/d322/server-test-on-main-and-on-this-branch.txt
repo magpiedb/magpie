@@ -1,0 +1,13 @@
+crates/server/tests/deletes.rs on the engine of main at 40d2831 (crates/core/src of that commit, in the scratch worktree):
+test a_filter_over_the_word_limit_is_a_400_and_the_store_goes_on ... FAILED
+test deletes_need_the_write_right_stay_in_the_tenant_and_answer_after_the_commit ... ok
+thread 'a_filter_over_the_word_limit_is_a_400_and_the_store_goes_on' (94738454) panicked at crates/server/tests/deletes.rs:173:13:
+at the call: 503 Service Unavailable {"error":"io: the store's writer failed earlier: invalid query: text: the pieces of a `contains` or `prefix` text match more than 16384 different words in one segment. Make the first or the last piece longer, or search one piece alone"}
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.52s
+exit status of cargo: 101
+
+the same on the engine of this branch:
+test a_filter_over_the_word_limit_is_a_400_and_the_store_goes_on ... ok
+test deletes_need_the_write_right_stay_in_the_tenant_and_answer_after_the_commit ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.35s
+exit status of cargo: 0

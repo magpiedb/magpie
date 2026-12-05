@@ -54,6 +54,7 @@ mod scan;
 mod score;
 mod score_agg;
 mod session;
+mod space;
 mod span;
 mod store;
 mod tokenizer;
@@ -73,7 +74,7 @@ pub use score_agg::{ScoreAggregateQuery, ScoreGroupBy, ScoreRow, ScoreSort, Scor
 pub use session::{SessionFilter, SessionList, SessionQuery, SessionRef, SessionTraces, SESSION_PREVIEW_CHARS};
 pub use span::{Span, Status};
 pub use trace::KEPT_PREVIEW_CHARS;
-pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Options, PurgeReport, SegmentInfo, Store};
+pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Health, Options, PurgeReport, SegmentInfo, Store};
 #[doc(hidden)]
 pub use store::testing;
 
@@ -140,6 +141,26 @@ pub mod internals {
             serde_json::from_value::<T>(v).map_err(|e| format!("{what} {i}: {e}"))?;
         }
         Err(err)
+    }
+
+    /// Has the volume of a store folder too little room to open the store for writing: under its reserve
+    /// (`Options::min_free_bytes`), or under 1 MiB? Some((free bytes, the bytes it needs)). For the server, which
+    /// then opens the store read-only and tries again (space.rs).
+    pub fn low_space(dir: &std::path::Path, min_free_bytes: Option<u64>) -> Option<(u64, u64)> {
+        crate::space::low_space(dir, min_free_bytes)
+    }
+
+    /// The repair of a store folder and nothing more (`Store::repair_only`): a commit that stopped between its two
+    /// commits is taken back, the write log is not applied and stays. After it the store opens read-only. For the
+    /// owner of a store whose open for writing failed for room, before it opens the store read-only.
+    pub fn repair(dir: &std::path::Path, opts: &crate::Options) -> crate::Result<()> {
+        crate::Store::repair_only(dir, opts)
+    }
+
+    /// The room of an open for writing of a store folder: (the bytes it has, the bytes it needs), `space::open_room`.
+    /// For the owner of a store that cannot write, before it closes the store to open it again.
+    pub fn open_room(dir: &std::path::Path, min_free_bytes: Option<u64>) -> Option<(u64, u64)> {
+        crate::space::open_room(dir, min_free_bytes)
     }
 
     /// The format number of the stores that this build reads and writes (`store.json` `compat`, the door): for a
@@ -247,6 +268,14 @@ pub enum Error {
     InvalidMask(String),
     #[error("store is read-only")]
     ReadOnly,
+}
+
+impl Error {
+    /// Is this the error of a disk with no room: a write that the system refused for space or a quota, or a write
+    /// that the reserve of the store refused (`DISK_FULL`, `Options::min_free_bytes`)?
+    pub fn disk_full(&self) -> bool {
+        space::disk_full(self)
+    }
 }
 
 impl From<tantivy::TantivyError> for Error {

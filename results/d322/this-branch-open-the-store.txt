@@ -1,0 +1,4 @@
+running 1 test
+test a_store_of_another_build_with_such_a_record_opens ... commits before the open (1, 1), records in the log [2]; after the open: 1 spans, traces ["t"], commits (2, 2)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.23s
+exit status of cargo: 0
