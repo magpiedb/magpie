@@ -1,0 +1,11 @@
+# The checks of the review of d8ecfe9 AFTER its fixes. 2026-12-05, the branch merged with main d76bd1f.
+# Made by: MINIO_BIN=<minio> crates/server/tests/s3-real-run-check.sh
+check trace ... ok: no line of a trace holds a key, a secret or a token
+check stop-file-int ... ok: after SIGINT to the group (output: file): 0 objects left under the prefix, no server left, status 130
+check stop-tee-int ... ok: after SIGINT to the group (output: tee): 0 objects left under the prefix, no server left, status 130
+check stop-tee-hup ... ok: after SIGHUP to the group (output: tee): 0 objects left under the prefix, no server left, status -1
+check stop-file-term ... ok: after SIGTERM to the group (output: file): 0 objects left under the prefix, no server left, status -15
+check stop-dry-run ... ok: after SIGINT to the group (output: file): the script says its cleanup is done, no server left, status 130
+check prefix-root ... ok: S3_TEST_PREFIX=/ is refused before any test (exit 1); the 3 objects of the bucket are there
+check prefix-used ... ok: S3_TEST_PREFIX=used-prefix is refused before any test (exit 1); the 1 objects of the bucket are there
+check permission ... ok: with no right to list unfinished uploads the script stops before the tests (exit 2), names the permission, and leaves 0 objects

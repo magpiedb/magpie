@@ -1,0 +1,33 @@
+# The new S3 tests on the code of main (commit d1829e9: main e2e8c47 plus the tests, the fault proxy and one test hook; no fix).
+# Made by: MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --test s3 -- <lost|special|slow_bucket>, 2026-12-05, MinIO RELEASE.2025-10-15T17-29-55Z on localhost.
+
+## -- lost (exit 1)
+running 5 tests (magpie-server --s3 against a local MinIO)
+test a_lost_answer_of_the_same_manifest_is_found ... ok {"lostAnswers":2,"writes":22}
+test a_lost_answer_is_not_an_upload ... FAILED
+---- a_lost_answer_is_not_an_upload ----
+the writer reports write 32 as uploaded, but the newest manifest in the bucket (5) holds write 31: a writer that starts from the bucket now has lost 1 reported write(s)
+test a_lost_renewal_is_not_an_upload ... FAILED
+---- a_lost_renewal_is_not_an_upload ----
+the writer reports write 2 as uploaded, but the newest manifest in the bucket (3) holds write 1
+test a_stop_after_a_lost_answer_says_what_is_in_the_bucket ... FAILED
+---- a_stop_after_a_lost_answer_says_what_is_in_the_bucket ----
+after the stop the writer reports write 3 as uploaded, but the newest manifest in the bucket (3) holds write 2
+test a_lost_answer_of_the_start_check ... FAILED
+---- a_lost_answer_of_the_start_check ----
+first-lost: the writer did not start after a lost answer of its start-up check: probe-first-lost ended (exit status: 1): magpie-server: cannot start as the writer of s3://magpie-test/probe-first-lost: Generic S3 error: Error performing PUT http://127.0.0.1:PORT/magpie-test/probe-first-lost/probe/27bc44491739bac5418c228cf5cb9f0f in 34.662375ms - HTTP error: error sending request
+test result: FAILED. 1 passed; 4 failed: a_lost_answer_is_not_an_upload, a_lost_renewal_is_not_an_upload, a_stop_after_a_lost_answer_says_what_is_in_the_bucket, a_lost_answer_of_the_start_check
+
+## -- special (exit 1)
+running 1 tests (magpie-server --s3 against a local MinIO)
+test a_prefix_with_special_characters ... FAILED
+---- a_prefix_with_special_characters ----
+a read-only server on "s02/team%prod": s02-r ended (exit status: 1): magpie-server: cannot open the store in the bucket: s3://magpie-test/s02/team%prod: no manifest. Has a writer uploaded the store yet?
+test result: FAILED. 0 passed; 1 failed: a_prefix_with_special_characters
+
+## -- slow_bucket (exit 1)
+running 1 tests (magpie-server --s3 against a local MinIO)
+test a_slow_bucket_does_not_pile_up_open_files ... FAILED
+---- a_slow_bucket_does_not_pile_up_open_files ----
+40 commits while the bucket was slow left 2736 more files open; the store has 91 files (two commits that wait may hold them: 214)
+test result: FAILED. 0 passed; 1 failed: a_slow_bucket_does_not_pile_up_open_files

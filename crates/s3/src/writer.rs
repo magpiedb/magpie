@@ -6,11 +6,11 @@
 //! 3. `Prepared::attach(&store)`: the store's commit hook hands each commit point to the uploader thread.
 //! 4. After the store is closed: `Uploader::finish`, the last upload.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::{StreamExt, TryStreamExt};
@@ -20,7 +20,7 @@ use object_store::ObjectStoreExt;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
-use crate::{now_ms, plant, Bucket, FileAt, Manifest, Res, MANIFEST_FORMAT};
+use crate::{now_ms, plant, redact, Bucket, FileAt, Manifest, Moment, Res, Wire, MANIFEST_FORMAT};
 
 #[derive(Clone, Debug)]
 pub struct WriterOptions {
@@ -164,11 +164,11 @@ fn restore_locked(bucket: &Bucket, dir: &Path, m: &Manifest) -> Res<()> {
         futures::stream::iter(todo.into_iter().map(|(name, at)| async move {
             let to = dir.join(name);
             let tmp = dir.join(format!("{name}.restoring"));
-            let mut body = bucket.s3().get(&bucket.key(&at.key)).await.map_err(|e| format!("{}: {}: {e}", bucket.url, at.key))?.into_stream();
+            let mut body = bucket.s3().get(&bucket.key(&at.key)).await.map_err(|e| format!("{}: {}: {}", bucket.url, at.key, redact::s3("GET seg", &e)))?.into_stream();
             let mut f = tokio::fs::File::create(&tmp).await?;
             let mut n = 0u64;
             while let Some(chunk) = body.next().await {
-                let chunk = chunk?;
+                let chunk = chunk.map_err(redact::on("GET seg"))?;
                 n += chunk.len() as u64;
                 f.write_all(&chunk).await?;
             }
@@ -348,8 +348,8 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
         let note = Note { url: url.clone(), ids: vec![m.writer_id.clone(), id.clone()], manifest: Some(m.n) };
         write_note(dir, &note, true)?;
         crate::testing::before_claim();
-        let claim = Manifest { n: m.n + 1, writer_epoch: m.writer_epoch + 1, writer_id: id.clone(), made_at_ms: now_ms(), lease_ms: opts.lease.as_millis() as u64, ..m.clone() };
-        if bucket.put_manifest(&claim)? {
+        let claim = Manifest { n: m.n + 1, writer_epoch: m.writer_epoch + 1, writer_id: id.clone(), made_at_ms: now_ms(), lease_ms: opts.lease.as_millis() as u64, gc_grace_ms: opts.gc_grace.as_millis() as u64, ..m.clone() };
+        if claimed(bucket, &claim)? {
             if !own {
                 restore_done_locked(dir)?;
             }
@@ -362,8 +362,36 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
     Err(format!("could not take {url} in {CLAIM_ROUNDS} tries: another writer makes manifests faster than this one can follow. Stop that writer first.").into())
 }
 
+/// Makes the manifest that takes the store. True: it is in the bucket. False: another writer made that number.
+///
+/// The answer can be lost after the service made the manifest (S08): a reset, a timeout, or a 500 after which the
+/// client's own second try is told "taken". A lost answer must not stop a start, and "taken" must not send a
+/// writer into a second round against its own manifest. So without a clear "made", the manifest under the number
+/// is read: it is this claim (the writer id of a start is in no other manifest), or it is another writer's.
+fn claimed(bucket: &Bucket, claim: &Manifest) -> Res<bool> {
+    let lost = match bucket.put_manifest(claim) {
+        Ok(true) => return Ok(true),
+        Ok(false) => None,
+        Err(e) => Some(e),
+    };
+    if plant("probe-no-read-back") {
+        return lost.map_or(Ok(false), Err); // the bug of S08: a lost answer stops the start
+    }
+    match (bucket.manifest_if_there(claim.n), lost) {
+        (Ok(Some(stored)), _) => Ok(stored.same_publication(claim)),
+        // Not made, or the read failed too: the error of the claim itself.
+        (_, Some(e)) => Err(e),
+        // "Taken", and nothing is there: look again.
+        (Ok(None), None) => Ok(false),
+        (Err(e), None) => Err(e),
+    }
+}
+
 /// What the uploader of a writer did so far. The server shows it (`GET /v1/storage`) and refuses writes when
 /// `fenced` is set.
+///
+/// `manifest` and `wal_seq` say what IS in the bucket: they change only when this writer has the service's
+/// answer for that manifest, or has read the manifest back from the bucket (S01). They never run ahead of it.
 #[derive(Debug, Default)]
 pub struct Status {
     pub url: String,
@@ -382,23 +410,69 @@ pub struct Status {
     pub gc_deleted_manifests: AtomicU64,
     /// Set when another writer took the store: this writer must not accept writes any more.
     pub fenced: Mutex<Option<String>>,
-    /// The last upload or cleanup that failed, until the next one that works.
+    /// The last upload or cleanup that failed, until the next one that works. Only the safe parts of an error
+    /// of the service (`redact`): no URL, no answer body.
     pub last_error: Mutex<Option<String>>,
+    /// When this writer last knew that its newest manifest is in the bucket (this machine's clock). While it is
+    /// older than the lease, another writer may start without `--s3-take-over`.
+    pub(crate) confirmed: Moment,
+    /// The last write of the newest commit that the store handed to the uploader.
+    pub(crate) local_wal_seq: AtomicU64,
+    /// The commits that are not in the bucket yet: (last write, when the store handed it over), oldest first.
+    /// At most `BEHIND` entries: the oldest one stays (how long the bucket is behind), the newest ones are
+    /// taken together.
+    pub(crate) behind: Mutex<VecDeque<(u64, i64)>>,
+    /// The requests of this writer's `Bucket` (each try counted).
+    pub(crate) wire: Option<Arc<Wire>>,
 }
+
+/// The most entries of `Status::behind`.
+const BEHIND: usize = 32;
 
 impl Status {
     pub fn fenced(&self) -> Option<String> {
         self.fenced.lock().unwrap().clone().filter(|_| !plant("fenced-accepts-writes"))
     }
 
+    /// The store made a commit with last write `seq`.
+    fn handed_over(&self, seq: u64) {
+        self.local_wal_seq.fetch_max(seq, Relaxed);
+        if seq <= self.wal_seq.load(Relaxed) {
+            return; // the same commit with other files (a merge): no write waits
+        }
+        let mut b = self.behind.lock().unwrap();
+        let full = b.len() >= BEHIND;
+        match b.back_mut() {
+            Some(last) if last.0 >= seq => {}
+            Some(last) if full => last.0 = seq,
+            _ => b.push_back((seq, now_ms())),
+        }
+    }
+
+    /// Manifest `n` with last write `seq` is in the bucket.
+    fn in_bucket(&self, n: u64, seq: u64) {
+        self.manifest.store(n, Relaxed);
+        self.wal_seq.store(seq, Relaxed);
+        self.confirmed.set_now();
+        self.behind.lock().unwrap().retain(|(s, _)| *s > seq);
+    }
+
+    /// How long the oldest commit that is not in the bucket has waited (ms). None: the bucket has every commit.
+    pub fn behind_ms(&self) -> Option<i64> {
+        self.behind.lock().unwrap().front().map(|(_, at)| (now_ms() - at).max(0))
+    }
+
     pub fn json(&self) -> serde_json::Value {
         serde_json::json!({
             "mode": "s3-writer", "url": self.url, "writerId": self.writer_id, "writerEpoch": self.epoch,
             "manifest": self.manifest.load(Relaxed), "walSeq": self.wal_seq.load(Relaxed),
+            "localWalSeq": self.local_wal_seq.load(Relaxed).max(self.wal_seq.load(Relaxed)),
+            "notUploadedForMs": self.behind_ms(), "lastManifestAgeMs": self.confirmed.age_ms(),
             "uploads": self.uploads.load(Relaxed), "leaseRenewals": self.renewals.load(Relaxed),
             "uploadedFiles": self.files.load(Relaxed), "uploadedBytes": self.bytes.load(Relaxed),
             "gc": {"runs": self.gc_runs.load(Relaxed), "deletedFiles": self.gc_deleted_files.load(Relaxed), "deletedManifests": self.gc_deleted_manifests.load(Relaxed)},
             "fenced": self.fenced(), "lastError": *self.last_error.lock().unwrap(),
+            "wire": self.wire.as_ref().map(|w| w.json()),
         })
     }
 }
@@ -409,6 +483,48 @@ type Opened = (CommitPoint, Vec<(String, File)>);
 
 /// The files in the bucket that the newest manifest names: what the hook need not open again.
 type Uploaded = Arc<Mutex<HashMap<String, FileAt>>>;
+
+/// The one commit point that waits for the uploader (S06). A newer point takes the place of the one that waits,
+/// and the files of the older one are closed at once: however long the bucket is slow or away, the commits do
+/// not pile up, and neither do their open files. (With the uploader's own point in work, at most two points
+/// hold files open.) What was merged or committed over meanwhile is never uploaded.
+#[derive(Default)]
+struct Waiting {
+    /// The point that waits, and "the store is closed".
+    slot: Mutex<(Option<Opened>, bool)>,
+    news: Condvar,
+}
+
+impl Waiting {
+    fn put(&self, p: Opened) {
+        let older = self.slot.lock().unwrap().0.replace(p);
+        self.news.notify_all();
+        drop(older); // its files close here, outside the lock
+    }
+
+    /// The point that waits, at the latest after `wait`. `Err`: the store is closed and no point waits.
+    fn take(&self, wait: Duration) -> Result<Option<Opened>, ()> {
+        let mut slot = self.slot.lock().unwrap();
+        if slot.0.is_none() && !slot.1 {
+            slot = self.news.wait_timeout(slot, wait).unwrap().0;
+        }
+        match slot.0.take() {
+            Some(p) => Ok(Some(p)),
+            None if slot.1 => Err(()),
+            None => Ok(None),
+        }
+    }
+}
+
+/// The store's end of `Waiting`: it lives in the commit hook, and the store drops the hook when it is closed.
+struct Feed(Arc<Waiting>);
+
+impl Drop for Feed {
+    fn drop(&mut self) {
+        self.0.slot.lock().unwrap().1 = true;
+        self.0.news.notify_all();
+    }
+}
 
 fn names(cp: &CommitPoint) -> Res<Vec<String>> {
     Ok(cp.files()?.into_iter().map(|f| f.to_string_lossy().into_owned()).filter(|n| !(plant("skip-del") && n.ends_with(".del"))).collect())
@@ -452,8 +568,9 @@ impl Prepared {
     /// cannot both get it.
     pub fn attach(self, store: &Store) -> Res<Uploader> {
         let uploaded: Uploaded = Arc::new(Mutex::new(self.last.as_ref().map(|m| m.files.clone().into_iter().collect()).unwrap_or_default()));
-        let (tx, rx) = mpsc::channel::<Opened>();
-        let (dir, known, tx) = (self.dir.clone(), uploaded.clone(), Mutex::new(tx));
+        let waiting = Arc::new(Waiting::default());
+        let status = Arc::new(Status { url: self.bucket.url.clone(), writer_id: self.id.clone(), epoch: self.epoch, wire: Some(self.bucket.wire().clone()), ..Default::default() });
+        let (dir, known, feed, told) = (self.dir.clone(), uploaded.clone(), Feed(waiting.clone()), status.clone());
         store.on_commit(move |cp| {
             // Short: open what is new, hand it over. A file that does not open is missing from the list, and the
             // uploader then skips the point (the next point comes with the next commit).
@@ -463,17 +580,15 @@ impl Prepared {
                 all.into_iter().filter(|n| !known.contains_key(n)).collect()
             };
             let opened = new.into_iter().filter_map(|n| Some((File::open(dir.join(&n)).ok()?, n))).map(|(f, n)| (n, f)).collect();
-            let _ = tx.lock().unwrap().send((cp.clone(), opened));
+            told.handed_over(cp.wal_seq);
+            feed.0.put((cp.clone(), opened));
         })?;
-        let status = Arc::new(Status { url: self.bucket.url.clone(), writer_id: self.id.clone(), epoch: self.epoch, ..Default::default() });
         let mut up = Up { bucket: self.bucket, dir: self.dir, opts: self.opts, id: self.id, epoch: self.epoch, last: self.last, note: self.note, uploaded, status: status.clone(), gc_files: HashMap::new() };
         match &up.last {
-            Some(m) => {
-                status.manifest.store(m.n, Relaxed);
-                status.wal_seq.store(m.wal_seq, Relaxed);
-            }
+            Some(m) => status.in_bucket(m.n, m.wal_seq),
             None => {
-                let first = rx.recv().map_err(|_| "the store gave no commit point")?;
+                // The hook has run once already, with the store's current commit.
+                let first = waiting.take(Duration::from_secs(60)).ok().flatten().ok_or("the store gave no commit point")?;
                 up.upload(&first).map_err(|e| match e {
                     Stop::Fenced(m) => format!("another writer started on {} at the same time: {m}", up.bucket.url),
                     Stop::Failed(e) => format!("the first upload to {} failed: {e}", up.bucket.url),
@@ -482,7 +597,7 @@ impl Prepared {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
-        let thread = std::thread::Builder::new().name("magpie-s3-upload".into()).spawn(move || up.run(rx, stopping))?;
+        let thread = std::thread::Builder::new().name("magpie-s3-upload".into()).spawn(move || up.run(&waiting, stopping))?;
         Ok(Uploader { status, stop, thread, _lock: self._lock })
     }
 }
@@ -516,7 +631,7 @@ struct Up {
 }
 
 impl Up {
-    fn run(mut self, rx: mpsc::Receiver<Opened>, stop: Arc<AtomicBool>) {
+    fn run(mut self, waiting: &Waiting, stop: Arc<AtomicBool>) {
         let mut pending: Option<Opened> = None;
         // The first point that waits goes at once (a folder that is ahead of the bucket).
         let mut not_before = Instant::now();
@@ -526,15 +641,13 @@ impl Up {
         loop {
             let due = if pending.is_some() { not_before } else { not_before.max(last_put + self.opts.lease / 2) };
             // Not longer than a quarter second: `finish` must be seen soon.
-            match rx.recv_timeout(due.saturating_duration_since(Instant::now()).min(Duration::from_millis(250))) {
-                Ok(p) => pending = Some(p),
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => closing = true, // the store is closed
+            match waiting.take(due.saturating_duration_since(Instant::now()).min(Duration::from_millis(250))) {
+                // The newest point: it takes the place of one that failed before (its files close here).
+                Ok(Some(p)) => pending = Some(p),
+                Ok(None) => {}
+                Err(()) => closing = true, // the store is closed
             }
             closing |= stop.load(Relaxed);
-            while let Ok(newer) = rx.try_recv() {
-                pending = Some(newer); // what was merged or committed over meanwhile is never uploaded
-            }
             let now = Instant::now();
             let res = match &pending {
                 Some(p) if closing || now >= not_before => self.upload(p).map(|()| pending = None),
@@ -560,6 +673,7 @@ impl Up {
                     break;
                 }
                 Err(Stop::Failed(e)) => {
+                    // `e` is cut down already where the service's error came in (`redact`).
                     eprintln!("magpie-server: s3 upload failed (it is tried again): {e}");
                     *self.status.last_error.lock().unwrap() = Some(e.to_string());
                     not_before = now + self.opts.upload_interval.min(Duration::from_secs(1)); // then again
@@ -604,21 +718,22 @@ impl Up {
             spans_meta: String::from_utf8(cp.spans_meta.clone())?,
             traces_meta: String::from_utf8(cp.traces_meta.clone())?,
             files,
+            gc_grace_ms: self.opts.gc_grace.as_millis() as u64,
         };
         let (count, bytes) = (todo.len() as u64, todo.iter().map(|(_, at)| at.size).sum::<u64>());
         // The files first: a manifest must never name an object that is not there.
-        if !plant("manifest-first") {
+        let stored = if !plant("manifest-first") {
             self.put_files(todo)?;
-            self.put(&m)?;
+            self.put(m)?
         } else {
-            self.put(&m)?;
+            let stored = self.put(m)?;
             self.put_files(todo)?;
-        }
-        *self.uploaded.lock().unwrap() = m.files.clone().into_iter().collect();
+            stored
+        };
         self.status.uploads.fetch_add(1, Relaxed);
         self.status.files.fetch_add(count, Relaxed);
         self.status.bytes.fetch_add(bytes, Relaxed);
-        self.done(m);
+        self.done(stored);
         Ok(())
     }
 
@@ -629,8 +744,8 @@ impl Up {
                 let mut f = tokio::fs::File::from_std(f);
                 f.seek(std::io::SeekFrom::Start(0)).await?; // a second try of the same point
                 let mut w = BufWriter::new(bucket.s3().clone(), bucket.key(&at.key)); // one PUT, or multipart for a big file
-                let n = tokio::io::copy(&mut f, &mut w).await?;
-                w.shutdown().await?;
+                let n = tokio::io::copy(&mut f, &mut w).await.map_err(|e| redact::io("PUT seg", e))?;
+                w.shutdown().await.map_err(|e| redact::io("PUT seg", e))?;
                 if n != at.size {
                     return Err(format!("{}: {n} bytes uploaded, the file has {}", at.key, at.size).into());
                 }
@@ -642,23 +757,55 @@ impl Up {
         Ok(())
     }
 
-    /// Makes the next manifest. If its number is taken, another writer has the store: fenced.
-    fn put(&self, m: &Manifest) -> Result<(), Stop> {
-        if self.bucket.put_manifest(m)? {
-            return Ok(());
+    /// Publishes `m` and returns the manifest as the bucket holds it. If its number is taken by another writer,
+    /// that writer has the store: fenced.
+    ///
+    /// The number can also be taken by THIS writer (S01): the answer to an earlier manifest was lost after the
+    /// service made it (a timeout, a broken connection, a 500), so this writer still holds the number for free.
+    /// What the bucket holds under the number is then read and compared (`Manifest::same_publication`):
+    ///
+    /// - It is `m` itself, sent before: `m` is published. (The same manifest tried a second time.)
+    /// - It is another publication of this writer: an OLDER commit, or a renewal of the lease, whose answer was
+    ///   lost. Then `m` is NOT in the bucket. The stored manifest becomes this writer's newest (`done`: the
+    ///   status and the note say what the bucket holds), and `m` goes out under the next number.
+    ///
+    /// Taking the writer's own id as "this upload is done" told the status, and a stop, that a commit was in the
+    /// bucket when an older one was: after the loss of the disk, a write that was reported as uploaded was gone.
+    ///
+    /// At most one manifest of this writer can be unknown to it: every try is for the number after the newest
+    /// known one, and a number is known as soon as its answer or its content was read. So one step to the next
+    /// number is enough; a second one means that another writer is at work, and the next read says so.
+    fn put(&mut self, mut m: Manifest) -> Result<Manifest, Stop> {
+        for _ in 0..3 {
+            if self.bucket.put_manifest(&m)? {
+                return Ok(m);
+            }
+            // The number is taken. No object under it (a "conflict" answer with nothing made): an upload that
+            // failed, tried again later.
+            let stored = self.bucket.manifest_if_there(m.n)?.ok_or_else(|| format!("manifest {} was refused as taken, and the bucket has no manifest {}", m.n, m.n))?;
+            if stored.writer_id != self.id {
+                return Err(Stop::Fenced(format!(
+                    "fenced: another writer (epoch {}) took {} with manifest {}. This server (epoch {}) accepts no more writes. Its writes after manifest {} are on its local disk only, not in the store.",
+                    stored.writer_epoch,
+                    self.bucket.url,
+                    m.n,
+                    self.epoch,
+                    m.n - 1
+                )));
+            }
+            if stored.same_publication(&m) || plant("own-id-is-enough") {
+                // Our own request, sent twice: the first answer was lost. (The planted bug: any manifest of
+                // this writer counts as this upload.)
+                return Ok(if plant("own-id-is-enough") { m } else { stored });
+            }
+            // An earlier manifest of this writer whose answer was lost. It is what the bucket holds: note it,
+            // then this one under the next number.
+            let renewal = self.last.as_ref().is_some_and(|last| last.same_publication(&stored));
+            (if renewal { &self.status.renewals } else { &self.status.uploads }).fetch_add(1, Relaxed);
+            m.n = stored.n + 1;
+            self.done(stored);
         }
-        let theirs = self.bucket.manifest(m.n)?;
-        if theirs.writer_id == self.id {
-            return Ok(()); // our own request, sent twice: the first answer was lost
-        }
-        Err(Stop::Fenced(format!(
-            "fenced: another writer (epoch {}) took {} with manifest {}. This server (epoch {}) accepts no more writes. Its writes after manifest {} are on its local disk only, not in the store.",
-            theirs.writer_epoch,
-            self.bucket.url,
-            m.n,
-            self.epoch,
-            m.n - 1
-        )))
+        Err(format!("manifest {}: three numbers in a row were taken by manifests of this writer that it does not know", m.n).into())
     }
 
     /// An idle writer: the same commit again with the next number, so that its lease stays fresh.
@@ -668,15 +815,16 @@ impl Up {
             return Ok(());
         }
         let m = Manifest { n: last.n + 1, made_at_ms: now_ms(), ..last.clone() };
-        self.put(&m)?;
+        let stored = self.put(m)?;
         self.status.renewals.fetch_add(1, Relaxed);
-        self.done(m);
+        self.done(stored);
         Ok(())
     }
 
+    /// `m` is in the bucket (the service said so, or it was read back), and it is this writer's newest manifest.
     fn done(&mut self, m: Manifest) {
-        self.status.manifest.store(m.n, Relaxed);
-        self.status.wal_seq.store(m.wal_seq, Relaxed);
+        *self.uploaded.lock().unwrap() = m.files.clone().into_iter().collect();
+        self.status.in_bucket(m.n, m.wal_seq);
         self.note.manifest = Some(m.n);
         // For people and for the check at the next start. Not needed for safety: no drive flush.
         if let Err(e) = write_note(&self.dir, &self.note, false) {

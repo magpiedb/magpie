@@ -1301,6 +1301,7 @@ dependencies = [
 name = "magpie-s3"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "futures",
  "magpiedb",
  "object_store",
@@ -1308,6 +1309,13 @@ dependencies = [
  "serde_json",
  "tantivy",
  "tokio",
+]
+
+[[package]]
+name = "magpie-s3-fault"
+version = "0.1.0"
+dependencies = [
+ "socket2",
 ]
 
 [[package]]
@@ -1329,6 +1337,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "magpie-s3",
+ "magpie-s3-fault",
  "magpiedb",
  "opentelemetry-proto",
  "prost",

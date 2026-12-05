@@ -34,7 +34,7 @@ The first release. Written from `main` at `40a6e05` (2026-12-04); before the tag
 
 - Takes OpenTelemetry traces over OTLP (HTTP with protobuf or JSON, and gRPC), maps the GenAI conventions to spans, and serves the JSON query API.
 - Tenants (one store each), API keys with read and write rights, TLS, a read-only web viewer, masking, price tables, retention, and `import` of old traces (Magpie JSON, OTLP, LangSmith).
-- S3 mode (a writer uploads its commits; read-only servers read through a local cache). Tested on a local MinIO only, not on real Amazon S3.
+- S3 mode (a writer uploads its commits; read-only servers read through a local cache). Tested on a local MinIO only, not on real Amazon S3; the faults of a real service (an answer that is lost after the write, `503`, a slow bucket) are made on purpose in the tests. The status says how far the bucket is behind the local store and counts every request to the service; an error of the service shows its kind, status and code, never a URL or a key id. What to set up on AWS: `docs/S3.md`, section 7.
 
 ### Limits
 

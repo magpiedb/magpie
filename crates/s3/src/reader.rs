@@ -10,6 +10,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
 use magpiedb::Store;
 use object_store::ObjectStoreExt;
@@ -17,7 +18,7 @@ use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWrite
 use tantivy::directory::{Directory, DirectoryLock, FileHandle, Lock, OwnedBytes, WatchCallback, WatchHandle, WritePtr};
 use tantivy::HasLen;
 
-use crate::{plant, Bucket, FileAt, Manifest, Res};
+use crate::{plant, redact, show, Bucket, FileAt, Manifest, Moment, Res};
 
 #[derive(Clone, Debug)]
 pub struct ReaderOptions {
@@ -25,12 +26,31 @@ pub struct ReaderOptions {
     pub cache_bytes: u64,
     /// The size of a block. 256 KB holds the end of a file that Tantivy reads at open (docs/S3.md, section 4).
     pub block_bytes: u64,
+    /// How often the owner of the reader will call `refresh`. With it, the reader holds the rule between a
+    /// reader and the writer's cleanup (`refresh_rule`). None: not told, and not checked.
+    pub refresh: Option<Duration>,
 }
 
 impl Default for ReaderOptions {
     fn default() -> Self {
-        ReaderOptions { cache_bytes: 1 << 30, block_bytes: 256 << 10 }
+        ReaderOptions { cache_bytes: 1 << 30, block_bytes: 256 << 10, refresh: None }
     }
+}
+
+/// The rule between a reader and the cleanup of the writer (S07, docs/S3.md): the writer deletes a file its grace
+/// time after the store stopped needing it, so a reader must move to a newer manifest at least every HALF of
+/// that time. Some: the rule is broken, and why. `gc_grace_ms`: from the manifest (0: a writer of a build that
+/// did not write it; nothing can be checked).
+fn refresh_rule(refresh: Option<Duration>, gc_grace_ms: u64) -> Option<String> {
+    let (refresh, grace) = (refresh?, Duration::from_millis(gc_grace_ms));
+    (gc_grace_ms > 0 && refresh > grace / 2).then(|| {
+        format!(
+            "this reader looks for a newer manifest every {} (--s3-refresh), and the writer deletes a file {} after the store stopped needing it (its --s3-gc-grace): a file that this reader still reads can be deleted under it. Give --s3-refresh {} or less, or give the writer a longer --s3-gc-grace.",
+            show(refresh),
+            show(grace),
+            show(grace / 2)
+        )
+    })
 }
 
 /// The file in a cache dir that says whose blocks it holds.
@@ -151,6 +171,13 @@ pub struct Reader {
     tmp: AtomicU64,
     /// Why the newest manifest is not shown: it is of another compatibility number (the door). None: no refusal.
     refused: Mutex<Option<String>>,
+    /// How often the owner refreshes (`ReaderOptions::refresh`).
+    every: Option<Duration>,
+    /// The writer changed its grace time after this reader started, and the rule of `refresh_rule` is broken now.
+    too_slow: Mutex<Option<String>>,
+    /// The last refresh that worked (at the start: the open), and why the last one failed, until one works.
+    checked: Moment,
+    refresh_error: Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for Reader {
@@ -171,6 +198,9 @@ impl Reader {
         }
         let (m, _) = bucket.newest()?.ok_or_else(|| format!("{}: no manifest. Has a writer uploaded the store yet?", bucket.url))?;
         m.check(&bucket.url)?;
+        if let Some(why) = refresh_rule(opts.refresh, m.gc_grace_ms) {
+            return Err(format!("{}: {why}", bucket.url).into());
+        }
         std::fs::create_dir_all(cache_dir)?;
         let note = serde_json::json!({"url": bucket.url, "blockBytes": opts.block_bytes});
         match std::fs::read(cache_dir.join(CACHE_NOTE)) {
@@ -197,7 +227,12 @@ impl Reader {
             misses: AtomicU64::new(0),
             tmp: AtomicU64::new(0),
             refused: Mutex::new(None),
+            every: opts.refresh,
+            too_slow: Mutex::new(None),
+            checked: Moment::default(),
+            refresh_error: Mutex::new(None),
         });
+        r.checked.set_now();
         r.requests.fetch_add(2, Relaxed); // the LIST and the GET of `newest`
         r.show(m);
         Ok(r)
@@ -219,6 +254,14 @@ impl Reader {
             return Err(e);
         }
         *self.refused.lock().unwrap() = None;
+        // A writer with a shorter grace time took the store, or the writer was started again with one: this
+        // reader goes on (a query that meets a deleted file loads the newest manifest and runs again), and says
+        // so in its status and once in the log.
+        let slow = refresh_rule(self.every, m.gc_grace_ms);
+        if slow.is_some() && self.too_slow.lock().unwrap().is_none() {
+            eprintln!("magpie-server: {}", slow.as_deref().unwrap_or_default());
+        }
+        *self.too_slow.lock().unwrap() = slow;
         self.show(m);
         Ok(true)
     }
@@ -256,14 +299,28 @@ impl Reader {
     }
 
     /// Moves `store` (from `Reader::store`) to the newest manifest. True: there was a newer one.
+    ///
+    /// When it fails, the store keeps the manifest it shows and goes on answering from it: its answers get
+    /// older. `json` says since when (`lastRefreshAgeMs`) and why (`lastRefreshError`), S04.
     pub fn refresh(&self, store: &Store) -> Res<bool> {
         let _one = self.refreshing.lock().unwrap();
-        let moved = self.update()?;
-        // Also when nothing is new: a refresh that failed before (the store kept its commit) is tried again.
-        store.refresh()?;
-        self.loaded();
-        self.refreshes.fetch_add(1, Relaxed);
-        Ok(moved)
+        let res = (|| {
+            let moved = self.update()?;
+            // Also when nothing is new: a refresh that failed before (the store kept its commit) is tried again.
+            store.refresh()?;
+            Res::Ok(moved)
+        })();
+        match &res {
+            Ok(_) => {
+                self.loaded();
+                self.refreshes.fetch_add(1, Relaxed);
+                self.checked.set_now();
+                *self.refresh_error.lock().unwrap() = None;
+            }
+            // An error of the service is cut down where it came in (`redact`): no URL, no answer body.
+            Err(e) => *self.refresh_error.lock().unwrap() = Some(e.to_string()),
+        }
+        res
     }
 
     /// Runs a query on `store` (from `Reader::store`). If a GET answered "no such object" while it ran (the writer's
@@ -310,6 +367,8 @@ impl Reader {
             "mode": "s3-reader", "url": self.bucket.url, "manifest": self.shown.load(Relaxed), "walSeq": self.shown_seq.load(Relaxed), "writerEpoch": c.writer_epoch,
             "refreshes": self.refreshes.load(Relaxed), "requests": self.requests.load(Relaxed), "fetchedBytes": self.fetched.load(Relaxed),
             "notFound": self.not_found.load(Relaxed), "retries": self.retries.load(Relaxed), "refused": *self.refused.lock().unwrap(),
+            "lastRefreshAgeMs": self.checked.age_ms(), "lastRefreshError": *self.refresh_error.lock().unwrap(), "refreshTooSlow": *self.too_slow.lock().unwrap(),
+            "wire": self.bucket.wire().json(),
             "cache": {"bytes": cache.bytes, "limitBytes": cache.limit, "blocks": cache.blocks.len(), "evicted": cache.evicted, "blockBytes": self.block,
                       "hits": self.hits.load(Relaxed), "misses": self.misses.load(Relaxed)},
         })
@@ -331,7 +390,7 @@ impl Reader {
                 self.not_found.fetch_add(1, Relaxed);
                 Err(io::Error::new(io::ErrorKind::NotFound, format!("{}: {key} is not in the bucket any more (the cleanup of the writer deleted it; this reader did not refresh for longer than the writer's grace time)", self.bucket.url)))
             }
-            Err(e) => Err(io::Error::other(e)),
+            Err(e) => Err(io::Error::other(redact::s3("GET seg", &e))),
         }
     }
 }
@@ -454,5 +513,24 @@ impl Directory for S3Dir {
     }
     fn watch(&self, _: WatchCallback) -> tantivy::Result<WatchHandle> {
         Ok(WatchHandle::empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reader_must_refresh_within_half_of_the_writers_grace_time() {
+        let s = Duration::from_secs;
+        // The defaults of the server: a refresh every 5 s, a grace time of 30 min.
+        assert_eq!(refresh_rule(Some(s(5)), 1_800_000), None);
+        // Exactly half is the limit.
+        assert_eq!(refresh_rule(Some(s(900)), 1_800_000), None);
+        let why = refresh_rule(Some(s(901)), 1_800_000).expect("above half of the grace time");
+        assert!(why.contains("every 901s") && why.contains("30m") && why.contains("--s3-refresh 15m or less"), "{why}");
+        // Not told how often it refreshes, or a writer of a build that did not write its grace time: no check.
+        assert_eq!(refresh_rule(None, 2000), None);
+        assert_eq!(refresh_rule(Some(s(86_400)), 0), None);
     }
 }
