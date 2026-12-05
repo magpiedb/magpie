@@ -9,12 +9,20 @@ description = "Embedded store for AI-agent traces: full-text search, whole-trace
 readme = "README.md"
 keywords = ["tracing", "observability", "llm", "agents", "full-text-search"]
 categories = ["database-implementations", "development-tools::debugging"]
-# Not in the package: the instruction files for coding agents, and the tests. The tests need the files of the
-# repo (`testdata/stores`) and a dev-dependency of the crate on itself with a test feature, which `cargo publish`
-# takes out: from the package they could not run. `cargo package --list -p magpiedb` shows what goes in.
-exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md", "tests/"]
+# Not in the package: the instruction files for coding agents, the tests and the build script. The tests need the
+# files of the repo (`testdata/stores`) and a dev-dependency of the crate on itself with a test feature, which
+# `cargo publish` takes out: from the package they could not run. The build script (`build.rs`) sets the cfg
+# `magpiedb_repo`, without which the crate refuses its test features (below): out of the package, a build from
+# crates.io never has it (D340). `cargo package --list -p magpiedb` shows what goes in; `.github/package-check.sh`
+# builds against the package as a user of crates.io would.
+exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md", "tests/", "/build.rs"]
 
 [features]
+# The three features below are for the tests of this repository only. Cargo cannot leave a feature out of the
+# published package, so the crate refuses each of them unless the cfg `magpiedb_repo` is set (`compile_error!` in
+# `src/lib.rs`), and only `build.rs`, which is not in the package, sets it (D340). A user of crates.io who turns one
+# on gets a compile error, never test behaviour.
+#
 # For runs of whole test suites only, never in a release (`.github/release-check.sh` refuses a library built with
 # it): `Options::default().pieces` is true and every store cuts its long texts (`testing::PIECES_DEFAULT`).
 pieces-default = []
@@ -26,6 +34,11 @@ test-record-blocks = []
 # span documents made by hand, with pointers to the pieces of other spans (`testing::BY_HAND`, ANU-72 change 3b-1).
 # The tests of this crate turn it on (the dev-dependency on the crate itself, below).
 test-pieces-by-hand = []
+
+# `magpiedb_repo` is set by `build.rs` in the repository only (above). Declared here, so that a build of the
+# package, which has no build script, does not warn about it.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(magpiedb_repo)"] }
 
 [dependencies]
 tantivy.workspace = true
@@ -57,3 +70,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 magpiedb = { path = ".", features = ["test-pieces-by-hand"] }
 # SHA-256 of the fixture stores (`tests/fixtures.rs`, `testdata/stores/SHA256SUMS`). Already in the tree: the server uses it.
 ring = "0.17"
+# The size of a zstd decompression context (`tests/ids.rs` T32, D302 version 2 (c)): Tantivy's sstable makes one in C
+# for each compressed block it decodes, which a counting allocator of Rust cannot see. Already in the tree (tantivy
+# and the bench use it), at this version.
+zstd = "0.14"

@@ -1,0 +1,268 @@
+[
+ {
+  "step": "gate 4c",
+  "n": "F4",
+  "bug": "THE RULE OFF (c3e9281's code): the column of trace ids made again in each call, never kept (T29 must fail)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    let got = state.part(id, IDS, |st| {\n        made = true;\n        make_ids(st, seg, tank, declined)\n    })?;",
+    "planted": "    made = true;\n    let got = make_ids(state, seg, tank, declined)?.map(Arc::new);"
+   }
+  ],
+  "runs": [
+   "ids"
+  ],
+  "caught": true,
+  "caught_by": {
+   "ids": [
+    "a_stop_at_the_trace_ids_makes_them_after",
+    "the_kept_ids_are_reserved_and_follow_a_merge",
+    "the_trace_id_column_is_kept"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/ids.rs:228:5: assertion `left == right` failed: one kept column of trace ids for each segment: [(\"columns\", 65664, 65664), (\"positions files\", 8960, 8960), (\"columns\", 65664, 65664), (\"positions files\", 8960, 8960)]",
+   "crates/core/tests/ids.rs:162:9: Filter { text: Some(Phrase(\"cw5 cw6\")), error_text: None, trace_id: None, kind: None, model: None, user_id: Some(\"u\"), session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_on",
+   "crates/core/tests/ids.rs:208:5: assertion `left == right` failed: the calls"
+  ],
+  "code_at": "2856dc4"
+ },
+ {
+  "step": "gate 4c",
+  "n": "F5",
+  "bug": "THE RULE OFF: no making of the column after a stop for no fuel (T30 must fail)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    if !lock(&ask.ids_wanted).contains(&id) {",
+    "planted": "    if true {"
+   }
+  ],
+  "runs": [
+   "ids"
+  ],
+  "caught": true,
+  "caught_by": {
+   "ids": [
+    "a_stop_at_the_trace_ids_makes_them_after"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/ids.rs:208:5: assertion `left == right` failed: the calls"
+  ],
+  "code_at": "2856dc4"
+ },
+ {
+  "step": "gate 4c",
+  "n": "N60",
+  "bug": "one column of trace ids for every segment of a call (the call's pin found by any segment)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    if let Some(c) = lock(&ask.ids).get(&id) {",
+    "planted": "    if let Some(c) = lock(&ask.ids).values().next() {"
+   }
+  ],
+  "runs": [
+   "ids",
+   "fuel",
+   "alloc",
+   "start",
+   "budget",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "ids": [
+    "a_stop_at_the_trace_ids_makes_them_after",
+    "the_kept_ids_are_reserved_and_follow_a_merge",
+    "the_trace_id_column_is_kept"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/ids.rs:99:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"cw5 cw6\")), error_text: None, trace_id: None, kind: None, model: None, user_id: Some(\"u\"), session_id: None, name: None, service: None, environment: None, tag: None, has_error: N",
+   "crates/core/tests/ids.rs:146:5: assertion `left == right` failed: [0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 30, 18, 12, 24, 0, 21, 11, 0, 433613, 14, 0, 2, 0, 0, 0, 0, 1, 0, 0]",
+   "crates/core/tests/ids.rs:99:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"cw5 cw6\")), error_text: None, trace_id: None, kind: None, model: None, user_id: Some(\"u\"), session_id: None, name: None, service: None, environment: None, tag: None, has_error: N"
+  ],
+  "code_at": "2856dc4"
+ },
+ {
+  "step": "gate 4c",
+  "n": "N61",
+  "bug": "the kept column not reserved by its estimate",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    if !tank.pay(Prim::ColumnOpen, look.work) || !st.grow(&mut lease, look.bytes) {",
+    "planted": "    if !tank.pay(Prim::ColumnOpen, look.work) {"
+   }
+  ],
+  "runs": [
+   "ids",
+   "fuel",
+   "alloc",
+   "start",
+   "budget",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "ids": [
+    "the_kept_ids_are_reserved_and_follow_a_merge"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/ids.rs:230:9: reserved 8192 bytes for an estimate of 10240"
+  ],
+  "code_at": "2856dc4"
+ },
+ {
+  "step": "gate 4c",
+  "n": "N62",
+  "bug": "the walk of the dictionary's blocks not paid when the column is made",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    if !tank.pay(Prim::Blocks, blocks(tantivy::HasLen::len(&dict.sstable_slice) as u64)) {",
+    "planted": "    if false {"
+   }
+  ],
+  "runs": [
+   "ids",
+   "fuel",
+   "alloc",
+   "start",
+   "budget",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "ids": [
+    "a_stop_at_the_trace_ids_makes_them_after",
+    "the_trace_id_column_is_kept"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/ids.rs:147:5: the making of the columns is paid",
+   "crates/core/tests/ids.rs:208:5: assertion `left == right` failed: the calls"
+  ],
+  "code_at": "2856dc4"
+ },
+ {
+  "step": "gate 4c",
+  "n": "N63",
+  "bug": "the buffer a text decompresses into not reserved in a call that uses the kept column",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "                    if !fw.grow(m, k.blocks.0 as usize) {",
+    "planted": "                    if false {"
+   }
+  ],
+  "runs": [
+   "ids",
+   "fuel",
+   "alloc",
+   "start",
+   "budget",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "fuel": [
+    "the_dictionary_of_trace_ids_is_charged_its_work"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/fuel.rs:136:5: after Blocks (entry 68) the next entry is Some((\"Value\", 64)), not a reservation of at least the largest block (4002 bytes)"
+  ],
+  "code_at": "2856dc4"
+ },
+ {
+  "step": "gate 4c",
+  "n": "N64",
+  "bug": "TEXT charged with no block (the largest block of the kept column taken as 0)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes, col, blocks: b }))",
+    "planted": "    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes, col, blocks: (0, b.1) }))"
+   }
+  ],
+  "runs": [
+   "ids",
+   "fuel",
+   "alloc",
+   "start",
+   "budget",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "ids": [
+    "the_trace_id_column_is_kept"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/ids.rs:165:9: Filter { text: Some(Phrase(\"cw5 cw6\")), error_text: None, trace_id: None, kind: None, model: None, user_id: Some(\"u\"), session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_on"
+  ],
+  "code_at": "2856dc4"
+ },
+ {
+  "step": "gate 4c",
+  "n": "N65",
+  "bug": "the preflight accepts a dictionary of another sstable version",
+  "planted": false,
+  "why": "no code a test can reach: every dictionary that Tantivy 0.27 writes is version 3, and a store of another format is refused by the door (D250) before any search",
+  "code_at": "2856dc4"
+ },
+ {
+  "step": "gate 4c",
+  "n": "N66",
+  "bug": "a layout the preflight declines taken as a stop (no open for the call)",
+  "planted": false,
+  "why": "no code a test can reach: no store that this build writes has a layout the preflight declines (T22 checks every kept column and the column of trace ids of each segment shape)",
+  "code_at": "2856dc4"
+ },
+ {
+  "step": "gate 4c",
+  "n": "V10",
+  "bug": "MUST PASS: the column of trace ids made again in each call (the answers the same; no floor on the count of columns found)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    let got = state.part(id, IDS, |st| {\n        made = true;\n        make_ids(st, seg, tank, declined)\n    })?;",
+    "planted": "    made = true;\n    let got = make_ids(state, seg, tank, declined)?.map(Arc::new);"
+   },
+   {
+    "file": "crates/core/tests/model.rs",
+    "code": "(35, 20), (36, 700)",
+    "planted": "(35, 20), (36, 0)"
+   }
+  ],
+  "runs": [
+   "model"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "2856dc4"
+ }
+]

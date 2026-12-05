@@ -15,12 +15,23 @@
 //! # Ok::<(), magpiedb::Error>(())
 //! ```
 
+// The test features build only in the repository (D340): `build.rs`, which is not in the published package, sets
+// `magpiedb_repo`. A user of crates.io who turns one on gets this error, never test behaviour
+// (`.github/package-check.sh`).
+#[cfg(all(feature = "pieces-default", not(magpiedb_repo)))]
+compile_error!("the feature `pieces-default` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
+#[cfg(all(feature = "test-record-blocks", not(magpiedb_repo)))]
+compile_error!("the feature `test-record-blocks` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
+#[cfg(all(feature = "test-pieces-by-hand", not(magpiedb_repo)))]
+compile_error!("the feature `test-pieces-by-hand` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
+
 mod contains;
 mod cut;
 mod dir;
 mod door;
 #[cfg(test)]
 mod disk;
+mod expand;
 mod export;
 mod fast;
 #[cfg(any(test, feature = "test-pieces-by-hand"))]
@@ -34,6 +45,7 @@ mod owners;
 mod packed;
 mod plan;
 mod percentile;
+mod pfast;
 mod prices;
 mod prim;
 mod query;
@@ -97,6 +109,13 @@ pub mod internals {
         crate::json::read(text)
     }
 
+    /// `read_json`, and the count of lone halves of UTF-16 surrogate pairs (a text cut inside an emoji: `"\ud83d"`)
+    /// that were read as U+FFFD. Every reader here (`read_json`, `plain_json`, `items`) reads them so (D-ur-1); the
+    /// server tells an OTLP client the count.
+    pub fn read_json_counted<T: serde::de::DeserializeOwned + Send>(text: &[u8]) -> serde_json::Result<(T, u64)> {
+        crate::json::read_counted(text)
+    }
+
     /// The same reader for a field of a struct of this repo that must hold JSON of a client as a `Value`:
     /// `#[serde(deserialize_with = "magpiedb::internals::plain_value")]`, or called from a function of that kind.
     pub fn plain_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<serde_json::Value, D::Error> {
@@ -143,6 +162,10 @@ pub mod internals {
     pub fn open_room(dir: &std::path::Path, min_free_bytes: Option<u64>) -> Option<(u64, u64)> {
         crate::space::open_room(dir, min_free_bytes)
     }
+
+    /// The format number of the stores that this build reads and writes (`store.json` `compat`, the door): for a
+    /// `--version` of a tool, and for a test that must not hold a copy of the number.
+    pub const SCHEMA_VERSION: u32 = crate::span::SCHEMA_VERSION;
 
     /// The name of the file that marks a folder as a download that did not finish: `Store::open` refuses it.
     pub use crate::store::UNFINISHED_DOWNLOAD;

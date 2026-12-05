@@ -20,9 +20,12 @@
 //! `RegexPhraseQuery` that `build` makes, with the patterns of `contains.rs`, each word at its own offset (two
 //! words at one position stay two requirements), and Tantivy's own count of the words that the patterns match.
 //!
-//! The word limit of `contains` and `prefix` (`contains::MAX_WORDS`) is counted for each segment. Today's query is
-//! asked first for the segment, so a query that is refused today is refused here, by the same error. The small
-//! index holds texts of the segment and of their owners in the same trace and hour.
+//! The word limit of `contains` and `prefix` of several pieces (`contains::MAX_WORDS`) is counted for each segment
+//! and text field on the words of its WHOLE texts: the own word list and the words field W (`expand::walk`,
+//! gate 5, D320 to D324). It is asked first, where Tantivy asks today's query (`answer`), before the fast search,
+//! today's query and the scan: a refusal reads no stored text, and a legal count leaves no way for today's query on
+//! the own words or for a small index (it holds texts of the segment only) to be over the limit. So the store
+//! refuses where a store with pieces off and the same segments refuses, and only there.
 //!
 //! ONE BATCH AT A TIME FOR A STORE (6.7, points 5 to 7): a batch takes the scan lock of the store
 //! (`ScanState::turn`, first come first served) before its first text is put together, and lets it go after its
@@ -37,7 +40,7 @@ use std::sync::{Arc, OnceLock};
 
 use tantivy::directory::RamDirectory;
 use tantivy::postings::Postings as _;
-use tantivy::query::{BitSetDocSet, ConstScorer, EnableScoring, Explanation, Query, Scorer, Weight};
+use tantivy::query::{BitSetDocSet, ConstScorer, EmptyScorer, EnableScoring, Explanation, Query, RegexPhraseQuery, Scorer, Weight};
 use tantivy::schema::{IndexRecordOption, Schema, Value as _};
 use tantivy::tokenizer::TokenizerManager;
 use tantivy::{BitSet, DocId, DocSet, Index, Searcher, SeekDangerResult, SegmentReader, SingleSegmentIndexWriter, TantivyDocument, TERMINATED};
@@ -68,11 +71,25 @@ pub(crate) struct Scan {
     /// The part for the fast search (fast.rs, gate 4). None: a `contains` or `prefix` of several words, which the
     /// scan answers until gate 5.
     pub fast: Option<Arc<crate::fast::Part>>,
+    /// A `contains` or `prefix` of several pieces: its requirements (the word limit, the kept words: expand.rs).
+    pub pattern: Option<Arc<crate::expand::Pattern>>,
+    /// The call (its search budget holds the kept words).
+    pub ask: Arc<crate::fast::Ask>,
 }
 
 impl Clone for Scan {
     fn clone(&self) -> Scan {
-        Scan { today: self.today.box_clone(), which: self.which, fields: self.fields, state: self.state.clone(), every: self.every, counts: self.counts.clone(), fast: self.fast.clone() }
+        Scan {
+            today: self.today.box_clone(),
+            which: self.which,
+            fields: self.fields,
+            state: self.state.clone(),
+            every: self.every,
+            counts: self.counts.clone(),
+            fast: self.fast.clone(),
+            pattern: self.pattern.clone(),
+            ask: self.ask.clone(),
+        }
     }
 }
 
@@ -90,6 +107,8 @@ impl Query for Scan {
             fast: self.fast.clone().filter(|_| !self.every),
             fast_weight: OnceLock::new(),
             today: self.today.weight(scoring)?,
+            pattern: self.pattern.clone(),
+            ask: self.ask.clone(),
             query: self.today.box_clone(),
             small: OnceLock::new(),
             which: self.which,
@@ -108,6 +127,9 @@ struct ScanWeight {
     fast: Option<Arc<crate::fast::Part>>,
     fast_weight: OnceLock<crate::fast::FastWeight>,
     today: Box<dyn Weight>,
+    /// A `contains` or `prefix` of several pieces: its requirements (`expand::walk`). Only it has the word limit.
+    pattern: Option<Arc<crate::expand::Pattern>>,
+    ask: Arc<crate::fast::Ask>,
     query: Box<dyn Query>,
     /// The same query for the small index (it has the schema of the store, so the same field): made once, when
     /// a segment first has a candidate.
@@ -127,6 +149,52 @@ struct Small {
     /// The document of the segment, for each document of the small index.
     docs: Vec<DocId>,
     bytes: usize,
+}
+
+/// Gate 5's answer of a segment (a bit set) with the lease of its bytes: counted while the scorer lives.
+struct Kept {
+    docs: ConstScorer<BitSetDocSet>,
+    _lease: crate::fast::Lease,
+}
+
+impl DocSet for Kept {
+    fn advance(&mut self) -> DocId {
+        self.docs.advance()
+    }
+
+    fn seek(&mut self, target: DocId) -> DocId {
+        self.docs.seek(target)
+    }
+
+    fn doc(&self) -> DocId {
+        self.docs.doc()
+    }
+
+    fn size_hint(&self) -> u32 {
+        self.docs.size_hint()
+    }
+}
+
+impl Scorer for Kept {
+    fn score(&mut self) -> tantivy::Score {
+        self.docs.score()
+    }
+}
+
+/// `testing::IN_GATE5` on this thread while it lives.
+struct Gate5;
+
+impl Gate5 {
+    fn on() -> Gate5 {
+        testing::IN_GATE5.with(|c| c.set(true));
+        Gate5
+    }
+}
+
+impl Drop for Gate5 {
+    fn drop(&mut self) {
+        testing::IN_GATE5.with(|c| c.set(false));
+    }
 }
 
 pub(crate) fn error(e: crate::Error) -> tantivy::TantivyError {
@@ -189,9 +257,13 @@ impl ScanWeight {
     }
 
     /// The answer of a segment with candidates: today's answer for the others, a scan for the candidates.
-    fn scan(&self, seg: &SegmentReader, candidates: Vec<DocId>, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
-        // Today's answer first: a query that today's search refuses for this segment is refused here too.
-        let mut today = self.today.scorer(seg, boost)?;
+    fn scan(&self, seg: &SegmentReader, candidates: Vec<DocId>, boost: tantivy::Score, own: Option<(BitSet, crate::fast::Lease)>) -> tantivy::Result<Box<dyn Scorer>> {
+        // Today's answer first, for the spans that are no candidates (the word limit was asked before: `answer`):
+        // from the kept words of the count when it has them (no second walk), else today's query.
+        let mut today: Box<dyn Scorer> = match own {
+            Some((own, lease)) => Box::new(Kept { docs: ConstScorer::new(BitSetDocSet::from(own), boost), _lease: lease }),
+            None => self.today().scorer(seg, boost)?,
+        };
         let mut is_candidate = BitSet::with_max_value(seg.max_doc());
         for d in &candidates {
             is_candidate.insert(*d);
@@ -274,12 +346,76 @@ impl ScanWeight {
         Ok(self.every || crate::fast::has_recipe(&self.state.reader, seg, self.which, &mut crate::prim::Tank::free())?.unwrap_or(true))
     }
 
+    /// A scorer of gate 5's answer of a segment with the lease of its bit set, counted while the scorer lives (the
+    /// review of 7c048d4, lead 3). `testing::fast_hold` waits here once it is made, before its answers are read.
+    fn kept(&self, docs: BitSet, lease: crate::fast::Lease, boost: tantivy::Score) -> Box<dyn Scorer> {
+        let out = Box::new(Kept { docs: ConstScorer::new(BitSetDocSet::from(docs), boost), _lease: lease });
+        crate::fast::hold(&self.state.reader);
+        out
+    }
+
+    /// Today's query, for a segment it answers. A `contains` or `prefix` of several pieces walks the own word list
+    /// there, once for each requirement (at most): counted (`testing::walks`).
+    fn today(&self) -> &dyn Weight {
+        if let Some(p) = &self.pattern {
+            self.state.walks.add(crate::expand::TODAY, p.regexes.len() as u64);
+        }
+        &*self.today
+    }
+
     /// The answer of a segment. None: today's query answers it (no candidate). A segment with a recipe in the field
     /// is answered by the fast search; when that has no room, or for a `contains` or `prefix` of several words, by
-    /// the scan of its candidates.
+    /// the scan of its candidates. A segment with no recipe in the field has no W there (the writer gives W only to a
+    /// text with a pointer, and a pointer comes with a recipe; a dead document keeps its column values until a
+    /// merge drops both): its own word list is the whole one, and today's query counts the limit as it is.
     fn answer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Option<Box<dyn Scorer>>> {
         if !self.recipes(seg)? {
             return Ok(None);
+        }
+        // The word limit of several pieces, on the whole text of the field (own words and W), FIRST: before the fast
+        // search, today's query and the scan, here where the query asks this text of this segment (gate 5, D320).
+        // Legal: neither the own words nor a small index of the scan can be over it. No word for a requirement: no
+        // span of the field matches. The count keeps the own words it meets (D323): today's answer of the own text
+        // comes from them, with no second walk of the word list.
+        let field = [self.fields.input, self.fields.output][self.which];
+        let budget = crate::expand::Budget { state: &self.state.reader, ask: &self.ask };
+        let mut own = None;
+        if let Some(p) = &self.pattern {
+            // `testing::IN_GATE5`: what this thread allocates now is gate 5's (the count, the own answer, the fast
+            // prefix), for the allocator test; set back when the block ends, also on an early return.
+            let _gate5 = Gate5::on();
+            let (inv, w) = (seg.inverted_index(field)?, seg.inverted_index(self.fields.w[self.which])?);
+            // A `prefix` of at most 9 positions: the fast search of gate 5 step 2 (pfast.rs, D325) needs the words.
+            let keys = p.prefix && p.len <= crate::pfast::MOST && !self.every;
+            match crate::expand::walk(p, &inv, &w, Some(budget), keys, &self.state.walks)? {
+                crate::expand::Walk::Empty => return Ok(Some(Box::new(EmptyScorer))),
+                crate::expand::Walk::Legal(Some(plan)) => {
+                    own = crate::expand::own_docs(seg, &inv, p, &plan, budget, &self.state.walks)?;
+                    let fast = match (keys, &own, &self.searcher) {
+                        (true, Some((a, _)), Some(searcher)) => {
+                            let ctx = crate::pfast::Ctx { seg, which: self.which, fs: &self.fields, searcher, state: &self.state.reader, ask: &self.ask, walks: &self.state.walks };
+                            crate::pfast::answer(&ctx, p, &plan, a)?
+                        }
+                        _ => None,
+                    };
+                    if let Some((found, lease)) = fast {
+                        self.state.walks.add(crate::expand::FAST, 1);
+                        // The answer holds A: the own answer and the kept words give their bytes back before the
+                        // scorer is made (its lease is then the whole reservation of the answer).
+                        drop(own);
+                        drop(plan);
+                        return Ok(Some(self.kept(found, lease, boost)));
+                    }
+                    if keys {
+                        self.state.walks.add(crate::expand::FELL_BACK, 1);
+                    }
+                }
+                crate::expand::Walk::Legal(None) => {
+                    if keys {
+                        self.state.walks.add(crate::expand::FELL_BACK, 1);
+                    }
+                }
+            }
         }
         if !self.every {
             match self.fast()? {
@@ -291,9 +427,10 @@ impl ScanWeight {
                 None => self.state.reader.count(crate::fast::SCAN_SEVERAL, 1),
             }
         }
-        match self.candidates(seg)? {
-            c if c.is_empty() => Ok(None),
-            c => Ok(Some(self.scan(seg, c, boost)?)),
+        match (self.candidates(seg)?, own) {
+            (c, Some((own, lease))) if c.is_empty() => Ok(Some(self.kept(own, lease, boost))),
+            (c, None) if c.is_empty() => Ok(None),
+            (c, own) => Ok(Some(self.scan(seg, c, boost, own)?)),
         }
     }
 }
@@ -301,7 +438,7 @@ impl ScanWeight {
 impl Weight for ScanWeight {
     fn scorer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Box<dyn Scorer>> {
         match self.answer(seg, boost)? {
-            None => self.today.scorer(seg, boost),
+            None => self.today().scorer(seg, boost),
             Some(s) => Ok(s),
         }
     }
@@ -310,7 +447,7 @@ impl Weight for ScanWeight {
     // of its list, a collect can read blocks): a store with no pieces searches as before.
 
     fn scorer_danger(&self, seg: &SegmentReader, target: DocId, boost: tantivy::Score) -> tantivy::Result<(SeekDangerResult, Box<dyn Scorer>)> {
-        let Some(mut scorer) = self.answer(seg, boost)? else { return self.today.scorer_danger(seg, target, boost) };
+        let Some(mut scorer) = self.answer(seg, boost)? else { return self.today().scorer_danger(seg, target, boost) };
         let doc = scorer.doc();
         let found = match doc.cmp(&target) {
             std::cmp::Ordering::Less => scorer.seek_danger(target),
@@ -321,7 +458,7 @@ impl Weight for ScanWeight {
     }
 
     fn count(&self, seg: &SegmentReader) -> tantivy::Result<u32> {
-        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.today.count(seg) };
+        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.today().count(seg) };
         Ok(match seg.alive_bitset() {
             Some(alive) => scorer.count(alive),
             None => scorer.count_including_deleted(),
@@ -329,7 +466,7 @@ impl Weight for ScanWeight {
     }
 
     fn for_each(&self, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score)) -> tantivy::Result<()> {
-        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.today.for_each(seg, callback) };
+        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.today().for_each(seg, callback) };
         let mut doc = scorer.doc();
         while doc != TERMINATED {
             callback(doc, scorer.score());
@@ -339,7 +476,7 @@ impl Weight for ScanWeight {
     }
 
     fn for_each_no_score(&self, seg: &SegmentReader, callback: &mut dyn FnMut(&[DocId])) -> tantivy::Result<()> {
-        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.today.for_each_no_score(seg, callback) };
+        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.today().for_each_no_score(seg, callback) };
         let mut docs = Vec::new();
         let mut doc = scorer.doc();
         while doc != TERMINATED {
@@ -351,7 +488,7 @@ impl Weight for ScanWeight {
     }
 
     fn for_each_pruning(&self, threshold: tantivy::Score, seg: &SegmentReader, callback: &mut dyn FnMut(DocId, tantivy::Score) -> tantivy::Score) -> tantivy::Result<()> {
-        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.today.for_each_pruning(threshold, seg, callback) };
+        let Some(mut scorer) = self.answer(seg, 1.0)? else { return self.today().for_each_pruning(threshold, seg, callback) };
         let mut threshold = threshold;
         let mut doc = scorer.doc();
         while doc != TERMINATED {
@@ -370,6 +507,41 @@ impl Weight for ScanWeight {
             false => Err(tantivy::TantivyError::InvalidArgument(format!("doc {doc} does not match"))),
         }
     }
+}
+
+/// The cost of the word limit of a `contains` or `prefix` of several pieces on a store (gate 5 step 1, F81; for
+/// `tests/limit.rs` `validator_cost`, never for an answer): `expand::walk` for every segment and text field of
+/// the store's searcher that has a recipe in the field (where a query that reaches the field asks it). [fields
+/// asked, legal, empty, refused, the nanoseconds of the calls of `walk` alone].
+pub fn limit_cost(store: &Store, text: &crate::Text) -> Result<[u64; 5]> {
+    let (t, inside) = match text {
+        crate::Text::Contains(t) => (t, true),
+        crate::Text::Prefix(t) => (t, false),
+        _ => return Err(crate::Error::InvalidQuery("limit_cost: a `contains` or a `prefix`".into())),
+    };
+    let words = crate::query::tokenize(t);
+    let q = crate::contains::query(store.fields.input, &words, inside)?;
+    let Some(q) = q.downcast_ref::<RegexPhraseQuery>() else { return Ok([0; 5]) };
+    let p = crate::expand::Pattern::new(&words, inside, q)?;
+    let mut out = [0u64; 5];
+    for seg in store.searcher().segment_readers() {
+        for which in 0..2 {
+            if !crate::fast::has_recipe(&store.scan.reader, seg, which, &mut crate::prim::Tank::free())?.unwrap_or(true) {
+                continue;
+            }
+            let (own, w) = (seg.inverted_index([store.fields.input, store.fields.output][which])?, seg.inverted_index(store.fields.w[which])?);
+            let started = std::time::Instant::now();
+            let got = crate::expand::walk(&p, &own, &w, None, false, &store.scan.walks);
+            out[4] += started.elapsed().as_nanos() as u64;
+            out[0] += 1;
+            out[match got {
+                Ok(crate::expand::Walk::Legal(_)) => 1,
+                Ok(crate::expand::Walk::Empty) => 2,
+                Err(_) => 3,
+            }] += 1;
+        }
+    }
+    Ok(out)
 }
 
 /// What the span index says about one text (the input or the output) of a live span.

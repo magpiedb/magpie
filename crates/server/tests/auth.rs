@@ -454,3 +454,44 @@ async fn tls_on_both_ports() {
     http.await.unwrap().unwrap();
     e.finish();
 }
+
+/// A wrong method on a path of the API is `405`, with or without keys and with or without a key (user review F5).
+/// With keys it was `500 "server bug: GET /v1/count has no right in auth.rs ROUTES"`: anyone who could reach the
+/// port made 5xx answers (and a browser's preflight got a 500), and the text named a source file. A path that no
+/// route has stays `404`; no handler runs for a wrong method.
+#[tokio::test]
+async fn a_wrong_method_is_405_with_keys_too() {
+    let (k, file) = keys(&[("acme", "read,write")]);
+    let e = env("method", &file);
+    let dir = temp("method-nokeys");
+    let open = Arc::new(Store::open(dir.join("store"), opts()).unwrap());
+    let plain = Server::new(open.clone(), 1 << 20).http();
+    let id = hexid(0x11, 16);
+    for (method, path) in [
+        ("GET", "/v1/count".to_string()),
+        ("GET", "/v1/search".into()),
+        ("PUT", "/v1/traces".into()),
+        ("GET", "/v1/traces".into()),
+        ("OPTIONS", "/v1/count".into()),
+        ("DELETE", format!("/v1/traces/{id}")),
+        ("POST", format!("/v1/traces/{id}")),
+        ("PATCH", "/v1/mask".into()),
+    ] {
+        for (app, key, what) in [(&e.app, None, "keys, no key"), (&e.app, Some(k[0].as_str()), "keys, a key"), (&plain, None, "no keys")] {
+            let req = Request::builder().method(method).uri(&path).header("content-type", "application/json");
+            let (status, headers, body) = call(app, key, None, req, Body::from("{}")).await;
+            let text = String::from_utf8_lossy(&body);
+            assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{what}: {method} {path}: {text}");
+            assert!(headers.get("allow").is_some(), "{what}: {method} {path}: no Allow header");
+            assert!(!text.contains("auth.rs") && !text.contains("server bug"), "{what}: {text}");
+        }
+    }
+    // No route at all: 404 in both.
+    for (app, key) in [(&e.app, Some(k[0].as_str())), (&plain, None)] {
+        assert_eq!(call(app, key, None, Request::get("/v1/nothing"), Body::empty()).await.0, StatusCode::NOT_FOUND);
+    }
+    drop(plain);
+    Arc::try_unwrap(open).ok().unwrap().close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    e.finish();
+}

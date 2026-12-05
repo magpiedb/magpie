@@ -12,7 +12,7 @@ Magpie is not released yet (`docs/LAUNCH.md`). These limits are of the code of `
 - **No upgrade in place before release 1.** A build opens only a store of its own format version (13 today). A store of another version is refused, and nothing is changed. To move it: export with the old build, import with the new one. ([operations.md, "Upgrades"](operations.md#upgrades-and-the-store-version); `crates/core/src/door.rs`; D250, D251 in `docs/PLAN.md`.)
 - **No backup command.** Export and import, or stop the server and copy the folder; both were run for [operations.md, "Backup"](operations.md#backup). A copy of the folder while a writer runs is not tested.
 - **Threads and memory per open store.** 21 threads and about 7 MB before any write, 11 to 25 MB after small writes. On the test Mac the 293rd open store in one process failed (macOS stops a process at 6,144 threads). (`docs/FINDINGS.md` F25, `results/tenants-*.json`.)
-- **New data is searchable after the next commit**: the store commits every 0.5 s by default. On the test machine, with other builds running, a span sent over OTLP was found 1.1 to 1.2 s after its send (two runs while this guide was tested, 2026-12-04; not a benchmark).
+- **New data is searchable after the next commit**: the store commits 0.5 s after the first write that waits, and the commit itself takes time, more on a busy machine. On the test machine, with other builds running, a span sent over OTLP was found 1.1 to 1.2 s after its send (two runs while this guide was tested, 2026-12-04; not a benchmark).
 
 ## Queries
 

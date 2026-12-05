@@ -1467,7 +1467,16 @@ impl Store {
                 let in_field = |fld: &Field| -> Result<Box<dyn Query>> {
                     let which = [fs.input, fs.output].iter().position(|cut| cut == fld);
                     Ok(match which {
-                        Some(which) => Box::new(crate::scan::Scan { today: today(*fld)?, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone(), fast: fast.clone() }),
+                        Some(which) => {
+                            let today = today(*fld)?;
+                            // A `contains` or `prefix` of several pieces: its requirements, for the word limit and
+                            // the kept words (gate 5, expand.rs).
+                            let pattern = match (today.downcast_ref::<tantivy::query::RegexPhraseQuery>(), inside) {
+                                (Some(q), Some(inside)) => Some(std::sync::Arc::new(crate::expand::Pattern::new(&words, inside, q).map_err(Error::Index)?)),
+                                _ => None,
+                            };
+                            Box::new(crate::scan::Scan { today, which, fields: *fs, state: self.scan.clone(), every: scan, counts: self.owner_counts.clone(), fast: fast.clone(), pattern, ask: ask.clone() })
+                        }
                         None => today(*fld)?,
                     })
                 };
@@ -1580,7 +1589,7 @@ pub(crate) const MAX_PHRASE_POSITIONS: usize = 1 << 12;
 /// The words of a query text with their positions, in the order of the positions. The plain analyzer, never the
 /// analyzer of the field (`tokenizer::field_analyzer`): a query that ends with a word too long to index would get
 /// the end mark as its last word, and find only texts that end with such a word too.
-fn tokenize(text: &str) -> Vec<(usize, String)> {
+pub(crate) fn tokenize(text: &str) -> Vec<(usize, String)> {
     let mut a = crate::tokenizer::analyzer();
     let mut out = Vec::new();
     let mut ts = a.token_stream(text);

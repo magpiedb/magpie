@@ -1,0 +1,6 @@
+T32 on 67c3bd6 (the merge; D302 without the zstd context reserved), 2026-12-04
+the largest block of the dictionary: 4030 bytes; a zstd context: 95984 bytes
+thread 'the_decode_of_a_trace_id_is_reserved_with_its_context' (3951533) panicked at crates/core/tests/ids.rs:285:5:
+before the first TEXT the largest reservation is 7568 bytes: not the block (4030) and the zstd context (95984)
+test the_decode_of_a_trace_id_is_reserved_with_its_context ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 1.31s

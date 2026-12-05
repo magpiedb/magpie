@@ -1,0 +1,5 @@
+T33 (an owned read of the column of trace ids) on cef2d4c, before the fix of the review's M1, 2026-12-05
+thread 'an_owned_read_of_the_column_of_trace_ids_is_reserved' (10573332) panicked at crates/core/tests/ids_owned.rs:196:5:
+with a budget of 365678 bytes a column of 731357 was kept (its buffer: 731357 bytes)
+test an_owned_read_of_the_column_of_trace_ids_is_reserved ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.72s
