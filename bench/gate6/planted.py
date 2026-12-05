@@ -20,6 +20,7 @@ PLANTS = {
     'the median decides a straddling row': ("    return 'PASS' if all(good) else 'FAIL' if not any(good) else 'OPEN'", "    return 'PASS' if sorted(rs)[len(rs) // 2] <= line else 'FAIL'"),
     'a left-behind process is not a failure': ("    left = group_pids(p.pid)\n", "    left = []\n"),
     'the on side runs without the option': ("        e = {'MAGPIE_BENCH_PIECES': '1' if side == 'on' else '0'}", "        e = {'MAGPIE_BENCH_PIECES': '0'}"),
+    'a row takes the rounds of another row (prefix match)': ("if re.fullmatch(re.escape(stem) + r'r\\d+', p['pair_id'])]", "if p['pair_id'].startswith(stem)]"),
     'a changed manifest is accepted': ("        if not side.exists() or side.read_text().split()[0] != sha256_file(path):", "        if False:"),
 }
 bad = []

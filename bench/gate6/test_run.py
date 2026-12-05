@@ -310,6 +310,18 @@ class Plan(unittest.TestCase):
         self.assertIn('--oracle', k)
 
 
+class ReportRows(unittest.TestCase):
+    def test_a_row_takes_its_own_rounds_only(self):
+        m = {'groups': g6.Planner(plan_cfg(), '/work', 'run1').plan(), 'work': '/work'}
+        r = g6.Report.__new__(g6.Report)
+        r.m = m
+        for stem, n in [('D-real-swe-smith-', 5), ('D-real-swe-smith-full-history-', 5), ('B-real-lmcache-', 3), ('B-real-lmcache-new-', 3),
+                        ('H1-canonical-', 3), ('E1-small-', 3), ('E2-upserts-', 3), ('I1-bigtrace-plain-', 3), ('I1-bigtrace-repeated-history-', 3)]:
+            got = [p['pair_id'] for p in r.pairs(stem)]
+            self.assertEqual(len(got), n, (stem, got))
+            self.assertTrue(all(g[len(stem):].startswith('r') for g in got), (stem, got))
+
+
 class Verdicts(unittest.TestCase):
     def test_paired_rounds(self):
         self.assertEqual(g6.verdict([1.0, 1.1, 1.2], 1.2), 'PASS')

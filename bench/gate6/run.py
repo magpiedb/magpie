@@ -1024,8 +1024,10 @@ class Report:
                     self.cps[p['pair_id']] = read_json(f)
         self.rows, self.rules, self.lines = [], [], []
 
-    def pairs(self, prefix):
-        return [p for g in self.m['groups'] for p in g['pairs'] if p['pair_id'].startswith(prefix)]
+    def pairs(self, stem):
+        """The rounds of ONE row: pair ids `<stem>r<N>` exactly. A plain prefix also took other rows: `D-real-swe-smith-`
+        is the start of `D-real-swe-smith-full-history-r1`, `B-real-lmcache-` of `B-real-lmcache-new-r1` (seen in a dry run)."""
+        return [p for g in self.m['groups'] for p in g['pairs'] if re.fullmatch(re.escape(stem) + r'r\d+', p['pair_id'])]
 
     def rounds(self, prefix, metric):
         """One (off, on, ratio) per round of the pairs with this id prefix; None where a pair did not complete."""
@@ -1046,6 +1048,7 @@ class Report:
 
     def build(self):
         m, c = self.m, self.m['config']
+        small = 'small' if 'small' in c['profiles'] else c['profiles'][0]  # as the planner picks it for E and F
         sidecar = lambda name='store.ingest.json': (lambda p, cp, s: (side_file(m, p['pair_id'], s, name) or {}))
         # B: loads
         for prof in c['profiles']:
@@ -1132,12 +1135,12 @@ class Report:
                 self.rows.append({'row': f'C {prof} with pieces, {name}', 'value': n, 'rule': 'G6-SCAN (counts over all rounds)'})
         # E, F, G
         live = lambda pre: self.rounds(pre, lambda p, cp, s: sidecar()(p, cp, s).get('ingest_seconds'))
-        for pre, name in [('E1-', 'E live (small)'), ('F1-', 'F restart in the live load'), ('F2-', 'F restart in the bulk load')]:
+        for pre, name in [(f'E1-{small}-', 'E live (small)'), (f'F1-{small}-', 'F restart in the live load'), (f'F2-{small}-', 'F restart in the bulk load')]:
             rr = live(pre)
             self.rows.append({'row': name + ' seconds', 'rounds': [r[2] for r in rr], 'median_ratio': med([r[2] for r in rr]), 'off': med([r[0] for r in rr]), 'on': med([r[1] for r in rr]), 'unit': 's', 'rule': 'none (reported)'})
             pk = self.rounds(pre, lambda p, cp, s: (steps_of(cp, s, 'live') or steps_of(cp, s, 'ingest') or {}).get('peak_memory_footprint_bytes'))
             self.rows.append({'row': name + ' peak footprint', 'rounds': [r[2] for r in pk], 'median_ratio': med([r[2] for r in pk]), 'off': med([r[0] for r in pk]), 'on': med([r[1] for r in pk]), 'unit': 'bytes', 'rule': 'none (reported)'})
-        for pre, name in [('F1-', 'restart in the live load'), ('F2-', 'restart in the bulk load')]:
+        for pre, name in [(f'F1-{small}-', 'restart in the live load'), (f'F2-{small}-', 'restart in the bulk load')]:
             bpr = self.rounds(pre, lambda p, cp, s: ratio(((sidecar()(p, cp, s).get('snap') or {}).get('folder_file_bytes') or {}).get('bytes'), sidecar()(p, cp, s).get('raw_bytes')))
             self.rows.append({'row': f'G6-LOST-SHARING {name}: store bytes per raw byte', 'off': med([r[0] for r in bpr]), 'on': med([r[1] for r in bpr]), 'rounds': [r[2] for r in bpr], 'median_ratio': med([r[2] for r in bpr]), 'unit': 'bytes/byte', 'rule': 'G6-LOST-SHARING (measured, no line)'})
             def hours(p, cp, s):
@@ -1148,7 +1151,7 @@ class Report:
                     return None
             hw = self.rounds(pre, hours)
             self.rows.append({'row': f'G6-LOST-SHARING {name}: share of trace hours that end whole', 'off': med([r[0] for r in hw]), 'on': med([r[1] for r in hw]), 'rounds': [r[1] for r in hw], 'unit': 'share (on side per round)', 'rule': 'G6-LOST-SHARING (measured, no line)'})
-        up = self.rounds('E2-', lambda p, cp, s: ((side_file(m, p['pair_id'], s, 'upserts.json') or {}).get('seconds') or {}).get('total_open_to_close'))
+        up = self.rounds('E2-upserts-', lambda p, cp, s: ((side_file(m, p['pair_id'], s, 'upserts.json') or {}).get('seconds') or {}).get('total_open_to_close'))
         self.rows.append({'row': 'E upserts workload (open to close)', 'rounds': [r[2] for r in up], 'median_ratio': med([r[2] for r in up]), 'off': med([r[0] for r in up]), 'on': med([r[1] for r in up]), 'unit': 's', 'rule': 'none (reported)'})
         for prof in [x for x in ['small', 'real-lmcache'] if x in c['profiles']]:
             imp = lambda p, cp, s: next((read_json(f) for f in side_dir(m, p['pair_id'], s).glob('import-*.json')), None)
@@ -1167,26 +1170,27 @@ class Report:
             self.rows.append({'row': f'G {prof} core reimport pass 2 seconds (harness holds the input in memory)', 'rounds': [r[2] for r in re2], 'median_ratio': med([r[2] for r in re2]), 'off': med([r[0] for r in re2]), 'on': med([r[1] for r in re2]), 'unit': 's', 'rule': 'none (reported)'})
         # H
         seg = lambda pre: self.rounds(pre, lambda p, cp, s: ((side_file(m, p['pair_id'], s, 'segments.json') or {}).get('spans') or {}).get('depth_mean'))
-        canon = seg('H1-')
+        canon = seg('H1-canonical-')
         ons = [r[1] for r in canon]
         v = 'NOT RUN' if not ons or None in ons else ('PASS' if all(x <= 1.0 for x in ons) else 'FAIL')
         self.rules.append({'rule': 'G6-DEPTH', 'scope': 'H canonical 10 M, on side, spans.depth_mean' + (' (DRY: not 10 M spans)' if m['dry'] else ''), 'line': 1.0, 'verdict': v, 'rounds': ons,
                            'off_median': med([r[0] for r in canon]), 'on_median': med(ons), 'unit': 'segments per moment'})
-        for pre, name in [('H1-', 'canonical (1 thread)'), ('H2-', 'eight threads'), ('H3-', 'four threads'), ('H4-', 'interleaved, four threads')]:
+        for pre, name in [('H1-canonical-', 'canonical (1 thread)'), ('H2-threads8-', 'eight threads'), ('H3-threads4-', 'four threads'), ('H4-interleaved-', 'interleaved, four threads')]:
             rr = self.rounds(pre, lambda p, cp, s: (side_file(m, p['pair_id'], s, 'run.json') or {}).get('ingest_seconds'))
             d = seg(pre)
             mx = self.rounds(pre, lambda p, cp, s: ((side_file(m, p['pair_id'], s, 'segments.json') or {}).get('spans') or {}).get('depth_max'))
             self.rows.append({'row': f'H scale {name} load seconds', 'rounds': [r[2] for r in rr], 'median_ratio': med([r[2] for r in rr]), 'off': med([r[0] for r in rr]), 'on': med([r[1] for r in rr]), 'unit': 's', 'rule': 'none (reported)'})
             self.rows.append({'row': f'H scale {name} depth mean / max', 'off': f"{med([r[0] for r in d])} / {med([r[0] for r in mx])}", 'on': f"{med([r[1] for r in d])} / {med([r[1] for r in mx])}", 'rule': 'G6-DEPTH applies to the canonical row only'})
         for key, name in [('delete.json', 'delete --user user_0'), ('retention.json', 'retention')]:
-            rr = self.rounds('H1-', lambda p, cp, s, key=key: (steps_of(cp, s, key.split('.')[0]) or {}).get('real_seconds'))
+            rr = self.rounds('H1-canonical-', lambda p, cp, s, key=key: (steps_of(cp, s, key.split('.')[0]) or {}).get('real_seconds'))
             self.rows.append({'row': f'H {name} process seconds', 'rounds': [r[2] for r in rr], 'median_ratio': med([r[2] for r in rr]), 'off': med([r[0] for r in rr]), 'on': med([r[1] for r in rr]), 'unit': 's', 'rule': 'none (reported)'})
         # I
         for wl in ['plain', 'repeated-history']:
             rr = self.rounds(f'I1-bigtrace-{wl}-', lambda p, cp, s: (steps_of(cp, s, 'bigtrace') or {}).get('real_seconds'))
             self.rows.append({'row': f'I bigtrace {wl} (all steps, process seconds)', 'rounds': [r[2] for r in rr], 'median_ratio': med([r[2] for r in rr]), 'off': med([r[0] for r in rr]), 'on': med([r[1] for r in rr]), 'unit': 's', 'rule': 'none (reported)'})
         # proofs that are not this runner's
-        self.rules.append({'rule': 'G6-BUDGET', 'scope': 'W/R/S allocator ledger', 'verdict': 'BLOCKED', 'note': BLOCKED[4]['blocker']})
+        budget = next(b['blocker'] for b in m['blocked'] if 'G6-BUDGET' in b['row'])
+        self.rules.append({'rule': 'G6-BUDGET', 'scope': 'W/R/S allocator ledger', 'verdict': 'BLOCKED', 'note': budget})
         # correctness and coverage
         planned = [p['pair_id'] for g in m['groups'] for p in g['pairs']]
         done = [p for p in planned if self.cps.get(p, {}).get('ok')]
