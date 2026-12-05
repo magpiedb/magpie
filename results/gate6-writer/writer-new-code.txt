@@ -1,0 +1,45 @@
+warning: field `publish` is never read
+  --> crates/core/src/load.rs:95:9
+   |
+83 | pub(crate) struct Loaded {
+   |                   ------ field in this struct
+...
+95 |     pub publish: usize,
+   |         ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (lib) generated 1 warning
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+    Finished `release` profile [optimized] target(s) in 3.33s
+     Running tests/gate6_writer.rs (/tmp/g6w-target/release/deps/gate6_writer-e89dae9d37b18786)
+
+running 5 tests
+test a_tiny_budget_holds_and_answers_the_same ... tiny: W high 351368 of 393216, words high 65536, notes [0, 0, 3, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], refusals [0, 0, 0, 0, 0, 0, 0], recorder over -2288 peak 267725
+
+thread 'a_tiny_budget_holds_and_answers_the_same' (4075001) panicked at crates/core/tests/gate6_writer.rs:488:5:
+texts own, tables stopped, the cache emptied, traces evicted for room: [0, 0, 3, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test f69_an_error_keeps_no_cache ... after the error the writer thread holds 3.5 MB more than before the write (at its most 14.2 MB)
+ok
+test f69_many_pieces_with_few_words ... a text of 1200188 bytes has 4490 pieces
+f69-many pieces false: writer thread 5.4 MB at its most, process 279.3 MB, W high Some(0), words high Some(0), over -9223372036854775808, late 0, notes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], export (14958709993537911820, 100, 240056858), counts [100, 100, 100, 0]
+f69-many pieces true: writer thread 150.6 MB at its most, process 541.7 MB, W high Some(133472462), words high Some(16777118), over -2288, late 0, notes [0, 0, 0, 0, 9, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0], export (14958709993537911820, 100, 240056858), counts [100, 100, 100, 0]
+ok
+test f69_one_text_of_five_million_words ... f69-one pieces false: writer thread 5.1 MB at its most, process 1249.4 MB, W high Some(0), words high Some(0), over -9223372036854775808, late 0, notes [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], export (12154957256718282937, 1, 60000337), counts [0, 0, 1, 0]
+f69-one pieces true: writer thread 163.9 MB at its most, process 1301.2 MB, W high Some(24653380), words high Some(16768004), over -2288, late 0, notes [0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], export (12154957256718282937, 1, 60000337), counts [0, 0, 1, 0]
+ok
+test pressure_at_every_reserve_point ... the workload asks W 2100 times; refusals at 189 places, once and from there on
+the counts of the budget over all runs: [281, 7910, 49, 11, 35, 46, 1387, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+ok
+
+failures:
+
+failures:
+    a_tiny_budget_holds_and_answers_the_same
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 410.38s
+
+error: test failed, to rerun pass `-p magpiedb --test gate6_writer`
+exit=101

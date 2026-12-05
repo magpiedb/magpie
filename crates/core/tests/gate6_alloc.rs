@@ -144,17 +144,21 @@ fn a_refused_growth_changes_nothing() {
 #[test]
 fn a_buffer_near_its_limit_grows_by_steps() {
     let _one = one();
-    // BVec: room for a buffer of 2 MiB and one of 3 MiB together (5 MiB), not for one of 4 MiB next to it.
+    // Made outside the phase: the accounts, the record of the growths and the part of text. The buffers here are
+    // charged exactly (no slack of a block's rounding), so any block of the test's own would be bytes over.
     let acc = Account::new("steps", Phase::Test, 5 << 20);
+    let acc_s = Account::new("steps-s", Phase::Test, 5 << 20);
+    let mut made = Vec::with_capacity(16); // never grows: the test stops at 9
+    let part = "w".repeat(64);
     let _p = pm::enter(Phase::Test);
     mark();
+    // BVec: room for a buffer of 2 MiB and one of 3 MiB together (5 MiB), not for one of 4 MiB next to it.
     let mut v: BVec<u64> = BVec::new(&acc);
     v.room((2 << 20) / 8, Why::Test).unwrap();
     assert_eq!(v.capacity(), (2 << 20) / 8);
     while v.len() < v.capacity() {
         v.push(v.len() as u64);
     }
-    let mut made = Vec::new();
     loop {
         let cap = v.capacity();
         if v.room(1, Why::Test).is_err() {
@@ -174,8 +178,7 @@ fn a_buffer_near_its_limit_grows_by_steps() {
     drop(v);
 
     // BString: the same, in parts of 64 bytes.
-    let acc = Account::new("steps-s", Phase::Test, 5 << 20);
-    let part = "w".repeat(64);
+    let acc = acc_s;
     let mut s = BString::new(&acc);
     s.room(2 << 20, Why::Test).unwrap();
     let start = s.capacity();
@@ -225,7 +228,7 @@ fn an_insert_of_a_key_it_has_does_not_grow_a_full_map() {
         assert_eq!(old, Some([0; 224]), "forced {forced}: the old value comes back");
         assert_eq!(m.get_mut(&3).map(|v| v[0]), Some(1), "forced {forced}: the new value is in");
         assert_eq!(m.len(), cap);
-        assert_reserved_first(&format!("an insert of a key it has (forced {forced})"));
+        assert_reserved_first(if forced { "an insert of a key it has (forced)" } else { "an insert of a key it has" });
     }
 }
 

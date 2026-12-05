@@ -1,0 +1,29 @@
+warning: field `publish` is never read
+  --> crates/core/src/load.rs:95:9
+   |
+83 | pub(crate) struct Loaded {
+   |                   ------ field in this struct
+...
+95 |     pub publish: usize,
+   |         ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (lib) generated 1 warning
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+    Finished `release` profile [optimized] target(s) in 28.80s
+     Running unittests src/lib.rs (/tmp/g6w-target/release/deps/magpiedb-8cae15686998dcf5)
+
+running 7 tests
+test piece_memory::tests::sizes_are_upper_bounds_of_their_layouts ... ok
+test piece_memory::tests::a_refusal_above_leaves_nothing_below ... ok
+test plan::tests::a_missing_entry_below_the_stop_place_is_a_doubt ... ok
+test plan::tests::a_full_cache_is_emptied ... ok
+test plan::tests::failed_keep_has_no_side_effects ... ok
+test plan::tests::the_layout_of_a_table ... ok
+the_plan_is_the_reference saw [236, 578, 342, 342, 842, 7, 1082, 184, 86, 0]
+test plan::tests::the_plan_is_the_reference ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 99 filtered out; finished in 0.48s
+
+exit=0

@@ -1,0 +1,257 @@
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+warning: field `publish` is never read
+  --> crates/core/src/load.rs:95:9
+   |
+83 | pub(crate) struct Loaded {
+   |                   ------ field in this struct
+...
+95 |     pub publish: usize,
+   |         ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling magpie-s3 v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/s3)
+   Compiling magpie-server v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/server)
+warning: `magpiedb` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 1m 13s
+     Running unittests src/lib.rs (/tmp/g6w-target/release/deps/magpie_server-b5b6b2bffcbfc242)
+
+running 29 tests
+test auth::tests::a_new_key_is_found_and_the_file_is_checked ... ok
+test auth::tests::a_route_with_no_right_is_refused ... ok
+test auth::tests::same_compares_all_bytes ... ok
+test budget::tests::json_counts_objects_outside_strings ... ok
+test budget::tests::the_walk_counts_what_the_decoder_makes ... ok
+test genai::tests::a_json_string_is_read_as_it_is ... ok
+test genai::tests::agent_span_tokens_are_not_counted_twice ... ok
+test genai::tests::any_value_kinds ... ok
+test genai::tests::chat_span_with_current_conventions ... ok
+test genai::tests::failing_tool_call_with_exception_event ... ok
+test genai::tests::older_genai_names ... ok
+test genai::tests::openinference ... ok
+test genai::tests::plain_otel_spans ... ok
+test genai::tests::prompts_in_events ... ok
+test genai::tests::refused_spans ... ok
+test genai::tests::status_message_wins_and_ok_status_is_not_an_error ... ok
+test genai::tests::usage_names_of_other_instrumentations ... ok
+test genai::tests::usage_of_the_current_conventions ... ok
+test genai::tests::usage_that_is_not_taken ... ok
+test genai::tests::usage_with_the_parts_left_out_of_the_counts ... ok
+test genai::tests::vercel_ai_sdk ... ok
+test import::langsmith::tests::the_json_text_of_a_run_is_read_as_it_is ... ok
+test import::sort::tests::a_trace_id_too_long_for_its_length_field_is_refused ... ok
+test api::tests::an_export_runs_as_fast_as_its_client_reads ... ok
+test import::tests::times ... ok
+test redact::tests::engine_messages_by_their_shape ... ok
+test redact::tests::json_keeps_the_kind_and_the_place_only ... ok
+test tests::decodes_share_the_ingest_memory ... ok
+test import::sort::tests::many_runs_come_back_in_order ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.16s
+
+     Running unittests src/main.rs (/tmp/g6w-target/release/deps/magpie_server-ed9a0301b7ab4d4c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/auth.rs (/tmp/g6w-target/release/deps/auth-09ada7d1754d4c8b)
+
+running 6 tests
+test grpc_takes_the_key_from_metadata ... ok
+test a_key_reads_and_writes_only_its_own_tenant ... ok
+test no_key_or_a_wrong_key_is_401_and_a_missing_right_is_403 ... ok
+test the_key_file_is_read_again ... ok
+test one_store_takes_keys_of_tenant_default ... ok
+test tls_on_both_ports ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.01s
+
+     Running tests/budget_alloc.rs (/tmp/g6w-target/release/deps/budget_alloc-e19d8475f149b929)
+
+running 1 test
+test the_json_count_is_not_below_the_decode ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.07s
+
+     Running tests/compat.rs (/tmp/g6w-target/release/deps/compat-192e5aa73a541a9d)
+
+running 2 tests
+test a_tenant_of_a_later_build_gets_503_and_keeps_its_bytes ... ok
+test a_server_refuses_a_store_of_a_later_build_and_changes_nothing ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.43s
+
+     Running tests/deep.rs (/tmp/g6w-target/release/deps/deep-d549bb09efeea57f)
+
+running 4 tests
+test a_very_deep_body_of_the_json_api_is_an_error_and_the_server_goes_on ... ok
+test a_very_deep_grpc_export_is_an_error_and_the_server_goes_on ... ok
+test a_very_deep_line_of_an_import_is_refused_and_the_import_goes_on ... ok
+test a_very_deep_otlp_body_is_an_error_and_the_server_goes_on ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 62.95s
+
+     Running tests/deletes.rs (/tmp/g6w-target/release/deps/deletes-322cf9ee052df160)
+
+running 1 test
+test deletes_need_the_write_right_stay_in_the_tenant_and_answer_after_the_commit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.65s
+
+     Running tests/examples.rs (/tmp/g6w-target/release/deps/examples-bb99940020674ac3)
+
+running 1 test
+test query_examples ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.35s
+
+     Running tests/export.rs (/tmp/g6w-target/release/deps/export-a5769df9a74f7f18)
+
+running 1 test
+test light_list_one_span_and_export ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.08s
+
+     Running tests/hardening.rs (/tmp/g6w-target/release/deps/hardening-c79faddc9f45d241)
+
+running 32 tests
+test a_field_of_one_message_that_comes_twice_is_refused ... ok
+test a_json_write_needs_the_json_content_type ... ok
+test a_number_of_an_import_line_does_not_come_back ... ok
+test a_list_over_the_cap_is_refused_before_its_decode ... ok
+test a_port_taken_before_the_bind_does_not_stop_the_start ... ok
+test a_rebound_host_name_is_refused_with_no_keys ... ok
+test a_refused_tenant_header_is_not_quoted ... ok
+test a_request_that_decodes_to_much_is_refused_before_its_decode ... ok
+test a_page_of_another_site_cannot_write ... ok
+test a_write_takes_its_place_before_its_body_is_read ... ok
+test a_small_request_that_maps_to_much_is_refused ... ok
+test an_error_never_quotes_the_request ... ok
+test an_import_line_that_decodes_to_much_is_skipped ... ok
+test an_export_in_progress_outlives_the_connection_age ... ok
+test an_import_problem_never_quotes_the_line ... ok
+test an_ip_address_passes_the_host_check_and_keys_turn_it_off ... ok
+test an_ordinary_json_batch_near_the_body_limit_is_taken ... ok
+test an_otlp_line_of_an_import_is_measured_too ... ok
+test an_oversized_grpc_message_is_resource_exhausted ... ok
+test grpc_checks_the_key_and_takes_a_place_before_it_decodes ... ok
+test connections_over_the_cap_wait ... ok
+test http_refuses_a_write_with_no_key_before_its_body ... ok
+test json_spans_are_counted_before_the_decode ... ok
+test no_value_comes_back_in_a_query_error_or_a_grpc_status ... ok
+test slow_and_idle_grpc_clients_are_cut_off ... ok
+test the_allocator_keeps_a_freed_long_list ... ignored
+test slow_and_idle_http_clients_are_cut_off ... ok
+test the_array_form_of_a_struct_is_refused_before_its_decode ... ok
+test the_json_count_holds_for_nested_values_scores_and_other_spans ... ok
+test the_grpc_door_refuses_a_page_of_another_site ... ok
+test too_many_spans_in_one_request_are_refused ... ok
+test the_list_cap_holds_for_imports_and_the_json_api ... ok
+
+test result: ok. 31 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 36.68s
+
+     Running tests/import.rs (/tmp/g6w-target/release/deps/import-e643292cfa688ccf)
+
+running 10 tests
+test a_langsmith_run ... ok
+test a_langsmith_run_with_a_reserved_key ... ok
+test a_killed_import_is_run_again ... ok
+test an_import_into_a_store_with_data_replaces_and_adds ... ok
+test an_otlp_file_gives_the_spans_of_live_ingest ... ok
+test a_shuffled_export_comes_back_the_same_and_in_time_order ... ok
+test the_command ... ok
+test bad_lines_are_skipped_counted_and_named ... ok
+test the_command_stops_on_a_signal ... ok
+test the_same_span_twice_and_the_same_file_twice ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 40.69s
+
+     Running tests/mask.rs (/tmp/g6w-target/release/deps/mask-159f1994ce8c9d0e)
+
+running 4 tests
+test a_wrong_policy_stops_the_start ... ok
+test mask_test_prints_the_masked_text_and_the_counts ... ok
+test otlp_in_with_a_mask_then_the_api_cannot_find_the_secret ... ok
+test import_with_a_mask ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.44s
+
+     Running tests/s3.rs (/tmp/g6w-target/release/deps/s3-31b501f2def63649)
+
+running 13 tests (magpie-server --s3 against a local MinIO)
+test prepare_changes_nothing_for_a_store_it_refuses ... SKIPPED
+test restore_refuses_before_the_first_byte ... SKIPPED
+test a_reader_keeps_its_manifest_and_says_why ... SKIPPED
+test a_restore_keeps_its_mark_until_the_store_is_whole ... SKIPPED
+test a_download_needs_the_folder ... SKIPPED
+test writer_and_reader_agree ... SKIPPED
+test killed_writer_restarts_from_bucket ... SKIPPED
+test second_writer_is_refused_then_takes_over ... SKIPPED
+test a_folder_and_its_bucket ... SKIPPED
+test gc_and_a_slow_reader ... SKIPPED
+test cache_stays_under_its_limit ... SKIPPED
+test cold_queries_count_requests ... SKIPPED
+test crash_loop ... SKIPPED
+
+test result: SKIPPED. 0 passed; 0 failed; 13 skipped: no MinIO binary. Set MINIO_BIN=<path> (how to get it: crates/server/README.md, "S3").
+
+     Running tests/scripts.rs (/tmp/g6w-target/release/deps/scripts-4753b0b8adb6e58d)
+
+running 2 tests
+test demo_stops_and_cleans_up_when_a_live_run_fails ... ok
+test send_trace_exits_nonzero_when_a_run_is_not_accepted ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.97s
+
+     Running tests/server.rs (/tmp/g6w-target/release/deps/server-db466ef320c8d534)
+
+running 9 tests
+test a_reserved_json_key_is_a_plain_key ... ok
+test a_filter_nested_too_deep_gets_400 ... ok
+test a_score_whose_value_is_an_object_is_refused ... ok
+test a_value_nested_too_deep_gets_400 ... ok
+test bad_input_gets_an_error_not_a_crash ... ok
+test otlp_grpc_with_gzip ... ok
+test otlp_json_gzip_partial_success_and_retry ... ok
+test otlp_protobuf_then_every_query ... ok
+test store_that_cannot_write_gets_503 ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.03s
+
+     Running tests/tenants.rs (/tmp/g6w-target/release/deps/tenants-f0c75920ff5cd7c9)
+
+running 5 tests
+test grpc_names_the_tenant_in_metadata ... ok
+test requests_must_name_a_valid_tenant ... ok
+test a_tenant_sees_only_its_own_data ... ok
+test retention_reaches_tenants_with_no_requests ... ok
+test stores_close_at_the_limit_and_when_idle ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.96s
+
+     Running tests/ui.rs (/tmp/g6w-target/release/deps/ui-a3617bb5b4b243e5)
+
+running 6 tests
+test every_file_has_its_type_and_the_security_headers ... ok
+test every_ui_answer_has_the_security_headers ... ok
+test the_binary_serves_the_viewer_unless_no_ui ... ok
+test storage_of_a_tenant ... ok
+test the_files_are_public_and_the_api_still_needs_a_key ... ok
+test without_the_viewer_there_is_no_page ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.19s
+
+     Running tests/usage.rs (/tmp/g6w-target/release/deps/usage-91246c31e26c636e)
+
+running 1 test
+test cost_from_a_price_file_and_usage_in_every_answer ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.73s
+
+   Doc-tests magpie_server
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
