@@ -7,7 +7,7 @@ case "$VARIANT" in gin|gin-stored) ;; *) echo "unknown variant $VARIANT" >&2; ex
 case "$PROFILE" in ''|*[!A-Za-z0-9_-]*) echo "bad profile $PROFILE" >&2; exit 1 ;; esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lane.sh"
-IMAGE=${POSTGRES_IMAGE:-postgres:18.7}
+IMAGE=${POSTGRES_IMAGE:-postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328}
 MIB=$(lane_mib)
 export IMAGE
 

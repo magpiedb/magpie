@@ -117,7 +117,7 @@ fn lazy(prefix: &str, cache: &Path, local: &Path, block_kb: u64) -> Res<Value> {
     let (want, _) = store_answers(&Store::open(local, read_only())?)?;
     // Cold: a new cache dir.
     let t0 = Instant::now();
-    let r = Reader::open(&bucket(prefix)?, cache, ReaderOptions { block_bytes: block_kb << 10, cache_bytes: u64::MAX })?;
+    let r = Reader::open(&bucket(prefix)?, cache, ReaderOptions { block_bytes: block_kb << 10, cache_bytes: u64::MAX, ..Default::default() })?;
     let store = r.store()?; // every segment is open now
     let open_ms = ms(t0);
     let (r_open, b_open) = r.counters();
@@ -401,7 +401,11 @@ fn main() {
             }
         }
         Err(e) => {
-            eprintln!("error: {e}");
+            // A request that this tool sends by itself: only the safe parts of the service's error (`redact`).
+            match e.downcast_ref::<object_store::Error>() {
+                Some(of_service) => eprintln!("error: {}", magpie_s3::redact::s3("request", of_service)),
+                None => eprintln!("error: {e}"),
+            }
             std::process::exit(2);
         }
     }

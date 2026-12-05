@@ -1,0 +1,5 @@
+T29 on 48cc63c (the code of c3e9281: the column of trace ids opened for each call), 2026-12-04
+test the_trace_id_column_is_kept ... FAILED
+thread 'the_trace_id_column_is_kept' (91257519) panicked at crates/core/tests/ids.rs:146:9:
+Filter { text: Some(Phrase("cw5 cw6")), error_text: None, trace_id: None, kind: None, model: None, user_id: Some("u"), session_id: None, name: None, service: None, environment: None, tag: None, has_error: None, from: None, to: None, root_only: false, attributes: [], and: [], or: None, not: None }: a warm call paid the column of trace ids again: [("Directory", 32768), ("ColumnOpen", 578), ("Blocks", 3488)]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s

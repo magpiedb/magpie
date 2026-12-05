@@ -2,6 +2,10 @@
 //! column allocates almost nothing (it reads bytes of the file, it never opens the column), and what the open of the
 //! column allocates is at most the estimate of the preflight, for each cardinality and codec. The allocator counts
 //! every byte of the process, so this file has one test only.
+//!
+//! Gate 4c, D302: the same for the column `trace_id` (a dictionary of sstable version 3 and a column of ordinals),
+//! in segments of 1 to 100,000 trace ids: what its open (and the walk of its dictionary's blocks) allocates is at most
+//! the estimate, and the part of it that is not the column of ordinals does not grow with the ids.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::AtomicUsize;
@@ -12,10 +16,21 @@ use magpiedb::*;
 struct Counting;
 static TOTAL: AtomicUsize = AtomicUsize::new(0);
 
+thread_local! {
+    /// On while `allocated_by` measures on this thread: only this thread's allocations count. The store's other
+    /// threads (its writer, merges, the reader's reload) allocate at any moment, and a count of the whole process
+    /// varied by up to 4 KB between three opens of one column after the merge with gate 4 (2026-12-04).
+    static ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn counted() -> bool {
+    ON.try_with(|c| c.get()).unwrap_or(false)
+}
+
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let p = unsafe { System.alloc(layout) };
-        if !p.is_null() {
+        if !p.is_null() && counted() {
             TOTAL.fetch_add(layout.size(), Relaxed);
         }
         p
@@ -25,7 +40,7 @@ unsafe impl GlobalAlloc for Counting {
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let p = unsafe { System.realloc(ptr, layout, new_size) };
-        if !p.is_null() && new_size > layout.size() {
+        if !p.is_null() && new_size > layout.size() && counted() {
             TOTAL.fetch_add(new_size - layout.size(), Relaxed);
         }
         p
@@ -35,10 +50,13 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// Every byte allocated while `f` runs (a conservative bound of the peak).
+/// Every byte that THIS thread allocates while `f` runs (a conservative bound of the peak; the preflight and the open
+/// run on the calling thread).
 fn allocated_by<T>(f: impl FnOnce() -> T) -> (T, usize) {
     let start = TOTAL.load(Relaxed);
+    ON.with(|c| c.set(true));
     let out = f();
+    ON.with(|c| c.set(false));
     (out, TOTAL.load(Relaxed) - start)
 }
 
@@ -85,6 +103,15 @@ fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
     // over the constants.
     st.write((0..50_000i64).map(|i| sp(&format!("j{}", i / 100), &format!("s{i}"), 50_000 + i * 1_000 + (i * 7_919) % 997, "few", i % 3 == 0)).collect::<Vec<_>>())?;
     st.commit()?;
+    // D302: segments of 1,000 and of 100,000 trace ids (one span each), long and with no shared prefix: both
+    // dictionaries have an index (more than one block).
+    for n in [1_000u64, 100_000] {
+        st.write((0..n).map(|i| {
+            let h = (i + 1 + n).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            sp(&format!("{h:016x}{:016x}", h.rotate_left(29) ^ 0x5A5A), "s", 60_000_000 + (n + i) as i64, "few", false)
+        }).collect::<Vec<_>>())?;
+        st.commit()?;
+    }
     let looks = testing::preflight(&st)?;
     if std::env::var("T22_PRINT").is_ok() {
         for l in &looks {
@@ -100,15 +127,54 @@ fn the_preflight_and_the_open_of_a_kept_column() -> Result<()> {
             let (res, pre) = allocated_by(|| probe.look());
             let Ok(bytes) = res else { panic!("segment {seg} {name}: the preflight declined a column of this build") };
             assert!(pre <= testing::LOOK_BYTES, "segment {seg} {name}: the preflight allocated {pre} bytes, over its reservation {} (it must not open the column)", testing::LOOK_BYTES);
-            let (res, used) = allocated_by(|| probe.open());
-            res?;
+            // Three opens of one handle, each counted on this thread only: each must fit its estimate.
+            let mut opens = Vec::new();
+            for _ in 0..3 {
+                let (res, used) = allocated_by(|| probe.open());
+                res?;
+                opens.push(used);
+            }
+            let used = *opens.iter().max().expect("three opens");
             if std::env::var("T22_PRINT").is_ok() {
-                eprintln!("segment {seg} {name}: preflight {pre}, open {used}, estimate {bytes}");
+                eprintln!("segment {seg} {name}: preflight {pre}, open {used} (three opens: {opens:?}), estimate {bytes}");
             }
             assert!(used <= bytes, "segment {seg} {name}: the open allocated {used} bytes, over its estimate {bytes}");
             checked += 1;
         }
     }
+    // D302: the column of trace ids of each segment: (its terms, what its open allocated, its estimate).
+    let mut ids = Vec::new();
+    for seg in 0..segments {
+        let mut probe = testing::probe_ids(&st, seg);
+        let terms = probe.terms()?;
+        let (res, pre) = allocated_by(|| probe.look());
+        let Ok(bytes) = res else { panic!("segment {seg}: the preflight declined the column of trace ids") };
+        assert!(pre <= testing::LOOK_BYTES, "segment {seg} trace_id: the preflight allocated {pre} bytes, over its reservation {}", testing::LOOK_BYTES);
+        // Three opens of one handle, each counted on this thread only (a count of the whole process once saw 5,808
+        // bytes for an open of 368: a merge thread): each must fit the estimate.
+        let mut opens = Vec::new();
+        for _ in 0..3 {
+            let (res, used) = allocated_by(|| probe.open());
+            opens.push((used, res?.1));
+        }
+        let (used, blocks) = *opens.iter().max().expect("three opens");
+        // The walk is charged by the blocks that the index counts and stopped there (D302, the review of `cef2d4c`,
+        // M2): the index counts every block the walk finds.
+        assert_eq!(probe.index_blocks(), blocks, "segment {seg} trace_id ({terms} ids): the index counts {} blocks, the walk finds {blocks}", probe.index_blocks());
+        if std::env::var("T22_PRINT").is_ok() {
+            eprintln!("segment {seg} trace_id: {terms} ids, {blocks} blocks ({} by the index): preflight {pre}, open {used} (three opens: {:?}), estimate {bytes}", probe.index_blocks(), opens.iter().map(|x| x.0).collect::<Vec<_>>());
+        }
+        assert!(used <= bytes, "segment {seg} trace_id ({terms} ids): the open allocated {used} bytes, over its estimate {bytes}");
+        ids.push((terms, used, bytes, blocks));
+    }
+    assert!(ids.iter().any(|x| x.0 == 1) && ids.iter().any(|x| x.0 >= 100_000), "1 to 100,000 trace ids were checked: {ids:?}");
+    // The dictionary's share of the open does not grow with its ids (only the estimate of the column of ordinals
+    // may): from 1,000 to 100,000 ids, both with an index. (A dictionary of one block has no index, a few bytes less.)
+    let indexed: Vec<_> = ids.iter().filter(|x| x.3 > 1).collect();
+    let fewest = **indexed.iter().min_by_key(|x| x.0).expect("an indexed dictionary");
+    let most = **indexed.iter().max_by_key(|x| x.0).expect("an indexed dictionary");
+    assert!(fewest.0 <= 1_000 && most.0 >= 100_000, "{ids:?}");
+    assert!(most.1 <= fewest.1 + (most.2 - fewest.2), "the open grows with the ids: {fewest:?} {most:?}");
     for (_, _, look) in &looks {
         let (_, _, codec, card) = look.expect("no kept column of this build is declined");
         codecs.insert(codec);

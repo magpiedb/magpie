@@ -1,0 +1,31 @@
+# The S3 test list on the merge of the branch with main ed36fa5 (the user-review fixes), with two tests fixed, against a MinIO that the test starts. 2026-12-05.
+# Made by: MINIO_BIN=<minio> S3_TESTS=require S3_CRASH_KILLS=20 cargo test --release -p magpie-server --test s3
+# Counts only; made-up data. No time here is a result.
+running 25 tests (magpie-server --s3 against a local MinIO)
+test prepare_changes_nothing_for_a_store_it_refuses ... ok {"refused":5}
+test restore_refuses_before_the_first_byte ... ok {}
+test a_reader_keeps_its_manifest_and_says_why ... ok {"spans":3}
+test a_restore_keeps_its_mark_until_the_store_is_whole ... ok {"steps":11}
+test a_download_needs_the_folder ... ok {"spans_in_the_download":52}
+test writer_and_reader_agree ... ok {"cursorPagesChecked":2,"deleteFiles":188,"gcRuns":61,"manifests":75,"manifestsAudited":74,"objectsNamed":836,"readerStatesSeen":17,"store":{"spans":721,"traces":177,"tracesReadWhole":177},"uploads":75,"writes":425}
+test killed_writer_restarts_from_bucket ... ok {"accepted":190,"inNewestManifest":163,"lost":27,"reportedUploadedBeforeKill":163,"store":{"spans":288,"traces":73,"tracesReadWhole":73}}
+test second_writer_is_refused_then_takes_over ... ok {"epochs":[1,2],"leaseRenewalsWhileIdle":3,"writes":100}
+test a_folder_and_its_bucket ... ok {"store":{"spans":196,"traces":49,"tracesReadWhole":49},"writes":120}
+test gc_and_a_slow_reader ... ok {"answersOfHeldManifest":0,"answersOfNewestManifest":72,"filesOfHeldManifest":25,"gcDeletedFiles":3239,"gcDeletedManifests":406,"heldManifest":7,"manifestsLeft":5,"queries":72,"readerNotFound":1,"readerRetries":1}
+test cache_stays_under_its_limit ... ok {"blockBytes":16384,"evictedBlocks":553,"fetchedBytes":9793995,"limitBytes":1048576,"looksAtTheFolder":4628,"mostBytesInCacheDir":1048627,"searchesCompared":120,"store":{"spans":2072,"traces":600,"tracesReadWhole":600}}
+test cold_queries_count_requests ... ok {"fetchedBytesAtTheEnd":8619880,"open":{"bytes":1017704,"requests":27},"queries":10,"requestsOfAllFirstRuns":9,"storeBytes":10772211}
+test crash_loop ... ok {"acceptedWritesLostWithTheDisk":220,"kills":20,"roundsWhereTheStoreGrew":20,"writesInTheStoreAtTheEnd":868}
+test a_prefix_with_special_characters ... ok {"manifestsOfTheFirst":13,"prefixes":["s02/team%prod","s02/with space","s02/café-世界","s02/a#b?c&d=e+f","s02/q[1]{2}~^`|\"<>*\\x","s02/100%25","s02/..x/.y"]}
+test a_reader_that_refreshes_too_slowly_does_not_start ... ok {"refused":1,"saidTooSlow":1}
+test a_big_file_goes_up_in_parts ... ok {"filesAbove10MiB":3,"largestFileBytes":40101073,"spans":512,"storeBytes":78159349,"textMb":32,"writerRequests":{"delete":0,"deleteBatches":1,"failed":1,"get":2,"head":0,"list":2,"multipartCalls":6,"multipartParts":8,"other":0,"put":19}}
+test a_lost_answer_of_the_same_manifest_is_found ... ok {"lostAnswers":2,"writes":22}
+test a_lost_answer_is_not_an_upload ... ok {"manifestOfTheLostAnswer":5,"store":{"spans":66,"traces":19,"tracesReadWhole":19},"writes":32}
+test a_lost_renewal_is_not_an_upload ... ok {"manifestOfTheLostRenewal":3}
+test a_stop_after_a_lost_answer_says_what_is_in_the_bucket ... ok [{"finish":false,"gate":true,"inTheBucket":2,"reported":2},{"finish":true,"gate":false,"inTheBucket":3,"reported":3}]
+test a_lost_answer_of_the_start_check ... ok [{"case":"first-lost","testObjectsLeft":0},{"case":"first-500","testObjectsLeft":0},{"case":"second-lost","testObjectsLeft":0},{"case":"delete-refused","testObjectsLeft":1},{"case":"claim-0","epoch":2},{"case":"claim-1","epoch":3}]
+test a_slow_bucket_does_not_pile_up_open_files ... ok {"commitsWhileSlow":40,"filesOfTheStore":91,"moreOpenFiles":103}
+test a_writer_cut_off_from_the_bucket ... ok {"acceptedWhileCutOff":10,"inTheBucket":20,"notUploadedForMs":3699}
+test an_error_of_the_service_shows_no_url_and_no_key_id ... ok {"shown":["S3 request failed (PUT seg): no permission, HTTP 403 SignatureDoesNotMatch","S3 request failed (PUT manifest): an error answer, HTTP 400 ExpiredToken","cleanup: S3 request failed (LIST seg): no permission, HTTP 403 InvalidAccessKeyId"]}
+test every_request_is_counted ... ok {"delete":0,"deleteBatches":7,"failed":3,"get":6,"head":0,"list":16,"multipartCalls":0,"multipartParts":0,"other":0,"put":80}
+requests to the S3 service, each try counted (a killed server: up to the last look at its status): 31868 billed; {"delete":0,"deleteBatches":538,"failed":275,"get":4431,"head":0,"list":17884,"multipartCalls":6,"multipartParts":8,"other":0,"put":9539}
+test result: ok. 25 passed; 0 failed

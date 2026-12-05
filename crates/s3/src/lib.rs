@@ -17,14 +17,21 @@
 //! ```
 //!
 //! The write log is not in the bucket: a writer that loses its disk loses the writes after its last manifest.
+//!
+//! An error of the S3 service is cut down to its safe parts where it enters this crate (`redact`): no text of
+//! this crate holds a request URL, an answer body or a credential id. Every request is counted where it leaves
+//! the process (`wire`).
 
 mod reader;
+pub mod redact;
+pub mod wire;
 mod writer;
 
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::TryStreamExt;
 use magpiedb::CommitPoint;
@@ -34,11 +41,21 @@ use object_store::{ObjectStore, ObjectStoreExt, PutMode, PutOptions};
 use serde::{Deserialize, Serialize};
 
 pub use reader::{Reader, ReaderOptions};
+pub use redact::S3Failure;
+pub use wire::Wire;
 pub use writer::{prepare, restore, Prepared, Status, Uploader, WriterOptions};
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 pub const MANIFEST_FORMAT: &str = "magpie-s3-1";
+
+/// The longest prefix, in bytes. A key of S3 holds at most 1,024 bytes (AWS, "Naming Amazon S3 objects"), and the
+/// part that Magpie adds to the prefix is at most 102 bytes: `/seg/<32>/traces/<32>.<20 digits>.del`. The rest is
+/// room for file names of a later version.
+pub const MAX_PREFIX_BYTES: usize = 800;
+
+/// How often a request of the start-up check is made again when its answer is lost.
+const PROBE_TRIES: usize = 3;
 
 /// A bug planted for the tests (`crates/server/tests/s3-planted.sh`): on only in a build with the feature
 /// `planted-bugs` and the variable `MAGPIE_S3_PLANT=<bug>`. In a normal build this is `false` at compile time.
@@ -69,6 +86,24 @@ pub mod testing {
         if let Some(v) = STEPS.lock().unwrap().as_mut() {
             v.push(s);
         }
+    }
+
+    /// Every request that any `Bucket` of this process sent so far (`wire::Wire::json`).
+    pub fn requests_of_this_process() -> serde_json::Value {
+        crate::wire::process().json()
+    }
+
+    /// Deletes every object under the prefix of `b`: the cleanup of a test run on a bucket that was there
+    /// before. Returns how many objects it deleted. Refuses a `Bucket` with no prefix, before any request:
+    /// "everything under the prefix" would be every object of the bucket (a test run with `S3_TEST_PREFIX=/`
+    /// once deleted the objects of someone else that way, F88).
+    pub fn delete_all_under(b: &crate::Bucket) -> crate::Res<usize> {
+        if b.has_no_prefix() {
+            return Err(format!("{}: this bucket has no prefix: a cleanup of everything under it would delete every object of the bucket. Refused.", b.url).into());
+        }
+        let keys: Vec<String> = b.list("")?.into_iter().map(|o| o.key).collect();
+        b.delete(&keys)?;
+        Ok(keys.len())
     }
 
     pub(crate) fn before_claim() {
@@ -112,6 +147,11 @@ pub struct Manifest {
     pub traces_meta: String,
     /// Every file the two `meta.json` name (`traces/...` for the second index).
     pub files: BTreeMap<String, FileAt>,
+    /// The cleanup grace time of the writer (ms): it deletes an object only this long after the store stopped
+    /// needing it. A reader must load a newer manifest at least every half of it. 0: a manifest of a build
+    /// before this field (the time is not known).
+    #[serde(default)]
+    pub gc_grace_ms: u64,
 }
 
 impl Manifest {
@@ -126,6 +166,23 @@ impl Manifest {
             magpiedb::internals::check_commit(meta.as_bytes(), &format!("{url}: manifest {}, {which}", self.n))?;
         }
         Ok(())
+    }
+
+    /// True: `other` is the same publication as this one, made again: the same writer and epoch, the same
+    /// commit (write number, both `meta.json`) and the same files at the same keys. The number is not compared
+    /// (the caller asks for one number), and not `made_at_ms`: a manifest that is sent a second time has a new
+    /// time and is still the same publication. A writer that finds its number taken by its OWN id must ask this
+    /// before it takes the upload for done (S01): the id alone only says who made the manifest, not what is in it.
+    pub fn same_publication(&self, other: &Manifest) -> bool {
+        self.format == other.format
+            && self.writer_epoch == other.writer_epoch
+            && self.writer_id == other.writer_id
+            && self.lease_ms == other.lease_ms
+            && self.gc_grace_ms == other.gc_grace_ms
+            && self.wal_seq == other.wal_seq
+            && self.spans_meta == other.spans_meta
+            && self.traces_meta == other.traces_meta
+            && self.files == other.files
     }
 
     /// Bytes of the files and of the two `meta.json`.
@@ -146,10 +203,16 @@ pub struct Listed {
 /// `spawn_blocking`). It has its own small runtime for the requests.
 pub struct Bucket {
     s3: Arc<dyn ObjectStore>,
-    prefix: String,
+    /// The prefix as an object key: exactly the text of the URL. Empty: the store is at the top of the bucket.
+    root: Key,
+    /// The length of the prefix as it is in the URL (for a planted bug only).
+    prefix_len: usize,
     /// `s3://<bucket>/<prefix>`, as a writer's note and a reader's cache dir remember it.
     pub url: String,
     rt: Option<tokio::runtime::Runtime>,
+    wire: Arc<Wire>,
+    /// The environment has no credentials: `object_store` then asks the machine for its role.
+    asks_the_machine: bool,
 }
 
 impl Drop for Bucket {
@@ -167,6 +230,83 @@ impl std::fmt::Debug for Bucket {
     }
 }
 
+/// The prefix of a store as an object key. The key is EXACTLY the text of the prefix (S02): `team%prod` is the
+/// key prefix `team%prod`, and an IAM policy or a lifecycle rule for that name fits. (`object_store` writes some
+/// characters of a key in another way when a key is made from plain text, `%` as `%25` and every letter that is
+/// not ASCII: a store under such a prefix was then written under another name, and its manifests could not be
+/// seen again.) What `object_store` cannot hold as a key is refused here, with the reason, before any request:
+/// an empty part (`a//b`), a part `.` or `..`, a control character. And a prefix above `MAX_PREFIX_BYTES`.
+fn root_of(url: &str, prefix: &str) -> Res<Key> {
+    if prefix.is_empty() {
+        return Ok(Key::default());
+    }
+    let bad = |why: &str| -> Box<dyn std::error::Error + Send + Sync> { format!("{url:?}: the prefix {why}").into() };
+    if prefix.len() > MAX_PREFIX_BYTES {
+        return Err(bad(&format!("has {} bytes; at most {MAX_PREFIX_BYTES} (a key of S3 holds 1,024 bytes, and the store's own part of a key needs the rest)", prefix.len())));
+    }
+    for part in prefix.split('/') {
+        if part.is_empty() {
+            return Err(bad("has an empty part (two slashes in a row): this build cannot name such a key"));
+        }
+        if part == "." || part == ".." {
+            return Err(bad("has a part that is only `.` or `..`: this build cannot name such a key"));
+        }
+        if part.chars().any(|c| c.is_control()) {
+            return Err(bad("has a control character"));
+        }
+    }
+    if plant("escaped-prefix") {
+        return Ok(Key::from(prefix)); // the bug of S02: `%` becomes `%25`, and `list` cuts by the length of the text
+    }
+    let key = Key::parse(prefix).map_err(|_| bad("cannot be used as a key"))?;
+    // The proof that nothing was written in another way.
+    if key.as_ref() != prefix {
+        return Err(bad("cannot be used as a key as it is"));
+    }
+    Ok(key)
+}
+
+/// What is wrong with the AWS variables, by the fixed texts of `object_store`'s builder (`aws/builder.rs`,
+/// `config.rs`). A fixed text of this crate: never a value of a variable.
+fn config_fault(text: &str) -> &'static str {
+    if text.contains("Missing SecretAccessKey") {
+        "AWS_ACCESS_KEY_ID is set and AWS_SECRET_ACCESS_KEY is not"
+    } else if text.contains("Missing AccessKeyId") {
+        "AWS_SECRET_ACCESS_KEY is set and AWS_ACCESS_KEY_ID is not"
+    } else if text.contains("as boolean") {
+        "a variable that must be true or false holds another value (AWS_ALLOW_HTTP, AWS_VIRTUAL_HOSTED_STYLE_REQUEST, AWS_UNSIGNED_PAYLOAD, AWS_SKIP_SIGNATURE, AWS_S3_EXPRESS, AWS_IMDSV1_FALLBACK, AWS_SSE_BUCKET_KEY_ENABLED)"
+    } else if text.contains("as Duration") || text.contains("as usize") || text.contains("as u32") {
+        "a variable that must be a time or a number holds another value (AWS_TIMEOUT, AWS_CONNECT_TIMEOUT and the like)"
+    } else if text.contains("ncryption") {
+        "the encryption variables do not fit (AWS_SERVER_SIDE_ENCRYPTION, AWS_SSE_KMS_KEY_ID, AWS_SSE_CUSTOMER_KEY_BASE64)"
+    } else if text.contains("url") || text.contains("Url") || text.contains("URL") {
+        "an endpoint is no URL (--s3-endpoint, AWS_ENDPOINT_URL, AWS_ENDPOINT_URL_S3)"
+    } else {
+        "one of the AWS_ variables has a value that cannot be used"
+    }
+}
+
+/// True: the environment names credentials in one of the ways that `object_store` reads before it asks the
+/// machine (keys, a web identity, the two container forms). `set`: is this variable set and not empty?
+fn credentials_in(set: impl Fn(&str) -> bool) -> bool {
+    (set("AWS_ACCESS_KEY_ID") && set("AWS_SECRET_ACCESS_KEY"))
+        || (set("AWS_WEB_IDENTITY_TOKEN_FILE") && set("AWS_ROLE_ARN"))
+        || set("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")
+        || set("AWS_CONTAINER_CREDENTIALS_FULL_URI")
+}
+
+/// Directory buckets (S3 Express One Zone) are refused (S14): they have their own endpoints, sign in with
+/// sessions and list in another way, and no test of Magpie ran on one. Every directory bucket has a name of the
+/// form `<name>--<zone id>--x-s3` (AWS, "Directory bucket naming rules"); `AWS_S3_EXPRESS` turns the mode of
+/// `object_store` for them on.
+fn not_a_directory_bucket(url: &str, bucket: &str, s3_express: Option<&str>) -> Res<()> {
+    let on = s3_express.is_some_and(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "no" | "off"));
+    if bucket.ends_with("--x-s3") || on {
+        return Err(format!("{url:?}: a directory bucket (S3 Express One Zone{}) is not supported. Use a general purpose bucket.", if on { ", AWS_S3_EXPRESS is set" } else { "" }).into());
+    }
+    Ok(())
+}
+
 impl Bucket {
     /// `url`: `s3://<bucket>/<prefix>`. Keys and region come from the usual AWS environment variables
     /// (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, ...). `endpoint`: another S3 service (MinIO),
@@ -178,13 +318,29 @@ impl Bucket {
         if bucket.is_empty() {
             return Err(format!("{url:?}: must be s3://<bucket>/<prefix>").into());
         }
-        let mut b = AmazonS3Builder::from_env().with_bucket_name(bucket);
+        let root = root_of(url, prefix)?;
+        not_a_directory_bucket(url, bucket, std::env::var("AWS_S3_EXPRESS").ok().as_deref())?;
+        let wire = Arc::new(Wire::default());
+        let mut b = AmazonS3Builder::from_env().with_bucket_name(bucket).with_http_connector(wire::Connector(wire.clone()));
         if let Some(e) = endpoint {
             b = b.with_endpoint(e).with_allow_http(e.starts_with("http://"));
         }
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).thread_name("magpie-s3").enable_all().build()?;
         let url = if prefix.is_empty() { format!("s3://{bucket}") } else { format!("s3://{bucket}/{prefix}") };
-        Ok(Arc::new(Bucket { s3: Arc::new(b.build()?), prefix: prefix.into(), url, rt: Some(rt) }))
+        // An error of the builder can hold a value of a variable: only a fixed text of this crate is shown.
+        let s3 = b.build().map_err(|e| format!("the S3 client could not be made from the AWS variables of the environment: {}", config_fault(&e.to_string())))?;
+        let asks_the_machine = !credentials_in(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
+        Ok(Arc::new(Bucket { s3: Arc::new(s3), root, prefix_len: prefix.len(), url, rt: Some(rt), wire, asks_the_machine }))
+    }
+
+    /// A list is the first request of every start. With no credentials in the environment, `object_store` first
+    /// asks the machine for its role (the instance metadata service), and a failure there looks like a failure
+    /// of the list ("could not connect"). Say so: it is the most likely mistake of a first run.
+    fn with_hint(&self, f: S3Failure) -> Box<dyn std::error::Error + Send + Sync> {
+        if self.asks_the_machine && f.status.is_none() {
+            return format!("{f}. The environment has no credentials (AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or the variables of a role), so the role of this machine was asked for first: the request may have failed there. Set the two variables, or run where a role sets its own.").into();
+        }
+        Box::new(f)
     }
 
     /// Runs a request of `s3()` to its end on the calling thread.
@@ -192,24 +348,51 @@ impl Bucket {
         self.rt.as_ref().expect("runtime").block_on(f)
     }
 
-    /// The full object key of a key under the prefix.
+    /// The full object key of a key under the prefix. The prefix is taken as it is; the parts under it are the
+    /// names that Magpie makes (digits, letters, dots), which no key writes in another way.
     pub fn key(&self, under_prefix: &str) -> Key {
-        if self.prefix.is_empty() {
-            Key::from(under_prefix)
-        } else {
-            Key::from(format!("{}/{under_prefix}", self.prefix))
-        }
+        under_prefix.split('/').filter(|part| !part.is_empty()).fold(self.root.clone(), |key, part| key.join(part))
     }
 
     fn manifest_key(&self, n: u64) -> Key {
         self.key(&format!("manifest/{n:020}.json"))
     }
 
+    /// True: the store is at the top of the bucket.
+    pub fn has_no_prefix(&self) -> bool {
+        self.root.as_ref().is_empty()
+    }
+
+    /// The requests that this `Bucket` sent so far, each try counted (`wire`).
+    pub fn wire(&self) -> &Arc<Wire> {
+        &self.wire
+    }
+
     /// Every object under `<prefix>/<dir>/`, with keys under the prefix.
     pub fn list(&self, dir: &str) -> Res<Vec<Listed>> {
-        let listed: Vec<_> = self.block(self.s3.list(Some(&self.key(dir))).try_collect())?;
-        let cut = if self.prefix.is_empty() { 0 } else { self.prefix.len() + 1 };
-        Ok(listed.into_iter().map(|o| Listed { key: o.location.as_ref()[cut..].to_string(), modified_ms: o.last_modified.timestamp_millis(), size: o.size }).collect())
+        let what = match dir {
+            "manifest" => "LIST manifest",
+            "seg" => "LIST seg",
+            "probe" => "LIST probe",
+            _ => "LIST",
+        };
+        let listed: Vec<_> = self.block(self.s3.list(Some(&self.key(dir))).try_collect()).map_err(|e| self.with_hint(redact::s3(what, &e)))?;
+        let root = self.root.as_ref();
+        let mut out = Vec::with_capacity(listed.len());
+        for o in listed {
+            let full = o.location.as_ref();
+            // The key under the prefix: the prefix is taken off as text, and checked. Never by a length alone.
+            let by_length = if self.prefix_len == 0 { 0 } else { self.prefix_len + 1 };
+            let key = if plant("escaped-prefix") {
+                full.get(by_length..).unwrap_or_default()
+            } else if root.is_empty() {
+                full
+            } else {
+                full.strip_prefix(root).and_then(|k| k.strip_prefix('/')).ok_or_else(|| format!("{}: the service listed an object that is not under the prefix", self.url))?
+            };
+            out.push(Listed { key: key.to_string(), modified_ms: o.last_modified.timestamp_millis(), size: o.size });
+        }
+        Ok(out)
     }
 
     /// The manifests in the bucket: (number, when the bucket got it in ms), lowest number first.
@@ -221,7 +404,7 @@ impl Bucket {
     }
 
     pub fn manifest(&self, n: u64) -> Res<Manifest> {
-        let body = self.block(async { self.s3.get(&self.manifest_key(n)).await?.bytes().await })?;
+        let body = self.block(async { self.s3.get(&self.manifest_key(n)).await?.bytes().await }).map_err(redact::on("GET manifest"))?;
         let m: Manifest = serde_json::from_slice(&body).map_err(|e| format!("{}: manifest {n} cannot be read: {e}", self.url))?;
         if m.format != MANIFEST_FORMAT {
             return Err(format!("{}: manifest {n} has format {:?}, this build reads {MANIFEST_FORMAT:?}", self.url, m.format).into());
@@ -244,35 +427,279 @@ impl Bucket {
         match self.block(self.s3.put_opts(&self.manifest_key(m.n), serde_json::to_vec(m)?.into(), PutOptions { mode, ..Default::default() })) {
             Ok(_) => Ok(true),
             Err(object_store::Error::AlreadyExists { .. }) => Ok(false),
-            Err(e) => Err(e.into()),
+            Err(e) => Err(redact::s3("PUT manifest", &e).into()),
+        }
+    }
+
+    /// The manifest with number `n`, or None when the bucket has no object with that number.
+    pub(crate) fn manifest_if_there(&self, n: u64) -> Res<Option<Manifest>> {
+        match self.manifest(n) {
+            Ok(m) => Ok(Some(m)),
+            Err(e) if e.downcast_ref::<S3Failure>().is_some_and(|f| f.not_found) => Ok(None),
+            Err(e) => Err(e),
         }
     }
 
     /// True: the service refuses a second create of one object (`If-None-Match: *`). Without that, two writers
     /// could each make the same manifest number. `id`: a name no other process uses.
+    ///
+    /// An answer can be lost after the service did the request (S08): a timeout, a broken connection, a 500
+    /// (AWS: "an InternalError may be returned although the request was done"). A lost answer is no reason not
+    /// to start, and it is no proof either. So after every create with no clear answer, the test object is READ:
+    /// its value says which create the service took.
+    ///
+    /// - The first create writes `1`. No answer: the object holds `1` (the create was done), or it is not
+    ///   there (the create is made again).
+    /// - The second create writes `2`. It counts as refused only when the service says "exists already" AND the
+    ///   object still holds `1`. An object that holds `2` was written over: not refused. No answer: again.
+    ///
+    /// The test object is deleted on every way out. If that fails too, the cleanup of the writer deletes it
+    /// later (`probe/`, older than the grace time).
     pub(crate) fn refuses_a_second_create(&self, id: &str) -> Res<bool> {
         let k = self.key(&format!("probe/{id}"));
-        let create = || PutOptions { mode: PutMode::Create, ..Default::default() };
-        self.block(async {
-            self.s3.put_opts(&k, "1".into(), create()).await?;
-            let second = self.s3.put_opts(&k, "2".into(), create()).await;
-            let _ = self.s3.delete(&k).await;
-            match second {
-                Err(object_store::Error::AlreadyExists { .. }) => Ok(true),
-                Ok(_) => Ok(false),
-                Err(e) => Err(e.into()),
+        let res = self.block(self.probe(&k));
+        let _ = self.block(self.s3.delete(&k));
+        res
+    }
+
+    async fn probe(&self, k: &Key) -> Res<bool> {
+        let create = |value: &'static str| self.s3.put_opts(k, value.into(), PutOptions { mode: PutMode::Create, ..Default::default() });
+        // The value of the test object now. None: it is not there.
+        let read = || async {
+            match self.s3.get(k).await {
+                Ok(r) => r.bytes().await.map(|b| Some(b.to_vec())),
+                Err(object_store::Error::NotFound { .. }) => Ok(None),
+                Err(e) => Err(e),
             }
-        })
+        };
+        let mut last = None;
+        let mut made = false;
+        for _ in 0..PROBE_TRIES {
+            let e = match create("1").await {
+                Ok(_) => {
+                    made = true;
+                    break;
+                }
+                Err(e) => e,
+            };
+            if plant("probe-no-read-back") {
+                return Err(redact::s3("PUT probe", &e).into()); // the bug of S08: a lost answer stops the start
+            }
+            match read().await {
+                Ok(Some(v)) if &v[..] == b"1" => {
+                    made = true; // the create was done: its answer was lost
+                    break;
+                }
+                Ok(Some(_)) => return Err(format!("{}: the test object of the start-up check holds a value that this start did not write", self.url).into()),
+                Ok(None) => last = Some(redact::s3("PUT probe", &e)),
+                Err(e) => last = Some(redact::s3("GET probe", &e)),
+            }
+        }
+        if !made {
+            return Err(format!("{}: the start-up check could not make its test object: {}", self.url, last.map_or("no answer".into(), |f| f.to_string())).into());
+        }
+        for _ in 0..PROBE_TRIES {
+            let refused = match create("2").await {
+                Ok(_) => return Ok(false),
+                Err(e) => {
+                    let refused = matches!(e, object_store::Error::AlreadyExists { .. });
+                    last = Some(redact::s3("PUT probe", &e));
+                    refused
+                }
+            };
+            match read().await {
+                Ok(Some(v)) if &v[..] == b"2" => return Ok(false), // the service took the second create
+                Ok(Some(v)) if &v[..] == b"1" && refused => return Ok(true),
+                Ok(Some(v)) if &v[..] == b"1" => {} // no answer, and no change: it says nothing yet
+                Ok(_) => return Err(format!("{}: the test object of the start-up check changed under the check", self.url).into()),
+                Err(e) => last = Some(redact::s3("GET probe", &e)),
+            }
+        }
+        Err(format!("{}: the start-up check got no clear answer to its second create (is the service reachable?): {}", self.url, last.map_or("no answer".into(), |f| f.to_string())).into())
     }
 
     pub(crate) fn delete(&self, keys: &[String]) -> Res<()> {
         let locations = futures::stream::iter(keys.iter().map(|k| Ok(self.key(k))).collect::<Vec<_>>());
-        let _: Vec<Key> = self.block(self.s3.delete_stream(Box::pin(locations)).try_collect())?;
+        let _: Vec<Key> = self.block(self.s3.delete_stream(Box::pin(locations)).try_collect()).map_err(redact::on("DELETE"))?;
         Ok(())
     }
 
     /// The object store, for requests this type has no call for.
     pub fn s3(&self) -> &Arc<dyn ObjectStore> {
         &self.s3
+    }
+}
+
+/// A moment of this machine's clock that other threads read (ms since 1970; 0: not set).
+#[derive(Debug, Default)]
+pub(crate) struct Moment(AtomicI64);
+
+impl Moment {
+    pub(crate) fn set_now(&self) {
+        self.0.store(now_ms(), Relaxed);
+    }
+
+    /// How long ago it was (ms). None: not set.
+    pub(crate) fn age_ms(&self) -> Option<i64> {
+        match self.0.load(Relaxed) {
+            0 => None,
+            at => Some((now_ms() - at).max(0)),
+        }
+    }
+}
+
+/// `1500ms`, `90s`, `30m`: a time span as the flags of the server take it.
+pub(crate) fn show(d: Duration) -> String {
+    let ms = d.as_millis();
+    match ms {
+        _ if ms % 3_600_000 == 0 && ms > 0 => format!("{}h", ms / 3_600_000),
+        _ if ms % 60_000 == 0 && ms > 0 => format!("{}m", ms / 60_000),
+        _ if ms % 1000 == 0 => format!("{}s", ms / 1000),
+        _ => format!("{ms}ms"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key_of(prefix: &str, under: &str) -> Res<String> {
+        // No request is sent: only the keys are looked at.
+        let b = Bucket::open(&format!("s3://some-bucket/{prefix}"), Some("http://127.0.0.1:9"))?;
+        Ok(b.key(under).as_ref().to_string())
+    }
+
+    #[test]
+    fn a_key_is_exactly_the_prefix_and_the_name() {
+        for prefix in ["traces", "a/b/c", "team%prod", "100%25", "with space", "caf\u{e9}-\u{4e16}\u{754c}", "a#b?c&d=e+f", "q[1]{2}~^`|\"<>*\\x", "..x/.y", "a.b_c-d"] {
+            assert_eq!(key_of(prefix, "manifest/00000000000000000042.json").unwrap(), format!("{prefix}/manifest/00000000000000000042.json"), "{prefix:?}");
+            assert_eq!(key_of(prefix, "seg/0123456789abcdef0123456789abcdef/traces/5f36c9703baa4212b2b3a58c989c7d04.41.del").unwrap(), format!("{prefix}/seg/0123456789abcdef0123456789abcdef/traces/5f36c9703baa4212b2b3a58c989c7d04.41.del"));
+            assert_eq!(key_of(prefix, "").unwrap(), prefix);
+        }
+        // Slashes at the ends of the URL are not part of the prefix; no prefix at all is the top of the bucket.
+        assert_eq!(key_of("/a/b/", "probe/x").unwrap(), "a/b/probe/x");
+        assert_eq!(key_of("", "probe/x").unwrap(), "probe/x");
+    }
+
+    #[test]
+    fn a_prefix_that_cannot_be_a_key_is_refused_with_the_reason() {
+        for (prefix, why) in [("a//b", "empty part"), ("a/./b", "`.` or `..`"), ("a/../b", "`.` or `..`"), ("a\u{7}b", "control character"), ("a\nb", "control character")] {
+            let e = key_of(prefix, "x").expect_err(prefix).to_string();
+            assert!(e.contains(why), "{prefix:?}: {e}");
+        }
+        // The longest prefix, and one byte more.
+        let longest = format!("{}/{}", "a".repeat(399), "b".repeat(400));
+        assert_eq!(longest.len(), MAX_PREFIX_BYTES);
+        assert!(key_of(&longest, "x").is_ok());
+        let e = key_of(&format!("{longest}c"), "x").expect_err("too long").to_string();
+        assert!(e.contains("801 bytes") && e.contains("1,024"), "{e}");
+        // The longest key that the store makes under the longest prefix fits into a key of S3.
+        let longest_own = "seg/0123456789abcdef0123456789abcdef/traces/5f36c9703baa4212b2b3a58c989c7d04.18446744073709551615.del";
+        assert!(key_of(&longest, longest_own).unwrap().len() <= 1024);
+    }
+
+    #[test]
+    fn the_cleanup_of_a_test_run_refuses_the_top_of_a_bucket() {
+        // A bucket with no prefix: "everything under the prefix" would be every object of the bucket. Refused
+        // before any request (the service of this test does not exist: a request would end in another error).
+        for url in ["s3://some-bucket", "s3://some-bucket/", "s3://some-bucket//"] {
+            let b = Bucket::open(url, Some("http://127.0.0.1:9")).unwrap();
+            let e = testing::delete_all_under(&b).expect_err(url).to_string();
+            assert!(e.contains("no prefix") && !e.contains("S3 request failed"), "{url}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_wrong_aws_variable_is_named_and_its_value_is_not_shown() {
+        // The texts of `object_store` 0.14.2 (`aws/builder.rs`, `config.rs`), with a value that must not show.
+        for (text, names) in [
+            ("Generic S3 error: Missing SecretAccessKey", "AWS_SECRET_ACCESS_KEY is not"),
+            ("Generic S3 error: Missing AccessKeyId", "AWS_ACCESS_KEY_ID is not"),
+            ("Generic Config error: failed to parse \"canary-value\" as boolean", "AWS_ALLOW_HTTP"),
+            ("Generic Config error: failed to parse \"canary-value\" as Duration", "AWS_TIMEOUT"),
+            ("Generic S3 error: Unable parse source url. Url: canary-value, Error: relative URL without a base", "AWS_ENDPOINT_URL"),
+            ("Generic S3 error: Invalid encryption type: canary-value. Valid values are ...", "AWS_SERVER_SIDE_ENCRYPTION"),
+            ("something new with canary-value", "one of the AWS_ variables"),
+        ] {
+            let shown = config_fault(text);
+            assert!(shown.contains(names) && !shown.contains("canary"), "{text:?} gave {shown:?}");
+        }
+    }
+
+    #[test]
+    fn credentials_in_the_environment_are_seen_as_object_store_reads_them() {
+        let with = |names: &'static [&'static str]| credentials_in(move |n| names.contains(&n));
+        assert!(with(&["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]));
+        assert!(with(&["AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN"]));
+        assert!(with(&["AWS_CONTAINER_CREDENTIALS_RELATIVE_URI"]) && with(&["AWS_CONTAINER_CREDENTIALS_FULL_URI"]));
+        // Half a pair, a profile, a token alone: the machine is asked.
+        for names in [&[][..], &["AWS_ACCESS_KEY_ID"], &["AWS_SECRET_ACCESS_KEY"], &["AWS_ROLE_ARN"], &["AWS_PROFILE"], &["AWS_SESSION_TOKEN"]] {
+            let names: Vec<&'static str> = names.to_vec();
+            assert!(!credentials_in(|n| names.contains(&n)), "{names:?}");
+        }
+    }
+
+    #[test]
+    fn a_directory_bucket_is_refused() {
+        let url = "s3://x";
+        assert!(not_a_directory_bucket(url, "traces", None).is_ok());
+        assert!(not_a_directory_bucket(url, "traces", Some("false")).is_ok());
+        for (bucket, express) in [("traces--use1-az4--x-s3", None), ("traces", Some("true")), ("traces", Some("1"))] {
+            let e = not_a_directory_bucket(url, bucket, express).expect_err(bucket).to_string();
+            assert!(e.contains("directory bucket") && e.contains("general purpose bucket"), "{e}");
+        }
+        let e = Bucket::open("s3://traces--use1-az4--x-s3/p", None).expect_err("a directory bucket").to_string();
+        assert!(e.contains("directory bucket"), "{e}");
+    }
+
+    #[test]
+    fn a_manifest_sent_again_is_the_same_publication_and_another_commit_is_not() {
+        let file = |key: &str| FileAt { key: key.into(), size: 7 };
+        let a = Manifest {
+            format: MANIFEST_FORMAT.into(),
+            n: 5,
+            writer_epoch: 2,
+            writer_id: "w".into(),
+            made_at_ms: 1000,
+            lease_ms: 60_000,
+            wal_seq: 31,
+            spans_meta: "{\"s\":1}".into(),
+            traces_meta: "{\"t\":1}".into(),
+            files: [("a.idx".to_string(), file("seg/w/a.idx"))].into(),
+            gc_grace_ms: 1_800_000,
+        };
+        // Sent again a second later (also under another number: the caller asks for one number).
+        assert!(a.same_publication(&Manifest { made_at_ms: 2000, ..a.clone() }));
+        assert!(a.same_publication(&Manifest { n: 6, ..a.clone() }));
+        // Everything else is another publication.
+        for other in [
+            Manifest { wal_seq: 32, ..a.clone() },
+            Manifest { writer_epoch: 3, ..a.clone() },
+            Manifest { writer_id: "x".into(), ..a.clone() },
+            Manifest { spans_meta: "{\"s\":2}".into(), ..a.clone() },
+            Manifest { traces_meta: "{\"t\":2}".into(), ..a.clone() },
+            Manifest { files: [("a.idx".to_string(), file("seg/w2/a.idx"))].into(), ..a.clone() },
+            Manifest { files: [("a.idx".to_string(), FileAt { key: "seg/w/a.idx".into(), size: 8 })].into(), ..a.clone() },
+            Manifest { files: BTreeMap::new(), ..a.clone() },
+            Manifest { lease_ms: 1, ..a.clone() },
+            Manifest { gc_grace_ms: 1, ..a.clone() },
+            Manifest { format: "magpie-s3-2".into(), ..a.clone() },
+        ] {
+            assert!(!a.same_publication(&other), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_manifest_of_a_build_before_the_grace_time_is_read() {
+        let old = r#"{"format":"magpie-s3-1","n":1,"writer_epoch":1,"writer_id":"w","made_at_ms":1,"lease_ms":60000,"wal_seq":3,"spans_meta":"{}","traces_meta":"{}","files":{}}"#;
+        let m: Manifest = serde_json::from_str(old).unwrap();
+        assert_eq!((m.gc_grace_ms, m.wal_seq), (0, 3));
+        // And an older build reads a manifest of this one: it has no rule against a field it does not know.
+        assert!(serde_json::to_string(&m).unwrap().contains("\"gc_grace_ms\":0"));
+    }
+
+    #[test]
+    fn a_time_span_is_shown_as_a_flag_takes_it() {
+        assert_eq!([show(Duration::from_millis(1500)), show(Duration::from_secs(90)), show(Duration::from_secs(1800)), show(Duration::from_secs(7200)), show(Duration::ZERO)], ["1500ms", "90s", "30m", "2h", "0s"]);
     }
 }

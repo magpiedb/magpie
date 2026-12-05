@@ -28,6 +28,8 @@
 //! - MATCH, SORT, RUN, STEP, GROW: the compares and moves of this crate's own loops (counted by the code itself).
 //! - COLUMN OPEN: the blockwise-linear codec reads a header of at least 3 bytes for each block of 512 values: the
 //!   bytes of the column / 3 + 64.
+//! - UNION of the four lists of a word (gate 4c, D300): for each entry of the result, at most four heads visited for
+//!   the smallest, four compared to it, one move: `9 × (the entries of the four lists) + 64`.
 //!
 //! `tests::every_primitive_is_charged_its_work` drives each primitive on lists whose contents it knows and fails
 //! when a charge is less than the work of the call.
@@ -75,6 +77,8 @@ pub(crate) enum Prim {
     Head,
     /// The walk of the block headers of a dictionary.
     Blocks,
+    /// The merge of the four lists of a word into one (gate 4c, D300).
+    Union,
     /// NOT a charge: a reservation of that many bytes, in the log only (`testing::fuel_log`), so that a test sees
     /// what was reserved before a buffer is made.
     Room,
@@ -141,6 +145,13 @@ pub(crate) fn blocks(bytes: u64) -> u64 {
     64 + 24 * bytes.div_ceil(6)
 }
 
+/// The walk of the block headers of a dictionary whose index counts `n` blocks (D302, the review of `cef2d4c`, M2):
+/// at most 23 bytes read for each header (as `blocks`), and one more look at the end. The walk stops at `n`
+/// (`dict_blocks_upto`), so the count bounds it whatever the bytes say.
+pub(crate) fn blocks_counted(n: u64) -> u64 {
+    64 + 24 * (n + 1)
+}
+
 /// TEXT: the text of one ordinal of a dictionary of `blocks` blocks whose largest block is `content` bytes once
 /// decompressed (`dict_blocks`): the block found by a binary search of the index (`BlockAddrStore`: the store
 /// blocks, then at most 128 addresses), decompressed, then decoded up to the ordinal (each header and suffix once).
@@ -153,11 +164,24 @@ pub(crate) fn text(content: u64, blocks: u64) -> u64 {
 /// and its data (tantivy-sstable 0.27 `block_reader.rs` `read_block`); a zstd block's size is the content size of its
 /// frame header, or 1 MiB when the frame does not give it (the room that `read_block` reserves then).
 pub(crate) fn dict_blocks(data: &[u8]) -> (u64, u64) {
+    walk_blocks(data, u64::MAX).expect("no limit")
+}
+
+/// `dict_blocks` that reads at most `cap` headers: None when the data has another block after them (a dictionary
+/// whose index does not count its blocks: the caller declines it; no store of this build has one).
+pub(crate) fn dict_blocks_upto(data: &[u8], cap: u64) -> Option<(u64, u64)> {
+    walk_blocks(data, cap)
+}
+
+fn walk_blocks(data: &[u8], cap: u64) -> Option<(u64, u64)> {
     let (mut at, mut largest, mut blocks) = (0usize, 0u64, 0u64);
     while at + 4 <= data.len() {
         let len = u32::from_le_bytes(data[at..at + 4].try_into().expect("4 bytes")) as usize;
         if len <= 1 || at + 4 + len > data.len() {
             break;
+        }
+        if blocks == cap {
+            return None;
         }
         let body = &data[at + 5..at + 4 + len];
         let size = match data[at + 4] {
@@ -168,7 +192,7 @@ pub(crate) fn dict_blocks(data: &[u8]) -> (u64, u64) {
         blocks += 1;
         at += 4 + len;
     }
-    (largest, blocks)
+    Some((largest, blocks))
 }
 
 /// The content size of a zstd frame from its header (RFC 8878, 3.1.1.1): None when the frame does not give it.
@@ -211,6 +235,11 @@ pub(crate) fn grow(cap: usize) -> u64 {
 /// A binary search in `n` entries.
 pub(crate) fn search(n: usize) -> u64 {
     bits(n as u64) + 1
+}
+
+/// UNION of lists of `n` entries in all (at most four lists).
+pub(crate) fn union(n: usize) -> u64 {
+    9 * n as u64 + 64
 }
 
 pub(crate) fn column_open(bytes: u64) -> u64 {
@@ -459,6 +488,38 @@ pub(crate) fn partition_point<T>(v: &[T], work: &mut u64, f: impl Fn(&T) -> bool
         *work += 1;
         f(x)
     })
+}
+
+/// UNION (gate 4c, D300): at most four sorted lists, each with no document twice, into one sorted list with no
+/// document twice (`docs`), and for each document the bits of the lists that have it (`bit_of[i]` for list `i`).
+/// Counts its visits, compares and moves into `work` (charged before: `union(the entries of the lists)`). `docs` and
+/// `bits` must have room for every entry (reserved before: nothing here allocates).
+pub(crate) fn union_lists(lists: &[Vec<DocId>], bit_of: &[u8], docs: &mut Vec<DocId>, bits: &mut Vec<u8>, work: &mut u64) {
+    let mut at = [0usize; 4];
+    assert!(lists.len() <= 4 && bit_of.len() >= lists.len(), "UNION takes at most four lists, each with its bit");
+    loop {
+        let mut min = TERMINATED;
+        for (i, l) in lists.iter().enumerate() {
+            if let Some(&d) = l.get(at[i]) {
+                *work += 1;
+                min = min.min(d);
+            }
+        }
+        if min == TERMINATED {
+            return;
+        }
+        let mut b = 0;
+        for (i, l) in lists.iter().enumerate() {
+            if l.get(at[i]) == Some(&min) {
+                *work += 1;
+                b |= bit_of[i];
+                at[i] += 1;
+            }
+        }
+        *work += 1;
+        docs.push(min);
+        bits.push(b);
+    }
 }
 
 /// MATCH in one document: the starts of the phrase (each requirement `(offset, word)` at its offset) from the places
@@ -774,6 +835,35 @@ mod tests {
             assert!(super::text(largest, blocks) >= 2 * c + 16 + bits(blocks), "TEXT under the work of the block at {at}");
         }
         assert!(super::blocks(tantivy::HasLen::len(&dict.sstable_slice) as u64) >= 23 * blocks, "BLOCKS under its headers");
+        // UNION (gate 4c, D300): its result and its work against its charge, on lists of many sizes and overlaps (a
+        // list empty, all four equal, one long and three short). A charge of one step for each list is far under it.
+        for round in 0..300 {
+            let n = [0u64, 1, 3, 40, 700][round % 5];
+            let lists: Vec<Vec<DocId>> = (0..1 + r.below(4) as usize)
+                .map(|i| {
+                    let mut v: Vec<DocId> = (0..r.below(n + 1)).map(|_| r.below(if round % 7 == 0 { 8 } else { 3_000 }) as DocId).collect();
+                    if round % 11 == 0 && i > 0 {
+                        v.clear();
+                    }
+                    v.sort_unstable();
+                    v.dedup();
+                    v
+                })
+                .collect();
+            let total: usize = lists.iter().map(Vec::len).sum();
+            let (mut docs, mut got, mut work) = (Vec::with_capacity(total), Vec::with_capacity(total), 0u64);
+            let (cap_docs, cap_bits) = (docs.capacity(), got.capacity());
+            union_lists(&lists, &[1, 2, 4, 8], &mut docs, &mut got, &mut work);
+            assert_eq!((docs.capacity(), got.capacity()), (cap_docs, cap_bits), "UNION allocated");
+            let want: std::collections::BTreeMap<DocId, u8> = lists.iter().enumerate().flat_map(|(i, l)| l.iter().map(move |d| (*d, i))).fold(Default::default(), |mut m, (d, i)| {
+                *m.entry(d).or_default() |= 1 << i;
+                m
+            });
+            assert_eq!(docs, want.keys().copied().collect::<Vec<_>>(), "UNION: the documents");
+            assert_eq!(got, want.values().copied().collect::<Vec<_>>(), "UNION: the bits");
+            assert!(work <= union(total), "UNION of {total} entries: work {work}, charged {}", union(total));
+            assert!(total < 32 || work > lists.len() as u64 + 64, "UNION of {total} entries does more than a step for each list");
+        }
         // SORT, search, MATCH: the compares of this crate's loops.
         for n in [0usize, 1, 2, 3, 7, 20, 21, 32, 100, 1_000, 5_000] {
             for shape in 0..5 {

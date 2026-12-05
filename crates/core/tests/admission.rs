@@ -54,7 +54,8 @@ fn two_workers_never_pass_the_direct_count() -> Result<()> {
     assert_eq!(testing::count_on_threads(on, &f, 2)?, want, "warm");
     // The first admission of each worker to the direct count is its list of keys (reserved before it is made, B1
     // of the re-review of 2026-12-03): room for 16 keys, 768 bytes. Each fits in 1,000 bytes alone; both together
-    // do not.
+    // do not. (The table of term infos of gate 4c, 384 bytes, comes after it: a worker then stops for room, and the
+    // whole answer answers.)
     testing::direct_budget(on, 1_000);
     let probe = testing::admission(on, 0, 2);
     let got = testing::count_on_threads(on, &f, 2)?;

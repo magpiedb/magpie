@@ -6478,6 +6478,117 @@ One machine (Apple M5, macOS, APFS), shared and busy: no time here is a result. 
 
 **What a check covers.** A raw block that a read gives back as a slice of the mmap is a view of the file: a change of the file AFTER the read, while Tantivy still holds that slice, is seen through it, as for every mmap file of Tantivy (`.term`, `.fast`, `.store`); the next read of the block checks it again (the S3 reader copies its bytes). A change of the zstd framing of a block that unpacks to the same bytes gives the right bytes, not an error: "never other bytes" holds, "every changed byte is an error" does not. An empty logical file has no read of block 0, so its head is never checked (Tantivy writes no empty file: every file ends with its footer).
 
+## F88. S3 before the first run on Amazon S3: a proxy that makes the faults of a real service; three bugs seen to fail and fixed; what only AWS can prove
+
+**Status: FIXED and TESTED on MinIO with a fault proxy. NOT RUN on Amazon S3: no request of Magpie has gone to AWS yet.** Date: 2026-12-05. Branch `t3/s3-real-readiness`. Linear ANU-24. Source: a review of the S3 code against the public AWS documentation and the source of `object_store` 0.14.2 (24 points, S01 to S24; `s3-real-readiness.md` in Anurag's notes folder, not in this repo: a reading of the source, nothing in it was run), and the tests and result files named below. Design and the contract for a deployment: `docs/S3.md`, sections 6 to 8.
+
+**In plain words.** MinIO on one machine answers every request at once. Real S3 sometimes answers late, with `500` or `503`, or not at all, and the write may have happened all the same. Three places in Magpie went wrong then. Each was first seen to fail in a test, then fixed:
+
+- **A write that the server reported as uploaded could be missing from the bucket** (S01). After the loss of the writer's disk it was gone.
+- **A store under a prefix with `%` or a letter that is not ASCII could not be opened again** (S02): its manifests could not be seen.
+- **One lost answer at a start stopped the start** (S08).
+
+To see them fail without AWS, the tests now have a **fault proxy** (`crates/s3-fault`, test code only) between Magpie and MinIO. It passes requests on as they came and, by rule, refuses one (`503 SlowDown`, `500 InternalError`, `403`), delays it, or loses the answer AFTER the service did the request.
+
+### Seen to fail first
+
+The new tests on the code of `main` (`e2e8c47`) with no fix (commit `d1829e9`: the tests, the proxy, one test hook). `results/s3-faults-f88/red-on-main.txt`:
+
+| Point | Test | On the code of `main` |
+|---|---|---|
+| S01, two uploads | `a_lost_answer_is_not_an_upload` | FAILED: "the writer reports write 32 as uploaded, but the newest manifest in the bucket (5) holds write 31" |
+| S01, a renewal then an upload | `a_lost_renewal_is_not_an_upload` | FAILED: reports write 2, the bucket holds write 1 |
+| S01, the last upload of a stop | `a_stop_after_a_lost_answer_says_what_is_in_the_bucket` | FAILED: reports write 3 after the stop, the bucket holds write 2 |
+| S08 | `a_lost_answer_of_the_start_check` | FAILED: "the writer did not start after a lost answer of its start-up check" |
+| S02 | `a_prefix_with_special_characters` | FAILED: a read-only server on `s02/team%prod`: "no manifest. Has a writer uploaded the store yet?" |
+| S06 | `a_slow_bucket_does_not_pile_up_open_files` | FAILED: 40 commits while the bucket was slow left 2,736 more files open (the store has 91 files) |
+| the control | `a_lost_answer_of_the_same_manifest_is_found` | ok (no newer commit: the same manifest is sent again and found) |
+
+### What changed
+
+| Point | Now | Test |
+|---|---|---|
+| S01 | A manifest number that is taken by this writer's own id is READ and compared with the manifest that was sent (writer epoch, write number, both `meta.json`, every file; not the time). The same publication: done. Another one of this writer (an older commit, a renewal): it becomes the writer's newest, and the new manifest goes out under the next number. `manifest` and `walSeq` of the status never say more than the bucket holds. | the three S01 tests; unit test `a_manifest_sent_again_is_the_same_publication_and_another_commit_is_not` |
+| S08 | The start-up check reads its test object after every create with no clear answer; the manifest that takes the store at a start is read back in the same way. The test object is deleted on every way out. | `a_lost_answer_of_the_start_check` (4 cases of the test object, 2 of the claim, 1 that must not start) |
+| S02 | A key is exactly the prefix and the name. A prefix that cannot be a key (an empty part, `.` or `..`, a control character, above 800 bytes) is refused at the start with the reason. A listed key is taken off its prefix as text, never by a length. | `a_prefix_with_special_characters` (7 prefixes; the folder of each in MinIO's data folder has the name that was given); unit tests of `crates/s3` |
+| S06 | Only the newest commit waits for the uploader; the files of the ones before it are closed. | `a_slow_bucket_does_not_pile_up_open_files`: 90 more files open after the same 40 commits |
+| S05 | The status says how far the bucket is behind (`walSeq`, `localWalSeq`, `notUploadedForMs`, `lastManifestAgeMs`). No write is refused for it. | `a_writer_cut_off_from_the_bucket`: 10 writes accepted while cut off; after the lease a second writer starts with no flag at write 20; the first is fenced when the network is back, and its 10 writes are in its folder only |
+| S07 | The manifest names the writer's cleanup grace time. A read-only server whose `--s3-refresh` is above half of it does not start. | `a_reader_that_refreshes_too_slowly_does_not_start` |
+| S04 | A read-only server whose look at the bucket fails goes on answering and says since when and why (`lastRefreshAgeMs`, `lastRefreshError`). No answer is refused for its age. | in `an_error_of_the_service_shows_no_url_and_no_key_id` |
+| S15 | An error of the service is cut down where it comes in to: what was done, the kind, the HTTP status, the service's error code, the retries. | `an_error_of_the_service_shows_no_url_and_no_key_id`; unit tests of `redact.rs` |
+| S14 | A directory bucket (a name that ends in `--x-s3`, or `AWS_S3_EXPRESS`) is refused at the start. | unit test `a_directory_bucket_is_refused` |
+| S19, S20 | Every request is counted where it leaves the process, each try, by the kinds of the price list (`wire` in the status). The test list runs against any bucket (`S3_TEST_BUCKET`). | `every_request_is_counted` (the proxy saw exactly the same requests); the dry run below |
+| S24, S09 | One test uploads files above 10 MiB (multipart). The limit of one file (about 97.6 GiB) is written down, not lifted. | `a_big_file_goes_up_in_parts`: 3 files above 10 MiB, the largest 40,101,073 bytes; 6 multipart starts and ends and 8 parts counted |
+| S21 | The text on 409 and 412 in `docs/S3.md` was wrong for this `object_store`; it is right now. | (text) |
+| S03, S10 to S13, S17, S18 | Written down as what a deployment must set up and what is not supported: `docs/S3.md` section 7, `docs/guide/operations.md`. | (text; not run) |
+
+### The runs
+
+One machine (the laptop, other builds running), MinIO RELEASE.2025-10-15T17-29-55Z on localhost, made-up data. No time here is a result.
+
+- **The S3 test list on MinIO, with the fixes: 25 passed, 0 failed** (the 13 tests from before, 3 new ones that need only a bucket, 9 fault tests; the crash loop with 20 kills: the store grew in 20 of 20 rounds, no wrong store). `results/s3-faults-f88/green-minio.txt`.
+- Unit tests: 11 in `magpie-s3`, 8 in the proxy. `cargo test --release -p magpie-server`: 127 passed, 0 failed (the S3 tests of that command were run in the step before). `cargo test --release -p magpiedb -- --test-threads=4`: 433 passed, 0 failed, 26 ignored. `cargo check --workspace --all-targets`: no error.
+- **Planted bugs: 15 planted, 15 caught; 8 control runs with no bug planted pass.** The three bugs of this finding, planted one at a time into the servers (`own-id-is-enough`, `escaped-prefix`, `probe-no-read-back`), each make their test fail, and the same build with no bug passes. The 12 bugs of ANU-67 were planted again after the change of the writer, each with the test that caught it before: 12 of 12 make that test fail. `results/s3-faults-f88/planted.jsonl`.
+- **The dry run of the script of the real run** (`scripts/s3-real-run.sh --minio <binary>`: the script starts a MinIO and treats it as a bucket that was there before): PASS. 25 tests passed, 0 failed, 0 not run (on MinIO the fault tests run too). The AWS CLI, a tool that is not Magpie, found the manifests of the prefix test under exactly `s02/team%prod/manifest/`. 18,034 billed requests were counted on the wire (8,997 PUT; 8 parts and 6 starts and ends of multipart uploads; 4,687 pages of lists; 4,336 GET; the 533 delete requests are free), plus 11 calls of the AWS CLI by the script: 0.0703 USD by the us-east-1 price list of 2026-11-29 (an estimate; no storage, no data transfer). The cleanup deleted 3,185 objects and versions, and a new list of versions and of unfinished uploads under the prefix was empty. The count changes much from run to run: the same list in the test's own MinIO mode counted 53,706 (`green-minio.txt`), because one test lists the bucket as fast as the machine goes (against a bucket that is far away it lists 4 times a second). `results/s3-faults-f88/dry-run-minio.json`.
+- A dry run that is stopped by SIGINT in the middle: SIGINT 20 s into the crash loop, with a server of the run alive. The script stopped its tests (their whole process group), deleted the 349 objects and versions under its prefix, found the lists empty, and ended with status 130; no server, test program, MinIO or folder of the run was left (the last such run, with the final script). `results/s3-faults-f88/dry-run-stopped.txt`.
+- **Again on the head of the branch after its rebase onto main `5f5d7ac`** (the test features of LAUNCH item 14b are in): the S3 list on MinIO 25 passed, 0 failed (20 kills, the store grew in 20 of 20 rounds); 19 unit tests; `magpie-server` 127 passed, 0 failed; `magpiedb` 433 passed, 0 failed, 26 ignored; `cargo check --workspace --all-targets` with no error; the three planted bugs of this finding caught, and their controls pass; the dry run of the script PASS (25 tests, 29,496 billed requests, 0.1272 USD by the same price list, 3,587 objects and versions deleted, nothing left). `results/s3-faults-f88/green-minio-on-5f5d7ac.txt`, `planted-on-5f5d7ac.jsonl`, `dry-run-minio-on-5f5d7ac.json`. The 12 older planted bugs and the stopped dry run were not run again after that rebase (it changed no S3 code).
+- **On the merge with main `ed36fa5`** (the user-review fixes, F90; the head of the branch): the S3 list first gave 23 of 25 (`results/s3-faults-f88/red-on-merge-ed36fa5.txt`). Both were faults of tests. (1) `killed_writer_restarts_from_bucket`, a test from before this branch, started its second writer with flags that the server refuses (the default upload interval of 10 s against a lease of 4 s). It found the words it looks for ("another writer may hold") in the usage text that a flag error printed until F90: the lease was never asked there. **That test fails on main `ed36fa5` itself**; the merge of F90 did not see it, because the S3 tests are skipped without a MinIO binary. It now gives flags that are right and checks words that only the refusal of the lease has. (2) A new test of this branch expected the first of the cleanup's three lists to be the one that fails; the fault can meet any of them. After the two fixes: 25 passed, 0 failed (`green-minio-on-merge-ed36fa5.txt`); `magpie-server` 143 passed, 0 failed; `magpiedb` 434 passed, 0 failed, 26 ignored; `cargo check --workspace --all-targets` with no error; 19 unit tests. The planted bugs were not run again on the merge (it changed no S3 code).
+- **The final script on that merge** (one change after the runs above: the stores and logs of the tests go into the script's own temp folder, so a run that is stopped leaves no folder): the whole dry run PASS, 25 tests, 21,135 billed requests, 0.0862 USD by the same price list, 3,431 objects and versions deleted, nothing left. `results/s3-faults-f88/dry-run-minio-final.json`.
+
+### The review of `d8ecfe9` and its fixes
+
+A review by another model (MERGE AFTER FIXES; its report is in Anurag's notes folder, not in this repo) found the engine part right and five faults in the tools of the real run. Each got a check that failed first (`crates/server/tests/s3-real-run-check.sh`, which starts the real script and the real test program against a MinIO of its own, and one unit test). `results/s3-faults-f88/review-red.txt` and `review-green.txt`:
+
+| Fault | Before the fix | After |
+|---|---|---|
+| Ctrl-C with the output in a pipe (`... \| tee run.log`): tee ends at the same signal, the script's next line goes into a dead pipe, SIGPIPE ends the script before its cleanup | FAILED: 335 objects left under the prefix (SIGINT), 355 (SIGHUP), no message | ok: 0 left, no server left. The script ignores SIGPIPE, a line of its own cannot fail it, and SIGHUP has the same trap |
+| `bash -x` (or `SHELLOPTS=xtrace`) printed the key id and the secret key | FAILED: 4 trace lines with a canary key | ok: no line. `set +x` is the first command, and a key is tested as `${NAME:+x}` |
+| The test program with `S3_TEST_PREFIX=/` took the whole bucket for its prefix and deleted it at its end | FAILED: exit 0, 693 objects in the bucket before and 0 after (3 of "someone else", and what the two runs above had left) | ok: refused before any test; the objects stay. A prefix that holds an object already is refused too. The library's cleanup of a test run refuses a bucket with no prefix (a unit test) |
+| A missing permission showed only at the end, with everything left in the bucket | FAILED: the tests ran, the permission was not named, 21 objects left | ok: before any test the script makes one object and one unfinished upload and deletes them with the cleanup of the end; with no right to list unfinished uploads it stops there (exit 2), names `s3:ListBucketMultipartUploads`, and leaves 0 objects. The permissions of the run are in `docs/S3.md`, section 8 |
+| The dry run's own MinIO was in the script's process group: a Ctrl-C at a terminal ended it before the cleanup | FAILED: "CLEANUP FAILED" | ok: the MinIO has a process group of its own |
+
+Stops that pass before and after: SIGINT and SIGTERM with the output in a file. Each stop is made 20 s into the crash loop, by a signal to the whole process group of the script (as a terminal sends it), started with the signals at their defaults. **Not covered:** `kill -9` of the script, a machine that loses power, a network that is gone at that moment, and a real terminal (the checks use a process group, not a tty).
+
+Also from the review: the script refuses `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3` and `AWS_ENDPOINT` when they name another service than `--endpoint`; a start with half a key pair or a wrong value of a variable names the variable (`AWS_ACCESS_KEY_ID is set and AWS_SECRET_ACCESS_KEY is not`), never its value; a first request that fails with no answer says that the environment has no credentials and that the role of the machine was asked (unit tests of `crates/s3`; not run against a real metadata service).
+
+After these fixes, on the branch merged with main `d76bd1f` (gate 5): the 9 checks ok; the S3 list on MinIO 25 passed, 0 failed (20 kills, the store grew in 20 of 20 rounds; `green-minio-after-review.txt`); 22 unit tests (14 in `magpie-s3`, 8 in the proxy); the dry run of the script PASS (25 tests, 25,267 billed requests, 0.1064 USD by the same price list, 3,263 objects and versions deleted, nothing left; `dry-run-minio-after-review.json`); `cargo check --workspace --all-targets` with no error. The `magpie-server` and `magpiedb` suites and the planted bugs were not run again on that merge (the fixes changed the script, the test program and three small functions of `crates/s3`).
+
+### The flaky "connection reset" of ANU-76
+
+One reset of the connection of the first request that is not idempotent stopped a start: the red run's line for S08 is `cannot start as the writer of s3://...: Generic S3 error: Error performing PUT http://127.0.0.1:PORT/.../probe/<id> ... HTTP error: error sending request`. `object_store` sends a request again after a reset only when it is idempotent (its source, `client/retry.rs`); the two creates of a start (the test object, the claim manifest) are not. Both are read back now, so a reset there no longer stops a start. Not shown: where a reset came from in the flaky run (no reset happened by itself in these runs).
+
+### What only a run on AWS can prove
+
+Nothing below was run. The script is ready for it (`docs/S3.md`, section 8).
+
+1. That AWS takes the requests at all: the signature for a real region, TLS, the path-style address.
+2. The IAM policy of `docs/S3.md` section 7 (it is made from the calls in the code): that nothing is missing, and that a missing object answers 404 under it, not 403.
+3. The real answers of AWS: 412 against 409 on a second create, real `SlowDown`, the real error bodies (the tests use bodies in the shape of the documentation).
+4. Multipart uploads on AWS, and the prefixes with special characters there (on MinIO a key is a folder name).
+5. The time of the bucket against this machine's clock (whole seconds on AWS): the lease and the cleanup compare the two.
+6. The real number of requests and the bill. The dry run on MinIO counted 18,034 billed requests (0.07 USD by the us-east-1 price list); on AWS every lease and wait is 4 times longer, so the count will differ.
+7. Not in the script, and not tested anywhere: SSE-KMS, a versioned bucket, a role of EC2, ECS or EKS (their rows in `docs/S3.md` are read from the source of `object_store`), Object Lock, a lifecycle rule.
+
+### Limits, and what is left (for ANU-81)
+
+- The fault tests run on MinIO only: the proxy needs plain HTTP. They test Magpie's own rules, which do not depend on the service.
+- One file of a store can be at most about 97.6 GiB (10,000 parts of 10 MiB): written down, not lifted.
+- `AWS_ENDPOINT_URL_S3` wins over `--s3-endpoint`: written down, not changed.
+- Uploads, the renewal of the lease and the cleanup still share one thread. No write is refused when the bucket is far behind, and no answer of a reader for its age: the status shows both.
+- No end-to-end check of the bytes of a file (S16): a download checks the length only.
+- The cleanup lists every object of the three folders each time (S19). No test has more than 1,000 objects under one prefix.
+- No test moves a clock (S07).
+- The prototype commands of `magpie-s3` were not run again.
+- From the review, older than this branch or with no real client: `Uploader::finish` can say "the last upload failed: cleanup: ..." after an error of the cleanup though the upload is in the bucket; the commit hook drops a commit point with no message when its file list cannot be read; `renew` builds from the newest known manifest (it cannot meet an adopted upload today); a prefix with an XML non-character (U+FFFE) is not refused at the start. A read-only server that is stopped prints no request line (its requests after the last status look are not in the count of a run).
+- A manifest has one new field (`gc_grace_ms`). An older build reads such a manifest (it has no rule against a field it does not know: unit test `a_manifest_of_a_build_before_the_grace_time_is_read`, for the other direction), but no test ran two builds against one bucket.
+
+### Decisions
+
+- A writer's own id on a taken number is never proof of an upload; only the content is (`Manifest::same_publication`).
+- The key of an object is exactly the text of the prefix, for every prefix that can be a key; the others are refused. (The other way, to refuse every prefix with a character that `object_store` escapes, was not needed: `Path::parse` keeps the text, and the test on MinIO shows the folder names.)
+- A read-only server that would refresh less often than half of the writer's grace time does not start. `gc_and_a_slow_reader` now starts its reader under a writer with a long grace time and brings the writer back with a short one; `cold_queries_count_requests` uses `--s3-refresh 15m`. Both test what they tested.
+- The fault tests are not run against AWS (a proxy in front of AWS would need plain HTTP to AWS, one more thing that can fail on the day of the run).
+
 ## F89. The published crate refuses its test features (LAUNCH item 14b, D340)
 
 **What was wrong.** A user of crates.io who wrote `magpiedb = { version = "...", features = ["test-pieces-by-hand"] }` (or `pieces-default`, or `test-record-blocks`) got a build with test behaviour: the writer of span documents by hand, `Options::default().pieces` on, or the size of the log blocks set by a variable. `.github/release-check.sh` guards only the Node and Python files that our own workflows build. Seen to fail first: `.github/package-check.sh` (new) makes the package as `cargo publish` would, unpacks it, and builds a small program against it with each feature in the dependency line. On the code of main at `eeab3ab` each of the three built, and the program printed the test switches it saw (`results/launch-14b/package-check-before.txt`: `test switches on: testing::PIECES_DEFAULT, Options::default().pieces`, `testing::RECORD_BLOCK_SWITCH`, `testing::BY_HAND_SWITCH`; exit 1).
@@ -6564,3 +6675,271 @@ Suites of this round, on the merge with `main` `e2e8c47` and the fixes (logs wit
 **Limits.** One Mac. The real JS SDK was run; the Python SDK has no OTLP/JSON exporter (its protobuf and gRPC exporters were fine in the review); a Collector binary was not run: its `"NaN"` form is the proto3 JSON mapping, sent by hand. The TLS end-date check reads the certificate's DER with a reader of its own (RFC 5280 4.1), tested with certificates made by OpenSSL 4.0.3 (UTCTime and GeneralizedTime); a date it cannot read gives a warning and the server starts. The log of failed handshakes was tested within one minute only (the count after a minute: a unit test).
 
 **Limit (re-check of `630642d`, m3, ANU-81):** a key written twice INSIDE a span, resource, scope or attribute (for example `attributes` twice in one span) still keeps the last copy, with `200` and no word; `main` before this change answered `400`. Only the frame keys (`resourceSpans`, `scopeSpans`, `spans`) are refused when doubled. No known encoder writes a key twice. Report: `~/magpie-work-notes/2026-12-05/recheck-otlp.md`.
+
+## F92. Pieces, build step 3, gate 4c, first part: the word check before `holds` (D301) and a bounded word start (D300). A phrase next to a user id goes from 4.6 and 5.5 times pieces off to 1.5 on `small`; on `real-swe-smith` one query of 220 answers keeps its kind at 4.3 (a busy machine: a direction)
+
+**Status: BUILT, TESTED, COUNTED. Not timed** (rough clocks of a busy machine, load 4 to 17: other sessions and this build's planted-bug campaign ran at the same time; a direction only, never a timed result). Date: 2026-12-04. Branch `t3/gate-4c`, on gate 4's branch `t3/pieces-fast-search` at `66a4ba7` (the code of `3dc98f1`; not on `main` yet). Design: `docs/DESIGN-PIECES.md` "Gate 4c" (the part "Built" says what differs). D300 (bounded) and D301: BUILT. D302 to D305: PROPOSED, not built. One machine (macOS, Apple silicon, AC power).
+
+**In plain words.** A filter with a phrase and a user id tested every span of the user's list in a segment (up to 1,024), and sent each span with a pointer to the most expensive test (`holds`). Now: (1) before `holds`, a span must have each of the 4 rarest words of the phrase in its own word list or its W list (D301); most spans fail here, cheaply. (2) When the rarest word has fewer spans in a segment than the key, the search starts from that word's lists, not from the key (D300). (3) A word that is in no list of a segment ends the search there, with no walk. On `small`, a phrase next to a user id goes from 4.59 and 5.53 times pieces off to 1.51 and 1.48, and the direct path spends 3.9 times fewer steps. Every answer stays the answer of pieces off (798 queries, 0 differ). On `real-swe-smith`, one query of the 12 (2 common words, 220 answers, a user with a long list) still stops for no fuel and takes the whole answer: 14.2 ms against 2.8 ms pieces off. It keeps its kind at 4.30 (1.94 without it).
+
+**What was built** (commits `4675629`, `e368fc3`; the files: `crates/core/docs/agent-pieces.md`, "The start, the word check and the kept trace ids").
+
+| Part | Where | What it does |
+|---|---|---|
+| The term-info table of a segment | `narrow.rs` `Infos`, `term_info` | For each part and word, its term info in the four lists (the text field and W, input and output): one LOOK each, paid from the fuel, made when first needed and shared by the choice, the cursors, the word check and the anchor |
+| The start (D300, bounded) | `narrow.rs` `choose_and_test` | When `4 × the words of the parts < k`, the four lists of each word are looked up; `c` is the smallest sum of their `doc_freq`. `c = 0`: no answer, no walk. `c < k`: the word starts, and `T` is compared with `c`. Else the key starts, as in gate 4b |
+| The word start | `narrow.rs` `direct` | WALKs the four lists of the word (live documents only), UNIONs them (each document once, with a bit for each field that has the word), then SEEKs every key, the shortest too. A field with no bit is not tested for that part |
+| UNION | `prim.rs` `union`, `union_lists` | A new primitive, charged `9 × entries + 64` and its buffers reserved before it runs |
+| The word check (D301, bounded) | `narrow.rs` `Lists::words_in` | For a candidate with a pointer in the field: each of the `CHECK_WORDS` (4) rarest words of the part (by its two lists in the field) must be in the own list or the W list of that field (a SEEK each, cursors that only go forward). A miss refuses the field before the recipe, the trace id, the owner map, the anchor index and `holds` |
+| Hooks and counts | `testing::narrow_start` (`Adaptive`, `Key`, `Word`); `FAST_NAMES` 31 to 34 | Refused by the word check, segments started by the word, its candidates, fields skipped by the bits |
+
+**Two changes from the design, each from a failure seen.** (1) D301 as written asked EVERY word of the phrase. The first code did that, and `model_cut` stopped a call for no fuel: a phrase of 253 words cost about 160,000 steps a candidate (the count of that run, not kept in a file; V9 below shows the stop again). The check now asks 4 words (at most 8 SEEKs a candidate); it stays a necessary condition, and `holds` decides the rest (`docs/agents/lessons.md`). (2) D300 as written looked up the four lists of every word in every segment. That is up to 80 LOOKs for a phrase of 20 words, even where the key's list is short. The LOOKs are now made only when they are fewer than the key's candidates (`4 × words < k`).
+
+**Failed before, passes now** (the rule taken out of the new code, in a scratch copy at `6d38ef4`; rows F1 to F3 of `results/anu72-step3/gate4c/plant-4c.json`).
+
+| Test | Failed on | Passes with |
+|---|---|---|
+| T23 `the_start_is_the_shorter_list`, T24 `the_word_start_unites_four_lists` (`tests/start.rs`) | F1, gate 4's rule (the key always starts): "the direct path answered, from the word" and "Direct: the word started with its union" fail | the start of D300 |
+| T25 `the_word_check_before_holds` | F2, no word check (gate 4's rule): the three candidates that have no `nowhere` in any list reach `holds` | the word check |
+| T21 `every_primitive_is_charged_its_work` (`prim.rs`) | F3, UNION charged one step for each of its lists: "UNION of 810 entries: work 3082, charged 68" | `9 × entries + 64` |
+| `model_cut` (`tests/model.rs`) | the first code of D301 (every word): a call stopped for no fuel on the policy Direct (the count of that run was not kept; variant V9 below shows the same stop again: the store gave no answer, the reference 5) | the bound of 4 words |
+
+**Tests.** `tests/start.rs`: T23 (the choice: word shorter, key shorter, `k = c`, the W lists counted in `c`, a word in no list, deleted documents of the word's lists; both starts forced give the control's answers), T24 (the word in each of the four lists; the bits of a field; every WALK and the UNION follow their reservations in the fuel log), T25 (the check refuses before `holds`, reads no trace id and no positions; words only in W, a word only in an own piece of a text with a pointer, the output's own lists), and a sweep of the fuel (64 to 40,000 steps) and of the direct budget (16 to 12,000 bytes) through the word start and the check on Adaptive (at each value: the control's answer, every read paid before it, no own loop over its charge, no lease after the call). T1 six ways (`tests/model.rs`): a text query that the direct path answered on Direct is asked again on Direct from the key and from the word, with a fuel of 2^32 (floor 1,300 such queries; 2,623 in `model_cut` alone on 2026-12-04); half of the needles next to a key ask with `T = 6`, so the key's list is often longer than `T`; floors on the counts 31 to 34. `tests/real_search.rs` gives the new counts for each kind.
+
+**Planted bugs** (`results/anu72-step3/plant-gate4c.py`; raw `results/anu72-step3/gate4c/plant-4c.json`, `plant-4c-2.json`; rows `"step": "gate 4c"` in `results/planted-bugs-anu72-step3.jsonl`). Two campaigns in one scratch copy, one at a time: the first at `6d38ef4` (F1 to F3, N36 to N56, V6 to V9), the second at `e368fc3` (the same engine code; N58, N59 for the sweep test, and V7b to V9b). **13 planted, 13 caught**: N36, N37, N38, N40, N41, N42, N43, N53, N54, N55, N56 (by `tests/start.rs` or T21) and N58, N59 (the buffers of the word start not reserved: T24 reads the reservations in the fuel log). N39 has no code (the start word is taken from the part's `uniq`, and every word of `uniq` is required). N44 to N52 are of D302 to D305: not built. **The variants that must give the same answers.** V6 (the key always starts) passes. V7 (the word always starts when the lists are looked up) and V9 (the check asks every word) failed `model_cut` once, on the policy Direct with the fuel of the code: the store gave no answer (a stop for no fuel; Direct has no fallback), the reference 5. They do more work than the rule, which is what the fuel bounds; on the default policy that stop falls back to the whole answer. V7 also failed `k_t_and_a_time_range` (`tests/narrow.rs`), which pins the choice. V8 (no check) failed only the floor of the count of the check's refusals (0). Asked again for their ANSWERS: V9b (every word, F = 2^32) and V8b (no check, no floor on that count) pass `tests/narrow.rs`, `tests/anchors.rs` and `model_cut`; V7b (the word always starts, F = 2^32) passes `tests/anchors.rs` and every answer of `model_cut`, and fails only the floor of the check's refusals (1,022 against 1,600: the word's lists filter the candidates first). No variant gave a wrong answer.
+
+**The measure** (`tests/real_search.rs`, F77's kinds, 12 queries a kind, `SEARCH_SEED=1`, the median of 3 runs of each query; gate 4's binary at `3dc98f1` (before) and this build's at `6d38ef4` (after; the engine code is that of `e368fc3`), back to back on each data set, the same stores of pieces on and off; `results/anu72-step3/gate4c/search.sh`, `search-<before|after>-<set>.json`, the full table `table-f80.md`). Three data sets of F77's seven: `small`, `real-swe-smith`, `real-lmcache`. 266 queries a set and a binary: **0 answers differ**, no step over its charge, no stop for room. THE COUNTS ARE TOTALS OVER THE WHOLE EXERCISE OF A QUERY, NOT ONE CALL (review of `c3e9281`, finding 3): the harness counts around every call it makes for a query: 5 first calls (a count, the newest 50, a count on 4 threads, the newest 50 with previews and with whole texts), one call for each page of 20 that it walks, and 9 timed calls (3 counts, 3 lists, 3 counts on 4 threads); 25 public calls for a query of 11 pages, 5,854 for the 266 queries of `small`. The work of ONE count call is in the part 2 section below (one warm count, its fuel log bracketed alone). The kinds next to a key, count on / off, before → after [segments answered by the direct path, stops for no fuel, segments started by the word; after; totals over the exercises of the kind's 12 queries]:
+
+| Kind | `small` | `real-swe-smith` | `real-lmcache` |
+|---|---|---|---|
+| word, with the trace id of its span | 0.53 → **0.56** [180, 0, 0] | 0.65 → **0.56** [204, 0, 0] | 0.37 → **0.35** [220, 0, 15] |
+| phrase of 2 to 6 words over a cut, with the trace id of its span | 1.20 → **1.06** [180, 0, 0] | 1.37 → **1.06** [182, 0, 0] | 0.37 → **0.33** [188, 0, 31] |
+| phrase of 10 to 20 words over a cut, with the trace id of its span | 1.39 → **1.00** [180, 0, 0] | 2.09 → **2.02** [180, 0, 15] | 1.58 → **1.56** [207, 0, 15] |
+| phrase of 2 to 6 words over a cut, with the user id of its span | 4.59 → **1.51** [341, 120, 431] | 4.62 → **4.30** [279, 88, 176] | 1.42 → **0.93** [288, 27, 97] |
+| phrase of 10 to 20 words over a cut, with the user id of its span | 5.53 → **1.48** [303, 150, 442] | 4.20 → **2.98** [257, 90, 172] | 1.12 → **1.47** [329, 30, 48] |
+| word, with the user id of its span | 2.55 → **2.57** [480, 0, 105] | 1.17 → **0.80** [749, 0, 32] | 0.51 → **0.41** [340, 0, 49] |
+| phrase of 2 to 6 words over a cut, with the trace id of another span (a miss) | 1.01 → **0.47** [180, 0, 0] | 0.34 → **0.09** [180, 0, 0] | 0.42 → **0.23** [142, 0, 0] |
+| phrase of 2 to 6 words over a cut with a word that is nowhere, with the trace id of its span (a near miss) | 0.69 → **0.79** [180, 0, 0] | 2.55 → **0.45** [0, 0, 0] | 2.27 → **0.25** [0, 0, 0] |
+
+The steps spent by the direct path on all kinds of a set: `small` 646,551,133 → 165,696,920; `real-swe-smith` 998,159,350 → 728,738,687; `real-lmcache` 525,989,672 → 391,223,847. Stops for no fuel: 604 → 270, 518 → 178, 75 → 57. (Both are totals over every call of the exercise.)
+
+**How much of it is the machine.** The 15 kinds with no direct work run the same code in both binaries; their count on / off moved by a factor of 0.64 to 1.38 on `small` and 0.75 to 1.33 on `real-swe-smith` (load 13 to 17), 0.92 to 1.13 on `real-lmcache` (load 4). A change inside that band is not shown by this run. The gains on `small`'s user kinds (factors 0.33 and 0.27) and on the misses and near misses are outside it; `real-swe-smith`'s 4.62 → 4.30 is inside it.
+
+**One query decides two kinds.** The sum of a kind is driven by its slowest query.
+
+| Set, kind (count on / off) | all 12, before → after | the slowest query, after (on / off ms) | without it, before → after | the upper median of the 12 ratios (the 7th, as the harness takes its medians), before → after |
+|---|---|---|---|---|
+| `real-swe-smith`, phrase of 2 to 6 words, user id | 4.62 → 4.30 | 14.24 / 2.75 (2 words, 220 spans) | 2.89 → 1.94 | 5.73 → 2.93 |
+| `real-swe-smith`, phrase of 10 to 20 words, user id | 4.20 → 2.98 | 1.14 / 0.22 | 4.05 → 2.45 | 5.49 → 2.53 |
+| `real-lmcache`, phrase of 10 to 20 words, user id | 1.12 → 1.47 | 2.61 / 0.34 (13 words, 204 spans) | 0.94 → 0.72 | 2.07 → 1.80 |
+
+The query of 220 spans on `real-swe-smith`: 2 common words, a user with a long list in every segment; neither start is short (no segment started by the word). Over its whole exercise (25 public calls: 5 first calls, 11 pages, 9 timed calls; 4 of them counts on 4 threads), the word check refused 842 candidates and the direct path stopped for no fuel 25 times (26 before): after a stop the whole answer (gate 4's path, as with no key) answers. The query of 204 spans on `real-lmcache` has nearly the same counts before and after over its exercise of 25 calls (31 stops for no fuel before, 30 after; fewer candidates and fewer steps after) but its count took 2.61 ms against 0.85: not explained by its counts, likely the machine (not proven; the timed run decides).
+
+**Against the stop rule of D306** (a direction, the main session runs it quiet). Met on these three sets: a phrase next to a user id at most 3 times on `small` and `real-lmcache`; next to a trace id at most 1.5 times on `small`. Hit: a phrase next to a user id on `real-swe-smith` (4.30, by one query); a phrase of 10 to 20 words next to a trace id on `real-swe-smith` (2.02) and `real-lmcache` (1.56); kinds with no key (`real-swe-smith`: a phrase of 10 to 20 words over a cut 5.29, as F77's 4.87; `small`: one word 3.08, which this build does not change: inside the band above). The four calls at once are D305.
+
+**Limits.** One machine, busy; 3 data sets of F77's 7 (`heavy`, `real-wildchat`, `real-lmcache-new`, `real-swe-smith` full history not run); 12 queries a kind; D302 to D305 not built; no timed run.
+
+**OPEN.** (1) The phrase next to a long user list where the word is common too (D307, "both lists long"): the next step is to split the fuel of that query by primitive (`testing::fuel_log`) and see what the 25 stops pay for, then D302 (the trace id column kept) or D303 (one memo for a call) by what it shows. (2) A long phrase next to a trace id over 1.5 on `real-swe-smith` and `real-lmcache`: the same split first. (3) The timed run of this table on a quiet machine, with the four other data sets. (4) The kinds with no key over 3 (D307: their own design).
+
+## F93. Pieces, build step 3, gate 4c, part 2: the fuel of one call split by primitive picks D302 (the column of trace ids, 56 to 65% of a user phrase's steps); built, it takes the stops for no fuel of `small` from 270 to 1. A phrase next to a long user list on `real-swe-smith` and a long phrase next to a trace id stay over their targets: the first by the size of the fuel, the second by cursors that `places` opens again
+
+**Status: BUILT, TESTED, COUNTED. Not timed** (rough clocks of a very busy machine, load 10 to 18, the planted-bug campaign at the same time: a direction only). Date: 2026-12-04. Branch `t3/gate-4c` (commit `2856dc4`), on gate 4's branch at `66a4ba7`, not rebased on `main` (as asked: after gate 4 is final). D302: BUILT. D303 to D305: PROPOSED, not built. One machine (macOS, Apple silicon, AC power).
+
+**In plain words.** A phrase next to a user (not a trace) needs the trace id of each span it tests closely. Each call opened the column of trace ids of the segment again and walked its whole dictionary: on `small` that walk alone was charged 5.6 million steps, more than the 1 million a call may spend, so the fast path always gave up there. Now the column is kept from call to call, like the other kept columns. On `small` the fast path no longer gives up; on `real-swe-smith` it gives up less often (182 → 70 stops in the measure). Every answer stays the answer of pieces off. Two things are left. (1) One query on `real-swe-smith` (2 common words, a user with a long list, 220 answers) needs 3.3 million charged steps for one count; the fast path would answer it in 0.65 ms (pieces off 3.4 ms), but the limit of 1 million stops it and the slow path takes 22 ms. (2) A long phrase next to a trace id spends its time in `places`, which opens a word's cursor again each time the next owner span is behind it.
+
+**Step 1: where the fuel of ONE call goes** (`tests/real_search.rs` `split`: each filter counted once to warm, then ONE count with the fuel log on, bracketed alone, the charges summed by primitive, three ways: the code's fuel, 2^32, the policy Whole; `results/anu72-step3/gate4c/split-c3e9281-<set>.json`). The 12 filters of each kind are the measure's (`SEARCH_SEED=1`, written to `/tmp` only). Shares of the charged steps with the code's fuel, on `c3e9281`'s engine:
+
+| Set, kind | stops (of 12 counts) | the column of trace ids (DIRECTORY, COLUMN OPEN, BLOCKS, TEXT) | the pointer test (OFFSETS, VALUES) | SEEK | OPEN | POSITIONS | `holds` (STEP, RUN, MATCH, SORT, GROW, VALUE) |
+|---|---|---|---|---|---|---|---|
+| `small`, phrase of 2 to 6 words, user id | 8 | 56% | 12% | 19% | 2% | 2% | 2% |
+| `small`, phrase of 10 to 20 words, user id | 10 | 55% | 2% | 22% | 5% | 5% | 2% |
+| `real-swe-smith`, 2 to 6 words, user id | 5 | 65% | 19% | 7% | 4% | 2% | 2% |
+| `real-swe-smith`, 10 to 20 words, user id | 6 | 59% | 21% | 8% | 5% | 3% | 2% |
+| `real-lmcache`, 2 to 6 words, user id | 1 | 19% | 39% | 22% | 7% | 3% | 7% |
+| `real-lmcache`, 10 to 20 words, user id | 1 | 10% | 40% | 26% | 9% | 4% | 7% |
+| the kinds with a trace id, three sets | 0 | 0% | 17 to 43% | 24 to 30% | 10 to 26% | 5 to 21% | 3 to 10% |
+
+With a fuel of 2^32 the column is 98% of a user phrase's steps on `small` (COLUMN OPEN 980,681 and BLOCKS 5,561,440 for its large segment). The query of 220 spans on `real-swe-smith`, one count: 3,823,282 steps with no limit (SEEK 924,928; OPEN 545,379; VALUES 536,984 and OFFSETS 534,272; POSITIONS 421,817; the column 713,642), 0.90 ms; with the code's fuel it stops and the whole answer takes 30.2 ms (pieces off 6.1 ms; the policy Whole alone 43.8 ms). **The numbers pick D302**: D303's work (the maps, anchor indexes and places of `holds`) is under 10% everywhere.
+
+**What was built** (D302; `crates/core/docs/agent-pieces.md`, "The start, the word check and the kept trace ids").
+
+| Part | Where | What it does |
+|---|---|---|
+| The part `IDS` of a segment | `fast.rs` `TraceIds`, `make_ids`, `ids_of` | The column `trace_id` and the blocks of its dictionary (the largest once decompressed, their count), kept by segment id; made by ONE builder; pinned for the call |
+| Its preflight | `fast.rs` `look_ids`, `layout` | Bytes of the file only: the u32 length of the dictionary, its 20-byte footer (version 3 only), the column of ordinals by D196's rules. Declined: the column is opened for the call only, as before |
+| Its charges and room | `make_ids`; `narrow.rs` `Ids::of` | DIRECTORY, COLUMN OPEN (the ordinals' work) and BLOCKS (by the dictionary's bytes) once for the life of the segment, reserved by its estimate in the 64 MiB; TEXT for each call and new ordinal by the largest block; the buffer a text decompresses into reserved in each call |
+| After a stop | `ids_after_stop`, `narrow::answer` | A stop for no fuel while the part is made marks the segment; the whole answer makes the part after the stop (free work, reserved, as `COLS`); never on Direct REMOVED on 2026-12-05 (the review of `cef2d4c`, M2: "After the review of `cef2d4c`" below) |
+| Counts | `FAST_NAMES` 35 to 37 (37 removed on 2026-12-05) | Made, found, made after a stop |
+
+**Failed before, passes now.**
+
+| Test | Failed on | Passes with |
+|---|---|---|
+| T29 `the_trace_id_column_is_kept` (`tests/ids.rs`) | `c3e9281`'s code: a warm call paid DIRECTORY 32,768, COLUMN OPEN 578 and BLOCKS 3,488 again (`results/anu72-step3/gate4c/t29-before-d302.txt`); and F4 (the rule taken out: the column made again in each call) | the kept part |
+| T30 `a_stop_at_the_trace_ids_makes_them_after` | F5 (no making after a stop): every call stops | the making after a stop (this T30 was replaced on 2026-12-05: below) |
+| `the_dictionary_of_trace_ids_is_charged_its_work` (`tests/fuel.rs`, gate 4b's) | the first code of D302: after BLOCKS, no reservation of the buffer a text decompresses into (it was reserved only when the part was made; Tantivy makes the buffer in every call) | that reservation in each call (`Ids::of`) |
+
+**Tests.** `tests/ids.rs`: T29 (two segments with other ids in each: the cold call pays the making, a warm call pays no DIRECTORY, COLUMN OPEN or BLOCKS, and each TEXT is at least 3 × the largest block), T30 (5,000 ids of 66 bytes in each segment; a fuel of the warm work + 4,096: the calls are exactly [stop, made after] [found, stop, made after] [found, found, no stop]), T31 (the lease of each part is at least its estimate; `purge_deleted` writes a segment again and the next call makes its own part; the answers are the control's). T22's dictionary case (`tests/alloc_cols.rs`; a complete passing run with its print: `results/anu72-step3/gate4c/t22-trace-ids-857aea8.txt`; the older `t22-trace-ids.txt` holds only the summary of a failed run, review of `cef2d4c`, m2): the preflight allocates at most 3,940 bytes (its reservation 8,192); the open with the walk allocates 368 bytes for 1,000 ids and for 100,000 ids (estimate 2,048), 288 for 1 id. Since the merge with gate 4 the allocator counts the measuring thread only (a count of the whole process varied by up to 4 KB between three opens of one column, and once failed the preflight's limit: the store's other threads allocate at any moment); three opens of each column then give the same count in three runs (297 of 297), and each must fit its estimate. `model_cut` alone: 43 parts made, 1,459 found; floors 20 and 700.
+
+**Planted bugs** (`results/anu72-step3/plant-gate4c.py`, one scratch copy at `2856dc4`; `results/anu72-step3/gate4c/plant-4c-3.json`; rows in `results/planted-bugs-anu72-step3.jsonl`). F4 and F5 fail the new tests (above). **5 planted, 5 caught**: N60 (one column for every segment of a call: T29, T30, T31), N61 (the part not reserved: T31), N62 (BLOCKS not paid at the making: T29, T30), N63 (the buffer of a text not reserved: `tests/fuel.rs`), N64 (TEXT charged with no block: T29). Not planted, no code a test can reach: N65 (another sstable version: every dictionary Tantivy 0.27 writes is version 3, and the door refuses another format), N66 (a declined layout: no store this build writes has one). V10 (the column made again in each call, no floor on the count found) passes `model_cut`: the keep changes no answer.
+
+**One call after D302** (`split-d302-<set>.json`). Stops of 12 warm counts, phrase of 2 to 6 / of 10 to 20 words next to a user id: `small` 8 → 0 and 10 → 0; `real-swe-smith` 5 → 3 and 6 → 1; `real-lmcache` 1 → 1 and 1 → 1. On `real-swe-smith` the pointer test is now 54 to 57% of the steps. The query of 220 spans: 3,259,887 steps with no limit (the pointer test 1,071,256), 0.65 ms; with the code's fuel it still stops (pieces off 3.4 ms, the whole answer 22.0 ms in this run). The time of one charged step, over the 114 counts of more than 100,000 steps: median 0.46 ns, at most 3.2 ns (the whole count's time over its steps, so an over-estimate).
+
+**The measure** (the harness of F92, `SEARCH_SEED=1`, 12 queries a kind; `c3e9281`'s engine (the binary "after" of part 1) and `2856dc4`'s, back to back on each set, the same stores; `results/anu72-step3/gate4c/search-<part1|d302>-<set>.json`, `table-part2.md`). 266 queries a set: **0 answers differ** with either binary, no step over its charge, no stop for room. The counts are TOTALS over the exercise of a query (about 25 public calls, finding 3 of the review). Count on / off, part 1 → D302 [stops for no fuel over the exercises]:
+
+| Kind | `small` | `real-swe-smith` | `real-lmcache` |
+|---|---|---|---|
+| phrase of 2 to 6 words, user id | 1.75 → **1.04** [120 → 1] | 4.85 → **4.44** [90 → 55] | 1.02 → **1.14** [19 → 16] |
+| phrase of 10 to 20 words, user id | 2.00 → **0.98** [150 → 0] | 4.46 → **2.88** [92 → 15] | 1.41 → **0.84** [29 → 26] |
+| phrase of 2 to 6 words, trace id | 0.97 → 0.40 [0] | 1.18 → 1.19 [0] | 0.31 → 0.16 [0] |
+| phrase of 10 to 20 words, trace id | 1.16 → 0.76 [0] | 2.19 → **2.52** [0] | 2.73 → **2.26** [0] |
+| word, user id | 2.19 → 2.55 [0] | 0.90 → 0.93 [0] | 0.40 → 0.53 [0] |
+
+All stops for no fuel of a set: `small` 270 → 1, `real-swe-smith` 182 → 70, `real-lmcache` 48 → 42. THE MACHINE: the kinds with no direct work run the same code in both binaries and moved by a factor of 0.64 to 2.32 (`small`), 0.78 to 1.70, 0.75 to 1.93; a long phrase next to a trace id runs the same code in both too (2.19 and 2.52, 2.73 and 2.26), and part 1's run gave it 2.02 and 1.56. Only the stops and the steps are results here; the ratios are a direction.
+
+**A long phrase next to a trace id: `places` opens its cursors again.** No stop: its time is the work. The profile (`results/anu72-step3/gate4c/profile-summary.txt`, `real-swe-smith`): `holds` 61% of the direct path, `places` 65% of `holds` (the OPEN of a cursor 25%, hashing and the inserts of its maps about 24%, the LOOK of the word 9%, SEEK 10%, POSITIONS 8%). Its work in ONE count (`results/anu72-step3/gate4c/places-counts.txt`, a scratch build with counts, not committed):
+
+| Set, kind | `places` asked | from its memo | cursors opened new | opened AGAIN (the next owner behind the cursor) |
+|---|---|---|---|---|
+| `real-swe-smith`, 10 to 20 words, trace id | 163 | 49 | 13 | 43 |
+| `real-swe-smith`, 2 to 6 words, trace id | 103 | 7 | 5 | 42 |
+| `real-lmcache`, 10 to 20 words, trace id | 742 | 624 | 16 | 67 |
+| `real-lmcache`, 2 to 6 words, trace id | 277 | 174 | 5 | 74 |
+| `real-swe-smith`, 10 to 20 words, NO key (gate 4's D) | 1,110 | 43 | 16 | 680 |
+
+A cursor of a word cannot go back (`prim::Cursor`), and `holds` asks owners in the order of the recipe and of the anchor's hits, not in document order: most cursor opens are second opens, each with a LOOK and an OPEN with positions. D302 does not touch this; D303 (one memo for a call) does not either, as these calls answer one segment by the direct path; D304 (places kept across queries) would flatter a measure that asks each query several times.
+
+**The kinds with no key** (a long phrase over a cut: 5.29 on `real-swe-smith` in F92). The design gives them to GATE 4's whole answer, not to 4c: D193 names "a long phrase over a cut on the full history" out of 4b, with its remedy "designed on paper from that profile before gate 5 is built" (`docs/DESIGN-PIECES.md` gate 4b, point 9); gate 4c says 4c cannot pass them and "their remedy is its own design" (D306, D307). What it would take, from the profile (`profile-summary.txt`): D's `long` is 75% of the answer and the cells of B 20%; `holds` is 74% of `long` and `places` 68% of `holds`, with 680 second opens of a cursor in one count. So the same remedy of `places` serves both, then the cells of B; a design on paper first, then its tests, planted bugs and the measure. Not built here.
+
+**Against the stop rule of D306** (a direction). Met on these runs: every phrase next to a user id on `small` and `real-lmcache` (at most 1.14), a phrase of 10 to 20 words next to a user id on `real-swe-smith` (2.88), a short phrase next to a trace id everywhere. Hit: a phrase of 2 to 6 words next to a user id on `real-swe-smith` (4.44: the query of 220 spans and 2 others that still stop); a long phrase next to a trace id on `real-swe-smith` and `real-lmcache` (over 1.5 in every run); the kinds with no key (gate 4).
+
+**Limits.** One machine, very busy; 3 data sets of F77's 7; 12 queries a kind; ratios from rough clocks; the counts of `places` from a scratch build; D303 to D305 not built; no timed run.
+
+**After the merge with gate 4 (`67c3bd6`, 2026-12-04).** Gate 4's final code (`a0d253e`: the slots of `Lists` reserved and paid, the cold check of a recipe paid, the list of keys, the cursor of each walk and the copy of a trace key reserved) is merged into gate 4c's functions; each of its fixes is also put on gate 4c's own paths (the four walks of the word start reserve their cursors; the term-info table looks words up by their bytes; `pin_room` sizes the pins of D302 too). The design's version 2 of gate 4c came with that merge (it was written after this build began): DESIGN-PIECES "Built from version 1, not from version 2" lists what differs. Its point 2 (c) was a gap of this build: the zstd decompression context that `read_block` makes in C for each compressed block it decodes (95,984 bytes after a decode, zstd 1.6.0) was not reserved. T32 (`tests/ids.rs`) failed first on the merge (`results/anu72-step3/gate4c/t32-before.txt`: the largest reservation before the first TEXT 7,568 bytes, for a block of 4,030 and a context of 95,984); the direct path now reserves `ZSTD_DCTX_BYTES` (128 KiB) with the block, for the kept column and for a column opened for one call. Named, not changed (gate 4's code, in its re-check): gate 4's whole answer (D, `long`) opens the column of trace ids for each query and decodes ids with no reservation of a block, a context or a text.
+
+**After the review of `cef2d4c` (2026-12-05; MERGE AFTER FIXES: 0 blocker, 2 major, 2 minor).** Each fix has a test that failed first on `cef2d4c`.
+- M2, D190's bound. The first build made the column after a stop for no fuel with a free tank (`ids_after_stop`), work the whole answer does not need and that no fuel paid. That is gone: nothing is made after a stop. To keep the column within a call's fuel, the walk of its dictionary is now charged by the blocks that the dictionary's index counts (sstable version 3: the store of block addresses, records of 36 bytes; 24 steps a block, `prim::blocks_counted`) and stopped there (`dict_blocks_upto`; more blocks are declined), not by its bytes (5.6 million steps for one segment of `small`). T22 checks that the index counts every block the walk finds: 788 and 788 for 100,000 ids, 9 and 9 for 1,000, 1 and 1 for a dictionary of one block (`t22-trace-ids-857aea8.txt`). The first new T30 (20,000 ids of 66 bytes in each of two segments, one fuel: the warm work + 512) failed on `cef2d4c` (a column was made after the stop: `results/anu72-step3/gate4c/t30-before-fix.txt`, made by that first draft), but the re-check of `33de925` (Fable, F1) showed it blind on the fixed code: with the new charge both columns (48,744 steps) are paid before its stop, so a making after the stop with no charge, put back, passed it (4 of 4 tests). T30 now takes the charges of a cold call with no limit and gives a cold call a fuel that ends in the middle of the first column's DIRECTORY: the call must make, pay and keep no column. T34 (the re-check's sweep, in `tests/ids.rs`) checks the bound at every stop point of a cold call (one step under, at and over each charge of the making, and 48 even points): the answer, columns made == BLOCKS charges == parts kept, steps spent ≤ fuel. F8 (that making after a stop put back) must fail both: "After the re-check of `33de925`" below.
+- M1, an owned read. A store opened with `Store::open_on` (S3) reads a `.fast` file through its own folder (schema 14's `packed::Packed` unpacks only `.idx` and `.pos`), and the open of the column copies the whole column into one buffer that the dictionary and the ordinals keep. The reader state now knows such a store (`owned_reads`), and the kept column reserves that copy in its lease and estimate before the open (a column opened for one call reserves it too). T33 (`tests/ids_owned.rs`, a folder that gives an owned copy of each read, as S3 does): a failed read is the query's error and keeps nothing; a budget of half the column keeps no column and no buffer; with room the part's lease is 741,597 bytes for the 731,357-byte buffer it keeps, and the buffer goes with the part. It failed first on `cef2d4c`: with a budget of 365,678 bytes a column of 731,357 was kept (`t33-before-fix.txt`). Gate 4's kept numeric columns (`COLS`) are opened the same way, and their estimate does not hold an owned copy either: a limit line below.
+- m1: the planted-bug runner searches N63's current line (it holds the zstd term since `6b132af`). m2: above.
+- Planted bugs (`results/anu72-step3/plant-gate4c.py` in one scratch copy at `8fd39b8`; `results/anu72-step3/gate4c/plant-4c-4.json`; rows in `results/planted-bugs-anu72-step3.jsonl`): F6 (the walk charged by its bytes again) fails T30, F7 (the owned copy not reserved) fails T33; **4 planted, 4 caught**: N63 again (T32), N67 (a record of the index counted one block short: the walk finds more and the column is declined; T29, T30, T31, T32), N68 (the owned copy in the lease but not in the estimate; T33). Not planted, no code a test can reach: N69 (the column opened for one call is used only for a layout the preflight declines), N70 (the walk not stopped at the index's count: every store this build writes has an index that counts every block).
+- The suites on `8fd39b8`: the core suite 442 passed, 0 failed; with `--features pieces-default` 442 passed, 0 failed.
+
+**After the re-check of `33de925` (Fable, 2026-12-05; MERGE AFTER FIXES, one test-only fix, `~/magpie-work-notes/2026-12-05/recheck-gate4c.md`).** The code of both fixes was found right (the re-check's sweep: 67 fuels, 0 violations at the head); T30 was blind to the M2 defect (F1, above), now T30 and T34. F8 (a column made after a stop with a free tank, the re-check's plant C) is planted: on `2b4b264` (after the merge of main `ed36fa5`; `results/anu72-step3/gate4c/plant-4c-5.json`, its row in `results/planted-bugs-anu72-step3.jsonl`) it fails T30 ("a stop in the making of the first column (fuel 13551): columns made, paid, kept") and T34 ("30 of 66 fuels break D190's bound, the first: fuel 4218: answer 30, stops 1, made 1, BLOCKS paid 0, kept 1, spent 4061"), and the code put back passes every run of the planted-bug runner. The suites on `2b4b264`: the gate 4c tests 40 passed (and `prim` 1), the core suite 444 passed, 0 failed, with `--features pieces-default` 444 passed, 0 failed. After the merge of main with gate 5 (`798b281`, main `d76bd1f`): the gate 4c tests 40 passed (and `prim` 1), the core suite 466 passed, 0 failed, with `--features pieces-default` 466 passed, 0 failed.
+
+**Limits (the re-check of `33de925`; no code; rows of ANU-81).**
+- n1. On S3 (a folder whose reads allocate), a segment whose column of trace ids is larger than the reader state's budget (64 MiB) can never keep it: each call that needs it asks for that room, the store first drops every part that no search holds (the parts of the other segments too: `ReaderState::take` has no early refusal for a request over the whole budget), then says no; the direct path stops for room and the whole answer answers, and the next call does it again (seen by the re-check with a budget of half a column: 3 parts dropped and 16,652 steps paid again in each call). The answers stay exact; the cost is the dropped parts and the repeated charges. Not measured: the segment size at which a real column passes 64 MiB. Remedy on the list: refuse at once a request larger than the budget, and ask for the room before the pay.
+- n2. The records of the index's store of block addresses (36 bytes for each 128 blocks) are read by `look_ids` before their charge, which is part of the COLUMN OPEN paid after the preflight: if that pay fails, the read was not paid (about 1.2% of the BLOCKS charge of the same dictionary, computed, not measured). Remedy: pay the records once their length (8 bytes) is read, before the loop.
+- n3. `look_ids` adds offsets read from the file with plain additions (`x + 8`, `store + 8 + len`): a dictionary made by hand with a length near 2^64 wraps them and a slice panics. No store this build writes has such a length (by the source, not run). Remedy: `checked_add`.
+- `COLS` on S3 (gate 4, D195; not from this branch): the 7 kept numeric columns of a segment are opened from owned reads on S3, and their estimate holds no copy of their bytes (the same defect as M1, larger). Remedy: the same reservation as the column of trace ids (`ReaderState::owned_reads`).
+
+**OPEN.** (1) The fuel of a call (D190: 1,000,000 steps) is smaller than the charges of a query with a common word and a long user list (3.3 million for 0.65 ms of work): a larger or an adaptive fuel is a decision on D190's worst case (at most F steps of direct work wasted before the whole answer). (2) Cursors of `places` that are not opened again (targets of one `holds` call read in document order, or a cursor's term info and positions blocks kept for its next open): a design for gate 4's `places`, which serves the long phrase next to a trace id and the kinds with no key. (3) The timed run on a quiet machine, with the four other data sets.
+
+## F94. The first run on Amazon S3: 16 of 16 tests pass on a real bucket; short-lived keys in the environment are not refreshed
+
+Date: 2026-12-05. Main at `36e3c9d` (S3 readiness F88 merged). A new private bucket in `us-east-1` (block public access on, SSE-S3, versioning off), credentials of the owner's AWS CLI login passed in the environment, `scripts/s3-real-run.sh` run from the owner's laptop (Apple M5), time scale 4. Raw results (account id and bucket name removed): `results/s3-real-2026-12-05/` (`s3-real-2026-12-05.json` the first run, `rerun-*.json` one per test, `test-lines.txt` the test lines of every log).
+
+**In plain words.** Every S3 test that can run on AWS passes on a real bucket. The first whole run passed 8 tests and failed 8, all 8 with `HTTP 400 ExpiredToken`: the keys of an AWS CLI `login` session live about 15 minutes, and the server takes its keys from the environment once and cannot renew them. Each of the 8 was run again alone with fresh keys (6 to 15 minutes left at its start): all 8 pass. The 9 fault tests need the plain-HTTP proxy and are NOT RUN on AWS by design (they pass on MinIO, F88). Every run left nothing in the bucket.
+
+**What passed on the real service (numbers from the result files):**
+- `killed_writer_restarts_from_bucket`: 190 writes accepted, 153 reported uploaded before the kill, 153 in the newest manifest after it: no write that was reported uploaded was lost.
+- `crash_loop`: 20 kills, the store grew in all 20 rounds, 394 writes in the store at the end; 1,079 accepted writes were lost with the local disk (the test throws the disk away each round: writes that were accepted but not yet uploaded go with it, as docs/S3.md says).
+- `a_prefix_with_special_characters`: prefixes `team%prod`, `with space`, `café-世界`, `a#b?c&d=e+f`, a prefix of ASCII punctuation, `100%25` and `..x/.y` all store and read back.
+- `a_big_file_goes_up_in_parts`: 3 files above 10 MiB, the largest 40,101,073 bytes, 8 multipart parts.
+- `cache_stays_under_its_limit`: limit 1,048,576 bytes, the most seen in the cache folder 1,048,694 bytes (the test's rule passed), 120 searches equal.
+- `gc_and_a_slow_reader`, `cold_queries_count_requests`, `a_folder_and_its_bucket`, `a_reader_that_refreshes_too_slowly_does_not_start`, `writer_and_reader_agree`, `second_writer_is_refused_then_takes_over` and the restore tests: pass.
+- Cost: the first run's requests are estimated at 0.0065 USD at us-east-1 prices (the script's own count); the re-runs are of the same order.
+
+**Limits.** One region, one machine (a laptop over the internet, not a server inside AWS: a deployment test on EC2 with an instance role is a separate run); the fault tests are not run on AWS; time scale 4, so leases and waits are longer than the defaults; no timing is claimed. **Product limit found:** temporary keys in the environment (an AWS CLI `login` or SSO session, about 15 minutes) expire under a running server and every request then fails with `ExpiredToken`; use an instance or pod role (keys renew by themselves) or long-lived keys, as docs/S3.md section 8 says (S11 of the readiness review). A credential provider that renews keys from a profile is on ANU-81.
+
+
+## F95. Magpie on one EC2 machine, as a company runs it: the S3 test list passes on Amazon S3 with an instance role, and 809,982 spans sent over OTLP come back whole on the writer, after a restart, on a read-only follower and on a new writer made from the bucket only
+
+**Status: RUN on AWS, 2026-12-05, one run.** Branch `t3/aws-ec2-user-test`. The code on the machine: a `git archive` of main `36e3c9d`, plus the test tools of this change (`bench/ec2/`, `crates/server/e2e/replay.mjs`, `check.mjs`, `mapping.mjs`); sha256 of both in `deploy-SHA256SUMS`. Every number below is in `results/ec2-deploy-2026-12-05/summary.json` (made by `node bench/ec2/summary.mjs`), with the raw files next to it. **Every time is from one m7gd.2xlarge (8 vCPU Graviton3, 32 GiB, NVMe instance store) in us-east-1, with the clients on the same machine and the bucket in the same region: not a quiet-window laptop number, one run each.** Linear ANU-24.
+
+**The machine, as a company would set it up** (`bench/ec2/aws.sh`, `user-data.sh`): Amazon Linux 2023 arm64, rustc 1.100.1 (stable), Node 24.23.0. A security group with no inbound rule; control only through Systems Manager. IMDSv2 required (a request without a token got 401). An instance role: the managed policy `AmazonSSMManagedInstanceCore` and the S3 policies of `docs/S3.md`; no access key was made or used. The servers ran as a system user under systemd (`LimitNOFILE=65536`, as `crates/server/README.md` "Limits" asks), with API keys (a write key for the apps, a read key for the queries, a read-write key for deletes) and TLS on both ports; every other flag at its default (`--durability disk`, upload every 10 s, lease 60 s, refresh 5 s). Release build of `magpie-server` 92 s, of the S3 tests 20 s. `bench/gen.mjs small` on the machine with the laptop's word list made the same files as on the laptop (sha256 `52685f77…` and `1faf6c10…`, `data.sha256`). The dead-man switch (`shutdown -h +240`, shutdown behavior `terminate`) was not needed: the machine ran from 08:58:41 to 09:18:25 UTC.
+
+### Step 1: `scripts/s3-real-run.sh --instance-role` (`s3-real-run.json`, `s3-real-run.txt`)
+
+| | |
+|---|---|
+| tests | **16 passed, 0 failed**; the 9 fault tests NOT RUN (the proxy needs plain HTTP, as designed) |
+| crash loop | 20 kills, the store grew in 20 of 20 rounds; 16,538 writes in the store at the end, 6,595 accepted writes lost with the disk (the writes after the last upload, as designed) |
+| key check | the AWS CLI finds the manifests of the prefix test under exactly `s02/team%prod/manifest/` |
+| cleanup | 2,649 objects and versions deleted; the lists of versions and of unfinished uploads under the prefix empty |
+| requests | 16,012 billed on the wire: 11,049 PUT, 16 multipart parts, 14 multipart starts and ends, 590 LIST, 4,343 GET; 99 delete batches (free); 62 had no answer or an error status (not split by status); plus 22 AWS CLI calls. 0.0602 USD by the script |
+| time | 204 s |
+
+The permissions of `docs/S3.md` section 8 were enough: the script's check before the tests passed, with the object actions limited to `magpie-real-20261205T09*` to `T13*` (the prefixes of other sessions' runs in the same bucket were outside the role).
+
+**Not proven: the renewal of the role's keys.** The keys of the role were issued at 08:59 and valid until 15:33 UTC (6 h 34 min, read from the instance metadata); `object_store` renews them 5 minutes before their end (`client/token.rs`, `min_ttl` 300 s). The run took 204 s and the machine lived 20 minutes, so no renewal happened. The laptop run that failed with 15-minute keys did not fail here because the run is short at in-region latency, not because a renewal was seen. OPEN.
+
+### Step 2: a deployment with real OTLP traffic (`user-run.jsonl`, `check-*.json`, `replay-workers.jsonl`, `sdk-runs.jsonl`)
+
+**The role for this step had only the writer policy of `docs/S3.md` section 7, word for word** (the policy of step 1 was taken off; a list outside the store's prefix then got `AccessDenied`, a list of `manifest/` was allowed). The writer, the restarted writer, the read-only follower and the new writer all ran under it: the section 7 policy is enough for them. (The smaller read-only policy of section 7 was not tested: the follower had the writer policy.)
+
+**Traffic,** through the OTel JS SDK 3.1.1 and its exporters 0.301.2: protobuf over HTTP, JSON over HTTP, gRPC with gzip.
+
+- 60 agent runs made by the SDK (`TracerProvider`, `BatchSpanProcessor`), 20 per exporter: **60 of 60 found** by a word of the prompt, each with its 4 spans, their kinds and the failed tool call. Then the GDPR delete of their three users: 60 traces and 240 spans deleted, 0 found after.
+- The data set `small` (809,982 spans, 90,000 traces), handed to the same exporters as the SDK's span processor hands them (batches of 512), a third of the traces per exporter, 4 sender processes with 4 requests in flight each:
+
+| exporter | spans accepted | seconds | spans/s | MB/s of data | MB/s on the loopback |
+|---|---|---|---|---|---|
+| protobuf/HTTP | 270,147 | 11.06 | 24,416 | 34.14 | 33.16 |
+| JSON/HTTP | 269,507 | 14.11 | 19,105 | 26.70 | 34.37 |
+| gRPC (gzip) | 270,328 | 15.57 | 17,359 | 24.27 | 4.42 |
+| all | **809,982, 0 refused** | 40.74 | 19,880 | 27.80 | |
+
+"MB/s of data" is the ndjson bytes of the spans sent; the loopback bytes are what went through the network stack (TLS included, gzip on gRPC). Every commit was in the bucket 9.8 s after the last send (7 uploads, 427 files, 1,177,247,074 bytes).
+
+**Read back.** Each server: `POST /v1/count`, the 8 queries of `bench/SPEC.md` through the HTTP API (101 runs each; Q4 is 20 traces per run, timed per trace), each answer compared with `truth.json` outside the clock, and `POST /v1/export` with every span compared with the data, all 14 fields of `bench/SPEC.md`.
+
+| server | spans counted | answers right / wrong | export: equal / missing / different / not in the data / twice |
+|---|---|---|---|
+| W1, the writer, after the load | 809,982 | 2,727 / 0 | 809,982 / 0 / 0 / 0 / 0 |
+| W1 after a restart (stop 686 ms, start 286 ms) | 809,982 | 2,727 / 0 | 809,982 / 0 / 0 / 0 / 0 |
+| R1, a read-only follower from the bucket, empty cache (start 351 ms) | 809,982 | 2,727 / 0 | 809,982 / 0 / 0 / 0 / 0 |
+| W2, a new writer on an empty folder, from the bucket only | 809,982 | 2,727 / 0 | 809,982 / 0 / 0 / 0 / 0 |
+| R1 after W2 took the store (11 runs, no export) | 809,982 | 297 / 0 | not run |
+
+"Equal" is equal to the data as the GenAI mapping makes it (`mapping.mjs`): it writes the tool arguments `{"query": "…"}` as `query: …` (359,775 inputs) and drops white space at the end of a text (3,249 outputs). Words and phrases do not change, so Q1 to Q8 are compared with `truth.json` as it is. Q4 checks the 14 fields of every span of its 20 traces.
+
+**W2, the cold start.** W1 was stopped (SIGTERM, 18 ms). A new writer on an empty folder at once was **refused** ("another writer may hold …": the lease of 60 s, as designed). Tried again every 10 s, it started on the 7th try, 64.0 s after the stop; its own start, with the download of the 462 MB store from the bucket, took **1,907 ms**. Its writer epoch was 3 (W1's restart was 2).
+
+**Query times, ms: cold (run 1) / warm p50 / warm p99 of 100 runs.** Q4 per trace.
+
+| | W1 | W1 restarted | R1, empty cache | W2 |
+|---|---|---|---|---|
+| Q1 | 7.7 / 0.73 / 1.90 | 5.5 / 0.62 / 1.36 | 1,555 / 0.64 / 1.53 | 5.6 / 0.63 / 1.49 |
+| Q2 | 5.6 / 2.52 / 2.98 | 3.2 / 2.02 / 2.34 | 351 / 12.07 / 12.67 | 3.6 / 2.09 / 2.55 |
+| Q3 | 1.8 / 0.79 / 1.23 | 1.3 / 0.62 / 0.96 | 335 / 0.66 / 1.09 | 1.3 / 0.64 / 1.05 |
+| Q4 | 2.0 / 1.26 / 2.08 | 2.5 / 1.10 / 2.01 | 514 / 1.28 / 7.17 | 2.4 / 1.11 / 1.99 |
+| Q5 | 3.0 / 2.34 / 2.50 | 2.6 / 1.93 / 2.11 | 337 / 5.04 / 5.29 | 3.0 / 1.93 / 2.10 |
+| Q6 | 1.2 / 0.76 / 1.04 | 1.1 / 0.71 / 1.04 | 42 / 1.41 / 1.78 | 1.1 / 0.74 / 0.91 |
+| Q7 | 2.6 / 2.38 / 3.00 | 2.5 / 1.99 / 2.41 | 5.2 / 4.82 / 5.55 | 2.4 / 1.94 / 2.33 |
+| Q8 | 3.1 / 1.81 / 1.99 | 2.6 / 1.45 / 1.77 | 80 / 2.26 / 2.46 | 2.5 / 1.55 / 1.71 |
+
+The round trip a client sees: TLS, the key check, the JSON decoded. The cold run of R1 fetches blocks from S3 (its first query also opens the store's files). Warm, R1 is 4.8 times slower than the writer on Q2 (12.07 against 2.52 ms) and 2 times on Q5 and Q7. Why was not looked into (R1 reads every file through its block cache, the writer opens its own files; that is a difference, not a measured cause). The export with its check took 57 to 76 s (10,600 to 14,200 spans/s): that is the checker's speed in the client (a sha256 per span) as much as the server's, not a measure of the export.
+
+**How far the follower is behind** (one sample each): new traces on the writer were found on R1 293 ms (W1) and 556 ms (W2) after the writer showed them; a delete on the writer was seen on R1 after 10,112 and 10,091 ms: the upload before it had just gone, and the next waits for the upload interval (10 s).
+
+**S3 requests of step 2** (`wire` of each server; the writers' last look equals the line each printed at its stop): W1 first run 424 PUT, 98 multipart parts and calls, 1 LIST, 3 GET; W1 second run 31 PUT, 1 LIST, 4 GET; W2 27 PUT, 1 LIST, 89 GET; R1 51 LIST, 728 GET, 1 PUT. R1 fetched 218,985,576 bytes in 920 blocks of 256 KiB (274,341 hits from its cache folder; 0 files not found, 0 queries run again). At the end the bucket held 24 manifests and 464 files, 1,179,131,876 bytes, against 462 MB in the writer's folder: the cleanup's first round comes after 10 minutes and deletes only after the 30-minute grace, so nothing was deleted in this step (the cleanup on AWS is in step 1, `gc_and_a_slow_reader`).
+
+### What it cost (`summary.json` `cost`; prices from the AWS Price List API, us-east-1, read on 2026-12-05)
+
+| | |
+|---|---|
+| m7gd.2xlarge, 0.3289 h × 0.4271 USD | 0.1405 USD |
+| gp3 root volume, 30 GB × 0.08 USD per GB-month | 0.0011 USD |
+| public IPv4 address, 0.005 USD/h (for the downloads; no inbound rule) | 0.0016 USD |
+| S3 requests: 12,326 PUT/POST/LIST (0.005 USD per 1,000) and 5,167 GET (0.0004 USD per 1,000) | 0.0637 USD |
+| data transfer between EC2 and S3 in one region | 0 |
+| **total** | **0.2069 USD** |
+
+Not in it: S3 storage (at most 1.18 GB for about 10 minutes: under 0.0001 USD at 0.023 USD per GB-month), the AWS CLI calls from the laptop (deploy, fetch, cleanup: not counted), Systems Manager Run Command (no charge). The request count is an upper bound (next point).
+
+### New facts, and limits
+
+- **`wire` counts the requests for the role's keys too.** `object_store` makes its instance-metadata client with the same connector (`aws/builder.rs`, `http.connect(...)` for `InstanceCredentialProvider`), so each fetch of the role's keys adds 1 PUT (the IMDSv2 token) and 2 GET to `wire`. Seen: R1's own count of bucket requests is 86 at its start, its `wire` 87 GET and 1 LIST, and 1 PUT that a read-only server never sends to the bucket. About 3 free requests per server start, and per renewal: `wire` over-counts S3 on EC2 (and on ECS and EKS, whose credentials come over HTTP too). No answer or store is wrong. For the list of ANU-81; `docs/S3.md` section 7 says it now.
+- A new AWS account refused the first launch with `PendingVerification`; a retry a minute later worked.
+- The first try of step 2 stopped before any server ran: a fault of the test script (its `PATH` had no `/usr/sbin`, so `useradd` was missing and systemd could not start the server as its user: status 217/USER). Fixed and run again on an empty prefix; `attempt-1-user-run.jsonl`.
+- Not tested here: a renewal of the role's keys; ECS, EKS; SSE-KMS; a versioned bucket; the read-only policy of section 7 alone; a writer and a reader on two machines (here the network between them was the machine itself); the cleanup during step 2; Q12 to Q23; `heavy` and the real data sets; a load of many hours. One run of each step: no spread is known.

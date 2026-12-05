@@ -1,0 +1,24 @@
+# 2026-12-05T09:19:11Z cleanup of run ec2-20261205T0857-2ce63e
+## instance i-09e8dba7291fd28b5
+i-09e8dba7291fd28b5	terminated	User initiated (2026-12-05 09:17:52 GMT)
+## volumes of the run (tag Project=magpie-test, attached to the instance)
+## network interfaces of the security group
+## security group sg-07227e1a08ebdd298
+
+aws: [ERROR]: An error occurred (InvalidGroup.NotFound) when calling the DescribeSecurityGroups operation: The security group 'sg-07227e1a08ebdd298' does not exist
+## instance profile magpie-test-ec2-20261205T0857-2ce63e
+
+aws: [ERROR]: An error occurred (NoSuchEntity) when calling the GetInstanceProfile operation: Instance Profile magpie-test-ec2-20261205T0857-2ce63e cannot be found.
+## role magpie-test-ec2-20261205T0857-2ce63e
+
+aws: [ERROR]: An error occurred (NoSuchEntity) when calling the GetRole operation: The role with name magpie-test-ec2-20261205T0857-2ce63e cannot be found.
+## everything tagged Project=magpie-test that is not terminated
+## s3://magpie-s3-test-20261205-70dd16ae/deploy/ec2-20261205T0857-2ce63e/ objects, versions, delete markers, unfinished uploads
+0	0
+0
+## s3://magpie-s3-test-20261205-70dd16ae/magpie-ec2-20261205T0857-2ce63e/ objects, versions, delete markers, unfinished uploads
+0	0
+0
+## s3://magpie-s3-test-20261205-70dd16ae/magpie-real-20261205T090215Z-c4abce5770ff1842/ objects, versions, delete markers, unfinished uploads
+0	0
+0

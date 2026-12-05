@@ -1,0 +1,162 @@
+[
+ {
+  "step": "gate 4c",
+  "n": "N58",
+  "bug": "the lists of the word start are not reserved before their WALK",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "                    if !fw.room(m, &mut l, info.doc_freq as usize) {",
+    "planted": "                    if false {"
+   }
+  ],
+  "runs": [
+   "prim",
+   "start",
+   "narrow",
+   "anchors",
+   "fuel",
+   "budget",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "start": [
+    "the_word_start_unites_four_lists"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/start.rs:240:17: Direct: a WALK of 1 documents after the reservations []: [(\"Look\", 65), (\"Room\", 384), (\"Grow\", 16), (\"Room\", 3072), (\"Grow\", 16), (\"Look\", 69), (\"Look\", 69), (\"Look\", 69), (\"Look\", 69), (\"Room\", 384), (\"Grow\", 16), (\"Walk\", 264), (\"Walk\", "
+  ],
+  "code_at": "e368fc3"
+ },
+ {
+  "step": "gate 4c",
+  "n": "N59",
+  "bug": "the candidates and the bits of the UNION are not reserved",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "                if !fw.room(m, &mut cands, total) || !fw.room(m, &mut bits, total) {",
+    "planted": "                if false {"
+   }
+  ],
+  "runs": [
+   "prim",
+   "start",
+   "narrow",
+   "anchors",
+   "fuel",
+   "budget",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "start": [
+    "the_word_start_unites_four_lists"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/start.rs:245:17: Direct: a UNION of 9 entries after the reservations []: [(\"Look\", 65), (\"Room\", 384), (\"Grow\", 16), (\"Room\", 3072), (\"Grow\", 16), (\"Look\", 69), (\"Look\", 69), (\"Look\", 69), (\"Look\", 69), (\"Room\", 384), (\"Grow\", 16), (\"Room\", 64), (\"Grow\", 16"
+  ],
+  "code_at": "e368fc3"
+ },
+ {
+  "step": "gate 4c",
+  "n": "V7b",
+  "bug": "MUST PASS: the start always the word, with F = 2^32 (answers only: the pin of the choice not run)",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "        if forced == START_WORD || (forced != START_KEY && (4 * words as u64) < k) {",
+    "planted": "        if forced != START_KEY {"
+   },
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "            Some(w) if forced == START_WORD || w.2 < k => Some(w),",
+    "planted": "            Some(w) => Some(w),"
+   },
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "pub(crate) const FUEL: u64 = 1_000_000;",
+    "planted": "pub(crate) const FUEL: u64 = 1 << 32;"
+   }
+  ],
+  "runs": [
+   "anchors",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "model": [
+    "model_cut"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/model.rs:5044:13: too few of \"candidates with a pointer refused by the word check before holds (gate 4c, D301)\" in the stores of model_cut: 1022 (floor 1600)"
+  ],
+  "code_at": "e368fc3"
+ },
+ {
+  "step": "gate 4c",
+  "n": "V8b",
+  "bug": "MUST PASS: the word check off, with no floor on the count of its refusals",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "                            match lists.words_in(self, seg, which, d, known, m)? {",
+    "planted": "                            match tantivy::Result::<Go<bool>>::Ok(Ok(true))? {"
+   },
+   {
+    "file": "crates/core/tests/model.rs",
+    "code": "(31, 1600)",
+    "planted": "(31, 0)"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "anchors",
+   "model"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "e368fc3"
+ },
+ {
+  "step": "gate 4c",
+  "n": "V9b",
+  "bug": "MUST PASS: the word check asks every word of the part, with F = 2^32",
+  "planted": true,
+  "must_pass": true,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "pub(crate) const CHECK_WORDS: usize = 4;",
+    "planted": "pub(crate) const CHECK_WORDS: usize = usize::MAX;"
+   },
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "pub(crate) const FUEL: u64 = 1_000_000;",
+    "planted": "pub(crate) const FUEL: u64 = 1 << 32;"
+   }
+  ],
+  "runs": [
+   "narrow",
+   "anchors",
+   "model"
+  ],
+  "caught": false,
+  "caught_by": {},
+  "failed_at": [],
+  "code_at": "e368fc3"
+ }
+]

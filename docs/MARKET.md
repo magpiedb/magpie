@@ -157,7 +157,7 @@ These are store features that most products have, or that the strongest complain
 9. **Import in time order**: built (D53 to D55, F40, ANU-32): one command, three formats, a memory limit for new data. Open: the memory limit when stored spans are replaced; old data into a live store; times.
 10. **Export**: built (D45, F36, ANU-59): all rows of a filter as JSON lines, as a stream. Times not measured. 9 of 10 export.
 11. **A time series grouped by a field**, and percentiles of cost and tokens: built (D43, F34, ANU-60); speed not measured. The base of every dashboard.
-12. **Real Amazon S3** (ANU-24). Built and tested on a localhost MinIO (D61 to D66, F44, ANU-67): a server that uploads and starts from the bucket, read-only servers on the bucket, one writer by lease and manifest number, cleanup. Open: a run on real S3; tenants; the write log is on the writer's disk.
+12. **Real Amazon S3** (ANU-24). Built and tested on a localhost MinIO (D61 to D66, F44, ANU-67): a server that uploads and starts from the bucket, read-only servers on the bucket, one writer by lease and manifest number, cleanup. Since F88 the faults of a real service (an answer lost after the write, `503`, a slow or missing bucket) are made on purpose by a proxy in the tests; three bugs they showed are fixed; what to set up on AWS is written (`docs/S3.md`, section 7); one script runs the whole test list against a real bucket. Run once on Amazon S3 from one EC2 machine with an instance role (2026-12-05, F95): the test list passed (the fault tests need MinIO), and a deployment with 809,982 spans sent over OTLP gave every span and every checked answer back on the writer, after a restart, on a read-only server and on a new writer from the bucket only; 0.21 USD. Open: a renewal of a role's keys (not seen in a 20-minute run), a load of days, tenants; the write log is on the writer's disk.
 
 ### Should have
 
@@ -221,7 +221,7 @@ Heavy data set (4.8 GB of made-up text), warm median in ms, every answer checked
 | A paid cloud service | yes | not found (Datadog owns it since 2025) | yes | yes | not checked | **no** |
 | Years in production | many | some | few | many | many | **none** |
 | Runs inside the app | chDB | no | no | no | yes | yes |
-| Data on S3 | not checked | yes | no | not checked | not checked | **a mode of the server, tested on MinIO only** (F44); real S3 open (ANU-24) |
+| Data on S3 | not checked | yes | no | not checked | not checked | **a mode of the server, tested on MinIO only** (F44), with the faults of a real service made by a test proxy (F88); real S3 open (ANU-24) |
 
 Sources for this table: the reports of parts 2 and 3. A cell is what the public docs say, not a test. "Not found": the pages read do not show it. "Not checked": the reports do not cover it.
 

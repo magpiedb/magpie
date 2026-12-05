@@ -249,13 +249,16 @@ fn search() {
             made += 1;
         }
     }
-    // SEARCH_DUMP=<kind> SEARCH_DUMP_FILE=<file>: write the filters of that kind, one JSON line each, for `profile`.
-    // The file holds texts of the data set: write it outside the repo (/tmp), never into results/.
-    if let (Some(kind), Ok(file)) = (std::env::var("SEARCH_DUMP").ok().and_then(|v| v.parse::<usize>().ok()), std::env::var("SEARCH_DUMP_FILE")) {
+    // SEARCH_DUMP=<kind>[,<kind>...] SEARCH_DUMP_FILE=<file>: write the filters of each kind, one JSON line each, for
+    // `profile`, `cold` and `split` (a `{kind}` in the file name: one file for each kind). The file holds texts of the
+    // data set: write it outside the repo (/tmp), never into results/.
+    if let (Ok(kinds), Ok(file)) = (std::env::var("SEARCH_DUMP"), std::env::var("SEARCH_DUMP_FILE")) {
         assert!(!file.contains("results"), "the filters hold texts of the data: not in results/");
-        let lines: Vec<String> = queries.iter().filter(|q| q.0 == kind).map(|q| serde_json::to_string(&q.1).unwrap()).collect();
-        std::fs::write(&file, lines.join("\n")).unwrap();
-        eprintln!("{} filters of kind {kind} written", lines.len());
+        for kind in kinds.split(',').map(|k| k.trim().parse::<usize>().expect("SEARCH_DUMP=<kind>[,<kind>...]")) {
+            let lines: Vec<String> = queries.iter().filter(|q| q.0 == kind).map(|q| serde_json::to_string(&q.1).unwrap()).collect();
+            std::fs::write(file.replace("{kind}", &kind.to_string()), lines.join("\n")).unwrap();
+            eprintln!("{} filters of kind {kind} written", lines.len());
+        }
         return;
     }
     // SEARCH_LOOP=<kind>: run the queries of that kind on the store with pieces again and again (for a profiler).
@@ -318,6 +321,10 @@ fn search() {
             "direct path stopped: no fuel": fast(17),
             "direct path stopped: no room": fast(18),
             "candidates tested by the direct path": fast(19),
+            "candidates with a pointer tested by holds": fast(22),
+            "candidates with a pointer refused by the word check (gate 4c, D301)": fast(31),
+            "segments started by the rarest word (gate 4c, D300)": fast(32),
+            "candidates of the word start (gate 4c, D300)": fast(33),
             "steps spent by the direct path": fast(27),
             "steps of the direct path over their charge": fast(23),
             "the largest count on/off of one query": of.iter().map(|x| x["on_ms"][0].as_f64().unwrap() / x["off_ms"][0].as_f64().unwrap()).fold(0.0, f64::max),
@@ -474,4 +481,74 @@ fn cold() {
     std::fs::write(std::env::var("COLD_OUT").expect("COLD_OUT"), serde_json::to_string_pretty(&out).unwrap()).unwrap();
     eprintln!("{}", serde_json::to_string_pretty(&out).unwrap());
     assert_eq!(answers[0], answers[1], "the answers with pieces are the answers without");
+}
+
+/// Not a test: where the fuel of the direct path goes, for each filter of some kinds (gate 4c, part 2). For each
+/// filter, on the store with pieces, warm (one count first): the charges of ONE count by primitive (`testing::fuel_log`:
+/// the sum and the number of charges of each, and the reservations in bytes), the counts of the fast search of that
+/// count, and the median time of 5 counts three ways: the fuel of the code, a fuel of 2^32 (the direct path never
+/// stops), and the policy Whole (no direct path); with `SPLIT_OFF`, the time on the store with pieces off too. Rough
+/// clocks (a direction); the JSON has counts and names of primitives only, no text of the data.
+///
+/// `SPLIT_STORE=<store, pieces> [SPLIT_OFF=<store, pieces off>] SPLIT_QUERIES=<file with {kind}> SPLIT_KINDS=14,21
+///  SPLIT_OUT=<file> cargo test --release -p magpiedb --test real_search -- --ignored --exact split --nocapture`
+#[test]
+#[ignore]
+fn split() {
+    let st = Store::open(std::env::var("SPLIT_STORE").expect("SPLIT_STORE=<store>"), Options { read_only: true, ..Default::default() }).unwrap();
+    let off = std::env::var("SPLIT_OFF").ok().map(|d| Store::open(d, Options { read_only: true, ..Default::default() }).unwrap());
+    let files = std::env::var("SPLIT_QUERIES").expect("SPLIT_QUERIES=<file with {kind}>");
+    let kinds: Vec<usize> = std::env::var("SPLIT_KINDS").expect("SPLIT_KINDS=14,21").split(',').map(|k| k.trim().parse().unwrap()).collect();
+    let time = |st: &Store, f: &Filter| median((0..5).map(|_| (Instant::now(), drop(st.count(f))).0.elapsed().as_secs_f64() * 1e3).collect());
+    let mut rows = Vec::new();
+    for kind in kinds {
+        let text = std::fs::read_to_string(files.replace("{kind}", &kind.to_string())).unwrap();
+        for (qi, line) in text.lines().enumerate() {
+            let f: Filter = serde_json::from_str(line).unwrap();
+            let words = match &f.text {
+                Some(Text::Words(x) | Text::Phrase(x) | Text::Contains(x) | Text::Prefix(x)) => x.split_whitespace().count(),
+                None => 0,
+            };
+            let count = st.count(&f).unwrap();
+            let mut ways = serde_json::Map::new();
+            for (way, fuel, policy) in [("fuel of the code", 0, testing::Narrow::Adaptive), ("fuel 2^32", 1u64 << 32, testing::Narrow::Adaptive), ("whole", 0, testing::Narrow::Whole)] {
+                let was = (testing::narrow_fuel(&st, fuel), testing::narrow(&st, policy));
+                testing::log_fuel(&st, true);
+                let before = testing::fast_counts(&st);
+                assert_eq!(st.count(&f).unwrap(), count, "the same count");
+                let fast: Vec<u64> = testing::fast_counts(&st).iter().zip(before).map(|(a, b)| a - b).collect();
+                let log = testing::fuel_log_all(&st);
+                testing::log_fuel(&st, false);
+                let ms = time(&st, &f);
+                testing::narrow_fuel(&st, was.0);
+                testing::narrow(&st, was.1);
+                let mut by: std::collections::BTreeMap<String, [u64; 2]> = std::collections::BTreeMap::new();
+                for (p, n) in &log {
+                    let e = by.entry(p.clone()).or_default();
+                    e[0] += n;
+                    e[1] += 1;
+                }
+                let charged: u64 = log.iter().filter(|x| x.0 != "Room").map(|x| x.1).sum();
+                ways.insert(way.into(), json!({
+                    "ms": ms,
+                    "steps charged": charged,
+                    "by primitive [sum, charges]": by,
+                    "fast": testing::FAST_NAMES.iter().zip(&fast).filter(|x| *x.1 > 0).map(|(n, v)| json!([n, v])).collect::<Vec<_>>(),
+                }));
+            }
+            let off_ms = off.as_ref().map(|o| {
+                assert_eq!(o.count(&f).unwrap(), count, "the count of pieces off");
+                time(o, &f)
+            });
+            eprintln!("kind {kind} query {qi}: {count} spans, {words} words, off {off_ms:?} ms, {}", serde_json::Value::Object(ways.clone()));
+            rows.push(json!({ "kind": KINDS[kind], "query": qi, "words": words, "spans": count, "off ms": off_ms, "ways": ways }));
+        }
+    }
+    let report = json!({
+        "what": "gate 4c part 2: the charges of one warm count by primitive, and rough times (median of 5 counts, a machine that may be busy: NOT a timed result)",
+        "spans": st.span_count(),
+        "segments": st.segments().unwrap().iter().filter(|s| s.index == "spans").count(),
+        "queries": rows,
+    });
+    std::fs::write(std::env::var("SPLIT_OUT").expect("SPLIT_OUT=<file>"), serde_json::to_string_pretty(&report).unwrap()).unwrap();
 }

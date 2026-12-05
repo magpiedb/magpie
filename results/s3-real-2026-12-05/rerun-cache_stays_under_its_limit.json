@@ -1,0 +1,50 @@
+{
+  "billedRequests": 192,
+  "failed": 0,
+  "notRun": 0,
+  "passed": 1,
+  "service": "a bucket that was there before, on AWS (region us-east-1)",
+  "tests": [
+    {
+      "counts": {
+        "blockBytes": 16384,
+        "evictedBlocks": 551,
+        "fetchedBytes": 9699825,
+        "limitBytes": 1048576,
+        "looksAtTheFolder": 532834,
+        "mostBytesInCacheDir": 1048694,
+        "searchesCompared": 120,
+        "store": {
+          "spans": 2072,
+          "traces": 600,
+          "tracesReadWhole": 600
+        }
+      },
+      "result": "ok",
+      "seconds": 73,
+      "test": "cache_stays_under_its_limit"
+    }
+  ],
+  "timeScale": 4,
+  "what": "crates/server/tests/s3.rs",
+  "wire": {
+    "delete": 0,
+    "deleteBatches": 1,
+    "failed": 2,
+    "get": 102,
+    "head": 0,
+    "list": 46,
+    "multipartCalls": 0,
+    "multipartParts": 0,
+    "other": 0,
+    "put": 44
+  },
+  "ok": true,
+  "keyCheck": true,
+  "cleanup": {
+    "nothingLeft": true,
+    "deleted": 41
+  },
+  "awsCliCalls": 19,
+  "crashKills": 20
+}

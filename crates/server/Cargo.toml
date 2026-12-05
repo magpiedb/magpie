@@ -46,6 +46,8 @@ tower = { version = "0.5", features = ["util"] }
 # `serde_json::Value` takes a reserved key in its own way, and JSON of a client must still be read as it is
 # (magpiedb `internals::plain_json`; `crates/core/AGENTS.md`, "JSON").
 serde_json = { workspace = true, features = ["raw_value"] }
+# The fault proxy of the S3 tests (tests/s3.rs): a 503, a delay, an answer that is lost after the write happened.
+magpie-s3-fault = { path = "../s3-fault" }
 
 # The S3 tests start a MinIO and servers as processes, one test after another, and say SKIPPED when there is no
 # MinIO binary: they have their own `main`.

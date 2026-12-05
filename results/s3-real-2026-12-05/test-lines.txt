@@ -1,0 +1,106 @@
+run.log: test prepare_changes_nothing_for_a_store_it_refuses ... ok {"refused":5}
+run.log: test restore_refuses_before_the_first_byte ... ok {}
+run.log: test a_reader_keeps_its_manifest_and_says_why ... ok {"spans":3}
+run.log: test a_restore_keeps_its_mark_until_the_store_is_whole ... ok {"steps":11}
+run.log: test a_download_needs_the_folder ... ok {"spans_in_the_download":52}
+run.log: test writer_and_reader_agree ... ok {"cursorPagesChecked":2,"deleteFiles":35,"gcRuns":7,"manifests":9,"manifestsAudited":8,"objectsNamed":275,"readerStatesSeen":6,"store":{"spans":721,"traces":177,"tracesReadWhole":177},"uploads":9,"writes":425}
+run.log: test killed_writer_restarts_from_bucket ... ok {"accepted":190,"inNewestManifest":153,"lost":37,"reportedUploadedBeforeKill":153,"store":{"spans":275,"traces":70,"tracesReadWhole":70}}
+run.log: test second_writer_is_refused_then_takes_over ... ok {"epochs":[1,2],"leaseRenewalsWhileIdle":3,"writes":100}
+run.log: test a_folder_and_its_bucket ... FAILED
+run.log: test gc_and_a_slow_reader ... FAILED
+run.log: test cache_stays_under_its_limit ... FAILED
+run.log: test cold_queries_count_requests ... FAILED
+run.log: test crash_loop ... FAILED
+run.log: test a_prefix_with_special_characters ... FAILED
+run.log: test a_reader_that_refreshes_too_slowly_does_not_start ... FAILED
+run.log: test a_big_file_goes_up_in_parts ... FAILED
+run.log: test a_lost_answer_of_the_same_manifest_is_found ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test a_lost_answer_is_not_an_upload ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test a_lost_renewal_is_not_an_upload ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test a_stop_after_a_lost_answer_says_what_is_in_the_bucket ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test a_lost_answer_of_the_start_check ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test a_slow_bucket_does_not_pile_up_open_files ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test a_writer_cut_off_from_the_bucket ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test an_error_of_the_service_shows_no_url_and_no_key_id ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test every_request_is_counted ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test result: FAILED. 8 passed; 8 failed: a_folder_and_its_bucket, gc_and_a_slow_reader, cache_stays_under_its_limit, cold_queries_count_requests, crash_loop, a_prefix_with_special_characters, a_reader_that_refreshes_too_slowly_does_not_start, a_big_file_goes_up_in_parts; 9 not run on this service (fault tests): a_lost_answer_of_the_same_manifest_is_found, a_lost_answer_is_not_an_upload, a_lost_ren
+run.log: s3-real-run: THE TESTS FAILED (exit 1). The whole output:
+run.log: test prepare_changes_nothing_for_a_store_it_refuses ... ok {"refused":5}
+run.log: test restore_refuses_before_the_first_byte ... ok {}
+run.log: test a_reader_keeps_its_manifest_and_says_why ... ok {"spans":3}
+run.log: test a_restore_keeps_its_mark_until_the_store_is_whole ... ok {"steps":11}
+run.log: test a_download_needs_the_folder ... ok {"spans_in_the_download":52}
+run.log: test writer_and_reader_agree ... ok {"cursorPagesChecked":2,"deleteFiles":35,"gcRuns":7,"manifests":9,"manifestsAudited":8,"objectsNamed":275,"readerStatesSeen":6,"store":{"spans":721,"traces":177,"tracesReadWhole":177},"uploads":9,"writes":425}
+run.log: test killed_writer_restarts_from_bucket ... ok {"accepted":190,"inNewestManifest":153,"lost":37,"reportedUploadedBeforeKill":153,"store":{"spans":275,"traces":70,"tracesReadWhole":70}}
+run.log: test second_writer_is_refused_then_takes_over ... ok {"epochs":[1,2],"leaseRenewalsWhileIdle":3,"writes":100}
+run.log: test a_folder_and_its_bucket ... FAILED
+run.log: the refusal does not say what to do: folder-w-4 ended (exit status: 1): magpie-server: cannot start as the writer of s3://<test-bucket>/magpie-real-20261205T083221Z-f352824ec089dab9/folder: S3 request failed (LIST manifest): an error answer, HTTP 400 ExpiredToken
+run.log: test gc_and_a_slow_reader ... FAILED
+run.log: slow-w0 ended (exit status: 1): magpie-server: cannot start as the writer of s3://<test-bucket>/magpie-real-20261205T083221Z-f352824ec089dab9/slow: S3 request failed (LIST manifest): an error answer, HTTP 400 ExpiredToken
+run.log: test cache_stays_under_its_limit ... FAILED
+run.log: cache-w ended (exit status: 1): magpie-server: cannot start as the writer of s3://<test-bucket>/magpie-real-20261205T083221Z-f352824ec089dab9/cache: S3 request failed (LIST manifest): an error answer, HTTP 400 ExpiredToken
+run.log: test cold_queries_count_requests ... FAILED
+run.log: cold-w ended (exit status: 1): magpie-server: cannot start as the writer of s3://<test-bucket>/magpie-real-20261205T083221Z-f352824ec089dab9/cold: S3 request failed (LIST manifest): an error answer, HTTP 400 ExpiredToken
+run.log: test crash_loop ... FAILED
+run.log: round 0: the writer did not start from the bucket: crash-w0 ended (exit status: 1): magpie-server: cannot start as the writer of s3://<test-bucket>/magpie-real-20261205T083221Z-f352824ec089dab9/crash: S3 request failed (LIST manifest): an error answer, HTTP 400 ExpiredToken
+run.log: test a_prefix_with_special_characters ... FAILED
+run.log: s02-w ended (exit status: 1): magpie-server: cannot start as the writer of s3://<test-bucket>/magpie-real-20261205T083221Z-f352824ec089dab9/s02/team%prod: S3 request failed (LIST manifest): an error answer, HTTP 400 ExpiredToken
+run.log: test a_reader_that_refreshes_too_slowly_does_not_start ... FAILED
+run.log: refresh-rule-w ended (exit status: 1): magpie-server: cannot start as the writer of s3://<test-bucket>/magpie-real-20261205T083221Z-f352824ec089dab9/refresh-rule: S3 request failed (LIST manifest): an error answer, HTTP 400 ExpiredToken
+run.log: test a_big_file_goes_up_in_parts ... FAILED
+run.log: S3 request failed (LIST manifest): an error answer, HTTP 400 ExpiredToken
+run.log: test a_lost_answer_of_the_same_manifest_is_found ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test a_lost_answer_is_not_an_upload ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test a_lost_renewal_is_not_an_upload ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test a_stop_after_a_lost_answer_says_what_is_in_the_bucket ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test a_lost_answer_of_the_start_check ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test a_slow_bucket_does_not_pile_up_open_files ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test a_writer_cut_off_from_the_bucket ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test an_error_of_the_service_shows_no_url_and_no_key_id ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test every_request_is_counted ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)
+run.log: test result: FAILED. 8 passed; 8 failed: a_folder_and_its_bucket, gc_and_a_slow_reader, cache_stays_under_its_limit, cold_queries_count_requests, crash_loop, a_prefix_with_special_characters, a_reader_that_refreshes_too_slowly_does_not_start, a_big_file_goes_up_in_parts; 9 not run on this service (fault tests): a_lost_answer_of_the_same_manifest_is_found, a_lost_answer_is_not_an_upload, a_lost_renewal_is_not_an_upload, a_stop_after_a_lost_answer_says_what_is_in_the_bucket, a_lost_answer_of_the_start_check, a_slow_bucket_does_not_pile_up_open_files, a_writer_cut_off_from_the_bucket, an_error_of_the_service_shows_no_url_and_no_key_id, every_request_is_counted
+run.log: s3-real-run: KEY CHECK FAILED: the AWS CLI finds no object under magpie-real-20261205T083221Z-f352824ec089dab9/s02/team%prod/manifest/ (the store of the prefix test is under another name)
+run.log: s3-real-run: CLEANUP FAILED. Objects may be left under s3://<test-bucket>/magpie-real-20261205T083221Z-f352824ec089dab9/ and cost money. Look at them and delete them:
+run.log: s3-real-run: requests on the wire: 1235 PUT/POST/LIST (put 1070, multipart parts 0, multipart start/end 0, list 165, other 0); 688 GET/HEAD; 18 DELETE (free); 24 of all had no answer or an error status
+run.log: s3-real-run: estimated request cost at us-east-1 prices: 0.0065 USD (an estimate: a killed server is counted up to its last status look; storage and data transfer are not in it)
+run.log: s3-real-run: FAIL (tests: exit 1; key check: 0; cleanup: 0)
+rerun-a_big_file_goes_up_in_parts.log: test a_big_file_goes_up_in_parts ... ok {"filesAbove10MiB":3,"largestFileBytes":40101073,"spans":512,"storeBytes":78159344,"textMb":32,"writerRequests":{"delete":0,"deleteBatches":1,"failed":1,"get":2,"head":0,"list":2,"multipartCalls":6,"multipartParts":8,"other":0,"put":19}}
+rerun-a_big_file_goes_up_in_parts.log: test result: ok. 1 passed; 0 failed
+rerun-a_big_file_goes_up_in_parts.log: s3-real-run: requests on the wire: 40 PUT/POST/LIST (put 19, multipart parts 8, multipart start/end 6, list 7, other 0); 32 GET/HEAD; 1 DELETE (free); 1 of all had no answer or an error status
+rerun-a_big_file_goes_up_in_parts.log: s3-real-run: estimated request cost at us-east-1 prices: 0.0003 USD (an estimate: a killed server is counted up to its last status look; storage and data transfer are not in it)
+rerun-a_big_file_goes_up_in_parts.log: s3-real-run: PASS: every test that ran passed, the keys are right, nothing is left in the bucket.
+rerun-a_folder_and_its_bucket.log: test a_folder_and_its_bucket ... ok {"store":{"spans":196,"traces":49,"tracesReadWhole":49},"writes":120}
+rerun-a_folder_and_its_bucket.log: test result: ok. 1 passed; 0 failed
+rerun-a_folder_and_its_bucket.log: s3-real-run: requests on the wire: 191 PUT/POST/LIST (put 183, multipart parts 0, multipart start/end 0, list 8, other 0); 65 GET/HEAD; 6 DELETE (free); 6 of all had no answer or an error status
+rerun-a_folder_and_its_bucket.log: s3-real-run: estimated request cost at us-east-1 prices: 0.0011 USD (an estimate: a killed server is counted up to its last status look; storage and data transfer are not in it)
+rerun-a_folder_and_its_bucket.log: s3-real-run: PASS: every test that ran passed, the keys are right, nothing is left in the bucket.
+rerun-a_prefix_with_special_characters.log: test a_prefix_with_special_characters ... ok {"manifestsOfTheFirst":10,"prefixes":["s02/team%prod","s02/with space","s02/café-世界","s02/a#b?c&d=e+f","s02/q[1]{2}~^`|\"<>*\\x","s02/100%25","s02/..x/.y"]}
+rerun-a_prefix_with_special_characters.log: test result: ok. 1 passed; 0 failed
+rerun-a_prefix_with_special_characters.log: s3-real-run: requests on the wire: 301 PUT/POST/LIST (put 248, multipart parts 0, multipart start/end 0, list 53, other 0); 281 GET/HEAD; 10 DELETE (free); 10 of all had no answer or an error status
+rerun-a_prefix_with_special_characters.log: s3-real-run: estimated request cost at us-east-1 prices: 0.0017 USD (an estimate: a killed server is counted up to its last status look; storage and data transfer are not in it)
+rerun-a_prefix_with_special_characters.log: s3-real-run: PASS: every test that ran passed, the keys are right, nothing is left in the bucket.
+rerun-a_reader_that_refreshes_too_slowly_does_not_start.log: test a_reader_that_refreshes_too_slowly_does_not_start ... ok {"refused":1,"saidTooSlow":1}
+rerun-a_reader_that_refreshes_too_slowly_does_not_start.log: test result: ok. 1 passed; 0 failed
+rerun-a_reader_that_refreshes_too_slowly_does_not_start.log: s3-real-run: requests on the wire: 36 PUT/POST/LIST (put 26, multipart parts 0, multipart start/end 0, list 10, other 0); 30 GET/HEAD; 2 DELETE (free); 2 of all had no answer or an error status
+rerun-a_reader_that_refreshes_too_slowly_does_not_start.log: s3-real-run: estimated request cost at us-east-1 prices: 0.0003 USD (an estimate: a killed server is counted up to its last status look; storage and data transfer are not in it)
+rerun-a_reader_that_refreshes_too_slowly_does_not_start.log: s3-real-run: PASS: every test that ran passed, the keys are right, nothing is left in the bucket.
+rerun-cache_stays_under_its_limit.log: test cache_stays_under_its_limit ... ok {"blockBytes":16384,"evictedBlocks":551,"fetchedBytes":9699825,"limitBytes":1048576,"looksAtTheFolder":532834,"mostBytesInCacheDir":1048694,"searchesCompared":120,"store":{"spans":2072,"traces":600,"tracesReadWhole":600}}
+rerun-cache_stays_under_its_limit.log: test result: ok. 1 passed; 0 failed
+rerun-cache_stays_under_its_limit.log: s3-real-run: requests on the wire: 90 PUT/POST/LIST (put 44, multipart parts 0, multipart start/end 0, list 46, other 0); 102 GET/HEAD; 1 DELETE (free); 2 of all had no answer or an error status
+rerun-cache_stays_under_its_limit.log: s3-real-run: estimated request cost at us-east-1 prices: 0.0006 USD (an estimate: a killed server is counted up to its last status look; storage and data transfer are not in it)
+rerun-cache_stays_under_its_limit.log: s3-real-run: PASS: every test that ran passed, the keys are right, nothing is left in the bucket.
+rerun-cold_queries_count_requests.log: test cold_queries_count_requests ... ok {"fetchedBytesAtTheEnd":9437546,"open":{"bytes":1835370,"requests":40},"queries":10,"requestsOfAllFirstRuns":9,"storeBytes":10803737}
+rerun-cold_queries_count_requests.log: test result: ok. 1 passed; 0 failed
+rerun-cold_queries_count_requests.log: s3-real-run: requests on the wire: 59 PUT/POST/LIST (put 54, multipart parts 0, multipart start/end 0, list 5, other 0); 52 GET/HEAD; 2 DELETE (free); 2 of all had no answer or an error status
+rerun-cold_queries_count_requests.log: s3-real-run: estimated request cost at us-east-1 prices: 0.0004 USD (an estimate: a killed server is counted up to its last status look; storage and data transfer are not in it)
+rerun-cold_queries_count_requests.log: s3-real-run: PASS: every test that ran passed, the keys are right, nothing is left in the bucket.
+rerun-crash_loop.log: test crash_loop ... ok {"acceptedWritesLostWithTheDisk":1079,"kills":20,"roundsWhereTheStoreGrew":20,"writesInTheStoreAtTheEnd":394}
+rerun-crash_loop.log: test result: ok. 1 passed; 0 failed
+rerun-crash_loop.log: s3-real-run: requests on the wire: 983 PUT/POST/LIST (put 943, multipart parts 0, multipart start/end 0, list 40, other 0); 1373 GET/HEAD; 24 DELETE (free); 21 of all had no answer or an error status
+rerun-crash_loop.log: s3-real-run: estimated request cost at us-east-1 prices: 0.0056 USD (an estimate: a killed server is counted up to its last status look; storage and data transfer are not in it)
+rerun-crash_loop.log: s3-real-run: PASS: every test that ran passed, the keys are right, nothing is left in the bucket.
+rerun-gc_and_a_slow_reader.log: test gc_and_a_slow_reader ... ok {"answersOfHeldManifest":0,"answersOfNewestManifest":72,"filesOfHeldManifest":25,"gcDeletedFiles":502,"gcDeletedManifests":61,"heldManifest":3,"manifestsLeft":3,"queries":72,"readerNotFound":1,"readerRetries":1}
+rerun-gc_and_a_slow_reader.log: test result: ok. 1 passed; 0 failed
+rerun-gc_and_a_slow_reader.log: s3-real-run: requests on the wire: 798 PUT/POST/LIST (put 595, multipart parts 0, multipart start/end 0, list 203, other 0); 149 GET/HEAD; 103 DELETE (free); 4 of all had no answer or an error status
+rerun-gc_and_a_slow_reader.log: s3-real-run: estimated request cost at us-east-1 prices: 0.0041 USD (an estimate: a killed server is counted up to its last status look; storage and data transfer are not in it)
+rerun-gc_and_a_slow_reader.log: s3-real-run: PASS: every test that ran passed, the keys are right, nothing is left in the bucket.
