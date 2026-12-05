@@ -81,7 +81,8 @@ curl -s --cacert ca.pem https://localhost:4318/v1/count -H "authorization: Beare
 ```
 
 - TLS 1.2 and 1.3 (rustls). The HTTP port then speaks HTTPS only.
-- A new certificate needs a restart.
+- A new certificate needs a restart. At start the server prints the end date of the certificate. When the server's own certificate (the first of the file) is not valid now, the server does not start (exit code 1); another certificate of the file that is not valid now only gets a warning with its place in the file. One that ends within 30 days gets a warning at start and once a day (for a certificate of under 90 days: within a third of its time). After the end, an error line every hour.
+- A failed TLS handshake is logged: the first at once, then at most one line a minute with a count and the reason (for example `received fatal alert: CertificateExpired`). If your clients cannot connect, look there.
 - No client certificates (mTLS).
 - A proxy that ends TLS (nginx, Caddy, a cloud load balancer) works too: run the server without `--tls-*` on a private address behind it, and pass the `authorization` header on. For gRPC, the proxy must speak HTTP/2 to the server.
 - To accept connections from other machines: `--http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317`.
@@ -478,8 +479,8 @@ Every error of the API is `{"error": "message"}`. The message never quotes the r
 | `401` | `UNAUTHENTICATED` | no API key, or a key that is not in the file | send `authorization: Bearer <key>` |
 | `403` | `PERMISSION_DENIED` | the key has no right for this route; another tenant's header; a request from a page of another site (`CROSS_SITE`); a host name that is not allowed (`HOST_NOT_ALLOWED`) | use the right key; see `--allowed-host` |
 | `404` | | no such trace, span or session; a tenant with no store yet | |
-| `405` | `FAILED_PRECONDITION` | a write to a read-only server (S3 reader) | write to the writer |
-| `408` | | the body did not arrive within `--body-timeout` (60 s) | |
+| `405` | `FAILED_PRECONDITION` | a write to a read-only server (S3 reader); a wrong method on a path of the API (the `Allow` header names the right one) | write to the writer; use the method of the route |
+| `408` | | the body did not arrive within `--body-timeout` (60 s); OTLP over HTTP gets `503` with `Retry-After` instead, gRPC `DEADLINE_EXCEEDED` | |
 | `413` | `RESOURCE_EXHAUSTED` | too large: the body (16 MiB), the spans of one request (100,000), one list (10,000 items), or the memory of the decode | send smaller batches |
 | `415` | | a write without `Content-Type: application/json`, or an unknown OTLP content type | set the header |
 | `429` | `UNAVAILABLE` | 16 writes run and 64 wait: the server is busy (`Retry-After: 1`) | retry later (OTLP SDKs do) |
