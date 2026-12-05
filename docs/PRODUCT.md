@@ -5,7 +5,7 @@ This is the top document. It says what the product is, who uses it, what parts i
 - [FINDINGS.md](FINDINGS.md): what we measured (the F sections). Every claim here points to it.
 - [PLAN.md](PLAN.md): the engine decisions (the D rows) and the stop conditions. This file uses them. It does not repeat them.
 
-Status: **2026-12-04. M1, M1.5, M2 and M2.5 are built and measured (sections 11 and 15). M3 (the Node and Python packages), M4 (`magpie-server`), M5 (S3 in the core, checked on a localhost MinIO) and the features of M7 are built. Nothing is published yet, and real S3 is not run (ANU-24).** The status item by item: the end of section 15 ("Next, in this order"); what must be true before the launch: [LAUNCH.md](LAUNCH.md). The decisions of section 12 are made.
+Status: **2026-12-04. M1, M1.5, M2 and M2.5 are built and measured (sections 11 and 15). M3 (the Node and Python packages), M4 (`magpie-server`), M5 (S3 in the core, checked on a localhost MinIO, and once on Amazon S3 from EC2 on 2026-12-05) and the features of M7 are built. Nothing is published yet, and real S3 is not run (ANU-24).** The status item by item: the end of section 15 ("Next, in this order"); what must be true before the launch: [LAUNCH.md](LAUNCH.md). The decisions of section 12 are made.
 
 ---
 
