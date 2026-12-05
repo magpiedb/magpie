@@ -1021,6 +1021,27 @@ def all_rows(ctx):
                  lambda c, d: [proof_step(c, d, "ingest", "ingest", ["--proto", "http"] + ingest_args(c, "50k"))],
                  v_proof(headline=h_ingest), est="~10-20 min (estimate)", kind="proof",
                  disk_gb=lambda c: c.sizes["ingest"]["min_free_gb"] + 60))
+    sb = sz["sdk_batch"]
+
+    def sdk_batch(proto, server_args=""):
+        def steps(c, d):
+            b = c.sizes["sdk_batch"]
+            args = ["--proto", proto, "--steps", ",".join(map(str, b["steps"])), "--step-secs", b["step_secs"],
+                    "--batch-traces", b["batch_traces"], "--spans-per-trace", b["spans_per_trace"], "--span-bytes", b["span_bytes"],
+                    "--min-free-gb", c.sizes["ingest"]["min_free_gb"]]
+            if server_args:
+                args += ["--server-args", c.sizes["sdk_batch"]["raised_server_args"]]
+            return [proof_step(c, d, "ingest", "ingest", args)]
+        return steps
+    nspan = sb["batch_traces"] * sb["spans_per_trace"]
+    R.append(Row("L1c-sdk-batch-http", "1", f"an OTel SDK's default export: {nspan} spans of {short(sb['span_bytes'])} B in one OTLP/HTTP request, default limits",
+                 "whether the default --max-body-bytes takes the default batch of a real SDK with typical LLM spans; every accepted span read back",
+                 sdk_batch("http"), v_proof(headline=h_ingest), est="~5 min (estimate)", kind="proof"))
+    R.append(Row("L1c-sdk-batch-grpc", "1", f"the same through OTLP/gRPC ({nspan} spans of {short(sb['span_bytes'])} B, default limits)",
+                 "the gRPC door with the same batch", sdk_batch("grpc"), v_proof(headline=h_ingest), est="~5 min (estimate)", kind="proof"))
+    R.append(Row("L1d-sdk-batch-raised", "1", f"the same OTLP/HTTP batch with {sb['raised_server_args']}",
+                 "that raising the documented limit is enough; every accepted span read back",
+                 sdk_batch("http", "raised"), v_proof(headline=h_ingest), est="~5 min (estimate)", kind="proof"))
     R.append(Row("L2-ingest-grpc-1k", "1", "highest sustained ingest, OTLP/gRPC, 1 KB spans", "the gRPC door's limit",
                  lambda c, d: [proof_step(c, d, "ingest", "ingest", ["--proto", "grpc"] + ingest_args(c, "1k"))],
                  v_proof(headline=h_ingest), est="~15 min (estimate)", kind="proof"))

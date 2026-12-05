@@ -68,6 +68,17 @@
   "batch_traces_50k": 2,
   "min_free_gb": 20
  },
+ "sdk_batch": {
+  "_why": "an OpenTelemetry SDK's default batch is 512 spans (BatchSpanProcessor maxExportBatchSize); with the research's typical 50 KB span one export is ~26 MB, over the server's default --max-body-bytes 16 MiB",
+  "batch_traces": 64,
+  "spans_per_trace": 8,
+  "span_bytes": 50000,
+  "steps": [
+   1
+  ],
+  "step_secs": 3,
+  "raised_server_args": "--max-body-bytes 67108864"
+ },
  "sustained": {
   "rate": 200,
   "secs": 5,
