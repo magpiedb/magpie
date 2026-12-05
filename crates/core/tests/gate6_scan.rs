@@ -1082,7 +1082,7 @@ fn the_streaming_scan_holds_the_budget() {
             })
             .collect();
         let result = serde_json::json!({
-            "what": "Gate 6 step 4 (ANU-72): the bytes in use at the peak of one count of a text condition, by kind of text, with the streaming scan (crates/core/src/scan_stream.rs, a workspace of 64 MiB) and with the scan of today (scan.rs) on the same read-only store and query. Counted by an allocator of the test (crates/core/tests/gate6_scan.rs, the_streaming_scan_holds_the_budget): the peak of the bytes in use in the whole process during the call, minus the bytes in use before it. No times.",
+            "what": "Gate 6 step 4 (ANU-72): the bytes in use at the peak of one count of a text condition, by kind of text, with the streaming scan (crates/core/src/scan_stream.rs, a workspace of 64 MiB) and with the scan of today (the reference of the tests, scan_reference.rs) on the same read-only store and query. Counted by an allocator of the test (crates/core/tests/gate6_scan.rs, the_streaming_scan_holds_the_budget): the peak of the bytes in use in the whole process during the call, minus the bytes in use before it. No times.",
             "limits": "One machine, one run. Stores laid out by hand (testing::BY_HAND): made-up words, never a text of a data set. One segment, a store opened read-only, zstd 9 and blocks of 1 MiB (the defaults). A count of allocated bytes as the allocator is asked for them: no stack, no mapped file, no slack of the allocator, and not what the zstd library allocates for itself while Tantivy unpacks a whole block. The scan of today is not run for the span of 30 MB.",
             "budget_bytes": BUDGET, "allowed_outside_the_workspace_bytes": OUTSIDE,
             "kinds": kinds,
@@ -1517,7 +1517,7 @@ fn the_real_stores() {
     }
     if let Ok(path) = std::env::var("GATE6_SCAN_OUT") {
         let result = serde_json::json!({
-            "what": "Gate 6 step 4 (ANU-72): text conditions on real stores loaded with Options::pieces, each answered by the scan of today (scan.rs) and by the streaming scan (scan_stream.rs, a workspace of 64 MiB) on the same read-only store: the documents found and the texts read are compared (crates/core/tests/gate6_scan.rs, the_real_stores), and the bytes in use at the peak of each call are counted by an allocator of the test. CPU seconds of the process for each call: a count of work on a machine that other jobs use, not a time.",
+            "what": "Gate 6 step 4 (ANU-72): text conditions on real stores loaded with Options::pieces, each answered by the scan of today (the reference of the tests, scan_reference.rs) and by the streaming scan (scan_stream.rs, a workspace of 64 MiB) on the same read-only store: the documents found and the texts read are compared (crates/core/tests/gate6_scan.rs, the_real_stores), and the bytes in use at the peak of each call are counted by an allocator of the test. CPU seconds of the process for each call: a count of work on a machine that other jobs use, not a time.",
             "limits": "One machine, one run, other jobs on the machine. The queries are words of the data set: only their kind and their length are here. The first query of a store opens what Tantivy keeps for its segments: its peak holds that too. The scan of today and the streaming scan run one after the other on the same open store, the streaming scan first.",
             "budget_bytes": BUDGET, "stores": out,
         });

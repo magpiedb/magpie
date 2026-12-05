@@ -184,7 +184,9 @@ fn strings(b: &[u8]) -> Option<usize> {
 
 /// The bytes that opening the column of `handle` allocates (and holds while it is open), or `None` for a layout this
 /// file does not know. The handle's bytes are a slice of the segment's file: no copy on a local folder
-/// (`FileSlice::read_bytes` of a memory map). On another directory the read itself allocates the column: `None`.
+/// (`FileSlice::read_bytes` of a memory map). On a directory whose reads allocate (S3) this read would copy the
+/// column with no reservation: a load never runs there (a load runs in a writer, and a writer's folder is local:
+/// `Store::open`; `Store::open_on` has no writer). `None` also when the read fails.
 pub(crate) fn column(handle: &DynamicColumnHandle) -> Option<usize> {
     let bytes = handle.file_slice().read_bytes().ok()?;
     let b = bytes.as_slice();

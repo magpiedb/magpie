@@ -811,3 +811,65 @@ pub(crate) mod counting {
         (NOW.with(Cell::get) - from, PEAK.with(Cell::get) - from)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Durability, Options, Span, Store};
+
+    /// What a load holds for its whole life (`Stage::held`) is the sum of its four holds, all of the open step: the
+    /// cold word lists of the readers, the list of its segments, and for each segment with the trace the read of its
+    /// list of documents (a packed file) and the bound of its columns. Counted again here from the readers.
+    ///
+    /// Why a count and not the allocator: a planted bug that opened the columns with no hold of their bound was NOT
+    /// seen by the allocator check of `tests/gate6_load.rs` on the joined code (it was, before the holds of the
+    /// packed reads). At every allocation the lease also holds the room of a look-up (128 KiB of it for zstd's
+    /// context, C memory that no allocator of Rust sees) or the list of documents not yet read: more than the few KB
+    /// of the columns of a small segment.
+    #[test]
+    fn a_load_holds_what_its_open_reserved() -> crate::Result<()> {
+        let dir = std::env::temp_dir().join(format!("magpie-load-held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let st = Store::open(&dir, Options { pieces: true, commit_interval: None, durability: Durability::None, ..Default::default() })?;
+        // The trace `t` in three commits, with other traces around it.
+        for c in 0..3i64 {
+            let spans = (0..200i64).map(|i| {
+                let trace = if i % 4 == 0 { "t".to_string() } else { format!("u{}", i % 9) };
+                let mut s = Span::new(trace, format!("s{c}-{i:04}"), "model_generation", c * 1_000 + i);
+                s.input = format!("the words of span {i} of commit {c}");
+                s
+            });
+            st.write(spans)?;
+            st.commit()?;
+        }
+        st.close()?;
+        let st = Store::open(&dir, Options { read_only: true, ..Default::default() })?;
+        let s = st.searcher();
+        let lim = Limits { cache: usize::MAX, table: crate::plan::TABLE_LIMIT, recipe: u64::MAX, bytes: u64::MAX, text: u64::MAX, fail_after: 0 };
+        let room = Account::new("test-held", Phase::Load, usize::MAX);
+        let held = {
+            let _in = pm::enter(Phase::Load);
+            let mut stage = Stage { lease: room.empty(), top: 0, held: 0, given: 0, readers: 0, marks: probe::Loading::start(0) };
+            let got = phases(&s, &st.fields, &PieceHasher::default(), "t", &lim, &mut stage, &mut Work::default())?;
+            assert!(got.is_ok(), "the trace loads with no limit");
+            stage.held
+        };
+        assert_eq!(room.reserved(), 0, "the load gave back all it reserved");
+        let dict = preflight::columns_dictionary(s.schema()).expect("the dictionary of the columns");
+        let readers = s.segment_readers();
+        let cold = readers.len() * (INVERTED + preflight::packed_read(8)) + preflight::packed_load();
+        let (mut with, mut lists, mut columns) = (0usize, 0usize, 0usize);
+        for seg in readers {
+            let Some(info) = seg.inverted_index(st.fields.trace_id)?.terms().get(b"t")? else { continue };
+            with += 1;
+            lists += preflight::packed_read(info.postings_range.len());
+            columns += columns_bound(seg, dict)?.expect("a layout that the preflight knows").0;
+        }
+        assert!(with > 0 && columns > 0 && lists > 0, "the trace is in {with} segments (columns {columns}, lists {lists})");
+        eprintln!("a load of a trace in {with} of {} segments holds {held} bytes: the cold word lists {cold}, the list of segments {}, its lists of documents {lists}, its columns {columns}", readers.len(), with * size_of::<Seg>());
+        assert_eq!(held, cold + with * size_of::<Seg>() + lists + columns, "a load holds the cold word lists ({cold}), the list of its {with} segments, their lists of documents ({lists}) and the bound of their columns ({columns})");
+        drop(st);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+}

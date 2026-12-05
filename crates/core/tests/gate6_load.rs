@@ -583,3 +583,63 @@ fn a_long_string_of_another_trace_stays_inside_the_reservation() -> Result<()> {
     assert!(failed.is_empty(), "loads held more than they reserved:\n{}", failed.join("\n"));
     Ok(())
 }
+
+/// N3 of the review of step 3 (its test R2, now in the suite): doc stores of lz4 and of zstd with blocks of 16 KiB
+/// (many blocks, several layers of the skip index), three traces mixed span by span in one segment and in three
+/// commits, names and tags of many sizes, spans written again (dead documents) and a trace deleted. A sweep of
+/// budgets from 8 KiB to 32 MiB: every load is admitted or refused for its limit, and none holds more than it had
+/// reserved at that moment.
+#[test]
+fn small_blocks_mixed_traces_and_deletes_stay_inside_the_reservation() -> Result<()> {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut failed = Vec::new();
+    for (tag, compression) in [("lz4", Compression::Lz4), ("zstd", Compression::Zstd(3))] {
+        let d = dir(&format!("mixed-{tag}"));
+        let opts = Options { pieces: true, commit_interval: None, durability: Durability::None, docstore_block_bytes: 16 << 10, compression, ..Default::default() };
+        let st = Store::open(&d, opts)?;
+        let chats: Vec<Vec<Span>> = ["t", "u", "v"].iter().map(|t| chat(t, 1_000, 30, 150)).collect();
+        let mut mixed = Vec::new();
+        for i in 0..30 {
+            for c in &chats {
+                let mut s = c[i].clone();
+                s.name = format!("name-{}-{}", s.trace_id, "n".repeat(i * 37 % 900));
+                s.tags = (0..i % 5).map(|k| format!("tag-{k}-{}", "y".repeat(i * 53 % 700))).collect();
+                s.user_id = Some(format!("user-{}", i % 3));
+                s.session_id = (i % 2 == 0).then(|| format!("sess-{}", i % 4));
+                s.model = Some(format!("model-{}", i % 6));
+                (s.input_tokens, s.output_tokens) = (i as u64 * 1_000_003, i as u64);
+                mixed.push(s);
+            }
+        }
+        for c in mixed.chunks(30) {
+            st.write(c.to_vec())?;
+            st.commit()?;
+        }
+        st.upsert(chats[0][3..9].to_vec())?;
+        st.commit()?;
+        st.delete_traces(&DeleteTraces::TraceIds(vec!["v".to_string()]))?;
+        st.commit()?;
+        st.close()?;
+        let (mut loaded, mut refused, mut budget) = (0, 0, 8usize << 10);
+        while budget <= 32 << 20 {
+            for trace in ["t", "u"] {
+                let (r, seen, _) = measured_trace(&d, trace, budget)?;
+                assert!(r.outcome == "loaded" || r.outcome == "limit", "{tag} {trace} under {budget}: {r:?}");
+                if r.outcome == "loaded" {
+                    loaded += 1
+                } else {
+                    refused += 1
+                }
+                if seen.over > 0 || r.reserved_peak > budget {
+                    failed.push(format!("{tag}, trace {trace}, budget {budget}: over by {} (phase {})", seen.over, phase_name(seen.over_phase)));
+                }
+            }
+            budget += (4 << 10).max(budget / 16);
+        }
+        eprintln!("blocks of 16 KiB, {tag}: {loaded} loads admitted, {refused} refused for their limit");
+        assert!(loaded > 0 && refused > 0, "{tag}: the sweep has both outcomes ({loaded} loaded, {refused} refused)");
+        std::fs::remove_dir_all(&d)?;
+    }
+    assert!(failed.is_empty(), "loads held more than they reserved:\n{}", failed.join("\n"));
+    Ok(())
+}

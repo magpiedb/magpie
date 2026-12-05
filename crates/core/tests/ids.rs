@@ -419,3 +419,114 @@ fn the_whole_answer_reserves_the_decode_of_a_trace_id() -> Result<()> {
     assert_eq!(without, 0, "a search budget of 64 KiB has no room for the zstd context of one decode ({dctx} bytes), and the whole answer tested {without} spans: it decoded ids with no reservation");
     close(stores, dirs)
 }
+
+/// Gate 6 integration (the item "the fixed 9,216 bytes for the open of the column of trace ids are too small on a
+/// large segment", the side of the whole answer). The whole answer opens the column of trace ids for its call (it
+/// makes no kept column: D-g6-7), and reserves that open by the preflight of the column, as the kept column does
+/// (`tests/alloc_cols.rs`, T22, proves that the preflight covers what the open allocates). The search count of a
+/// call keeps no log of its reservations, so the test compares two stores with the SAME spans, written in two
+/// orders: in the first the trace ids rise with the documents (ids in time order: the open makes a record for each
+/// block of 512 ordinals), in the second they are mixed. The dictionary, the texts and the pointers are the same, so
+/// the two calls reserve the same bytes but for the open of that column: the high water of the search count differs
+/// by what the two preflights differ by, to the byte.
+#[test]
+fn the_whole_answer_reserves_the_open_of_the_column_of_trace_ids() -> Result<()> {
+    const FILL: usize = 40_000;
+    let fill = |i: usize| sp(&format!("r{i:010}"), "s", 500_000 + i as i64, "short words", "v");
+    let mut ordered = commit_spans(0..1, 0, "a");
+    let mut mixed = ordered.clone();
+    ordered.extend((0..FILL).map(fill));
+    mixed.extend((0..FILL).map(|i| fill(i * 7_919 % FILL)));
+    let at = testing::FAST_NAMES.iter().position(|n| *n == "spans tested against their recipes (D)").expect("the count of D");
+    let tested = |st: &Store| testing::fast_counts(st)[at];
+    let phrase = over_the_seam();
+    let found = Filter { text: Some(Text::phrase(&phrase)), ..Default::default() };
+    let mut seen = Vec::new();
+    for (tag, spans) in [("whole-open-ordered", ordered), ("whole-open-mixed", mixed)] {
+        let (stores, dirs) = two(tag, &[spans])?;
+        let [st, control] = &stores;
+        assert_eq!(kept(st), 0); // starts the list of the parts of the reader state
+        let mut p = testing::probe_ids(st, 0);
+        let Ok(look) = p.look() else { panic!("{tag}: the preflight declined the column of trace ids") };
+        drop(p);
+        testing::narrow(st, Narrow::Whole);
+        // ONE call of a new store, its search count watched (the cells of an earlier call would be in the count).
+        let probe = testing::admission(st, 1, 0);
+        let before = tested(st);
+        let got = st.count(&found)?;
+        let peak = probe.peak();
+        testing::admission_off(st);
+        assert!(tested(st) > before, "{tag}: the whole answer tested no span against its recipe (the phrase {phrase:?})");
+        assert_eq!(kept(st), 0, "{tag}: the whole answer made a kept column of trace ids");
+        assert_eq!(same(st, control, &found), got, "{tag}");
+        assert!(got > 0, "{tag}: the phrase {phrase:?} is in the store");
+        testing::narrow(st, Narrow::Adaptive);
+        seen.push((look, peak));
+        close(stores, dirs)?;
+    }
+    let [(look_a, peak_a), (look_b, peak_b)] = seen[..] else { unreachable!("two stores") };
+    eprintln!("{FILL} trace ids and one chat: in time order the preflight of their column is {look_a} bytes and the whole answer's search count reached {peak_a}; mixed: {look_b} and {peak_b}");
+    assert!(look_a >= look_b + 1_024, "the two orders give two layouts of the column: preflights of {look_a} and {look_b} bytes");
+    assert_eq!(peak_a as i64 - peak_b as i64, look_a as i64 - look_b as i64, "the whole answer reserves the open of the column of trace ids by its preflight: the search counts reached {peak_a} and {peak_b}, the preflights are {look_a} and {look_b}");
+    Ok(())
+}
+
+/// Gate 6 integration (planted bug j12). The whole answer reads the id of the trace of every candidate with a
+/// pointer, and keeps them for its call. Each id keeps the reservation of what it holds (its bytes and its place in
+/// the map), not of the block of the dictionary it was decoded from: with a block for each trace, a call with many
+/// traces stops for room and its segments fall back to the scan. The search count of a call keeps no log of its
+/// reservations, so the test compares two stores with the same 41 traces with pointers and 200 other trace ids: of
+/// 66 bytes in the first, of 3,000 bytes in the second, which makes the largest block of its dictionary larger (a
+/// block closes after 4,000 bytes). One call each, on the policy Whole. Apart from the preflight of the column, the
+/// search count of the second call is higher by the block that the decode decompresses into (reserved once) and at
+/// most by one more block (the id in work): not by a block for each of its 41 ids.
+#[test]
+fn the_ids_of_the_whole_answer_keep_the_room_of_an_id_not_of_a_block() -> Result<()> {
+    const TRACES: usize = 41;
+    let at = testing::FAST_NAMES.iter().position(|n| *n == "spans tested against their recipes (D)").expect("the count of D");
+    let tested = |st: &Store| testing::fast_counts(st)[at];
+    let phrase = over_the_seam();
+    let found = Filter { text: Some(Text::phrase(&phrase)), ..Default::default() };
+    let mut seen = Vec::new();
+    for len in [66usize, 3_000] {
+        let mut spans = commit_spans(0..TRACES, 0, "a");
+        spans.extend((0..200u64).map(|i| {
+            // An id that shares no prefix with the others, `len` bytes long.
+            let h = (i + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut id = format!("a{h:016x}{:016x}", h.rotate_left(17) ^ 0xA5A5);
+            while id.len() < len {
+                id.push((b'a' + (id.len() % 23) as u8) as char);
+            }
+            sp(&id, "s", 500_000 + i as i64, "short words", "v")
+        }));
+        let (stores, dirs) = two(&format!("whole-ids-{len}"), &[spans])?;
+        let [st, control] = &stores;
+        assert_eq!(kept(st), 0); // starts the list of the parts of the reader state
+        let mut p = testing::probe_ids(st, 0);
+        let Ok(look) = p.look() else { panic!("ids of {len} bytes: the preflight declined the column of trace ids") };
+        let block = p.open()?.0 as usize;
+        drop(p);
+        testing::narrow(st, Narrow::Whole);
+        // ONE call of a new store, its search count watched (the cells of an earlier call would be in the count).
+        let probe = testing::admission(st, 1, 0);
+        let before = tested(st);
+        let got = st.count(&found)?;
+        let peak = probe.peak();
+        testing::admission_off(st);
+        let spans = (tested(st) - before) as usize;
+        assert!(spans >= TRACES, "ids of {len} bytes: the whole answer tested {spans} spans: the ids of {TRACES} traces were not read");
+        assert_eq!(kept(st), 0, "ids of {len} bytes: the whole answer made a kept column of trace ids");
+        assert_eq!(same(st, control, &found), got, "ids of {len} bytes");
+        testing::narrow(st, Narrow::Adaptive);
+        seen.push((peak as i64, look as i64, block as i64, spans));
+        close(stores, dirs)?;
+    }
+    let [(peak_a, look_a, block_a, spans_a), (peak_b, look_b, block_b, spans_b)] = seen[..] else { unreachable!("two stores") };
+    eprintln!("the whole answer of {TRACES} traces with pointers, other ids of 66 bytes: {spans_a} spans tested, the largest block of the dictionary {block_a} bytes, the preflight of the column {look_a}, the search count reached {peak_a}; other ids of 3,000 bytes: {spans_b}, {block_b}, {look_b}, {peak_b}");
+    assert_eq!(spans_a, spans_b, "the same spans tested in both stores");
+    let block = block_b - block_a;
+    assert!(block >= 1_024, "the long ids make a larger block of the dictionary: {block_a} and {block_b} bytes");
+    let more = (peak_b - peak_a) - (look_b - look_a);
+    assert!((block..=2 * block).contains(&more), "with a block of the dictionary that is {block} bytes larger, the search count of the whole answer reached {more} bytes more (the preflight of the column apart): one block for the decode and at most one for the id in work is {block} to {} bytes; a block for each of the {TRACES} ids is {}", 2 * block, (TRACES as i64 + 1) * block);
+    Ok(())
+}
