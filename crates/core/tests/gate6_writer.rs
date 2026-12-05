@@ -610,7 +610,7 @@ fn a_refused_trial_is_a_changed_text() -> Result<()> {
     Ok(())
 }
 
-/// Gate 6 (D-g6w-4): one refusal of the word cache at each of its admissions in turn, and two in a row, inside one
+/// Gate 6 (D-g6w-4): one refusal of the word cache at each of its admissions in turn, and two and four in a row, inside one
 /// batch of two chats and a trace made for it.
 /// A text whose words are refused becomes own text (the first text with a pointer finds the cache empty: no second
 /// try) and the cache forgets the records of its numbers, which move; or the cache is emptied and asked again. The
@@ -647,8 +647,9 @@ fn a_refusal_inside_the_words_of_one_batch() -> Result<()> {
     st.close()?;
     std::fs::remove_dir_all(&d)?;
     let mut fallbacks = [0u64; 16];
-    // One refusal, and two in a row (a growth and its retry with exactly the room it needs both refused).
-    for (k, count) in (1..=total.min(400)).flat_map(|k| [(k, 1), (k, 2)]) {
+    // One refusal, two in a row, and four in a row (a growth of a buffer and every smaller step of it refused:
+    // `piece_memory::grow_by_steps`).
+    for (k, count) in (1..=total.min(400)).flat_map(|k| [(k, 1), (k, 2), (k, 4)]) {
         let d = dir(&format!("words-{k}-{count}"));
         pm::set_test_refusal("words", Some((k, count)));
         let got = open(&d, manual(true));

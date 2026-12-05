@@ -136,6 +136,99 @@ fn a_refused_growth_changes_nothing() {
     assert_eq!(w.reserved(), 0);
 }
 
+/// A buffer near its limit grows by the largest step that its account admits: twice its room, then 1 1/2, 1 1/4 and
+/// 1 1/8 of it (each at least what is needed), or it is refused. Never by exactly what is needed: then every item
+/// made the buffer again and copied it whole (the review of gate 6 steps 1 and 2: a text of 2.07 MB with 345,000
+/// words asked for 77,907 blocks of 1 MiB or more; a `BVec<u64>` of 2 MiB in an account of 5 MiB was made again
+/// 65,536 times). With steps, the bytes copied by all growths are at most 8 times the last capacity.
+#[test]
+fn a_buffer_near_its_limit_grows_by_steps() {
+    let _one = one();
+    // BVec: room for a buffer of 2 MiB and one of 3 MiB together (5 MiB), not for one of 4 MiB next to it.
+    let acc = Account::new("steps", Phase::Test, 5 << 20);
+    let _p = pm::enter(Phase::Test);
+    mark();
+    let mut v: BVec<u64> = BVec::new(&acc);
+    v.room((2 << 20) / 8, Why::Test).unwrap();
+    assert_eq!(v.capacity(), (2 << 20) / 8);
+    while v.len() < v.capacity() {
+        v.push(v.len() as u64);
+    }
+    let mut made = Vec::new();
+    loop {
+        let cap = v.capacity();
+        if v.room(1, Why::Test).is_err() {
+            break;
+        }
+        if v.capacity() != cap {
+            made.push(v.capacity());
+            assert!(made.len() <= 8, "BVec: made again {} times near its limit ({made:?})", made.len());
+        }
+        v.push(v.len() as u64);
+    }
+    assert_eq!(made, [(3 << 20) / 8], "twice is refused, 1 1/2 is admitted; then no step fits");
+    assert_eq!(acc.refusals()[Why::Test as usize], 1 + 4, "twice once, then the four steps of the last growth");
+    assert!((0..v.len()).all(|i| v[i] == i as u64), "the items moved with the growths");
+    assert_eq!((acc.late(), acc.reserved()), (0, pm::vec_bytes::<u64>(v.capacity())));
+    assert_reserved_first("the growth of a BVec near its limit");
+    drop(v);
+
+    // BString: the same, in parts of 64 bytes.
+    let acc = Account::new("steps-s", Phase::Test, 5 << 20);
+    let part = "w".repeat(64);
+    let mut s = BString::new(&acc);
+    s.room(2 << 20, Why::Test).unwrap();
+    let start = s.capacity();
+    while s.len() + 64 <= s.capacity() {
+        s.push_str(&part);
+    }
+    let mut made = 0;
+    loop {
+        let cap = s.capacity();
+        if s.room(64, Why::Test).is_err() {
+            break;
+        }
+        if s.capacity() != cap {
+            made += 1;
+            assert!(made <= 8, "BString: made again {made} times near its limit (from {start} to {} bytes)", s.capacity());
+        }
+        s.push_str(&part);
+    }
+    assert!(made >= 1 && s.capacity() >= start + start / 8, "BString: grew by a step ({start} to {})", s.capacity());
+    assert!(s.as_bytes().iter().all(|&b| b == b'w'), "the text moved with the growths");
+    assert_eq!((acc.late(), acc.reserved()), (0, s.bytes()));
+    assert_reserved_first("the growth of a BString near its limit");
+}
+
+/// An insert of a key that a full map has already replaces its value in place: no growth and no block. Std's
+/// `HashMap::insert` (and `entry`) makes room for one more item before it looks for the key: the table doubled with
+/// no charge (the review of gate 6 steps 1 and 2, R1: capacity 28 to 56 with nothing charged, late or forced).
+#[test]
+fn an_insert_of_a_key_it_has_does_not_grow_a_full_map() {
+    let _one = one();
+    for forced in [false, true] {
+        let acc = Account::new("full", Phase::Test, 64 << 20);
+        let _p = pm::enter(Phase::Test);
+        let mut m: BMap<i64, [u8; 224]> = BMap::with_room(&acc, 16, Why::Test).unwrap();
+        let cap = m.capacity();
+        for k in 0..cap as i64 {
+            m.insert(k, [0; 224], Why::Test).unwrap();
+        }
+        assert_eq!((m.len(), m.capacity()), (cap, cap), "the map is full, and it did not grow while it filled");
+        let before = (m.capacity(), m.bytes(), acc.reserved(), acc.late(), acc.forced());
+        mark();
+        let old = if forced { m.insert_forced(3, [1; 224]) } else { m.insert(3, [1; 224], Why::Test).unwrap() };
+        let s = seen();
+        let after = (m.capacity(), m.bytes(), acc.reserved(), acc.late(), acc.forced());
+        assert_eq!(after, before, "forced {forced}: (capacity, charged bytes, reserved, late, forced) changed");
+        assert_eq!(s.allocs[T], 0, "forced {forced}: the insert of a key it has made a block");
+        assert_eq!(old, Some([0; 224]), "forced {forced}: the old value comes back");
+        assert_eq!(m.get_mut(&3).map(|v| v[0]), Some(1), "forced {forced}: the new value is in");
+        assert_eq!(m.len(), cap);
+        assert_reserved_first(&format!("an insert of a key it has (forced {forced})"));
+    }
+}
+
 #[test]
 fn the_final_holder_gives_the_bytes_back() {
     let _one = one();

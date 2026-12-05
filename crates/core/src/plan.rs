@@ -139,7 +139,7 @@ impl Tables {
     }
 
     /// The hour is dirty, or rebuilt: no table, its texts are written whole from now on. Its table is freed and its
-    /// bytes go back. Never refused (a new hour grows the map past W, counted as `late`: only the test hook of the
+    /// bytes go back. Never refused (a new hour grows the map past W, counted as `forced`: only the test hook of the
     /// dirty mark marks an hour that has no table yet).
     pub fn make_plain(&mut self, hour: i64) {
         if let Some(Hour::Table(t)) = self.hours.insert_forced(hour, Hour::Plain) {

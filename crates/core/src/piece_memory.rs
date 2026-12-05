@@ -239,8 +239,8 @@ impl Account {
         std::array::from_fn(|i| self.notes[i].load(Relaxed))
     }
     /// Test hook: refuse `count` admissions in a row from the `at`-th from now on (1: the next one); `count` 0: every
-    /// one from there on. `at` 0: refuse nothing. (Two in a row refuse a growth and its retry with exactly the room it
-    /// needs.)
+    /// one from there on. `at` 0: refuse nothing. (Up to four in a row refuse a growth of a `BVec` or a `BString` and
+    /// each smaller step of it: `grow_by_steps`.)
     pub fn refuse_from_now(&self, at: u64, count: u64) {
         self.asked.store(0, Relaxed);
         self.refuse_count.store(count, Relaxed);
@@ -512,6 +512,30 @@ fn grown(cap: usize, need: usize) -> usize {
     need.max(cap.saturating_mul(2)).max(4)
 }
 
+/// Charges the growth of a buffer of capacity `cap` to room for `need` items: the first of these capacities that
+/// the lease admits, largest first: `grown` (twice), then 1 1/2, 1 1/4 and 1 1/8 of `cap`, each at least `need` (a
+/// value equal to the one before is not asked again). Returns the capacity charged (`bytes` of it); refused (nothing
+/// charged) when none is admitted. Never exactly `need` when that is less than 1 1/8 of `cap` (and `cap` is 8 or
+/// more): a buffer near its limit is refused, not made again (and copied whole) for each item (the review of gate 6
+/// steps 1 and 2: a text of 2.07 MB with 345,000 words asked for 77,907 blocks of 1 MiB or more). So each growth
+/// adds at least an eighth, and the bytes all growths copy are at most 8 times the last capacity.
+fn grow_by_steps(lease: &mut Lease, cap: usize, need: usize, bytes: impl Fn(usize) -> usize, why: Why) -> Result<usize, Refused> {
+    let steps = [grown(cap, need), cap.saturating_add(cap / 2), cap.saturating_add(cap / 4), cap.saturating_add(cap / 8)];
+    let mut refused = None;
+    let mut last = 0;
+    for c in steps.map(|c| c.max(need)) {
+        if c == last {
+            continue;
+        }
+        last = c;
+        match lease.grow(bytes(c), why) {
+            Ok(()) => return Ok(c),
+            Err(e) => refused = Some(e),
+        }
+    }
+    Err(refused.expect("the first step is always asked"))
+}
+
 /// A `Vec` that pays for itself. Reads through `Deref`; every change that can grow it is a method here.
 pub struct BVec<T> {
     vec: Vec<T>,
@@ -529,8 +553,8 @@ impl<T> BVec<T> {
         lease.late(vec_bytes::<T>(vec.capacity()).saturating_sub(lease.bytes()));
         Ok(BVec { vec, lease })
     }
-    /// Room for `more` items more: when the capacity is short, a new buffer (twice the old one, or exactly what is
-    /// needed when twice is refused) is charged while the old one exists, made, filled, and the old one freed and its
+    /// Room for `more` items more: when the capacity is short, a new buffer (the largest step that the account
+    /// admits: `grow_by_steps`) is charged while the old one exists, made, filled, and the old one freed and its
     /// charge given back. A refusal changes nothing.
     pub fn room(&mut self, more: usize, why: Why) -> Result<(), Refused> {
         let need = self.vec.len().checked_add(more).ok_or(Refused { account: self.lease.account.name, why, asked: usize::MAX, room: 0 })?;
@@ -538,14 +562,7 @@ impl<T> BVec<T> {
             return Ok(());
         }
         let old = vec_bytes::<T>(self.vec.capacity());
-        let mut cap = grown(self.vec.capacity(), need);
-        if let Err(e) = self.lease.grow(vec_bytes::<T>(cap), why) {
-            if cap == need {
-                return Err(e);
-            }
-            cap = need;
-            self.lease.grow(vec_bytes::<T>(cap), why)?;
-        }
+        let cap = grow_by_steps(&mut self.lease, self.vec.capacity(), need, vec_bytes::<T>, why)?;
         let mut new = Vec::with_capacity(cap);
         self.lease.late(vec_bytes::<T>(new.capacity()).saturating_sub(vec_bytes::<T>(cap)));
         new.append(&mut self.vec);
@@ -600,14 +617,7 @@ impl BString {
             return Ok(());
         }
         let old = block(self.s.capacity());
-        let mut cap = grown(self.s.capacity(), need);
-        if let Err(e) = self.lease.grow(block(cap), why) {
-            if cap == need {
-                return Err(e);
-            }
-            cap = need;
-            self.lease.grow(block(cap), why)?;
-        }
+        let cap = grow_by_steps(&mut self.lease, self.s.capacity(), need, block, why)?;
         let mut new = String::with_capacity(cap);
         self.lease.late(block(new.capacity()).saturating_sub(block(cap)));
         new.push_str(&self.s);
@@ -696,18 +706,26 @@ impl<K: Eq + Hash, V, S: BuildHasher + Clone + Default> BMap<K, V, S> {
         self.remake(cap);
         Ok(())
     }
-    /// Inserts; a new key with no room makes room first (refused: nothing changes).
+    /// Inserts; a new key with no room makes room first (refused: nothing changes). A key the full map has already
+    /// gets its new value in place: std's `HashMap::insert` (and `entry`) makes room for one more item BEFORE it
+    /// looks for the key, so a full map would double with no charge.
     pub fn insert(&mut self, k: K, v: V, why: Why) -> Result<Option<V>, Refused> {
-        if self.map.capacity() == self.map.len() && !self.map.contains_key(&k) {
+        if self.map.capacity() == self.map.len() {
+            if let Some(old) = self.map.get_mut(&k) {
+                return Ok(Some(std::mem::replace(old, v)));
+            }
             self.room(1, why)?;
         }
         Ok(self.map.insert(k, v))
     }
     /// Inserts a new key that must not be refused: charged as any growth when the account has room, else past its
-    /// limit (counted as `late`). Only for a change that must not fail and is rare (`Tables::make_plain` of an hour
-    /// with no entry yet).
+    /// limit (counted as `forced`). Only for a change that must not fail and is rare (`Tables::make_plain` of an hour
+    /// with no entry yet). A key the full map has already gets its new value in place (as `insert`).
     pub fn insert_forced(&mut self, k: K, v: V) -> Option<V> {
-        if self.map.capacity() == self.map.len() && !self.map.contains_key(&k) {
+        if self.map.capacity() == self.map.len() {
+            if let Some(old) = self.map.get_mut(&k) {
+                return Some(std::mem::replace(old, v));
+            }
             let cap = grown(self.made, self.map.len() + 1);
             if self.lease.grow(map_bytes::<K, V>(cap), Why::Hours).is_err() {
                 self.lease.force(map_bytes::<K, V>(cap));
