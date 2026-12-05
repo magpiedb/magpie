@@ -568,8 +568,10 @@ def race_steps(which):
                 env["ONLY"] = only
             if ctx.dry:
                 env["FAIR_UNTIMED"] = "1"
+            # an untimed run is never publishable, so run-fair.sh ends with 1 also when every step passed: in a dry
+            # run the manifest decides (v_race); 2 (refused, setup) still stops the row
             out.append(Step(f"race {lane} {p} {part}", ["sh", "bench/run-fair.sh", p, part], cwd=ctx.repo, env=env,
-                            timeout=12 * 3600))
+                            timeout=12 * 3600, ok=(0, 1) if ctx.dry else (0,)))
         return out
     return steps
 
@@ -1538,7 +1540,8 @@ def select(ctx, rows, windows, only):
     sel = [r for r in sel if r.window != "setup" or r.id in only or need.get(r.id, True)]
     idx = {r.id: i for i, r in enumerate(rows)}
     # fixed order: by window, and inside a window the Docker rows last (Docker on only at the end of a window)
-    sel.sort(key=lambda r: (order[r.window], 1 if r.docker == "on" else 0, idx[r.id]))
+    # in a window: Docker-off rows, then Docker-on rows, then the rows that read other rows' results (C1..C5 read R1 and R2)
+    sel.sort(key=lambda r: (order[r.window], 2 if r.deps else (1 if r.docker == "on" else 0), idx[r.id]))
     return sel
 
 

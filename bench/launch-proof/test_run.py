@@ -510,6 +510,16 @@ class SizesAndRows(unittest.TestCase):
         s = run.load_sizes(HERE / "sizes.json", [])["scale"]
         self.assertAlmostEqual(run.scale_need_gb(s, 100_000_000, 1000), 175.0)  # F21: 100M x 1 KB needs ~175 GB free
 
+    def test_a_dry_race_lets_the_manifest_decide(self):
+        with tempfile.TemporaryDirectory() as t:
+            dry = ctx_in(t)
+            timed = ctx_in(Path(t) / "b", dry=False)
+            rows = {r.id: r for r in run.all_rows(dry)}
+            d = dry.rowdir("R1-race-nodocker")
+            self.assertTrue(all(st.ok == (0, 1) for st in rows["R1-race-nodocker"].steps(dry, d)))  # untimed: never publishable, exit 1
+            rows_t = {r.id: r for r in run.all_rows(timed)}
+            self.assertTrue(all(st.ok == (0,) for st in rows_t["R1-race-nodocker"].steps(timed, timed.rowdir("R1-race-nodocker"))))
+
     def test_fixed_order_and_setup_rows(self):
         with tempfile.TemporaryDirectory() as t:
             c = ctx_in(t)
@@ -518,7 +528,9 @@ class SizesAndRows(unittest.TestCase):
             ids = [r.id for r in sel]
             self.assertEqual(ids[0], "B0-build")
             self.assertLess(ids.index("R1-race-nodocker"), ids.index("R2-race-docker"))
-            self.assertEqual(ids[-1], "R2-race-docker")  # Docker on only at the end of the window
+            derived = [i for i in ids if i.startswith("C")]
+            self.assertEqual(ids[-1 - len(derived)], "R2-race-docker")  # Docker on only at the end of the window
+            self.assertTrue(derived and all(ids.index(i) > ids.index("R2-race-docker") for i in derived))  # C1..C5 read R1 and R2
             self.assertIn("B2-race-setup", ids)
             sel = run.select(c, rows, set(), {"L1-ingest-http-1k"})
             self.assertEqual([r.id for r in sel], ["B0-build", "L1-ingest-http-1k"])
