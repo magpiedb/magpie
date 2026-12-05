@@ -156,6 +156,20 @@ class Resume(unittest.TestCase):
             self.assertEqual((skipped, len(calls)), (False, 2))
             self.assertTrue(any(p.name.startswith("T1.before-") for p in (c.run / "rows").iterdir()))
 
+    def test_a_row_of_window_any_is_labelled_answers_only_in_a_timed_run(self):
+        # a non-dry run once labelled every row "timed, quiet machine", also the rows that run on a busy machine
+        with tempfile.TemporaryDirectory() as t:
+            c = ctx_in(t, dry=False)
+            seen = []
+
+            def steps(cc, dd):
+                seen.append(cc.label)
+                return []
+            st, _ = run.run_row(c, fake_row(steps=steps, window="any"))
+            self.assertEqual((seen, st["label"], st["mode"]), ([run.ANSWERS_LABEL], run.ANSWERS_LABEL, "answers"))
+            st, _ = run.run_row(c, fake_row(id="T2", steps=steps, window="1"))
+            self.assertEqual((seen[-1], st["label"], st["mode"]), (run.TIMED_LABEL, run.TIMED_LABEL, "timed"))
+
     def test_a_not_run_row_is_tried_again(self):
         with tempfile.TemporaryDirectory() as t:
             c = ctx_in(t)
@@ -674,6 +688,21 @@ class Publish(unittest.TestCase):
             self.assertTrue(run.private_hits([f], repo))
             run.write_json(f, {"preview": "x" * 500})
             self.assertTrue(run.private_hits([f], repo))
+
+
+    def test_publish_pass_keeps_a_loss_out_of_results(self):
+        with tempfile.TemporaryDirectory() as t:
+            c = ctx_in(t, dry=False)
+            c.repo = Path(t) / "repo"
+            rows = [fake_row(id="P1"), fake_row(id="P2")]
+            for r, stt in zip(rows, ("PASS", "LOSS")):
+                f = c.rowdir(r.id) / "result.json"
+                run.write_json(f, {"n": 1})
+                run.write_json(c.rowdir(r.id) / "status.json", {"status": stt, "sources": [str(f)]})
+            (c.run / "report.md").write_text("r\n")
+            run.publish(c, rows, ("PASS",))
+            day = c.repo / "results" / "launch-proof" / run.datetime.date.today().isoformat()
+            self.assertEqual(sorted(p.name for p in day.iterdir() if p.is_dir()), ["P1"])
 
 
 class RunFolder(unittest.TestCase):

@@ -600,15 +600,13 @@ pub fn run(a: Args) -> Res<bool> {
         checks.add("every answer of the burst is OK or a clear refusal with Retry-After", unclear_b.is_empty(), json!({"answers": classes}));
         checks.add("every tenant refused in the burst answers at a later try", never_ok.is_empty(),
             json!({"never_ok": never_ok.len(), "first": never_ok.iter().take(10).collect::<Vec<_>>()}));
-        if let Some(r) = room.filter(|r| nb as u64 > *r) {
-            // a target, not an answer: the server closes the store used longest ago first and refuses only when every
-            // open store is in use; a request holds its store only while it runs (an export holds its own commit, not
-            // the store), so traffic may never fill the room. Not seen: a LOSS that says so, with every answer checked.
-            checks.add_target("past the thread room the burst got 503 THREADS (with Retry-After)", threads_refused > 0,
-                json!({"burst": nb, "thread_room_stores": r, "threads_refusals": threads_refused}));
-        }
+        // No check and no target on the number of `503 THREADS`: the server closes the store used longest ago first
+        // and refuses only when every open store is in use at once, so a burst past the room may get all OK (the right
+        // behaviour on macOS, 2026-12-05). A `503 THREADS` is allowed (a clear refusal above), not required; the
+        // refusal itself is shown on Linux with a pids limit (F100). Recorded only.
         burst_rec = json!({"tenants": nb, "thread_room_stores": room, "answers": classes, "wall_ms": first_ms,
-            "server_threads_after": threads_after, "refused_then_never_ok": never_ok.len()});
+            "server_threads_after": threads_after, "refused_then_never_ok": never_ok.len(), "threads_refusals": threads_refused,
+            "past_the_room": room.map(|r| nb as u64 > r)});
         eprintln!("tenants: burst of {nb} reads at once: {classes:?} (thread room: {room:?} stores)");
     }
 

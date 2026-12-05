@@ -50,6 +50,8 @@ DONE = ("PASS", "LOSS", "FAIL")
 WINDOWS = ("setup", "0", "1", "2", "any", "aws", "last")
 DRY_LABEL = "dry, busy machine"
 TIMED_LABEL = "timed, quiet machine"
+ANSWERS_LABEL = "answers only, busy machine: its times are not results"
+RUN_LABEL = "timed rows on a quiet machine; window any rows: answers only, busy machine"
 GB = 1_000_000_000
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -1162,8 +1164,9 @@ def all_rows(ctx):
                  lambda c, d: [proof_step(c, d, "tenants", "tenants", ["--steps", tn["steps"], "--max-open", tn["max_open"]])],
                  v_proof(), est="~15 min (estimate)", kind="proof"))
     R.append(Row("L9b-tenants-high", "any", f"many tenants, --max-open-tenants {tn['max_open_high']}",
-                 "past the thread room (ANU-88, D342..D346): every acked span visible, every refusal a clear 503 THREADS or "
-                 "tenant limit with Retry-After, no folder left, stop exit 0; a burst of reads at once past the room",
+                 "past the thread room (ANU-88, D342..D346): every acked span visible, no folder left, stop exit 0, every "
+                 "refusal clear with Retry-After; a burst of reads at once past the room may get 503 THREADS (allowed, not "
+                 "required: the server closes the store used longest ago; the 503 itself is F100's Linux run)",
                  lambda c, d: [proof_step(c, d, "tenants", "tenants", ["--steps", tn["steps_high"], "--max-open", tn["max_open_high"],
                                                                        "--old-sample", 20, "--burst", tn["burst_high"]])],
                  v_proof(), est="~20 min (estimate)", kind="proof"))
@@ -1596,7 +1599,10 @@ def run_row(ctx, row, again=False):
         keep = d.parent / f"{row.id}.before-{datetime.datetime.now().strftime('%Y%m%dT%H%M%S')}"
         os.replace(d, keep)
     d.mkdir(parents=True, exist_ok=True)
-    rec = {"row": row.id, "window": row.window, "title": row.title, "mode": "dry" if ctx.dry else "timed", "started": now()}
+    # the label each tool writes into its result: a row of window "any" runs on a busy machine in a non-dry run too
+    ctx.label = DRY_LABEL if ctx.dry else (TIMED_LABEL if row.quiet else ANSWERS_LABEL)
+    rec = {"row": row.id, "window": row.window, "title": row.title,
+           "mode": "dry" if ctx.dry else ("timed" if row.quiet else "answers"), "started": now()}
     for n in row.needs:
         why = n(ctx)
         if why:
@@ -1775,7 +1781,7 @@ def cmd_run(a):
     sel = select(ctx, rows, windows, only)
     ctx._selected = sel
     again = set(x for o in a.again or [] for x in o.split(",") if x)
-    meta = meta or {"mode": "dry" if a.dry else "timed", "created": now(), "git": git, "label": ctx.label,
+    meta = meta or {"mode": "dry" if a.dry else "timed", "created": now(), "git": git, "label": DRY_LABEL if a.dry else RUN_LABEL,
                     "repo": str(REPO), "machine": machine_name(), "os": f"{platform.system()} {platform.release()} {platform.machine()}"}
     meta.setdefault("invocations", []).append({"at": now(), "argv": sys.argv[1:], "sizes": str(sizes_path),
                                                "sizes_sha256": hashlib.sha256(json.dumps(sizes, sort_keys=True).encode()).hexdigest(),
@@ -1804,8 +1810,8 @@ def cmd_run(a):
         report(ctx, rows)
         return 130
     rep = report(ctx, rows)
-    if not ctx.dry:
-        publish(ctx, rows)
+    if not ctx.dry and a.publish != "none":
+        publish(ctx, rows, ("PASS",) if a.publish == "pass" else ("PASS", "LOSS"))
     bad = [r for r in rep["rows"] if r["status"] == "FAIL" and r["id"] in {x.id for x in sel}]
     return 1 if bad else 0
 
@@ -1830,13 +1836,15 @@ def report(ctx, rows):
                     "headline": head, "sources": srcs, "est": r.est, "planted": st.get("planted", "none")})
     meta = load_json(ctx.run / "run.json") or {}
     counts = {s: sum(1 for x in out if x["status"] == s) for s in FINAL}
-    rep = {"run": str(ctx.run), "mode": meta.get("mode"), "label": ctx.label, "git": meta.get("git"), "machine": meta.get("machine"),
+    rep = {"run": str(ctx.run), "mode": meta.get("mode"), "label": meta.get("label"), "git": meta.get("git"), "machine": meta.get("machine"),
            "written": now(), "counts": counts, "rows": out}
     write_json(ctx.run / "report.json", rep)
     lines = [f"# Launch proof campaign: {ctx.run.name}", ""]
     if ctx.dry:
         lines += ["**DRY, busy machine: not results.** Every time below comes from a shared machine with other jobs; it "
                   "proves the rows and their checks work, never a speed.", ""]
+    else:
+        lines += ["Rows of window `any` run on a busy machine: their answers count, their times are not results.", ""]
     g = meta.get("git") or {}
     lines += [f"Commit `{g.get('commit', '?')[:12]}` ({g.get('branch', '?')}{', dirty' if g.get('dirty') else ''}); "
               f"machine {meta.get('machine', '?')}; written {rep['written']}.",
@@ -1895,12 +1903,12 @@ def strings(v, path=""):
             yield from strings(x, f"{path}/{i}")
 
 
-def publish(ctx, rows):
+def publish(ctx, rows, statuses=("PASS", "LOSS")):
     date = datetime.date.today().isoformat()
     dest_root = ctx.repo / "results" / "launch-proof" / date
     for r in rows:
         st = load_json(ctx.rowdir(r.id) / "status.json") or {}
-        if st.get("status") not in ("PASS", "LOSS"):
+        if st.get("status") not in statuses:
             continue
         srcs = [Path(s) for s in st.get("sources") or [] if Path(s).exists() and Path(s).suffix in (".json", ".md")]
         hits = private_hits(srcs, ctx.repo)
@@ -1991,6 +1999,8 @@ def main(argv=None):
                            "a wrong answer written into its result file), missing (Z-cost: one input taken out)")
             p.add_argument("--data-from", help="a checkout whose data/real-* to clone (APFS clone: no disk used)")
             p.add_argument("--docker", default="as-is", choices=("as-is", "start-and-quit"))
+            p.add_argument("--publish", default="pass-loss", choices=("pass-loss", "pass", "none"),
+                           help="which rows a non-dry run copies to results/launch-proof/<date>/ (after the scan for private text)")
             p.add_argument("--quiet-wait-min", type=float, default=30.0)
     a = ap.parse_args(argv)
     if a.cmd != "report" and not a.sizes:
