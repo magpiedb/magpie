@@ -2,7 +2,7 @@
 
 Frozen on 2026-12-04, before any trial; revised on 2026-12-05 after the review of a028a3a and its re-check of 74856ba (still before any trial: no timed run has used these rules). This file is the human copy of the rules; `bench/gate6/rules.json` is the machine copy, copied into the manifest at `prepare`; `bench/gate6/run.py` applies that copy. A test (`bench/gate6/test_run.py`) checks that every rule id of the JSON is in this file. The runner refuses every later stage when `rules.json` changed: a rule cannot move after the first trial.
 
-Sources: the gate 6 design of 2026-12-04 (sections 3 and 4, steps 0 and 5 of section 5; kept outside the repo, in the work notes of that day), `docs/DESIGN-PIECES.md` (gates 4, 5, 6 and section 14), `docs/PLAN.md` D157, D191, D248/D249, D280/D281. Nothing here is a measurement. The decisions of this file (G6-D1 to G6-D23, section 5) go to `docs/PLAN.md` at integration (design step 10); until then they live here.
+Sources: the gate 6 design of 2026-12-04 (sections 3 and 4, steps 0 and 5 of section 5; kept outside the repo, in the work notes of that day), `docs/DESIGN-PIECES.md` (gates 4, 5, 6 and section 14), `docs/PLAN.md` D157, D191, D248/D249, D280/D281. Nothing here is a measurement. The decisions of this file (G6-D1 to G6-D23) are in `docs/PLAN.md` since the integration (design step 10).
 
 Words: **on** = the store opened with `Options::pieces = true`; **off** = `false`. **Ratio** = on / off. **Pair** = one off side and one on side of the same trial, back to back, the same binaries, the same inputs. **Round** = one pair of a row.
 
@@ -110,31 +110,9 @@ Coverage: a required kind with no case in a data set is a BLOCKED row of G6-COVE
 10. **Dry and diagnostic runs** (`prepare --dry`, or less than the protocol of 2.2, or `measure --after-sentinel-loss`): the report says so on top, labels every verdict "(diagnostic)" and its overall verdict is never PASS. A report of a manifest that does not match its sha256 is refused, or with `--diagnostic` labelled the same way.
 11. **Shared Mac outside the window.** Every heavy step of `prepare`, `verify` and a dry run starts through the shared slot wrapper (`~/magpie-work-notes/slot.sh`: at most 4 heavy jobs, load under 24; `prepare --slot`); a whole dry run is one heavy job in one slot. The wrapper stands before `/usr/bin/time`, so a wait for a slot is never inside a time. In the window itself (`sentinel`, `measure`, not dry) there is no wrapper: the runner holds the slots.
 
-## 5. Decisions (to move to `docs/PLAN.md` at integration)
+## 5. Decisions
 
-- **G6-D1** One runner (`bench/gate6/run.py`) owns the window: a frozen manifest, exact commands, pairs, attempts, the report. The fair-run style is reused: one process group per step, a clean environment, owned folders, exit codes taken directly (`bench/FAIR-RUN.md`).
-- **G6-D2** The oracle of a call is the answer of the off store, made by `verify` outside quiet time from a store whose Q1-Q8 truths hold; the on store is compared with it in `verify` and again in every timed call.
-- **G6-D3** The kinds are timed by a bench command (`g6-kinds`) that makes its cases the way `crates/core/tests/real_search.rs` does (the same 27 kinds, the real cut), not by relabelling that test (not a timer: on-before-off order, 3 runs, capped pages).
-- **G6-D4** The extra load of Q12-Q23 runs on an APFS clone of the kept store: the reads and kinds then run on the store as loaded.
-- **G6-D5** Stress texts are chosen by `--workload`, apart from `--pieces`; without `--workload` the old commands make the old data (long texts with `--pieces` for crash/updates/soak).
-- **G6-D6** `updates` and `soak` (fixed time) are throughput and stability checks; the fixed-work time ratios are bigtrace, live, upserts, restart and the loads.
-- **G6-D7** The canonical 10 M layout is one indexing thread (the library default), time order; the eight-thread scale default and the four-thread case are run and reported too.
-- **G6-D8** G6-DEPTH is absolute on the on side (section 2.1).
-- **G6-D9** A straddling row is OPEN; more rounds come only from `extend` (append-only, the same window and manifest); a complete pair never runs again.
-- **G6-D10** Load peak is the whole-process `phys_footprint` of `/usr/bin/time -l`; RSS is recorded beside it. The W/R/S ledger is a separate proof (G6-BUDGET), not this number.
-- **G6-D11** `magpie-bench reimport` keeps its input in memory: its peak is harness plus engine (plus its digest), and the report says so.
-- **G6-D12** The window's booking (design 4.4, estimate): 4 to 8 hours, conditional on the sentinel passing; the stages are checkpointed and resumable.
-- **G6-D13** A real data set with no `truth.json` has its Q1-Q8 row BLOCKED (G6-COVERAGE cannot pass) until a truth is made; its other rows run and are checked by parity with its off store (the oracle of `verify`). Parity of other cases never stands in for the canonical checks. A generated data set must have its truth.
-- **G6-D14** Every measured store is checked logically outside its clock: the export of the store as lines plus a multiset digest (the wrapping sum of the first 16 bytes of each line's sha256), equal for the same spans in any order (a live load, a reimport, another load order), against the export of the off store of `verify`.
-- **G6-D15** A pair runs as an attempt with a record and a pointer (section 4, rule 7); readers of a kept store are bound to its attempt.
-- **G6-D16** The window holds the slots of the shared heavy-job wrapper (atomic claims only, no takeover) and watches the machine before, during and after each timed step, with the full process list of before and after (section 4, rule 2).
-- **G6-D17** `measure` needs a passed sentinel decision (row A); after a loss it runs only as a diagnostic (`--after-sentinel-loss`).
-- **G6-D18** A run that asks for less than the protocol (2.2) is diagnostic; the report never shows an acceptance verdict for it.
-- **G6-D19** The session kinds are covered by synthetic sessions with a brute-force oracle (row E), every family of `real_search.rs` (word, short and long phrase over a proved cut, contains); a family is cleared only by its own checked cases; real coverage is labelled absent.
-- **G6-D20** The sentinel decision is computed from the current, verified attempts of row A wherever it is used (`measure`, `report`); the saved file is a record only.
-- **G6-D21** The harness, the case files and the inputs are checked before each side and after the last side of every pair, not only before the pair (section 4, rule 3).
-- **G6-D22** Every rule of a data set names it; when any pair of that data set failed or its evidence does not match, every such rule, absolute rules of G included, is INVALID and shows no value.
-- **G6-D23** Busy is decided by what a process does (a build, a test, a benchmark or a data tool, a container runtime, the heavy-job wrapper, more than 30% CPU), never by its parent: an idle agent session and its waiting shells do not stop the window (re-check 2 of cdde579, N1).
+G6-D1 to G6-D23 are in `docs/PLAN.md` since the integration of gate 6 (2026-12-05), under the same numbers and with the same words.
 
 ## 6. What must be true before the window starts
 

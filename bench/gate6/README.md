@@ -66,7 +66,7 @@ $G6_RUN/logs/                          pre-flight records, machine stops, run.lo
 
 ## 5. Harness switches this runner uses
 
-- `magpie-bench`: `MAGPIE_BENCH_PIECES=0|1` (anything else stops it); `ingest` with `MAGPIE_BENCH_REOPEN_AT=<n>` (a restart in the middle of a bulk load); `reimport` with `MAGPIE_BENCH_DIGEST=1` (the export digest of each pass); `query` refuses a side that is not the store's; the `g6-*` commands (`bench/magpie/src/gate6.rs`: cases, kinds, walk, reads, digest, upserts, readers).
+- `magpie-bench`: `MAGPIE_BENCH_PIECES=0|1`, and `PIECES` of the run scripts (anything else stops the run: a typo must not time an "on" side with the option off); `ingest` with `MAGPIE_BENCH_REOPEN_AT=<n>` (a restart in the middle of a bulk load); `reimport` with `MAGPIE_BENCH_DIGEST=1` (the export digest of each pass); `query` refuses a side that is not the store's; the `g6-*` commands (`bench/magpie/src/gate6.rs`: cases, kinds, walk, reads, digest, upserts, readers).
 - `bench/import/run.sh`: `FAIR_PREBUILT=1`, `GATE6_BIN`, `GATE6_DATA`, `GATE6_WORK` (a new folder), `GATE6_LOGS` (its timer logs are kept), `GATE6_VARIANT`, `GATE6_HTTP_PORT`, `GATE6_GRPC_PORT`; result field `timing`.
 - `magpie-scale`: `--pieces` on every writer open (`run`, `delete`, `retention`, `scores`, `touch`); `flags.pieces`, `pieces`, `writer_counts` in the results.
 - `magpie-stress`: `--workload plain|long-texts|repeated-history` apart from `--pieces`; `bigtrace --pieces`; `--work-dir <new folder>`, `--out <file>`; `bigtrace --sizes a,b --span-mb m` for dry runs only.

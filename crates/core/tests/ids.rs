@@ -390,7 +390,7 @@ fn the_decode_of_a_trace_id_is_reserved_with_its_context() -> Result<()> {
 /// a phrase is tested against the recipes: D). With the default search budget the whole answer tests spans against
 /// their recipes. With a search budget under one zstd context it cannot decode an id: it tests no span (it stops for
 /// room before the decode, and the scan answers), and the answer is the control's. And the whole answer makes NO kept
-/// column of trace ids (D-g6-7): only the direct path makes one, and pays for it.
+/// column of trace ids (D353): only the direct path makes one, and pays for it.
 #[test]
 fn the_whole_answer_reserves_the_decode_of_a_trace_id() -> Result<()> {
     let (stores, dirs) = two("whole-dctx", &[commit_spans(0..3, 200, "a")])?;
@@ -422,7 +422,7 @@ fn the_whole_answer_reserves_the_decode_of_a_trace_id() -> Result<()> {
 
 /// Gate 6 integration (the item "the fixed 9,216 bytes for the open of the column of trace ids are too small on a
 /// large segment", the side of the whole answer). The whole answer opens the column of trace ids for its call (it
-/// makes no kept column: D-g6-7), and reserves that open by the preflight of the column, as the kept column does
+/// makes no kept column: D353), and reserves that open by the preflight of the column, as the kept column does
 /// (`tests/alloc_cols.rs`, T22, proves that the preflight covers what the open allocates). The search count of a
 /// call keeps no log of its reservations, so the test compares two stores with the SAME spans, written in two
 /// orders: in the first the trace ids rise with the documents (ids in time order: the open makes a record for each

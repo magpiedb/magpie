@@ -1,0 +1,821 @@
+{
+  "budget_bytes": 67108864,
+  "limits": "One machine, one run, other jobs on the machine. The queries are words of the data set: only their kind and their length are here. The first query of a store opens what Tantivy keeps for its segments: its peak holds that too. The scan of today and the streaming scan run one after the other on the same open store, the streaming scan first.",
+  "stores": [
+    {
+      "queries": [
+        {
+          "count_of_the_fast_search_of_the_store": 2149,
+          "query": "a rare word of W, as words",
+          "query_bytes": 8,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 14.798093999999999,
+            "peak_bytes": 40040261
+          },
+          "spans_found": 2149,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 434555,
+              "blocks dropped from the pool for room": 1170,
+              "blocks of the document store unpacked whole": 1805,
+              "bytes of those blocks, unpacked": 1872694319,
+              "bytes of those texts": 322252252,
+              "column visits for maps and walks": 948190,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 102047,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 162686,
+              "pieces of recipes walked": 444859,
+              "pointer pieces among them": 285773,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 0,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 191788,
+              "turns of the scan lock": 80,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 6.701583,
+            "peak_bytes": 9572833,
+            "reserved_at_most": 8689426
+          },
+          "text_bytes_read": 322252252,
+          "texts_read": 191788
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 4341,
+          "query": "a rare word of W, its first letters as prefix",
+          "query_bytes": 7,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 15.842606000000004,
+            "peak_bytes": 40394880
+          },
+          "spans_found": 4341,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 434555,
+              "blocks dropped from the pool for room": 1170,
+              "blocks of the document store unpacked whole": 1805,
+              "bytes of those blocks, unpacked": 1872694319,
+              "bytes of those texts": 322252252,
+              "column visits for maps and walks": 948190,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 102047,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 162686,
+              "pieces of recipes walked": 444859,
+              "pointer pieces among them": 285773,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 0,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 191788,
+              "turns of the scan lock": 80,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 6.422018999999999,
+            "peak_bytes": 9156845,
+            "reserved_at_most": 8693520
+          },
+          "text_bytes_read": 322252252,
+          "texts_read": 191788
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 9094,
+          "query": "a rare word of W, its middle as contains",
+          "query_bytes": 6,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 14.188151999999995,
+            "peak_bytes": 40667202
+          },
+          "spans_found": 9094,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 434555,
+              "blocks dropped from the pool for room": 1170,
+              "blocks of the document store unpacked whole": 1805,
+              "bytes of those blocks, unpacked": 1872694319,
+              "bytes of those texts": 322252252,
+              "column visits for maps and walks": 948190,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 102047,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 162686,
+              "pieces of recipes walked": 444859,
+              "pointer pieces among them": 285773,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 0,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 191788,
+              "turns of the scan lock": 80,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 6.373605999999995,
+            "peak_bytes": 9699011,
+            "reserved_at_most": 8701710
+          },
+          "text_bytes_read": 322252252,
+          "texts_read": 191788
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 2635,
+          "query": "a word of W of the middle, as words",
+          "query_bytes": 7,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 11.216340000000017,
+            "peak_bytes": 40041229
+          },
+          "spans_found": 2635,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 434555,
+              "blocks dropped from the pool for room": 1170,
+              "blocks of the document store unpacked whole": 1805,
+              "bytes of those blocks, unpacked": 1872694319,
+              "bytes of those texts": 322252252,
+              "column visits for maps and walks": 948190,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 102047,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 162686,
+              "pieces of recipes walked": 444859,
+              "pointer pieces among them": 285773,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 0,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 191788,
+              "turns of the scan lock": 80,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 5.259882000000005,
+            "peak_bytes": 8781059,
+            "reserved_at_most": 8689424
+          },
+          "text_bytes_read": 322252252,
+          "texts_read": 191788
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 2635,
+          "query": "a word of W of the middle, its first letters as prefix",
+          "query_bytes": 6,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 12.447018999999997,
+            "peak_bytes": 40394814
+          },
+          "spans_found": 2635,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 434555,
+              "blocks dropped from the pool for room": 1170,
+              "blocks of the document store unpacked whole": 1805,
+              "bytes of those blocks, unpacked": 1872694319,
+              "bytes of those texts": 322252252,
+              "column visits for maps and walks": 948190,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 102047,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 162686,
+              "pieces of recipes walked": 444859,
+              "pointer pieces among them": 285773,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 0,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 191788,
+              "turns of the scan lock": 80,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 5.103639999999999,
+            "peak_bytes": 9160770,
+            "reserved_at_most": 8689422
+          },
+          "text_bytes_read": 322252252,
+          "texts_read": 191788
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 2635,
+          "query": "a word of W of the middle, its middle as contains",
+          "query_bytes": 5,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 10.816737999999987,
+            "peak_bytes": 40666432
+          },
+          "spans_found": 2635,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 434555,
+              "blocks dropped from the pool for room": 1170,
+              "blocks of the document store unpacked whole": 1805,
+              "bytes of those blocks, unpacked": 1872694319,
+              "bytes of those texts": 322252252,
+              "column visits for maps and walks": 948190,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 102047,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 162686,
+              "pieces of recipes walked": 444859,
+              "pointer pieces among them": 285773,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 0,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 191788,
+              "turns of the scan lock": 80,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 5.3155539999999775,
+            "peak_bytes": 9427215,
+            "reserved_at_most": 8689420
+          },
+          "text_bytes_read": 322252252,
+          "texts_read": 191788
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 450207,
+          "query": "the most common word of W, as words",
+          "query_bytes": 4,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 10.809561999999985,
+            "peak_bytes": 40037537
+          },
+          "spans_found": 450207,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 434555,
+              "blocks dropped from the pool for room": 1170,
+              "blocks of the document store unpacked whole": 1805,
+              "bytes of those blocks, unpacked": 1872694319,
+              "bytes of those texts": 322252252,
+              "column visits for maps and walks": 948190,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 102047,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 162686,
+              "pieces of recipes walked": 444859,
+              "pointer pieces among them": 285773,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 3,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 191788,
+              "turns of the scan lock": 80,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 4.897375000000011,
+            "peak_bytes": 11420831,
+            "reserved_at_most": 8776202
+          },
+          "text_bytes_read": 322252252,
+          "texts_read": 191788
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 450207,
+          "query": "the most common word of W, its first letters as prefix",
+          "query_bytes": 3,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 9.341479000000021,
+            "peak_bytes": 40393960
+          },
+          "spans_found": 450207,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 434555,
+              "blocks dropped from the pool for room": 1170,
+              "blocks of the document store unpacked whole": 1805,
+              "bytes of those blocks, unpacked": 1872694319,
+              "bytes of those texts": 322252252,
+              "column visits for maps and walks": 948190,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 102047,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 162686,
+              "pieces of recipes walked": 444859,
+              "pointer pieces among them": 285773,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 3,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 191788,
+              "turns of the scan lock": 80,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 3.994971000000021,
+            "peak_bytes": 11512819,
+            "reserved_at_most": 8776200
+          },
+          "text_bytes_read": 322252252,
+          "texts_read": 191788
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 719458,
+          "query": "the most common word of W, its middle as contains",
+          "query_bytes": 2,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 11.61483899999999,
+            "peak_bytes": 40664778
+          },
+          "spans_found": 719458,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 434555,
+              "blocks dropped from the pool for room": 1170,
+              "blocks of the document store unpacked whole": 1805,
+              "bytes of those blocks, unpacked": 1872694319,
+              "bytes of those texts": 322252252,
+              "column visits for maps and walks": 948190,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 102047,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 162686,
+              "pieces of recipes walked": 444859,
+              "pointer pieces among them": 285773,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 5,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 191788,
+              "turns of the scan lock": 80,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 5.097802999999999,
+            "peak_bytes": 29670809,
+            "reserved_at_most": 8907973
+          },
+          "text_bytes_read": 322252252,
+          "texts_read": 191788
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 4,
+          "query": "a phrase of three words of a span with a pointer",
+          "query_bytes": 28,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 8.843221,
+            "peak_bytes": 40048953
+          },
+          "spans_found": 4,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 434555,
+              "blocks dropped from the pool for room": 1170,
+              "blocks of the document store unpacked whole": 1805,
+              "bytes of those blocks, unpacked": 1872694319,
+              "bytes of those texts": 322252252,
+              "column visits for maps and walks": 948190,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 102047,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 162686,
+              "pieces of recipes walked": 444859,
+              "pointer pieces among them": 285773,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 0,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 191788,
+              "turns of the scan lock": 80,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 4.198237000000006,
+            "peak_bytes": 8731619,
+            "reserved_at_most": 8685684
+          },
+          "text_bytes_read": 322252252,
+          "texts_read": 191788
+        }
+      ],
+      "segments": 3,
+      "spans": 809982,
+      "store": "small"
+    },
+    {
+      "queries": [
+        {
+          "count_of_the_fast_search_of_the_store": 3,
+          "query": "a rare word of W, as words",
+          "query_bytes": 5,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 28.536945000000003,
+            "peak_bytes": 23418690
+          },
+          "spans_found": 3,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 523446,
+              "blocks dropped from the pool for room": 113,
+              "blocks of the document store unpacked whole": 1064,
+              "bytes of those blocks, unpacked": 1069310369,
+              "bytes of those texts": 2366776256,
+              "column visits for maps and walks": 123899,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 1822,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 410075,
+              "pieces of recipes walked": 1760794,
+              "pointer pieces among them": 1693659,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 0,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 27638,
+              "turns of the scan lock": 572,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 17.41594599999999,
+            "peak_bytes": 8540804,
+            "reserved_at_most": 8705151
+          },
+          "text_bytes_read": 2366776256,
+          "texts_read": 27638
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 69,
+          "query": "a rare word of W, its first letters as prefix",
+          "query_bytes": 4,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 26.95679199999998,
+            "peak_bytes": 23688548
+          },
+          "spans_found": 69,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 523446,
+              "blocks dropped from the pool for room": 113,
+              "blocks of the document store unpacked whole": 1064,
+              "bytes of those blocks, unpacked": 1069310369,
+              "bytes of those texts": 2366776256,
+              "column visits for maps and walks": 123899,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 1822,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 410075,
+              "pieces of recipes walked": 1760794,
+              "pointer pieces among them": 1693659,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 2,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 27638,
+              "turns of the scan lock": 572,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 13.908266999999995,
+            "peak_bytes": 8815775,
+            "reserved_at_most": 8705405
+          },
+          "text_bytes_read": 2366776256,
+          "texts_read": 27638
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 5276,
+          "query": "a rare word of W, its middle as contains",
+          "query_bytes": 3,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 28.96527599999996,
+            "peak_bytes": 23959414
+          },
+          "spans_found": 5276,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 523446,
+              "blocks dropped from the pool for room": 113,
+              "blocks of the document store unpacked whole": 1064,
+              "bytes of those blocks, unpacked": 1069310369,
+              "bytes of those texts": 2366776256,
+              "column visits for maps and walks": 123899,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 1822,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 410075,
+              "pieces of recipes walked": 1760794,
+              "pointer pieces among them": 1693659,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 14,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 27638,
+              "turns of the scan lock": 572,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 17.114577999999995,
+            "peak_bytes": 10652461,
+            "reserved_at_most": 8708907
+          },
+          "text_bytes_read": 2366776256,
+          "texts_read": 27638
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 329,
+          "query": "a word of W of the middle, as words",
+          "query_bytes": 4,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 28.109803,
+            "peak_bytes": 23421083
+          },
+          "spans_found": 329,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 523446,
+              "blocks dropped from the pool for room": 113,
+              "blocks of the document store unpacked whole": 1064,
+              "bytes of those blocks, unpacked": 1069310369,
+              "bytes of those texts": 2366776256,
+              "column visits for maps and walks": 123899,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 1822,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 410075,
+              "pieces of recipes walked": 1760794,
+              "pointer pieces among them": 1693659,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 4,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 27638,
+              "turns of the scan lock": 572,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 17.938097999999968,
+            "peak_bytes": 8563487,
+            "reserved_at_most": 8706173
+          },
+          "text_bytes_read": 2366776256,
+          "texts_read": 27638
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 4326,
+          "query": "a word of W of the middle, its first letters as prefix",
+          "query_bytes": 3,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 28.515304000000015,
+            "peak_bytes": 23688482
+          },
+          "spans_found": 4326,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 523446,
+              "blocks dropped from the pool for room": 113,
+              "blocks of the document store unpacked whole": 1064,
+              "bytes of those blocks, unpacked": 1069310369,
+              "bytes of those texts": 2366776256,
+              "column visits for maps and walks": 123899,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 1822,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 410075,
+              "pieces of recipes walked": 1760794,
+              "pointer pieces among them": 1693659,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 13,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 27638,
+              "turns of the scan lock": 572,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 15.780464000000052,
+            "peak_bytes": 8805171,
+            "reserved_at_most": 8708651
+          },
+          "text_bytes_read": 2366776256,
+          "texts_read": 27638
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 38954,
+          "query": "a word of W of the middle, its middle as contains",
+          "query_bytes": 2,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 27.661023999999998,
+            "peak_bytes": 23957988
+          },
+          "spans_found": 38954,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 523446,
+              "blocks dropped from the pool for room": 113,
+              "blocks of the document store unpacked whole": 1064,
+              "bytes of those blocks, unpacked": 1069310369,
+              "bytes of those texts": 2366776256,
+              "column visits for maps and walks": 123899,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 1822,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 410075,
+              "pieces of recipes walked": 1760794,
+              "pointer pieces among them": 1693659,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 22,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 27638,
+              "turns of the scan lock": 572,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 7.566967000000034,
+            "peak_bytes": 16732735,
+            "reserved_at_most": 8708905
+          },
+          "text_bytes_read": 2366776256,
+          "texts_read": 27638
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 21355,
+          "query": "the most common word of W, as words",
+          "query_bytes": 8,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 30.755971999999986,
+            "peak_bytes": 23421455
+          },
+          "spans_found": 21355,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 523446,
+              "blocks dropped from the pool for room": 113,
+              "blocks of the document store unpacked whole": 1064,
+              "bytes of those blocks, unpacked": 1069310369,
+              "bytes of those texts": 2366776256,
+              "column visits for maps and walks": 123899,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 1822,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 410075,
+              "pieces of recipes walked": 1760794,
+              "pointer pieces among them": 1693659,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 8,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 27638,
+              "turns of the scan lock": 572,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 8.058734000000015,
+            "peak_bytes": 8619071,
+            "reserved_at_most": 8708661
+          },
+          "text_bytes_read": 2366776256,
+          "texts_read": 27638
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 21355,
+          "query": "the most common word of W, its first letters as prefix",
+          "query_bytes": 7,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 28.667141999999956,
+            "peak_bytes": 23689026
+          },
+          "spans_found": 21355,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 523446,
+              "blocks dropped from the pool for room": 113,
+              "blocks of the document store unpacked whole": 1064,
+              "bytes of those blocks, unpacked": 1069310369,
+              "bytes of those texts": 2366776256,
+              "column visits for maps and walks": 123899,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 1822,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 410075,
+              "pieces of recipes walked": 1760794,
+              "pointer pieces among them": 1693659,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 8,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 27638,
+              "turns of the scan lock": 572,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 8.330668999999943,
+            "peak_bytes": 8884251,
+            "reserved_at_most": 8708659
+          },
+          "text_bytes_read": 2366776256,
+          "texts_read": 27638
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 21375,
+          "query": "the most common word of W, its middle as contains",
+          "query_bytes": 6,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 28.506457999999952,
+            "peak_bytes": 23961068
+          },
+          "spans_found": 21375,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 523446,
+              "blocks dropped from the pool for room": 113,
+              "blocks of the document store unpacked whole": 1064,
+              "bytes of those blocks, unpacked": 1069310369,
+              "bytes of those texts": 2366776256,
+              "column visits for maps and walks": 123899,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 1822,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 410075,
+              "pieces of recipes walked": 1760794,
+              "pointer pieces among them": 1693659,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 8,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 27638,
+              "turns of the scan lock": 572,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 9.525864999999953,
+            "peak_bytes": 9156971,
+            "reserved_at_most": 8708657
+          },
+          "text_bytes_read": 2366776256,
+          "texts_read": 27638
+        },
+        {
+          "count_of_the_fast_search_of_the_store": 8,
+          "query": "a phrase of three words of a span with a pointer",
+          "query_bytes": 24,
+          "result": "the same documents and the same texts read",
+          "scan_of_today": {
+            "cpu_seconds": 35.99982399999999,
+            "peak_bytes": 23438152
+          },
+          "spans_found": 8,
+          "streaming_scan": {
+            "counts": {
+              "a block asked for that the pool held": 523446,
+              "blocks dropped from the pool for room": 113,
+              "blocks of the document store unpacked whole": 1064,
+              "bytes of those blocks, unpacked": 1069310369,
+              "bytes of those texts": 2366776256,
+              "column visits for maps and walks": 123899,
+              "documents read as a stream (their block had no room)": 0,
+              "long words passed with no byte kept": 0,
+              "maps of a trace and hour made": 1822,
+              "maps with no room (owners found by a walk)": 0,
+              "owner documents listed": 410075,
+              "pieces of recipes walked": 1760794,
+              "pointer pieces among them": 1693659,
+              "reservations refused": 0,
+              "results of a segment kept as a bit set": 0,
+              "rounds of the tokenizer pass with no plain sign near the end": 0,
+              "streams of a block started": 0,
+              "texts read as a stream": 27638,
+              "turns of the scan lock": 572,
+              "walks of the columns for one owner": 0
+            },
+            "cpu_seconds": 19.893720999999914,
+            "peak_bytes": 8558846,
+            "reserved_at_most": 8705495
+          },
+          "text_bytes_read": 2366776256,
+          "texts_read": 27638
+        }
+      ],
+      "segments": 11,
+      "spans": 48034,
+      "store": "real-lmcache"
+    }
+  ],
+  "what": "Gate 6 step 4 (ANU-72): text conditions on real stores loaded with Options::pieces, each answered by the scan of today (scan.rs) and by the streaming scan (scan_stream.rs, a workspace of 64 MiB) on the same read-only store: the documents found and the texts read are compared (crates/core/tests/gate6_scan.rs, the_real_stores), and the bytes in use at the peak of each call are counted by an allocator of the test. CPU seconds of the process for each call: a count of work on a machine that other jobs use, not a time."
+}

@@ -136,7 +136,7 @@ fn a_refused_growth_changes_nothing() {
     assert_eq!(w.reserved(), 0);
 }
 
-/// Gate 6 integration (D-g6-1): a sublimit with a phase of its own (the reload sublimit of W is of the phase `Load`)
+/// Gate 6 integration (D347): a sublimit with a phase of its own (the reload sublimit of W is of the phase `Load`)
 /// is checked against ITS blocks: its bytes do not count for the phase of the account above it, so a reservation of
 /// one never covers a block of the other. The handoff (`Lease::leave_sub`) gives a block and its bytes to the parent's
 /// phase with no admission: the block made under the parent's phase is paid at every moment.

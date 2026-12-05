@@ -523,7 +523,7 @@ pub fn vec_bytes<T>(cap: usize) -> usize {
 /// bytes, an upper bound: its buckets, a control byte a bucket and a group more, and the alignment. The buckets, as
 /// hashbrown makes them (`capacity_to_buckets`): 4 for up to 3 items, 8 for up to 7, 16 for up to 14, else the power
 /// of two at or above 8/7 of them; for items under 4 bytes at least 16 (hashbrown makes no smaller table of them
-/// when a group is 16 bytes). 0 for no room: no allocation. The ONE count of a table (D-g6-5): the projection of a
+/// when a group is 16 bytes). 0 for no room: no allocation. The ONE count of a table (D351): the projection of a
 /// load (`load.rs`, `plan::hour_bytes`) and the charge of a map (`map_bytes`, this count in the allocator's
 /// classes) both come from it. (Until the gate 6 integration every table under 15 items counted as 16 buckets: W
 /// counted 7,552 bytes for the tables of a trace of one small span that held 3,264: the review of gate 6 steps 1
@@ -978,7 +978,7 @@ mod tests {
         assert_eq!((words.reserved(), w.reserved()), (0, 0));
     }
 
-    /// Gate 6 integration (D-g6-1): the bytes of a published load leave the reload sublimit for W itself. W holds
+    /// Gate 6 integration (D347): the bytes of a published load leave the reload sublimit for W itself. W holds
     /// them already, so the move asks nothing: with W full, and with every admission of both accounts refused, it
     /// still goes (failing first: the same test with `move_to`, which asked W again, was refused for 60 bytes with
     /// room 0). No high water moves. (The phases of the two accounts: `tests/gate6_alloc.rs`, with its allocator.)

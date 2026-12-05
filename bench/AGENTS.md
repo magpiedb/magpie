@@ -11,7 +11,7 @@ bench/node/run.mjs  the 8 queries through the Node package (checks only, writes 
 bench/python/run.py the 8 queries through the Python package (checks only, writes nothing to results/)
 bench/scale/        scale test: data generated in process, answers checked
 bench/import/       the proof of `magpie-server import`: shuffle, import, 8 checks, every span equal, files per moment, peak memory; F40
-bench/gate6/        the gate 6 window: pieces off against on, frozen rules, one resumable runner (README.md there; docs/gate6/)
+bench/gate6/        the gate 6 window (README.md there: `PIECES` 0 or 1 only, the `g6-*` timers, the private case files)
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES.md
@@ -21,7 +21,7 @@ bench/fair-step.mjs one step in its own process group with a time limit; bench/f
 bench/fair-quiet.mjs the quiet gate before each step: waits while the 1-minute load is 12+ or free memory 40% or less (the laptop has hung under load)
 bench/lane.sh       every harness: its own mktemp run root, containers removed by cidfile id, the at-rest step; the server lane; bench/lanes/ the latest-stable lane (configured)
 bench/run-fair.sh   the fair re-run of every engine, one at a time (bench/FAIR-RUN.md)
-                    (the old runners run-all.sh, run-round2.sh, run-round3.sh were removed on 2026-12-04, last in 52c9417: to rerun an old FINDINGS section, check out the commit named in it)
+                    (the old runners run-all.sh, run-round2.sh, run-round3.sh: removed, last in 52c9417)
 bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements.txt)
 ```
 
@@ -30,7 +30,6 @@ bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements
 `bench/magpie/run.sh` exits with 1 when an answer is wrong. Not live, it also runs Q12..Q23 after the extra load (not for the `real-*` profiles: they have no extra data). `RESULTS=<absolute dir>` writes the result file there instead of `results/` (for runs that are not results).
 
 - `magpie-bench live` with `MAGPIE_BENCH_REOPEN_AT=<n>` commits, closes and opens its store after n upserts (a restart; the writer's counts before it are `writer_counts_before_the_reopen`). `magpie-bench reimport <data> <store> <variant>`: every span upserted in time order, a reopen, every span again (a second import, D245; the calls of `magpie-server import`, not its batches). Counts only.
-- `MAGPIE_BENCH_PIECES` (and `PIECES` of the run scripts) take 0 or 1 only; another value stops the run (gate 6: a typo must not time an "on" side with the option off). `magpie-bench ingest` takes `MAGPIE_BENCH_REOPEN_AT` too (a restart in the middle of a bulk load). The `g6-*` commands (`src/gate6.rs`) are the gate 6 timers with an oracle per call; their case files hold data text: keep them in the run's work folder.
 - `MAGPIE_BENCH_RUNS=1` runs each query once (default 8): for a check of answers on a store whose text queries take minutes (pieces on, before the fast search). Never for a timed result; the result file says `runs_per_query`.
 - In `bench/magpie` the variant `zstd` means zstd 3 with 16 KB blocks, not the default: a result file named `magpie-zstd-*` is not a result of the default settings. The default is `zstd9-b1048576`.
 - A variant `<doc store>-one` (`zstd19-b1048576-one`, D212) merges both indexes into one segment after each load (`merge_to_one`), outside the store's merge rule: a measure of what one segment costs and gives, not a setting of a store. Read `one_segment` in the result file.

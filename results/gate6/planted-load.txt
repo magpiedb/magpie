@@ -1,0 +1,23 @@
+bug l9: GONE: load::handoff is gone: the handoff is Stage::give (D-g6-1, D-g6-2). The same mistake today: j1
+bug l13: its code of today is in this script: learn_text can be refused: the call is the condition of an if
+bug l15: its code of today is in this script: the stand-in load/bytes.rs is gone: the sublimit is an Account of piece_memory.rs
+the unchanged code passes the run j-unit
+the unchanged code passes the run l-g6
+the unchanged code passes the run l-ptr
+the unchanged code passes the run l-unit
+bug l1: CAUGHT by l-unit: the bound of a blockwise column leaves out its blocks
+bug l2: CAUGHT by l-unit: the optional index of a column counted as nothing
+bug l3: CAUGHT by l-unit: a block counted as its packed bytes (the 4-byte prefix not read)
+bug l4: CAUGHT by l-g6: the room for a document read asked AFTER the read
+bug l5: CAUGHT by l-g6: the block in the cache not counted while a new one is unpacked
+bug l6: CAUGHT by l-g6: the first pass does not reserve the projection
+bug l7: NOT CAUGHT: the columns opened with no hold of their bound
+bug l8: CAUGHT by l-unit: a bool walked as 8 bytes
+bug l10: CAUGHT by l-g6: a string over MAX_TERM not refused
+bug l11: CAUGHT by l-ptr: GLUED set for every own pair (gate 3d bug 3 on the new walk)
+bug l12: CAUGHT by l-ptr: the identity of a loaded piece with hour 0 (gate 3d bug 4 on the new walk)
+bug l13: CAUGHT by l-ptr: the end bytes left out of the hash of a loaded own-only text (gate 3d bug 10 on the new walk)
+bug l14: CAUGHT by l-g6: the reader of the doc store with the searcher-sized cache of 4 blocks
+bug l15: CAUGHT by j-unit: a lease that grows past its sublimit (no check of the sub)
+load: 14 bugs, 13 caught, 0 did not build; the scratch copy is its commit again
+exit 0

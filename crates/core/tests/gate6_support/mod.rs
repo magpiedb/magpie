@@ -254,7 +254,7 @@ unsafe impl GlobalAlloc for Recorder {
     }
     /// A new block (of the phase of the old one), a copy, the old block freed: both count for a moment, as they may
     /// in the system's allocator. A block of a LOAD that grows is a block of what its thread does now: of the load
-    /// it runs, or, after the load ended, of no load (a published load leaves its facts to the cache, D-g6-3: a
+    /// it runs, or, after the load ended, of no load (a published load leaves its facts to the cache, D349: a
     /// later write that makes them grow is not that load, and its lease is gone).
     unsafe fn realloc(&self, p: *mut u8, l: Layout, new_size: usize) -> *mut u8 {
         unsafe {

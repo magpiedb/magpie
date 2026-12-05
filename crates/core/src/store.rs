@@ -475,7 +475,7 @@ fn places_of(slots: &[Option<SpanFact>], hasher: &RandomState) -> HashTable<usiz
 /// (`Facts::last`, as the commit makes it for a trace that is not in the cache), its tables, and the bytes charged
 /// to `uncommitted_bytes` for them: what both hold, by capacity (D249).
 fn publish(mut l: crate::load::Loaded, big_from: usize) -> (Facts, Tables, usize) {
-    // Gate 6 (D-g6l-3, D-g6-3): the summary is made inside the lease of the load (with the tables, which are W's
+    // Gate 6 (D-g6l-3, D349): the summary is made inside the lease of the load (with the tables, which are W's
     // own already, at least `Loaded::publish`). Then the lease goes back: the facts are the cache's from here on,
     // outside W like every cached fact (`trace_cache_spans` bounds them), and the tables pay for themselves in W.
     let lease = l.lease.take();
@@ -2296,7 +2296,7 @@ impl Writer {
     /// and the trace does not share in this commit (whole texts, row 2).
     fn load(&mut self, trace_id: &str) {
         let Some(hasher) = self.hasher.clone() else { return };
-        // Gate 6 (D-g6l-1, D-g6-4): the load reserves what it needs, as it needs it, in the reload sublimit of W. No
+        // Gate 6 (D-g6l-1, D350): the load reserves what it needs, as it needs it, in the reload sublimit of W. No
         // room there or in W: refused (whole texts, row 2), and the count says it was for room.
         let budget = self.batch_words.budget().clone();
         let refused = budget.reload().refusals().iter().sum::<u64>();
@@ -2307,7 +2307,7 @@ impl Writer {
         }
         match got {
             Ok(Ok(l)) => {
-                // Published whole (D-g6-1): the tables hold their bytes in W since they were made, and the facts
+                // Published whole (D347): the tables hold their bytes in W since they were made, and the facts
                 // go to the cache. Nothing here asks an account, so nothing here can be refused.
                 let (facts, tables, bytes) = publish(l, self.big_from);
                 self.count_piece(24, 1);

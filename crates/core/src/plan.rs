@@ -104,7 +104,7 @@ pub(crate) enum Hour {
 }
 
 /// The bytes of the table of an hour with room for `entries` entries and `texts` texts (`Tables::of_load`): what its
-/// three maps are charged (`piece_memory::map_bytes`). ONE rule for the size of a table (D-g6-5): the projection of a
+/// three maps are charged (`piece_memory::map_bytes`). ONE rule for the size of a table (D351): the projection of a
 /// load (D249) and the charge of its maps in W are this number, so the lease a load hands over is exactly what its
 /// tables are charged.
 pub(crate) fn hour_bytes(entries: usize, texts: usize) -> usize {
@@ -194,13 +194,13 @@ impl Tables {
         self.hours.insert(hour, Hour::Table(t), Why::Load).is_ok()
     }
 
-    /// Gate 3d, gate 6 (D-g6-2): the bytes of the tables of a load whose hours have these (entries, texts): the map
+    /// Gate 3d, gate 6 (D348): the bytes of the tables of a load whose hours have these (entries, texts): the map
     /// of the hours and the three maps of each (`hours_bytes`, `hour_bytes`).
     pub fn load_bytes(hours: impl ExactSizeIterator<Item = (usize, usize)>) -> usize {
         hours_bytes(hours.len()) + hours.map(|(e, t)| hour_bytes(e, t)).sum::<usize>()
     }
 
-    /// Gate 3d, gate 6 (D-g6-2): the tables of a load, with room for exactly the hours, entries and texts that its
+    /// Gate 3d, gate 6 (D348): the tables of a load, with room for exactly the hours, entries and texts that its
     /// first pass counted, so no table grows while the load learns. Every hour with a live document gets a table
     /// (D280). `own`: a lease of exactly `load_bytes` of these hours, on the account that holds the tables (W, or
     /// the account of a test): each map takes its part BEFORE it is made, and pays for itself from then on, as the

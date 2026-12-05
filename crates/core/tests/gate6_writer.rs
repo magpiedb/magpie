@@ -7,7 +7,7 @@
 //! - The F69 cases (the review of D170): one text of 30 MB with five million different words, and many pieces with
 //!   few words. Measured as the bytes that the WRITER THREAD holds at its most, a store with pieces against the same
 //!   calls with pieces off: they need no hook of the code, so they ran on the code before the fix too, and failed
-//!   there (`docs/FINDINGS.md`, F-g6-writer). Heavy: `--ignored`.
+//!   there (`docs/FINDINGS.md`, F101). Heavy: `--ignored`.
 //! - An error inside `apply` keeps no cache of its batch (F69's limits): also through the writer thread alone.
 //! - A tiny W: every allocation of the phase `Writer` was reserved before it was made (`over` at most 0), W never
 //!   passed its limit, the pressure transitions all happened, and every read is the control's (pieces off), after a
@@ -804,7 +804,7 @@ fn a_kept_text_keeps_the_seam_between_two_texts() -> Result<()> {
     Ok(())
 }
 
-/// Gate 6 integration (D-g6-4): a load reserves what it needs, as it needs it (step 3's lease in the reload
+/// Gate 6 integration (D350): a load reserves what it needs, as it needs it (step 3's lease in the reload
 /// sublimit), never a fixed part of W. A store whose W is far under the sublimit of 32 MiB still loads a trace and
 /// shares with it (failing first: step 2 took 32 MiB of W before each load, so with W at 4 MiB every load was refused
 /// for room: loaded 0, refused 1).
@@ -856,7 +856,7 @@ fn fat(trace: &str, id: &str, at: i64, n: usize) -> Span {
     s
 }
 
-/// Gate 6 integration (D-g6-3): ONE owner of what a load publishes. Its tables are in W once, paid by their own maps
+/// Gate 6 integration (D349): ONE owner of what a load publishes. Its tables are in W once, paid by their own maps
 /// from their birth; its facts are the cache's, outside W, as every cached fact is (`trace_cache_spans` bounds them).
 /// Failing first on the join of steps 2 and 3 as they were: two accounts named W, the tables charged in both (by
 /// their maps in one, in the lease of the facts in the other) and the facts in the second only; and the blocks of
@@ -914,7 +914,7 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Gate 6 integration (D-g6-1): a load is refused whole or published whole. W refuses every admission from its k-th
+/// Gate 6 integration (D347): a load is refused whole or published whole. W refuses every admission from its k-th
 /// on, for every k up to one more than a load asks for (each time on a fresh copy of the same store, so each load
 /// asks the same): under each, the load is refused for room and leaves nothing (W and the sublimit at 0), and with k
 /// one more than the load's admissions it is published though W admits nothing more: the handoff of its tables and

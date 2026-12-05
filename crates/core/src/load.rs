@@ -93,7 +93,7 @@ pub(crate) struct Loaded {
     /// The bytes reserved for it in the reload sublimit (gate 6): with the bytes of the tables, which are W's own
     /// since the tables were made, at least `publish` when `load_in` returns it. Publication keeps it while it makes
     /// the summary of the facts, then gives it back: the facts are the cache's then, outside W (`store::publish`,
-    /// D-g6-3).
+    /// D349).
     pub lease: Option<Lease>,
     /// The number of the load (`probe`): its publication is marked as its last phase.
     pub gen: u64,
@@ -189,10 +189,10 @@ pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &s
 /// reader allocates of its own: the columns it opens (a bound from their headers, `preflight::column`), the strings
 /// it looks up, the block of the doc store it unpacks (its size from the block's prefix, `preflight::DocStore::block`)
 /// and the document it walks (no allocation: `preflight::walk_doc`). The lease grows as the load needs it, never by
-/// a fixed take (D-g6-4): a store whose W is smaller than the sublimit still loads what fits. When `room`, or W above
+/// a fixed take (D350): a store whose W is smaller than the sublimit still loads what fits. When `room`, or W above
 /// it, has no room for the next step, the load is refused there (`Refused::Limit`) and gives everything back.
 ///
-/// The tables are W's own from their birth (D-g6-2, `Stage::give`): their bytes leave `room` for its parent with no
+/// The tables are W's own from their birth (D348, `Stage::give`): their bytes leave `room` for its parent with no
 /// admission (`Lease::leave_sub`), and each map is made under the writer's phase with its part. A published load
 /// returns the rest of its lease (`Loaded::lease`: with the tables, at least `Loaded::publish` bytes): the caller
 /// holds it while it makes the summary of the facts (`store::publish`).
@@ -267,7 +267,7 @@ impl Stage {
         probe::set_reserved(self.lease.bytes());
     }
 
-    /// The handoff (D-g6-2): `bytes` that the lease holds (the tables, counted in the projection of the first pass)
+    /// The handoff (D348): `bytes` that the lease holds (the tables, counted in the projection of the first pass)
     /// leave the reload sublimit for W itself. W held them already: nothing is asked, nothing can be refused
     /// (`Lease::leave_sub`). The counts of the load go on with them (`given`).
     fn give(&mut self, bytes: usize) -> Lease {
@@ -478,7 +478,7 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
     if sum.tied() {
         return Ok(Err(Refused::Limit));
     }
-    // The tables, with room for exactly what the first pass counted: W's own from here on (D-g6-2). Their bytes are
+    // The tables, with room for exactly what the first pass counted: W's own from here on (D348). Their bytes are
     // in the lease (`fixed` holds `need`, which counted each map by the rule its map is charged by:
     // `plan::hour_bytes`, `hours_bytes`); they leave the sublimit, and the maps are made under the writer's phase.
     let own = st.give(Tables::load_bytes(hours.values().copied()));

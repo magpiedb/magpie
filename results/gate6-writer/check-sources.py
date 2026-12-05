@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rule 1 check of the gate 6 writer section of docs/FINDINGS.md (F-g6-writer): every number has a committed source.
+"""Rule 1 check of the gate 6 writer section of docs/FINDINGS.md (F101): every number has a committed source.
 
 Run from the repository root: `python3 results/gate6-writer/check-sources.py`. Exit 0 when all hold:
 
@@ -53,9 +53,9 @@ def git(*args):
 
 def section():
     text = Path("docs/FINDINGS.md").read_text()
-    m = re.search(r"^## F-g6-writer\b.*?(?=^## |\Z)", text, re.S | re.M)
+    m = re.search(r"^## F101\b.*?(?=^## |\Z)", text, re.S | re.M)
     if not m:
-        sys.exit("no section F-g6-writer in docs/FINDINGS.md")
+        sys.exit("no section F101 in docs/FINDINGS.md")
     return m.group(0)
 
 

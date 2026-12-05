@@ -7423,7 +7423,7 @@ More tests: `a_merge_that_has_ended_gives_its_room_back` (`merge.rs`, the rule a
 - A server with `--s3` as the writer is not opened again by itself. The Node and Python packages have the default reserve and the error `DISK_FULL`; they have no option for the reserve and no `health()` yet.
 - No `statvfs` (Windows), or a volume that reports a size of 0: no reserve.
 - The number of spans that a store takes before a disk is full is not the same in two runs (it depends on when the commits land): no test asserts it.
-## F-g6-writer (number at merge). Pieces, gate 6 steps 1 and 2: the writer's pieces under a byte budget, W (128 MiB a store); the memory shapes of F69 reproduced on the code before, then bounded
+## F101 (was F-g6-writer). Pieces, gate 6 steps 1 and 2: the writer's pieces under a byte budget, W (128 MiB a store); the memory shapes of F69 reproduced on the code before, then bounded
 
 **Status: BUILT and TESTED with a recorder of every allocation; NOT TIMED.** Date: 2026-12-04 and 05. Base: `main` at `bd2685c`. Branch `t3/gate6-writer-memory-budget`. Decisions D-g6w-1 to D-g6w-6 (`docs/PLAN.md`). Every number here is a count of bytes or of events on one Mac shared with other agents; no time is a result. Raw logs and result files: `results/gate6-writer/` (the logs as `.txt`: the root `.gitignore` drops `*.log`, and the first commit of this section cited logs it did not hold). `python3 results/gate6-writer/check-sources.py` checks that every file cited here is committed and that every number of this section is in one of them, in the test code, or in its list of derived numbers (with how each is made).
 

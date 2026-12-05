@@ -16,7 +16,7 @@
 //! text (row 1, or a dirty hour and its rebuild). Between two operations the store evicts committed tables, and asks
 //! for a commit when the pending tables alone hold W (`Budget::pressed`).
 //!
-//! What W does NOT hold (design 2.1, D-g6w-3 and D-g6-3): the facts of the cache (`trace_cache_spans` bounds them,
+//! What W does NOT hold (design 2.1, D-g6w-3 and D349): the facts of the cache (`trace_cache_spans` bounds them,
 //! the same with pieces on and off; the facts a load makes are in its lease only until they are published), the
 //! pending facts, the caller's prepared spans and their cut texts, the documents and Tantivy's indexing.
 
@@ -35,7 +35,7 @@ pub(crate) const WRITER_BYTES: usize = 128 << 20;
 /// The word cache of a batch, inside W.
 pub(crate) const WORD_BYTES: usize = 16 << 20;
 /// The reload sublimit (gate 3d), inside W: the most a load holds at once, the byte limit of D248
-/// (`load::LOAD_BYTES`). A limit, never a take: a load reserves what it needs (D-g6-4).
+/// (`load::LOAD_BYTES`). A limit, never a take: a load reserves what it needs (D350).
 pub(crate) const RELOAD_BYTES: usize = crate::load::LOAD_BYTES as usize;
 const _: () = assert!(WORD_BYTES + RELOAD_BYTES < WRITER_BYTES);
 

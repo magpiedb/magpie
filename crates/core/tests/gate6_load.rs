@@ -263,7 +263,7 @@ fn the_writer_loads_inside_their_reservation() -> Result<()> {
     Ok(())
 }
 
-/// The publication handoff (D-g6l-3, D-g6-1 to D-g6-3): after the writer's loads, the reload sublimit holds nothing
+/// The publication handoff (D-g6l-3, D347 to D349): after the writer's loads, the reload sublimit holds nothing
 /// (the tables left it for W itself when they were made, and the lease of the facts went back when they were
 /// published: the cache holds them, outside W), W holds the tables while the cache holds the traces, and gives them
 /// back when the cache forgets the traces (a delete).
