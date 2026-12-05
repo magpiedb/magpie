@@ -1233,11 +1233,20 @@ pub mod testing {
         }
     }
 
-    /// The query with every narrowed level (`narrow::Narrow`, gate 4b) as today's query of the level: the scans of
-    /// its text parts answer, and no way around them.
+    /// The query with every narrowed level (`narrow::Narrow`, gate 4b) as today's query of the level, and every scan
+    /// with no count of the word limit in front of it (gate 5: `Scan::pattern`): the scans of its text parts answer,
+    /// and no way around them. The count of gate 5 answers "no span" from the own words and W of a segment, with no
+    /// text read; that holds for the pieces that the writer makes (a piece ends between two words), not for a store
+    /// laid out by hand with a piece cut inside a word, and the reference of a scan of whole texts is a scan of
+    /// whole texts.
     fn plain(q: &dyn Query) -> Box<dyn Query> {
         if let Some(narrow) = q.downcast_ref::<crate::narrow::Narrow>() {
             return plain(&*narrow.whole);
+        }
+        if let Some(scan) = q.downcast_ref::<crate::scan::Scan>() {
+            let mut scan = scan.clone();
+            scan.pattern = None;
+            return Box::new(scan);
         }
         if let Some(b) = q.downcast_ref::<BooleanQuery>() {
             let clauses = b.clauses().iter().map(|(occur, sub)| (*occur, plain(&**sub))).collect();
@@ -1246,9 +1255,10 @@ pub mod testing {
         q.box_clone()
     }
 
-    /// The query that the store makes for a filter with the scans of scan.rs in it, and no narrowed level: the
-    /// reference of the streaming scan. A test gives the fast search of the store no room
-    /// (`testing::state_budget(&store, 1)`), so the scan of scan.rs answers for every text with a pointer. (Until
+    /// The query that the store makes for a filter with the scans of scan.rs in it, no narrowed level and no count
+    /// of the word limit in front of a scan (`plain`): the reference of the streaming scan. A test gives the fast
+    /// search of the store no room (`testing::state_budget(&store, 1)`), so the scan of scan.rs answers for every
+    /// text with a pointer. (Until
     /// the streaming scan is wired in, the scans of the store's query are those; integration changes the body of
     /// this function, and no test.)
     pub fn reference(store: &Store, filter: &Filter) -> Result<Box<dyn Query>> {

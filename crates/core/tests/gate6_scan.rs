@@ -586,8 +586,7 @@ struct Tally {
     refused_alike: u64,
     /// The scan of today refused for the words of one batch, and answered with a batch for each text.
     batch_refusals: u64,
-    /// .. and refused with a batch for each text too: the count of the word limit in front of the scan of scan.rs
-    /// (gate 5: the own words and W of the segment), which the streaming scan alone does not have in front of it.
+    /// .. and refused with a batch for each text too.
     text_refusals: u64,
     texts_read: u64,
     /// The runs where the texts read by the two scans were compared.
@@ -613,19 +612,6 @@ fn text_parts(f: &Filter) -> usize {
         _ => 1,
     });
     own + f.and.iter().map(text_parts).sum::<usize>() + f.or.iter().flatten().map(text_parts).sum::<usize>() + f.not.iter().map(|n| text_parts(n)).sum::<usize>()
-}
-
-/// A text condition of the filter is a `contains` or a `prefix` of several pieces. Since gate 5 the weight of
-/// scan.rs counts the words of such a text on the own words and W before any scan (`expand::walk`): with no word for
-/// a piece it answers "no span" and reads no text, and over the word limit it refuses. The streaming scan alone (the
-/// test hook) has no such count in front of it: it reads every text. The answers are compared; the texts read are
-/// not.
-fn several_pieces(f: &Filter) -> bool {
-    let own = f.text.as_ref().is_some_and(|t| match t {
-        Text::Contains(t) | Text::Prefix(t) => stream::whole_words(t).len() > 1,
-        _ => false,
-    });
-    own || f.and.iter().any(several_pieces) || f.or.iter().flatten().any(several_pieces) || f.not.iter().any(|n| several_pieces(n))
 }
 
 /// One query by one way, with the scans of today and with the streaming scan: the same documents, and (`reads`) the
@@ -741,9 +727,11 @@ fn workspace(how: usize, block: usize) -> Arc<Workspace> {
 /// THE REFERENCE. Since gate 4 a text with a pointer is answered by the fast search (fast.rs), and by the scan of
 /// scan.rs only when the fast search has no room. So the store gets a reader budget of one byte: the fast search
 /// has no room, and the reference is the scan of scan.rs (whole texts in a small index), whose reads are compared.
-/// On a store that the writer of pointers made, every fifth filter runs with the reader budget of the store as it
-/// is: then the fast search answers for the texts with a pointer, a third answer to the same question (the texts
-/// read are not compared: it reads none). Not on a store laid out by hand (`Case::written`).
+/// On a store that the writer of pointers made, every fifth filter runs against the query of the store as it is,
+/// with the reader budget of the store as it is: then the count of the word limit and the fast prefix of gate 5 and
+/// the fast search of gate 4 answer, a third answer to the same question (the texts read are not compared: they
+/// read none; a refusal for the word limit there is counted, the streaming scan alone has no such count in front of
+/// it). Not on a store laid out by hand (`Case::written`): those ways search piece by piece.
 fn check(case: &Case, seed: u64, tally: &mut Tally, counts: &mut [u64; NAMES.len()]) {
     let rng = Rng::new(seed ^ 0x5EED);
     let store = &case.store;
@@ -766,7 +754,7 @@ fn check(case: &Case, seed: u64, tally: &mut Tally, counts: &mut [u64; NAMES.len
             let reference = if fast { testing::query(store, &filter) } else { stream::reference(store, &filter) };
             match (reference, stream::query(store, &filter, &ws)) {
                 (Ok(today), Ok(streaming)) => {
-                    let one_part = text_parts(&filter) == 1 && !fast && !several_pieces(&filter);
+                    let one_part = text_parts(&filter) == 1 && !fast;
                     tally.fast += u64::from(fast);
                     same(store, &*today, &*streaming, Some(Way::Collect), one_part, &what, tally);
                     same(store, &*today, &*streaming, None, one_part, &what, tally);
@@ -774,7 +762,7 @@ fn check(case: &Case, seed: u64, tally: &mut Tally, counts: &mut [u64; NAMES.len
                         let which = rng.below(2);
                         let (today, streaming) = (stream::scan_alone(store, &filter, which, None).unwrap(), stream::scan_alone(store, &filter, which, Some(&ws)).unwrap());
                         let way = [Some(Way::Scorer), Some(Way::Seek), Some(Way::Each), Some(Way::Pruning), Some(Way::Danger(rng.below(40) as u32)), Some(Way::Collect), None][(i + usize::from(every)) % 7];
-                        same(store, &*today, &*streaming, way, !fast && !several_pieces(&filter), &format!("{what}, the scan of text {which} alone"), tally);
+                        same(store, &*today, &*streaming, way, !fast, &format!("{what}, the scan of text {which} alone"), tally);
                     }
                 }
                 (Err(a), Err(b)) => {
@@ -805,7 +793,7 @@ fn seeds(all: u64) -> (u64, bool) {
 
 fn print(name: &str, tally: &Tally, counts: &[u64; NAMES.len()]) {
     println!(
-        "{name}: {} runs of a query ({} with spans, {} spans in all), {} refused alike, {} refused by the scan of today for one batch and answered with a batch for each text, {} refused by the reference for the word limit and answered by the streaming scan alone; {} texts read by the streaming scan, the texts read compared in {} runs; with a small workspace {} runs answered and {} had no room; {} filters against the fast search; by way {:?}",
+        "{name}: {} runs of a query ({} with spans, {} spans in all), {} refused alike, {} refused by the scan of today for one batch and answered with a batch for each text, {} refused for one text; {} texts read by the streaming scan, the texts read compared in {} runs; with a small workspace {} runs answered and {} had no room; {} filters against the fast search; by way {:?}",
         tally.queries, tally.with_spans, tally.spans, tally.refused_alike, tally.batch_refusals, tally.text_refusals, tally.texts_read, tally.compared_reads, tally.small_answers, tally.no_room, tally.fast, tally.by_way
     );
     for (name, n) in NAMES.iter().zip(counts) {
