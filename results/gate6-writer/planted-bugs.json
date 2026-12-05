@@ -865,9 +865,15 @@
    "writer",
    "model"
   ],
-  "caught": false,
-  "caught_by": {},
-  "failed_at": [],
-  "code_at": "6ba42d2"
+  "caught": true,
+  "caught_by": {
+   "writer": [
+    "a_refusal_inside_the_words_of_one_batch"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/gate6_writer.rs:667:51: refusal at 7 (2): span \"s1\" of trace \"g\" (start 11), input: I2: W has 174 words, the pointer pieces give 530 ([\"gbw226\", \"gbw227\", \"gbw228\"] .. / [\"gaw0\", \"gaw1\", \"gaw10\"] ..)"
+  ],
+  "code_at": "52ddcfc"
  }
 ]
