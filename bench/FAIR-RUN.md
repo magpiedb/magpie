@@ -1,6 +1,6 @@
 # The fair re-run (ANU-70)
 
-The old table (`results/TABLES.md`) gave some rivals settings their own docs do not recommend. The harnesses below were changed so that each rival runs with its best documented settings for the version it pins. Each change has its doc link next to it in the harness and in the `settings` text of the result. The research that started it: `docs/market/9-rival-settings.md`; the preparation of the run (versions, caches, disk boundaries, the checklist): the ANU-70 research report of 2026-12-03 (sections 2 to 6). Nothing here is a result: no time and no size in this file.
+The old table (`results/TABLES.md`) gave some rivals settings their own docs do not recommend. The harnesses below were changed so that each rival runs with its best documented settings for the version it pins. Each change has its doc link next to it in the harness and in the `settings` text of the result. The research that started it: `docs/market/9-rival-settings.md`; the preparation of the run (versions, caches, disk boundaries, the checklist): the ANU-70 research report of 2026-12-03 (sections 2 to 6). Nothing here is a result: the only times and sizes in this file are the ESTIMATES of "Before the timed window" (from untimed runs, to plan a window).
 
 The first fair harness wrote two disk numbers, `disk_live_bytes` and `disk_store_bytes`. They mixed allocated blocks, relation sizes, used pages and parts of folders, so they do not compare between engines: no disk ranking may be made from them. The harnesses now write the three sizes of "Disk" below; files that have only the old fields keep their old labels in the tables (`bench/report.mjs`).
 
@@ -16,12 +16,134 @@ bench/run-fair.sh heavy all
 RESULTS=$PWD/results/fair node bench/report.mjs small
 ```
 
+The full timed race (every data set of the plan, both lanes), the checks before it and how to resume after a stop: "Before the timed window" below.
+
 - Results go to `results/fair/` (not `results/`): the old files stay as they are, and one table holds only runs made back to back in one session (F21).
 - `all` runs Magpie and the in-process engines with Docker off, then starts Docker Desktop if it is off and runs the server engines one container at a time. The runner never stops Docker: it is shared with other sessions and their containers (quit it yourself when no one needs it). `nodocker` and `docker` run one half.
 - Order: Magpie, SQLite, DuckDB, Tantivy, LanceDB, chDB; then ClickHouse, Quickwit, GreptimeDB, Postgres, ParadeDB, Elasticsearch, Doris, OpenObserve. `ONLY="sqlite duckdb:fts-art"` plans only those steps (the manifest records it).
 - **A clean environment per step** (`bench/fair-step.mjs` `ENV_ALLOW`): each step starts with `env -i` and an explicit list (`PATH`, `HOME`, the toolchain the runner built with: `CARGO_HOME`, `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`; the frozen Docker: `DOCKER_HOST`, `DOCKER_CONFIG`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`, `FAIR_DOCKER_ID`; the run's own settings, the lane, the latest-lane images). A setting of the shell that started the run (`MAGPIE_MASK`, `CH_URL`, `PIECES`, `MAGPIE_BENCH_RUNS`, ...) cannot reach a harness. The manifest also checks that each result's engine, profile and variant are the planned step's (`IDENTITY`). The ClickHouse harness takes no endpoint from the environment (`CH_URL` is refused) and, before any statement, checks that the server is the container its run.sh started (`hostName()` = the first 12 characters of the container id).
 - Old stores and containers: nothing that existed before a run is touched. Old stopped containers (`tracestore-<engine>`) and old store folders (`bench/<engine>/.data/<profile>-<variant>`, `index/...`) stay as they are; remove yours by hand.
 - A real data set (`real-*`) or `PRIVATE=1`: the harness output goes to `data/<profile>/run-fair-raw.log`, not to `results/`; the results log has the step lines with the sha256 and size of each step's output.
+
+## Before the timed window
+
+Written 2026-12-04/05 from the untimed runs of those days (`FAIR_UNTIMED=1`, result files in `/tmp`, never in `results/`). Every length here is an ESTIMATE, not a result: the untimed runs ran on a shared machine (other sessions built and tested Rust; each step started only under a 1-minute load of 12), with the Docker VM at 4 CPUs and 6 GB and the lane at `SERVER_MEM=5g SERVER_CPUS=4`. Magpie was built from `main` at `ed36fa5` (store format 14, packed files).
+
+### Once, before the window (a busy machine is fine; each heavy line through `$HOME/magpie-work-notes/slot.sh` while other sessions run)
+
+```sh
+pnpm install --frozen-lockfile                                  # DuckDB 2.0.1, LanceDB 0.41.0
+(cd bench/lanes/latest && pnpm install --frozen-lockfile)       # the latest lane: LanceDB 0.42.1
+for p in dev small heavy; do node bench/gen.mjs $p; done        # 0 s, 13 s, 39 s on 2026-12-04; the same bytes every time on this Mac
+# real-wildchat (real text, git-ignored): bench/real/convert.mjs (bench/real/README.md), or an APFS clone of a copy
+# another checkout has (no space used):
+#   mkdir -p data/real-wildchat && cp -c -p <checkout>/data/real-wildchat/{spans.ndjson,truth.json} data/real-wildchat/
+for p in dev small heavy real-wildchat; do node bench/q4-ref.mjs $p; done   # the Q4 reference (run-fair.sh makes it when missing)
+for p in dev small heavy; do node bench/extra.mjs $p data/$p; done          # Magpie's Q12..Q23 (run-fair.sh makes it when missing)
+# Every image of both lanes, by digest. An EMPTY Docker config: on 2026-12-04 every `docker pull` hung on Docker's
+# credential helper (`docker-credential-desktop get`); public images need no login.
+mkdir -p /tmp/dockercfg && echo '{}' > /tmp/dockercfg/config.json
+for i in $(node bench/fair-manifest.mjs images clickhouse: quickwit: greptimedb: postgres: paradedb: elasticsearch: doris: openobserve:) \
+         $(LANE=latest node bench/fair-manifest.mjs images postgres: greptimedb:); do
+  DOCKER_CONFIG=/tmp/dockercfg DOCKER_HOST=unix://$HOME/.docker/run/docker.sock docker pull "$i"; done
+node bench/fair-test.mjs && python3 -I bench/fair_test.py      # self-tests (no data needed)
+```
+
+The data files of 2026-12-04 (sha256 of `spans.ndjson`): dev `0acdb033...d05d0a4`, small `52685f77...abaf2d9`, heavy `0ded955c...a740ad28c`; `bench/gen.mjs` made the same bytes as the copy in another checkout (all three compared). Each manifest hashes every input again.
+
+### Right before the window: the checks
+
+1. Power: `pmset -g batt` says `AC Power` (the runner refuses otherwise).
+2. Nothing else runs: no other session, build, test or agent (Rule 2). `ls ~/magpie-work-notes/slots/` is empty, `docker ps` shows no container, and `sysctl -n vm.loadavg` stays under 2 for a few minutes. The runner checks a part of it itself (review F1): each timed step starts only under a load of 2 (its reading is in the step record, and the manifest refuses one at 2 or more), and the Docker part refuses to start while any container runs.
+3. Free disk: `df -h /` shows at least 50 GB free. Estimate: the largest store of one step was 6.3 GB on `small` (Postgres `gin-stored`, allocated bytes); scaled to `heavy` by its bytes, about 27 GB; the data of `heavy` is 5.2 GB; each step's store is deleted after its step.
+4. Memory: `memory_pressure | tail -1` over 70% free before the Docker part.
+5. Docker Desktop: OFF for the in-process part (`nodocker` refuses a running Docker), then ON for the server part with the default lane (decision of 2026-12-05: nothing else runs in the window, and it is the fair setting for the rivals): `SERVER_MEM=6g SERVER_CPUS=8`, so the Docker VM is set to 8 CPUs and 8 GB (Settings > Resources); the runner checks that the VM has at least the CPUs and more memory (`docker info -f '{{.NCPU}} {{.MemTotal}}'`). The untimed runs used `SERVER_MEM=5g SERVER_CPUS=4` (the no-hang limit of that day): the step times below come from that lane.
+6. Every image of the plan is on Docker: the runner checks it (`node bench/fair-manifest.mjs images ...`, "Once, before the window").
+7. `FAIR_HEAVY_WRAP`, `FAIR_UNTIMED` and the gate's limits (`FAIR_TIMED_MAX_LOAD`, `FAIR_MIN_FREE`) are NOT set: a timed run with a wrapper or other limits is not publishable (`HEAVY_WRAP`, `QUIET_GATE_CHANGED`). The shell's `node -v` is the Node of the untimed runs (v24.11.0: its SQLite is 3.50.4; under `slot.sh`, zsh put Homebrew's Node 25 first).
+
+### How long (ESTIMATES from the untimed runs, not results)
+
+Wall time of each step (load, the at-rest stop and measure, the restart, the 8 runs of each query) on the shared machine of 2026-12-05. `dev` and `small` ran; `heavy` did NOT run: its column is the `small` time times 4.20 (its bytes over small's), a guess for planning only (OpenObserve's wait for its statistics, up to 21 min, does not scale). `real-wildchat` ran for every engine (Postgres and ParadeDB stop at once on it: see the command).
+
+| step | dev | small | heavy (scaled, NOT run) | real-wildchat |
+|---|---:|---:|---:|---:|
+| magpie:zstd9-b1048576 | 6 s | 2.1 min | ~8.8 min | 2.4 min |
+| sqlite:fts5-disk | 3 s | 81 s | ~5.7 min | 3.5 min |
+| sqlite:fts5-os | 2 s | 1.6 min | ~6.5 min | 2.3 min |
+| sqlite:fts5c0-disk | 3 s | 86 s | ~6.0 min | 90 s |
+| sqlite:fts5c0-os | 2 s | 3.5 min | ~14.6 min | 78 s |
+| duckdb:fts-art-full | 5 s | 23 s | ~1.6 min | 18 s |
+| duckdb:fts-art | 2 s | 20 s | ~86 s | 14 s |
+| duckdb:fts | 2 s | 24 s | ~1.7 min | 17 s |
+| duckdb:scan-art | 1 s | 28 s | ~1.9 min | 21 s |
+| duckdb:scan | 1 s | 31 s | ~2.1 min | 17 s |
+| duckdb:mastratext | 1 s | 74 s | ~5.1 min | 2.2 min |
+| tantivy:fair-lz4 | 9 s | 3.5 min | ~14.7 min | 36 s |
+| tantivy:fair-zstd | 4 s | 2.7 min | ~11.3 min | 38 s |
+| tantivy:default | 4 s | 3.1 min | ~13.1 min | 45 s |
+| tantivy:merged1 | 3 s | 3.8 min | ~15.8 min | 2.2 min |
+| tantivy:shuffled | 4 s | 2.9 min | ~12.3 min | 1.8 min |
+| tantivy:ordered | 2 s | 4.8 min | ~20.1 min | 2.9 min |
+| lancedb:default | 7 s | 39 s | ~2.7 min | 34 s |
+| chdb:textindex-fsync | 41 s | 22 s | ~1.6 min | 17 s |
+| chdb:textindex | 2 s | 23 s | ~1.6 min | 15 s |
+| chdb:textindex-zstd3 | 2 s | 24 s | ~1.7 min | 16 s |
+| chdb:textindex-frozen | 2 s | 33 s | ~2.3 min | 24 s |
+| clickhouse:textindex-pos | 25 s | 9.8 min | ~41.1 min | 46 s |
+| clickhouse:textindex | 23 s | 5.1 min | ~21.3 min | 1.8 min |
+| clickhouse:mastra | 18 s | 8.6 min | ~36.1 min | 3.6 min |
+| quickwit:default | 26 s | 4.7 min | ~19.8 min | 1.7 min |
+| greptimedb:fulltext-sync | 22 s | 7.0 min | ~29.3 min | 4.7 min |
+| greptimedb:fulltext | 17 s | 3.4 min | ~14.1 min | 7.5 min |
+| postgres:gin | 15 s | 3.9 min | ~16.5 min | 23 s |
+| postgres:gin-stored | 14 s | 5.5 min | ~23.0 min | 23 s |
+| paradedb:bm25 | 15 s | 2.5 min | ~10.7 min | 41 s |
+| elasticsearch:default | 66 s | 11.9 min | ~50.1 min | 8.2 min |
+| elasticsearch:best_compression | 41 s | 3.4 min | ~14.1 min | 18.2 min |
+| doris:inverted | 59 s | 76 s | ~5.3 min | 1.7 min |
+| openobserve:fts | 1.6 min | 5.3 min | ~22.2 min | 5.1 min |
+| latest: lancedb:default | 11 s | 34 s | ~2.4 min | 29 s |
+| latest: greptimedb:fulltext-sync | 25 s | 48 s | ~3.4 min | 5.8 min |
+| latest: greptimedb:fulltext | 25 s | 2.2 min | ~9.1 min | 2.5 min |
+| latest: postgres:gin | 23 s | 4.2 min | ~17.8 min | 8 s |
+| latest: postgres:gin-stored | 24 s | 4.1 min | ~17.4 min | 5 s |
+
+Sums of the steps (estimates; add a few minutes per invocation for the builds and the gate): pinned in-process: dev 2 min, small 36 min, heavy about 2.5 h (scaled), real-wildchat 25 min; pinned servers (Doris included; Postgres and ParadeDB stop at once on real-wildchat): dev 7 min, small 72 min, heavy about 5 h (scaled), real-wildchat 55 min; the latest lane: 20 min without heavy, about 50 min more with it. The whole plan is about 12 hours with `heavy`, about 3.5 to 4 hours without it, on this lane. `STEP_SECONDS` (4 h per step) is far above every step.
+
+### The command (both lanes, every data set of the plan)
+
+The plan (decision of 2026-12-05): the first window runs `dev` (a correctness gate: every answer right, manifest publishable), `small` (the table) and `real-wildchat` (the second data set of the launch's disk comparison; a real data set: its harness output goes to `data/real-wildchat/run-fair-raw.log`, never to `results/`). Doris runs apart, in its own results folder: its image stops FE and BE with SIGKILL (`entry_point.sh` at `4.1.5-release`: `stop_be.sh` and `stop_fe.sh` without `--grace`), so its step can never pass `UNCLEAN_SHUTDOWN` and would make every manifest it is in NOT publishable. The latest lane runs only the engines whose version it changes (Postgres 19.0, GreptimeDB v1.3.2, LanceDB 0.42.1): every other engine is the same version as in the pinned lane.
+
+```sh
+# Window 1 (about 3.5 to 4 h on the untimed lane). Docker Desktop OFF. All in-process parts first, so Docker starts once.
+for p in dev small real-wildchat; do bench/run-fair.sh $p nodocker || break; done
+for p in dev small real-wildchat; do LANE=latest ONLY=lancedb bench/run-fair.sh $p nodocker || break; done
+# Docker Desktop ON: 8 CPUs, 8 GB (check 5); no container may run (the runner refuses).
+S="clickhouse quickwit greptimedb postgres paradedb elasticsearch openobserve"
+for p in dev small; do ONLY="$S" bench/run-fair.sh $p docker || break; done
+ONLY="clickhouse quickwit greptimedb elasticsearch openobserve" bench/run-fair.sh real-wildchat docker   # no Postgres, no ParadeDB: below
+for p in dev small; do LANE=latest ONLY="postgres greptimedb" bench/run-fair.sh $p docker || break; done
+LANE=latest ONLY=greptimedb bench/run-fair.sh real-wildchat docker
+for p in dev small real-wildchat; do RESULTS=$PWD/results/fair-doris ONLY=doris bench/run-fair.sh $p docker; done   # never publishable today
+# Quit Docker Desktop at the end. Tables: RESULTS=$PWD/results/fair node bench/report.mjs small
+
+# Window 2 (heavy, about 8 h scaled): the same checks, then
+bench/run-fair.sh heavy nodocker && LANE=latest ONLY=lancedb bench/run-fair.sh heavy nodocker
+ONLY="clickhouse quickwit greptimedb postgres paradedb elasticsearch openobserve" bench/run-fair.sh heavy docker
+LANE=latest ONLY="postgres greptimedb" bench/run-fair.sh heavy docker
+RESULTS=$PWD/results/fair-doris ONLY=doris bench/run-fair.sh heavy docker
+```
+
+Postgres and ParadeDB cannot load `real-wildchat`: 4 of its 454,445 spans hold the character U+0000 (`grep -c '\\u0000' data/real-wildchat/spans.ndjson`), which a Postgres text value cannot hold (error 22021, "invalid byte sequence for encoding UTF8: 0x00"; seen in the untimed run of 2026-12-05). Changing the text for one engine would break "the same data", so they are left out of that data set (`small` and `heavy` have no such character; `real-swe-smith` has 260 spans with it).
+
+`|| break`: a profile that fails stops the larger ones after it (read its manifest first). Each invocation writes `$RESULTS/manifest-<profile>-<part>.json` and `steps-<profile>-<part>.ndjson`; a second invocation of the same profile and part in the same folder overwrites them.
+
+### After a stop: clean up and resume
+
+- What ran: `$RESULTS/steps-<profile>-<part>.ndjson`, one line per step (`code` OK or a failure code), and the runner's `containers:` / `root:` records.
+- Leftovers: an interrupted step stops its whole process group (`bench/fair-step.mjs`), and each harness's EXIT trap removes its containers (by their cidfile ids) and its run root. If the runner itself was killed, check by hand: `docker ps -a --filter label=magpie.fair.run=<run id>` must be empty (a check only: never remove by label), and no `bench/*/.data/run-*` folder may hold a `.fair-run` file with the run id. For a root that is left: `bash -c '. bench/lane.sh && lane_rm <root>'` (its containers, by their cidfile ids), then `rm -rf <root>`.
+- Resume: run only the steps that did not pass, into a NEW results folder: `RESULTS=$PWD/results/fair-resume-<date> ONLY="<harness:variant> ..." bench/run-fair.sh <profile> <part>`. The stopped part's manifest stays NOT publishable (its `NOT_RUN` steps). A table may join the two folders only when both ran back to back in one quiet session (F21); otherwise run the whole part again.
+- The gate stopped the run (`NOT QUIET` in the log): something else runs. Find it, stop it, and start the part again.
 
 ## How a run is kept clean (`bench/run-fair.sh`)
 
@@ -30,6 +152,10 @@ RESULTS=$PWD/results/fair node bench/report.mjs small
 - **Containers: by the id of their own `docker run` only** (`bench/lane.sh`). Every `docker run` writes its container id into a cidfile of the run root (`--cidfile`). A container is removed only by such an id: never by a name, a label or a listing; containers have no fixed name. Removal is checked per id (`docker ps --filter id=...` must succeed and be empty); a failed check is a failed cleanup, never "clean": the harness exits 97 and keeps its run root (a container may still use it). The Docker daemon is never stopped.
 - **One Docker for the run** (review TM1; `bench/run-fair.sh` `docker_freeze`). Before the first server step the runner resolves the Docker endpoint once (`docker context inspect`) into `DOCKER_HOST`, unsets `DOCKER_CONTEXT`, and keeps the daemon's id (`docker info`) in `FAIR_DOCKER_ID`. The preflight, every step, `rest` and the cleanup after a step all use that one endpoint; `lane_record` and `lane_rm` refuse another daemon (a container id that is not on another daemon proves nothing), and each container record has the daemon's id and endpoint (`runtime.container.docker_vm`). `DOCKER_HOST` and `DOCKER_CONTEXT` both set: the run is refused.
 - **One run root per invocation** (`bench/lane.sh` `fair_root_start`). Every harness invocation, by hand or in a fair run, makes its own fresh folder with `mktemp` (`bench/<engine>/.data/run-XXXXXXXX`) and keeps its path in memory; the store, the state files, the logs and a run token are inside it. Its EXIT trap (`fair_exit`, the harness's status passed in) removes the containers of its cidfiles, then deletes that root and only it (`KEEP_STORES=1` keeps it; then remove it by hand). Nothing that existed before is reused, taken over or deleted. The Rust binaries refuse a store folder that exists (they never delete one). In a fair run the harness writes its root's path into a report file; after the step the runner removes the containers of that root's cidfiles and the root itself if the harness's trap did not (a step killed at its time limit), and records both (`containers:<step>`, `root:<step>`).
+- **The quiet gate** (`bench/fair-quiet.mjs`, 2026-12-04: the laptop has hung hard under load). Before each step (an engine start and a load) the runner waits while the 1-minute load (`sysctl -n vm.loadavg`) is 12 or more or the free memory of `memory_pressure` is 40% or less; it checks every `FAIR_QUIET_POLL` s (30) and writes one `waiting before <step>` line per check into the log. After `FAIR_QUIET_MAX_WAIT` s (1800) it stops the run (`NOT QUIET`; then quit Docker Desktop by hand: the runner never stops it). A value it cannot read counts as busy. It reads the load twice: before the step asks for a heavy-job slot (no slot held while it waits), and again inside the slot just before the step (`fair-quiet.mjs wait ... -- <step>`): a slot can come free minutes after the first check. A step the second gate never started has no step record, and the run stops. The wait is between steps, outside every timer. The limits (review F1 of 926e036): a TIMED run waits for a load under `FAIR_TIMED_MAX_LOAD` (2, Rule 2); the reading that let each step start is in its step record (`gate`), and the manifest refuses a timed step that started at 2 or more (`BUSY_AT_START`) or has no reading (`NO_GATE_RECORD`), and a timed run whose limits are not the defaults (`QUIET_GATE_CHANGED`). An untimed run (`FAIR_UNTIMED=1`) waits for a load under `FAIR_MAX_LOAD` (12, the no-hang limit). The Docker part of a timed run refuses to start while any container runs (`docker ps -q` not empty, or `docker ps` failing).
+- **A shared heavy-job slot** (optional, 2026-12-04). `FAIR_HEAVY_WRAP=<command>` runs each build and each step's supervisor under that command, after the quiet gate: on this Mac `FAIR_HEAVY_WRAP=$HOME/magpie-work-notes/slot.sh` (at most 4 heavy jobs of all sessions at once, each started only under a load of 24). The manifest records it (`heavy_wrap`) with the gate's limits (`quiet_gate`), and a timed run with it is not publishable (`HEAVY_WRAP`: it means other sessions run). Unset in a timed window: nothing else runs then.
+- **An untimed check of answers** (`FAIR_UNTIMED=1`, 2026-12-05). The in-process part may then run while another session uses Docker, and the gate's limit is the no-hang one (12). The manifest records `untimed` and is never publishable (`UNTIMED`). It needs its own `RESULTS`, outside `results/` (review F3 of 926e036: its files would replace timed ones of the same name, and `bench/report.mjs` reads no manifest); the runner refuses no `RESULTS` or one under `results/` (the path resolved, links followed).
+- **No pull inside a step.** The docker part lists the images of the plan (`node bench/fair-manifest.mjs images <steps>`, from the lane) and refuses to start when one is not on the run's Docker (exit 2). A pull is network time, and on this Mac `docker pull` hung on Docker's credential helper (`docker-credential-desktop get`, 2026-12-04).
 - **Exit 1** when an answer is wrong, a query fails or is missing, a step fails, times out or leaves a process, or a check of the manifest fails.
 
 ### The manifest (`bench/fair-manifest.mjs`)
@@ -41,12 +167,12 @@ RESULTS=$PWD/results/fair node bench/report.mjs small
 - `finish`, fail-closed: for each planned step, its exit code and fixed failure codes, the sha256 of its result file and the status of each query. `publishable: true` only when every planned step exited 0 and its result file passes `checkResult`:
   - the result belongs to THIS run and step: `fair_run.run_id` and `fair_run.config_sha256` are the manifest's (an old file of the same name is refused), and its engine, profile and variant are the planned ones;
   - the load: an ingest time, and the raw bytes of the hashed `spans.ndjson`;
-  - every expected query is there: Q1..Q8, and Magpie's Q12..Q23 (not on a real data set); `ok`, or `unsupported` only where `ALLOWED_UNSUPPORTED` says (LanceDB Q6); each ok query has a cold time and exactly 7 warm times, finite and not negative; Magpie ran 8 repetitions (`runs_per_query`, `runs_per_query_extra`);
+  - every expected query is there: Q1..Q8, and Magpie's Q12..Q23 (not on a real data set); `ok`, or `unsupported` only where `ALLOWED_UNSUPPORTED` says (LanceDB Q6), or `ALLOWED_UNSUPPORTED_IF` on a data set where its condition holds (OpenObserve Q7 where the truth's Q7 count is 0: no span has an error, so its schema has no `error` field and its SQL refuses the filter); each ok query has a cold time and exactly 7 warm times, finite and not negative; Magpie ran 8 repetitions (`runs_per_query`, `runs_per_query_extra`);
   - the disk contract: the first snapshot at rest with its lifecycle record (load process exited; a server's container stopped, the container of this result, and its shutdown clean: `UNCLEAN_SHUTDOWN` otherwise, see "Disk"), an `after-queries` snapshot, every snapshot complete with its real sizes, L either a size with its exact flag and method or null with a reason; the sizes only in the snapshot (top-level copies, where a file has them, must be equal: `HEADLINE_MISMATCH`);
   - `durability` with its note; the cache evidence of its engine (`CACHE_EVIDENCE`: every named key, each value read back as asked, a hit counter that did not move; an empty object is no evidence); the runtime record (a server: the container id, image id, repo digests, the Docker daemon's id, and the memory, swap and CPU limits of the lane as Docker applied them; an engine in process: the peak RSS); the version of the plan (review TM2: a server's `image_ref` and LanceDB's package version must be the ones `plannedVersions` built from the lane; else `VERSION_NOT_PLANNED`);
   - for a real data set or `PRIVATE=1`, no needle of the truth in a result file (a common word can give a false alarm: then check the file by hand);
   - and for the run: the runner checks the plan needs, each recorded and passed (`containers:<step>` OK and `root:<step>` OK, or KEPT with `KEEP_STORES=1`; a missing record counts as a failure, and a record that cannot be written stops the run), every required input hashed at `begin` and unchanged (size and time), and the harness and config files still the hashed ones.
-- Codes: `OK`, `EXIT_<n>` (97 = a failed cleanup), `TIMEOUT`, `INTERRUPTED`, `LEFTOVER_PROCESSES`, `CLEANUP_FAILED`, `MISSING_RUNNER_CHECK`, `NO_ROOT`, `ROOT_NOT_OURS`, `ROOT_NOT_REMOVED`, `KEPT`, `NOT_RUN`, `MISSING_RESULT`, `BAD_RESULT_JSON`, `STALE_RESULT`, `IDENTITY`, `QUERY_<id>_MISSING`, `QUERY_<id>_FAIL`, `QUERY_<id>_TIMES`, `REDUCED_RUNS`, `UNSUPPORTED_NOT_ALLOWED_<id>`, `NO_INGEST_TIME`, `RAW_BYTES`, `NO_DISK_CONTRACT`, `DISK_PHASES`, `DISK_INCOMPLETE`, `UNCLEAN_SHUTDOWN`, `HEADLINE_MISMATCH`, `NO_DURABILITY`, `NO_CACHES_CHECKED`, `NO_CACHE_EVIDENCE`, `NO_RUNTIME`, `VERSION_NOT_PLANNED`, `PRIVATE_TEXT`.
+- Codes: `OK`, `EXIT_<n>` (97 = a failed cleanup), `TIMEOUT`, `INTERRUPTED`, `LEFTOVER_PROCESSES`, `CLEANUP_FAILED`, `MISSING_RUNNER_CHECK`, `NO_ROOT`, `ROOT_NOT_OURS`, `ROOT_NOT_REMOVED`, `KEPT`, `NOT_RUN`, `MISSING_RESULT`, `BAD_RESULT_JSON`, `STALE_RESULT`, `IDENTITY`, `QUERY_<id>_MISSING`, `QUERY_<id>_FAIL`, `QUERY_<id>_TIMES`, `REDUCED_RUNS`, `UNSUPPORTED_NOT_ALLOWED_<id>`, `NO_INGEST_TIME`, `RAW_BYTES`, `NO_DISK_CONTRACT`, `DISK_PHASES`, `DISK_INCOMPLETE`, `UNCLEAN_SHUTDOWN`, `HEADLINE_MISMATCH`, `NO_DURABILITY`, `NO_CACHES_CHECKED`, `NO_CACHE_EVIDENCE`, `NO_RUNTIME`, `VERSION_NOT_PLANNED`, `PRIVATE_TEXT`; for a timed run `BUSY_AT_START`, `NO_GATE_RECORD`, `HEAVY_WRAP`, `QUIET_GATE_CHANGED`; `UNTIMED` for a run with `FAIR_UNTIMED=1`.
 
 ## Disk: three sizes (`bench/fair-disk.mjs`, contract `fair-disk-4`)
 
@@ -109,6 +235,21 @@ Answer caches and intermediate-result caches are off; ordinary data caches (page
 
 - **pinned** (default, the reproducible lane): the versions in the table of "The variants". Results in `results/fair/`.
 - **latest** (`LANE=latest bench/run-fair.sh ...`; `bench/lanes/latest.env`): only the versions change, so a version change is never read as a tuning change: PostgreSQL 19.0, GreptimeDB v1.3.2 (images, tags checked on Docker Hub on 2026-12-03), LanceDB 0.42.1 (its own `bench/lanes/latest/package.json` and lock). Results in `results/fair-latest/`. CONFIGURED, NOT RUN. Install its packages first: `(cd bench/lanes/latest && pnpm install --frozen-lockfile)`.
+- **Pinned by digest** (2026-12-04). Each image is `<repo>:<tag>@sha256:<digest>` in its `run.sh` (the pinned lane) and in `bench/lanes/latest.env`: a tag can be pushed again, a digest cannot, and Docker refuses an image whose content is not the digest. The digest is the linux/arm64 image Docker pulled for the tag on 2026-12-04 (its image id, and its repo digest). The gate refuses a result whose `runtime.container.repo_digests` do not hold the pinned digest (`VERSION_NOT_PLANNED`). Quickwit's is the one F82 measured.
+
+| engine | pin | digest (sha256) |
+|---|---|---|
+| ClickHouse | `clickhouse/clickhouse-server:26.10.3.7` | `739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce` |
+| Quickwit | `quickwit/quickwit:v0.9.3` | `7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd` |
+| GreptimeDB | `greptime/greptimedb:v1.3.1` | `a10181273b9400a30fbad6f5043b3d08e388c7d4ee30a7570e5f0241496e9ee1` |
+| Postgres | `postgres:18.7` | `64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328` |
+| ParadeDB | `paradedb/paradedb:0.27.1-pg18` | `5b4acb9de782433c2c990d2285dcc66db7bf85a1f3b2bc2025ac4660408193e3` |
+| Elasticsearch | `docker.elastic.co/elasticsearch/elasticsearch:9.5.7` | `8aa3b18f6a26880f4c2fa1ffb37a48213e201b0b6a1a47412c66b1f5d533de91` |
+| Doris | `apache/doris:all-in-one-4.1.5` | `7c9c0348659d3229c667246926bb8cc72d0593cef9945126c5cf8fda92fcebab` |
+| OpenObserve | `public.ecr.aws/zinclabs/openobserve:v1.2.0` | `896361d533cac56ef346d940b1ddd6664e04d5f9606bd80b4a2e28069a33020e` |
+| Postgres (latest lane) | `postgres:19.0` | `4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e` |
+| GreptimeDB (latest lane) | `greptime/greptimedb:v1.3.2` | `088c75184a30e2d544352f1a6a21115b40ab8600a28476d210d1bbd68f273b62` |
+
 - Each server harness takes its image from `<ENGINE>_IMAGE` (default: the pin). In a fair run only the lane sets them (review TM2): `bench/run-fair.sh` clears `POSTGRES_IMAGE`, `GREPTIMEDB_IMAGE` and `LANCEDB_LANE_DIR` of the calling shell (the other `<ENGINE>_IMAGE` never reach a step), the manifest records the plan's versions (`versions`, `plannedVersions`: the pin of each run.sh, or `bench/lanes/latest.env`; LanceDB: the exact version the lane's checked-in `package.json` pins, never the installed package, review FM1; a pin that is a range makes `begin` refuse a plan with LanceDB), and a result of another image or LanceDB package is refused (`VERSION_NOT_PLANNED`): a stale install is refused, not taken as the plan. The digest of what ran is in the result file.
 
 ## The timed part
@@ -127,7 +268,7 @@ One runner for the 8 runs of each query (`runQueries` in `bench/fair.mjs`, `run_
 - Q4: the timed part is as before; then each trace is checked outside the timer, value by value: every span of the trace comes back once, and its 14 fields are equal to the data's line (`data/<profile>/q4-ref.ndjson`, made by `bench/q4-ref.mjs` from the data and checked against the truth's counts and bytes). The same check is in `bench/magpie`, `bench/node/run.mjs`, `bench/python/run.py` (`bench/fair.py`), `bench/tantivy` and `bench/chdb`.
 - Result fields (`fairFields`): `durability` (the tier at the ack of a write: `RAM`, `OS-buffered`, `disk-synced`) and `durability_note`, `caches_off`, `caches_checked`, the disk contract (above), `runtime`. `fairFields` refuses the old `disk_live_bytes`, `disk_store_bytes` and `disk_note`.
 - Each record has `status`: `ok`, `fail` or `unsupported` (Magpie and Tantivy too). Every Q1..Q8 must be there (a missing one is a FAIL), and an empty `q4_traces` is refused. In `bench/report.mjs` a record of a new file without a status is FAIL; only the 70 old files pinned by sha256 in `bench/report-legacy.json` are read by the old rule.
-- Exit 1 on a wrong answer, an error or a missing query, after the result file is written. An error in a result file is a code, a sha256 and a length (`errorNote`): an engine message can quote the data. `node bench/fair-test.mjs` and `python3 -I bench/fair_test.py` test these rules, the disk contract, the step supervisor and the manifest.
+- Exit 1 on a wrong answer, an error or a missing query, after the result file is written. An error in a result file is a code, a sha256 and a length (`errorNote`): an engine message can quote the data. `node bench/fair-test.mjs` and `python3 -I bench/fair_test.py` test these rules, the disk contract, the step supervisor, the quiet gate and the manifest. Neither needs `data/`: each sandbox of `fair-test.mjs` makes its own `data/dev` with `bench/gen.mjs` (needs `/usr/share/dict/words`). Before 2026-12-04 the sandbox linked the checkout's `data/`, which a clean checkout does not have (it is not in git), and two RB5 checks failed there.
 - Q4 integers are compared exactly: a boolean, an empty string, a fraction, NaN or Infinity is never a number of the data; a driver string of digits is.
 - On macOS, plain `fsync()` does not empty the drive's cache; only `F_FULLFSYNC` does (Magpie's `Durability::Disk`). `disk-synced` covers both: the note of each engine says which call. In Docker the disk is the Linux VM's disk; whether its sync reaches the Mac disk as a full flush is not checked.
 
@@ -137,23 +278,33 @@ Versions: the pin of the pinned lane; the version the engine reports at run time
 
 | engine | variants (first = the fair default) | tier at ack | state |
 |---|---|---|---|
-| SQLite (node:sqlite, the running Node's) | `fts5-disk` (WAL, synchronous=FULL, fullfsync), `fts5-os` (WAL, NORMAL), `fts5c0-*` (FTS5 `columnsize=0`) | disk-synced (F_FULLFSYNC) / OS-buffered | run on dev, 8/8 correct |
-| DuckDB 2.0.1 + fts | `fts-art-full` (fsync_mode=FULL), `fts-art` (ART index on traceId), `fts`, `scan-art`, `scan`, `mastratext` | disk-synced: FULL = F_FULLFSYNC, the others plain fsync | run on dev, 8/8 correct |
-| Tantivy 0.27.0 | `fair-lz4` (norms off, positions kept, explicit tokenizer, 256-byte word limit), `fair-zstd` (zstd 8, 1 MB blocks), old `default`, `merged1`, `shuffled`, `ordered` | disk-synced (F_FULLFSYNC per file) | run on dev, 8/8 correct |
-| LanceDB 0.41.0 | `default` | OS-buffered (lance never fsyncs) | run on dev: 7 correct, Q6 `unsupported` (declared), Q7 `client_side` |
-| chDB 4.5.1 (core 26.11.1) | `textindex-fsync`, `textindex`, `textindex-zstd3`, `textindex-frozen` (OPTIMIZE FINAL in the load) | disk-synced (fsync, not F_FULLFSYNC) / OS-buffered | run on dev, 8/8 correct |
-| ClickHouse 26.10.3.7 | `textindex-pos` (typed columns, raw text, index with positions per field, `hasPhrase`; EXPERIMENTAL in the docs), old `textindex`, `mastra`; query and condition caches off in all | OS-buffered | changed, NOT run |
-| Quickwit 0.9.3 | `default` (partial request and predicate caches 0, `node.yaml`) | disk-synced (as read in source) | changed, NOT run |
-| GreptimeDB 1.3.1 | `fulltext-sync` (wal sync_write), `fulltext`; `matches()` per field (the indexed function), UNION of the fields | disk-synced / OS-buffered | changed, NOT run |
-| Postgres 18.7 | `gin` (one vector per field, by expression), `gin-stored` (stored vectors) | disk-synced | changed, NOT run |
-| ParadeDB 0.27.1 | `bm25` (all columns for sums and joins in the index, `pdb.simple`, `===` operators) | disk-synced | changed, NOT run |
-| Elasticsearch 9.5.7 | `default`, `best_compression` (zstd codec, norms off) | disk-synced (translog request) | changed, NOT run |
-| Doris 4.1.5 | `inverted` (stopwords none, all result caches off) | read at run time (OS-buffered with defaults) | changed, NOT run |
-| OpenObserve 1.2.0 | `fts` (WAL fsync on, index result cache off) | disk-synced | changed, NOT run |
+| SQLite (node:sqlite, the running Node's) | `fts5-disk` (WAL, synchronous=FULL, fullfsync), `fts5-os` (WAL, NORMAL), `fts5c0-*` (FTS5 `columnsize=0`) | disk-synced (F_FULLFSYNC) / OS-buffered | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed |
+| DuckDB 2.0.1 + fts | `fts-art-full` (fsync_mode=FULL), `fts-art` (ART index on traceId), `fts`, `scan-art`, `scan`, `mastratext` | disk-synced: FULL = F_FULLFSYNC, the others plain fsync | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed |
+| Tantivy 0.27.0 | `fair-lz4` (norms off, positions kept, explicit tokenizer, 256-byte word limit), `fair-zstd` (zstd 8, 1 MB blocks), old `default`, `merged1`, `shuffled`, `ordered` | disk-synced (F_FULLFSYNC per file) | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed |
+| LanceDB 0.41.0 | `default` | OS-buffered (lance never fsyncs) | untimed on dev, small, real-wildchat (2026-12-05): 7 correct, Q6 `unsupported` (declared), every check passed; 0.42.1 of the latest lane too |
+| chDB 4.5.1 (core 26.11.1) | `textindex-fsync`, `textindex`, `textindex-zstd3`, `textindex-frozen` (OPTIMIZE FINAL in the load) | disk-synced (fsync, not F_FULLFSYNC) / OS-buffered | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed |
+| ClickHouse 26.10.3.7 | `textindex-pos` (typed columns, raw text, index with positions per field, `hasPhrase`; EXPERIMENTAL in the docs), old `textindex`, `mastra`; query and condition caches off in all | OS-buffered | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed |
+| Quickwit 0.9.3 | `default` (partial request and predicate caches 0, `node.yaml`) | disk-synced (as read in source) | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed |
+| GreptimeDB 1.3.1 | `fulltext-sync` (wal sync_write), `fulltext`; `matches()` per field (the indexed function), UNION of the fields | disk-synced / OS-buffered | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed; the latest lane's image too |
+| Postgres 18.7 | `gin` (one vector per field, by expression), `gin-stored` (stored vectors) | disk-synced | untimed on dev, small (2026-12-05): 8/8 correct, every check passed; the latest lane's image too; cannot load real-wildchat (U+0000 in 4 spans, error 22021) |
+| ParadeDB 0.27.1 | `bm25` (all columns for sums and joins in the index, `pdb.simple`, `===` operators) | disk-synced | untimed on dev, small (2026-12-05): 8/8 correct, every check passed; cannot load real-wildchat (U+0000 in 4 spans, error 22021) |
+| Elasticsearch 9.5.7 | `default`, `best_compression` (zstd codec, norms off) | disk-synced (translog request) | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed |
+| Doris 4.1.5 | `inverted` (stopwords none, all result caches off) | read at run time (OS-buffered with defaults) | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct; refused by the gate: `UNCLEAN_SHUTDOWN` (no clean stop) |
+| OpenObserve 1.2.0 | `fts` (WAL fsync on, index result cache off) | disk-synced | untimed on dev, small (2026-12-05): 8/8 correct, every check passed on dev and small; real-wildchat: 7 correct, Q7 `unsupported` (no span has an error, so no `error` field in its schema) |
 
-"run on dev" above: the untimed `dev` profile on 2026-12-03 with the harnesses of this round (`bench/run-fair.sh dev nodocker`), not a result. `mastra-duckdb` is not in the fair run: it measures Mastra's public API (another Q6, no text search), not an engine.
+"untimed" above: `bench/run-fair.sh <profile> nodocker|docker` with `FAIR_UNTIMED=1` on a busy machine, the lane at `SERVER_MEM=5g SERVER_CPUS=4`, result files outside `results/`: a check of answers and of every rule of the manifest, not a result (2026-12-05, commit `d9e89ab` and after; "Before the timed window"). `mastra-duckdb` is not in the fair run: it measures Mastra's public API (another Q6, no text search), not an engine.
 
 ## Look at these first in the Docker runs
+
+Seen in the untimed runs of 2026-12-05 ("Before the timed window" above): every server step but Doris passed every check of the manifest on `dev` and on `small`: the answers, the clean stop with its exit code, the complete at-rest snapshot, the lane limits Docker applied, the pinned digest, the cache evidence. Doris answered 8/8 right on both and is refused only for its stop. Three harness faults showed on dev and are fixed, each with its test in `bench/fair-test.mjs`:
+
+- Quickwit: after the restart of `rest`, `readyz` (and `/api/v1/cluster`) said ready at once while every search failed for 0.8 s with "no available searcher nodes in the cluster": all 64 query runs of the step failed. `run.sh` now waits after both starts (`bench/quickwit/wait.mjs`): until a count of all spans answers the truth's count, and then until the same count with a start time after all data answers 0. The second one assigns jobs, so it needs a searcher in the pool, and opens no split (review F2 of 926e036: v0.9.3 answers a plain count of all spans from split metadata, so that count alone might not prove the pool). Probe on dev, 1 start and 10 restarts (`bench/quickwit/restart-probe.sh`; raw output `results/fair-prep/quickwit-restart-probe-dev.txt`; untimed, a check): the pool count failed with "no available searcher nodes" 11 to 18 times, then both counts first answered at the same poll, 0.7 to 1.0 s after the start; no cache or leaf-search counter moved during the waits; a real search right after answered every time. The test F2 in `bench/fair-test.mjs` (a fake Quickwit whose pool answers on the 4th try) fails when the second wait is taken out.
+- GreptimeDB `fulltext-sync`: the legacy size walk crashed with ENOENT when the running server deleted a file during the walk (the shared `pathBytes` had the same race; a churn test made the old helper crash after 40 walks). Both count a file that is gone as 0 now.
+- OpenObserve: the open-source v1.2.0 image has no `streaming_aggregation_enabled` in its config answer (the field is `#[cfg(feature = "enterprise")]`), so the cache check stopped the step. The harness records the build type and the key where present; for an open-source build the cache counters (0 before and after) and the container env are the evidence (`CACHE_EVIDENCE`).
+
+On `real-wildchat` (2026-12-05) one more showed: OpenObserve refused Q7 ("unknown field 'error'"): no span of that data set has an error (all 454,445 null; the truth's Q7 count is 0), and OpenObserve keeps no field that only held nulls. Q7 is now `unsupported` on purpose there (read from the engine's schema before any timer), allowed by the gate only where the truth's Q7 count is 0.
+
+The list as written before the runs:
 
 - Every Docker harness: run its query phase once with the probe `bench/fair-slow-truth.mjs` (above): the 200 ms must not show in any time. Their split of answer and check was only read, not run.
 - Every Docker harness: `rest` stops the server cleanly (`lifecycle.shutdown`: exit code 0, Elasticsearch 143, in well under 300 s; Doris will show `UNCLEAN_SHUTDOWN`), measures it stopped, `docker start` serves the queries again; the daemon id of each container record is the run's; the run root is gone after the step and no container of the run is left (`docker ps -a --filter label=magpie.fair.run=<run id>` empty, a check by hand only).
@@ -175,6 +326,9 @@ Versions: the pin of the pinned lane; the version the engine reports at run time
 
 Known, not fixed in this ticket; none of them changes an answer of a run on `dev`, `small` or `heavy` today.
 
+- Postgres and ParadeDB refuse a span text with U+0000 (error 22021): they run on the generated data sets only, not on `real-wildchat` (4 spans) or `real-swe-smith` (260 spans).
+- Doris: the `after-queries` snapshot (server running) can be `UNSTABLE` (seen once on dev, 2026-12-05): its FE and BE write their logs inside the store, so the folder may not hold still for 5 tries; the manifest then adds `DISK_INCOMPLETE` to its `UNCLEAN_SHUTDOWN`. Doris is not publishable either way until it has a clean stop.
+- OpenObserve's cache evidence in an open-source build is the counters of `/node/status` and the env Docker gave the container, not a value the server reads back (its config answer has no such field outside the enterprise build).
 - The Q4 reference (`data/<profile>/q4-ref.ndjson`) is tied to the truth by span counts and bytes per trace, not by a hash of the source. A data file changed with the same counts and lengths would keep an old reference. Delete the file after `bench/gen.mjs` runs again. (The manifest records the sha256 of both.)
 - `bench/tantivy-deep` still checks Q4 by the span count of the first trace only (`src/main.rs`). It is an experiment, not a row of the table, and `run-fair.sh` does not run it: no claim of the value check holds for it.
 - Q12..Q23 run for Magpie only; no rival harness has them. "Every answer correct" in `run-fair.sh` means Q1..Q8 for the rivals.

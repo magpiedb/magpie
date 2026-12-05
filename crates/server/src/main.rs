@@ -80,8 +80,8 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--read-only --cache-dir <directory>]  with --s3 and no --dir: answer queries from the bucket; refuse writes
   [--cache-mb 1024]              read-only: the most megabytes in --cache-dir; the block used longest ago goes
   [--cache-block-kb 256]         read-only: the bucket is read in blocks of this size
-  [--s3-refresh 5s]              read-only: how often the newest manifest is looked for (at most half of the
-                                 writer's --s3-gc-grace)
+  [--s3-refresh 5s]              read-only: how often the newest manifest is looked for. At most half of the
+                                 writer's --s3-gc-grace: with more, the server does not start
    or: magpie-server keygen [--tenant default] --rights read|write|read,write
                                  prints a new key's line for the key file (stdout) and the key (stderr, once)
    or: magpie-server import --dir <store directory> | --tenants-dir <directory> --tenant <id>
@@ -596,6 +596,8 @@ fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Resul
     let Some((url, endpoint, read_only, writer, cache)) = s3 else { return Ok((local(opts)?, S3::No)) };
     let bucket = magpie_s3::Bucket::open(&url, endpoint.as_deref()).map_err(|e| format!("--s3 {url}: {e}"))?;
     if read_only {
+        // With the time between two refreshes, the reader holds the rule of the help text: at most half of the
+        // writer's --s3-gc-grace (the manifest names it). A reader that breaks it does not start.
         let reader = magpie_s3::Reader::open(&bucket, dir, cache).map_err(|e| format!("cannot open the store in the bucket: {e}"))?;
         let store = reader.store().map_err(|e| format!("cannot open the store in {url}: {e}"))?;
         return Ok((store, S3::Reader(reader)));
@@ -754,7 +756,8 @@ async fn main() -> ExitCode {
         }
     } else {
         let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..Options::default() };
-        let (dir, s3) = (a.dir.clone(), a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, a.writer.clone(), a.cache.clone())));
+        let cache = magpie_s3::ReaderOptions { refresh: Some(a.refresh), ..a.cache.clone() };
+        let (dir, s3) = (a.dir.clone(), a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, a.writer.clone(), cache)));
         // The requests to the bucket block: not on the threads that serve.
         let opened = tokio::task::spawn_blocking(move || open_store(&dir, opts, s3)).await.expect("open");
         match opened {
@@ -1026,6 +1029,8 @@ async fn main() -> ExitCode {
                 ok = false;
             }
         }
+        // Every request this server sent to the bucket, each try counted: what the service bills.
+        eprintln!("magpie-server: requests to the bucket: {}", status.json()["wire"]);
     }
     if let Some(t) = tenants {
         let all = tokio::task::spawn_blocking(move || t.close_all()).await.expect("close");

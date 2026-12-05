@@ -6,7 +6,7 @@ set -euo pipefail
 PROFILE=${1:?profile}; VARIANT=${2:?variant}
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lane.sh"
-IMAGE=${CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.10.3.7}
+IMAGE=${CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:26.10.3.7@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce}
 # One store per variant (bench/fair-disk.mjs variantPaths): lib/ = /var/lib/clickhouse, log/ = /var/log/clickhouse-server
 # (the image's config.xml writes its text logs there). The state file and the lane record are siblings, outside it.
 export IMAGE

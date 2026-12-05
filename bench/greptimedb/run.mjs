@@ -4,7 +4,7 @@
 import pg from 'pg';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong } from '../fair.mjs';
+import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong, pathBytes } from '../fair.mjs';
 import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'fulltext'] = process.argv.slice(2);
@@ -26,10 +26,6 @@ const c = new pg.Client({ host: 'localhost', port: 14003, database: 'public' });
 await c.connect();
 const rows = async sql => (await c.query(sql)).rows;
 const q = s => `'${String(s).replace(/'/g, "''")}'`; // values come from truth.json, still escaped
-const diskBytes = d => fs.readdirSync(d, { withFileTypes: true }).reduce((n, e) => {
-  const p = path.join(d, e.name);
-  return n + (e.isDirectory() ? diskBytes(p) : e.isFile() ? fs.statSync(p).size : 0);
-}, 0);
 
 // ---- Disk (bench/fair-disk.mjs) ----
 // W by kind, paths relative to data_home (standalone.example.toml at v1.3.1: [wal] dir, [logging] dir, aux_path
@@ -63,7 +59,9 @@ if (mode === 'ingest') {
   const seconds = ms(t0) / 1000;
   const [{ n }] = await rows('select count(*) n from spans');
   if (Number(n) !== truth.spans) throw new Error(`loaded ${n} spans, truth says ${truth.spans}`);
-  const disk = diskBytes(dataRoot); // the legacy disk_bytes, as before: every file under the data home, logs included
+  // the legacy disk_bytes, as before: every file under the data home, logs included; read while the server runs, so a
+  // file it deletes during the walk counts 0 (pathBytes; its own walk crashed with ENOENT on dev, 2026-12-05)
+  const disk = pathBytes(dataRoot);
   // L after flush + compact; W and A at rest, by `rest` (run.sh stops the container first).
   const rest = await loadPlan();
   fs.writeFileSync(stateFile, JSON.stringify({ seconds, disk, rest, load_pid: process.pid }, null, 1));

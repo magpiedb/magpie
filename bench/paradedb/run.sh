@@ -7,7 +7,7 @@ case "$VARIANT" in bm25) ;; *) echo "unknown variant $VARIANT" >&2; exit 1 ;; es
 case "$PROFILE" in ''|*[!A-Za-z0-9_-]*) echo "bad profile $PROFILE" >&2; exit 1 ;; esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../lane.sh"
-IMAGE=${PARADEDB_IMAGE:-paradedb/paradedb:0.27.1-pg18}
+IMAGE=${PARADEDB_IMAGE:-paradedb/paradedb:0.27.1-pg18@sha256:5b4acb9de782433c2c990d2285dcc66db7bf85a1f3b2bc2025ac4660408193e3}
 MIB=$(lane_mib)
 export IMAGE
 

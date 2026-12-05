@@ -1,0 +1,15 @@
+# The probe of bench/quickwit/restart-probe.sh (run from a copy with other paths, same code) on dev, 2026-12-05, branch t3/fair-race-preparation at 926e036 + the F2 wait; Quickwit quickwit/quickwit:v0.9.3@sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd; lane 5g / 4 CPUs; Docker VM 4 CPUs, 6 GB; shared Mac, untimed (a check, not a result)
+2026-12-05T07:47:57.979Z quiet before qwprobe3: load 6.22, free 59% (limits: load < 12, free > 40%), after a wait of 0 s
+first start: {"t_ready_ms":82,"t_plain_ms":706,"t_pool_ms":706,"polls":12,"plain_ok_pool_fail":0,"pool_searcher_errors":11,"moved_during_waits":[],"leaf_status":200,"leaf_searcher_error":false,"moved_by_leaf":5}
+restart 1 (stop exit 0): {"t_ready_ms":24,"t_plain_ms":905,"t_pool_ms":905,"polls":17,"plain_ok_pool_fail":0,"pool_searcher_errors":16,"moved_during_waits":[],"leaf_status":200,"leaf_searcher_error":false,"moved_by_leaf":5}
+restart 2 (stop exit 0): {"t_ready_ms":17,"t_plain_ms":1004,"t_pool_ms":1004,"polls":19,"plain_ok_pool_fail":0,"pool_searcher_errors":18,"moved_during_waits":[],"leaf_status":200,"leaf_searcher_error":false,"moved_by_leaf":5}
+restart 3 (stop exit 0): {"t_ready_ms":20,"t_plain_ms":949,"t_pool_ms":949,"polls":18,"plain_ok_pool_fail":0,"pool_searcher_errors":17,"moved_during_waits":[],"leaf_status":200,"leaf_searcher_error":false,"moved_by_leaf":5}
+restart 4 (stop exit 0): {"t_ready_ms":17,"t_plain_ms":997,"t_pool_ms":997,"polls":19,"plain_ok_pool_fail":0,"pool_searcher_errors":18,"moved_during_waits":[],"leaf_status":200,"leaf_searcher_error":false,"moved_by_leaf":5}
+restart 5 (stop exit 0): {"t_ready_ms":22,"t_plain_ms":968,"t_pool_ms":968,"polls":18,"plain_ok_pool_fail":0,"pool_searcher_errors":17,"moved_during_waits":[],"leaf_status":200,"leaf_searcher_error":false,"moved_by_leaf":5}
+restart 6 (stop exit 0): {"t_ready_ms":19,"t_plain_ms":952,"t_pool_ms":952,"polls":18,"plain_ok_pool_fail":0,"pool_searcher_errors":17,"moved_during_waits":[],"leaf_status":200,"leaf_searcher_error":false,"moved_by_leaf":5}
+restart 7 (stop exit 0): {"t_ready_ms":17,"t_plain_ms":949,"t_pool_ms":949,"polls":18,"plain_ok_pool_fail":0,"pool_searcher_errors":17,"moved_during_waits":[],"leaf_status":200,"leaf_searcher_error":false,"moved_by_leaf":5}
+restart 8 (stop exit 0): {"t_ready_ms":21,"t_plain_ms":967,"t_pool_ms":967,"polls":18,"plain_ok_pool_fail":0,"pool_searcher_errors":17,"moved_during_waits":[],"leaf_status":200,"leaf_searcher_error":false,"moved_by_leaf":5}
+restart 9 (stop exit 0): {"t_ready_ms":17,"t_plain_ms":1008,"t_pool_ms":1008,"polls":19,"plain_ok_pool_fail":0,"pool_searcher_errors":18,"moved_during_waits":[],"leaf_status":200,"leaf_searcher_error":false,"moved_by_leaf":5}
+restart 10 (stop exit 0): {"t_ready_ms":18,"t_plain_ms":943,"t_pool_ms":943,"polls":18,"plain_ok_pool_fail":0,"pool_searcher_errors":17,"moved_during_waits":[],"leaf_status":200,"leaf_searcher_error":false,"moved_by_leaf":5}
+containers left: []
+rc=0

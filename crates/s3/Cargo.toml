@@ -20,3 +20,5 @@ serde_json.workspace = true
 object_store = { version = "0.14", features = ["aws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "macros", "fs", "sync"] }
 futures = "0.3"
+# The count of every request (src/wire.rs) is an `HttpService` of object_store: an async trait. In Cargo.lock already.
+async-trait = "0.1"
