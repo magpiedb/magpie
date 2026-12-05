@@ -233,6 +233,9 @@ set -m   # job control: the tests get a process group of their own, which the cl
   export S3_TEST_BUCKET=$bucket S3_TEST_PREFIX=$prefix S3_TEST_TIME_SCALE=$scale S3_TESTS=require S3_CRASH_KILLS=$kills
   export S3_TEST_MAX_REQUESTS=$max_requests S3_TEST_KEEP=1 S3_TEST_RESULT=$tmp/result.json
   [ -n "$endpoint" ] && export S3_TEST_ENDPOINT=$endpoint
+  # The stores, caches and logs of the tests go into the folder of this run: it is deleted at the end, also
+  # when the tests are stopped in the middle and cannot delete their own folder.
+  mkdir -p "$tmp/work" && export TMPDIR=$tmp/work
   unset MINIO_BIN
   # shellcheck disable=SC2086
   exec cargo test --release -p magpie-server --test s3 -- $only

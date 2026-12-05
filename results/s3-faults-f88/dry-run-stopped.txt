@@ -1,14 +1,15 @@
-# scripts/s3-real-run.sh --minio <binary> --only crash_loop, stopped by SIGINT 20 s after its tests started (2026-12-05).
+# scripts/s3-real-run.sh --minio <binary> --only crash_loop, stopped by SIGINT 20 s after its tests started (2026-12-05, the final script, on the merge with main ed36fa5).
 # The script's output, then what the job that sent the signal saw.
 s3-real-run: DRY RUN against a MinIO of this script on http://127.0.0.1:PORT. It proves the script. It says nothing about real S3.
 s3-real-run: service http://127.0.0.1:PORT, region us-east-1, bucket magpie-dry-run
-s3-real-run: the prefix of this run: s3://magpie-dry-run/magpie-real-20261205T020725Z-a450d23b04c1ee79/
+s3-real-run: the prefix of this run: s3://magpie-dry-run/magpie-real-20261205T035205Z-c390baa87bf44523/
 s3-real-run: building the tests ...
 s3-real-run: running the S3 tests (crash loop: 20 kills; times x1; at most 400000 requests) ...
 s3-real-run: stopped
-s3-real-run: cleanup: deleting everything under s3://magpie-dry-run/magpie-real-20261205T020725Z-a450d23b04c1ee79/ ...
-s3-real-run: cleanup: done. 91 objects and versions deleted; a new list of versions and of unfinished uploads under the prefix is empty.
+s3-real-run: cleanup: deleting everything under s3://magpie-dry-run/magpie-real-20261205T035205Z-c390baa87bf44523/ ...
+s3-real-run: cleanup: done. 349 objects and versions deleted; a new list of versions and of unfinished uploads under the prefix is empty.
 #
 # servers of the run alive at the signal: 1
 # rc=130
 # left after the stop: servers 0, test programs 0, minio of the dry run 0
+# folders of the run left in the temp dir: 0
