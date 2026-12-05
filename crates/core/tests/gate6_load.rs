@@ -3,11 +3,13 @@
 //! its budget: also for what the reader takes of its own (the columns it opens cold, the block of the doc store it
 //! unpacks, the document it decodes).
 //!
-//! THE MEASURE: this binary has an allocator of its own (`rec`). Every allocation made on a thread while it runs a
-//! load (`load_probe::current() != 0`) is tagged with the number of the load, and counts as live until it is freed,
-//! on any thread. At each tagged allocation the allocator compares what the load holds with what it reserved at
-//! that moment (`load_probe::reserved()`), and keeps the most it went over. Allocations of the C library of zstd
-//! (its context) are not seen here: the load reserves them by a number from the source.
+//! THE MEASURE: the recorder of the gate 6 tests (`gate6_support`, `loads`: one recorder and one tag for all of
+//! them since the integration). Every block of the phase `Load` made on a thread while it runs a load is tagged with
+//! the number of the load, and counts as live until it is freed, on any thread. At each tagged allocation the
+//! recorder compares what the load holds with what it has reserved at that moment (`load_probe::reserved()`), and
+//! keeps the most it went over. The tables of a load are W's own from their birth (blocks of the phase `Writer`,
+//! paid by W). Allocations of the C library of zstd (its context) are not seen here: the load reserves them by a
+//! number from the source.
 //!
 //! The tests that measure take `ONE`: one load is measured at a time.
 
@@ -16,133 +18,12 @@ use std::sync::Mutex;
 
 static ONE: Mutex<()> = Mutex::new(());
 
-mod rec {
-    use std::alloc::{GlobalAlloc, Layout, System};
-    use std::sync::atomic::{AtomicIsize, AtomicU64, AtomicUsize, Ordering::Relaxed};
+mod gate6_support;
 
-    /// The load measured now (its number << 8, 0: none) and what it holds, its peak, the most it held over what it
-    /// reserved, and that phase.
-    static GEN: AtomicU64 = AtomicU64::new(0);
-    static LIVE: AtomicIsize = AtomicIsize::new(0);
-    static PEAK: AtomicIsize = AtomicIsize::new(0);
-    static OVER: AtomicIsize = AtomicIsize::new(isize::MIN);
-    static OVER_PHASE: AtomicU64 = AtomicU64::new(0);
-    static RESERVED_PEAK: AtomicUsize = AtomicUsize::new(0);
-    /// Of all loads since `reset`: their count, the most any held, the most any went over (and its phase, its
-    /// peak), the most any reserved.
-    static LOADS: AtomicU64 = AtomicU64::new(0);
-    static ALL_PEAK: AtomicIsize = AtomicIsize::new(0);
-    static ALL_OVER: AtomicIsize = AtomicIsize::new(isize::MIN);
-    static ALL_OVER_PHASE: AtomicU64 = AtomicU64::new(0);
-    static ALL_RESERVED: AtomicUsize = AtomicUsize::new(0);
+use gate6_support::loads as rec;
 
-    fn fold() {
-        if GEN.load(Relaxed) == 0 {
-            return;
-        }
-        LOADS.fetch_add(1, Relaxed);
-        ALL_PEAK.fetch_max(PEAK.load(Relaxed), Relaxed);
-        let over = OVER.load(Relaxed);
-        if over > ALL_OVER.load(Relaxed) {
-            ALL_OVER.store(over, Relaxed);
-            ALL_OVER_PHASE.store(OVER_PHASE.load(Relaxed), Relaxed);
-        }
-        ALL_RESERVED.fetch_max(RESERVED_PEAK.load(Relaxed), Relaxed);
-    }
-
-    fn header(l: &Layout) -> usize {
-        l.align().max(16)
-    }
-
-    struct Rec;
-
-    unsafe impl GlobalAlloc for Rec {
-        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-            let h = header(&l);
-            let Ok(big) = Layout::from_size_align(l.size() + h, l.align().max(16)) else { return std::ptr::null_mut() };
-            let base = unsafe { System.alloc(big) };
-            if base.is_null() {
-                return base;
-            }
-            let p = unsafe { base.add(h) };
-            let now = magpiedb::load_probe::current();
-            let tag = if now == 0 {
-                0
-            } else {
-                let (gen, phase) = (now & !0xff, now & 0xff);
-                if GEN.load(Relaxed) != gen {
-                    fold();
-                    GEN.store(gen, Relaxed);
-                    LIVE.store(0, Relaxed);
-                    PEAK.store(0, Relaxed);
-                    OVER.store(isize::MIN, Relaxed);
-                    RESERVED_PEAK.store(0, Relaxed);
-                }
-                let live = LIVE.fetch_add(l.size() as isize, Relaxed) + l.size() as isize;
-                PEAK.fetch_max(live, Relaxed);
-                let reserved = magpiedb::load_probe::reserved();
-                RESERVED_PEAK.fetch_max(reserved, Relaxed);
-                let over = live - reserved as isize;
-                if over > OVER.load(Relaxed) {
-                    OVER.store(over, Relaxed);
-                    OVER_PHASE.store(phase, Relaxed);
-                }
-                now
-            };
-            unsafe { (p.sub(8) as *mut u64).write(tag) };
-            p
-        }
-
-        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-            let h = header(&l);
-            let tag = unsafe { (p.sub(8) as *const u64).read() };
-            if tag != 0 && tag & !0xff == GEN.load(Relaxed) {
-                LIVE.fetch_sub(l.size() as isize, Relaxed);
-            }
-            unsafe { System.dealloc(p.sub(h), Layout::from_size_align_unchecked(l.size() + h, l.align().max(16))) };
-        }
-    }
-
-    #[global_allocator]
-    static REC: Rec = Rec;
-
-    /// What the loads since the last `reset` did.
-    #[derive(Debug, Clone, Copy)]
-    pub struct Seen {
-        pub loads: u64,
-        /// The most one load held at once (its own allocations).
-        pub peak: isize,
-        /// The most one load held over what it had reserved at that moment (<= 0: never over), and the phase.
-        pub over: isize,
-        pub over_phase: u64,
-        /// The most one load reserved.
-        pub reserved: usize,
-    }
-
-    pub fn reset() {
-        GEN.store(0, Relaxed);
-        for a in [&LIVE, &PEAK, &ALL_PEAK] {
-            a.store(0, Relaxed);
-        }
-        OVER.store(isize::MIN, Relaxed);
-        ALL_OVER.store(isize::MIN, Relaxed);
-        RESERVED_PEAK.store(0, Relaxed);
-        ALL_RESERVED.store(0, Relaxed);
-        LOADS.store(0, Relaxed);
-    }
-
-    pub fn seen() -> Seen {
-        fold();
-        GEN.store(0, Relaxed);
-        Seen {
-            loads: LOADS.load(Relaxed),
-            peak: ALL_PEAK.load(Relaxed),
-            over: ALL_OVER.load(Relaxed),
-            over_phase: ALL_OVER_PHASE.load(Relaxed),
-            reserved: ALL_RESERVED.load(Relaxed),
-        }
-    }
-}
+#[global_allocator]
+static A: gate6_support::Recorder = gate6_support::Recorder;
 
 /// The phases of a load (`load.rs`, `probe::set_phase`).
 fn phase_name(p: u64) -> &'static str {
@@ -382,9 +263,10 @@ fn the_writer_loads_inside_their_reservation() -> Result<()> {
     Ok(())
 }
 
-/// The publication handoff (D-g6l-3): after the writer's loads, the reload sublimit holds nothing (each published
-/// lease left it for W, the account of the cache), W holds the published loads while the cache holds them, and gives
-/// them back when the cache forgets the traces (a delete).
+/// The publication handoff (D-g6l-3, D-g6-1 to D-g6-3): after the writer's loads, the reload sublimit holds nothing
+/// (the tables left it for W itself when they were made, and the lease of the facts went back when they were
+/// published: the cache holds them, outside W), W holds the tables while the cache holds the traces, and gives them
+/// back when the cache forgets the traces (a delete).
 #[test]
 fn a_published_load_leaves_the_sublimit_for_w() -> Result<()> {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -404,11 +286,11 @@ fn a_published_load_leaves_the_sublimit_for_w() -> Result<()> {
     let c = testing::piece_counts(&st);
     eprintln!("3 loads (loaded {}): W holds {w} (peak {w_peak}), the reload sublimit {reload} (peak {reload_peak})", c[24]);
     assert_eq!(c[24], 3, "three loads: {c:?}");
-    assert_eq!(reload, 0, "every published lease left the reload sublimit");
-    assert!(w > 0 && reload_peak >= w / 3, "W holds the published loads ({w}); each was reserved in the sublimit first ({reload_peak})");
+    assert_eq!(reload, 0, "every published load left the reload sublimit");
+    assert!(w > 0 && reload_peak >= w / 3, "W holds the tables of the published loads ({w}); each was reserved in the sublimit first ({reload_peak})");
     st.delete_traces(&DeleteTraces::TraceIds((0..3).map(|t| format!("t{t}")).collect()))?;
     st.commit()?;
-    assert_eq!(testing::reload_accounts(&st)[0], 0, "the cache forgot the deleted traces: their leases went with them");
+    assert_eq!(testing::reload_accounts(&st)[0], 0, "the cache forgot the deleted traces: their tables went with them");
     st.close()?;
     std::fs::remove_dir_all(&d)?;
     Ok(())

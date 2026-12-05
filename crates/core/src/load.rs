@@ -29,12 +29,13 @@ use tantivy::columnar::{Column, ColumnType, ColumnValues};
 use tantivy::schema::IndexRecordOption;
 use tantivy::{DocId, DocSet, Searcher, TERMINATED};
 
-mod bytes;
 mod preflight;
 
-pub(crate) use bytes::{Account, Lease};
+use std::sync::Arc;
 
 use crate::cut::{run_of, PieceHasher};
+use crate::piece_memory::{self as pm, Account, Lease, Phase, Why};
+pub(crate) use crate::piece_memory::table_bytes;
 use crate::plan::{hour_bytes, hours_bytes, Tables};
 use crate::rollup::HOUR_MS;
 use crate::span::{f, Fields};
@@ -65,17 +66,6 @@ pub(crate) const LOAD_TEXT: u64 = 64 << 20;
 /// counted apart). `store.rs` checks it when it is built.
 pub(crate) const BIG_BYTES: usize = 1024;
 
-/// The heap bytes of a `HashMap` or `HashTable` (hashbrown) with room for `cap` items of `item` bytes, an upper
-/// bound: its buckets (16 for fewer than 15 items, else the power of two at or above 8/7 of them), a control byte a
-/// bucket and a group more, and the alignment. 0 for no room: no allocation.
-pub(crate) fn table_bytes(cap: usize, item: usize) -> usize {
-    if cap == 0 {
-        return 0;
-    }
-    let buckets = if cap < 15 { 16 } else { (cap * 8 / 7).next_power_of_two() };
-    buckets * (item + 1) + 32
-}
-
 #[derive(Debug, PartialEq)]
 pub(crate) enum Refused {
     /// A limit of D248.
@@ -100,9 +90,10 @@ pub(crate) struct Loaded {
     /// pass asks for room for a moment that publication does not use).
     #[cfg_attr(not(test), allow(dead_code))] // read by the unit tests only: a build without them must not warn
     pub publish: usize,
-    /// The bytes reserved for it (gate 6): at least `publish` when `load_in` returns it. Publication keeps it while it
-    /// makes the summary, then gives back what is over what the facts and tables hold, and moves the rest to them
-    /// (`store::publish`).
+    /// The bytes reserved for it in the reload sublimit (gate 6): with the bytes of the tables, which are W's own
+    /// since the tables were made, at least `publish` when `load_in` returns it. Publication keeps it while it makes
+    /// the summary of the facts, then gives it back: the facts are the cache's then, outside W (`store::publish`,
+    /// D-g6-3).
     pub lease: Option<Lease>,
     /// The number of the load (`probe`): its publication is marked as its last phase.
     pub gen: u64,
@@ -189,87 +180,101 @@ fn each_live(s: &Searcher, fs: &Fields, ord: u32, trace_id: &str, mut f: impl Fn
 /// unit tests). Err: an error of a read (the caller refuses the load as a doubt). Ok(Err): refused.
 #[cfg(test)]
 pub(crate) fn load(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: &Limits, work: &mut Work) -> tantivy::Result<Result<Loaded, Refused>> {
-    let room = Account::new("reload", usize::try_from(lim.bytes).unwrap_or(usize::MAX));
+    let room = Account::new("test-reload", Phase::Load, usize::try_from(lim.bytes).unwrap_or(usize::MAX));
     load_in(s, fs, hasher, trace_id, lim, &room, work)
 }
 
-/// `load` with the bytes reserved in `room` (gate 6, D-g6l-1: the writer's reload sublimit inside W). Every
-/// allocation of the load is reserved in `room` BEFORE it is made, also what the reader allocates of its own: the
-/// columns it opens (a bound from their headers, `preflight::column`), the strings it looks up, the block of the doc
-/// store it unpacks (its size from the block's prefix, `preflight::DocStore::block`) and the document it walks (no
-/// allocation: `preflight::walk_doc`). When `room` has no room for the next step, the load is refused there
-/// (`Refused::Limit`) and gives everything back. A published load returns its lease (`Loaded::lease`, at least
-/// `Loaded::publish` bytes): the caller moves it to what holds the facts and tables (`store::publish`).
-pub(crate) fn load_in(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: &Limits, room: &Account, work: &mut Work) -> tantivy::Result<Result<Loaded, Refused>> {
-    let lease = room.reserve(0).expect("nothing always fits");
-    let mut st = Stage { lease, top: 0, held: 0, readers: 0, marks: probe::Loading::start(0) };
+/// `load` with the bytes reserved in `room` (gate 6, D-g6l-1: the writer's reload sublimit inside W,
+/// `plan::Budget::reload`). Every allocation of the load is reserved in `room` BEFORE it is made, also what the
+/// reader allocates of its own: the columns it opens (a bound from their headers, `preflight::column`), the strings
+/// it looks up, the block of the doc store it unpacks (its size from the block's prefix, `preflight::DocStore::block`)
+/// and the document it walks (no allocation: `preflight::walk_doc`). The lease grows as the load needs it, never by
+/// a fixed take (D-g6-4): a store whose W is smaller than the sublimit still loads what fits. When `room`, or W above
+/// it, has no room for the next step, the load is refused there (`Refused::Limit`) and gives everything back.
+///
+/// The tables are W's own from their birth (D-g6-2, `Stage::give`): their bytes leave `room` for its parent with no
+/// admission (`Lease::leave_sub`), and each map is made under the writer's phase with its part. A published load
+/// returns the rest of its lease (`Loaded::lease`: with the tables, at least `Loaded::publish` bytes): the caller
+/// holds it while it makes the summary of the facts (`store::publish`).
+///
+/// The thread is in the phase `Load` for the whole load (`piece_memory::enter`), and the marks of `probe` say which
+/// load: one tag for every test allocator.
+pub(crate) fn load_in(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: &Limits, room: &Arc<Account>, work: &mut Work) -> tantivy::Result<Result<Loaded, Refused>> {
+    let _in = pm::enter(Phase::Load);
+    let mut st = Stage { lease: room.empty(), top: 0, held: 0, given: 0, readers: 0, marks: probe::Loading::start(0) };
     let got = phases(s, fs, hasher, trace_id, lim, &mut st, work);
     // Here every buffer of the load is gone but what it returns (the facts, the running summary, the tables).
     Ok(got?.map(|mut l| {
-        st.lease.shrink_to(l.publish + st.readers);
-        probe::set_reserved(st.lease.bytes());
-        l.lease = Some(std::mem::replace(&mut st.lease, room.reserve(0).expect("nothing always fits")));
+        st.fit_to(l.publish + st.readers);
+        l.lease = Some(std::mem::replace(&mut st.lease, room.empty()));
         l
     }))
 }
 
-/// The accounts of a writer (gate 6, D-g6l-1): W, and the reload sublimit of `reload` bytes inside it (the 32 MiB of
-/// D248 by default). W has NO limit in this step (D-g6l-4): it is the account of the writer's cache, and the cache is
-/// not yet charged or evicted by bytes (gate 6 step 2). With a limit of 128 MiB and no eviction by bytes, the leases
-/// of published loads that the cache holds would fill it during a second import, and later loads would be refused
-/// (whole texts). W counts them (`used`, `peak`) for step 2; the reload sublimit is enforced.
-pub(crate) fn writer_accounts(reload: u64) -> (Account, Account) {
-    let w = Account::new("W", usize::MAX);
-    let r = w.sub("W.reload", usize::try_from(reload).unwrap_or(usize::MAX));
-    (w, r)
-}
-
-/// The publication handoff (gate 6, D-g6l-3): after `store::publish` made the facts and their summary (inside the
-/// lease, which holds `Loaded::publish`), the lease gives back what is over what the facts and tables hold (`held`),
-/// and those bytes leave the reload sublimit for W itself, with no moment where they are free. The caller keeps the
-/// returned lease with the facts (`store::Facts::lease`): it goes when they go.
-pub(crate) fn handoff(mut lease: Lease, held: usize) -> Lease {
-    lease.shrink_to(held);
-    lease.leave_sub()
-}
-
 /// The lease of a load and what it holds for the whole load (`held`: the list of segments, their columns, the
 /// cold word lists of the readers). `room(more)` grows the lease to `held + more` before a step allocates; `fit`
-/// gives back a transient.
+/// gives back a transient. The counts of the load (`held`, every `more`) are of ALL it holds; the lease holds them
+/// less `given`.
 struct Stage {
     lease: Lease,
-    /// The most the lease held.
+    /// The most the load held (its lease and what it gave to W).
     top: usize,
     held: usize,
+    /// The bytes of the tables: W's own since they were made (`give`), no longer in this lease.
+    given: usize,
     /// Of `held`: the word lists of `trace_id` that the readers opened cold. The readers keep them; the lease keeps
-    /// them until the publication hands it over (they are the reader's then, not the cache's).
+    /// them until the publication is over (they are the reader's then, not the cache's).
     readers: usize,
     marks: probe::Loading,
 }
 
 impl Stage {
+    /// The load holds `total` bytes in all: its lease grows to `total - given`. False: no room (in the sublimit, in
+    /// W, or the whole load with its tables would pass the sublimit), and the lease holds what it held.
     #[must_use]
-    fn room(&mut self, more: usize) -> bool {
-        let ok = self.lease.grow_to(self.held.saturating_add(more));
-        self.top = self.top.max(self.lease.bytes());
+    fn grow_to(&mut self, total: usize) -> bool {
+        let want = total.saturating_sub(self.given);
+        let ok = total <= self.lease.account().limit() && (want <= self.lease.bytes() || self.lease.grow(want - self.lease.bytes(), Why::Load).is_ok());
+        self.top = self.top.max(self.lease.bytes() + self.given);
         probe::set_reserved(self.lease.bytes());
         ok
+    }
+
+    #[must_use]
+    fn room(&mut self, more: usize) -> bool {
+        self.grow_to(self.held.saturating_add(more))
     }
 
     #[must_use]
     fn hold(&mut self, n: usize) -> bool {
-        let ok = self.lease.grow_to(self.held.saturating_add(n));
+        let ok = self.grow_to(self.held.saturating_add(n));
         if ok {
             self.held += n;
         }
-        self.top = self.top.max(self.lease.bytes());
-        probe::set_reserved(self.lease.bytes());
         ok
     }
 
     fn fit(&mut self, more: usize) {
-        self.lease.shrink_to(self.held.saturating_add(more));
+        self.fit_to(self.held.saturating_add(more));
+    }
+
+    /// Gives back what the lease holds over `total - given`.
+    fn fit_to(&mut self, total: usize) {
+        let want = total.saturating_sub(self.given);
+        if want < self.lease.bytes() {
+            self.lease.shrink(self.lease.bytes() - want);
+        }
         probe::set_reserved(self.lease.bytes());
+    }
+
+    /// The handoff (D-g6-2): `bytes` that the lease holds (the tables, counted in the projection of the first pass)
+    /// leave the reload sublimit for W itself. W held them already: nothing is asked, nothing can be refused
+    /// (`Lease::leave_sub`). The counts of the load go on with them (`given`).
+    fn give(&mut self, bytes: usize) -> Lease {
+        let part = self.lease.split(bytes).leave_sub();
+        self.given += bytes;
+        probe::set_reserved(self.lease.bytes());
+        part
     }
 }
 
@@ -473,10 +478,14 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
     if sum.tied() {
         return Ok(Err(Refused::Limit));
     }
-    let mut tables = Tables::with_hours(lim.table, hours.len());
-    for (&hour, &(e, t)) in &hours {
-        tables.reserve(hour, e, t);
-    }
+    // The tables, with room for exactly what the first pass counted: W's own from here on (D-g6-2). Their bytes are
+    // in the lease (`fixed` holds `need`, which counted each map by the rule its map is charged by:
+    // `plan::hour_bytes`, `hours_bytes`); they leave the sublimit, and the maps are made under the writer's phase.
+    let own = st.give(Tables::load_bytes(hours.values().copied()));
+    let mut tables = {
+        let _w = pm::enter(Phase::Writer);
+        Tables::of_load(lim.table, hours.iter().map(|(&hour, &(e, t))| (hour, e, t)), own)
+    };
     drop(hours);
     probe::set_phase(4);
     // B. Identities: each stored document with own pieces, through a reader of the doc store of its segment with a
@@ -567,7 +576,9 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
             work.learned += n as u64;
             let Ok(end) = std::str::from_utf8(ends_of[w].unwrap_or(b"")) else { return Ok(Err(Refused::Doubt)) };
             if !d.recipe[w] {
-                tables.learn_text(d.hour, first, hasher.text(&ids[w], end.as_bytes()));
+                if !tables.learn_text(d.hour, first, hasher.text(&ids[w], end.as_bytes())) {
+                    return Ok(Err(Refused::Doubt)); // more texts than the first pass counted for the hour: never
+                }
             } else {
                 end_bytes += end.len();
                 most = most.max(kept + end_bytes);
@@ -613,7 +624,10 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
         let runs = col.index.value_row_ids(d.doc).map(|row| run_of(col.values.get_val(row)));
         let n: u64 = runs.clone().map(|r| r.end - r.start).sum();
         let ids = runs.flatten().map(|n| tables.id(d.hour, n).expect("every number of a recipe has its entry (above)"));
-        tables.learn_text(d.hour, d.own[e.w as usize].0, hasher.text_of(n as usize, ids, e.end.as_bytes()));
+        let hash = hasher.text_of(n as usize, ids, e.end.as_bytes());
+        if !tables.learn_text(d.hour, d.own[e.w as usize].0, hash) {
+            return Ok(Err(Refused::Doubt));
+        }
     }
     // D. What the summary of the last commit takes while it is made (`store::publish`), after the end bytes went.
     // Reserved now, while the columns are still held: publication has the room before anything of the load is
@@ -719,7 +733,10 @@ pub mod probe {
     pub fn reload(store: &crate::Store, trace_id: &str, budget: usize) -> Report {
         let lim = super::Limits { cache: usize::MAX, table: crate::plan::TABLE_LIMIT, recipe: u64::MAX, bytes: u64::MAX, text: u64::MAX, fail_after: 0 };
         let mut work = super::Work::default();
-        let room = super::Account::new("reload", budget);
+        // As in a writer: an account W (no limit here) and the reload sublimit of `budget` bytes inside it, each of
+        // its own phase.
+        let w = super::Account::new("probe-writer", super::Phase::Writer, usize::MAX);
+        let room = w.sub_as("probe-reload", super::Phase::Load, budget);
         let got = super::load_in(&store.searcher(), &store.fields, &crate::cut::PieceHasher::default(), trace_id, &lim, &room, &mut work);
         let outcome = match &got {
             Ok(Ok(_)) => "loaded",
@@ -728,8 +745,9 @@ pub mod probe {
             Err(_) => "error",
         };
         drop(got);
-        assert_eq!(room.used(), 0, "a load gives back all it reserved once its tables are dropped");
-        Report { outcome, docs: work.docs, visited: work.visited, budget, reserved_peak: room.peak(), phase: LAST.with(Cell::get) }
+        assert_eq!((w.reserved(), room.reserved()), (0, 0), "a load gives back all it reserved once its tables are dropped");
+        // The most the load held in all: its lease in the sublimit and its tables in W.
+        Report { outcome, docs: work.docs, visited: work.visited, budget, reserved_peak: w.high(), phase: LAST.with(Cell::get) }
     }
 }
 

@@ -5,8 +5,9 @@
 //! - the word cache of a batch (`BatchWords`), a sublimit of `WORD_BYTES` inside W;
 //! - the plan of one text: its scratch while it is planned, and what its document gets (`plan::Planned`) until the
 //!   document is made;
-//! - the window of a load (gate 3d, `RELOAD_BYTES`): the store reserves it before `load::load` and moves the bytes of
-//!   the published tables into W (`Tables::attach`).
+//! - a load (gate 3d): everything it holds while it runs, in the reload sublimit of `RELOAD_BYTES` inside W, by a
+//!   lease that grows as the load needs it (`load::load_in`); the tables it makes are W's own from their birth
+//!   (`load::Stage::give`, `Tables::of_load`).
 //!
 //! Under pressure nothing that is accepted fails (design 2.2): a text with no room for its plan is written whole; a
 //! text with a pointer whose words do not fit, even in an empty cache, becomes own text (its pointers are own pieces,
@@ -15,9 +16,9 @@
 //! text (row 1, or a dirty hour and its rebuild). Between two operations the store evicts committed tables, and asks
 //! for a commit when the pending tables alone hold W (`Budget::pressed`).
 //!
-//! What W does NOT hold (design 2.1, and D-g6w-3): the facts of the cache (`trace_cache_spans` bounds them, the same
-//! with pieces on and off), the pending facts, the caller's prepared spans and their cut texts, the documents and
-//! Tantivy's indexing, the bytes a load holds inside its own count (D249: the load's 32 MiB is counted by the load).
+//! What W does NOT hold (design 2.1, D-g6w-3 and D-g6-3): the facts of the cache (`trace_cache_spans` bounds them,
+//! the same with pieces on and off; the facts a load makes are in its lease only until they are published), the
+//! pending facts, the caller's prepared spans and their cut texts, the documents and Tantivy's indexing.
 
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
@@ -33,9 +34,10 @@ use crate::tokenizer;
 pub(crate) const WRITER_BYTES: usize = 128 << 20;
 /// The word cache of a batch, inside W.
 pub(crate) const WORD_BYTES: usize = 16 << 20;
-/// The window of a load (gate 3d), inside W: `load::LOAD_BYTES` (the load's own count) is at most this.
-pub(crate) const RELOAD_BYTES: usize = 32 << 20;
-const _: () = assert!(crate::load::LOAD_BYTES as usize <= RELOAD_BYTES && WORD_BYTES + RELOAD_BYTES < WRITER_BYTES);
+/// The reload sublimit (gate 3d), inside W: the most a load holds at once, the byte limit of D248
+/// (`load::LOAD_BYTES`). A limit, never a take: a load reserves what it needs (D-g6-4).
+pub(crate) const RELOAD_BYTES: usize = crate::load::LOAD_BYTES as usize;
+const _: () = assert!(WORD_BYTES + RELOAD_BYTES < WRITER_BYTES);
 
 /// What the analyzer of the word cache holds and makes for one piece, besides the buffers of its words (its boxes, a
 /// box for each token stream, the allocator's rounding).
@@ -57,28 +59,36 @@ pub const COUNT_NAMES: [&str; 10] = [
     "tables stopped: no room for what they learn",
     "word cache emptied: no room",
     "trials failed: no room",
-    "loads refused: no room for the window",
+    "loads refused: no room in W or its reload sublimit",
     "cached traces evicted for room",
     "bytes of the tables evicted",
     "commits asked for room",
 ];
 
-/// The accounts of one writer: W and the word cache inside it. The counts are on W (`COUNT_NAMES`).
+/// The accounts of one writer: W, and inside it the word cache and the reload sublimit (of the phase `Load`: its
+/// blocks are a load's own, `piece_memory::Account::sub_as`). The counts are on W (`COUNT_NAMES`).
 #[derive(Clone)]
 pub(crate) struct Budget {
     w: Arc<Account>,
     words: Arc<Account>,
+    reload: Arc<Account>,
 }
 
 impl Budget {
-    /// Test hooks (`piece_memory::set_test_limit`, `set_test_refusal`): the names `writer` and `words`.
-    pub fn new() -> Budget {
+    /// `reload`: the limit of the reload sublimit (`RELOAD_BYTES`, or what a test set: `testing::LOAD_LIMITS`). Test
+    /// hooks (`piece_memory::set_test_limit`, `set_test_refusal`): the names `writer`, `words` and `reload`.
+    pub fn new(reload: usize) -> Budget {
         let w = Account::new("writer", Phase::Writer, WRITER_BYTES);
         let words = w.sub("words", WORD_BYTES);
-        Budget { w, words }
+        let reload = w.sub_as("reload", Phase::Load, reload);
+        Budget { w, words, reload }
     }
     pub fn w(&self) -> &Arc<Account> {
         &self.w
+    }
+    /// The reload sublimit: a load reserves in it (`load::load_in`).
+    pub fn reload(&self) -> &Arc<Account> {
+        &self.reload
     }
     pub fn count(&self, i: usize, n: u64) {
         self.w.note(i, n);

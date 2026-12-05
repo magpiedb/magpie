@@ -262,9 +262,6 @@ struct Facts {
     last: Option<Last>,
     /// The tables of a trace that shares (3.4), while it is in the cache. A trace with none is PLAIN.
     tables: Option<Tables>,
-    /// Gate 6 (D-g6l-3, `load::handoff`): the bytes in W of a published load (its facts and tables as published).
-    /// They go when these facts go (the cache forgets the trace); growth after publication is not charged here.
-    lease: Option<crate::load::Lease>,
 }
 
 /// What the next commit needs of the summary of the last one.
@@ -401,9 +398,9 @@ impl Facts {
 
     /// Keeps the spans that `keep` says, with a pass over all of them.
     fn retain(&mut self, keep: impl Fn(&SpanFact) -> bool, big_from: usize) {
-        let (tables, lease) = (self.tables.take(), self.lease.take());
+        let tables = self.tables.take();
         *self = Facts::of(std::mem::take(&mut self.slots).into_iter().flatten().filter(|x| keep(x)), big_from);
-        (self.tables, self.lease) = (tables, lease);
+        self.tables = tables;
     }
 
     /// The facts of the spans that start in `hour`: their documents were written whole by a rebuild (3.7): their
@@ -478,14 +475,17 @@ fn places_of(slots: &[Option<SpanFact>], hasher: &RandomState) -> HashTable<usiz
 /// (`Facts::last`, as the commit makes it for a trace that is not in the cache), its tables, and the bytes charged
 /// to `uncommitted_bytes` for them: what both hold, by capacity (D249).
 fn publish(mut l: crate::load::Loaded, big_from: usize) -> (Facts, Tables, usize) {
-    // Gate 6 (D-g6l-3): the summary is made inside the lease of the load (at least `Loaded::publish`), then the
-    // lease is cut to what the facts and tables hold and moves to them, out of the reload sublimit, into W.
+    // Gate 6 (D-g6l-3, D-g6-3): the summary is made inside the lease of the load (with the tables, which are W's
+    // own already, at least `Loaded::publish`). Then the lease goes back: the facts are the cache's from here on,
+    // outside W like every cached fact (`trace_cache_spans` bounds them), and the tables pay for themselves in W.
     let lease = l.lease.take();
-    let _marks = crate::load::probe::publishing(l.gen, lease.as_ref().map_or(0, crate::load::Lease::bytes));
-    let mut facts = Facts::of_loaded(l.slots, l.sum, big_from);
+    let _in = crate::piece_memory::enter(crate::piece_memory::Phase::Load);
+    let _marks = crate::load::probe::publishing(l.gen, lease.as_ref().map_or(0, crate::piece_memory::Lease::bytes));
+    let facts = Facts::of_loaded(l.slots, l.sum, big_from);
     let bytes = facts.bytes() + l.tables.bytes();
     debug_assert!(bytes <= l.peak, "a load holds {bytes} bytes, over the {} its admission counted", l.peak);
-    facts.lease = lease.map(|x| crate::load::handoff(x, bytes));
+    drop(_marks);
+    drop(lease);
     (facts, l.tables, bytes)
 }
 
@@ -1359,9 +1359,14 @@ pub mod testing {
         "recipe numbers visited by loads",
         "own pieces learned by loads",
     ];
-    /// Gate 6: W and its reload sublimit of a writer store: [W used, W peak, reload used, reload peak] (bytes).
+    /// Gate 6: W and its reload sublimit of a writer store: [W now, W at the most, reload now, reload at the most]
+    /// (bytes reserved; W's include the sublimit's).
     pub fn reload_accounts(store: &super::Store) -> [usize; 4] {
-        store.accounts.as_ref().map_or([0; 4], |(w, r)| [w.used(), w.peak(), r.used(), r.peak()])
+        store.accounts.as_ref().map_or([0; 4], |b| [b.w().reserved(), b.w().high(), b.reload().reserved(), b.reload().high()])
+    }
+    /// Gate 6: the counts of the budget of a writer store (`plan::budget::COUNT_NAMES`: what it did for room).
+    pub fn budget_counts(store: &super::Store) -> [u64; 10] {
+        store.accounts.as_ref().map_or([0; 10], |b| std::array::from_fn(|i| b.w().notes()[i]))
     }
     pub fn piece_counts(store: &super::Store) -> [u64; 31] {
         std::array::from_fn(|i| store.planned[i].load(std::sync::atomic::Ordering::Relaxed))
@@ -1709,8 +1714,6 @@ struct Writer {
     hasher: Option<Arc<crate::cut::PieceHasher>>,
     /// The limits of a load (gate 3d, D248).
     load_limits: crate::load::Limits,
-    /// Gate 6 (D-g6l-1): the reload sublimit inside W; a load reserves in it (`load::load_in`).
-    reload: crate::load::Account,
     /// `testing::piece_counts`.
     planned: Arc<[std::sync::atomic::AtomicU64; 31]>,
 }
@@ -2295,26 +2298,20 @@ impl Writer {
     /// and the trace does not share in this commit (whole texts, row 2).
     fn load(&mut self, trace_id: &str) {
         let Some(hasher) = self.hasher.clone() else { return };
-        // Gate 6 (D-g6w-5): the window of the load in W first; no room, the load is refused (whole texts, row 2).
-        let Ok(window) = self.batch_words.budget().w().lease(crate::plan::budget::RELOAD_BYTES, crate::piece_memory::Why::Load) else {
-            self.batch_words.budget().count(6, 1);
-            return self.count_piece(25, 1);
-        };
+        // Gate 6 (D-g6l-1, D-g6-4): the load reserves what it needs, as it needs it, in the reload sublimit of W. No
+        // room there or in W: refused (whole texts, row 2), and the count says it was for room.
+        let budget = self.batch_words.budget().clone();
+        let refused = budget.reload().refusals().iter().sum::<u64>();
         let mut work = crate::load::Work::default();
-        let got = {
-            let _in = crate::piece_memory::enter(crate::piece_memory::Phase::Load);
-            crate::load::load_in(&self.view.searcher(), &self.fields, &hasher, trace_id, &self.load_limits, &self.reload, &mut work)
-        };
+        let got = crate::load::load_in(&self.view.searcher(), &self.fields, &hasher, trace_id, &self.load_limits, budget.reload(), &mut work);
         for (i, n) in [(27, work.docs), (28, work.hashed), (29, work.recipe), (30, work.learned)] {
             self.count_piece(i, n);
         }
         match got {
             Ok(Ok(l)) => {
-                let (facts, mut tables, bytes) = publish(l, self.big_from);
-                if tables.attach(window).is_err() {
-                    self.batch_words.budget().count(6, 1);
-                    return self.count_piece(25, 1);
-                }
+                // Published whole (D-g6-1): the tables hold their bytes in W since they were made, and the facts
+                // go to the cache. Nothing here asks an account, so nothing here can be refused.
+                let (facts, tables, bytes) = publish(l, self.big_from);
                 self.count_piece(24, 1);
                 let p = self.pending.get_mut(trace_id).expect("numbered before the load");
                 p.tables = Some(tables);
@@ -2322,7 +2319,12 @@ impl Writer {
                 self.cache.put(trace_id.to_string(), facts, num);
                 self.uncommitted_bytes += bytes;
             }
-            Ok(Err(crate::load::Refused::Limit)) => self.count_piece(25, 1),
+            Ok(Err(crate::load::Refused::Limit)) => {
+                if budget.reload().refusals().iter().sum::<u64>() > refused {
+                    budget.count(6, 1);
+                }
+                self.count_piece(25, 1)
+            }
             Ok(Err(crate::load::Refused::Doubt)) | Err(_) => self.count_piece(26, 1),
         }
     }
@@ -3799,8 +3801,9 @@ pub struct Store {
     pub(crate) owner_counts: crate::owners::Counts,
     /// `testing::piece_counts`: what the pointer writer of the store did.
     planned: Arc<[std::sync::atomic::AtomicU64; 31]>,
-    /// `testing::reload_accounts`: W and its reload sublimit (gate 6); none for a read-only store.
-    accounts: Option<(crate::load::Account, crate::load::Account)>,
+    /// `testing::reload_accounts`, `budget_counts`: the accounts of the writer (W, its word cache and its reload
+    /// sublimit: gate 6); none for a read-only store.
+    accounts: Option<crate::plan::Budget>,
     /// The cache of the unpacked blocks of the packed `.idx` and `.pos` files of both indexes (packed.rs).
     packed: Arc<PackedCache>,
 }
@@ -4094,9 +4097,11 @@ impl Store {
         let rebuilt: Arc<[std::sync::atomic::AtomicU64; 11]> = Arc::default();
         let owner_counts = crate::owners::counts();
         let planned: Arc<[std::sync::atomic::AtomicU64; 31]> = Arc::default();
-        let accounts = crate::load::writer_accounts(match testing::LOAD_LIMITS.get()[1] {
-            0 => crate::load::LOAD_BYTES,
-            n => n,
+        // Gate 6: the accounts of the writer, made on the thread that opens the store (the test hooks of
+        // `piece_memory` are of the thread).
+        let accounts = crate::plan::Budget::new(match testing::LOAD_LIMITS.get()[1] {
+            0 => crate::plan::budget::RELOAD_BYTES,
+            n => usize::try_from(n).unwrap_or(usize::MAX),
         });
         let force = Arc::new(std::sync::atomic::AtomicU64::new(testing::DIRTY.get()));
         let (refs, check);
@@ -4205,7 +4210,7 @@ impl Store {
                 pieces: opts.pieces,
                 batch: 0,
                 batch_texts: Vec::new(),
-                batch_words: crate::plan::BatchWords::new(crate::plan::Budget::new()),
+                batch_words: crate::plan::BatchWords::new(accounts.clone()),
                 table_limit: match testing::TABLE_LIMIT.get() {
                     0 => TABLE_LIMIT,
                     n => n,
@@ -4227,7 +4232,6 @@ impl Store {
                     }
                 },
                 planned: planned.clone(),
-                reload: accounts.1.clone(),
             };
             w.update_merge_policy();
             // Before the thread starts: a crash between the two commits of the last commit is repaired, the

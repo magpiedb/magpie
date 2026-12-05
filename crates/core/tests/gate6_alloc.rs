@@ -136,6 +136,51 @@ fn a_refused_growth_changes_nothing() {
     assert_eq!(w.reserved(), 0);
 }
 
+/// Gate 6 integration (D-g6-1): a sublimit with a phase of its own (the reload sublimit of W is of the phase `Load`)
+/// is checked against ITS blocks: its bytes do not count for the phase of the account above it, so a reservation of
+/// one never covers a block of the other. The handoff (`Lease::leave_sub`) gives a block and its bytes to the parent's
+/// phase with no admission: the block made under the parent's phase is paid at every moment.
+#[test]
+fn a_sublimit_is_checked_against_its_own_blocks() {
+    let _one = one();
+    const T2: usize = Phase::Test2 as usize;
+    let w = Account::new("w2", Phase::Test, 64 << 10);
+    let sub = w.sub_as("load2", Phase::Test2, 32 << 10);
+    let base = mark().ph_live[T];
+    // 8,192 bytes reserved in the sublimit only: a block of the PARENT's phase is not paid by them.
+    let mut lease = sub.lease(pm::vec_bytes::<u8>(8_192), Why::Test).unwrap();
+    assert_eq!((pm::reserved_in(Phase::Test as u8), pm::reserved_in(Phase::Test2 as u8)), (0, 8_192));
+    let unpaid = {
+        let _p = pm::enter(Phase::Test);
+        Vec::<u8>::with_capacity(4_096)
+    };
+    assert_eq!(seen().over[T], base + 4_096, "a block of the parent's phase with its bytes reserved in the sublimit is over");
+    drop(unpaid);
+    mark();
+    // The handoff, at the birth of what the parent will own: its part of the lease leaves the sublimit, then the
+    // block is made under the parent's phase. The rest of the load's blocks are the sublimit's.
+    let part = lease.split(pm::vec_bytes::<u8>(4_096)).leave_sub();
+    assert_eq!((pm::reserved_in(Phase::Test as u8), pm::reserved_in(Phase::Test2 as u8)), (4_096, 4_096));
+    assert_eq!((w.reserved(), sub.reserved(), w.high(), w.granted()), (8_192, 4_096, 8_192, 1), "nothing was asked of W");
+    let owned = {
+        let _p = pm::enter(Phase::Test);
+        Budgeted::new(Vec::<u8>::with_capacity(4_096), part)
+    };
+    let scratch = {
+        let _p = pm::enter(Phase::Test2);
+        Vec::<u8>::with_capacity(4_096)
+    };
+    let s = seen();
+    assert!(s.over[T] <= 0 && s.over[T2] <= 0, "each phase holds at most what its own account reserved: {s:?}");
+    drop(scratch);
+    drop(lease);
+    assert_eq!((w.reserved(), sub.reserved()), (4_096, 0), "the load is over: W keeps what it owns");
+    drop(owned);
+    let s = seen();
+    assert!(s.over[T] <= 0 && s.over[T2] <= 0, "{s:?}");
+    assert_eq!((w.reserved(), pm::reserved_in(Phase::Test as u8), pm::reserved_in(Phase::Test2 as u8)), (0, 0, 0));
+}
+
 /// A buffer near its limit grows by the largest step that its account admits: twice its room, then 1 1/2, 1 1/4 and
 /// 1 1/8 of it (each at least what is needed), or it is refused. Never by exactly what is needed: then every item
 /// made the buffer again and copied it whole (the review of gate 6 steps 1 and 2: a text of 2.07 MB with 345,000

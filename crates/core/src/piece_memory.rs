@@ -18,7 +18,15 @@
 //!
 //! The phase (`enter`): a thread says what its allocations are for, so that a test allocator can tag each block and
 //! check, at every allocation, that the bytes of a phase in use are at most the bytes its accounts reserved
-//! ([`reserved_in`]; `tests/gate6_support`). A thread-local cell, read by the allocator of a test only.
+//! ([`reserved_in`]; `tests/gate6_support`). A thread-local cell, read by the allocator of a test only. The bytes of
+//! a lease count for the phase of the account the lease is on, also when that account is a sublimit with a phase of
+//! its own ([`Account::sub_as`]: the reload sublimit of W is of the phase `Load`): each account is checked against
+//! its own blocks, never against the blocks of the account above it.
+//!
+//! The handoff ([`Lease::leave_sub`]): bytes that a sublimit holds become bytes of its parent alone. The parent
+//! holds them already, so nothing is asked and nothing can be refused; no moment has them in neither account or
+//! in the parent twice. A move that asks the destination again must never come after a change (the first design had
+//! one, `move_to`: with W full it was refused for bytes W already held).
 
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::RandomState;
@@ -45,6 +53,8 @@ pub enum Phase {
     /// to Tantivy's queue, which frees them when it has indexed them (with pieces off the caller's thread makes
     /// them). No account: the mark lets a test allocator tell them from the pieces' own bytes (gate 6, F69).
     Docs = 5,
+    /// The tests: a sublimit with a phase of its own (`tests/gate6_alloc.rs`).
+    Test2 = 6,
     /// The tests of this module.
     Test = 7,
 }
@@ -52,7 +62,8 @@ pub enum Phase {
 /// The number of phases (the size of the arrays of a test allocator).
 pub const PHASES: usize = 8;
 
-/// The bytes reserved now by the root accounts of each phase, over the whole process.
+/// The bytes reserved now by the accounts of each phase, over the whole process (a byte counts once, for the phase
+/// of the account its lease is on).
 static RESERVED: [AtomicUsize; PHASES] = [const { AtomicUsize::new(0) }; PHASES];
 
 thread_local! {
@@ -64,8 +75,8 @@ pub fn phase() -> u8 {
     NOW.try_with(Cell::get).unwrap_or(0)
 }
 
-/// The bytes that the root accounts of a phase hold now, in the whole process. A test allocator reads it at every
-/// allocation of that phase: no allocation of a phase may take its bytes in use over this.
+/// The bytes that the leases of the accounts of a phase hold now, in the whole process. A test allocator reads it
+/// at every allocation of that phase: no allocation of a phase may take its bytes in use over this.
 pub fn reserved_in(phase: u8) -> usize {
     RESERVED.get(phase as usize).map_or(0, |r| r.load(Acquire))
 }
@@ -164,9 +175,16 @@ impl Account {
         a
     }
 
-    /// A sublimit inside this account: its admissions are admissions of this account too, all or nothing.
+    /// A sublimit inside this account, of its phase: its admissions are admissions of this account too, all or
+    /// nothing.
     pub fn sub(self: &Arc<Self>, name: &'static str, limit: usize) -> Arc<Account> {
-        let a = Arc::new(Account::make(name, self.phase, test_limit(name).unwrap_or(limit), Some(self.clone())));
+        self.sub_as(name, self.phase, limit)
+    }
+
+    /// A sublimit inside this account with a phase of its own: its bytes are inside this account's limit, and count
+    /// for `phase` (`reserved_in`), not for the phase of this account.
+    pub fn sub_as(self: &Arc<Self>, name: &'static str, phase: Phase, limit: usize) -> Arc<Account> {
+        let a = Arc::new(Account::make(name, phase, test_limit(name).unwrap_or(limit), Some(self.clone())));
         hooked(&a);
         a
     }
@@ -192,7 +210,7 @@ impl Account {
 
     /// A lease of `bytes`, or nothing at all.
     pub fn lease(self: &Arc<Self>, bytes: usize, why: Why) -> Result<Lease, Refused> {
-        self.admit(bytes, why)?;
+        self.admit(bytes, why, self.phase)?;
         Ok(Lease { account: self.clone(), bytes })
     }
 
@@ -252,8 +270,8 @@ impl Account {
     }
 
     /// Takes `bytes` here and in every account above, or nowhere. The high water of each level moves only when all
-    /// levels admitted.
-    fn admit(&self, bytes: usize, why: Why) -> Result<(), Refused> {
+    /// levels admitted. `phase`: of the account the lease is on (the bytes count for it once, at the root).
+    fn admit(&self, bytes: usize, why: Why, phase: Phase) -> Result<(), Refused> {
         if bytes == 0 {
             return Ok(());
         }
@@ -278,14 +296,14 @@ impl Account {
         };
         match &self.parent {
             Some(p) => {
-                if let Err(e) = p.admit(bytes, why) {
+                if let Err(e) = p.admit(bytes, why, phase) {
                     self.take_back(bytes);
                     self.refused[why as usize].fetch_add(1, Relaxed);
                     return Err(e);
                 }
             }
             None => {
-                RESERVED[self.phase as usize].fetch_add(bytes, AcqRel);
+                RESERVED[phase as usize].fetch_add(bytes, AcqRel);
             }
         }
         self.high.fetch_max(next, Relaxed);
@@ -304,29 +322,29 @@ impl Account {
         assert!(before >= bytes, "account {}: gave back {bytes} bytes of {before}", self.name);
     }
 
-    /// Gives back bytes of a lease, here and in every account above.
-    fn give_back(&self, bytes: usize) {
+    /// Gives back bytes of a lease of an account of `phase`, here and in every account above.
+    fn give_back(&self, bytes: usize, phase: Phase) {
         if bytes == 0 {
             return;
         }
         self.take_back(bytes);
         match &self.parent {
-            Some(p) => p.give_back(bytes),
+            Some(p) => p.give_back(bytes, phase),
             None => {
-                let before = RESERVED[self.phase as usize].fetch_sub(bytes, AcqRel);
-                assert!(before >= bytes, "phase {:?}: gave back {bytes} bytes of {before}", self.phase);
+                let before = RESERVED[phase as usize].fetch_sub(bytes, AcqRel);
+                assert!(before >= bytes, "phase {phase:?}: gave back {bytes} bytes of {before}");
             }
         }
     }
 
     /// A charge that cannot be refused (see `Lease::late`).
-    fn force(&self, bytes: usize) {
+    fn force(&self, bytes: usize, phase: Phase) {
         let next = self.reserved.fetch_add(bytes, AcqRel) + bytes;
         self.high.fetch_max(next, Relaxed);
         match &self.parent {
-            Some(p) => p.force(bytes),
+            Some(p) => p.force(bytes, phase),
             None => {
-                RESERVED[self.phase as usize].fetch_add(bytes, AcqRel);
+                RESERVED[phase as usize].fetch_add(bytes, AcqRel);
             }
         }
     }
@@ -354,14 +372,14 @@ impl Lease {
     /// `extra` bytes more, all or nothing.
     pub fn grow(&mut self, extra: usize, why: Why) -> Result<(), Refused> {
         let total = self.bytes.checked_add(extra).ok_or(Refused { account: self.account.name, why, asked: extra, room: 0 })?;
-        self.account.admit(extra, why)?;
+        self.account.admit(extra, why, self.account.phase)?;
         self.bytes = total;
         Ok(())
     }
     /// Gives `less` bytes back. Panics when the lease does not hold them.
     pub fn shrink(&mut self, less: usize) {
         assert!(less <= self.bytes, "a lease of {} bytes of {} cannot give back {less}", self.bytes, self.account.name);
-        self.account.give_back(less);
+        self.account.give_back(less, self.account.phase);
         self.bytes -= less;
     }
     /// Exactly `to` bytes: more (all or nothing) or fewer.
@@ -386,22 +404,30 @@ impl Lease {
         assert!(Arc::ptr_eq(&self.account, &other.account), "two leases of two accounts ({}, {})", self.account.name, other.account.name);
         self.bytes += std::mem::take(&mut other.bytes);
     }
-    /// Moves the bytes of this lease to `to`: admitted there first (all or nothing), then given back here. The two
-    /// overlap for a moment, as the buffers they pay for may.
-    pub fn move_to(&mut self, to: &Arc<Account>, why: Why) -> Result<(), Refused> {
-        if Arc::ptr_eq(&self.account, to) {
-            return Ok(());
+    /// The handoff: the same bytes, held by the PARENT of this lease's account alone. The sublimit gets them back;
+    /// the parent, and every account above it, held them already and keeps them: nothing is asked, so nothing can be
+    /// refused, and no moment has the bytes free or counted twice. No high water moves. The bytes count for the
+    /// phase of the parent from now on (added there before they are taken from the old phase: `reserved_in` of
+    /// neither is ever short of the blocks it pays for). A lease of an account with no parent: itself.
+    pub fn leave_sub(mut self) -> Lease {
+        let Some(parent) = self.account.parent.clone() else { return self };
+        let bytes = std::mem::take(&mut self.bytes); // this lease drops with 0 bytes: it gives nothing back
+        if bytes > 0 {
+            if parent.phase != self.account.phase {
+                RESERVED[parent.phase as usize].fetch_add(bytes, AcqRel);
+                let before = RESERVED[self.account.phase as usize].fetch_sub(bytes, AcqRel);
+                assert!(before >= bytes, "phase {:?}: handed over {bytes} bytes of {before}", self.account.phase);
+            }
+            self.account.take_back(bytes);
         }
-        let new = to.lease(self.bytes, why)?;
-        *self = new; // the old lease drops: its bytes go back to the old account
-        Ok(())
+        Lease { account: parent, bytes }
     }
     /// A charge AFTER an allocation that was larger than its reservation (a buffer whose capacity came out larger
     /// than asked for). It is never refused, and it is counted (`Account::late`): a correct build has none.
     pub fn late(&mut self, extra: usize) {
         if extra > 0 {
             self.account.late.fetch_add(1, Relaxed);
-            self.account.force(extra);
+            self.account.force(extra, self.account.phase);
             self.bytes += extra;
         }
     }
@@ -413,7 +439,7 @@ impl Lease {
     pub fn force(&mut self, extra: usize) {
         if extra > 0 {
             self.account.forced.fetch_add(1, Relaxed);
-            self.account.force(extra);
+            self.account.force(extra, self.account.phase);
             self.bytes += extra;
         }
     }
@@ -422,7 +448,7 @@ impl Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         if self.bytes > 0 {
-            self.account.give_back(self.bytes);
+            self.account.give_back(self.bytes, self.account.phase);
         }
     }
 }
@@ -495,8 +521,9 @@ pub fn vec_bytes<T>(cap: usize) -> usize {
 
 /// The heap bytes of a hash table (std's `HashMap`, hashbrown's `HashTable`) made with room for `cap` items of `item`
 /// bytes, an upper bound: its buckets (16 for fewer than 15 items, else the power of two at or above 8/7 of them), a
-/// control byte a bucket and a group more, and the alignment. 0 for no room: no allocation. The same count as
-/// `load::table_bytes` (`plan::tests::one_count_of_a_table`), without the allocator's classes.
+/// control byte a bucket and a group more, and the alignment. 0 for no room: no allocation. The ONE count of a
+/// table (D-g6-5): the projection of a load (`load.rs`, `plan::hour_bytes`) and the charge of a map (`map_bytes`,
+/// this count in the allocator's classes) both come from it.
 pub fn table_bytes(cap: usize, item: usize) -> usize {
     if cap == 0 {
         return 0;
@@ -677,6 +704,17 @@ impl<K: Eq + Hash, V, S: BuildHasher + Clone + Default> BMap<K, V, S> {
             m.remake(cap);
         }
         Ok(m)
+    }
+
+    /// Room for exactly `cap` keys, paid by `lease`: exactly `map_bytes(cap)` bytes, reserved before (the tables of a
+    /// load: their bytes were counted, reserved and handed over to this account before a map is made).
+    pub fn with_room_paid(cap: usize, lease: Lease) -> BMap<K, V, S> {
+        assert_eq!(lease.bytes(), map_bytes::<K, V>(cap), "a map with room for {cap} keys, paid before");
+        let mut m = BMap { map: HashMap::with_hasher(S::default()), made: 0, lease };
+        if cap > 0 {
+            m.remake(cap);
+        }
+        m
     }
 
     /// The map made again with room for `cap` keys, whose bytes the lease holds already (with the old map's): the
@@ -921,6 +959,31 @@ mod tests {
         assert_eq!((words.high(), w.high()), (50, 90), "a refused admission moves no high water");
         drop((a, b));
         assert_eq!((words.reserved(), w.reserved()), (0, 0));
+    }
+
+    /// Gate 6 integration (D-g6-1): the bytes of a published load leave the reload sublimit for W itself. W holds
+    /// them already, so the move asks nothing: with W full, and with every admission of both accounts refused, it
+    /// still goes (failing first: the same test with `move_to`, which asked W again, was refused for 60 bytes with
+    /// room 0). No high water moves. (The phases of the two accounts: `tests/gate6_alloc.rs`, with its allocator.)
+    #[test]
+    fn the_handoff_of_a_load_cannot_be_refused() {
+        let w = Account::new("w", Phase::Test, 100);
+        let reload = w.sub_as("reload", Phase::Test2, 60);
+        let other = w.lease(40, Why::Test).unwrap();
+        let load = reload.lease(60, Why::Test).unwrap();
+        assert_eq!((reload.reserved(), w.reserved(), w.room()), (60, 100, 0), "W is full, with the load's bytes in it");
+        w.refuse_from_now(1, 0);
+        reload.refuse_from_now(1, 0);
+        let held = load.leave_sub();
+        assert_eq!((held.bytes(), reload.reserved(), w.reserved()), (60, 0, 100), "the sublimit has them back, W keeps them");
+        assert!(Arc::ptr_eq(held.account(), &w));
+        assert_eq!((w.high(), reload.high(), w.granted(), reload.granted()), (100, 60, 2, 1), "no admission, no high water");
+        assert_eq!(w.refusals().iter().sum::<u64>() + reload.refusals().iter().sum::<u64>(), 0, "nothing was asked");
+        // A lease of a root account is itself.
+        let held = held.leave_sub();
+        assert_eq!((held.bytes(), w.reserved()), (60, 100));
+        drop((held, other));
+        assert_eq!((reload.reserved(), w.reserved()), (0, 0));
     }
 
     #[test]

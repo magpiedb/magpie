@@ -32,7 +32,6 @@ use std::sync::Arc;
 use tantivy::tokenizer::{PreTokenizedString, Token};
 
 use crate::cut::{PieceId, SLOT_POSITIONS};
-use crate::load::table_bytes;
 use crate::piece_memory::{self as pm, Account, BMap, Lease, Phase, Refused, Why};
 use crate::trace::KEPT_PREVIEW_CHARS;
 use crate::tokenizer;
@@ -104,14 +103,17 @@ pub(crate) enum Hour {
     Plain,
 }
 
-/// The bytes of the table of an hour made by `Tables::reserve(_, entries, texts)`, an upper bound (D249).
+/// The bytes of the table of an hour with room for `entries` entries and `texts` texts (`Tables::of_load`): what its
+/// three maps are charged (`piece_memory::map_bytes`). ONE rule for the size of a table (D-g6-5): the projection of a
+/// load (D249) and the charge of its maps in W are this number, so the lease a load hands over is exactly what its
+/// tables are charged.
 pub(crate) fn hour_bytes(entries: usize, texts: usize) -> usize {
-    table_bytes(entries, size_of::<(PieceId, u64)>()) + table_bytes(entries, size_of::<(u64, Entry)>()) + table_bytes(texts, size_of::<(u64, u128)>())
+    pm::map_bytes::<PieceId, u64>(entries) + pm::map_bytes::<u64, Entry>(entries) + pm::map_bytes::<u64, u128>(texts)
 }
 
-/// The bytes of the map of the hours of `Tables::with_hours(_, hours)`, an upper bound (D249).
+/// The bytes of the map of the hours of the tables of a load with `hours` hours (as `hour_bytes`).
 pub(crate) fn hours_bytes(hours: usize) -> usize {
-    table_bytes(hours, size_of::<(i64, Hour)>())
+    pm::map_bytes::<i64, Hour>(hours)
 }
 
 /// The tables of a trace that shares (3.4).
@@ -182,55 +184,39 @@ impl Tables {
     }
 
     /// Gate 3d (D247, load.rs): an hour that has a live document gets a table (empty when its texts are whole). Never
-    /// PLAIN: the load does not make an hour PLAIN (D280). The tables of a load are unmetered until published.
-    pub fn hour(&mut self, hour: i64) {
-        if !self.hours.contains_key(&hour) {
-            let t = Table::new(self.hours.lease_mut().account());
-            self.hours.insert(hour, Hour::Table(t), Why::Load).expect("the tables of a load are unmetered until they are published");
+    /// PLAIN: the load does not make an hour PLAIN (D280). False: no room for the hour (a load made room for each of
+    /// its hours: only an hour that the first pass did not count asks for more).
+    pub fn hour(&mut self, hour: i64) -> bool {
+        if self.hours.contains_key(&hour) {
+            return true;
         }
+        let t = Table::new(self.hours.account());
+        self.hours.insert(hour, Hour::Table(t), Why::Load).is_ok()
     }
 
-    /// Gate 3d: the tables of a load, with room for `hours` hours (`reserve` each). Unmetered: the load counts them
-    /// (D249); `attach` charges them to W when they are published.
-    pub fn with_hours(limit: usize, hours: usize) -> Tables {
-        let hours = BMap::with_room(pm::unmetered(), hours, Why::Load).expect("unmetered");
+    /// Gate 3d, gate 6 (D-g6-2): the bytes of the tables of a load whose hours have these (entries, texts): the map
+    /// of the hours and the three maps of each (`hours_bytes`, `hour_bytes`).
+    pub fn load_bytes(hours: impl ExactSizeIterator<Item = (usize, usize)>) -> usize {
+        hours_bytes(hours.len()) + hours.map(|(e, t)| hour_bytes(e, t)).sum::<usize>()
+    }
+
+    /// Gate 3d, gate 6 (D-g6-2): the tables of a load, with room for exactly the hours, entries and texts that its
+    /// first pass counted, so no table grows while the load learns. Every hour with a live document gets a table
+    /// (D280). `own`: a lease of exactly `load_bytes` of these hours, on the account that holds the tables (W, or
+    /// the account of a test): each map takes its part BEFORE it is made, and pays for itself from then on, as the
+    /// tables a writer makes. Call it in the writer's phase: the blocks are W's.
+    pub fn of_load(limit: usize, counts: impl ExactSizeIterator<Item = (i64, usize, usize)>, mut own: Lease) -> Tables {
+        let mut hours = BMap::with_room_paid(counts.len(), own.split(hours_bytes(counts.len())));
+        for (hour, entries, texts) in counts {
+            let t = Table {
+                by_id: BMap::with_room_paid(entries, own.split(pm::map_bytes::<PieceId, u64>(entries))),
+                entries: BMap::with_room_paid(entries, own.split(pm::map_bytes::<u64, Entry>(entries))),
+                texts: BMap::with_room_paid(texts, own.split(pm::map_bytes::<u64, u128>(texts))),
+            };
+            hours.insert_forced(hour, Hour::Table(t)); // into room made above: no growth, nothing forced
+        }
+        debug_assert_eq!(own.bytes(), 0, "the lease of the tables of a load is exactly their bytes");
         Tables { hours, entries: 0, stop: None, limit }
-    }
-
-    /// Gate 3d: the table of `hour`, with room for `entries` entries and `texts` texts: the load knows them before it
-    /// learns, so no table grows while it does (`hour_bytes`). Every hour with a live document gets one (D280).
-    pub fn reserve(&mut self, hour: i64, entries: usize, texts: usize) {
-        let a = pm::unmetered();
-        let t = Table {
-            by_id: BMap::with_room(a, entries, Why::Load).expect("unmetered"),
-            entries: BMap::with_room(a, entries, Why::Load).expect("unmetered"),
-            texts: BMap::with_room(a, texts, Why::Load).expect("unmetered"),
-        };
-        self.hours.insert_forced(hour, Hour::Table(t));
-    }
-
-    /// Gate 6: the bytes of these tables (every map) move into W from `window`, a lease of W that the store took
-    /// before the load (`budget::RELOAD_BYTES`): the window grows when it is short (refused: nothing changes, and the
-    /// window goes back), each map takes its part, and the rest goes back. The bytes are never in neither account:
-    /// the maps were unmetered (the load counted them, D249) and are charged before the window is given back.
-    pub fn attach(&mut self, mut window: Lease) -> Result<(), Refused> {
-        let need = self.charged();
-        if window.bytes() < need {
-            window.grow(need - window.bytes(), Why::Load)?;
-        }
-        let mut give = |m: &mut Lease| {
-            let mine = window.split(m.bytes());
-            *m = mine; // the old lease drops: its bytes go back to the unmetered account
-        };
-        give(self.hours.lease_mut());
-        for h in self.hours.values_mut() {
-            if let Hour::Table(t) = h {
-                give(t.by_id.lease_mut());
-                give(t.entries.lease_mut());
-                give(t.texts.lease_mut());
-            }
-        }
-        Ok(())
     }
 
     /// The bytes charged for these tables (their leases): every map, by the room it was made with.
@@ -238,33 +224,32 @@ impl Tables {
         self.hours.bytes() + self.hours.values().map(|h| if let Hour::Table(t) = h { t.charged() } else { 0 }).sum::<usize>()
     }
 
-    /// The bytes it holds, an upper bound by capacity (`load::table_bytes`; D249).
+    /// The bytes it holds, an upper bound (D249): what its maps are charged (one rule, `hour_bytes`).
     pub fn bytes(&self) -> usize {
-        let hour = |h: &Hour| match h {
-            Hour::Table(t) => {
-                table_bytes(t.by_id.capacity(), size_of::<(PieceId, u64)>())
-                    + table_bytes(t.entries.capacity(), size_of::<(u64, Entry)>())
-                    + table_bytes(t.texts.capacity(), size_of::<(u64, u128)>())
-            }
-            Hour::Plain => 0,
-        };
-        hours_bytes(self.hours.capacity()) + self.hours.values().map(hour).sum::<usize>()
+        self.charged()
     }
 
     /// Gate 3d: the entry of an own piece of a committed document, learned from the index (`at` none: the hash is
     /// trusted, 3.3). `by_id` keeps the lowest live own number of an identity. False: the number has an entry already
     /// (two live owners: a doubt).
     pub fn learn(&mut self, hour: i64, number: u64, id: PieceId, glued: bool) -> bool {
-        self.hour(hour);
-        let Some(Hour::Table(t)) = self.hours.get_mut(&hour) else { unreachable!("made above") };
+        if !self.hour(hour) {
+            return false;
+        }
+        let Some(Hour::Table(t)) = self.hours.get_mut(&hour) else { return false }; // a PLAIN hour: never in a load
         if t.entries.contains_key(&number) {
             return false;
         }
-        t.entries.insert(number, Entry { id, pointed: false, glued, at: None }, Why::Load).expect("the tables of a load are unmetered");
+        // Room for both maps before either changes. A load made the room (`of_load`): nothing is asked here. An
+        // entry that the first pass did not count asks W; refused: a doubt, like every count that does not agree.
+        if t.entries.room(1, Why::Load).is_err() || (!t.by_id.contains_key(&id) && t.by_id.room(1, Why::Load).is_err()) {
+            return false;
+        }
+        t.entries.insert(number, Entry { id, pointed: false, glued, at: None }, Why::Load).expect("room was made");
         match t.by_id.get_mut(&id) {
             Some(n) => *n = (*n).min(number),
             None => {
-                t.by_id.insert(id, number, Why::Load).expect("the tables of a load are unmetered");
+                t.by_id.insert(id, number, Why::Load).expect("room was made");
             }
         }
         self.entries += 1;
@@ -287,10 +272,12 @@ impl Tables {
         }
     }
 
-    /// Gate 3d: the hash of a text with own pieces (3.6), by its first own number.
-    pub fn learn_text(&mut self, hour: i64, first: u64, hash: u128) {
-        if let Some(Hour::Table(t)) = self.hours.get_mut(&hour) {
-            t.texts.insert(first, hash, Why::Load).expect("the tables of a load are unmetered");
+    /// Gate 3d: the hash of a text with own pieces (3.6), by its first own number. False: no room for it (a text
+    /// that the first pass of the load did not count, and W has no room: a doubt).
+    pub fn learn_text(&mut self, hour: i64, first: u64, hash: u128) -> bool {
+        match self.hours.get_mut(&hour) {
+            Some(Hour::Table(t)) => t.texts.insert(first, hash, Why::Load).is_ok(),
+            _ => true,
         }
     }
 
@@ -950,19 +937,19 @@ mod tests {
 
     /// A word cache of a writer with the default limits (W, the words inside it).
     fn bw() -> BatchWords {
-        BatchWords::new(Budget::new())
+        BatchWords::new(Budget::new(budget::RELOAD_BYTES))
     }
 
     /// D249 quotes these sizes. A load counts its tables by `size_of` (`hour_bytes`, `Tables::bytes`), so a change of
     /// them is counted; this keeps the numbers of the doc true, and `table_bytes` an upper bound of a table that
-    /// `reserve` makes (the counting allocator of `store::tests` checks it on whole loads).
+    /// `of_load` makes (the counting allocator of `store::tests` checks it on whole loads).
     #[test]
     fn the_layout_of_a_table() {
         let sizes = [size_of::<PieceId>(), size_of::<Entry>(), size_of::<(u64, Entry)>(), size_of::<(PieceId, u64)>(), size_of::<(u64, u128)>()];
         assert_eq!(sizes, [32, 80, 96, 48, 32], "PieceId, Entry, the pairs of entries, by_id, texts: update D249");
         for n in [0, 1, 3, 7, 8, 14, 15, 16, 28, 29, 1_000, 65_536] {
             let m: HashMap<u64, Entry> = HashMap::with_capacity(n);
-            assert!(m.capacity() >= n && table_bytes(m.capacity(), size_of::<(u64, Entry)>()) == table_bytes(n, size_of::<(u64, Entry)>()), "{n}: room {}", m.capacity());
+            assert!(m.capacity() >= n && pm::table_bytes(m.capacity(), size_of::<(u64, Entry)>()) == pm::table_bytes(n, size_of::<(u64, Entry)>()), "{n}: room {}", m.capacity());
         }
     }
 

@@ -792,6 +792,187 @@ fn a_kept_text_keeps_the_seam_between_two_texts() -> Result<()> {
     Ok(())
 }
 
+/// Gate 6 integration (D-g6-4): a load reserves what it needs, as it needs it (step 3's lease in the reload
+/// sublimit), never a fixed part of W. A store whose W is far under the sublimit of 32 MiB still loads a trace and
+/// shares with it (failing first: step 2 took 32 MiB of W before each load, so with W at 4 MiB every load was refused
+/// for room: loaded 0, refused 1).
+#[test]
+fn a_store_with_a_small_w_still_loads() -> Result<()> {
+    let _one = one();
+    let (d, dc) = (dir("small-w"), dir("small-w-control"));
+    for (dir, pieces) in [(&d, true), (&dc, false)] {
+        let st = Store::open(dir, manual(pieces))?;
+        st.write(chat("t", 1_000, 8, 120))?;
+        st.commit()?;
+        st.close()?;
+    }
+    pm::set_test_limit("writer", Some(4 << 20));
+    let opened = open(&d, manual(true));
+    pm::set_test_limit("writer", None);
+    let (st, accounts) = opened?;
+    let [w, _] = accounts.expect("a writer with gate 6 has its accounts");
+    assert_eq!(w.limit(), 4 << 20);
+    // The ninth call of the chat: the history of the eight and a new message.
+    let next = chat("t", 1_000, 9, 120).pop().expect("nine calls");
+    mark();
+    st.upsert(vec![next.clone()])?;
+    st.commit()?;
+    let (s, c, acc) = (seen(), testing::piece_counts(&st), testing::reload_accounts(&st));
+    eprintln!("a small W: loaded {}, refused {} (limit) {} (doubt), pointer pieces {}; W now {} at the most {} of {}, the reload sublimit at the most {}", c[24], c[25], c[26], c[3], acc[0], acc[1], w.limit(), acc[3]);
+    assert_eq!((c[24], c[25], c[26]), (1, 0, 0), "the trace loaded its tables with W at 4 MiB");
+    assert!(c[3] > 0, "and the next text points into them: {c:?}");
+    assert_eq!(testing::budget_counts(&st)[6], 0, "no load refused for room");
+    assert!(acc[1] <= w.limit() && acc[3] > 0 && acc[2] == 0, "{acc:?}");
+    assert!(s.over[WRITER] <= 0 && w.late() == 0, "{} bytes over the reservation, {} late charges", s.over[WRITER], w.late());
+    let control = Store::open(&dc, manual(false))?;
+    control.upsert(vec![next])?;
+    control.commit()?;
+    invariants::check(&st).map_err(Error::InvalidQuery)?;
+    same_reads("a small W", &reads(&st)?, &reads(&control)?);
+    st.close()?;
+    control.close()?;
+    std::fs::remove_dir_all(&d)?;
+    std::fs::remove_dir_all(&dc)?;
+    Ok(())
+}
+
+/// A span with long strings in its facts (name, model, user, session: 4 x `n` bytes) and no long text.
+fn fat(trace: &str, id: &str, at: i64, n: usize) -> Span {
+    let mut s = sp(trace, id, at, "", "");
+    let pad = |tag: &str| format!("{tag}-{id}-{}", "x".repeat(n));
+    (s.name, s.model, s.user_id, s.session_id) = (pad("name"), Some(pad("model")), Some(pad("user")), Some(pad("session")));
+    s
+}
+
+/// Gate 6 integration (D-g6-3): ONE owner of what a load publishes. Its tables are in W once, paid by their own maps
+/// from their birth; its facts are the cache's, outside W, as every cached fact is (`trace_cache_spans` bounds them).
+/// Failing first on the join of steps 2 and 3 as they were: two accounts named W, the tables charged in both (by
+/// their maps in one, in the lease of the facts in the other) and the facts in the second only; and the blocks of
+/// the tables had the tag of the load, so no check compared them with W.
+///
+/// The trace: 200 spans with 2,000 bytes of strings each (400,000 bytes of facts at least) and a chat of 10 calls
+/// (the tables: a few hundred entries).
+#[test]
+fn the_tables_of_a_load_are_in_w_once_and_its_facts_are_not() -> Result<()> {
+    let _one = one();
+    let d = dir("one-owner");
+    let st = Store::open(&d, manual(true))?;
+    st.write((0..200).map(|i| fat("t", &format!("f{i:03}"), 500 + i, 500)).collect::<Vec<_>>())?;
+    st.write(chat("t", 1_000, 10, 120))?;
+    st.commit()?;
+    st.close()?;
+    let (st, accounts) = open(&d, manual(true))?;
+    let [w, words] = accounts.expect("a writer with gate 6 has its accounts");
+    let before = mark();
+    // A short text: nothing is planned, so the load is all that asks W in this commit.
+    st.upsert(vec![sp("t", "new", 5_000, "a short text", "")])?;
+    st.commit()?;
+    let (s, c, acc) = (seen(), testing::piece_counts(&st), testing::reload_accounts(&st));
+    // The blocks of the phase `Writer` in use now are the tables (the word cache and the plans went with the batch).
+    let tables = s.ph_live[WRITER] - before.ph_live[WRITER];
+    eprintln!("one owner: loaded {}; W holds {} bytes (at the most {}), the blocks of its tables are {tables} bytes; the reload sublimit holds {} (at the most {})", c[24], acc[0], acc[1], acc[2], acc[3]);
+    assert_eq!((c[24], c[25], c[26]), (1, 0, 0), "one load: {c:?}");
+    assert_eq!(acc[0], w.reserved(), "one account W: the store's and the one its tables pay");
+    assert_eq!((acc[2], words.reserved()), (0, 0), "the load is over and the batch is done: only the tables are left in W");
+    assert!(tables > 0 && w.reserved() as isize >= tables, "W pays for every block of the tables: {} for {tables}", w.reserved());
+    assert!((w.reserved() as isize) <= 2 * tables + (64 << 10), "W holds the tables once, and no fact: {} bytes for tables of {tables}", w.reserved());
+    assert!(w.reserved() < 200_000, "the facts (400,000 bytes of strings at least) are not in W: it holds {}", w.reserved());
+    assert!(acc[3] >= 400_000, "the load held the facts in its lease while it made them: at the most {}", acc[3]);
+    assert!(s.over[WRITER] <= 0 && w.late() + w.forced() == 0, "{} bytes of the phase Writer over W's reservation", s.over[WRITER]);
+    // The cache forgets the trace: W gives back all it held for it.
+    st.delete_traces(&DeleteTraces::TraceIds(vec!["t".into()]))?;
+    st.commit()?;
+    assert_eq!(testing::reload_accounts(&st)[0], 0, "a deleted trace leaves nothing in W");
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
+/// A copy of a closed store folder.
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        if e.file_type()?.is_dir() {
+            copy_dir(&e.path(), &to.join(e.file_name()))?;
+        } else {
+            std::fs::copy(e.path(), to.join(e.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Gate 6 integration (D-g6-1): a load is refused whole or published whole. W refuses every admission from its k-th
+/// on, for every k up to one more than a load asks for (each time on a fresh copy of the same store, so each load
+/// asks the same): under each, the load is refused for room and leaves nothing (W and the sublimit at 0), and with k
+/// one more than the load's admissions it is published though W admits nothing more: the handoff of its tables and
+/// the publication ask no account. Every admission of W came through the reload sublimit (a move that asks W again,
+/// as the first interface's `move_to`, is one admission of W more). The reads are the control's every time.
+#[test]
+fn a_load_is_refused_whole_or_published_whole_at_every_refusal_of_w() -> Result<()> {
+    let _one = one();
+    let (base, dc) = (dir("handoff-sweep-base"), dir("handoff-sweep-control"));
+    for (dir, pieces) in [(&base, true), (&dc, false)] {
+        let st = Store::open(dir, manual(pieces))?;
+        st.write(chat("t", 1_000, 8, 120))?;
+        st.commit()?;
+        st.close()?;
+    }
+    // One write of a short text to the trace: nothing is planned, so the load is all that asks W.
+    let new = sp("t", "new", 9_000, "a short text", "");
+    let control = Store::open(&dc, manual(false))?;
+    control.upsert(vec![new.clone()])?;
+    control.commit()?;
+    let want = reads(&control)?;
+    control.close()?;
+    std::fs::remove_dir_all(&dc)?;
+    // `at`: W refuses every admission from this one on (0: none). Returns [loaded, refused for a limit], the
+    // admissions granted by W and by the sublimit, and what W and the sublimit hold after the commit.
+    let step = |at: u64| -> Result<([u64; 2], [u64; 2], [usize; 4])> {
+        let d = dir("handoff-sweep");
+        copy_dir(&base, &d)?;
+        pm::capture(true);
+        let st = Store::open(&d, manual(true));
+        let made = pm::captured();
+        pm::capture(false);
+        let st = st?;
+        let account = |name: &str| made.iter().find(|a| a.name() == name).cloned().expect("a writer with gate 6 has its accounts");
+        let (w, reload) = (account("writer"), account("reload"));
+        if at > 0 {
+            w.refuse_from_now(at, 0);
+        }
+        st.upsert(vec![new.clone()])?;
+        st.commit()?;
+        let (c, acc) = (testing::piece_counts(&st), testing::reload_accounts(&st));
+        assert_eq!(c[26], 0, "refusal from {at}: no doubt");
+        assert_eq!(w.late() + w.forced(), 0, "refusal from {at}: a charge after its allocation, or past the limit");
+        invariants::check(&st).map_err(Error::InvalidQuery)?;
+        same_reads(&format!("refusal from {at}"), &reads(&st)?, &want);
+        let granted = [w.granted(), reload.granted()];
+        st.close()?;
+        assert_eq!(w.reserved(), 0, "refusal from {at}: every byte of W went back when the store closed");
+        std::fs::remove_dir_all(&d)?;
+        Ok(([c[24], c[25]], granted, acc))
+    };
+    let (free, [asked, in_sublimit], held) = step(0)?;
+    assert_eq!(free, [1, 0], "with room the trace loads");
+    assert!(asked > 3 && held[0] > 0 && held[2] == 0, "a load asks W as it needs: {asked} admissions; W keeps its tables ({held:?})");
+    assert_eq!(asked, in_sublimit, "every admission of W came through the reload sublimit: the handoff and the publication asked W for nothing");
+    for k in 1..=asked + 1 {
+        let (got, [granted, _], held) = step(k)?;
+        if k <= asked {
+            assert_eq!(got, [0, 1], "W refuses from its admission {k} of {asked}: the load is refused for room");
+            assert_eq!((held[0], held[2], granted), (0, 0, k - 1), "a refused load leaves nothing in W or its sublimit (refusal from {k})");
+        } else {
+            assert_eq!(got, [1, 0], "W admitted all {asked} the load asked for and nothing after: published whole");
+            assert!(granted == asked && held[0] > 0 && held[2] == 0, "{granted} admissions, {held:?}");
+        }
+    }
+    eprintln!("a load asks W {asked} times, every time through its sublimit; refused whole at each of them, published whole with W closed after the last");
+    std::fs::remove_dir_all(&base)?;
+    Ok(())
+}
+
 /// A span line of the data sets (`bench/magpie/src/main.rs`, `In`).
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

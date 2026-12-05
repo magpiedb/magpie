@@ -14,6 +14,16 @@
 //!
 //! The counters are of the whole process: a test file that asserts on them runs its cases one after the other, in
 //! one test function.
+//!
+//! THE LOADS (gate 6 step 3, joined here at the integration: ONE recorder and ONE tag for all gate 6 tests). A block
+//! of the phase `Load` belongs to ONE load: the one its thread ran when it made the block (`magpiedb::load_probe`: the
+//! number of the load and its step). The phase as a whole is not compared with its reservation: the facts of a
+//! published load live on in the cache, outside every account, with the tag of a load that is over. Instead, at each
+//! allocation of a load, the bytes THAT load holds are compared with what it has reserved at that moment
+//! (`load_probe::reserved`: its lease in the reload sublimit): `loads::seen` keeps the most a load went over. The
+//! tables of a load are not its blocks: they are made in the phase `Writer`, paid by W itself from their birth.
+//! Allocations of the C library of zstd (its context) are not seen here: a load reserves them by a number from the
+//! source. One load is measured at a time (the tests that measure take one lock).
 
 #![allow(dead_code)]
 
@@ -45,6 +55,100 @@ static TH_ND_PEAK: [AtomicIsize; KINDS] = [const { AtomicIsize::new(0) }; KINDS]
 static TH_D_LIVE: [AtomicIsize; KINDS] = [const { AtomicIsize::new(0) }; KINDS];
 static TH_D_PEAK: [AtomicIsize; KINDS] = [const { AtomicIsize::new(0) }; KINDS];
 const DOCS: usize = magpiedb::piece_memory::Phase::Docs as usize;
+const LOAD: usize = magpiedb::piece_memory::Phase::Load as usize;
+
+/// The load measured now (its number, 0: none), what it holds, its peak, the most it held over what it had
+/// reserved, the step of that, the most it reserved; and of all loads since `loads::reset`: their count and the
+/// same four.
+static L_GEN: AtomicU64 = AtomicU64::new(0);
+static L_LIVE: AtomicIsize = AtomicIsize::new(0);
+static L_PEAK: AtomicIsize = AtomicIsize::new(0);
+static L_OVER: AtomicIsize = AtomicIsize::new(isize::MIN);
+static L_OVER_STEP: AtomicU64 = AtomicU64::new(0);
+static L_RESERVED: AtomicUsize = AtomicUsize::new(0);
+static LOADS: AtomicU64 = AtomicU64::new(0);
+static ALL_PEAK: AtomicIsize = AtomicIsize::new(0);
+static ALL_OVER: AtomicIsize = AtomicIsize::new(isize::MIN);
+static ALL_OVER_STEP: AtomicU64 = AtomicU64::new(0);
+static ALL_RESERVED: AtomicUsize = AtomicUsize::new(0);
+
+fn fold() {
+    if L_GEN.load(Relaxed) == 0 {
+        return;
+    }
+    LOADS.fetch_add(1, Relaxed);
+    ALL_PEAK.fetch_max(L_PEAK.load(Relaxed), Relaxed);
+    let over = L_OVER.load(Relaxed);
+    if over > ALL_OVER.load(Relaxed) {
+        ALL_OVER.store(over, Relaxed);
+        ALL_OVER_STEP.store(L_OVER_STEP.load(Relaxed), Relaxed);
+    }
+    ALL_RESERVED.fetch_max(L_RESERVED.load(Relaxed), Relaxed);
+}
+
+/// A block of `n` bytes of the load `gen` was made (n > 0) or freed (n < 0).
+fn count_load(n: isize, gen: u64) {
+    if n < 0 {
+        if gen == L_GEN.load(Relaxed) {
+            L_LIVE.fetch_add(n, Relaxed);
+        }
+        return;
+    }
+    if L_GEN.load(Relaxed) != gen {
+        fold();
+        L_GEN.store(gen, Relaxed);
+        L_LIVE.store(0, Relaxed);
+        L_PEAK.store(0, Relaxed);
+        L_OVER.store(isize::MIN, Relaxed);
+        L_RESERVED.store(0, Relaxed);
+    }
+    let live = L_LIVE.fetch_add(n, Relaxed) + n;
+    L_PEAK.fetch_max(live, Relaxed);
+    let reserved = magpiedb::load_probe::reserved();
+    L_RESERVED.fetch_max(reserved, Relaxed);
+    let over = live - reserved as isize;
+    if over > L_OVER.load(Relaxed) {
+        L_OVER.store(over, Relaxed);
+        L_OVER_STEP.store(magpiedb::load_probe::current() & 0xff, Relaxed);
+    }
+}
+
+/// What the loads did (see the head of this file).
+pub mod loads {
+    use super::*;
+
+    /// What the loads since the last `reset` did.
+    #[derive(Debug, Clone, Copy)]
+    pub struct Seen {
+        pub loads: u64,
+        /// The most one load held at once (its own blocks).
+        pub peak: isize,
+        /// The most one load held over what it had reserved at that moment (<= 0: never over), and the step
+        /// (`load.rs`: 1 open, 2 first pass, 3 second pass, 4 identities, 5 recipes, 6 publication).
+        pub over: isize,
+        pub over_phase: u64,
+        /// The most one load had reserved in its lease.
+        pub reserved: usize,
+    }
+
+    pub fn reset() {
+        L_GEN.store(0, Relaxed);
+        for a in [&L_LIVE, &L_PEAK, &ALL_PEAK] {
+            a.store(0, Relaxed);
+        }
+        L_OVER.store(isize::MIN, Relaxed);
+        ALL_OVER.store(isize::MIN, Relaxed);
+        L_RESERVED.store(0, Relaxed);
+        ALL_RESERVED.store(0, Relaxed);
+        LOADS.store(0, Relaxed);
+    }
+
+    pub fn seen() -> Seen {
+        fold();
+        L_GEN.store(0, Relaxed);
+        Seen { loads: LOADS.load(Relaxed), peak: ALL_PEAK.load(Relaxed), over: ALL_OVER.load(Relaxed), over_phase: ALL_OVER_STEP.load(Relaxed), reserved: ALL_RESERVED.load(Relaxed) }
+    }
+}
 
 thread_local! {
     /// The kind of this thread, once its name is known (0xff: not yet).
@@ -77,7 +181,10 @@ fn offset(align: usize) -> usize {
 }
 
 fn count(n: isize, tag: usize) {
-    let (ph, th) = (tag & 0xff, tag >> 8);
+    let (ph, th) = (tag & 0xff, tag >> 8 & 0xff);
+    if ph == LOAD && tag >> 16 != 0 {
+        count_load(n, (tag >> 16) as u64);
+    }
     let tl = TH_LIVE[th].fetch_add(n, Relaxed) + n;
     if n > 0 {
         TH_PEAK[th].fetch_max(tl, Relaxed);
@@ -94,19 +201,22 @@ fn count(n: isize, tag: usize) {
         PH_PEAK[ph].fetch_max(pl, Relaxed);
         ALLOCS[ph].fetch_add(1, Relaxed);
         BIGGEST[ph].fetch_max(n as usize, Relaxed);
-        if ph != 0 {
+        if ph != 0 && ph != LOAD {
             OVER[ph].fetch_max(pl - reserved_in(ph as u8) as isize, Relaxed);
         }
-    } else if ph != 0 {
+    } else if ph != 0 && ph != LOAD {
         // A free: the block was still in use until now, so its bytes must still be reserved (a charge given back
         // before its buffer was freed shows here).
         OVER[ph].fetch_max(pl - n - reserved_in(ph as u8) as isize, Relaxed);
     }
 }
 
-/// The tag of a new block: the phase of the thread (low byte) and the kind of the thread.
+/// The tag of a new block: the phase of the thread (low byte), the kind of the thread, and for a block of the phase
+/// `Load` the number of the load its thread runs.
 fn tag() -> usize {
-    (magpiedb::piece_memory::phase() as usize).min(PHASES - 1) | kind() << 8
+    let ph = (magpiedb::piece_memory::phase() as usize).min(PHASES - 1);
+    let load = if ph == LOAD { (magpiedb::load_probe::current() >> 8) as usize } else { 0 };
+    ph | kind() << 8 | load << 16
 }
 
 impl Recorder {
@@ -143,10 +253,13 @@ unsafe impl GlobalAlloc for Recorder {
         }
     }
     /// A new block (of the phase of the old one), a copy, the old block freed: both count for a moment, as they may
-    /// in the system's allocator.
+    /// in the system's allocator. A block of a LOAD that grows is a block of what its thread does now: of the load
+    /// it runs, or, after the load ended, of no load (a published load leaves its facts to the cache, D-g6-3: a
+    /// later write that makes them grow is not that load, and its lease is gone).
     unsafe fn realloc(&self, p: *mut u8, l: Layout, new_size: usize) -> *mut u8 {
         unsafe {
-            let tag = (p.sub(8) as *const usize).read();
+            let old = (p.sub(8) as *const usize).read();
+            let tag = if old & 0xff == LOAD { tag() } else { old };
             let q = self.make(Layout::from_size_align_unchecked(new_size, l.align()), tag, false);
             if !q.is_null() {
                 std::ptr::copy_nonoverlapping(p, q, l.size().min(new_size));
