@@ -384,6 +384,12 @@ const throwsAny = f => { try { f(); return false; } catch { return true; } };
 // RB3: a gate that accepts no evidence is no gate.
 {
   const cut = (f, h = 'sqlite', c = ctx()) => { const r = valid(h); f(r); return codesOf(r, h, c); };
+  // OO (2026-12-05): the open-source build of OpenObserve v1.2.0 has no streaming_aggregation_enabled in its config answer
+  // (enterprise only): null with build_type opensource passes with the counters and the env; any other build, or true, is refused.
+  const oo = server => cut(r => { r.caches_checked.server = server; }, 'openobserve').includes('NO_CACHE_EVIDENCE');
+  expect(!oo({ streaming_aggregation_enabled: null, build_type: 'opensource' }), '[red on 439afa3] OO: an open-source build without the switch in its answer passes on its counters and env');
+  expect(oo({ streaming_aggregation_enabled: null, build_type: 'enterprise' }) && oo({ streaming_aggregation_enabled: true, build_type: 'opensource' }) && oo({}),
+    'CONTROL OO: no switch in an enterprise build, a switch that is on, or no record: refused');
   expect(cut(r => { r.caches_checked.counters_before_queries = {}; r.caches_checked.counters_after_queries = {}; delete r.caches_checked.container_env; }, 'openobserve').includes('NO_CACHE_EVIDENCE'),
     '[red on 3d3475f] RB3: OpenObserve cache evidence of EMPTY counter objects and no container env is refused');
   expect(cut(r => { delete r.caches_checked.events_after_queries.QueryCacheHits; }, 'clickhouse').includes('NO_CACHE_EVIDENCE'), 'CONTROL RB3: ClickHouse evidence without one of its four cache events is refused');

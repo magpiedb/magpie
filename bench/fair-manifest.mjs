@@ -150,7 +150,9 @@ export const CACHE_EVIDENCE = {
     && c.counters_after_queries?.request_cache_hits === c.counters_before_queries.request_cache_hits
     && c.counters_after_queries?.query_cache_hits === c.counters_before_queries.query_cache_hits,
   doris: c => keys(c, ['enable_sql_cache', 'enable_query_cache', 'enable_condition_cache', 'enable_inverted_index_query_cache'], isFalse),
-  openobserve: c => c?.server?.streaming_aggregation_enabled === false
+  // the server's switch where the build has it; an open-source build has no such field (enterprise only at v1.2.0), and
+  // then the counters (0 before and after the queries) and the env are the evidence (bench/openobserve/run.mjs)
+  openobserve: c => (c?.server?.streaming_aggregation_enabled === false || (c?.server?.streaming_aggregation_enabled === null && c?.server?.build_type === 'opensource'))
     && ['counters_before_queries', 'counters_after_queries'].every(k => keys(c?.[k], ['result_cache_items', 'aggregation_cache_items', 'inverted_index_result_cache_files'], is0))
     && keys(c?.container_env, ['ZO_RESULT_CACHE_ENABLED', 'ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED', 'ZO_FEATURE_QUERY_STREAMING_AGGS'], isFalse),
 };
