@@ -41,6 +41,10 @@ pub enum Phase {
     Read = 3,
     /// The fallback scan (account S).
     Scan = 4,
+    /// The documents the writer thread makes of the texts of its spans (`Fields::put_texts`): outside W, and handed
+    /// to Tantivy's queue, which frees them when it has indexed them (with pieces off the caller's thread makes
+    /// them). No account: the mark lets a test allocator tell them from the pieces' own bytes (gate 6, F69).
+    Docs = 5,
     /// The tests of this module.
     Test = 7,
 }

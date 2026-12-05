@@ -1945,10 +1945,14 @@ impl Writer {
                             testing::PIECES_DONE[i].fetch_add(*n, Relaxed);
                         }
                         let texts: [Option<(&str, Option<&Planned>)>; 2] = std::array::from_fn(|w| self.batch_texts[k][w].as_deref().map(|t| (t, plans[w].as_ref())));
+                        // The document is made in its own phase (a mark for the tests' allocator, F69): it goes to
+                        // Tantivy's queue, and its bytes are not the pieces'.
+                        let _docs = crate::piece_memory::enter(crate::piece_memory::Phase::Docs);
                         if texts.iter().any(Option::is_some) {
                             doc = self.fields.put_texts(doc, texts);
                         }
                         doc.add_u64(self.fields.trace_num, p.num);
+                        drop(_docs);
                         fact.pieces = Some(Box::new(std::array::from_fn(|w| plans[w].as_ref().map_or((0, 0), |pl| pl.own))));
                     }
                     p.facts.push(fact, self.big_from);
