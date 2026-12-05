@@ -1,5 +1,9 @@
 //! Stress tests for magpiedb. See the subcommands in `main`. Each prints one JSON line and writes
 //! `results/stress-<name>.json`. Stores live in `stress/work/` and are deleted after each run.
+//! Gate 6 (bench/gate6): `--work-dir <new dir>` puts the store of a run in a fresh folder that the run makes (it
+//! refuses one that exists, and deletes only that folder at the end), and `--out <file>` writes the result there in
+//! place of `results/`. `--workload plain|long-texts|repeated-history` picks the generated texts apart from
+//! `--pieces` (the engine option): see `Workload`.
 use magpiedb::*;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -82,8 +86,11 @@ fn peak_rss() -> u64 {
     if cfg!(target_os = "macos") { u.ru_maxrss as u64 } else { u.ru_maxrss as u64 * 1024 }
 }
 fn free_disk() -> u64 {
+    free_disk_at(&root())
+}
+fn free_disk_at(p: &Path) -> u64 {
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-    let p = std::ffi::CString::new(root().to_str().unwrap()).unwrap();
+    let p = std::ffi::CString::new(p.to_str().unwrap()).unwrap();
     unsafe { libc::statvfs(p.as_ptr(), &mut s) };
     s.f_bavail as u64 * s.f_frsize as u64
 }
@@ -156,6 +163,66 @@ fn pieces() -> bool {
     *PIECES.get_or_init(|| std::env::args().any(|a| a == "--pieces"))
 }
 
+/// The texts a run generates, chosen apart from the engine option `--pieces` (gate 6: the same bytes with pieces off
+/// and on). `--workload <name>`; without it a run keeps its old texts: `long-texts` when `--pieces` is given to
+/// `crash`, `updates` or `soak` (and their children), `plain` otherwise, so an old command makes the same data.
+///   plain             the texts of the runs before gate 6 without `--pieces` (F35 for `bigtrace`)
+///   long-texts        the long texts that `--pieces` made before (`span` 8 times longer, `gen_span` texts cut in pieces)
+///   repeated-history  each span also sends the history of its trace again (an agent that sends its whole message list):
+///                     `span`: the texts of the earlier spans of its trace; `gen_span`: the last 3 messages of its trace;
+///                     `big_span`: the message of its parent. Long repeats inside one trace and hour: pointers with pieces.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Workload {
+    Plain,
+    LongTexts,
+    RepeatedHistory,
+}
+impl Workload {
+    fn name(self) -> &'static str {
+        match self {
+            Workload::Plain => "plain",
+            Workload::LongTexts => "long-texts",
+            Workload::RepeatedHistory => "repeated-history",
+        }
+    }
+    fn parse(v: &str) -> Option<Workload> {
+        [Workload::Plain, Workload::LongTexts, Workload::RepeatedHistory].into_iter().find(|w| w.name() == v)
+    }
+}
+fn workload() -> Workload {
+    static W: OnceLock<Workload> = OnceLock::new();
+    *W.get_or_init(|| {
+        let a: Vec<String> = std::env::args().collect();
+        match sflag(&a, "--workload") {
+            Some(v) => Workload::parse(v).unwrap_or_else(|| panic!("--workload {v}: unknown (plain, long-texts, repeated-history)")),
+            // child-bigrebuild: the child of `bigtrace-work --rebuild` that opens its store with pieces (its `work_span`
+            // keeps the long input of `gen_span`, so its pointer cases have something to point to).
+            None if pieces() && matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash" | "child-bigrebuild" | "updates" | "soak")) => Workload::LongTexts,
+            None => Workload::Plain,
+        }
+    })
+}
+/// The long texts that `--pieces` made before gate 6 (`Workload::LongTexts`).
+fn long_texts() -> bool {
+    workload() == Workload::LongTexts
+}
+/// The flags a child gets from its parent so that both make the same texts and open their stores the same way.
+fn child_flags() -> Vec<String> {
+    let mut v = vec!["--workload".to_string(), workload().name().to_string()];
+    if pieces() {
+        v.push("--pieces".into());
+    }
+    v
+}
+/// The message `j` of a history: a text of `len` bytes made of `VOCAB` with no word `marker` (`long`).
+/// Without its first word (`u<j>`, a word that is unique to span `j` in `span`), so a history adds no such word.
+fn history_msg(len: usize, j: u64) -> String {
+    let m = long(len, j % 1_000_000, "");
+    let mut m = m.split_once(' ').map_or(m.clone(), |x| x.1.to_string());
+    m.push('\n');
+    m
+}
+
 /// `text` without the word `marker` at its start: the model counts that word (one for each span of `span`).
 fn long(len: usize, seq: u64, tail: &str) -> String {
     text(len, seq, tail).split_off("marker ".len())
@@ -163,7 +230,7 @@ fn long(len: usize, seq: u64, tail: &str) -> String {
 
 /// Span `seq`: 5 spans per trace (t<seq/5>); the first is the root. Input tokens: 100 on the two model spans.
 fn span(seq: u64, bytes: usize, tail: &str) -> Span {
-    let bytes = if pieces() { bytes * 8 } else { bytes };
+    let bytes = if long_texts() { bytes * 8 } else { bytes };
     let (t, k) = (seq / 5, seq % 5);
     let kinds = ["agent_run", "model_generation", "tool_call", "model_generation", "tool_call"];
     let mut s = Span::new(format!("t{t}"), format!("s{seq}"), kinds[k as usize], 1_700_000_000_000 + seq as i64);
@@ -184,6 +251,12 @@ fn span(seq: u64, bytes: usize, tail: &str) -> Span {
         s.error = Some("boom".into());
     }
     s.input = text(bytes, seq, tail);
+    if workload() == Workload::RepeatedHistory {
+        // The texts of the earlier spans of the trace again, before its own (at least 2 KB each: they repeat as pieces).
+        let mut h: String = (t * 5..seq).map(|j| history_msg(bytes.max(2048), j)).collect();
+        h.push_str(&s.input);
+        s.input = h;
+    }
     s.output = "answer alpha beta".into();
     s
 }
@@ -346,20 +419,52 @@ fn writer_counts(st: &Store) -> Value {
 }
 
 fn finish(name: &str, mut v: Value, dir: &Path) -> ! {
-    let _ = fs::remove_dir_all(dir);
+    let _ = fs::remove_dir_all(dir); // `fresh` made it (with `--work-dir`: that new folder, and only it)
     v["name"] = name.into();
     v["peak_rss_mb_parent"] = mb(peak_rss()).into();
     v["peak_footprint_mb_parent"] = mb(peak_foot()).into();
     v["durability"] = dur_name().into();
+    v["workload"] = workload().name().into();
     let line = serde_json::to_string(&v).unwrap();
-    let out = root().join("../results");
-    let _ = fs::create_dir_all(&out);
-    let _ = fs::write(out.join(format!("stress-{name}.json")), serde_json::to_string_pretty(&v).unwrap());
+    let file = match out_file() {
+        Some(f) => f,
+        None => {
+            let out = root().join("../results");
+            let _ = fs::create_dir_all(&out);
+            out.join(format!("stress-{name}.json"))
+        }
+    };
+    if let Err(e) = fs::write(&file, serde_json::to_string_pretty(&v).unwrap()) {
+        eprintln!("cannot write {}: {e}", file.display());
+        std::process::exit(1);
+    }
     println!("{line}");
     std::process::exit(if v["pass"] == true { 0 } else { 1 });
 }
 
+/// `--out <file>` (gate 6): the result file of this run, in place of `results/stress-<name>.json`.
+fn out_file() -> Option<PathBuf> {
+    let a: Vec<String> = std::env::args().collect();
+    sflag(&a, "--out").map(PathBuf::from)
+}
+/// `--work-dir <dir>` (gate 6): the folder of this run's store. It must not exist: the run makes it, and `finish`
+/// deletes it (and only it). Without the flag: `stress/work/<name>`, as before.
+fn work_dir() -> Option<PathBuf> {
+    let a: Vec<String> = std::env::args().collect();
+    sflag(&a, "--work-dir").map(PathBuf::from)
+}
+
 fn fresh(name: &str) -> R<PathBuf> {
+    if let Some(d) = work_dir() {
+        let parent = d.parent().filter(|p| !p.as_os_str().is_empty()).ok_or("--work-dir needs a path with a parent folder")?;
+        if free_disk_at(parent) < 20 << 30 {
+            return Err("less than 20 GB free disk, refusing to run".into());
+        }
+        // create_dir, not create_dir_all: it fails when the folder exists, so a run never takes over (or later
+        // deletes) a folder it did not make.
+        fs::create_dir(&d).map_err(|e| format!("--work-dir {}: {e} (it must be a new folder in a folder that exists)", d.display()))?;
+        return Ok(d);
+    }
     if free_disk() < 20 << 30 {
         return Err("less than 20 GB free disk, refusing to run".into());
     }
@@ -399,14 +504,21 @@ fn gen_span(p: &str, t: u64, i: u32, ended: bool) -> Span {
         s.model = Some("gpt-x".into());
     }
     s.input = format!("start of span {i} in trace {t} alpha beta");
-    if pieces() && h % 3 > 0 {
+    if workload() == Workload::RepeatedHistory && p != "big" {
+        // The last 3 messages of the trace again (an agent that sends its message list), then its own text.
+        // Not for "big" (`big_span` and `work_span` set their own input).
+        let mut hist: String = (i.saturating_sub(3)..i).map(|j| history_msg(1500 + (mix(t, j as u64) % 1000) as usize, mix(t, j as u64))).collect();
+        hist.push_str(&s.input);
+        s.input = hist;
+    }
+    if long_texts() && h % 3 > 0 {
         // long: the start version and the end version of a span both bring a text that is cut
         s.input = long(300 + (h % 5000) as usize, h, &s.input);
     }
     if ended {
         s.ended_at = Some(start + 1 + ((h >> 8) % 5000) as i64);
         s.output = format!("result {h} gamma");
-        if pieces() && h % 5 > 1 {
+        if long_texts() && h % 5 > 1 {
             s.output = long(300 + ((h >> 4) % 4000) as usize, h >> 4, &format!("{} ...\n", s.output));
         }
         s.input_tokens = (h >> 16) % 500;
@@ -1249,9 +1361,7 @@ fn crash(a: &[String]) -> R<()> {
     for i in 0..n {
         let mut cmd = Command::new(exe());
         cmd.args(["child-crash", dir.to_str().unwrap(), &s(pos.0), &s(pos.1)]).stdout(Stdio::piped());
-        if pieces() {
-            cmd.arg("--pieces");
-        }
+        cmd.args(child_flags()); // `--pieces` and the workload: the child makes the same texts and opens the same way
         let place = (rebuild.is_some() && i % 3 > 0).then(|| (i % 3 - 1) as usize);
         if let Some(place) = place {
             cmd.env("STRESS_ABORT_REBUILD", format!("{place}:{}", r.range(1, 8)));
@@ -1761,6 +1871,12 @@ fn big_span(n: u64, i: u64, ended: bool) -> Span {
     let mut s = gen_span("big", n, i as u32, ended);
     let old = s.started_at;
     s.input = text(BIG_INPUT, i, "");
+    if workload() == Workload::RepeatedHistory && i > 0 {
+        // The message of its parent again (each span has up to 4 children), then its own.
+        let mut h = history_msg(BIG_INPUT, (i - 1) / 4);
+        h.push_str(&s.input);
+        s.input = h;
+    }
     s.span_id = format!("s{i:06}");
     s.parent_span_id = (i > 0).then(|| format!("s{:06}", (i - 1) / 4));
     s.started_at = BIG_BASE + (i / 2) as i64;
@@ -1817,12 +1933,19 @@ fn power() -> String {
 
 /// Each step runs in a process of its own, so its peak memory (the kernel's highest `phys_footprint` of the process)
 /// is the cost of that step alone, on a store that was closed and opened again.
-fn bigtrace(_a: &[String]) -> R<()> {
+fn bigtrace(a: &[String]) -> R<()> {
+    // `--sizes 30000,100000` and `--span-mb 30` (the defaults, F35): smaller only for a dry run of a harness, never a
+    // result (the result says which sizes ran).
+    let sizes: Vec<u64> = sflag(a, "--sizes").unwrap_or("30000,100000").split(',').map(|x| x.parse().expect("--sizes: numbers")).collect();
+    let span_mb: u64 = flag(a, "--span-mb", 30);
     let dir = fresh("bigtrace")?;
     let ac = power() == "AC Power";
     let mut pass = true;
     let mut run = |step: &str, d: &Path, n: u64| -> Value {
-        let (mut v, code) = run_child(&["child-bigtrace".into(), step.into(), d.to_str().unwrap().into(), s(n)]);
+        // The child gets `--pieces` and the workload of this run (gate 6): it opens its store and makes its texts the same way.
+        let mut args: Vec<String> = vec!["child-bigtrace".into(), step.into(), d.to_str().unwrap().into(), s(n), "--span-mb".into(), s(span_mb)];
+        args.extend(child_flags());
+        let (mut v, code) = run_child(&args);
         pass &= code == 0 && v["pass"] == true;
         eprintln!("bigtrace {n} {step}: {} ms (a time on this machine now, not a result){}", v["ms"], if v["pass"] == true { "" } else { "  FAILED" });
         match v.as_object_mut() {
@@ -1836,21 +1959,30 @@ fn bigtrace(_a: &[String]) -> R<()> {
         }
     };
     let mut traces = vec![];
-    for n in [30_000u64, 100_000] {
+    let mut pointer_fail = false;
+    for &n in &sizes {
         let d = dir.join(format!("t{n}"));
         let mut r = json!({"spans": n});
         for step in ["write", "open", "list", "pages", "get_span", "get_trace", "summary", "export", "delete"] {
             r[step] = run(step, &d, n);
         }
         let _ = fs::remove_dir_all(&d);
+        // Gate 6: the repeated-history texts with pieces must make pointers, or the case measures nothing of pieces.
+        if pieces() && workload() == Workload::RepeatedHistory && r["write"]["writer_counts"]["pieces"]["texts with a pointer"].as_u64().unwrap_or(0) == 0 {
+            eprintln!("bigtrace {n}: --pieces with --workload repeated-history made no text with a pointer");
+            r["no_pointer_with_pieces"] = true.into();
+            pointer_fail = true;
+        }
         traces.push(r);
     }
     let d = dir.join("span");
-    let mut one = json!({"span_mb": 30});
+    let mut one = json!({"span_mb": span_mb});
     for step in ["span-write", "open", "span-find", "span-get", "span-list", "span-export"] {
         one[step] = run(step, &d, 0);
     }
+    pass &= !pointer_fail;
     let v = json!({"pass": pass, "power": power(), "times_in_file": ac, "batch_spans": BIG_BATCH, "batches_per_commit": BIG_COMMIT_EVERY, "page_rows": BIG_PAGE,
+        "pieces": pieces(), "workload": workload().name(), "sizes": sizes, "default_sizes": sizes == [30_000, 100_000] && span_mb == 30,
         "span_input_bytes": BIG_INPUT,
         "footprint": "footprint_peak_mb: the highest phys_footprint of the step's process (it opens the store, runs the step, checks every answer). The step 'open' is the store opened and nothing more. footprint_peak_of_the_call_mb, footprint_peak_of_the_export_mb: the same counter read right after the call (or after an export whose chunks are only counted), before the checker makes its own copy of the answer: the store's own cost. footprint_after_the_call_mb: with the answer still held, and with what the allocator has not yet given back.",
         "traces": traces, "span_30mb": one});
@@ -1910,7 +2042,7 @@ fn bigtrace_work(a: &[String]) -> R<()> {
         "counters": testing::WORK_NAMES,
         "cache": "cache_spans, cache_bytes: what the cache of span facts held after the last commit (structs, strings and tables by capacity; not what the allocator adds per block). The lists are counted with the room they have, not with what they use: an upper bound (the test cache_memory of magpiedb gives the memory in use). footprint_mb: phys_footprint of the process then, one reading with the index writers and their merges in it: the same run gave 53 to 79 MB in three tries, so it is not a number to compare runs with.",
         "runs": runs});
-    fs::write(root().join("../results").join(format!("bigtrace-work-{tag}.json")), serde_json::to_string_pretty(&v)?)?;
+    fs::write(out_file().unwrap_or_else(|| root().join("../results").join(format!("bigtrace-work-{tag}.json"))), serde_json::to_string_pretty(&v)?)?;
     println!("{}", json!({"name": v["name"], "pass": pass, "runs": v["runs"].as_array().map_or(0, Vec::len)}));
     std::process::exit(if pass { 0 } else { 1 });
 }
@@ -1948,7 +2080,7 @@ fn bigtrace_rebuild(tag: &str, dir: &Path) -> R<()> {
         "what": "a_trace_of_100000_spans_work_count (docs/DESIGN-PIECES.md 12.2; gate 3a: no pointer; gate 3b, change 3b-2: with pieces, pointers). One trace in one hour, alone in a store, written with no rebuild. Then one more span of the trace, with the test hook testing::DIRTY on: the commit rebuilds the hour. rebuild: the counts of that one rebuild (magpiedb::testing::REBUILD_NAMES). pieces_of_the_load: magpiedb::testing::PIECE_NAMES of the store after the load. owners_in_the_rebuild: magpiedb::testing::OWNER_NAMES of the rebuild commit (5.1), with the cache of pieces of the rebuild at rebuild_cache_bytes (0: the design's 32 MB). writer_work_in_the_rebuild_commit: magpiedb::testing::WORK for that commit. After it the trace summary and the session row were checked, and every span was read.",
         "rough_clock": "rebuild_commit_rough_ms is one reading of a wall clock around the commit that rebuilds, on a machine that was not kept quiet: for the direction only, never a result to compare.",
         "runs": runs});
-    fs::write(root().join("../results").join(format!("bigtrace-work-{tag}.json")), serde_json::to_string_pretty(&v)?)?;
+    fs::write(out_file().unwrap_or_else(|| root().join("../results").join(format!("bigtrace-work-{tag}.json"))), serde_json::to_string_pretty(&v)?)?;
     println!("{}", json!({"name": v["name"], "pass": pass, "runs": v["runs"].as_array().map_or(0, Vec::len)}));
     std::process::exit(if pass { 0 } else { 1 });
 }
@@ -2154,7 +2286,7 @@ fn child_bigtrace(a: &[String]) -> R<()> {
         }
     };
     let tail = " omega needle zeta";
-    let big_len = 30usize << 20;
+    let big_len = (flag(a, "--span-mb", 30) as usize) << 20;
     match step {
         // As a live agent writes it: batches by `upsert`, every 4th span first when it starts and again in the next
         // batch when it ends, a small trace of another agent with each batch, a commit every few batches.
@@ -2195,7 +2327,8 @@ fn child_bigtrace(a: &[String]) -> R<()> {
                 bad(format!("after the load: {} spans, {} traces; expected {} and {}", st.span_count(), st.trace_count(), n + batches * 4, batches + 1));
             }
             out = json!({"spans_in_trace": n, "span_versions_written": calls, "batches": batches, "commits": commits, "other_traces": batches, "other_spans": batches * 4,
-                "text_bytes_of_trace": text, "segments_before_close": st.segment_count()});
+                "text_bytes_of_trace": text, "segments_before_close": st.segment_count(), "pieces": pieces(), "workload": workload().name(),
+                "writer_counts": writer_counts(&st)});
             st.close()?;
             let st = Store::open(dir, read_only)?;
             out["segments"] = st.segment_count().into();
@@ -3052,10 +3185,10 @@ fn updates(a: &[String]) -> R<()> {
     let mut fails = verify(&st, &ids.iter().map(|t| format!("u{t}")).collect::<Vec<_>>(), &exp, total, &[], 60_000);
     let _ = id_s;
     // every written span is its END version when its end was written: count them without get_trace. Not with
-    // `--pieces`: its long texts are made of `VOCAB`, which has the word `result`, also in the inputs of start
-    // versions (`verify` above compares every span of every trace).
+    // long texts or a history (`--pieces` before gate 6, `--workload`): they are made of `VOCAB`, which has the word
+    // `result`, also in the inputs of start versions (`verify` above compares every span of every trace).
     match st.count(&Filter { text: Some(Text::words("result")), ..Default::default() }) {
-        _ if pieces() => {}
+        _ if workload() != Workload::Plain => {}
         Ok(c) if c == ended => {}
         x => fails.push(format!("count(output 'result') = {x:?}, spans whose end version was written: {ended}")),
     }
@@ -3410,7 +3543,22 @@ fn main() {
         // `updates` (its count of the word `result` is left out with pieces: `VOCAB` has it) and `soak` (it counts
         // the word `marker`, one in each span with pieces too: `long`) run with pieces for the counts of the writer
         // (docs/DESIGN-PIECES.md 4.3, gate 3c).
-        assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash" | "child-bigrebuild" | "updates" | "soak")), "--pieces is for `crash`, `updates` and `soak` only");
+        // Gate 6: `bigtrace` and its children too (the same generated bytes with pieces off and on: `--workload`).
+        assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash" | "child-bigrebuild" | "updates" | "soak" | "bigtrace" | "child-bigtrace")), "--pieces is for `crash`, `updates`, `soak` and `bigtrace` only");
+    }
+    if has(&a, "--workload") {
+        // The texts apart from the engine option (gate 6). Only where the texts are known to every check of the run.
+        assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash" | "updates" | "soak" | "bigtrace" | "child-bigtrace")), "--workload is for `crash`, `updates`, `soak` and `bigtrace` only");
+        let _ = workload(); // an unknown name stops here
+    }
+    if matches!(a.get(1).map(String::as_str), Some("bigtrace" | "child-bigtrace")) {
+        // `span` makes 8 times longer texts with long-texts: a span of 240 MB in place of the 30 MB of F35.
+        assert!(workload() != Workload::LongTexts, "bigtrace: --workload plain or repeated-history");
+    }
+    if has(&a, "--work-dir") || has(&a, "--out") {
+        // Children get their folders from the parent: the flags are for the commands that call `fresh` and `finish`.
+        assert!(!a.get(1).is_some_and(|c| c.starts_with("child-")), "--work-dir and --out are for the parent command");
+        assert!(sflag(&a, "--work-dir").is_none_or(|v| !v.starts_with("--")) && sflag(&a, "--out").is_none_or(|v| !v.starts_with("--")), "--work-dir and --out need a value");
     }
     if has(&a, "--rebuild") && a.get(1).map(String::as_str) == Some("crash") {
         // `crash --rebuild N` (ANU-72 build step 3, change 3a-2): the stores of this process and of its children

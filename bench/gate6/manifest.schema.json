@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "magpie-gate6-manifest/2",
+  "title": "Gate 6 run manifest (written once by bench/gate6/run.py prepare; read-only; its sha256 is beside it)",
+  "type": "object",
+  "required": [
+    "schema",
+    "run_id",
+    "created_at",
+    "work",
+    "dry",
+    "protocol",
+    "git",
+    "host",
+    "tools",
+    "runner",
+    "rules",
+    "config",
+    "binaries",
+    "inputs",
+    "cases",
+    "need_bytes",
+    "groups",
+    "blocked",
+    "order"
+  ],
+  "properties": {
+    "schema": {
+      "const": "magpie-gate6-manifest/2"
+    },
+    "run_id": {
+      "type": "string",
+      "description": "also in <work>/.gate6-owned and in the token of every folder the runner made"
+    },
+    "created_at": {
+      "type": "string"
+    },
+    "work": {
+      "type": "string",
+      "description": "absolute; outside the checkout; every path the runner deletes is below it"
+    },
+    "dry": {
+      "type": "boolean",
+      "description": "true: tiny settings, pre-flight not enforced, no number is a result"
+    },
+    "git": {
+      "type": "object",
+      "required": [
+        "commit",
+        "dirty"
+      ]
+    },
+    "host": {
+      "type": "object",
+      "required": [
+        "os",
+        "cpus",
+        "memsize",
+        "power"
+      ]
+    },
+    "tools": {
+      "type": "object",
+      "required": [
+        "rustc",
+        "cargo",
+        "node",
+        "python",
+        "sdkroot",
+        "cargo_lock_sha256"
+      ]
+    },
+    "runner": {
+      "type": "object",
+      "required": [
+        "frozen",
+        "run_py_sha256",
+        "bench_sha256"
+      ],
+      "description": "frozen: the sha256 of every script the window runs (run.py, rules.json, import/run.sh, fair-disk.mjs); every stage and every pair refuses a change"
+    },
+    "rules": {
+      "type": "object",
+      "required": [
+        "sha256",
+        "frozen"
+      ],
+      "description": "bench/gate6/rules.json as frozen before the first trial"
+    },
+    "config": {
+      "type": "object",
+      "required": [
+        "bin_dir",
+        "data_root",
+        "variant",
+        "profiles",
+        "load_rounds",
+        "query_rounds",
+        "query_repeats",
+        "seed",
+        "spans",
+        "truth",
+        "scale_spans",
+        "scale_min_free_gb",
+        "scale_conc_secs",
+        "stress_secs",
+        "bigtrace_args",
+        "upserts_args",
+        "per_kind",
+        "max_load",
+        "cpu_busy_pct",
+        "step_cap_seconds",
+        "dry",
+        "slot",
+        "slots_dir",
+        "monitor_seconds"
+      ]
+    },
+    "binaries": {
+      "type": "object",
+      "required": [
+        "magpie-bench",
+        "magpie-scale",
+        "magpie-stress",
+        "magpie-server"
+      ],
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "path",
+          "sha256",
+          "bytes"
+        ]
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "description": "per data set: spans.ndjson, truth.json, q4-ref.ndjson (+ extra.ndjson, truth-extra.json for small/heavy)",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "required": [
+            "path",
+            "sha256",
+            "bytes",
+            "lines",
+            "mtime_ns"
+          ]
+        }
+      }
+    },
+    "cases": {
+      "type": "object",
+      "description": "PRIVATE files under <work>/private (words and ids of the data); only their path, sha256 and counts per kind here",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "path",
+          "sha256",
+          "per_kind"
+        ]
+      }
+    },
+    "need_bytes": {
+      "type": "integer"
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "group",
+          "pairs"
+        ],
+        "properties": {
+          "pairs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "pair_id",
+                "stem",
+                "stage",
+                "row",
+                "profile",
+                "round",
+                "order",
+                "kind",
+                "source",
+                "keep_stores",
+                "trials"
+              ],
+              "properties": {
+                "order": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "trials": {
+                  "type": "object",
+                  "required": [
+                    "off",
+                    "on"
+                  ],
+                  "additionalProperties": {
+                    "type": "object",
+                    "required": [
+                      "dir",
+                      "steps",
+                      "expect"
+                    ],
+                    "properties": {
+                      "steps": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "id",
+                            "argv",
+                            "env",
+                            "timed"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "description": "trials.<side>.dir and the step paths hold @ATTEMPT@ (the attempt of the pair) and @SRC@ (the attempt of its source pair), set when the pair runs"
+            }
+          }
+        }
+      }
+    },
+    "blocked": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "row",
+          "stage",
+          "blocker"
+        ]
+      }
+    },
+    "order": {
+      "type": "string"
+    },
+    "protocol": {
+      "type": "object",
+      "required": [
+        "acceptance",
+        "deviations"
+      ],
+      "description": "acceptance false: a dry run or less than the acceptance protocol; the report labels every verdict diagnostic"
+    }
+  }
+}
