@@ -235,51 +235,47 @@ def own_pids():
     return pids
 
 
+AGENT_NAMES = {'claude', 'codex'}
+
+
+def heavy_why(r, cpu_limit):
+    """Why a process is heavy, by what it does (re-check 2 of cdde579, N1): a build, a test, a benchmark or a data tool,
+    a container runtime, or more CPU than `cpu_limit` percent. None for a process that is not heavy: a shell that
+    waits (T3 Code's watchdog shell below each Claude session waits in `read` for the session's whole life), an
+    editor, a server of a tool."""
+    name = os.path.basename(r['comm'])
+    if name in BUSY_NAMES:
+        return f'process {name}'
+    if any(x in r['comm'] for x in BUSY_SUBSTRINGS):
+        return f'a container runtime ({name})'
+    if any(p.search(r['args']) for p in BUSY_ARGS):
+        return f'a build, test, benchmark or data tool ({name})'
+    if r['cpu'] >= cpu_limit:
+        return f'{name} at {r["cpu"]:.0f}% CPU'
+    return None
+
+
 def busy_processes(rows, mine, cpu_limit=PROTOCOL['cpu_busy_pct'], exclude_pgids=()):
-    """Processes that are not the runner's (`mine`, the groups of its own steps) and build, test, run a benchmark or a
-    data tool, or use more CPU than `cpu_limit` percent (ps %cpu): any of them makes a time wrong."""
+    """Processes that are not the runner's (`mine`, the groups of its own steps) and are heavy (`heavy_why`): any of
+    them makes a time wrong. A heavy process below an agent session (Claude, Codex) names the session: that helper
+    runs a job. A process is never busy because of its parent alone: an idle session and its waiting shells are not."""
+    parent = {r['pid']: r.get('ppid') for r in rows}
+    agents = {r['pid']: os.path.basename(r['comm']) for r in rows if os.path.basename(r['comm']) in AGENT_NAMES}
     busy = []
     for r in rows:
         if r['pid'] in mine or r['pgid'] in exclude_pgids:
             continue
-        name = os.path.basename(r['comm'])
-        why = None
-        if name in BUSY_NAMES:
-            why = f'process {name}'
-        elif any(s in r['comm'] for s in BUSY_SUBSTRINGS):
-            why = f'Docker ({name})'
-        elif any(p.search(r['args']) for p in BUSY_ARGS):
-            why = f'a build, test, benchmark or data tool ({name})'
-        elif r['cpu'] >= cpu_limit:
-            why = f'{name} at {r["cpu"]:.0f}% CPU'
-        if why:
-            busy.append({'pid': r['pid'], 'name': name, 'cpu': r['cpu'], 'why': why})
+        why = heavy_why(r, cpu_limit)
+        if not why:
+            continue
+        up, seen = r.get('ppid'), set()
+        while up in parent and up not in seen and up not in agents:
+            seen.add(up)
+            up = parent[up]
+        if up in agents:
+            why = f'agent session {up} ({agents[up]}) runs a job: {why}'
+        busy.append({'pid': r['pid'], 'name': os.path.basename(r['comm']), 'cpu': r['cpu'], 'why': why})
     return busy
-
-
-AGENT_NAMES = {'claude', 'codex'}
-SHELLS = {'zsh', 'bash', 'sh', 'dash', 'fish', 'ksh', 'tcsh'}
-
-
-def helper_jobs(rows, mine):
-    """Agent sessions (Claude, Codex) that run a job: a shell, a build, a test or a benchmark below a session process.
-    The runner's own chain (its ancestors, its session) is skipped, and nothing below it is looked at."""
-    kids = {}
-    for r in rows:
-        kids.setdefault(r.get('ppid'), []).append(r)
-    out = []
-    for ag in [r for r in rows if os.path.basename(r['comm']) in AGENT_NAMES]:
-        stack = list(kids.get(ag['pid'], []))
-        while stack:
-            r = stack.pop()
-            if r['pid'] in mine:
-                continue
-            name = os.path.basename(r['comm'])
-            if name in SHELLS or name in BUSY_NAMES or any(p.search(r['args']) for p in BUSY_ARGS):
-                out.append({'pid': r['pid'], 'name': name, 'cpu': r['cpu'], 'why': f"agent session {ag['pid']} ({os.path.basename(ag['comm'])}) runs a job ({name})"})
-                continue
-            stack.extend(kids.get(r['pid'], []))
-    return out
 
 
 def preflight(work, need_bytes, max_load, probe=None, check_load=True, cpu_limit=PROTOCOL['cpu_busy_pct'], exclude_pgids=(), mine=None):
@@ -307,8 +303,6 @@ def preflight(work, need_bytes, max_load, probe=None, check_load=True, cpu_limit
     else:
         mine = own_pids() if mine is None else mine
         busy = busy_processes(rows, mine, cpu_limit, exclude_pgids)
-        seen = {b['pid'] for b in busy}
-        busy += [j for j in helper_jobs(rows, mine) if j['pid'] not in seen]
         for b in busy:
             problems.append({'code': 'BUSY', 'detail': f"pid {b['pid']}: {b['why']}"})
     top = sorted(rows or [], key=lambda r: -r['cpu'])[:8]

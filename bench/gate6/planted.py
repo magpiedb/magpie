@@ -15,8 +15,8 @@ PLANTS = {
     'rm_owned does not check the token': ("    if not tok.is_file() or tok.read_text().strip() != run_id:", "    if False:"),
     'rm_owned follows a path out of the work folder': ("    if not inside(path, work) or os.path.realpath(path) == os.path.realpath(work):", "    if False:"),
     # the machine (finding 3)
-    'a busy process is not seen': ("        if why:\n            busy.append", "        if why and False:\n            busy.append"),
-    'a process with much CPU is not busy': ("        elif r['cpu'] >= cpu_limit:", "        elif False:"),
+    'a busy process is not seen': ("        if not why:\n            continue\n        up, seen", "        if True:\n            continue\n        up, seen"),
+    'a process with much CPU is not busy': ("    if r['cpu'] >= cpu_limit:", "    if False:"),
     'a data tool of bench/ is not busy': (r"    r'\b(node|python3?|bun|deno|npx)\b[^|;]*\bbench/', ", "    "),
     'a process list that cannot be read passes': ("        problems.append({'code': 'PROBE_FAILED', 'detail': 'the process list could not be read (ps)'})", "        pass"),
     'battery is accepted': ('    ac = "AC Power" in', '    ac = True or "AC Power" in'),
@@ -26,7 +26,8 @@ PLANTS = {
     # the quiet-window guard (re-check finding 1)
     'the watch does not look after a step': ("    if watch:\n        note(watch.now(p.pid))\n        bad, system", "    if False:\n        note(watch.now(p.pid))\n        bad, system"),
     'a process started during a step is not a problem': ("            (system if r['comm'].startswith(SYSTEM_PREFIXES) else bad).append(what)", "            system.append(what)"),
-    'a helper session running a job is not busy': ("        busy += [j for j in helper_jobs(rows, mine) if j['pid'] not in seen]", "        busy += []"),
+    'a heavy job below an agent session is not busy': ("        if up in agents:\n            why = f'agent session", "        if up in agents:\n            continue\n            why = f'agent session"),
+    'an idle session and its waiting shells count as a job again': ("        why = heavy_why(r, cpu_limit)\n", "        why = heavy_why(r, cpu_limit) or (r.get('ppid') in agents and os.path.basename(r['comm']) in ('sh', 'zsh', 'bash') and 'a shell below a session')\n"),
     'a slot that exists does not refuse the window': ("        for d in self.others():\n            pid =", "        for d in []:\n            pid ="),
     'a slot that appears during the start is not seen': ("        late = self.others()", "        late = []"),
     'a slot lost during the window is not seen': ("            if pid != str(os.getpid()):\n                out.append(f\"SLOT_LOST", "            if False:\n                out.append(f\"SLOT_LOST"),

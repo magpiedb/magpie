@@ -374,13 +374,66 @@ class Machine(unittest.TestCase):
     def test_a_helper_session_running_a_job_is_busy(self):
         rows = [row(100, 'claude', 'claude --stream'), {**row(101, '/bin/zsh', 'zsh -c ls'), 'ppid': 100},
                 row(200, 'claude', 'claude idle'), {**row(201, '/usr/local/bin/node', 'node mcp-server.js', cpu=0.5), 'ppid': 200},
-                row(300, '/x/codex', 'codex app-server'), {**row(301, '/bin/bash', 'bash -c make'), 'ppid': 300}]
+                row(300, '/x/codex', 'codex app-server'), {**row(301, '/bin/bash', 'bash -c make'), 'ppid': 300},
+                {**row(302, '/usr/bin/make', 'make all'), 'ppid': 301}]
         ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=rows), mine={1})
-        busy = sorted(b['pid'] for b in rec['busy'])
-        self.assertEqual(busy, [101, 301])
-        self.assertTrue(all('agent session' in b['why'] for b in rec['busy']))
-        ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=rows), mine={100, 101, 300, 301, 1})  # the runner's own chain
+        self.assertEqual([(b['pid'], b['why']) for b in rec['busy']], [(302, 'agent session 300 (codex) runs a job: process make')])
+        ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=rows[:6]), mine={1})  # the same sessions, no job: quiet
         self.assertTrue(ok, rec['problems'])
+
+    # A real process list of this Mac (2026-12-05, `ps -axo pid=,ppid=,pgid=,pcpu=,comm=` and `args=`; the home folder
+    # and long command lines shortened). T3 Code starts each Claude session with a watchdog shell that waits in `read`
+    # for the session's whole life (re-check 2 of cdde579, N1). Sessions: 24914 idle; 25579 with a shell that waits in
+    # `sleep`; 25877 the session that runs the runner (1622 its shell, 1623 the runner, 1624 its ps) and, in another
+    # tool call, a `cargo build` through slot.sh (931-949 while it waits for a slot; REAL_PS_CARGO while cargo runs).
+    REAL_PS = [
+        (55230, 54854, 55230, 1.4, '/Applications/T3 Code (Nightly).app/Contents/MacOS/T3 Code (Nightly)', '/Applications/T3 Code (Nightly).app/Contents/MacOS/T3 Code (Nightly) --require /Applications/T3 Code (Nightly).app/Contents/Resources/app.as ...'),
+        (24914, 55230, 24914, 2.3, 'claude', 'claude --output-format stream-json --verbose --input-format stream-json --thinking adaptive --thinking-display summarized --effort xhigh --m ...'),
+        (24915, 24914, 24914, 0.0, '/bin/sh', '/bin/sh -c { trap \'\' TERM; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &\\012exec "$@" 3<&- t3-claude cl ...'),
+        (24931, 24914, 24914, 0.0, '/Users/u/.paper/bin/paper', '/Users/u/.paper/bin/paper mcp'),
+        (25579, 55230, 25579, 0.0, 'claude', 'claude --output-format stream-json --verbose --input-format stream-json --thinking adaptive --thinking-display summarized --effort xhigh --m ...'),
+        (25580, 25579, 25579, 0.0, '/bin/sh', '/bin/sh -c { trap \'\' TERM; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &\\012exec "$@" 3<&- t3-claude cl ...'),
+        (25633, 25579, 25579, 0.0, '/Users/u/.paper/bin/paper', '/Users/u/.paper/bin/paper mcp'),
+        (60372, 25579, 60372, 0.0, '/bin/zsh', '/bin/zsh -c source /Users/u/.claude_second/shell-snapshots/snapshot-zsh-1796455388850-yiw2mv.sh 2>/dev/null || true && \\builtin setopt NO_EX ...'),
+        (1004, 60372, 60372, 0.0, 'sleep', 'sleep 11'),
+        (25877, 55230, 25877, 1.6, 'claude', 'claude --output-format stream-json --verbose --input-format stream-json --thinking adaptive --thinking-display summarized --effort xhigh --m ...'),
+        (1622, 25877, 1622, 4.7, '/bin/zsh', '/bin/zsh -c source /Users/u/.claude_second/shell-snapshots/snapshot-zsh-1796455383852-u0s0jx.sh 2>/dev/null || true && \\builtin setopt NO_EX ...'),
+        (1623, 1622, 1622, 4.7, '/opt/homebrew/Cellar/python@3.14/3.14.4/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python', '/opt/homebrew/Cellar/python@3.14/3.14.4/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python -I -'),
+        (1624, 1623, 1622, 0.0, 'ps', ''),
+        (25878, 25877, 25877, 0.0, '/bin/sh', '/bin/sh -c { trap \'\' TERM; read -r _ <&3; kill -TERM 0; sleep 5; kill -KILL 0; } </dev/null >/dev/null 2>&1 &\\012exec "$@" 3<&- t3-claude cl ...'),
+        (25899, 25877, 25877, 0.0, '/Users/u/.paper/bin/paper', '/Users/u/.paper/bin/paper mcp'),
+    ]
+    REAL_PS_WAITING = [
+        (931, 25877, 931, 0.0, '/bin/zsh', '/bin/zsh -c source /Users/u/.claude_second/shell-snapshots/snapshot-zsh-1796455383852-u0s0jx.sh 2>/dev/null || true && \\builtin setopt NO_EX ...'),
+        (932, 931, 931, 0.0, '/bin/zsh', '/bin/zsh /Users/u/magpie-work-notes/slot.sh nice -n 15 cargo build'),
+        (949, 932, 931, 0.0, 'sleep', 'sleep 15'),
+    ]
+    REAL_PS_CARGO = [
+        (931, 25877, 931, 0.0, '/bin/zsh', '/bin/zsh -c source /Users/u/.claude_second/shell-snapshots/snapshot-zsh-1796455383852-u0s0jx.sh 2>/dev/null || true && \\builtin setopt NO_EX ...'),
+        (932, 931, 931, 0.0, '/bin/zsh', '/bin/zsh /Users/u/magpie-work-notes/slot.sh nice -n 15 cargo build'),
+        (42108, 932, 931, 0.0, '/Users/u/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo', '/Users/u/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo build'),
+        (42128, 42108, 931, 0.0, '/tmp/g6h/pf/target/debug/build/g6h-preflight-probe-804ef0beac3f6022/build-script-build', '/tmp/g6h/pf/target/debug/build/g6h-preflight-probe-804ef0beac3f6022/build-script-build'),
+    ]
+    RUNNER = {1623, 1622, 25877, 55230, 54854}   # own_pids() of the runner: itself and its ancestors
+
+    @staticmethod
+    def real(rows):
+        return [{'pid': p, 'ppid': pp, 'pgid': g, 'cpu': c, 'user': 'u', 'comm': comm, 'args': args} for p, pp, g, c, comm, args in rows]
+
+    def test_idle_sessions_and_their_watchdog_shells_are_not_jobs_on_a_real_process_list(self):
+        ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=self.real(self.REAL_PS)), mine=self.RUNNER)
+        self.assertTrue(ok, rec['problems'])   # 3 sessions, 3 watchdog shells, a shell in `sleep`, the runner: quiet
+        self.assertEqual(rec['busy'], [])
+
+    def test_a_cargo_build_of_a_session_on_a_real_process_list_is_busy(self):
+        for extra, heavy in [(self.REAL_PS_WAITING, {932}), (self.REAL_PS_CARGO, {932, 42108})]:
+            ok, rec = g6.preflight('/', 10, 2.0, FakeProbe(rows=self.real(self.REAL_PS + extra)), mine=self.RUNNER)
+            self.assertFalse(ok)
+            busy = {b['pid']: b['why'] for b in rec['busy']}
+            self.assertTrue(busy and all(w.startswith('agent session 25877 (claude) runs a job: ') for w in busy.values()), busy)
+            self.assertFalse(set(busy) & {24914, 24915, 25579, 25580, 60372, 1004, 25877, 25878, 1622, 1623, 1624}, busy)
+            self.assertEqual(set(busy), heavy)
+        self.assertTrue(busy[42108].endswith('runs a job: process cargo'), busy)
 
 
 class SlotHold(unittest.TestCase):
