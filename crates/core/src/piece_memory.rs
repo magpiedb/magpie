@@ -848,7 +848,10 @@ impl<T> BTable<T> {
 }
 
 // Test hooks: a limit for an account by its name, a refusal for it, and the accounts made on this thread. Read when
-// an account is made (a store makes its accounts in `open`, on the thread that opens it).
+// an account is made (a store makes its accounts in `open`, on the thread that opens it). Their lists are changed in
+// no phase: a test may set a hook inside a phase that its allocator counts, and a list lives until its thread exits,
+// so a block of it made there was bytes of that phase that no account reserved (gate6_alloc with two test threads
+// failed 2 of 30 runs by 128 bytes, the first block of `REFUSALS`).
 thread_local! {
     static LIMITS: RefCell<Vec<(&'static str, usize)>> = const { RefCell::new(Vec::new()) };
     static REFUSALS: RefCell<Vec<(&'static str, u64, u64)>> = const { RefCell::new(Vec::new()) };
@@ -857,6 +860,7 @@ thread_local! {
 
 /// Test hook: accounts named `name` made on this thread from now on get this limit (None: their own).
 pub fn set_test_limit(name: &'static str, limit: Option<usize>) {
+    let _none = enter(Phase::None);
     LIMITS.with_borrow_mut(|l| {
         l.retain(|(n, _)| *n != name);
         l.extend(limit.map(|b| (name, b)));
@@ -866,6 +870,7 @@ pub fn set_test_limit(name: &'static str, limit: Option<usize>) {
 /// Test hook: accounts named `name` made on this thread from now on refuse `count` admissions in a row from their
 /// admission number `at` (`count` 0: every one from there on; `Account::refuse_from_now`). None: no refusal.
 pub fn set_test_refusal(name: &'static str, refusal: Option<(u64, u64)>) {
+    let _none = enter(Phase::None);
     REFUSALS.with_borrow_mut(|l| {
         l.retain(|(n, ..)| *n != name);
         l.extend(refusal.map(|(at, count)| (name, at, count)));
@@ -874,6 +879,7 @@ pub fn set_test_refusal(name: &'static str, refusal: Option<(u64, u64)>) {
 
 /// Test hook: keep (true) the accounts made on this thread from now on, for `captured`; false: stop and forget.
 pub fn capture(on: bool) {
+    let _none = enter(Phase::None);
     CAPTURE.with_borrow_mut(|c| *c = on.then(Vec::new));
 }
 
@@ -892,6 +898,7 @@ fn hooked(a: &Arc<Account>) {
     }
     let _ = CAPTURE.try_with(|c| {
         if let Some(v) = c.borrow_mut().as_mut() {
+            let _none = enter(Phase::None);
             v.push(a.clone());
         }
     });
