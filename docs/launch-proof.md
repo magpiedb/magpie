@@ -413,3 +413,6 @@ Linux container with a small pids limit and requests that hold their stores (not
   the limit.
 - The S3 row runs on a local MinIO: its request counts are real requests of Magpie, its times are not those of S3.
 - A timed row's preflight is the orchestrator's own reading; the race and gate 6 also apply their own, stricter gates.
+- D1 detaches and deletes its disk image when it ends (`image.detach` in its result). A D1 killed by a signal cannot:
+  its image stays attached (a trial run stopped by hand on 2026-12-05 left one). Find it with `hdiutil info` (mount
+  point under the run folder) and detach it with `hdiutil detach /dev/diskN`.
