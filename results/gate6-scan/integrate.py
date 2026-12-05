@@ -20,6 +20,8 @@ QUERY = "crates/core/src/query.rs"
 CONTAINS = "crates/core/src/contains.rs"
 BLOCKS = "crates/core/src/store_stream.rs"
 CARGO = "crates/core/Cargo.toml"
+OWNERS = "crates/core/tests/owners.rs"
+PIECES = "crates/core/tests/pieces.rs"
 
 EDITS = [
     # 1. The rule "no longer word has this word in it" has one copy again.
@@ -122,7 +124,16 @@ fn closed(word: &str) -> bool {
         crate::store::testing::scan_reference(store, was);
         Ok(plain(&*q?))
     }"""),
-    # 6. The zstd library has a name in the manifest (D-g6s-11): nothing new in the build.
+    # 6. Four tests are tests of the scan of scan.rs itself (its batches, the map of its resolver): they turn the
+    #    reference on. With the streaming scan wired in and no change of a test, the core suite fails these four and
+    #    no other (results/gate6-scan/logs/integration-suite-plain-before-the-test-edits.log).
+    (OWNERS, "    testing::scan_batch_bytes(&stores[0], 300);\n", "    testing::scan_batch_bytes(&stores[0], 300);\n    testing::scan_reference(&stores[0], true); // the batches of the scan of scan.rs, the reference of the streaming scan\n"),
+    (OWNERS, "    testing::OWNER_CACHE.set(Some(1 << 10));\n    // The fast search (gate 4) has no room: the segment falls back to the scan of change 3b-1.\n",
+     "    testing::OWNER_CACHE.set(Some(1 << 10));\n    testing::scan_reference(&stores[0], true); // the resolver of owners.rs with its cache: the scan of scan.rs\n    // The fast search (gate 4) has no room: the segment falls back to the scan of change 3b-1.\n"),
+    (PIECES, "    testing::scan_search(&st, true);\n    testing::scan_batches(&st);\n", "    testing::scan_search(&st, true);\n    testing::scan_reference(&st, true); // the batches of the scan of scan.rs, the reference of the streaming scan\n    testing::scan_batches(&st);\n"),
+    (PIECES, "    // an answered query: the three texts are in three small indexes, each with 6,000 of the words\n    testing::scan_batches(&st);\n",
+     "    testing::scan_reference(&st, true); // the small indexes of the scan of scan.rs, the reference of the streaming scan\n    // an answered query: the three texts are in three small indexes, each with 6,000 of the words\n    testing::scan_batches(&st);\n"),
+    # 7. The zstd library has a name in the manifest (D-g6s-11): nothing new in the build.
     (CARGO, """hashbrown = { version = "0.17", default-features = false }
 """, """hashbrown = { version = "0.17", default-features = false }
 # The zstd library, already in the tree (tantivy's feature `zstd-compression` links it): `store_stream.rs` reads a
