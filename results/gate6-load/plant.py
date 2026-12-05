@@ -17,7 +17,7 @@ PTR = ['--test', 'pointers']
 
 BUGS = [
     (1, 'the bound of a blockwise column leaves out its blocks', P,
-     "            Some(VALUES_ARC + 40 * (cap + 2 * blocks) + 32)", "            Some(VALUES_ARC + 0 * (cap + 2 * blocks) + 32)", [UNIT_PRE, G6]),
+     "            Some(VALUES_ARC + 40 * (cap + blocks) + 32)", "            Some(VALUES_ARC + 0 * (cap + blocks) + 32)", [UNIT_PRE, G6]),
     (2, 'the optional index of a column counted as nothing', P,
      "    Some(12 * (cap + 2 * len) + 32)\n}", "    Some(0 * (cap + 2 * len) + 0)\n}", [UNIT_PRE, G6]),
     (3, 'a block counted as its packed bytes (the 4-byte prefix not read)', P,

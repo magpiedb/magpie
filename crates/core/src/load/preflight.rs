@@ -88,8 +88,9 @@ fn optional(o: &[u8]) -> Option<usize> {
 /// byte for the codec, then `ColumnStats` (`stats.rs`: VInts min, gcd, amplitude / gcd, rows). Bitpacked (0) and
 /// linear (1): one `Arc` of their reader. Blockwise linear (2, `blockwise_linear.rs` `load`): the `Block`s (40 bytes)
 /// of 512 rows each, read from the footer (its length: the last 4 bytes; at least 3 bytes a block), collected into a
-/// list that grows from 4 by doubling, made a box, then an `Arc<[Block]>`: at most 40 * (cap + 2 * blocks) bytes. And
-/// the `Arc` of the reader (`VALUES_ARC`).
+/// list that grows from 4 by doubling (the old and the new list for a moment: 1.5 * cap), made a box (cap + blocks
+/// for a moment), then an `Arc<[Block]>` (2 * blocks + 16 for a moment): at most 40 * (cap + blocks) + 16 bytes,
+/// with cap the power of two at or above `blocks`. And the `Arc` of the reader (`VALUES_ARC`).
 fn values(v: &[u8]) -> Option<usize> {
     let (&codec, mut rest) = v.split_first()?;
     let _min = vint(&mut rest)?;
@@ -102,7 +103,7 @@ fn values(v: &[u8]) -> Option<usize> {
             let footer = u32_at(v, v.len().checked_sub(4)?)? as usize;
             let blocks = rows.div_ceil(512).min(footer / 3);
             let cap = blocks.next_power_of_two().max(4);
-            Some(VALUES_ARC + 40 * (cap + 2 * blocks) + 32)
+            Some(VALUES_ARC + 40 * (cap + blocks) + 32)
         }
         _ => None,
     }
