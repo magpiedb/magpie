@@ -16,6 +16,9 @@
 #                                    PURGE=1: `sudo -n purge` (the file cache of macOS) before each load; needs sudo
 #                                    with no password for `purge` (checked at the start).
 #   DATA=<folder with the data sets> default: data/ of this checkout
+#   REV=<commit>                     the tree the binaries are built from (default HEAD)
+#   BINS=<folder>                    no build: the binaries magpie-bench-s<S>-t<T> of that folder, run from this tree
+#                                    (for the test of this script, bench/magpie/harness-test.sh, with stub binaries)
 #
 # What it does:
 #   1. One copy of the committed tree (`git archive HEAD`) in <out>/src, and one binary of magpie-bench for each
@@ -39,6 +42,8 @@ PIECES=${PIECES:-1}
 PURGE=${PURGE:-0}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 DATA=${DATA:-$REPO/data}
+REV=${REV:-HEAD}
+BINS=${BINS:-}
 [ -e "$OUT" ] && { echo "$OUT exists: give a new folder" >&2; exit 2; }
 for p in "${PROFILES[@]}"; do [ -f "$DATA/$p/spans.ndjson" ] || { echo "no $DATA/$p/spans.ndjson" >&2; exit 2; }; done
 if [ "$PURGE" = 1 ] && ! sudo -n purge 2>/dev/null; then
@@ -49,10 +54,15 @@ OUT=$(cd "$OUT" && pwd)
 LOG=$OUT/run.log
 say() { echo "$(date +%T) $*" | tee -a "$LOG"; }
 export SDKROOT=${SDKROOT:-/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk} CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
-say "start: $(git -C "$REPO" rev-parse HEAD), rounds $ROUNDS, pairs ${PAIRS[*]}, profiles ${PROFILES[*]}, pieces $PIECES, purge $PURGE"
+say "start: $(git -C "$REPO" rev-parse "$REV" 2>/dev/null || echo "no git"), rounds $ROUNDS, pairs ${PAIRS[*]}, profiles ${PROFILES[*]}, pieces $PIECES, purge $PURGE${BINS:+, prebuilt binaries of $BINS}"
 
-# 1. The builds, before any timed step.
-mkdir -p "$OUT/src" && git -C "$REPO" archive HEAD | tar -x -C "$OUT/src" || exit 3
+# 1. The builds, before any timed step (none with BINS).
+if [ -n "$BINS" ]; then
+  SRC=$REPO
+  for pair in "${PAIRS[@]}"; do cp "$BINS/magpie-bench-s${pair%/*}-t${pair#*/}" "$OUT/bin/" || exit 3; done
+else
+SRC=$OUT/src
+mkdir -p "$OUT/src" && git -C "$REPO" archive "$REV" | tar -x -C "$OUT/src" || exit 3
 for pair in "${PAIRS[@]}"; do
   s=${pair%/*}; t=${pair#*/}
   perl -0pi -e "s/const DOC_STORE_LEVELS: \(i32, i32\) = \(\d+, \d+\);/const DOC_STORE_LEVELS: (i32, i32) = ($s, $t);/" "$OUT/src/crates/core/src/store.rs"
@@ -62,6 +72,7 @@ for pair in "${PAIRS[@]}"; do
   say "built $pair: sha256 $(shasum -a 256 "$OUT/bin/magpie-bench-s$s-t$t" | cut -d' ' -f1)"
 done
 rm -rf "$OUT/target"
+fi
 
 # 2. The rounds.
 n=${#PAIRS[@]}
@@ -73,11 +84,11 @@ for ((r = 1; r <= ROUNDS; r++)); do
       name=$p-s$s-t$t-r$r; store=$OUT/stores/$name
       if [ "$PURGE" = 1 ] && ! sudo -n purge; then say "STOP: purge failed"; exit 5; fi
       say "LOAD $name load=$(sysctl -n vm.loadavg | awk '{print $2}') compilers=$(pgrep -f 'rustc|cargo' | wc -l | tr -d ' ')"
-      (cd "$OUT/src/bench/magpie" && MAGPIE_BENCH_PIECES=$PIECES /usr/bin/time -l "$OUT/bin/magpie-bench-s$s-t$t" ingest "$DATA/$p" "$store" "zstd$s-b1048576") \
+      (cd "$SRC/bench/magpie" && MAGPIE_BENCH_PIECES=$PIECES /usr/bin/time -l "$OUT/bin/magpie-bench-s$s-t$t" ingest "$DATA/$p" "$store" "zstd$s-b1048576") \
         > "$OUT/runs/$name.ingest.out" 2> "$OUT/runs/$name.time.txt"
       rc=$?; say "END $name rc=$rc"
       [ $rc = 0 ] || { say "STOP: the load failed"; exit 4; }
-      node "$OUT/src/bench/fair-disk.mjs" rest "$store.ingest.json" > "$OUT/runs/$name.rest.log" 2>&1 || { say "STOP: rest failed"; exit 4; }
+      node "$SRC/bench/fair-disk.mjs" rest "$store.ingest.json" > "$OUT/runs/$name.rest.log" 2>&1 || { say "STOP: rest failed"; exit 4; }
       # The bytes of the live files (the ones both meta.json name) by index and kind; their sum must be L.
       python3 - "$store.ingest.json" > "$OUT/runs/$name.files.json" <<'PY' || { say "STOP: the live files do not add up to L"; exit 4; }
 import json, os, sys, collections
@@ -91,7 +102,7 @@ L = ing['snap']['published_file_bytes']['bytes']
 assert total == L, (total, L)
 json.dump({'L': L, 'by_index_and_kind': {k: dict(sorted(v.items())) for k, v in by.items()}}, sys.stdout, indent=1)
 PY
-      (cd "$OUT/src/bench/magpie" && MAGPIE_BENCH_PIECES=$PIECES MAGPIE_BENCH_RUNS=1 "$OUT/bin/magpie-bench-s$s-t$t" query "$DATA/$p" "$store" "zstd$s-b1048576" "$p" "$OUT/answers/$name.json") \
+      (cd "$SRC/bench/magpie" && MAGPIE_BENCH_PIECES=$PIECES MAGPIE_BENCH_RUNS=1 "$OUT/bin/magpie-bench-s$s-t$t" query "$DATA/$p" "$store" "zstd$s-b1048576" "$p" "$OUT/answers/$name.json") \
         > "$OUT/runs/$name.query.log" 2>&1
       say "ANSWERS $name rc=$?"
       mv "$store.ingest.json" "$OUT/runs/$name.ingest.json" && rm -rf "$store"
