@@ -734,23 +734,25 @@ fn filler(seed: u64, bytes: usize) -> String {
 /// 3.6 under gate 6 (D-g6w-5): the trial makes the seams as `keep` finds them, also where a kept text's pointers run
 /// from the last piece of one text of its owner into the first piece of the next (two numbers that follow each
 /// other and are not glued: they are of two texts). Span 0's input is one piece that ends where the cutter must cut
-/// (a filler and a marker found by asking the cutter), its output follows; span 1's text is the two, so its recipe is
-/// n, n + 1, ... with a stitch at that seam; then span 1 is sent again, the same text (kept). Every read is the
+/// (a filler and a marker found by asking the cutter), its output follows; span 1's text is the two and a new part, so
+/// its recipe is n, n + 1, ... with a stitch at that seam; then span 1 is sent again, the same text (kept). Every read is the
 /// control's and the invariants hold (I3: the stitch of every seam).
 #[test]
 fn a_kept_text_keeps_the_seam_between_two_texts() -> Result<()> {
     let _one = one();
     let before = filler(7, 400);
-    let after = filler(9, 400);
+    let after = filler(9, 3_000);
     let m = (1..1_000_000u64)
         .map(|seed| filler(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 36).trim_end().to_string())
         .find(|m| internals::Cutter::new(internals::TARGET).cut(&format!("{before}{m} {after}")).pieces.first().is_some_and(|p| p.0 == before.len() + m.len()))
         .expect("a marker");
-    let (a, b) = (format!("{before}{m}"), format!(" {after}"));
+    // Span 1's text is the two and a new part (own pieces: only a text with own pieces is kept, 3.6).
+    let (a, b, c) = (format!("{before}{m}"), format!(" {after}"), words("kc", 300));
+    let text = format!("{a}{b}{c}");
     let calls = |st: &Store| -> Result<()> {
-        st.write(vec![sp("k", "s0", 10, &a, &b), sp("k", "s1", 11, &format!("{a}{b}"), "")])?;
+        st.write(vec![sp("k", "s0", 10, &a, &b), sp("k", "s1", 11, &text, "")])?;
         st.commit()?;
-        st.upsert(vec![sp("k", "s1", 11, &format!("{a}{b}"), "")])?;
+        st.upsert(vec![sp("k", "s1", 11, &text, "")])?;
         st.commit()?;
         Ok(())
     };
