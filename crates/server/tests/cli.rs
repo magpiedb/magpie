@@ -123,3 +123,26 @@ fn copy_dir(from: &Path, to: &Path) {
         }
     }
 }
+
+/// ANU-88. With more open tenant stores allowed than the thread limit of the system has room for, the start says
+/// so in one WARNING line with the numbers, and the server starts all the same (the router checks before each
+/// open). With the default (100) there is no such line on a system with room (macOS: 6,144 threads).
+#[test]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn too_many_open_tenants_for_the_thread_limit_is_a_warning() {
+    let limit = magpie_server::threads::tightest().expect("a thread limit");
+    for (max_open, warned) in [((limit.max / 14 + 1).to_string(), true), ("1".to_string(), false)] {
+        let dir = temp(&format!("threads-{warned}"));
+        let mut cmd = server();
+        cmd.args(["--tenants-dir", dir.to_str().unwrap(), "--auth", "trusted-header", "--no-ui", "--max-open-tenants", &max_open]);
+        let mut started = common::start(cmd);
+        started.child.kill().unwrap();
+        started.child.wait().unwrap();
+        let err = started.err.join().unwrap();
+        assert_eq!(err.contains("WARNING: --max-open-tenants"), warned, "{err}");
+        if warned {
+            assert!(err.contains(&format!("{} for each open store", magpie_server::threads::store_threads())) && err.contains(&format!("allows {}", limit.max)), "{err}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

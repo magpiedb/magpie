@@ -157,6 +157,12 @@ pub mod internals {
         crate::Store::repair_only(dir, opts)
     }
 
+    /// The threads of the search pool of one open store (one for each CPU, at most 8): for the server's count of
+    /// the threads of a store.
+    pub fn search_threads() -> usize {
+        crate::store::search_threads()
+    }
+
     /// The room of an open for writing of a store folder: (the bytes it has, the bytes it needs), `space::open_room`.
     /// For the owner of a store that cannot write, before it closes the store to open it again.
     pub fn open_room(dir: &std::path::Path, min_free_bytes: Option<u64>) -> Option<(u64, u64)> {

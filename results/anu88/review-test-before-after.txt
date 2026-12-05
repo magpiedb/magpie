@@ -1,0 +1,28 @@
+# 6eeb626 plus the test only
+
+running 1 test
+REVIEW: b alone: 200 OK in 302.422208ms
+REVIEW: b while a waits: 200 OK in 1.919301167s
+REVIEW: a: [(503, 1029), (503, 1027), (503, 2031), (503, 2033), (503, 2033), (503, 2043), (503, 2037), (503, 2038), (503, 2042), (503, 1033), (503, 1025), (503, 1035), (503, 1029), (503, 1032), (503, 2027), (503, 1027), (503, 1036), (503, 2043), (503, 2038), (503, 2043), (503, 1009), (503, 1009), (503, 1011), (503, 1013), (503, 1022), (503, 1013), (503, 1030), (503, 2015), (503, 2018), (503, 2019), (503, 2018), (503, 2029)]
+magpie-server: the store of tenant "a" could not write (io: the store's writer failed earlier: index: An IO error occurred: 'operation would block'). It was opened again and closed at this stop: its accepted writes are applied, nothing is lost.
+
+thread 'tenants::tests::the_writes_of_a_failed_tenant_do_not_hold_up_other_tenants' (36702837) panicked at crates/server/src/tenants.rs:535:9:
+tenant b waited 1.919301167s for the writes of tenant a (status 200 OK)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test tenants::tests::the_writes_of_a_failed_tenant_do_not_hold_up_other_tenants ... FAILED
+
+failures:
+
+failures:
+    tenants::tests::the_writes_of_a_failed_tenant_do_not_hold_up_other_tenants
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 4.55s
+
+error: test failed, to rerun pass `-p magpie-server --lib`
+exit 101
+
+# with the fix
+REVIEW: b alone: 200 OK in 521.724375ms
+REVIEW: b while a waits: 200 OK in 4.052ms
+REVIEW: a: [(503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0), (503, 0)]
+test tenants::tests::the_writes_of_a_failed_tenant_do_not_hold_up_other_tenants ... ok

@@ -731,6 +731,24 @@ async fn main() -> ExitCode {
         let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
         match Tenants::new(&a.dir, opts, a.max_open) {
             Ok(t) => {
+                // The threads of `--max-open-tenants` open stores against the limit of the system (ANU-88,
+                // `threads.rs`). A warning, not a refusal: the router asks again before every open, and closes
+                // the store used longest ago or answers 503 `THREADS` when there is no room.
+                if let Some(l) = magpie_server::threads::tightest() {
+                    let fit = l.stores(l.used);
+                    if (a.max_open as u64) > fit {
+                        eprintln!(
+                            "magpie-server: WARNING: --max-open-tenants {} needs about {} threads ({} for each open store on this machine: 13 and one for each CPU up to 8), and this system allows {} ({}); {} are in use now and {} stay in reserve for requests and commits. About {fit} stores can be open at once: at that point a request for one more closes the store used longest ago, or gets 503 THREADS while all are in use. Raise the limit of threads or lower --max-open-tenants.",
+                            a.max_open,
+                            a.max_open as u64 * magpie_server::threads::store_threads(),
+                            magpie_server::threads::store_threads(),
+                            l.max,
+                            l.what,
+                            l.used,
+                            l.reserve()
+                        );
+                    }
+                }
                 let t = Arc::new(t);
                 (Server::with_tenants(t.clone(), a.max_body), None, Some(t))
             }

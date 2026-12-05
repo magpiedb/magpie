@@ -1,0 +1,43 @@
+    Finished `release` profile [optimized] target(s) in 2.52s
+     Running unittests src/lib.rs (target/release/deps/magpie_server-aa0f997565fbafe0)
+
+running 5 tests
+test tenants::tests::an_open_that_gets_no_thread_is_refused_and_leaves_no_folder ... FAILED
+test tenants::tests::a_stop_with_a_failed_store_is_clean_and_loses_nothing ... FAILED
+test tenants::tests::a_failed_store_of_a_tenant_is_not_closed_for_an_open_that_has_no_room ... ok
+test tenants::tests::a_write_answered_ok_is_shown_after_a_commit_that_got_no_thread ... ok
+test tenants::tests::a_failed_store_that_is_always_in_use_is_opened_again ... FAILED
+
+failures:
+
+---- tenants::tests::an_open_that_gets_no_thread_is_refused_and_leaves_no_folder stdout ----
+
+thread 'tenants::tests::an_open_that_gets_no_thread_is_refused_and_leaves_no_folder' (34631000) panicked at crates/server/src/tenants.rs:382:9:
+assertion `left == right` failed
+  left: (503, "cannot open the store of tenant \"acme\": io: operation would block")
+ right: (503, "THREADS: (the documented refusal)")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- tenants::tests::a_stop_with_a_failed_store_is_clean_and_loses_nothing stdout ----
+magpie-server: closing the store of tenant "acme": io: the store's writer failed earlier: index: An IO error occurred: 'operation would block'
+
+thread 'tenants::tests::a_stop_with_a_failed_store_is_clean_and_loses_nothing' (34630998) panicked at crates/server/src/tenants.rs:367:9:
+the stop is not clean
+
+---- tenants::tests::a_failed_store_that_is_always_in_use_is_opened_again stdout ----
+
+thread 'tenants::tests::a_failed_store_that_is_always_in_use_is_opened_again' (34630997) panicked at crates/server/src/tenants.rs:355:9:
+assertion `left == right` failed: under steady load the accepted span was never shown
+  left: 1
+ right: 2
+
+
+failures:
+    tenants::tests::a_failed_store_that_is_always_in_use_is_opened_again
+    tenants::tests::a_stop_with_a_failed_store_is_clean_and_loses_nothing
+    tenants::tests::an_open_that_gets_no_thread_is_refused_and_leaves_no_folder
+
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 37 filtered out; finished in 4.45s
+
+error: test failed, to rerun pass `-p magpie-server --lib`
+exit 101

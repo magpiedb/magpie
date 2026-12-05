@@ -1353,6 +1353,7 @@ dependencies = [
  "flate2",
  "hyper",
  "hyper-util",
+ "libc",
  "magpie-s3",
  "magpie-s3-fault",
  "magpiedb",

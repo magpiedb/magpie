@@ -20,6 +20,8 @@ The first release. Written from `main` at `40a6e05` (2026-12-04); before the tag
 - A write log with three durability levels (`none`, `os`, `disk`).
 - Store format 14. The word lists and word places (`.idx`, `.pos`) are packed in blocks of 16 KiB (zstd level 1, a checksum for each block): a store is about 9% smaller, with the same answers; a damaged block is an error, never another answer. On macOS a new segment file gives back the disk blocks that the file system kept past its end (about 35 MB less allocated disk on a store of 500 MB). Every open reads the compatibility number of the store (`store.json` and the commit payloads) and refuses another number before it changes a byte.
 
+- Tenants and threads (ANU-88): an open store holds 14 to 21 threads (13 and one for each CPU up to 8), and the system limits them (macOS 6,144 per process; the pids limit of a container). The server reads the limit, warns at its start when `--max-open-tenants` does not fit, keeps a reserve, and answers `503` `THREADS` with `Retry-After: 1` before the threads run out (no folder is made for a new tenant). A store whose commit got no thread is opened again at the next request for its tenant, also under steady load, and a stop with such a store exits 0. Every `503` over HTTP has `Retry-After: 1`.
+
 ### Node package (`magpiedb` on npm)
 
 - The engine for Node.js (napi-rs). Every call returns a Promise and runs on a worker thread. Types in `index.d.ts`.

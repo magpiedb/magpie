@@ -1390,6 +1390,13 @@ pub mod testing {
     pub fn fail_deletes(store: &super::Store, n: u64) -> u64 {
         store.front.as_ref().map_or(0, |f| f.shared.fail_deletes.swap(n, std::sync::atomic::Ordering::Relaxed))
     }
+    /// The next `n` commits of this store fail as a commit fails when the system gives Tantivy no new thread (its
+    /// indexing worker is started again in every `prepare_commit`; `EAGAIN`: the thread limit of the process, or
+    /// `pids.max` of a container): `at` 0 at the commit of the traces index, 1 at the commit of the span index (the
+    /// traces index is then one commit ahead). Returns what was left of the last count. (ANU-88)
+    pub fn fail_commits(store: &super::Store, n: u64, at: usize) -> u64 {
+        store.front.as_ref().map_or(0, |f| f.shared.fail_commits[at].swap(n, std::sync::atomic::Ordering::Relaxed))
+    }
     /// The free space that this store sees on its volume, for its reserve (`Options::min_free_bytes`, space.rs):
     /// `Some(bytes)`, or `None` for the real volume again.
     pub fn free_bytes(store: &super::Store, bytes: Option<u64>) {
@@ -1493,6 +1500,9 @@ pub mod testing {
         /// The writer thread of a store that this thread opens gets an error (not a panic) in its first batch of
         /// spans, after it gave the first span of the batch to the index.
         pub static FAIL_APPLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The next opens for writing on this thread, this many, get no thread for the writer of the store: the
+        /// open fails with the error of the system (`EAGAIN`), after it made the files of a new store. (ANU-88)
+        pub static NO_THREAD_AT_OPEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
         /// Where a thread waits on a `Hold`, once. Place 1: the writer thread of the next store that this thread
         /// opens, at the start of its next commit that a caller asked for or the timer started. Place 2: this
         /// thread, in its next write, after its first look at the failed state of the store and before it takes
@@ -1569,6 +1579,8 @@ struct Shared {
     refuse_deletes: std::sync::atomic::AtomicU64,
     /// `testing::fail_deletes`: for this many of the next deletes of traces, the search for the traces fails.
     fail_deletes: std::sync::atomic::AtomicU64,
+    /// `testing::fail_commits`: this many of the next commits fail, at the traces index, at the span index.
+    fail_commits: [std::sync::atomic::AtomicU64; 2],
     /// Bytes of spans and scores that the writer thread has handed to the index and that no commit holds yet
     /// (`Writer::uncommitted_bytes`, written here after each message): for the reserve (`pending`).
     indexed: std::sync::atomic::AtomicU64,
@@ -1674,6 +1686,8 @@ struct Writer {
     hold: Option<Arc<testing::Hold>>,
     /// `testing::FAIL_APPLY`.
     fail_apply: bool,
+    /// For `testing::fail_commits`.
+    shared: Arc<Shared>,
     /// `testing::DIRTY`, shared with the store (`testing::dirty`), and the generator of its seed: (the seed it
     /// started from, its state).
     force: Arc<std::sync::atomic::AtomicU64>,
@@ -2495,6 +2509,17 @@ impl Writer {
         res
     }
 
+    /// `testing::fail_commits`: the error of a `prepare_commit` of Tantivy 0.27 that got no thread for its indexing
+    /// worker (`index_writer.rs`, `add_indexing_worker`: the error of the spawn, as an `IoError`).
+    fn no_thread(&self, at: usize) -> Result<()> {
+        let count = &self.shared.fail_commits[at];
+        let left = count.load(Relaxed);
+        if left > 0 && count.compare_exchange(left, left - 1, Relaxed, Relaxed).is_ok() {
+            return Err(Error::Index(tantivy::TantivyError::IoError(Arc::new(std::io::Error::from(std::io::ErrorKind::WouldBlock)))));
+        }
+        Ok(())
+    }
+
     /// The caches may no longer match the index: read from the index again.
     fn forget(&mut self) {
         self.cache = FactCache::default();
@@ -2869,6 +2894,7 @@ impl Writer {
         let seq = self.applied_seq;
         let payload = payload(seq, self.text_bytes, self.spans, self.next_piece);
         let committing = testing::Committing::new();
+        self.no_thread(0)?;
         let mut prepared = self.traces.prepare_commit()?;
         prepared.set_payload(&payload);
         prepared.commit()?;
@@ -2879,7 +2905,8 @@ impl Writer {
         }
         if !traces_only {
             let committing = testing::Committing::new();
-        let mut prepared = self.index.prepare_commit()?;
+            self.no_thread(1)?;
+            let mut prepared = self.index.prepare_commit()?;
             prepared.set_payload(&payload);
             self.last_opstamp = prepared.commit()?;
             drop(committing);
@@ -3921,9 +3948,14 @@ impl WriterLock {
 }
 
 /// Threads for queries that visit many documents in many segments.
+/// The threads of the search pool of one open store: one for each CPU, at most 8. The server counts them for its
+/// thread limit (`internals::search_threads`, `crates/server/src/threads.rs`): the one copy of the rule.
+pub(crate) fn search_threads() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get()).min(8)
+}
+
 fn search_executor() -> Result<Executor> {
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
-    Ok(Executor::multi_thread(threads, "magpie-search-")?)
+    Ok(Executor::multi_thread(search_threads(), "magpie-search-")?)
 }
 
 impl Store {
@@ -4137,6 +4169,7 @@ impl Store {
                 replaying: true,
                 hold: None,
                 fail_apply: false,
+                shared: shared.clone(),
                 force: force.clone(),
                 force_rng: (0, 0),
                 rebuilt: rebuilt.clone(),
@@ -4215,6 +4248,11 @@ impl Store {
             let (sender, rx) = mpsc::channel();
             *tx.lock().unwrap() = Some(sender);
             let for_thread = shared.clone();
+            let left = testing::NO_THREAD_AT_OPEN.get();
+            if left > 0 {
+                testing::NO_THREAD_AT_OPEN.set(left - 1);
+                return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock).into());
+            }
             let thread = std::thread::Builder::new().name("magpie-writer".into()).spawn(move || w.run(rx, for_thread))?;
             Some(Front {
                 wal,

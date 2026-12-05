@@ -7379,3 +7379,71 @@ Each is under the default budget of 512 MiB: a body of such spans at the new lim
 - The drain reads at most 64 MiB over the limit (or the limit, if larger), with no place in the queue of writes: up to `--max-connections` drains at once, each within `--body-timeout`. It does not run for gRPC (HTTP/2 ends the one stream and its answer arrives).
 - With 64 MiB bodies, a body must arrive in `--body-timeout` (60 s): about 9 Mbit/s for a full body. A slower link gets `503 BODY_TIMEOUT`, again and again: raise `--body-timeout`.
 - With the default flags no request that was taken before is refused now (the body limit and the mapped cap went up; the budget and the span cap are the same). A server started with its own `--max-body-bytes` gets 2 times it as its mapped cap, half of the old 4 times: such a server that needs the old cap sets `--max-mapped-bytes`.
+
+## F100. Tenants and the thread limit: a clear refusal before the threads run out, a failed store is opened again also under load, and the stop is clean
+
+**Status: BUILT, TESTED on macOS, and by the review on Linux in Docker (point 7).** Linear ANU-88. Date: 2026-12-05. Base: `main` at `4ac8f75`; the fixes of the review on `cf2c9d1`. No times. One machine (a MacBook, busy with other builds). The code for Linux (cgroup `pids.max`, `RLIMIT_NPROC`, `threads-max`) compiles for `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` and its text readers have unit tests; the builder did not run it on Linux. The reviewer did (point 7).
+
+**In plain words.** Each open store of a tenant uses 14 to 21 threads (13, and one for each CPU up to 8). The system allows a process only so many (macOS: 6,144). A test opened 300 stores in one server. At the limit, new stores did not open, the answer did not say why, and the commits of some open stores failed: writes that were answered OK were not shown until a restart. Now the server reads the limit, keeps some threads free, and refuses one more store with a clear answer before the threads run out. A store that failed all the same is opened again at the next request, also when the tenant is busy, and a stop of the server is clean.
+
+### 1. What was seen (the run of the launch-proof campaign, not in this branch)
+
+`magpie-proof tenants --steps 100,200,300 --max-open 400 --old-sample 20`, a server built at 14:50 on 2026-12-05 from the campaign branch before it had `4ac8f75` (so without the reopen of F98 in `tenants.rs`). The server had 2,133 threads at 100 open stores, 4,238 at 200 and 6,143 at 300 (`kern.num_taskthreads` 6,144). Then: 60 answers `503 cannot ...` (os error 35, `EAGAIN`); 11 stores failed with `the store's writer failed earlier: index: An IO error occurred: 'Resource temporarily unavailable (os error 35)'`; 30 spans of 3 tenants that were answered OK were not in the export of the live server and came back after a restart; the stop exited 1.
+
+### 2. The path, in the code
+
+- An open store holds 13 threads and one for each CPU up to 8 (21 on the Mac of the run), and a commit needs a NEW one each time: Tantivy 0.27 `IndexWriter::prepare_commit` joins each indexing worker and starts it again (`index_writer.rs`, `add_indexing_worker`, the `?` after `thread::Builder::spawn`), for both indexes of a store. A segment that is written starts one more (`store_compressor.rs`, `docstore-compressor-thread`); its error comes back through the worker's join in the same `prepare_commit`. Both arrive as `TantivyError::IoError`, the text of the run.
+- The store calls it in `Writer::commit_inner` (`crates/core/src/store.rs`, the two `prepare_commit()?`). The error goes to `fail(&shared, &e)` in `Writer::run`: the store is `Health::Failed`. This is right (D68, D101): a store that failed must not commit again.
+- The write was answered OK BEFORE that commit: `Store::submit` returns when the record is in the write log; the commit runs 0.5 s later on the timer. So the span is in the log, not in the index, and every query answers from the last commit. Only an open applies the log.
+- Who opens it again: the owner. In the build of the run nobody did (the reopen came with F98, `4ac8f75`). On `4ac8f75` `Tenants::get` opens a failed store again at the next request, but only `Arc::strong_count(s) == 1`: when no other request holds it. A tenant with two requests at any time never got there.
+- The open of a new store that got no thread: `Tenants::get`, the last `Err(e)` arm: `503 cannot open the store of tenant "..."` with the text of the system, no `Retry-After`, and the folder that `Store::open` had made stayed (the retention then opens it as a tenant).
+- The stop: `Tenants::close_all` counted the failed close of a failed store as an error: exit 1, with nothing lost.
+
+### 3. Before the fix, seen fail (`results/anu88/failing-first-4ac8f75.txt`)
+
+The new tests of `crates/server/src/tenants.rs` on `4ac8f75` plus only the two test switches of the core (`testing::fail_commits`: the next commit fails as one that got no thread; `testing::NO_THREAD_AT_OPEN`: the next open gets no thread for its writer). No test takes real threads away. 3 of 5 fail:
+
+| test | on `4ac8f75` |
+|---|---|
+| `a_failed_store_that_is_always_in_use_is_opened_again` | FAILS: `under steady load the accepted span was never shown`, 1 of 2 spans after 4 s |
+| `an_open_that_gets_no_thread_is_refused_and_leaves_no_folder` | FAILS: `503 cannot open the store of tenant "acme": io: operation would block` |
+| `a_stop_with_a_failed_store_is_clean_and_loses_nothing` | FAILS: `the stop is not clean` |
+| `a_write_answered_ok_is_shown_after_a_commit_that_got_no_thread` | passes: with no other request, the reopen of F98 shows the span |
+
+`a_503_of_a_tenant_store_has_retry_after` (`tests/tenants.rs`) and `with_no_room_for_its_threads_a_store_is_not_opened` test what `4ac8f75` does not have; they were not run there.
+
+### 4. The fix (D342 to D346)
+
+- `crates/server/src/threads.rs` reads the threads in use and the limit (macOS: `proc_pidinfo`, `kern.num_taskthreads`; Linux: `pids.current` and `pids.max` of the cgroup and of each one above it, `RLIMIT_NPROC`, `threads-max`). The reserve is an eighth of the limit, 16 to 512 threads.
+- `Tenants::get` asks before it opens a store. With no room for the threads of one store and the reserve: the store used longest ago closes first; when all are in use: `503`, `THREADS: ...`, before any file is made. An open that the system refuses a thread all the same: the same answer, and the folder of a new tenant goes.
+- A read of a failed store that other requests hold waits for them, up to 1 s, and takes no handle; then it opens the store again. A write never waits (point 7).
+- `close_all` opens a failed store once more and closes it. Exit 0 when that works; else a line names the tenant.
+- Every `503` over HTTP has `Retry-After: 1`.
+- At its start the server writes a `WARNING` when `--max-open-tenants` x the threads of one store does not fit the limit.
+
+After the fix: `cargo test --release -p magpie-server --lib -- tenants::`: 6 passed, 0 failed.
+
+### 5. Threads of one open store, measured on this code
+
+`crates/server/tests/threads.rs` (`an_open_store_holds_its_threads`, alone in its process): 8 stores open, with the options of a tenant store and with the defaults: 168 threads more than before (21 each, on a Mac with more than 8 CPUs), the same after a write and a commit in each, and 0 more after their close. Three runs, the same each time. The test fails when the number changes. Corrected by the review: the number is 13 + the CPUs, at most 8 (the search pool of a store, `store.rs` `search_threads`), so 17 on a machine with 4 CPUs, where the first test (a fixed 21) failed: `8 open stores hold 136 threads`. The test and the server now use the formula (`threads::store_threads`).
+
+With 21 threads (8 or more CPUs) and the reserve of 512, macOS (6,144) has room for (6,144 - 512 - the server's own) / 21 stores: 266 with 40 own threads (the run of point 1 had 33 to 38 threads that were not of a store).
+
+### 6. Limits
+
+- Not run in Kubernetes. A pids limit of a pod is NOT seen from inside a container on cgroup v2 (the limit is in the cgroup above the container's own): no warning and no check before an open then; only the refusal after a failed open and the reopen work. The guide says to set `--max-open-tenants` by hand there. Not run again with 300 real stores on macOS (it takes a process to its thread limit on a shared machine).
+- The reserve is a rule, not a proof: another process in the same container can take the threads. Then a commit can still fail; the store is opened again at the next request (above). Until that open, queries of that tenant answer from its last commit, so a write that was answered OK is not shown for that time. When the system has no thread for the open either, the store is open read-only and the server tries again every 5 s (F98).
+- A request that holds a failed store for longer than 1 s (a long export) keeps it in use; each other QUERY of that tenant then waits 1 s and gets the failed store (a write does not wait). ANU-81.
+- The server's own threads (tokio starts up to 512 for requests that wait for a store) are covered only by the reserve; what tokio does when the system refuses it a thread was not tested. ANU-81.
+- One store with `--dir` and a store on S3 have no check of threads: they open one store.
+- `RLIMIT_NPROC` and `threads-max` count more than this process; the server compares them with its own threads only.
+
+### 7. The review of `6eeb626` (Opus, MERGE AFTER FIXES) and its fixes
+
+The reviewer's notes and logs are outside the repository (`~/magpie-work-notes/2026-12-05/review-anu88.md`, `anu88-review-*.log`); the numbers below are from them, not from a file in `results/`.
+
+- **A failed tenant slowed the writes of every tenant (fixed).** A write of a failed store waited up to 1 s in `Tenants::get` with its write place (16 for all tenants). The reviewer's test (32 writes of failed tenant A whose store a request holds for 3 s, then one write of healthy tenant B; Docker, 4 CPUs): B's write took 1.91 s. The test is now `the_writes_of_a_failed_tenant_do_not_hold_up_other_tenants` (`tenants.rs`). On this Mac (`results/anu88/review-test-before-after.txt`; one run each, a busy machine): on `6eeb626` B's write took 1.92 s and each write of A got its `503` after 1.0 or 2.0 s (the test FAILS); with the fix B's write took 4 ms and each write of A got its `503` in under 1 ms. Now only a read waits; the room of the open is asked once, outside the lock of all tenants.
+- **`tests/threads.rs` failed with 4 CPUs (fixed):** point 5.
+- **Linux, the real server in Docker** (4 CPUs, `--pids-limit 700`, `--max-open-tenants 100`; the reviewer's run on `6eeb626`): the start line said `allows 700 (pids.max of the cgroup ...) ... About 28 stores can be open at once`. 60 tenants one at a time: 60 x `200`. 80 more at once: 76 x `200` and 4 x `503 THREADS`. One open store's commit got no thread (`os error 11`; the test's own curl processes took pids) and the next request for its tenant opened it again. 136 of the 136 tenants with a `200` showed their span; 136 tenant folders (none left over); the stop exited 0. With no pids limit: no warning.
+- On the list (ANU-81): `threads::none_left` matches `os error 35` and `os error 11` on every system (each is another error on the other system; the effect is only the text of an answer); a store held read-only whose reopen failed for threads answers with the text of the full-disk case; a longer `Retry-After` for a full disk and a fenced S3 writer.
+

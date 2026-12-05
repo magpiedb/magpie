@@ -13,6 +13,7 @@ pub mod otlp_json;
 pub mod import;
 pub mod local;
 pub mod tenants;
+pub mod threads;
 pub mod tls;
 pub mod ui;
 
@@ -703,11 +704,13 @@ fn otlp_error(json: bool, (status, message): Failure) -> Response {
     resp
 }
 
-/// A 429 says when to send again: in 1 s (the OTLP spec: a client honours `Retry-After`). A 408 closes its
+/// A 429 and a 503 say when to send again: in 1 s (the OTLP spec: a client honours `Retry-After`). A 408 closes its
 /// connection: the rest of the body may still come.
 pub(crate) fn retry_after(resp: &mut Response) {
     match resp.status() {
-        StatusCode::TOO_MANY_REQUESTS => drop(resp.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"))),
+        // A 503 too (ANU-88): the store cannot take the request now (the limit of open stores, of threads, a full
+        // disk), and the same request passes later.
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => drop(resp.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"))),
         StatusCode::REQUEST_TIMEOUT => drop(resp.headers_mut().insert(header::CONNECTION, header::HeaderValue::from_static("close"))),
         _ => {}
     }
