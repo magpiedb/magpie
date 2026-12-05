@@ -145,7 +145,7 @@
   "max_open_high": 1000,
   "steps_high": "100,300,1000,2000",
   "burst_high": 600,
-  "_burst_why": "L9b: reads of this many tenants at once after the steps, past the thread room of this Mac (~267 stores, F100): every answer OK or 503 THREADS with Retry-After; a 503 THREADS seen is a target"
+  "_burst_why": "L9b: reads of this many tenants at once after the steps, past the thread room of this Mac (~267 stores, F100): every answer OK or a clear refusal with Retry-After; a 503 THREADS is allowed, not required (the macOS server closes the store used longest ago; the 503 is F100's Linux run)"
  },
  "mask": {
   "profiles": [
@@ -195,7 +195,8 @@
   "kill_min_secs": 30,
   "kill_max_secs": 120,
   "clients": 8,
-  "rate": 0
+  "rate": 10000,
+  "_rate_why": "a cap for the disk: with no cap the dry soaks wrote about 615 bytes a span at 16,000 (disk) and 44,000 (os) spans/s, so 2 h and 1 h would write about 70 and 100 GB; 10,000 spans/s keeps them near 44 and 22 GB, with requests in flight at every kill"
  },
  "stress": {
   "crash_kills": 100,

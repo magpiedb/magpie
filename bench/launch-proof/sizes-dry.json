@@ -124,7 +124,7 @@
   "max_open_high": 1000,
   "steps_high": "100,300",
   "burst_high": 300,
-  "_burst_why": "L9b: reads of this many tenants at once after the steps, past the thread room of this Mac (~267 stores, F100): every answer OK or 503 THREADS with Retry-After; a 503 THREADS seen is a target"
+  "_burst_why": "L9b: reads of this many tenants at once after the steps, past the thread room of this Mac (~267 stores, F100): every answer OK or a clear refusal with Retry-After; a 503 THREADS is allowed, not required (the macOS server closes the store used longest ago; the 503 is F100's Linux run)"
  },
  "mask": {
   "profiles": [
