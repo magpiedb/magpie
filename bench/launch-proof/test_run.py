@@ -614,6 +614,12 @@ class CostInputs(unittest.TestCase):
             self.assertEqual(s3["writer"]["requests"], {"put": 5})
             self.assertIn("S3-minio", s3["source"])
 
+    def test_only_the_tools_plants_reach_magpie_proof(self):
+        with tempfile.TemporaryDirectory() as t:
+            c = ctx_in(t, plants={"L1-ingest-http-1k": "lost", "L10b-mask-server": "corrupt"})
+            self.assertIn("lost", run.proof_cmd(c, c.rowdir("L1-ingest-http-1k"), "ingest", []))
+            self.assertNotIn("--plant", run.proof_cmd(c, c.rowdir("L10b-mask-server"), "ingest", []))
+
     def test_planted_missing_input_takes_one_out(self):
         with tempfile.TemporaryDirectory() as t:
             c = ctx_in(t, plants={"Z-cost": "missing"})

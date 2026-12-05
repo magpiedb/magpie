@@ -759,7 +759,7 @@ def proof_cmd(ctx, d, sub, args, out="result.json", work="work"):
     argv = [ctx.exe("magpie-proof"), sub, "--server", ctx.exe("magpie-server"), "--work", d / work, "--out", d / out,
             "--label", ctx.label]
     p = ctx.plant(d.name)
-    if p != "none":
+    if p in ("lost", "wrong", "refused"):  # the tool's own plants; corrupt and missing are the orchestrator's
         argv += ["--plant", p]
     return argv + [str(a) for a in args]
 
