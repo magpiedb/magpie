@@ -1532,8 +1532,12 @@ fn pointer_only_refund_policy() -> Result<()> {
     // 7 cut texts: each query with one part read each once, the one with two parts twice, with the switch on; the
     // output of "out" is the input of "in" (a text of pointers since change 3b-2): with the switch off the fast
     // search answers it (gate 4), but for the 5 queries of `contains` and `prefix` with several words (gate 5),
-    // which the scan answers
-    assert_eq!(testing::scan_read(&st)[0] - read, 7 * 14 + 5);
+    // which the scan answers. But `prefix("refunded pol")` reads no output: `refunded` is in no output of the
+    // segment (own words or W), so the word limit, asked first, says no output can match (gate 5 step 1, D321): 3
+    // cut outputs with the switch on, the pointer text with it off. And with the switch off, `prefix("refund pol")`
+    // and `prefix("refund pol <long word>")` (2 positions) are answered by the fast search of a prefix (gate 5 step 2,
+    // D325): they read no text
+    assert_eq!(testing::scan_read(&st)[0] - read, 7 * 14 + 5 - 4 - 2);
     st.close()?;
     std::fs::remove_dir_all(&d)?;
     Ok(())
@@ -1635,9 +1639,15 @@ fn the_scan_reads_each_cut_text_whole() -> Result<()> {
     assert_eq!(read(&text(Text::words("w1")))?, sums(&pointed), "the fast search has no room: the scan reads the texts with a pointer");
     testing::state_budget(&st, budget);
     testing::scan_search(&st, true);
-    for t in [Text::words("w1"), Text::phrase("refund policy"), Text::contains("fund pol"), Text::prefix("ref"), Text::contains("und")] {
+    // `contains` of two pieces: one whose pieces have words in every segment and text field
+    for t in [Text::words("w1"), Text::phrase("refund policy"), Text::contains("1 w"), Text::prefix("ref"), Text::contains("und")] {
         assert_eq!(read(&text(t.clone()))?, once, "{t:?}: one part reads each live cut text once, whole");
     }
+    // A segment and text field where a piece of a `contains` of two pieces has no word (own or W) is not read: its
+    // word limit, asked first, says no span of it can match (gate 5 step 1, D321).
+    let some = read(&text(Text::contains("fund pol")))?;
+    assert!(some[0] > 0 && some[0] < once[0] && some[1] < once[1], "{some:?}, all {once:?}");
+    assert_eq!(read(&text(Text::contains("qqqq pol")))?, [0; 3], "a piece with no word anywhere reads nothing");
     // Two parts: each reads the cut texts of a segment, but Tantivy does not ask the second part for a segment
     // where the first has no span (F51).
     let two = read(&text(Text::words("w1 w2")))?;

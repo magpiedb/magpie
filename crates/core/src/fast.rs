@@ -578,16 +578,16 @@ const POS: u8 = 5;
 const IDS: u8 = 6;
 
 /// The first part of a segment: one pass over its columns of own pieces, two looks at word lists.
-struct SegInfo {
+pub(crate) struct SegInfo {
     lease: Lease,
     /// [first, end) of the numbers its spans own (`p_in`, `p_out`): the smallest start and the largest END of a
     /// run, from every value (the header of a column has the largest VALUE, which is a start).
-    own: Option<(u64, u64)>,
+    pub(crate) own: Option<(u64, u64)>,
     /// [first, last] of the numbers its spans point to: the first and the last term of `r_piece`.
-    pointed: Option<(u64, u64)>,
+    pub(crate) pointed: Option<(u64, u64)>,
     /// The words field and the stitches of `input`, `output` have a word.
-    has_w: [bool; 2],
-    has_x: [bool; 2],
+    pub(crate) has_w: [bool; 2],
+    pub(crate) has_x: [bool; 2],
 }
 
 impl Measure for SegInfo {
@@ -627,7 +627,7 @@ fn seg_info(state: &ReaderState, seg: &SegmentReader, fs: &Fields) -> tantivy::R
 }
 
 /// The numbers that the spans of a segment point to: one bit for each number of [first, last] of `r_piece`.
-struct Bits {
+pub(crate) struct Bits {
     lease: Lease,
     first: u64,
     words: Vec<u64>,
@@ -640,7 +640,7 @@ impl Measure for Bits {
 }
 
 impl Bits {
-    fn has(&self, n: u64) -> bool {
+    pub(crate) fn has(&self, n: u64) -> bool {
         let Some(i) = n.checked_sub(self.first) else { return false };
         self.words.get((i / 64) as usize).is_some_and(|w| w >> (i % 64) & 1 == 1)
     }
@@ -708,6 +708,35 @@ fn room<T>(state: &ReaderState, lease: &mut Lease, v: &mut Vec<T>, more: usize) 
     // An allocator may give more than asked: that is counted too.
     let extra = v.capacity().saturating_sub(cap) * std::mem::size_of::<T>();
     extra == 0 || state.grow(lease, extra)
+}
+
+/// Gate 5 (expand.rs): a lease in the store budget and in the search budget of the call.
+pub(crate) fn call_lease(state: &ReaderState, ask: &Ask) -> Lease {
+    Lease { bytes: 0, used: state.used.clone(), search: Some(ask.search.clone()) }
+}
+
+/// Gate 5 (pfast.rs): the parts of a segment that the whole answer of a phrase uses, for a pattern: its first part,
+/// the bits of the numbers it points to, its kept columns (free work, as the whole answer). None: no room.
+pub(crate) fn info_of(state: &ReaderState, seg: &SegmentReader, fs: &Fields) -> tantivy::Result<Option<Arc<SegInfo>>> {
+    state.part(seg.segment_id(), SEG_INFO, |st| seg_info(st, seg, fs))
+}
+
+pub(crate) fn bits_of(state: &ReaderState, seg: &SegmentReader, fs: &Fields, pointed: (u64, u64)) -> tantivy::Result<Option<Arc<Bits>>> {
+    state.part(seg.segment_id(), BITS, |st| bits(st, seg, fs, pointed))
+}
+
+pub(crate) fn cols_whole(ask: &Ask, state: &ReaderState, seg: &SegmentReader) -> tantivy::Result<Option<Arc<Cols>>> {
+    cols_of(ask, state, seg, &mut crate::prim::Tank::free())
+}
+
+/// Gate 5 (expand.rs): `n` bytes more for a lease of `call_lease`. No cell is dropped for them. False: no room.
+pub(crate) fn call_grow(state: &ReaderState, ask: &Ask, lease: &mut Lease, n: usize) -> bool {
+    let limit = match state.search_budget.load(Relaxed) {
+        0 => SEARCH_BUDGET,
+        n => n,
+    };
+    let hook = admission(state, 1);
+    admit(&ask.search, limit, n, hook.as_deref(), || state.grow(lease, n)) == Admit::Yes
 }
 
 fn words_only(state: &ReaderState, seg: &SegmentReader, fs: &Fields, which: usize) -> tantivy::Result<Option<Words>> {
@@ -2477,7 +2506,7 @@ fn over_a_stitch(part: &Part, places: &[Vec<u32>]) -> bool {
 /// The recipe (packed runs, `cut::run_of`) names `lo ..= hi` one after the other: from a place of `lo`, the places
 /// that follow hold `lo + 1`, `lo + 2`, ... (inside a run the numbers follow each other; at its end the next run must
 /// start with the next number).
-fn names(runs: &[u64], lo: u64, hi: u64) -> bool {
+pub(crate) fn names(runs: &[u64], lo: u64, hi: u64) -> bool {
     runs.iter().enumerate().any(|(i, v)| {
         if !cut::run_of(*v).contains(&lo) {
             return false;
@@ -2497,7 +2526,7 @@ fn names(runs: &[u64], lo: u64, hi: u64) -> bool {
 }
 
 /// Number `j` of a list of packed runs (`j` below the count of its numbers).
-fn nth(runs: &[u64], mut j: usize) -> u64 {
+pub(crate) fn nth(runs: &[u64], mut j: usize) -> u64 {
     for v in runs {
         let r = cut::run_of(*v);
         let c = (r.end - r.start) as usize;
