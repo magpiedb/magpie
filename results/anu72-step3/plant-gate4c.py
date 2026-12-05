@@ -103,6 +103,10 @@ BUGS = [
     ("N68", "the copy of an owned read in the lease but not in the estimate", ALL3, [(FAST, "    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes + owned, col, blocks: b }))", "    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes, col, blocks: b }))")]),
     ("N69", "the column opened for one call on a store whose reads allocate, its copy not reserved", ALL3, None, "no code a test can reach: the column is opened for one call only when the preflight declines its layout, and no store this build writes has such a layout"),
     ("N70", "the walk of the blocks not stopped at the index's count", ALL3, None, "no store this build writes can show it: the index counts every block (T22 checks it for 1 to 100,000 ids); only a file made by hand has more blocks than its index"),
+    # The re-check of 33de925 (F1): the first T30 passed with a column made after a stop (its fuel was above the
+    # making of both columns). F8 puts that making back: T30 (a fuel in the making of the first column) and T34 (the
+    # sweep of every stop point) must FAIL.
+    ("F8", "THE RULE OFF (the re-check of 33de925): a column of trace ids made after a stop with a free tank (T30 and T34 must fail)", ["ids"], [(NARROW, "                        self.n.ask.out.store(true, Relaxed);\n                        (crate::fast::N_NO_FUEL, \"no fuel\")\n", "                        self.n.ask.out.store(true, Relaxed);\n                        if policy != DIRECT {\n                            let mut d = false;\n                            let _ = self.fast(0, searcher).ids_metered(seg, &mut Tank::free(), &mut d)?;\n                        }\n                        (crate::fast::N_NO_FUEL, \"no fuel\")\n")]),
     ("V10", "MUST PASS: the column of trace ids made again in each call (the answers the same; no floor on the count of columns found)", ["ids", "model"][1:], [(FAST, KEEP, "    made = true;\n    let got = make_ids(state, seg, tank, declined)?.map(Arc::new);"), (MODEL, "(35, 20), (36, 700)", "(35, 20), (36, 0)")]),
 ]
 
