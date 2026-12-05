@@ -1,6 +1,6 @@
 # F-g6-scan (number at the merge; F92 is the next free one on 2026-12-05): the streaming scan of pieces holds a byte budget, with the answers of the scan of today
 
-Gate 6, step 4 (ANU-72). The code: `crates/core/src/scan_stream.rs`, `owner_stream.rs`, `store_stream.rs`; the tests: `crates/core/tests/gate6_scan.rs` and the unit test of `store_stream.rs`. The decisions: `docs/gate6/scan.md` (D-g6s-1 to 15). Measured on the branch `t3/bounded-streaming-piece-scan` at `f5abf6b`, after main `d76bd1f` was merged into it (gates 4 and 5, store number 14), on 2026-12-05; the commits of the branch after `f5abf6b` change documents and result files only. NOT wired into a search: every number below is of the test hooks (`scan_stream::testing`), which put the streaming scan in the place of each scan of a query of `Store::build`.
+Gate 6, step 4 (ANU-72). The code: `crates/core/src/scan_stream.rs`, `owner_stream.rs`, `store_stream.rs`; the tests: `crates/core/tests/gate6_scan.rs` and the unit test of `store_stream.rs`. The decisions: `docs/gate6/scan.md` (D-g6s-1 to 15). Measured on the branch `t3/bounded-streaming-piece-scan` at `f5abf6b`, after main `d76bd1f` was merged into it (gates 4 and 5, store number 14), on 2026-12-05; the commits of the branch after `f5abf6b` change documents and result files only, and one merges main `6a9febc` (`74a9e16`: no file of this step changed; the suites were run again on it, section 7; the other numbers were not measured again). NOT wired into a search: every number below is of the test hooks (`scan_stream::testing`), which put the streaming scan in the place of each scan of a query of `Store::build`.
 
 Raw files: `results/gate6-scan/` (`peaks.json`, `real-stores.json`, `planted-bugs.jsonl`, `logs/`); `python3 results/gate6-scan/tables.py` prints the tables below from them.
 
@@ -119,6 +119,15 @@ All at `f5abf6b` (main `d76bd1f` merged), each run through the slot wrapper of t
 | the core suite with `pieces-default` | 466 passed, 0 failed, 30 ignored; exit 0 | `integration-suite-pieces-default.log` |
 
 Before main had gate 5, the same edits with no test changed gave 440 passed and 4 failed, plain and with `pieces-default`: the four tests of the scan of `scan.rs` itself (its batches in `tests/owners.rs` and `tests/pieces.rs`, the map of the resolver of `owners.rs`) and no other (`logs/before-gate5/`). The patch turns the reference on in those four.
+
+**After the merge of main `6a9febc`** (the branch at `74a9e16`; the check and the first row were run on a trial merge with the same tree, `c887fb2`). Each run through the slot wrapper, `--test-threads=2`; the logs are in `results/gate6-scan/logs/main-6a9febc/`. The planted bugs, the peaks and the real stores were not run again: the merge changes no file of the step, and the store number is 14 as before.
+
+| Run | The branch | With the edits of the patch |
+|---|---|---|
+| `cargo check --release --workspace --all-targets` | exit 0 (`check.log`) | exit 0 (`integration-check.log`) |
+| the nine tests of this step | 9 passed, 0 failed, 2 ignored; exit 0 (`gate6.log`) | 9 passed, with `tests/owners.rs` 14 passed and `tests/pieces.rs` 27 passed, 0 failed; exit 0 (`integration-gate6-owners-pieces.log`) |
+| the core suite, plain | 476 passed, 0 failed, 31 ignored; exit 0 (`suite-plain.log`) | 476 passed, 0 failed, 31 ignored; exit 0 (`integration-suite-plain.log`) |
+| the core suite with `pieces-default` | 476 passed, 0 failed, 31 ignored; exit 0 (`suite-pieces.log`) | 476 passed, 0 failed, 31 ignored; exit 0 (`integration-suite-pieces-default.log`) |
 
 Not run: the server and the packages (this step changes no file of theirs and no public call), `bench/magpie/run.sh` (the streaming scan is not in a search of the store), and no timed run.
 

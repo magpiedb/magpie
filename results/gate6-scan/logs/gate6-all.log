@@ -1,0 +1,82 @@
+    Finished `release` profile [optimized] target(s) in 0.14s
+     Running tests/gate6_scan.rs (target/release/deps/gate6_scan-8be76bfabd99f293)
+
+running 11 tests
+a query of 292 reservations: the smallest workspace of the steps that answers has 286720 bytes
+a query of 287 reservations: the smallest workspace of the steps that answers has 286720 bytes
+a query of 292 reservations: the smallest workspace of the steps that answers has 286720 bytes
+871 runs with one reservation refused: 742 answered right (27 with a document read as a stream, 60 with owners found by a walk, 655 after a block was dropped), 129 errors that name the workspace
+test a_refused_reservation_is_a_slower_way_or_an_error ... ok
+test a_lost_owner_is_an_error_of_both_scans ... ok
+test a_scorer_keeps_its_matches_in_the_workspace ... ok
+scans at once: 36 filters, four callers at once had 22312309 bytes in use at the peak, the workspace 632537 reserved at most; turns [most at once, waited, all] [1, 1199, 1583]
+test scans_at_once_take_turns ... ok
+test the_real_stores ... ignored
+test the_scan_of_today_holds_the_budget ... ignored
+the matcher is today's query: 4419 queries, 3478 found their text (words, phrase, contains, prefix: [475, 894, 1234, 875]), 381 refused by the store
+test the_matcher_is_todays_query ... ok
+few words, many times: 40 texts of 100 kB: 4000000 text bytes with a pointer, 41 spans found. The streaming scan: 4445836 bytes at the peak of the first count, 4232569 of the second, 4247091 reserved at most. The scan of today: 16222688 bytes. 
+many different words: 40 texts of 100 kB: 4000000 text bytes with a pointer, 1 spans found. The streaming scan: 4071620 bytes at the peak of the first count, 4030532 of the second, 4246932 reserved at most. The scan of today: 62565967 bytes. 
+Han: 40 texts of 100 kB: 3999920 text bytes with a pointer, 41 spans found. The streaming scan: 4278125 bytes at the peak of the first count, 4156729 of the second, 4263166 reserved at most. The scan of today: 19115044 bytes. 
+escape variants: 40 texts of 100 kB: 4000000 text bytes with a pointer, 41 spans found. The streaming scan: 4295632 bytes at the peak of the first count, 4122813 of the second, 4247240 reserved at most. The scan of today: 21405700 bytes. 
+one text of 6 MB (F67: 115 MB with the scan of today): 6000000 text bytes with a pointer, 1 spans found. The streaming scan: 6142016 bytes at the peak of the first count, 6056592 of the second, 6276773 reserved at most. The scan of today: 115448732 bytes. With a workspace of 12 MiB: 6056592 bytes, 6276773 reserved, 0 documents read as a stream.
+one text of 12 MB, every word another one: 12000000 text bytes with a pointer, 1 spans found. The streaming scan: 12192340 bytes at the peak of the first count, 12056592 of the second, 12276773 reserved at most. The scan of today: 219538847 bytes. With a workspace of 12 MiB: 12056592 bytes, 12276773 reserved, 0 documents read as a stream.
+31 texts of 1 MB, few different words (F69): 31000000 text bytes with a pointer, 31 spans found. The streaming scan: 8856340 bytes at the peak of the first count, 8467881 of the second, 8268559 reserved at most. The scan of today: 25306929 bytes. With a workspace of 12 MiB: 8467601 bytes, 8268559 reserved, 0 documents read as a stream.
+every candidate matches: 20,000 texts of 1.2 kB: 24000000 text bytes with a pointer, 20001 spans found. The streaming scan: 5302012 bytes at the peak of the first count, 5277503 of the second, 5484535 reserved at most. The scan of today: 26637801 bytes. With a workspace of 12 MiB: 5277503 bytes, 5484535 reserved, 0 documents read as a stream.
+a large map: 5,000 owners in one trace and hour, 20 texts of 200 pointers: 243090 text bytes with a pointer, 2 spans found. The streaming scan: 1271081 bytes at the peak of the first count, 1229650 of the second, 1447509 reserved at most. The scan of today: 14628512 bytes. 
+pointers into 40 blocks of 1 MB: 20 texts of 40 pointers: 800000 text bytes with a pointer, 21 spans found. The streaming scan: 8163501 bytes at the peak of the first count, 8077773 of the second, 8293021 reserved at most. The scan of today: 15423339 bytes. 
+a span of 30 MB in 600 own pieces, and a span that points to all of them: 30000036 text bytes with a pointer, 2 spans found. The streaming scan: 30181255 bytes at the peak of the first count, 30052263 of the second, 30286083 reserved at most. The scan of today: not run. With a workspace of 12 MiB: 4860147 bytes, 5156923 reserved, 1 documents read as a stream.
+test the_streaming_scan_holds_the_budget ... ok
+test the_streaming_scan_is_the_scan_of_today_on_stores_by_hand has been running for over 60 seconds
+test the_streaming_scan_is_the_scan_of_today_on_written_stores has been running for over 60 seconds
+stores by hand: 5476 runs of a query (4417 with spans, 28329 spans in all), 257 refused alike, 0 refused by the scan of today for one batch and answered with a batch for each text, 0 refused for one text; 192536 texts read by the streaming scan, the texts read compared in 4811 runs; with a small workspace 1749 runs answered and 0 had no room; 0 filters against the fast search; by way {"Collect": 2205, "Each": 201, "Pruning": 207, "Scorer": 227, "Seek": 210, "count": 2210, "scorer_danger": 216}
+          192566  texts read as a stream
+      2122268878  bytes of those texts
+          765817  pieces of recipes walked
+          330961  pointer pieces among them
+          178599  blocks of the document store unpacked whole
+      6879816334  bytes of those blocks, unpacked
+          340849  a block asked for that the pool held
+              63  blocks dropped from the pool for room
+               0  documents read as a stream (their block had no room)
+               0  streams of a block started
+          176574  owner documents listed
+           80536  maps of a trace and hour made
+               0  maps with no room (owners found by a walk)
+               0  walks of the columns for one owner
+          690671  column visits for maps and walks
+           84740  turns of the scan lock
+              63  reservations refused
+           10776  results of a segment kept as a bit set
+          194731  long words passed with no byte kept
+          437198  rounds of the tokenizer pass with no plain sign near the end
+test the_streaming_scan_is_the_scan_of_today_on_stores_by_hand ... ok
+test the_words_of_a_text_in_parts has been running for over 60 seconds
+written stores: 3298 runs of a query (2524 with spans, 17032 spans in all), 161 refused alike, 0 refused by the scan of today for one batch and answered with a batch for each text, 0 refused for one text; 74712 texts read by the streaming scan, the texts read compared in 2675 runs; with a small workspace 1077 runs answered and 0 had no room; 105 filters against the fast search; by way {"Collect": 1321, "Each": 122, "Pruning": 123, "Scorer": 142, "Seek": 131, "count": 1329, "scorer_danger": 130}
+           74723  texts read as a stream
+       601151424  bytes of those texts
+          143643  pieces of recipes walked
+           90102  pointer pieces among them
+           74576  blocks of the document store unpacked whole
+      1999858948  bytes of those blocks, unpacked
+           67971  a block asked for that the pool held
+               0  blocks dropped from the pool for room
+               0  documents read as a stream (their block had no room)
+               0  streams of a block started
+           48356  owner documents listed
+           30767  maps of a trace and hour made
+               0  maps with no room (owners found by a walk)
+               0  walks of the columns for one owner
+          243294  column visits for maps and walks
+           33204  turns of the scan lock
+               0  reservations refused
+            4657  results of a segment kept as a bit set
+           55107  long words passed with no byte kept
+          107147  rounds of the tokenizer pass with no plain sign near the end
+test the_streaming_scan_is_the_scan_of_today_on_written_stores ... ok
+the words of a text in parts: 72564 cuts, 456768 words, 400 long texts, 58 with a word far too long
+test the_words_of_a_text_in_parts ... ok
+
+test result: ok. 9 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 302.26s
+
+exit=0

@@ -1,0 +1,40 @@
+    Finished `release` profile [optimized] target(s) in 0.08s
+     Running tests/gate6_scan.rs (target/release/deps/gate6_scan-8be76bfabd99f293)
+
+running 1 test
+small: a rare word of W, as words (8 bytes): 2149 spans, 191788 texts read (322252252 bytes); peak 9569508 bytes streaming (8689426 reserved), 40047537 today; CPU 5.9 s streaming, 12.4 s today; the same documents and the same texts read
+small: a rare word of W, its first letters as prefix (7 bytes): 4341 spans, 191788 texts read (322252252 bytes); peak 9156272 bytes streaming (8693520 reserved), 40666152 today; CPU 4.7 s streaming, 9.9 s today; the same documents and the same texts read
+small: a rare word of W, its middle as contains (6 bytes): 9094 spans, 191788 texts read (322252252 bytes); peak 9699011 bytes streaming (8701710 reserved), 41210794 today; CPU 5.1 s streaming, 10.4 s today; the same documents and the same texts read
+test the_real_stores has been running for over 60 seconds
+small: a word of W of the middle, as words (7 bytes): 2635 spans, 191788 texts read (322252252 bytes); peak 8780812 bytes streaming (8689424 reserved), 40048435 today; CPU 5.3 s streaming, 11.9 s today; the same documents and the same texts read
+small: a word of W of the middle, its first letters as prefix (6 bytes): 2635 spans, 191788 texts read (322252252 bytes); peak 9156274 bytes streaming (8689422 reserved), 40666018 today; CPU 4.0 s streaming, 10.8 s today; the same documents and the same texts read
+small: a word of W of the middle, its middle as contains (5 bytes): 2635 spans, 191788 texts read (322252252 bytes); peak 9426230 bytes streaming (8689420 reserved), 41209252 today; CPU 5.0 s streaming, 10.1 s today; the same documents and the same texts read
+small: the most common word of W, as words (4 bytes): 450207 spans, 191788 texts read (322252252 bytes); peak 11424792 bytes streaming (8776202 reserved), 40044725 today; CPU 5.0 s streaming, 9.7 s today; the same documents and the same texts read
+small: the most common word of W, its first letters as prefix (3 bytes): 450207 spans, 191788 texts read (322252252 bytes); peak 11512819 bytes streaming (8776200 reserved), 40664960 today; CPU 4.8 s streaming, 10.3 s today; the same documents and the same texts read
+small: the most common word of W, its middle as contains (2 bytes): 719458 spans, 191788 texts read (322252252 bytes); peak 29672173 bytes streaming (8907973 reserved), 41205282 today; CPU 4.7 s streaming, 12.3 s today; the same documents and the same texts read
+small: a phrase of three words of a span with a pointer (28 bytes): 4 spans, 191788 texts read (322252252 bytes); peak 8728446 bytes streaming (8685684 reserved), 40051759 today; CPU 4.3 s streaming, 11.3 s today; the same documents and the same texts read
+real-swe-smith: a rare word of W, as words (5 bytes): 60 spans, 97745 texts read (428201424 bytes); peak 8929323 bytes streaming (8713781 reserved), 27621472 today; CPU 3.6 s streaming, 6.5 s today; the same documents and the same texts read
+real-swe-smith: a rare word of W, its first letters as prefix (4 bytes): 10428 spans, 97745 texts read (428201424 bytes); peak 8999206 bytes streaming (8747059 reserved), 28053954 today; CPU 3.1 s streaming, 6.6 s today; the same documents and the same texts read
+real-swe-smith: a rare word of W, its middle as contains (3 bytes): 24794 spans, 97745 texts read (428201424 bytes); peak 18700664 bytes streaming (8750129 reserved), 28460299 today; CPU 3.4 s streaming, 8.2 s today; the same documents and the same texts read
+real-swe-smith: a word of W of the middle, as words (11 bytes): 58 spans, 97745 texts read (428201424 bytes); peak 8630286 bytes streaming (8713793 reserved), 27621754 today; CPU 3.9 s streaming, 7.0 s today; the same documents and the same texts read
+real-swe-smith: a word of W of the middle, its first letters as prefix (10 bytes): 2113 spans, 97745 texts read (428201424 bytes); peak 8937739 bytes streaming (8717631 reserved), 28053248 today; CPU 3.6 s streaming, 8.6 s today; the same documents and the same texts read
+real-swe-smith: a word of W of the middle, its middle as contains (9 bytes): 2121 spans, 97745 texts read (428201424 bytes); peak 9244886 bytes streaming (8717629 reserved), 28464897 today; CPU 3.4 s streaming, 6.9 s today; the same documents and the same texts read
+real-swe-smith: the most common word of W, as words (6 bytes): 130780 spans, 97745 texts read (428201424 bytes); peak 9579312 bytes streaming (8782791 reserved), 27680805 today; CPU 3.7 s streaming, 7.9 s today; the same documents and the same texts read
+real-swe-smith: the most common word of W, its first letters as prefix (5 bytes): 137768 spans, 97745 texts read (428201424 bytes); peak 10309796 bytes streaming (8782789 reserved), 28099416 today; CPU 3.1 s streaming, 7.6 s today; the same documents and the same texts read
+real-swe-smith: the most common word of W, its middle as contains (4 bytes): 138230 spans, 97745 texts read (428201424 bytes); peak 11273356 bytes streaming (8782787 reserved), 28640866 today; CPU 3.9 s streaming, 7.7 s today; the same documents and the same texts read
+real-swe-smith: a phrase of three words of a span with a pointer (24 bytes): 6 spans, 97745 texts read (428201424 bytes); peak 9022675 bytes streaming (8713877 reserved), 27789551 today; CPU 3.8 s streaming, 8.4 s today; the same documents and the same texts read
+real-lmcache: a rare word of W, as words (5 bytes): 3 spans, 27638 texts read (2366776256 bytes); peak 8540660 bytes streaming (8705151 reserved), 23423416 today; CPU 16.7 s streaming, 26.3 s today; the same documents and the same texts read
+real-lmcache: a rare word of W, its first letters as prefix (4 bytes): 69 spans, 27638 texts read (2366776256 bytes); peak 8816807 bytes streaming (8705405 reserved), 23825426 today; CPU 15.2 s streaming, 25.3 s today; the same documents and the same texts read
+real-lmcache: a rare word of W, its middle as contains (3 bytes): 5276 spans, 27638 texts read (2366776256 bytes); peak 10649739 bytes streaming (8708907 reserved), 24231115 today; CPU 16.7 s streaming, 26.5 s today; the same documents and the same texts read
+real-lmcache: a word of W of the middle, as words (14 bytes): 30 spans, 27638 texts read (2366776256 bytes); peak 8562799 bytes streaming (8705425 reserved), 23426507 today; CPU 19.0 s streaming, 30.4 s today; the same documents and the same texts read
+real-lmcache: a word of W of the middle, its first letters as prefix (13 bytes): 30 spans, 27638 texts read (2366776256 bytes); peak 8799683 bytes streaming (8705423 reserved), 23826615 today; CPU 14.1 s streaming, 23.2 s today; the same documents and the same texts read
+real-lmcache: a word of W of the middle, its middle as contains (12 bytes): 30 spans, 27638 texts read (2366776256 bytes); peak 9076227 bytes streaming (8705421 reserved), 24241432 today; CPU 13.5 s streaming, 22.9 s today; the same documents and the same texts read
+real-lmcache: the most common word of W, as words (8 bytes): 21355 spans, 27638 texts read (2366776256 bytes); peak 8711439 bytes streaming (8708661 reserved), 23426409 today; CPU 7.6 s streaming, 22.6 s today; the same documents and the same texts read
+real-lmcache: the most common word of W, its first letters as prefix (7 bytes): 21355 spans, 27638 texts read (2366776256 bytes); peak 8894499 bytes streaming (8708659 reserved), 23829216 today; CPU 7.0 s streaming, 22.8 s today; the same documents and the same texts read
+real-lmcache: the most common word of W, its middle as contains (6 bytes): 21375 spans, 27638 texts read (2366776256 bytes); peak 9232915 bytes streaming (8708657 reserved), 24373298 today; CPU 7.5 s streaming, 22.9 s today; the same documents and the same texts read
+real-lmcache: a phrase of three words of a span with a pointer (24 bytes): 8 spans, 27638 texts read (2366776256 bytes); peak 8791977 bytes streaming (8705495 reserved), 23441497 today; CPU 14.7 s streaming, 21.6 s today; the same documents and the same texts read
+test the_real_stores ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 631.87s
+
+exit=0

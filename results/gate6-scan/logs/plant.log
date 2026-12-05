@@ -1,0 +1,38 @@
+the unchanged code passes the run budget
+the unchanged code passes the run hand
+the unchanged code passes the run kept
+the unchanged code passes the run matcher
+the unchanged code passes the run pressure
+the unchanged code passes the run turns
+the unchanged code passes the run unit
+the unchanged code passes the run words
+the unchanged code passes the run written
+bug 1: CAUGHT by hand: a piece boundary off by one: a stretch of pieces of one owner is one piece too long (the next number is another owner's, or no piece)
+bug 2: CAUGHT by hand: a piece boundary off by one: the place of a pointer piece among the values of its owner is one too high
+bug 3: CAUGHT by hand: a pointer resolved twice: the first piece of each stretch of an owner in a block of the pool is given two times
+bug 4: CAUGHT by words: a stitch across a seam missed: each part of a text gets its words alone (a word over the end of a part is two words)
+bug 5: CAUGHT by words: a stitch across a seam missed: the positions start again at each window (a phrase over the end of a window is not found)
+bug 6: CAUGHT by budget: the lease not charged: a block of the document store is unpacked whole with only the bytes of its reader reserved
+bug 7: CAUGHT by unit: the lease not charged: the zstd stream takes its window from the allocator with no reservation
+bug 8: CAUGHT by kept: the lease not charged: the matches that a scorer keeps are not reserved
+bug 9: CAUGHT by hand: the end bytes of a text are left out
+bug 10: CAUGHT by hand: today's answer is taken for a candidate too (a span whose own text matches is given two times)
+bug 11: CAUGHT by written: a dead document is a candidate (the scan reads a deleted span, and counts it)
+bug 12: CAUGHT by hand: the scorer of a segment skips a found document at a seek to it
+bug 13: CAUGHT by words: a long word in work loses its position: nothing stands for it when its bytes are thrown away
+bug 14: CAUGHT by words: a run of backslashes that waits is kept as one backslash (an even run becomes an odd one: the next word looks escaped)
+bug 15: CAUGHT by words: the cut is after the last word also when the word touches the end of the window (a word that goes on is cut in two)
+bug 16: CAUGHT by matcher: a requirement that two words of one position meet counts two times
+bug 17: CAUGHT by hand: `prefix` lets letters come before its first word (prefix("fund") finds "refund")
+bug 18: CAUGHT by budget: the document that turns the list of matches into bits is lost
+bug 19: CAUGHT by pressure: with no room for the map of a trace, the walk takes the owner with the SMALLEST start under the piece
+bug 20: CAUGHT by pressure: a document read as a stream never starts again: a value before the place of the stream is not found
+bug 21: CAUGHT by unit: the list of blocks: the block of a document is the one AFTER the right one when the document is the last of its block
+bug 22: CAUGHT by unit: a value of the stored form: an object counts its entries once (keys and values are two values each)
+bug 23: CAUGHT by turns: a scan lets go of the scan lock before it lets go of its workspace (two scans hold blocks at once)
+bug 24: CAUGHT by hand: the text of a span is read to its first match only (the sum of the texts read is not the reference's)
+bug 25: CAUGHT by words: a stitch across a seam missed: the words before the last word of a window are made from the bytes before it alone (a pair of Thai or Korean loses the character it shares with the last pair). The first build had this bug
+bug 27: CAUGHT by budget: the pool has no size of its own: it keeps every block until the workspace is full (found on the real store `small`: 67 MB reserved for one count)
+bug 28: CAUGHT by kept: the lease not charged: the bits that a scorer keeps are not reserved
+bug 26: CAUGHT by pressure: a reservation that is refused does not ask the pool for room (a pool that is full makes a later reservation fail, in a workspace where a smaller one answers). The first build had this bug
+exit=0
