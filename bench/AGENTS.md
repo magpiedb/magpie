@@ -12,6 +12,7 @@ bench/python/run.py the 8 queries through the Python package (checks only, write
 bench/scale/        scale test: data generated in process, answers checked
 bench/import/       the proof of `magpie-server import`: shuffle, import, 8 checks, every span equal, files per moment, peak memory; F40
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
+bench/launch-proof/ the launch proof campaign (docs/launch-proof.md): `magpie-proof` (OTLP load through the real server, every accepted span read back), `run.py` (the orchestrator: rows, preflight, slot, report), `cost.py` (the cost table)
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES.md
 bench/fair.mjs      shared rules of the harnesses (ANU-70): $RESULTS, the Q4 value check (bench/q4-ref.mjs), durability / caches read back, exit 1
@@ -75,3 +76,9 @@ bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements
 
 - See `crates/core/docs/agent-pieces.md`: the bench steps of pieces.
 - See `crates/core/AGENTS.md`: `magpiedb::internals` is not an API.
+
+## The launch proof campaign
+
+- `bench/launch-proof/run.py` runs every row through `~/magpie-work-notes/slot.sh` and writes into `~/magpie-work-notes/launch-proof/<run>/`, never `results/`; only a timed run copies PASS and LOSS rows to `results/launch-proof/<date>/` after a scan for private text. A dry run uses `sizes-dry.json`.
+- A `magpie-proof` check made with `Checks::add` is an answer: when it fails, every number of the run goes under `withheld_unchecked`. `Checks::add_target` is a target (a rate to hold): a miss with every answer right is a LOSS that keeps `measured`. Never make an answer check a target.
+- `magpie-stress` writes its result to `<its tree>/results/` (fixed at build): the orchestrator builds it in a `git archive` copy (`<run>/stress-tree`), never in the checkout.

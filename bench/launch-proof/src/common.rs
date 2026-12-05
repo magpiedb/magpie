@@ -190,6 +190,20 @@ impl Checks {
         self.list.push(json!({"name": name, "ok": ok, "detail": detail}));
         ok
     }
+    /// A target of the campaign (a rate to hold, a size to accept), not an answer: when only targets are missed and
+    /// every answer check passed, the run is a measured LOSS and keeps its numbers (`missed_targets`); exit 1 still.
+    pub fn add_target(&mut self, name: &str, ok: bool, detail: Value) -> bool {
+        if !ok {
+            eprintln!("magpie-proof: TARGET MISSED {name}: {detail}");
+        }
+        self.list.push(json!({"name": name, "ok": ok, "kind": "target", "detail": detail}));
+        ok
+    }
+    /// Every check that is not a target passed (and there is at least one): the answers are checked.
+    pub fn answers_ok(&self) -> bool {
+        let answers: Vec<&Value> = self.list.iter().filter(|c| c["kind"] != json!("target")).collect();
+        !answers.is_empty() && answers.iter().all(|c| c["ok"] == json!(true))
+    }
     pub fn pass(&self) -> bool {
         !self.list.is_empty() && self.list.iter().all(|c| c["ok"] == json!(true))
     }
@@ -214,8 +228,13 @@ pub fn finish(out: &Path, command: &str, args: &Args, label: &str, mut head: Map
     head.insert("load1_at_end".into(), json!(load1()));
     head.insert("checks".into(), checks.value());
     head.insert("pass".into(), json!(pass));
+    head.insert("answers_checked".into(), json!(checks.answers_ok()));
     if pass {
         head.insert("measured".into(), measured);
+    } else if checks.answers_ok() {
+        // every answer right, a target missed: a measured LOSS keeps its numbers
+        head.insert("measured".into(), measured);
+        head.insert("missed_targets".into(), json!(checks.failed()));
     } else {
         head.insert("withheld_unchecked".into(), measured);
         head.insert("withheld_because".into(), json!(format!("checks failed: {}", checks.failed().join(", "))));
@@ -229,6 +248,8 @@ pub fn finish(out: &Path, command: &str, args: &Args, label: &str, mut head: Map
     std::fs::rename(&tmp, out)?;
     if pass {
         eprintln!("magpie-proof {command}: PASS ({} checks); result {}", checks.list.len(), out.display());
+    } else if checks.answers_ok() {
+        eprintln!("magpie-proof {command}: LOSS: every answer right, target missed: {}; result {}", checks.failed().join(", "), out.display());
     } else {
         eprintln!("magpie-proof {command}: FAIL: {}; no time is reported; result {}", checks.failed().join(", "), out.display());
     }
@@ -263,5 +284,53 @@ impl Plant {
             Plant::Wrong => "wrong",
             Plant::Refused => "refused",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn written(checks: &Checks, name: &str) -> Value {
+        let dir = std::env::temp_dir().join(format!("magpie-proof-common-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let out = dir.join("r.json");
+        let args = Args::parse(vec![]).unwrap();
+        finish(&out, "t", &args, "test", Map::new(), checks, json!({"spans_per_s": 123.0})).unwrap();
+        let v: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        v
+    }
+
+    #[test]
+    fn a_wrong_answer_withholds_every_number() {
+        let mut c = Checks::default();
+        c.add("answer", false, json!(null));
+        c.add_target("rate", true, json!(null));
+        let v = written(&c, "wrong");
+        assert_eq!(v["pass"], json!(false));
+        assert_eq!(v["answers_checked"], json!(false));
+        assert!(v.get("measured").is_none());
+        assert!(v.get("withheld_unchecked").is_some());
+    }
+
+    #[test]
+    fn a_missed_target_with_right_answers_is_a_loss_with_numbers() {
+        let mut c = Checks::default();
+        c.add("answer", true, json!(null));
+        c.add_target("rate", false, json!(null));
+        let v = written(&c, "loss");
+        assert_eq!(v["pass"], json!(false));
+        assert_eq!(v["answers_checked"], json!(true));
+        assert_eq!(v["measured"]["spans_per_s"], json!(123.0));
+        assert_eq!(v["missed_targets"], json!(["rate"]));
+    }
+
+    #[test]
+    fn only_targets_is_not_checked_answers() {
+        let mut c = Checks::default();
+        c.add_target("rate", false, json!(null));
+        assert!(!c.answers_ok());
+        assert!(!c.pass());
     }
 }

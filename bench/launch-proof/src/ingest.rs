@@ -159,7 +159,7 @@ pub fn run(a: Args) -> Res<bool> {
             .filter(|r| r["accepted_spans"].as_f64().unwrap_or(0.0) < must_sustain * r["rate_asked"].as_f64().unwrap_or(f64::INFINITY) * step_secs)
             .map(|r| json!({"asked_spans_per_s": r["rate_asked"], "asked_spans": r["rate_asked"].as_f64().map(|x| x * step_secs), "accepted_spans": r["accepted_spans"]}))
             .collect();
-        checks.add(
+        checks.add_target(
             "every fixed-rate step accepted at least --must-sustain of the asked rate",
             !rates.is_empty() && short.is_empty() && records.len() == rates.len(),
             json!({"short_steps": short, "steps_run": records.len(), "steps_asked": rates.len()}),

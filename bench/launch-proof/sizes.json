@@ -1,0 +1,207 @@
+{
+ "format": 1,
+ "about": "The parameters of the launch proof campaign (docs/launch-proof.md). Sizes from the scale research of 2026-12-05 (~/magpie-work-notes/2026-12-05/scale-tiers-research.md): its tiers, peaks and span sizes are ESTIMATES of that report, not measurements. Change a size here, never in run.py.",
+ "tiers": [
+  {
+   "name": "small team",
+   "spans_per_day": 10000,
+   "days": 30,
+   "peak_spans_per_s": 2
+  },
+  {
+   "name": "startup",
+   "spans_per_day": 100000,
+   "days": 30,
+   "peak_spans_per_s": 12
+  },
+  {
+   "name": "scale-up",
+   "spans_per_day": 1000000,
+   "days": 90,
+   "peak_spans_per_s": 120
+  },
+  {
+   "name": "large",
+   "spans_per_day": 10000000,
+   "days": 90,
+   "peak_spans_per_s": 1200
+  }
+ ],
+ "cost_span_bytes": [
+  1000,
+  25000,
+  50000
+ ],
+ "race": {
+  "window1_profiles": [
+   "dev",
+   "small",
+   "real-wildchat"
+  ],
+  "window2_profiles": [
+   "heavy"
+  ],
+  "table_profiles": [
+   "small",
+   "real-wildchat"
+  ],
+  "docker_engines": "clickhouse quickwit greptimedb postgres paradedb elasticsearch openobserve",
+  "docker_engines_real": "clickhouse quickwit greptimedb elasticsearch openobserve",
+  "latest_docker_engines": "postgres greptimedb",
+  "dry_docker_engines": "quickwit",
+  "not_rivals": [
+   "tantivy"
+  ],
+  "disk_bar": 1.05,
+  "about": "not_rivals: raw Tantivy is the library Magpie is built on, a reference, not a product; disk_bar: docs/LAUNCH.md 15a (within about 5% of Quickwit's L)"
+ },
+ "ingest": {
+  "steps": [
+   1,
+   2,
+   4,
+   8,
+   16,
+   32,
+   64,
+   128,
+   256
+  ],
+  "step_secs": 60,
+  "batch_traces": 50,
+  "spans_per_trace": 10,
+  "steps_50k": [
+   1,
+   2,
+   4,
+   8,
+   16,
+   32,
+   64
+  ],
+  "step_secs_50k": 30,
+  "batch_traces_50k": 2,
+  "min_free_gb": 40
+ },
+ "sustained": {
+  "rate": 1000,
+  "secs": 600,
+  "span_bytes": 50000,
+  "durability": "disk",
+  "clients": 16,
+  "batch_traces": 1,
+  "spans_per_trace": 10,
+  "peaks": [
+   1200,
+   2000
+  ],
+  "peak_secs": 120,
+  "must_sustain": 0.97
+ },
+ "under_load": {
+  "profile": "small",
+  "rates": [
+   0,
+   2,
+   12,
+   120,
+   1200
+  ],
+  "phase_secs": 60,
+  "query_threads": [
+   1,
+   8
+  ],
+  "clients": 8,
+  "span_bytes": 1000
+ },
+ "bigspan": {
+  "sizes": "1M,5M,20M,30M",
+  "must_accept": "30M",
+  "raised_server_args": "--max-body-bytes 67108864 --max-mapped-bytes 268435456 --ingest-memory-mb 2048"
+ },
+ "bigtrace": {
+  "spans": "3000,10000,30000,100000",
+  "span_bytes": 1000,
+  "heavy_spans": "100000",
+  "heavy_span_bytes": 50000
+ },
+ "tenants": {
+  "steps": "10,100,300,1000,3000",
+  "max_open": 100,
+  "max_open_high": 1000,
+  "steps_high": "100,300,1000,2000"
+ },
+ "mask": {
+  "profiles": [
+   "small",
+   "real-wildchat"
+  ],
+  "policy": "bench/magpie/mask-10-rules.json",
+  "rounds": 2,
+  "server_clients": 16,
+  "server_step_secs": 60
+ },
+ "scale": {
+  "spans": [
+   1000000,
+   3000000,
+   10000000,
+   30000000,
+   100000000,
+   1000000000
+  ],
+  "span_bytes": [
+   1000,
+   5000,
+   25000,
+   50000
+  ],
+  "laptop_max_spans": 100000000,
+  "fit_largest_1k": true,
+  "min_free_disk_gb": 25,
+  "disk_factor": 1.5,
+  "threads": 8,
+  "ops_on": [
+   100000000,
+   1000
+  ],
+  "ops_scores": 100000
+ },
+ "killsoak": {
+  "durabilities": [
+   "disk",
+   "os"
+  ],
+  "secs": {
+   "disk": 7200,
+   "os": 3600
+  },
+  "kill_min_secs": 30,
+  "kill_max_secs": 120,
+  "clients": 8,
+  "rate": 0
+ },
+ "stress": {
+  "crash_kills": 100,
+  "soak_secs": 7200,
+  "ingest_max_secs": 20
+ },
+ "diskfull": {
+  "image_mb": 2048,
+  "filler_mb": 300
+ },
+ "s3": {
+  "secs": 1800,
+  "rate": 120,
+  "span_bytes": 50000,
+  "queries": 200,
+  "minio": "~/magpie-work-notes/2026-12-04/minio-bin/minio/2025-10-15T17-29-55Z/bin/minio"
+ },
+ "import": {
+  "profile": "small"
+ },
+ "bindings": {
+  "profile": "small"
+ }
+}
