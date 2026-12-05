@@ -20,18 +20,52 @@ use tantivy::{Directory, HasLen, SegmentReader};
 /// The context of zstd for one unpack (C `malloc`, see above), rounded up.
 pub(crate) const DCTX: usize = 128 << 10;
 
-/// The longest string a load reads from a column's dictionary. A longer one (no real client sends a span id or a
-/// tag of 16 KiB; the known limit of F79, ANU-81) refuses the load after the read that found it.
+/// The longest string a load walks in a column's dictionary (a string of the loaded trace). A longer one (no real
+/// client sends a span id or a tag of 16 KiB) refuses the load after the read that found it (D-g6l-7).
 pub(crate) const MAX_TERM: usize = 16 << 10;
+
+/// The longest string of a column: Tantivy cuts a longer key when it writes a column's dictionary
+/// (`tantivy-stacker-0.27.0/src/shared_arena_hashmap.rs` 312-313: "Limit the key size to u16::MAX"). Every key of
+/// every block of a dictionary has at most this many bytes, also a key of ANOTHER trace or of a dead span that sits in
+/// the block a load unpacks (S2 of the review of `b3fa5b3`; `tests/gate6_load.rs`
+/// `a_long_string_of_another_trace_stays_inside_the_reservation` fails when a Tantivy stops cutting).
+pub(crate) const COLUMN_STRING: usize = u16::MAX as usize;
 
 /// What one look-up of a string in a column's dictionary allocates for a moment (tantivy-columnar
 /// `column/dictionary_encoded.rs` `ord_to_str`, tantivy-sstable `dictionary.rs` `ord_to_term`, `block_reader.rs`
 /// `read_block`): a new buffer for the block of the dictionary that holds it (a writer closes a block after 4,000
-/// bytes of keys: `delta.rs` 14, 183; so at most 4,000 bytes and one key), the context of zstd when the block is
-/// packed, and the output strings: the first pass's (`MAX_TERM` from its start) and the one `FactColumns::fact` makes
-/// for each fact of the second pass (it grows by doubling: twice the old and the new). With keys of at most
-/// `MAX_TERM` bytes.
-pub(crate) const STR_LOOKUP: usize = DCTX + (4_096 + MAX_TERM + 1_024) + 2 * 2 * MAX_TERM + 1_024;
+/// bytes of keys: `delta.rs` 14, 183; so at most 4,000 bytes and one key of at most `COLUMN_STRING` bytes, of any
+/// trace), the context of zstd when the block is packed, and the output strings: the first pass's (`MAX_TERM` from
+/// its start; a key of up to `COLUMN_STRING` bytes grows it once before the load is refused) and the one
+/// `FactColumns::fact` makes for each fact of the second pass (keys of at most `MAX_TERM`: it grows by doubling, the
+/// old and the new for a moment).
+pub(crate) const STR_LOOKUP: usize = DCTX + (4_096 + COLUMN_STRING + 1_024) + 4 * MAX_TERM + 1_024;
+
+/// What one block of a packed file that the packed reader's cache keeps holds besides its bytes (`packed.rs`
+/// `zstd_block`, `Cache::put` and `get`): the `Arc` of its `OwnedBytes` (40 bytes), its tick in the `BTreeMap` of the
+/// cache's order (a node of 11 entries of 24 bytes is split at most once a level) and its slot in the `HashMap`.
+const PACKED_ENTRY: usize = 1 << 10;
+
+/// Since store 14 the postings (`.idx`) and positions (`.pos`) files are packed in blocks of `packed::BLOCK` logical
+/// bytes (16 KiB; `packed.rs`, D-s2-2, F87). What a read of `len` bytes of such a file allocates
+/// (`PackedFile::read_bytes`, `zstd_block`): a read inside one block unpacks that block (a list of its length, at most
+/// `BLOCK`) and the store's cache keeps it; a read over several blocks unpacks each of them (the cache keeps them
+/// when the read is at most a quarter of its budget, else the thread keeps the last one of the file) and puts them
+/// together in a new list of `len` bytes. A raw block is not copied. The bytes of a range of `len` touch at most
+/// `len / BLOCK + 2` blocks; the copy is counted for any range (where it starts in a block is not known). The blocks
+/// the cache keeps outlive the read: a load holds this room until it ends.
+pub(crate) fn packed_read(len: usize) -> usize {
+    len + (len.div_ceil(crate::packed::BLOCK) + 1) * (crate::packed::BLOCK + PACKED_ENTRY)
+}
+
+/// What the packed reader may allocate once in a load besides its reads (`packed.rs`): the `HashMap` of the cache
+/// grows when it is full (a new table while the old one is still there; bounded here for 2,048 entries: the cache's
+/// budget, `packed::CACHE_BYTES`, holds 1,024 blocks of 16 KiB, and the last block of each file is shorter), the
+/// list of the last blocks a thread keeps (`LAST`, at most 64 entries of 48 bytes), and the zstd context of the
+/// thread (C `malloc`, made at the first unpack of a thread: `DCTX`).
+pub(crate) fn packed_load() -> usize {
+    crate::load::table_bytes(2 * (crate::packed::CACHE_BYTES / crate::packed::BLOCK), 56) + 2 * 64 * 48 + DCTX
+}
 
 /// A VInt of tantivy-common (`vint.rs`): 7 bits a byte, the low ones first, the LAST byte has bit 7 set.
 fn vint(b: &mut &[u8]) -> Option<u64> {

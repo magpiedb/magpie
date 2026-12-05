@@ -275,7 +275,8 @@ impl Stage {
 
 /// What the first call of `SegmentReader::inverted_index` for a field allocates and the reader keeps (tantivy
 /// `core/segment_reader.rs` 276-287: an `Arc<InvertedIndexReader>` of 176 bytes, an `Arc` of the FST map of 80, a
-/// slot in the reader's map, which can grow), rounded up.
+/// slot in the reader's map, which can grow), rounded up. Since store 14 it also reads the first 8 bytes of the
+/// field's postings, a packed file: one block (`preflight::packed_read`, M1 of the review of `b3fa5b3`).
 const INVERTED: usize = 1 << 10;
 
 /// The columns of `FactColumns::open` (trace.rs), by type: the preflight bounds what opening them allocates. A
@@ -320,10 +321,11 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
     // The segments that hold the trace, and their columns. First the count (the word list of `trace_id` of each
     // reader: opened cold here and kept by the reader), then the list with room for exactly them.
     let readers = s.segment_readers();
-    if !st.hold(readers.len() * INVERTED) {
+    let cold = readers.len() * (INVERTED + preflight::packed_read(8)) + preflight::packed_load();
+    if !st.hold(cold) {
         return Ok(Err(Refused::Limit));
     }
-    st.readers = readers.len() * INVERTED;
+    st.readers = cold;
     let mut count = 0usize;
     for seg in readers {
         count += usize::from(seg.inverted_index(fs.trace_id)?.terms().get(trace_id.as_bytes())?.is_some());
@@ -334,8 +336,11 @@ fn phases(s: &Searcher, fs: &Fields, hasher: &PieceHasher, trace_id: &str, lim: 
     }
     let mut segs = Vec::with_capacity(count);
     for (ord, seg) in readers.iter().enumerate() {
-        if seg.inverted_index(fs.trace_id)?.terms().get(trace_id.as_bytes())?.is_none() {
-            continue;
+        let Some(info) = seg.inverted_index(fs.trace_id)?.terms().get(trace_id.as_bytes())? else { continue };
+        // The list of the trace's documents in the postings (both passes read it): a packed file since store 14, its
+        // length known before the read (M1 of the review of `b3fa5b3`).
+        if !st.hold(preflight::packed_read(info.postings_range.len())) {
+            return Ok(Err(Refused::Limit));
         }
         // The look-ups of the preflight take a moment of room; then the bound of the columns is held, and the open
         // looks each column up again.
