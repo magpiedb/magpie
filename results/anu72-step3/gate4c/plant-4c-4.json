@@ -1,0 +1,176 @@
+[
+ {
+  "step": "gate 4c",
+  "n": "N63",
+  "bug": "the buffer a text decompresses into not reserved in a call that uses the kept column",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/narrow.rs",
+    "code": "                    if !fw.grow(m, k.blocks.0 as usize + crate::fast::ZSTD_DCTX_BYTES) {",
+    "planted": "                    if false {"
+   }
+  ],
+  "runs": [
+   "ids",
+   "fuel",
+   "alloc",
+   "start",
+   "budget",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "ids": [
+    "the_decode_of_a_trace_id_is_reserved_with_its_context"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/ids.rs:300:5: before the first TEXT the largest reservation is 7568 bytes: not the block (4030) and the zstd context (95984)"
+  ],
+  "code_at": "8fd39b8"
+ },
+ {
+  "step": "gate 4c",
+  "n": "F6",
+  "bug": "THE RULE OFF (cef2d4c's charge): the walk of the dictionary charged by its bytes (T30 must fail: the fuel of the code does not pay it)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    if !tank.pay(Prim::Blocks, blocks_counted(look.dict_blocks)) {",
+    "planted": "    if !tank.pay(Prim::Blocks, crate::prim::blocks(tantivy::HasLen::len(&dict.sstable_slice) as u64)) {"
+   }
+  ],
+  "runs": [
+   "ids"
+  ],
+  "caught": true,
+  "caught_by": {
+   "ids": [
+    "a_stop_makes_nothing_and_the_fuel_pays_the_making"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/ids.rs:218:5: assertion `left == right` failed: the fuel of the code made the missing columns with no stop: [0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1, 0, 2, 4, 1, 21419, 0, 2, 0, 0, 0, 0, 0, 0, 0]"
+  ],
+  "code_at": "8fd39b8"
+ },
+ {
+  "step": "gate 4c",
+  "n": "F7",
+  "bug": "THE RULE OFF (cef2d4c's code): the copy of an owned read not reserved (T33 must fail)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    let owned = if st.owned_reads.load(Relaxed) { handle.num_bytes().get_bytes() as usize } else { 0 };",
+    "planted": "    let owned = 0usize;"
+   }
+  ],
+  "runs": [
+   "owned"
+  ],
+  "caught": true,
+  "caught_by": {
+   "owned": [
+    "an_owned_read_of_the_column_of_trace_ids_is_reserved"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/ids_owned.rs:198:5: with a budget of 365678 bytes a column of 731357 was kept (its buffer: 731357 bytes)"
+  ],
+  "code_at": "8fd39b8"
+ },
+ {
+  "step": "gate 4c",
+  "n": "N67",
+  "bug": "the blocks of a record of the index counted without the one its field leaves out (the walk finds more: declined)",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "                blocks += u64::from(u16::from_le_bytes([r[BLOCK_RECORD - 2], r[BLOCK_RECORD - 1]])) + 1;",
+    "planted": "                blocks += u64::from(u16::from_le_bytes([r[BLOCK_RECORD - 2], r[BLOCK_RECORD - 1]]));"
+   }
+  ],
+  "runs": [
+   "ids",
+   "owned",
+   "fuel",
+   "alloc",
+   "start",
+   "budget",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "ids": [
+    "a_stop_makes_nothing_and_the_fuel_pays_the_making",
+    "the_decode_of_a_trace_id_is_reserved_with_its_context",
+    "the_kept_ids_are_reserved_and_follow_a_merge",
+    "the_trace_id_column_is_kept"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/ids.rs:243:5: assertion `left == right` failed: one kept column of trace ids for each segment: [(\"columns\", 65664, 65664), (\"positions files\", 8960, 8960), (\"columns\", 65664, 65664), (\"positions files\", 8960, 8960)]",
+   "crates/core/tests/ids.rs:218:5: assertion `left == right` failed: the fuel of the code made the missing columns with no stop: [0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1, 0, 2, 4, 1, 289368, 0, 2, 0, 0, 0, 0, 0, 0, 0]",
+   "Error: Index(InternalError(\"the fast search: more blocks than the index counts\"))",
+   "Error: Index(InternalError(\"the fast search: more blocks than the index counts\"))"
+  ],
+  "code_at": "8fd39b8"
+ },
+ {
+  "step": "gate 4c",
+  "n": "N68",
+  "bug": "the copy of an owned read in the lease but not in the estimate",
+  "planted": true,
+  "must_pass": false,
+  "edits": [
+   {
+    "file": "crates/core/src/fast.rs",
+    "code": "    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes + owned, col, blocks: b }))",
+    "planted": "    Ok(Some(TraceIds { lease, estimate: LOOK_BYTES + look.bytes, col, blocks: b }))"
+   }
+  ],
+  "runs": [
+   "ids",
+   "owned",
+   "fuel",
+   "alloc",
+   "start",
+   "budget",
+   "model"
+  ],
+  "caught": true,
+  "caught_by": {
+   "owned": [
+    "an_owned_read_of_the_column_of_trace_ids_is_reserved"
+   ]
+  },
+  "failed_at": [
+   "crates/core/tests/ids_owned.rs:210:5: the part reserves 741597 bytes (estimate 10240) and keeps a buffer of 731357"
+  ],
+  "code_at": "8fd39b8"
+ },
+ {
+  "step": "gate 4c",
+  "n": "N69",
+  "bug": "the column opened for one call on a store whose reads allocate, its copy not reserved",
+  "planted": false,
+  "why": "no code a test can reach: the column is opened for one call only when the preflight declines its layout, and no store this build writes has such a layout",
+  "code_at": "8fd39b8"
+ },
+ {
+  "step": "gate 4c",
+  "n": "N70",
+  "bug": "the walk of the blocks not stopped at the index's count",
+  "planted": false,
+  "why": "no store this build writes can show it: the index counts every block (T22 checks it for 1 to 100,000 ids); only a file made by hand has more blocks than its index",
+  "code_at": "8fd39b8"
+ }
+]
