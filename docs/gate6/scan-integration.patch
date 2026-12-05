@@ -46,6 +46,20 @@ WHAT INTEGRATION MUST DECIDE OR ADD (not in this patch)
 - docs: `crates/core/docs/agent-pieces.md` ("The scan search", "Reads through owners") says how the scan works
   today; it changes with this patch. F-g6-scan and D-g6s-1 to 15 get their numbers.
 
+WHAT WAS RUN WITH IT (2026-12-05, a scratch copy of the branch at f5abf6b with exactly the diff below; each run
+through the slot wrapper of the machine, --test-threads=2; logs in results/gate6-scan/logs/)
+
+- `cargo check --release --workspace --all-targets`: exit 0 (integration-check.log).
+- `cargo test --release -p magpiedb --test gate6_scan`: 9 passed, 0 failed, 2 ignored (integration-gate6.log): the
+  tests of the streaming scan, with the reference behind the switch.
+- `cargo test --release -p magpiedb`: 466 passed, 0 failed, 30 ignored (integration-suite-plain.log).
+- `cargo test --release -p magpiedb --features pieces-default`: 466 passed, 0 failed, 30 ignored
+  (integration-suite-pieces-default.log). The scan of every store of every test is the streaming scan there, also in
+  the model test, which checks every text query a second time with the scan.
+- Before main had gate 5, the same edits without the four test edits: 440 passed and 4 failed, plain and with
+  pieces-default; the four are the tests of point 6, and no other (logs/before-gate5/).
+- Not run with it: the server, the packages, S3, a bench, a timed run.
+
 diff --git a/crates/core/src/contains.rs b/crates/core/src/contains.rs
 index 8602c0e..478727a 100644
 --- a/crates/core/src/contains.rs

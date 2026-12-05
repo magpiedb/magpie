@@ -11,7 +11,8 @@ Built on the branch `t3/bounded-streaming-piece-scan` from main `bd2685c`, 2026-
 | `crates/core/src/store_stream.rs` | The prototype of the extension of the pinned reader (Tantivy 0.27.0): `Blocks` (the block of a document and its unpacked size, before a byte is unpacked), the stored form of a document read with no copy, `Unpack` (a block as a zstd stream with a window) |
 | `crates/core/tests/gate6_scan.rs` | The tests: words in parts, the matcher against Tantivy's queries, every answer against `scan.rs` on generated stores, peaks counted by an allocator, a refusal at every reservation, scans at once, a damaged store, real stores (ignored) |
 | `crates/core/src/lib.rs` | One line: the module |
-| `results/gate6-scan/` | The planted bugs and their script, the peaks, the real stores, the logs of the suites |
+| `docs/gate6/` | This file, `scan-findings.md` (F-g6-scan), `scan-integration.patch` |
+| `results/gate6-scan/` | The planted bugs and their script (`plant.py`), the script of the integration edits (`integrate.py`), the peaks, the real stores, the logs of the suites, `tables.py` (the tables of the findings from the raw files) |
 
 Not changed: `scan.rs`, `owners.rs`, the tokenizer, `query.rs`, `contains.rs`, `store.rs`, every Cargo file, and no file of gates 4, 4c and 5.
 

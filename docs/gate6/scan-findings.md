@@ -83,7 +83,7 @@ The block reader alone (`store_stream.rs`, unit test, `logs/unit.log`): every do
 
 ## 6. The planted bugs
 
-`results/gate6-scan/planted-bugs.jsonl` (the script: `results/gate6-scan/plant.py`; `logs/plant.log`): 28 bugs planted one at a time in a scratch copy at `f5abf6b`, each with the runs that must catch it; the unchanged code passed all nine runs first. (Planted three times: at `3e1a2d9` before gate 5 was merged, 28 of 28; the numbers here are of the last run.) **28 of 28 caught**, each by the first run that it names but one (a `prefix` that lets letters come before its first word passes the matcher test of made-up needles and fails on the stores by hand).
+`results/gate6-scan/planted-bugs.jsonl` (the script: `results/gate6-scan/plant.py`; `logs/plant.log`): 28 bugs planted one at a time in a scratch copy at `f5abf6b`, each with the runs that must catch it; the unchanged code passed all nine runs first. (The same 28 were planted at `3e1a2d9` too, before gate 5 was merged: 28 of 28.) **28 of 28 caught**, each by the first run that it names but one (a `prefix` that lets letters come before its first word passes the matcher test of made-up needles and fails on the stores by hand).
 
 | The bugs that the brief of the step names | Caught by |
 |---|---|
@@ -111,7 +111,14 @@ All at `f5abf6b` (main `d76bd1f` merged), each run through the slot wrapper of t
 
 **With the streaming scan wired in** (a scratch copy with the edits of `docs/gate6/scan-integration.patch`; the scan of every store of every test is then the streaming scan, also in the model test, which checks every text query a second time with the scan):
 
-INTEGRATION-PENDING
+| Run in the scratch copy (exactly the diff of the patch file) | Result | Log |
+|---|---|---|
+| `cargo check --release --workspace --all-targets` | exit 0 | `integration-check.log` |
+| the nine tests of this step | 9 passed, 0 failed, 2 ignored; exit 0 | `integration-gate6.log` |
+| the core suite, plain | 466 passed, 0 failed, 30 ignored; exit 0 | `integration-suite-plain.log` |
+| the core suite with `pieces-default` | 466 passed, 0 failed, 30 ignored; exit 0 | `integration-suite-pieces-default.log` |
+
+Before main had gate 5, the same edits with no test changed gave 440 passed and 4 failed, plain and with `pieces-default`: the four tests of the scan of `scan.rs` itself (its batches in `tests/owners.rs` and `tests/pieces.rs`, the map of the resolver of `owners.rs`) and no other (`logs/before-gate5/`). The patch turns the reference on in those four.
 
 Not run: the server and the packages (this step changes no file of theirs and no public call), `bench/magpie/run.sh` (the streaming scan is not in a search of the store), and no timed run.
 
