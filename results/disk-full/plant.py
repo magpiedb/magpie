@@ -28,6 +28,7 @@ SCORES = "            self.room(bytes)?;\n            self.submit(bytes, record,
 OPEN = "    Some(open_sum(free, Space::new(dir, min_free, None).min(), log, unfinished))"
 FALLBACK = "        if !(e.disk_full() || low.is_some()) {"
 OWN = "            Some(f) => f.space.room(f.pending(), (bytes as u64).saturating_mul(1 + COMMIT_ROOM)),"
+FIRST = "        remove_unfinished(&tindex, &tpath, false)?;\n        remove_unfinished(&index, &path, false)?;\n"
 WAITING = "    let waiting = (*shared.queued.lock().unwrap() as u64).saturating_add(shared.indexed.load(Relaxed));"
 # (the bug, its edits, its runs: the one that is expected to catch it first; the others only if it does not)
 BUGS = [
@@ -51,7 +52,7 @@ BUGS = [
     ("the bytes that the writer thread has handed to the index, and that are in no commit, are not counted", [(STORE, WAITING, "    let waiting = *shared.queued.lock().unwrap() as u64;")], ["core"]),
     ("a merge starts under the reserve: the store does not ask for its room", [(STORE, "        wanted == 0 || space.merge_room(pending(&shared), wanted.saturating_mul(MERGE_ROOM))", "        let _ = (&space, wanted);\n        true")], ["core"]),
     ("the merge rule does not look at the room on the disk", [(MERGE, "                let start = room(running, wanted);", "                let start = room(running, wanted) || true;")], ["core-unit", "core"]),
-    ("an open on a full disk does not remove the files of no commit first", [(STORE, "        remove_unfinished(&tindex, &tpath, false)?;\n        remove_unfinished(&index, &path, false)?;\n", "")], ["server", "core"]),
+    ("an open on a full disk does not remove the files of no commit first", [(STORE, FIRST, "")], ["core", "server"]),
     ("the room of an open does not count the write log", [(SPACE, "    (free.saturating_add(unfinished), log.saturating_mul(OPEN_ROOM).saturating_add(reserve))", "    (free.saturating_add(unfinished), log.saturating_mul(0).saturating_add(reserve))")], ["core-unit"]),
     ("the room of an open does not count the segment files that the open removes", [(SPACE, "    (free.saturating_add(unfinished), log.saturating_mul(OPEN_ROOM).saturating_add(reserve))", "    (free, log.saturating_mul(OPEN_ROOM).saturating_add(reserve))")], ["core-unit"]),
     ("the server closes a failed store for an open that has no room", [(LOCAL, "                if reopen && Instant::now() >= state.next && room() {", "                if reopen && Instant::now() >= state.next {")], ["server-unit", "server"]),
@@ -68,6 +69,8 @@ BUGS = [
     ("M2: a score that the writer thread has handed to the index counts as nothing until its commit", [(STORE, "                // Until the commit: the index holds them, and their commit still needs room (`Shared::indexed`).\n                self.uncommitted_bytes += bytes;\n", "                let _ = bytes;\n")], ["core"]),
     ("the room of a write of spans is not its record: a span with large attributes counts as 4 KB", [(STORE, ROOM, "        self.room(bytes)?;\n        self.submit(bytes, record, op)?;")], ["core"]),
     ("M3: the reserve of an open is 5% of the volume, with no upper limit", [(SPACE, OPEN, OPEN.replace(".min(), log", ".min().max(volume(dir).map_or(0, |v| v.1 / SHARE)), log"))], ["core", "core-unit"]),
+    # After the first whole run (35 of 36: no test caught "does not remove the files of no commit first").
+    ("the first removal of an open takes the lock of Tantivy: a file that must be made", [(STORE, FIRST, FIRST.replace("false", "true"))], ["core"]),
 ]
 
 

@@ -346,6 +346,47 @@ fn the_reopen_reserve_must_keep_the_default_cap() -> Result<()> {
     Ok(())
 }
 
+/// An open removes the segment files that no commit names FIRST: before it makes a reader or an index writer, and
+/// without the locks of Tantivy (each is a file that must be made). On a volume with not one block free those files
+/// are the room for the rest of the open, and no file can be made there before they go (seen on a disk image: the
+/// open stopped at the lock file, with 11 MB of such files on a volume of 40 MB). A test cannot make that state of
+/// a volume every time, so here the lock files cannot be made for another reason, on every system: each of their
+/// names is a folder. The open fails, and the files of no commit are gone all the same. With the names free again
+/// the store opens with what it had.
+#[test]
+fn an_open_removes_the_files_of_no_commit_before_it_makes_a_file() -> Result<()> {
+    let d = dir("first");
+    let st = Store::open(&d, opts(Durability::Os))?;
+    st.write(vec![sp("a", "s", 4_000_000, "ann", "hello ann"), sp("b", "s", 4_000_001, "bob", "hello bob")])?;
+    st.commit()?;
+    st.close()?;
+    let folders = [d.clone(), d.join("traces")];
+    // A segment file that no commit names, as a commit that did not end leaves it, in each index.
+    let stray: Vec<PathBuf> = folders.iter().map(|f| f.join(format!("{:032x}.store", 0xfeed_u64))).collect();
+    for s in &stray {
+        std::fs::write(s, vec![7u8; 64 << 10])?;
+    }
+    let locks: Vec<PathBuf> = folders.iter().flat_map(|f| [f.join(".tantivy-meta.lock"), f.join(".tantivy-writer.lock")]).collect();
+    for l in &locks {
+        let _ = std::fs::remove_file(l);
+        std::fs::create_dir(l)?;
+    }
+    let got = Store::open(&d, opts(Durability::Os));
+    assert!(got.is_err(), "an open that cannot make the lock files of Tantivy must fail");
+    drop(got);
+    for s in &stray {
+        assert!(!s.exists(), "{}: a file of no commit is still there after an open that could make no lock file", s.display());
+    }
+    for l in &locks {
+        std::fs::remove_dir(l)?;
+    }
+    let st = Store::open(&d, opts(Durability::Os))?;
+    assert_eq!((st.span_count(), ids(&st)), (2, vec!["a".to_string(), "b".to_string()]));
+    st.close()?;
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
 /// The reserve of a store: off with 0 (also with no byte free), a given number of bytes, and by default 5% of the
 /// volume and at most 1 GiB. And the other answers of `health`: a writer that failed, a read-only store.
 #[test]
