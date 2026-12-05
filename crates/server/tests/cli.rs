@@ -78,6 +78,9 @@ fn the_help_says_what_the_server_does() {
     };
     let body = flag("--body-timeout");
     assert!(body.contains("503") && body.contains("Retry-After") && body.contains("408") && body.contains("DEADLINE_EXCEEDED") && !body.contains("CANCELLED"), "{body}");
+    // The default body limit of the help is the one of the code (ANU-87: 64 MiB, the OTLP spec's default).
+    let body_limit = flag("--max-body-bytes");
+    assert!(body_limit.starts_with(&format!("[--max-body-bytes {}]", magpie_server::MAX_BODY)), "{body_limit}");
     let host = flag("--allowed-host");
     assert!(host.contains("localhost and IP addresses") && !host.contains("loopback addresses;") && !host.contains("only to localhost and loopback"), "{host}");
 }
