@@ -106,9 +106,9 @@ Wall time of each step (load, the at-rest stop and measure, the restart, the 8 r
 | openobserve:fts | 1.6 min | 5.3 min | ~22.2 min | 5.1 min |
 | latest: lancedb:default | 11 s | 34 s | ~2.4 min | 29 s |
 | latest: greptimedb:fulltext-sync | 25 s | 48 s | ~3.4 min | 5.8 min |
-| latest: greptimedb:fulltext | 25 s | 2.2 min | ~9.1 min | - |
-| latest: postgres:gin | 23 s | 4.2 min | ~17.8 min | - |
-| latest: postgres:gin-stored | 24 s | 4.1 min | ~17.4 min | - |
+| latest: greptimedb:fulltext | 25 s | 2.2 min | ~9.1 min | 2.5 min |
+| latest: postgres:gin | 23 s | 4.2 min | ~17.8 min | 8 s |
+| latest: postgres:gin-stored | 24 s | 4.1 min | ~17.4 min | 5 s |
 
 Sums of the steps (estimates; add a few minutes per invocation for the builds and the gate): pinned in-process: dev 2 min, small 36 min, heavy about 2.5 h (scaled), real-wildchat 25 min; pinned servers (Doris included; Postgres and ParadeDB stop at once on real-wildchat): dev 7 min, small 72 min, heavy about 5 h (scaled), real-wildchat 55 min; the latest lane: 20 min without heavy, about 50 min more with it. The whole plan is about 12 hours with `heavy`, about 3.5 to 4 hours without it, on this lane. `STEP_SECONDS` (4 h per step) is far above every step.
 
@@ -278,14 +278,14 @@ Versions: the pin of the pinned lane; the version the engine reports at run time
 | Tantivy 0.27.0 | `fair-lz4` (norms off, positions kept, explicit tokenizer, 256-byte word limit), `fair-zstd` (zstd 8, 1 MB blocks), old `default`, `merged1`, `shuffled`, `ordered` | disk-synced (F_FULLFSYNC per file) | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed |
 | LanceDB 0.41.0 | `default` | OS-buffered (lance never fsyncs) | untimed on dev, small, real-wildchat (2026-12-05): 7 correct, Q6 `unsupported` (declared), every check passed; 0.42.1 of the latest lane too |
 | chDB 4.5.1 (core 26.11.1) | `textindex-fsync`, `textindex`, `textindex-zstd3`, `textindex-frozen` (OPTIMIZE FINAL in the load) | disk-synced (fsync, not F_FULLFSYNC) / OS-buffered | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed |
-| ClickHouse 26.10.3.7 | `textindex-pos` (typed columns, raw text, index with positions per field, `hasPhrase`; EXPERIMENTAL in the docs), old `textindex`, `mastra`; query and condition caches off in all | OS-buffered | untimed on dev, small (2026-12-05): 8/8 correct, every check passed |
-| Quickwit 0.9.3 | `default` (partial request and predicate caches 0, `node.yaml`) | disk-synced (as read in source) | untimed on dev, small (2026-12-05): 8/8 correct, every check passed |
-| GreptimeDB 1.3.1 | `fulltext-sync` (wal sync_write), `fulltext`; `matches()` per field (the indexed function), UNION of the fields | disk-synced / OS-buffered | untimed on dev, small (2026-12-05): 8/8 correct, every check passed; the latest lane's image too |
-| Postgres 18.7 | `gin` (one vector per field, by expression), `gin-stored` (stored vectors) | disk-synced | untimed on dev, small (2026-12-05): 8/8 correct, every check passed; the latest lane's image too |
-| ParadeDB 0.27.1 | `bm25` (all columns for sums and joins in the index, `pdb.simple`, `===` operators) | disk-synced | untimed on dev, small (2026-12-05): 8/8 correct, every check passed |
-| Elasticsearch 9.5.7 | `default`, `best_compression` (zstd codec, norms off) | disk-synced (translog request) | untimed on dev, small (2026-12-05): 8/8 correct, every check passed |
-| Doris 4.1.5 | `inverted` (stopwords none, all result caches off) | read at run time (OS-buffered with defaults) | untimed on dev, small (2026-12-05): 8/8 correct; refused by the gate: `UNCLEAN_SHUTDOWN` (no clean stop) |
-| OpenObserve 1.2.0 | `fts` (WAL fsync on, index result cache off) | disk-synced | untimed on dev, small (2026-12-05): 8/8 correct, every check passed |
+| ClickHouse 26.10.3.7 | `textindex-pos` (typed columns, raw text, index with positions per field, `hasPhrase`; EXPERIMENTAL in the docs), old `textindex`, `mastra`; query and condition caches off in all | OS-buffered | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed |
+| Quickwit 0.9.3 | `default` (partial request and predicate caches 0, `node.yaml`) | disk-synced (as read in source) | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed |
+| GreptimeDB 1.3.1 | `fulltext-sync` (wal sync_write), `fulltext`; `matches()` per field (the indexed function), UNION of the fields | disk-synced / OS-buffered | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed; the latest lane's image too |
+| Postgres 18.7 | `gin` (one vector per field, by expression), `gin-stored` (stored vectors) | disk-synced | untimed on dev, small (2026-12-05): 8/8 correct, every check passed; the latest lane's image too; cannot load real-wildchat (U+0000 in 4 spans, error 22021) |
+| ParadeDB 0.27.1 | `bm25` (all columns for sums and joins in the index, `pdb.simple`, `===` operators) | disk-synced | untimed on dev, small (2026-12-05): 8/8 correct, every check passed; cannot load real-wildchat (U+0000 in 4 spans, error 22021) |
+| Elasticsearch 9.5.7 | `default`, `best_compression` (zstd codec, norms off) | disk-synced (translog request) | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct, every check passed |
+| Doris 4.1.5 | `inverted` (stopwords none, all result caches off) | read at run time (OS-buffered with defaults) | untimed on dev, small, real-wildchat (2026-12-05): 8/8 correct; refused by the gate: `UNCLEAN_SHUTDOWN` (no clean stop) |
+| OpenObserve 1.2.0 | `fts` (WAL fsync on, index result cache off) | disk-synced | untimed on dev, small (2026-12-05): 8/8 correct, every check passed on dev and small; real-wildchat: 7 correct, Q7 `unsupported` (no span has an error, so no `error` field in its schema) |
 
 "untimed" above: `bench/run-fair.sh <profile> nodocker|docker` with `FAIR_UNTIMED=1` on a busy machine, the lane at `SERVER_MEM=5g SERVER_CPUS=4`, result files outside `results/`: a check of answers and of every rule of the manifest, not a result (2026-12-05, commit `d9e89ab` and after; "Before the timed window"). `mastra-duckdb` is not in the fair run: it measures Mastra's public API (another Q6, no text search), not an engine.
 
