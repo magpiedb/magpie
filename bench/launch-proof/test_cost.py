@@ -544,7 +544,11 @@ if svc == "AmazonEC2" and "instanceType" in f:
                                           "storage": storage}, [dim("Hrs", price * 2)]))
 elif svc == "AmazonEC2" and f.get("volumeApiName") == "gp3":
     if f["productFamily"] == "Storage":
-        pl.append(product("EBS", {"volumeApiName": "gp3"}, [dim("GB-Mo", 0.0777)]))
+        # as AWS answered on 2026-12-05: the normal gp3 volume and the Multi-AZ one (twice the price); only the
+        # usagetype filter tells them apart
+        for sku, ut, usd in (("EBS", "EBS:VolumeUsage.gp3", 0.0777), ("EBS-MAZ", "EBS:VolumeUsage.MULTI_AZ_1.gp3", 0.1554)):
+            if f.get("usagetype", ut) == ut:
+                pl.append(product(sku, {"volumeApiName": "gp3", "usagetype": ut}, [dim("GB-Mo", usd)]))
     elif f["productFamily"] == "System Operation":
         pl.append(product("IOPS", {"volumeApiName": "gp3"}, [dim("IOPS-Mo", 0, "0", "3000"),
                                                             dim("IOPS-Mo", 0.00555, "3000", "Inf")]))
@@ -612,7 +616,9 @@ class FetchAws(unittest.TestCase):
         self.assertTrue(e["t4g.small"]["burstable"])
         self.assertFalse(e["m7g.medium"]["burstable"])
         self.assertEqual(e["i4g.large"]["nvme_gb"], 468)
-        self.assertEqual(a["ebs_gp3"]["usd_per_gb_month"], 0.0777)
+        self.assertEqual(a["ebs_gp3"]["usd_per_gb_month"], 0.0777)  # the normal volume, not the Multi-AZ one
+        q = {x["name"]: x for x in a["queries"]}["ebs-gp3"]
+        self.assertIn({"Type": "TERM_MATCH", "Field": "usagetype", "Value": "EBS:VolumeUsage.gp3"}, q["filters"])
         self.assertEqual((a["ebs_gp3"]["included_iops"], a["ebs_gp3"]["included_mibps"]), (3000, 125))
         self.assertEqual((a["s3_standard"]["usd_per_gb_month"], a["s3_standard"]["first_tier_end_gb"]),
                          (0.0222, 51200))

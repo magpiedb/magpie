@@ -21,7 +21,9 @@
 # The queries (Price List API, format aws_v1, every filter TERM_MATCH, `--region us-east-1`):
 #   ec2-<type>          instanceType <type>, operatingSystem Linux, tenancy Shared, preInstalledSw NA,
 #                       capacitystatus Used, location "US East (N. Virginia)": the on-demand USD per hour ("Hrs")
-#   ebs-gp3             productFamily Storage, volumeApiName gp3, location: USD per GB-month ("GB-Mo")
+#   ebs-gp3             productFamily Storage, volumeApiName gp3, usagetype EBS:VolumeUsage.gp3, location: USD per
+#                       GB-month ("GB-Mo"). The usagetype keeps out the Multi-AZ gp3 volume (EBS:VolumeUsage.MULTI_AZ_1.gp3,
+#                       twice the price): without it the answer of 2026-12-05 had 2 products, 0.08 and 0.16, and was refused
 #   ebs-gp3-iops, ebs-gp3-throughput (information only: may be null, with the reason)
 #                       productFamily "System Operation" / "Provisioned Throughput", volumeApiName gp3, location:
 #                       a free first range gives the included IOPS / MiB/s
@@ -122,7 +124,7 @@ for it in $INSTANCES; do
   fetch "ec2-$it" AmazonEC2 "[$(tm instanceType "$it"),$(tm operatingSystem Linux),$(tm tenancy Shared),$(tm preInstalledSw NA),$(tm capacitystatus Used),$(tm location "$LOC")]"
   n=$((n + 1))
 done
-fetch ebs-gp3 AmazonEC2 "[$(tm productFamily Storage),$(tm volumeApiName gp3),$(tm location "$LOC")]"
+fetch ebs-gp3 AmazonEC2 "[$(tm productFamily Storage),$(tm volumeApiName gp3),$(tm usagetype EBS:VolumeUsage.gp3),$(tm location "$LOC")]"
 fetch ebs-gp3-iops AmazonEC2 "[$(tm productFamily 'System Operation'),$(tm volumeApiName gp3),$(tm location "$LOC")]"
 fetch ebs-gp3-throughput AmazonEC2 "[$(tm productFamily 'Provisioned Throughput'),$(tm volumeApiName gp3),$(tm location "$LOC")]"
 fetch s3-standard-storage AmazonS3 "[$(tm usagetype TimedStorage-ByteHrs),$(tm location "$LOC")]"
