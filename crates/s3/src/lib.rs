@@ -547,6 +547,17 @@ mod tests {
     }
 
     #[test]
+    fn the_cleanup_of_a_test_run_refuses_the_top_of_a_bucket() {
+        // A bucket with no prefix: "everything under the prefix" would be every object of the bucket. Refused
+        // before any request (the service of this test does not exist: a request would end in another error).
+        for url in ["s3://some-bucket", "s3://some-bucket/", "s3://some-bucket//"] {
+            let b = Bucket::open(url, Some("http://127.0.0.1:9")).unwrap();
+            let e = testing::delete_all_under(&b).expect_err(url).to_string();
+            assert!(e.contains("no prefix") && !e.contains("S3 request failed"), "{url}: {e}");
+        }
+    }
+
+    #[test]
     fn a_directory_bucket_is_refused() {
         let url = "s3://x";
         assert!(not_a_directory_bucket(url, "traces", None).is_ok());
