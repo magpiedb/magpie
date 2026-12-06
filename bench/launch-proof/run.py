@@ -60,6 +60,11 @@ SPANS_ONLY = ("real-swe-smith-full-history",)
 # gate 6's seven data sets (bench/gate6/run.py PROFILES)
 GATE6_BIN = ("magpie-bench", "magpie-scale", "magpie-stress", "magpie-server")  # bench/gate6/run.py BINARIES
 GATE6_PROFILES = ("small", "heavy", "real-wildchat", "real-swe-smith", "real-lmcache-new", "real-lmcache", "real-swe-smith-full-history")
+# A harness script (bench/magpie/run.sh, bench/import/run.sh) runs B0-build's binaries and builds nothing: built alone,
+# `-p magpie-bench` gets other features of magpiedb than B0's build of five packages, and cargo wrote a new
+# magpie-bench into the run's target in the middle of a window (L10-mask-lib of quiet-19575736, 2026-12-06 05:35 IST:
+# gate 6's manifest then refused the binary).
+PREBUILT = {"FAIR_PREBUILT": "1"}
 ANSWERS_LABEL = "answers only, busy machine: its times are not results"
 RUN_LABEL = "timed rows on a quiet machine; window any rows: answers only, busy machine"
 GB = 1_000_000_000
@@ -916,7 +921,7 @@ def all_rows(ctx):
         for rnd in range(1, mk["rounds"] + 1):
             for p in c.sizes["mask"]["profiles"]:
                 for mode in ("off", "on"):
-                    env = {"RESULTS": d / "results" / f"r{rnd}-{mode}"}
+                    env = {"RESULTS": d / "results" / f"r{rnd}-{mode}", **PREBUILT}
                     if mode == "on":
                         env["MASK"] = c.repo / c.sizes["mask"]["policy"]
                     out.append(Step(f"bench/magpie {p} mask {mode} round {rnd}", ["bash", "bench/magpie/run.sh", p, "zstd9-b1048576"],
@@ -1015,7 +1020,7 @@ def all_rows(ctx):
     ip = sz["import"]
     R.append(Row("S8-import", "any", "magpie-server import: shuffle, import, 8 checks, every span equal",
                  "the import door (F40)", lambda c, d: [Step("import", ["sh", "bench/import/run.sh", c.sizes["import"]["profile"]],
-                                                            cwd=c.repo, env={"RESULTS": d / "results"}, timeout=4 * 3600)],
+                                                            cwd=c.repo, env={"RESULTS": d / "results", **PREBUILT}, timeout=4 * 3600)],
                  lambda c, d, e: v_import(c.sizes["import"]["profile"])(c, d, e),
                  data=(ip["profile"],), est="~10 min (estimate)", kind="import"))
 
@@ -1683,11 +1688,15 @@ def private_hits(files, repo):
         if not f.exists() or f.suffix not in (".json", ".md", ".jsonl"):
             continue
         text = f.read_text(errors="replace")
+        js = load_json(f) if f.suffix == ".json" else None
+        # a result of a generated profile holds no text of a real data set: the planted needle words (bench/gen.mjs
+        # plants the same ones) are its query words (L10-mask-lib, small: the note of Q22 names its word)
+        generated = isinstance(js, dict) and isinstance(js.get("profile"), str) and not js["profile"].startswith("real-")
         for n in needles:
-            if n in text:
+            if n in text and not generated:
                 hits.append(f"{f}: a needle of a real data set")
         if f.suffix == ".json":
-            for path, s in strings(load_json(f)):
+            for path, s in strings(js):
                 if len(s) > 400 and not s.startswith("/") and s not in src:
                     hits.append(f"{f}: a long text at {path}")
     return hits

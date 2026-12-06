@@ -492,6 +492,19 @@ class SizesAndRows(unittest.TestCase):
             own = [run.all_rows(c)[0], fake_row("D", window="1", deps=("A",)), fake_row("A", window="1", docker="on"), fake_row("B", window="1")]
             self.assertEqual([r.id for r in run.select(c, own, {"1"}, set())], ["B0-build", "B", "A", "D"])
 
+    def test_no_harness_script_builds_in_the_run_target(self):
+        # quiet-19575736: L10's bench/magpie/run.sh built magpie-bench alone in <run>/target and replaced B0's binary
+        with tempfile.TemporaryDirectory() as t:
+            c = ctx_in(t, dry=False)
+            c.sizes = run.load_sizes(HERE / "sizes.json", [])
+            seen = 0
+            for r in run.all_rows(c):
+                for st in r.steps(c, c.rowdir(r.id)) or []:
+                    if any(str(x).endswith("run.sh") for x in st.argv):
+                        seen += 1
+                        self.assertEqual((st.env or {}).get("FAIR_PREBUILT"), "1", f"{r.id}: {st.name}")
+            self.assertGreaterEqual(seen, 2)  # L10-mask-lib (bench/magpie/run.sh), S8-import (bench/import/run.sh)
+
     def test_data_from_is_a_checkout(self):
         # --data-from names a checkout (its help, the doc): the real data sets are in <checkout>/data/<profile>
         with tempfile.TemporaryDirectory() as t:
@@ -640,6 +653,13 @@ class Publish(unittest.TestCase):
             self.assertEqual(run.private_hits([f], repo), [])
             run.write_json(f, {"note": "found secretword"})
             self.assertTrue(run.private_hits([f], repo))
+            # a result of a generated profile: the planted needle is its query word, not text of a real data set
+            run.write_json(f, {"profile": "small", "note": 'the word "secretword"'})
+            self.assertEqual(run.private_hits([f], repo), [])
+            run.write_json(f, {"profile": "real-wildchat", "note": 'the word "secretword"'})
+            self.assertTrue(run.private_hits([f], repo))
+            run.write_json(f, {"profile": "small", "preview": "x" * 500})
+            self.assertTrue(run.private_hits([f], repo))  # the long-text rule holds for every file
             run.write_json(f, {"preview": "x" * 500})
             self.assertTrue(run.private_hits([f], repo))
             note = "the note of a tool, " * 30
