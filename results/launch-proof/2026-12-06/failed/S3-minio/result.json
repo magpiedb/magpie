@@ -1,0 +1,590 @@
+{
+  "answers_checked": false,
+  "args": {
+    "label": "answers only, busy machine: its times are not results",
+    "minio": "/Users/anuragojha/magpie-work-notes/2026-12-04/minio-bin/minio/2025-10-15T17-29-55Z/bin/minio",
+    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/result.json",
+    "queries": "200",
+    "rate": "120",
+    "secs": "1800",
+    "server": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/target/release/magpie-server",
+    "span-bytes": "50000",
+    "work": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/work"
+  },
+  "checks": [
+    {
+      "detail": {},
+      "name": "the writer never stopped under load",
+      "ok": true
+    },
+    {
+      "detail": {
+        "other_answers": {}
+      },
+      "name": "every refusal is a clear, documented one",
+      "ok": true
+    },
+    {
+      "detail": {
+        "commit_wait_ms": 2029,
+        "committed_spans": 216000,
+        "drain_ms": 0,
+        "localWalSeq": 4320,
+        "walSeq": 4320
+      },
+      "name": "the bucket has every commit after the load (walSeq equals localWalSeq)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "reader_walSeq": 4320,
+        "wait_ms": 0,
+        "writer_walSeq": 4320
+      },
+      "name": "the reader starts and shows the writer's last manifest",
+      "ok": true
+    },
+    {
+      "detail": {
+        "acked_spans": 216000,
+        "acked_traces": 21600,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 216000,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 22230,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 216000,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "name": "every accepted span read back whole and once from the reader",
+      "ok": true
+    },
+    {
+      "detail": {
+        "reader": 216000,
+        "writer": 216000
+      },
+      "name": "the reader has the writer's span count",
+      "ok": true
+    },
+    {
+      "detail": {
+        "queries": 200,
+        "wrong": [
+          {
+            "kind": "search_phrase",
+            "query": 0,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 6,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 18,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 30,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 42,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 54,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 66,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 72,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 78,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 84,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 102,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 108,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 114,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 120,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 132,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 138,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 144,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 150,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 174,
+            "why": "the span is not in the 1000 hits"
+          },
+          {
+            "kind": "search_phrase",
+            "query": 186,
+            "why": "the span is not in the 1000 hits"
+          }
+        ],
+        "wrong_count": 21
+      },
+      "name": "every query answer on the reader is right",
+      "ok": false
+    },
+    {
+      "detail": {
+        "answer": "the span is not in the 1000 hits",
+        "kind": "search_phrase",
+        "shown": true
+      },
+      "name": "the cold reader's first query answer is right",
+      "ok": false
+    },
+    {
+      "detail": {
+        "before_kill": 216000,
+        "restart": {
+          "fenced": null,
+          "mode": "s3-writer",
+          "spans": 216000,
+          "started": true,
+          "writerEpoch": 2
+        }
+      },
+      "name": "after kill -9 the writer starts again on its own folder and bucket with the same spans",
+      "ok": true
+    },
+    {
+      "detail": {
+        "not_clean": []
+      },
+      "name": "every server stops cleanly (exit 0): the readers and the writer after its restart",
+      "ok": true
+    }
+  ],
+  "command": "s3",
+  "finished_at_ms": 1796520942147,
+  "format": 1,
+  "keys": "made for this run only (random); not in this file",
+  "label": "answers only, busy machine: its times are not results",
+  "load1_at_end": 2.60205078125,
+  "load1_at_start": 3.80224609375,
+  "minio_version": "minio version RELEASE.2025-10-15T17-29-55Z (commit-id=9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a)",
+  "pass": false,
+  "plant": "none",
+  "reader_args": [
+    "--s3",
+    "s3://magpie-proof/proof",
+    "--read-only",
+    "--cache-dir",
+    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/work/cache",
+    "--s3-endpoint",
+    "http://127.0.0.1:52541"
+  ],
+  "server_version": "magpie-server 0.1.0 (store format 14, GenAI mapping v2)",
+  "tool": "magpie-proof",
+  "withheld_because": "checks failed: every query answer on the reader is right, the cold reader's first query answer is right",
+  "withheld_unchecked": {
+    "accepted_spans": 216000,
+    "cold_reader": {
+      "cache_dir_empty_at_start": true,
+      "fetched_bytes_at_start": 9747769,
+      "fetched_bytes_of_the_query": 36700160,
+      "kind": "search_phrase",
+      "ms": null,
+      "requests_at_start": {
+        "delete": 0,
+        "deleteBatches": 0,
+        "failed": 0,
+        "get": 103,
+        "head": 0,
+        "list": 1,
+        "multipartCalls": 0,
+        "multipartParts": 0,
+        "other": 0,
+        "put": 0
+      },
+      "requests_of_the_query": {
+        "delete": 0,
+        "deleteBatches": 0,
+        "failed": 0,
+        "get": 133,
+        "head": 0,
+        "list": 0,
+        "multipartCalls": 0,
+        "multipartParts": 0,
+        "other": 0,
+        "put": 0
+      }
+    },
+    "load": {
+      "accepted_spans": 216000,
+      "accepted_spans_per_s": 119.99995872774753,
+      "accepted_text_mb_per_s": 5.999173969448546,
+      "accepted_wire_mb_per_s": 6.030224113769298,
+      "answers": {
+        "OK": 4320
+      },
+      "client_cpu_cores": 0.005684719711489434,
+      "clients": 8,
+      "latency_ms_of_accepted": {
+        "max": 108.772708,
+        "n": 4320,
+        "p50": 11.432457999999999,
+        "p90": 14.595208,
+        "p99": 34.005250000000004
+      },
+      "load1": 1.8076171875,
+      "not_ok_answers": 0,
+      "not_ok_share": 0.0,
+      "ok_requests": 4320,
+      "proto": "http",
+      "rate_asked": 120.0,
+      "requests": 4320,
+      "secs_asked": 1800.0,
+      "server_cpu_cores": 0.5231043597617374,
+      "server_cpu_s": 941.5881714166667,
+      "server_cpu_us_per_accepted_span": 4359.204497299383,
+      "server_peak_footprint_mb": 260.4550247192383,
+      "spans_per_request": 50,
+      "traces_given_up_refused": 0,
+      "traces_unknown": 0,
+      "tries_again": 0,
+      "wall_s": 1800.000619084
+    },
+    "minio_stop": {
+      "code": 0,
+      "how": "SIGTERM",
+      "ms": 60
+    },
+    "reader_detail": {
+      "cache_before_queries": {
+        "blockBytes": 262144,
+        "blocks": 4101,
+        "bytes": 1073733229,
+        "evicted": 7986,
+        "hits": 11261,
+        "limitBytes": 1073741824,
+        "misses": 12087
+      },
+      "fetched_bytes": 735585497,
+      "fetched_bytes_per_query": 3677927.485,
+      "ms_by_kind": {
+        "count_all": {
+          "max": 0.157333,
+          "n": 34,
+          "p50": 0.13891599999999998,
+          "p90": 0.151333,
+          "p99": 0.157333
+        },
+        "count_kind": {
+          "max": 12.712125,
+          "n": 33,
+          "p50": 0.129458,
+          "p90": 0.143542,
+          "p99": 12.712125
+        },
+        "count_model": {
+          "max": 1.353583,
+          "n": 33,
+          "p50": 0.115,
+          "p90": 0.1205,
+          "p99": 1.353583
+        },
+        "count_time_range": {
+          "max": 0.705417,
+          "n": 33,
+          "p50": 0.5591250000000001,
+          "p90": 0.671,
+          "p99": 0.705417
+        },
+        "count_user": {
+          "max": 1.2927920000000002,
+          "n": 33,
+          "p50": 0.10195800000000001,
+          "p90": 0.1155,
+          "p99": 1.2927920000000002
+        },
+        "search_phrase": {
+          "max": 137.52004200000002,
+          "n": 13,
+          "p50": 94.709292,
+          "p90": 122.848,
+          "p99": 137.52004200000002
+        }
+      },
+      "note": "the queries ran after the read-back of every span from this reader: its cache held what that export read",
+      "queries": 200,
+      "queries_wall_s": 3.39773825,
+      "read_back": {
+        "acked_spans": 216000,
+        "acked_traces": 21600,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 216000,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 22230,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 216000,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "requests": {
+        "delete": 0,
+        "deleteBatches": 0,
+        "failed": 0,
+        "get": 2723,
+        "head": 0,
+        "list": 1,
+        "multipartCalls": 0,
+        "multipartParts": 0,
+        "other": 0,
+        "put": 0
+      },
+      "requests_per_query": {
+        "delete": 0.0,
+        "deleteBatches": 0.0,
+        "failed": 0.0,
+        "get": 13.615,
+        "head": 0.0,
+        "list": 0.005,
+        "multipartCalls": 0.0,
+        "multipartParts": 0.0,
+        "other": 0.0,
+        "put": 0.0
+      },
+      "show_wait_ms": 0,
+      "status_counters": {
+        "cache_hits": 122356,
+        "cache_misses": 2819,
+        "fetchedBytes": 735585497,
+        "refreshes": 1,
+        "requests": 2724
+      }
+    },
+    "s3": {
+      "reader": {
+        "cold_first_query_ms": null,
+        "fetched_bytes": 735585497,
+        "fetched_bytes_per_query": 3677927.485,
+        "queries": 200,
+        "requests": {
+          "delete": 0,
+          "deleteBatches": 0,
+          "failed": 0,
+          "get": 2723,
+          "head": 0,
+          "list": 1,
+          "multipartCalls": 0,
+          "multipartParts": 0,
+          "other": 0,
+          "put": 0
+        },
+        "requests_per_query": {
+          "delete": 0.0,
+          "deleteBatches": 0.0,
+          "failed": 0.0,
+          "get": 13.615,
+          "head": 0.0,
+          "list": 0.005,
+          "multipartCalls": 0.0,
+          "multipartParts": 0.0,
+          "other": 0.0,
+          "put": 0.0
+        }
+      },
+      "writer": {
+        "bucket_bytes": 57429448816,
+        "during_load": {
+          "requests": {
+            "delete": 0,
+            "deleteBatches": 0,
+            "failed": 0,
+            "get": 122,
+            "head": 0,
+            "list": 16,
+            "multipartCalls": 1020,
+            "multipartParts": 5337,
+            "other": 0,
+            "put": 10898
+          },
+          "requests_per_hour": {
+            "delete": 0.0,
+            "deleteBatches": 0.0,
+            "failed": 0.0,
+            "get": 243.99991607975332,
+            "head": 0.0,
+            "list": 31.99998899406601,
+            "multipartCalls": 2039.999298371708,
+            "multipartParts": 10673.996328833144,
+            "other": 0.0,
+            "put": 21795.99250358321
+          },
+          "secs": 1800.000619084
+        },
+        "gc": {
+          "deletedFiles": 0,
+          "deletedManifests": 0,
+          "runs": 2
+        },
+        "leaseRenewals": 0,
+        "note": "secs: from the writer's start to the moment the bucket had every commit; the requests are of that time (the start-up check, the load, the drain). bucket_bytes: the size of MinIO's data folder for the bucket, and MinIO's on-disk format adds its own metadata (xl.meta per object): not the bytes of the objects alone (those are uploaded_bytes)",
+        "requests": {
+          "delete": 0,
+          "deleteBatches": 1,
+          "failed": 1,
+          "get": 183,
+          "head": 0,
+          "list": 21,
+          "multipartCalls": 1026,
+          "multipartParts": 5387,
+          "other": 0,
+          "put": 10944
+        },
+        "requests_per_gb_uploaded": {
+          "delete": 0.0,
+          "deleteBatches": 0.017418914763347507,
+          "failed": 0.017418914763347507,
+          "get": 3.1876614016925937,
+          "head": 0.0,
+          "list": 0.36579721003029764,
+          "multipartCalls": 17.87180654719454,
+          "multipartParts": 93.83569383015302,
+          "other": 0.0,
+          "put": 190.63260317007513
+        },
+        "requests_per_hour": {
+          "delete": 0.0,
+          "deleteBatches": 1.9967830311606787,
+          "failed": 1.9967830311606787,
+          "get": 365.4112947024042,
+          "head": 0.0,
+          "list": 41.932443654374254,
+          "multipartCalls": 2048.6993899708564,
+          "multipartParts": 10756.670188862576,
+          "other": 0.0,
+          "put": 21852.79349302247
+        },
+        "secs": 1802.899936458,
+        "uploadedFiles": 11273,
+        "uploaded_bytes": 57408857761,
+        "uploaded_gb": 57.408857761,
+        "uploads": 182
+      }
+    },
+    "stops": {
+      "reader": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 57,
+        "signal": null
+      },
+      "reader-cold": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 57,
+        "signal": null
+      },
+      "writer-after-kill": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 60,
+        "signal": null
+      }
+    },
+    "store_bytes": 5530823165,
+    "unknown_traces": 0,
+    "upload_lag": {
+      "not_uploaded_for_ms": {
+        "max": 10059.0,
+        "n": 1794,
+        "p50": 4839.0,
+        "p90": 8849.0,
+        "p99": 9845.0
+      },
+      "samples_every_ms": 1000,
+      "writes_not_in_bucket": {
+        "max": 26.0,
+        "n": 1794,
+        "p50": 12.0,
+        "p90": 22.0,
+        "p99": 24.0
+      }
+    }
+  },
+  "writer_args": [
+    "--dir",
+    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/work/store",
+    "--s3",
+    "s3://magpie-proof/proof",
+    "--s3-endpoint",
+    "http://127.0.0.1:52541"
+  ]
+}

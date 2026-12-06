@@ -1,0 +1,404 @@
+{
+  "answers_checked": true,
+  "args": {
+    "label": "timed, quiet machine",
+    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L10b-mask-server/result-on.json",
+    "proto": "http",
+    "server": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/target/release/magpie-server",
+    "server-args": "--mask /Users/anuragojha/magpie-work-notes/launch-proof/qw-checkout/bench/magpie/mask-10-rules.json",
+    "step-secs": "60",
+    "steps": "1,2,4,8,16,32",
+    "work": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L10b-mask-server/work-on"
+  },
+  "checks": [
+    {
+      "detail": {
+        "steps_run": 6
+      },
+      "name": "the server never stopped under load",
+      "ok": true
+    },
+    {
+      "detail": {
+        "answers": {
+          "OK": 6955
+        },
+        "requests": 6955
+      },
+      "name": "the lightest step: every request accepted at the first try",
+      "ok": true
+    },
+    {
+      "detail": {
+        "other_answers": {}
+      },
+      "name": "every refusal is a clear, documented one",
+      "ok": true
+    },
+    {
+      "detail": {
+        "acked_spans": 21684500,
+        "acked_traces": 2168450,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 21684500,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 117983,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 21684500,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "name": "every accepted span read back whole and once (live server)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "exported": 21684500,
+        "storage_spans": 21684500,
+        "wait_ms": 3308
+      },
+      "name": "the store's span count equals the spans exported",
+      "ok": true
+    },
+    {
+      "detail": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 120,
+        "signal": null
+      },
+      "name": "the server stops cleanly (exit 0)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "after_restart": 21684500,
+        "before": 21684500
+      },
+      "name": "after a restart the store has the same spans",
+      "ok": true
+    }
+  ],
+  "command": "ingest",
+  "finished_at_ms": 1796516745310,
+  "format": 1,
+  "label": "timed, quiet machine",
+  "load1_at_end": 2.5654296875,
+  "load1_at_start": 2.931640625,
+  "measured": {
+    "best_step": {
+      "accepted_spans": 3731000,
+      "accepted_spans_per_s": 61859.59073632163,
+      "accepted_text_mb_per_s": 61.434310012604485,
+      "accepted_wire_mb_per_s": 76.9405672412218,
+      "answers": {
+        "OK": 7462
+      },
+      "client_cpu_cores": 0.10568672114545728,
+      "clients": 32,
+      "latency_ms_of_accepted": {
+        "max": 744.531167,
+        "n": 7462,
+        "p50": 197.025833,
+        "p90": 464.384542,
+        "p99": 575.729958
+      },
+      "load1": 4.0302734375,
+      "not_ok_answers": 0,
+      "not_ok_share": 0.0,
+      "ok_requests": 7462,
+      "proto": "http",
+      "rate_asked": null,
+      "requests": 7462,
+      "secs_asked": 60.0,
+      "server_cpu_cores": 3.0605864558134357,
+      "server_cpu_s": 184.59624337500009,
+      "server_cpu_us_per_accepted_span": 49.47634504824446,
+      "server_peak_footprint_mb": 721.1288223266602,
+      "spans_per_request": 500,
+      "stopped_by_the_disk_guard": false,
+      "traces_given_up_refused": 0,
+      "traces_unknown": 0,
+      "tries_again": 0,
+      "wall_s": 60.314010416
+    },
+    "first_step_with_refusals": null,
+    "read_back": {
+      "acked_spans": 21684500,
+      "acked_traces": 2168450,
+      "bad_lines": 0,
+      "changed_fields": {},
+      "changed_spans": 0,
+      "duplicate_spans": 0,
+      "export": 21684500,
+      "first_changed": null,
+      "foreign_spans": 0,
+      "ids_outside_the_run": 0,
+      "missing_spans": 0,
+      "missing_traces": 0,
+      "ok": true,
+      "planted_wrong_at": null,
+      "read_ms": 117983,
+      "refused_or_unsent_but_present": 0,
+      "spans_of_this_run_read": 21684500,
+      "unknown_present_spans": 0,
+      "unknown_traces_partly_present": 0
+    },
+    "restart": {
+      "stop_after": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 60,
+        "signal": null
+      },
+      "stop_before": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 120,
+        "signal": null
+      }
+    },
+    "steps": [
+      {
+        "accepted_spans": 3477500,
+        "accepted_spans_per_s": 57956.7075665467,
+        "accepted_text_mb_per_s": 57.55806168245519,
+        "accepted_wire_mb_per_s": 72.08598007067198,
+        "answers": {
+          "OK": 6955
+        },
+        "client_cpu_cores": 0.07072944927326,
+        "clients": 1,
+        "latency_ms_of_accepted": {
+          "max": 156.336292,
+          "n": 6955,
+          "p50": 7.054459,
+          "p90": 8.518625,
+          "p99": 28.717458
+        },
+        "load1": 3.45849609375,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 6955,
+        "proto": "http",
+        "rate_asked": null,
+        "requests": 6955,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 2.5808883649681187,
+        "server_cpu_s": 154.85764575,
+        "server_cpu_us_per_accepted_span": 44.53131437814522,
+        "server_peak_footprint_mb": 746.8926391601562,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 60.001683084
+      },
+      {
+        "accepted_spans": 3570500,
+        "accepted_spans_per_s": 59439.799038983416,
+        "accepted_text_mb_per_s": 59.03092746932066,
+        "accepted_wire_mb_per_s": 73.93061216454817,
+        "answers": {
+          "OK": 7141
+        },
+        "client_cpu_cores": 0.08519468689733246,
+        "clients": 2,
+        "latency_ms_of_accepted": {
+          "max": 376.950958,
+          "n": 7141,
+          "p50": 9.289042,
+          "p90": 13.490291999999998,
+          "p99": 315.585042
+        },
+        "load1": 3.955078125,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 7141,
+        "proto": "http",
+        "rate_asked": null,
+        "requests": 7141,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 2.9396878658109133,
+        "server_cpu_s": 176.58464016666667,
+        "server_cpu_us_per_accepted_span": 49.456557951734126,
+        "server_peak_footprint_mb": 799.7211074829102,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 60.069180208
+      },
+      {
+        "accepted_spans": 3627500,
+        "accepted_spans_per_s": 60433.67123342735,
+        "accepted_text_mb_per_s": 60.018197498866094,
+        "accepted_wire_mb_per_s": 75.1670283152637,
+        "answers": {
+          "OK": 7255
+        },
+        "client_cpu_cores": 0.09237886819774699,
+        "clients": 4,
+        "latency_ms_of_accepted": {
+          "max": 374.753375,
+          "n": 7255,
+          "p50": 23.278457999999997,
+          "p90": 30.446458999999997,
+          "p99": 334.778125
+        },
+        "load1": 4.892578125,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 7255,
+        "proto": "http",
+        "rate_asked": null,
+        "requests": 7255,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 2.974447710849898,
+        "server_cpu_s": 178.53969237500002,
+        "server_cpu_us_per_accepted_span": 49.21838521709167,
+        "server_peak_footprint_mb": 826.5650405883789,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 60.024485125
+      },
+      {
+        "accepted_spans": 3631000,
+        "accepted_spans_per_s": 60469.84721523714,
+        "accepted_text_mb_per_s": 60.05408357485761,
+        "accepted_wire_mb_per_s": 75.21198490125032,
+        "answers": {
+          "OK": 7262
+        },
+        "client_cpu_cores": 0.10096089657014859,
+        "clients": 8,
+        "latency_ms_of_accepted": {
+          "max": 452.082083,
+          "n": 7262,
+          "p50": 41.400541,
+          "p90": 101.396875,
+          "p99": 381.954167
+        },
+        "load1": 4.275390625,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 7262,
+        "proto": "http",
+        "rate_asked": null,
+        "requests": 7262,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 3.052778534921505,
+        "server_cpu_s": 183.30853095833334,
+        "server_cpu_us_per_accepted_span": 50.4843103713394,
+        "server_peak_footprint_mb": 874.9245986938477,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 60.046455667
+      },
+      {
+        "accepted_spans": 3647000,
+        "accepted_spans_per_s": 60561.54266450633,
+        "accepted_text_mb_per_s": 60.14519467913546,
+        "accepted_wire_mb_per_s": 75.32605686070531,
+        "answers": {
+          "OK": 7294
+        },
+        "client_cpu_cores": 0.09916691069142096,
+        "clients": 16,
+        "latency_ms_of_accepted": {
+          "max": 673.4730420000001,
+          "n": 7294,
+          "p50": 86.799625,
+          "p90": 352.903333,
+          "p99": 473.909625
+        },
+        "load1": 3.70068359375,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 7294,
+        "proto": "http",
+        "rate_asked": null,
+        "requests": 7294,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 3.0417523707211,
+        "server_cpu_s": 183.17351916666667,
+        "server_cpu_us_per_accepted_span": 50.22580728452609,
+        "server_peak_footprint_mb": 931.8154983520508,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 60.219734167
+      },
+      {
+        "accepted_spans": 3731000,
+        "accepted_spans_per_s": 61859.59073632163,
+        "accepted_text_mb_per_s": 61.434310012604485,
+        "accepted_wire_mb_per_s": 76.9405672412218,
+        "answers": {
+          "OK": 7462
+        },
+        "client_cpu_cores": 0.10568672114545728,
+        "clients": 32,
+        "latency_ms_of_accepted": {
+          "max": 744.531167,
+          "n": 7462,
+          "p50": 197.025833,
+          "p90": 464.384542,
+          "p99": 575.729958
+        },
+        "load1": 4.0302734375,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 7462,
+        "proto": "http",
+        "rate_asked": null,
+        "requests": 7462,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 3.0605864558134357,
+        "server_cpu_s": 184.59624337500009,
+        "server_cpu_us_per_accepted_span": 49.47634504824446,
+        "server_peak_footprint_mb": 721.1288223266602,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 60.314010416
+      }
+    ],
+    "stopped_early": null,
+    "store_bytes_after": 13264906651
+  },
+  "pass": true,
+  "plant": "none",
+  "server_args": [
+    "--dir",
+    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L10b-mask-server/work-on/store",
+    "--mask",
+    "/Users/anuragojha/magpie-work-notes/launch-proof/qw-checkout/bench/magpie/mask-10-rules.json"
+  ],
+  "server_version": "magpie-server 0.1.0 (store format 14, GenAI mapping v2)",
+  "tool": "magpie-proof"
+}

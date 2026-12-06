@@ -1,0 +1,10 @@
+{
+  "row": "Z-cost",
+  "status": "PASS",
+  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b",
+  "files": {
+    "cost.md": "ac32ab8b0686e4a22f4d4f8443dce88cfaae3dc28f30315c08ce9f74e404fc4a",
+    "cost.json": "a99560b777b946be0ac931ae638543e646e656417c57f72ef7514d66a314c66c",
+    "inputs.json": "3a52074002dbd182931100bfea43ff8299a636676a4b902b8325b78a35bb77f4"
+  }
+}

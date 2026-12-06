@@ -1,0 +1,37 @@
+{
+  "heavy": {
+    "spans_ndjson_sha256": "0ded955cb0a02a63efb0fabb616181ec6428f4550c8dd805d102012a740ad28c",
+    "bytes": 4757883053,
+    "spans": 126502
+  },
+  "real-lmcache": {
+    "spans_ndjson_sha256": "78ed9e035d6a253d6b7762f2a34c1f51669fbb2423356e503bf1429e1a3d61cd",
+    "bytes": 2525562750,
+    "spans": 48034
+  },
+  "real-lmcache-new": {
+    "spans_ndjson_sha256": "01167e57c490b50a478f3395a3f974bf82ff3eb1483d40abecbfd2c929e73fb0",
+    "bytes": 178414275,
+    "spans": 48034
+  },
+  "real-swe-smith": {
+    "spans_ndjson_sha256": "c213dccdf46cc3a9292864462c94f4641149e32d8d9b2961e921104610dd5dc7",
+    "bytes": 1195328057,
+    "spans": 341370
+  },
+  "real-swe-smith-full-history": {
+    "spans_ndjson_sha256": "db8ba8d008cf404e519ab76177a89387b61bbf88ce53feee7fa6e27a4345492d",
+    "bytes": 12645921903,
+    "spans": null
+  },
+  "real-wildchat": {
+    "spans_ndjson_sha256": "42b092e6de04ba1cce1ee79a1c8e5841a79cdfa3f62ee7086a7df9ba9d020bb3",
+    "bytes": 899301207,
+    "spans": 454445
+  },
+  "small": {
+    "spans_ndjson_sha256": "52685f776eded145a9ceef9c7269927b6b57158027bd4cecaa2f7a538abaf2d9",
+    "bytes": 1132541551,
+    "spans": 809982
+  }
+}

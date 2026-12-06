@@ -1,0 +1,36 @@
+{
+ "row": "B3-gate6-prepare",
+ "window": "setup",
+ "title": "gate 6: prepare, the test build and verify (before its window)",
+ "mode": "answers",
+ "started": "2026-12-05T22:19:27+05:30",
+ "preflight": {
+  "reading": {
+   "at": "2026-12-05T22:19:27+05:30",
+   "os": "Darwin",
+   "load1": 5.79931640625,
+   "free_gb_run": 132.17437696,
+   "free_gb_repo": 132.17437696,
+   "power": "AC",
+   "slots_held": [
+    {
+     "slot": "1",
+     "pid": 17661
+    },
+    {
+     "slot": "2",
+     "pid": 65658
+    }
+   ],
+   "docker": false,
+   "busy": []
+  },
+  "problems": [],
+  "enforced": true,
+  "waited_min": 0.0
+ },
+ "status": "NOT RUN",
+ "recorded_status": "INTERRUPTED",
+ "why": "stopped by the main session to run the launch windows first (2026-12-06 04:24 IST); gate 6 verify had passed 5 of 7 data sets (small, heavy, real-wildchat, real-swe-smith, real-lmcache-new) and was in real-lmcache; it goes on by hand on the same manifest (rows/B3-gate6-prepare/g6), never by run.py again (a new B3 would prepare a new manifest)",
+ "stopped_by": "the main session (owner's order A, 2026-12-06)"
+}

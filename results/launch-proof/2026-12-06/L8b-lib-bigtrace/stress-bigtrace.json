@@ -1,0 +1,324 @@
+{
+  "batch_spans": 100,
+  "batches_per_commit": 5,
+  "durability": "disk",
+  "footprint": "footprint_peak_mb: the highest phys_footprint of the step's process (it opens the store, runs the step, checks every answer). The step 'open' is the store opened and nothing more. footprint_peak_of_the_call_mb, footprint_peak_of_the_export_mb: the same counter read right after the call (or after an export whose chunks are only counted), before the checker makes its own copy of the answer: the store's own cost. footprint_after_the_call_mb: with the answer still held, and with what the allocator has not yet given back.",
+  "name": "bigtrace",
+  "page_rows": 1000,
+  "pass": true,
+  "peak_footprint_mb_parent": 1.8,
+  "peak_rss_mb_parent": 3.1,
+  "power": "AC Power",
+  "span_30mb": {
+    "open": {
+      "failures": [],
+      "footprint_peak_mb": 3.2,
+      "ms": 1.0,
+      "pass": true,
+      "segments": 1,
+      "spans_in_store": 10
+    },
+    "span-export": {
+      "bytes": 31470314,
+      "chunks": 2,
+      "failures": [],
+      "footprint_peak_mb": 125.0,
+      "footprint_peak_of_the_export_mb": 123.7,
+      "largest_chunk_bytes": 31467500,
+      "lines": 10,
+      "ms": 62.0,
+      "pass": true
+    },
+    "span-find": {
+      "failures": [],
+      "footprint_peak_mb": 3.6,
+      "ms": 2.0,
+      "pass": true,
+      "queries": 5
+    },
+    "span-get": {
+      "failures": [],
+      "footprint_after_open_mb": 3.3,
+      "footprint_after_the_call_mb": 93.6,
+      "footprint_peak_mb": 95.0,
+      "footprint_peak_of_the_call_mb": 93.6,
+      "json_bytes": 31457655,
+      "ms": 21.0,
+      "pass": true,
+      "span_bytes": 31457297
+    },
+    "span-list": {
+      "failures": [],
+      "footprint_peak_mb": 34.6,
+      "footprint_peak_of_the_call_mb": 33.5,
+      "json_bytes": 1042,
+      "ms": 6.0,
+      "pass": true,
+      "rows": 5,
+      "stored_spans_read_for_the_parent_id": 4
+    },
+    "span-write": {
+      "big_span_bytes": 31457280,
+      "disk_mb": 1.5,
+      "failures": [],
+      "footprint_peak_mb": 157.7,
+      "ms": 2183.0,
+      "pass": true,
+      "segments": 1,
+      "spans": 10
+    },
+    "span_mb": 30
+  },
+  "span_input_bytes": 2048,
+  "times_in_file": true,
+  "traces": [
+    {
+      "delete": {
+        "disk_mb_after_close": 25.1,
+        "failures": [],
+        "footprint_peak_mb": 144.8,
+        "its_session_after": {
+          "session_id": "sess0",
+          "span_count": 4,
+          "trace_count": 1
+        },
+        "ms": 564.0,
+        "pass": true,
+        "spans_in_store": 1200,
+        "spans_left_of_the_trace": 0,
+        "traces_checked": 300,
+        "traces_in_store": 300
+      },
+      "export": {
+        "bytes": 76621840,
+        "chunks": 34,
+        "failures": [],
+        "footprint_after_open_mb": 3.6,
+        "footprint_peak_mb": 22.4,
+        "footprint_peak_of_the_export_mb": 18.8,
+        "largest_chunk_bytes": 2596781,
+        "lines": 31200,
+        "lines_checked": 31200,
+        "most_span_segments_at_one_moment": 4,
+        "ms": 432.0,
+        "pass": true,
+        "score_lines": 32,
+        "span_segments": 5
+      },
+      "get_span": {
+        "failures": [],
+        "footprint_peak_mb": 6.7,
+        "ms": 7.0,
+        "pass": true,
+        "spans_fetched": 4
+      },
+      "get_trace": {
+        "failures": [],
+        "footprint_after_open_mb": 3.5,
+        "footprint_after_the_call_mb": 99.3,
+        "footprint_peak_mb": 100.3,
+        "footprint_peak_of_the_call_mb": 99.3,
+        "json_bytes": 76015829,
+        "ms": 135.0,
+        "pass": true,
+        "spans": 30000,
+        "spans_checked": 30000,
+        "text_bytes": 62411799
+      },
+      "list": {
+        "failures": [],
+        "footprint_after_open_mb": 3.5,
+        "footprint_after_the_call_mb": 20.7,
+        "footprint_peak_mb": 20.8,
+        "footprint_peak_of_the_call_mb": 20.7,
+        "json_bytes": 8495855,
+        "ms": 186.0,
+        "pass": true,
+        "rows": 30000,
+        "rows_checked": 30000,
+        "stored_spans_read_for_the_parent_id": 29999
+      },
+      "open": {
+        "failures": [],
+        "footprint_peak_mb": 3.6,
+        "ms": 3.0,
+        "pass": true,
+        "segments": 5,
+        "spans_in_store": 31200
+      },
+      "pages": {
+        "failures": [],
+        "footprint_peak_mb": 10.4,
+        "largest_page_json_bytes": 287037,
+        "ms": 203.0,
+        "pages": 30,
+        "pass": true,
+        "rows_checked": 30000
+      },
+      "spans": 30000,
+      "summary": {
+        "big_trace": {
+          "cost_nanos": 14916547000,
+          "error_count": 2739,
+          "input_tokens": 7487242,
+          "output_tokens": 2971826,
+          "span_count": 30000
+        },
+        "failures": [],
+        "footprint_peak_is_of_the_checker": true,
+        "footprint_peak_mb": 287.5,
+        "its_session": {
+          "cost_nanos": 14918277000,
+          "session_id": "sess0",
+          "span_count": 30004,
+          "trace_count": 2
+        },
+        "ms": 208.0,
+        "pass": true,
+        "sessions_checked": 300,
+        "spans_checked": 31200,
+        "traces_checked": 301
+      },
+      "write": {
+        "batches": 300,
+        "commits": 61,
+        "disk_mb": 25.2,
+        "failures": [],
+        "footprint_peak_mb": 128.1,
+        "ms": 37857.0,
+        "other_spans": 1200,
+        "other_traces": 300,
+        "pass": true,
+        "segments": 5,
+        "segments_before_close": 12,
+        "span_versions_written": 37500,
+        "spans_in_trace": 30000,
+        "text_bytes_of_trace": 62411799
+      }
+    },
+    {
+      "delete": {
+        "disk_mb_after_close": 2.1,
+        "failures": [],
+        "footprint_peak_mb": 433.3,
+        "its_session_after": {
+          "session_id": "sess0",
+          "span_count": 4,
+          "trace_count": 1
+        },
+        "ms": 1911.0,
+        "pass": true,
+        "spans_in_store": 4000,
+        "spans_left_of_the_trace": 0,
+        "traces_checked": 1000,
+        "traces_in_store": 1000
+      },
+      "export": {
+        "bytes": 255494442,
+        "chunks": 129,
+        "failures": [],
+        "footprint_after_open_mb": 3.9,
+        "footprint_peak_mb": 29.8,
+        "footprint_peak_of_the_export_mb": 27.1,
+        "largest_chunk_bytes": 2098668,
+        "lines": 104000,
+        "lines_checked": 104000,
+        "most_span_segments_at_one_moment": 11,
+        "ms": 1429.0,
+        "pass": true,
+        "score_lines": 102,
+        "span_segments": 12
+      },
+      "get_span": {
+        "failures": [],
+        "footprint_peak_mb": 6.6,
+        "ms": 8.0,
+        "pass": true,
+        "spans_fetched": 4
+      },
+      "get_trace": {
+        "failures": [],
+        "footprint_after_open_mb": 3.9,
+        "footprint_after_the_call_mb": 323.8,
+        "footprint_peak_mb": 324.8,
+        "footprint_peak_of_the_call_mb": 323.8,
+        "json_bytes": 253477303,
+        "ms": 465.0,
+        "pass": true,
+        "spans": 100000,
+        "spans_checked": 100000,
+        "text_bytes": 208039902
+      },
+      "list": {
+        "failures": [],
+        "footprint_after_open_mb": 3.8,
+        "footprint_after_the_call_mb": 56.2,
+        "footprint_peak_mb": 56.2,
+        "footprint_peak_of_the_call_mb": 56.2,
+        "json_bytes": 28310273,
+        "ms": 969.0,
+        "pass": true,
+        "rows": 100000,
+        "rows_checked": 100000,
+        "stored_spans_read_for_the_parent_id": 99999
+      },
+      "open": {
+        "failures": [],
+        "footprint_peak_mb": 4.0,
+        "ms": 3.0,
+        "pass": true,
+        "segments": 12,
+        "spans_in_store": 104000
+      },
+      "pages": {
+        "failures": [],
+        "footprint_peak_mb": 11.4,
+        "largest_page_json_bytes": 287186,
+        "ms": 690.0,
+        "pages": 100,
+        "pass": true,
+        "rows_checked": 100000
+      },
+      "spans": 100000,
+      "summary": {
+        "big_trace": {
+          "cost_nanos": 49939934000,
+          "error_count": 9057,
+          "input_tokens": 24980780,
+          "output_tokens": 9943208,
+          "span_count": 100000
+        },
+        "failures": [],
+        "footprint_peak_is_of_the_checker": true,
+        "footprint_peak_mb": 949.8,
+        "its_session": {
+          "cost_nanos": 49941664000,
+          "session_id": "sess0",
+          "span_count": 100004,
+          "trace_count": 2
+        },
+        "ms": 705.0,
+        "pass": true,
+        "sessions_checked": 1000,
+        "spans_checked": 104000,
+        "traces_checked": 1001
+      },
+      "write": {
+        "batches": 1000,
+        "commits": 201,
+        "disk_mb": 83.5,
+        "failures": [],
+        "footprint_peak_mb": 132.5,
+        "ms": 126013.0,
+        "other_spans": 4000,
+        "other_traces": 1000,
+        "pass": true,
+        "segments": 12,
+        "segments_before_close": 12,
+        "span_versions_written": 125000,
+        "spans_in_trace": 100000,
+        "text_bytes_of_trace": 208039902
+      }
+    }
+  ]
+}

@@ -91,6 +91,7 @@ PIECES=1 RESULTS=<abs dir> bench/magpie/run.sh <profile> zstd9-b1048576 [live]  
 node bench/report.mjs   # the old laptop tables of results/*.json, to paste below the header of results/TABLES-old-laptop.md; never write it to results/TABLES.md (the fair race on AWS, F105)
 node bench/fair-summary.mjs results m7gd.4xlarge-2026-12-05   # the tables of the AWS race (results/TABLES.md, SUMMARY.md of that folder)
 bench/run-fair.sh <dev|small|heavy> [all|nodocker|docker]   # the fair re-run of every engine (ANU-70), one at a time, AC power checked; results in results/fair/; exit 1 on a wrong answer; see bench/FAIR-RUN.md
+# the old runners run-all.sh, run-round2.sh, run-round3.sh: removed, last in 52c9417 (moved from bench/AGENTS.md)
 RESULTS=$PWD/results/fair node bench/report.mjs <profile>   # the table of the fair re-run
 ```
 

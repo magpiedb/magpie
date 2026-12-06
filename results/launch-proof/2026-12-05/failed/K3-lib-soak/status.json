@@ -1,0 +1,63 @@
+{
+  "row": "K3-lib-soak",
+  "window": "any",
+  "title": "library soak (magpie-stress soak)",
+  "mode": "answers",
+  "started": "2026-12-05T20:00:41+05:30",
+  "preflight": {
+    "reading": {
+      "at": "2026-12-05T20:00:41+05:30",
+      "os": "Darwin",
+      "load1": 4.93115234375,
+      "free_gb_run": 179.085668352,
+      "free_gb_repo": 179.085672448,
+      "power": "AC",
+      "slots_held": [
+        {
+          "slot": "1",
+          "pid": 47494
+        },
+        {
+          "slot": "2",
+          "pid": 54046
+        },
+        {
+          "slot": "3",
+          "pid": 51457
+        },
+        {
+          "slot": "4",
+          "pid": 57900
+        }
+      ],
+      "docker": true,
+      "busy": [
+        {
+          "pid": 74342,
+          "cpu": 66.1,
+          "comm": "model-a02109c9e4779ea8"
+        }
+      ]
+    },
+    "problems": [],
+    "enforced": true,
+    "waited_min": 0.0
+  },
+  "status": "FAIL",
+  "why": "stress-soak.json: pass is not true",
+  "headline": null,
+  "sources": [
+    "/Users/anuragojha/magpie-work-notes/launch-proof/answers-6095dc9/rows/K3-lib-soak/stress-soak.json"
+  ],
+  "detail": null,
+  "ended": "2026-12-05T21:39:55+05:30",
+  "exits": [
+    {
+      "step": "soak",
+      "exit": 1,
+      "secs": 5953.822
+    }
+  ],
+  "planted": "none",
+  "label": "answers only, busy machine: its times are not results"
+}

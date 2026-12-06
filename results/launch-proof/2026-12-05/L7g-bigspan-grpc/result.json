@@ -1,0 +1,484 @@
+{
+  "answers_checked": true,
+  "args": {
+    "label": "answers only, busy machine: its times are not results",
+    "must-accept": "30M",
+    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/rows/L7g-bigspan-grpc/result.json",
+    "proto": "grpc",
+    "server": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/target/release/magpie-server",
+    "sizes": "1M,5M,20M,30M,60M,100M",
+    "work": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/rows/L7g-bigspan-grpc/work"
+  },
+  "checks": [
+    {
+      "detail": {
+        "class": "OK",
+        "server_class": "OK"
+      },
+      "name": "size 1 (1000000 bytes): accepted, or refused by the server with a documented 413 class",
+      "ok": true
+    },
+    {
+      "detail": {
+        "class": "OK"
+      },
+      "kind": "target",
+      "name": "size 1 (1000000 bytes): accepted (--must-accept 30000000)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted": 1,
+        "storage_spans": 1
+      },
+      "name": "size 1 (1000000 bytes): the store counts every accepted span after the commit",
+      "ok": true
+    },
+    {
+      "detail": {
+        "ms": 1.66925
+      },
+      "name": "size 1 (1000000 bytes): GET /v1/traces/{id}/spans/{spanId} gives the span byte for byte",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 1
+      },
+      "name": "size 1 (1000000 bytes): the needle at the end of the output is found once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 1
+      },
+      "name": "size 1 (1000000 bytes): a phrase of the last 3 words of the output is found",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "size 1 (1000000 bytes): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "class": "OK",
+        "server_class": "OK"
+      },
+      "name": "size 2 (5000000 bytes): accepted, or refused by the server with a documented 413 class",
+      "ok": true
+    },
+    {
+      "detail": {
+        "class": "OK"
+      },
+      "kind": "target",
+      "name": "size 2 (5000000 bytes): accepted (--must-accept 30000000)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted": 2,
+        "storage_spans": 2
+      },
+      "name": "size 2 (5000000 bytes): the store counts every accepted span after the commit",
+      "ok": true
+    },
+    {
+      "detail": {
+        "ms": 11.571583
+      },
+      "name": "size 2 (5000000 bytes): GET /v1/traces/{id}/spans/{spanId} gives the span byte for byte",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 1
+      },
+      "name": "size 2 (5000000 bytes): the needle at the end of the output is found once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 1
+      },
+      "name": "size 2 (5000000 bytes): a phrase of the last 3 words of the output is found",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "size 2 (5000000 bytes): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "class": "OK",
+        "server_class": "OK"
+      },
+      "name": "size 3 (20000000 bytes): accepted, or refused by the server with a documented 413 class",
+      "ok": true
+    },
+    {
+      "detail": {
+        "class": "OK"
+      },
+      "kind": "target",
+      "name": "size 3 (20000000 bytes): accepted (--must-accept 30000000)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted": 3,
+        "storage_spans": 3
+      },
+      "name": "size 3 (20000000 bytes): the store counts every accepted span after the commit",
+      "ok": true
+    },
+    {
+      "detail": {
+        "ms": 30.73325
+      },
+      "name": "size 3 (20000000 bytes): GET /v1/traces/{id}/spans/{spanId} gives the span byte for byte",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 1
+      },
+      "name": "size 3 (20000000 bytes): the needle at the end of the output is found once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 1
+      },
+      "name": "size 3 (20000000 bytes): a phrase of the last 3 words of the output is found",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "size 3 (20000000 bytes): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "class": "OK",
+        "server_class": "OK"
+      },
+      "name": "size 4 (30000000 bytes): accepted, or refused by the server with a documented 413 class",
+      "ok": true
+    },
+    {
+      "detail": {
+        "class": "OK"
+      },
+      "kind": "target",
+      "name": "size 4 (30000000 bytes): accepted (--must-accept 30000000)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted": 4,
+        "storage_spans": 4
+      },
+      "name": "size 4 (30000000 bytes): the store counts every accepted span after the commit",
+      "ok": true
+    },
+    {
+      "detail": {
+        "ms": 40.2765
+      },
+      "name": "size 4 (30000000 bytes): GET /v1/traces/{id}/spans/{spanId} gives the span byte for byte",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 1
+      },
+      "name": "size 4 (30000000 bytes): the needle at the end of the output is found once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 1
+      },
+      "name": "size 4 (30000000 bytes): a phrase of the last 3 words of the output is found",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "size 4 (30000000 bytes): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "class": "OK",
+        "server_class": "OK"
+      },
+      "name": "size 5 (60000000 bytes): accepted, or refused by the server with a documented 413 class",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted": 5,
+        "storage_spans": 5
+      },
+      "name": "size 5 (60000000 bytes): the store counts every accepted span after the commit",
+      "ok": true
+    },
+    {
+      "detail": {
+        "ms": 107.525916
+      },
+      "name": "size 5 (60000000 bytes): GET /v1/traces/{id}/spans/{spanId} gives the span byte for byte",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 1
+      },
+      "name": "size 5 (60000000 bytes): the needle at the end of the output is found once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 1
+      },
+      "name": "size 5 (60000000 bytes): a phrase of the last 3 words of the output is found",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "size 5 (60000000 bytes): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "class": "ResourceExhausted TOO_LARGE",
+        "server_class": "ResourceExhausted TOO_LARGE"
+      },
+      "name": "size 6 (100000000 bytes): accepted, or refused by the server with a documented 413 class",
+      "ok": true
+    },
+    {
+      "detail": {
+        "class": "ResourceExhausted TOO_LARGE",
+        "server_class": "ResourceExhausted TOO_LARGE"
+      },
+      "name": "size 6 (100000000 bytes): the refusal reaches a client that reads the answer after its whole body",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 0,
+        "wait_ms": 2023
+      },
+      "name": "size 6 (100000000 bytes): refused, and nothing of its trace is stored",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "size 6 (100000000 bytes): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "acked_spans": 5,
+        "acked_traces": 5,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 5,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 1553,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 5,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "name": "every accepted span read back whole and once, no refused one present",
+      "ok": true
+    },
+    {
+      "detail": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 58,
+        "signal": null
+      },
+      "name": "the server stops cleanly (exit 0)",
+      "ok": true
+    }
+  ],
+  "command": "bigspan",
+  "finished_at_ms": 1796479759742,
+  "format": 1,
+  "label": "answers only, busy machine: its times are not results",
+  "load1_at_end": 7.04248046875,
+  "load1_at_start": 8.84619140625,
+  "measured": {
+    "largest_accepted_text_bytes": 59999994,
+    "proto": "grpc",
+    "read_back": {
+      "acked_spans": 5,
+      "acked_traces": 5,
+      "bad_lines": 0,
+      "changed_fields": {},
+      "changed_spans": 0,
+      "duplicate_spans": 0,
+      "export": 5,
+      "first_changed": null,
+      "foreign_spans": 0,
+      "ids_outside_the_run": 0,
+      "missing_spans": 0,
+      "missing_traces": 0,
+      "ok": true,
+      "planted_wrong_at": null,
+      "read_ms": 1553,
+      "refused_or_unsent_but_present": 0,
+      "spans_of_this_run_read": 5,
+      "unknown_present_spans": 0,
+      "unknown_traces_partly_present": 0
+    },
+    "sizes": [
+      {
+        "accepted": true,
+        "class": "OK",
+        "class_read_while_sending": null,
+        "commit_wait_ms": 2788,
+        "read_ms": {
+          "count_needle": 0.18312499999999998,
+          "count_phrase": 0.1595,
+          "get_span": 1.66925
+        },
+        "server_cpu_s_total": 0.05200008333333334,
+        "server_cpu_s_write": 0.002384375000000001,
+        "server_peak_footprint_mb": 40.438026428222656,
+        "server_peak_footprint_since_start_mb": 41.531776428222656,
+        "size_asked": 1000000,
+        "text_bytes": 999994,
+        "tries": 1,
+        "wire_bytes": 1000234,
+        "write_ms": 5.611459
+      },
+      {
+        "accepted": true,
+        "class": "OK",
+        "class_read_while_sending": null,
+        "commit_wait_ms": 3555,
+        "read_ms": {
+          "count_needle": 0.304709,
+          "count_phrase": 0.43654099999999996,
+          "get_span": 11.571583
+        },
+        "server_cpu_s_total": 0.14495512500000002,
+        "server_cpu_s_write": 0.007558041666666668,
+        "server_peak_footprint_mb": 66.37554931640625,
+        "server_peak_footprint_since_start_mb": 68.96932220458984,
+        "size_asked": 5000000,
+        "text_bytes": 4999995,
+        "tries": 1,
+        "wire_bytes": 5000244,
+        "write_ms": 41.340208000000004
+      },
+      {
+        "accepted": true,
+        "class": "OK",
+        "class_read_while_sending": null,
+        "commit_wait_ms": 2787,
+        "read_ms": {
+          "count_needle": 0.334875,
+          "count_phrase": 0.44387499999999996,
+          "get_span": 30.73325
+        },
+        "server_cpu_s_total": 0.364648375,
+        "server_cpu_s_write": 0.02741449999999998,
+        "server_peak_footprint_mb": 169.0788116455078,
+        "server_peak_footprint_since_start_mb": 169.0944366455078,
+        "size_asked": 20000000,
+        "text_bytes": 19999994,
+        "tries": 1,
+        "wire_bytes": 20000243,
+        "write_ms": 47.410541
+      },
+      {
+        "accepted": true,
+        "class": "OK",
+        "class_read_while_sending": null,
+        "commit_wait_ms": 3300,
+        "read_ms": {
+          "count_needle": 0.254584,
+          "count_phrase": 0.716,
+          "get_span": 40.2765
+        },
+        "server_cpu_s_total": 0.6253392916666667,
+        "server_cpu_s_write": 0.03951279166666655,
+        "server_peak_footprint_mb": 277.5788803100586,
+        "server_peak_footprint_since_start_mb": 292.4539260864258,
+        "size_asked": 30000000,
+        "text_bytes": 29999991,
+        "tries": 1,
+        "wire_bytes": 30000240,
+        "write_ms": 83.059875
+      },
+      {
+        "accepted": true,
+        "class": "OK",
+        "class_read_while_sending": null,
+        "commit_wait_ms": 3802,
+        "read_ms": {
+          "count_needle": 0.721708,
+          "count_phrase": 4.066209000000001,
+          "get_span": 107.525916
+        },
+        "server_cpu_s_total": 1.2195180833333337,
+        "server_cpu_s_write": 0.12166887500000012,
+        "server_peak_footprint_mb": 530.6416091918945,
+        "server_peak_footprint_since_start_mb": 531.7822570800781,
+        "size_asked": 60000000,
+        "text_bytes": 59999994,
+        "tries": 1,
+        "wire_bytes": 60000243,
+        "write_ms": 129.088542
+      },
+      {
+        "accepted": false,
+        "class": "ResourceExhausted TOO_LARGE",
+        "class_read_while_sending": null,
+        "server_cpu_s_total": 0.028637874999999813,
+        "server_cpu_s_write": 0.024928416666666564,
+        "server_peak_footprint_mb": 531.7822570800781,
+        "server_peak_footprint_since_start_mb": 531.7822570800781,
+        "size_asked": 100000000,
+        "text_bytes": 99999991,
+        "tries": 1,
+        "wire_bytes": 100000240,
+        "write_ms": 34.469708000000004
+      }
+    ],
+    "stop": {
+      "clean": true,
+      "code": 0,
+      "how": "SIGTERM",
+      "ms": 58,
+      "signal": null
+    },
+    "store_bytes_after": 51123465
+  },
+  "pass": true,
+  "plant": "none",
+  "server_args": [
+    "--dir",
+    "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/rows/L7g-bigspan-grpc/work/store"
+  ],
+  "server_version": "magpie-server 0.1.0 (store format 14, GenAI mapping v2)",
+  "tool": "magpie-proof"
+}

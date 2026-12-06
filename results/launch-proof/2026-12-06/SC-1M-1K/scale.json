@@ -1,0 +1,573 @@
+{
+  "commits": {
+    "all_ms": [
+      651.910542,
+      671.619917,
+      658.899,
+      1003.342375
+    ],
+    "max_ms": 1003.342375,
+    "n": 4,
+    "p50_ms": 671.619917,
+    "p99_ms": 1003.342375
+  },
+  "concurrency": {
+    "failures": 0,
+    "first_failure": null,
+    "per_query": {
+      "Q1": {
+        "max_ms": 0.065,
+        "n": 21598,
+        "p50_ms": 0.005,
+        "p99_ms": 0.013
+      },
+      "Q2": {
+        "max_ms": 2.298,
+        "n": 21599,
+        "p50_ms": 0.905,
+        "p99_ms": 1.725
+      },
+      "Q3": {
+        "max_ms": 1.643,
+        "n": 21599,
+        "p50_ms": 0.015,
+        "p99_ms": 0.041
+      },
+      "Q4": {
+        "max_ms": 11.456,
+        "n": 21600,
+        "p50_ms": 1.677,
+        "p99_ms": 4.377
+      },
+      "Q5": {
+        "max_ms": 8.336,
+        "n": 21601,
+        "p50_ms": 1.474,
+        "p99_ms": 1.91
+      },
+      "Q7": {
+        "max_ms": 20.198,
+        "n": 21600,
+        "p50_ms": 1.678,
+        "p99_ms": 1.987
+      },
+      "Q8": {
+        "max_ms": 7.641,
+        "n": 21600,
+        "p50_ms": 1.058,
+        "p99_ms": 2.346
+      }
+    },
+    "qps": 7556.966,
+    "seconds": 20.008,
+    "threads": 8,
+    "total_queries": 151197
+  },
+  "counts": {
+    "ok": true,
+    "store_spans": 1000000,
+    "store_traces": 86280
+  },
+  "disk_bytes": 708345490,
+  "disk_over_raw": 0.7085721927130532,
+  "flags": {
+    "cluster": false,
+    "commit_mb": 256,
+    "conc_secs": 20,
+    "conc_threads": 8,
+    "disk_factor": 1.5,
+    "docstore_block_bytes": 1048576,
+    "durability": "none",
+    "heap_mb": 1024,
+    "interleave": 0,
+    "keep": true,
+    "max_rss_gb": 6.0,
+    "min_free_disk_gb": 25.0,
+    "name": "SC-1M-1K",
+    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/SC-1M-1K/scale.json",
+    "pieces": false,
+    "query_only": false,
+    "seed": 1,
+    "span_bytes": 1000,
+    "spans": 1000000,
+    "spans_per_trace": 12,
+    "store": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/SC-1M-1K/work/store",
+    "threads": 8,
+    "users": 1000000,
+    "verify": false,
+    "zstd_level": 9
+  },
+  "generator": {
+    "mb_per_s": 657.3470111209123,
+    "spans_per_s": 666507.7564096452
+  },
+  "ingest_mb_per_sec": 64.04341875398582,
+  "ingest_seconds": 14.886294541,
+  "ingest_spans_per_sec": 67175.88431733557,
+  "machine": {
+    "arch": "aarch64",
+    "cores": 10,
+    "os": "macos",
+    "ram_gb": 24.0
+  },
+  "name": "SC-1M-1K",
+  "ok": true,
+  "peak_rss_mb": 2472,
+  "peak_rss_mb_ingest": 2472,
+  "queries": {
+    "Q1": {
+      "cold_ms": 0.198,
+      "note": "count=31",
+      "ok": true,
+      "warm_median_ms": 0.003,
+      "warm_ms": [
+        0.005,
+        0.003,
+        0.003,
+        0.003,
+        0.002,
+        0.003,
+        0.003
+      ]
+    },
+    "Q10": {
+      "cold_ms": 0.904,
+      "note": "Q10 traces=86280",
+      "ok": true,
+      "warm_median_ms": 0.887,
+      "warm_ms": [
+        0.883,
+        0.897,
+        0.882,
+        0.874,
+        0.95,
+        0.888,
+        0.887
+      ]
+    },
+    "Q11": {
+      "cold_ms": 3.089,
+      "note": "6 models, 42238098 tokens",
+      "ok": true,
+      "warm_median_ms": 2.924,
+      "warm_ms": [
+        2.916,
+        2.934,
+        2.83,
+        2.924,
+        2.931,
+        2.926,
+        2.899
+      ]
+    },
+    "Q13": {
+      "cold_ms": 1.932,
+      "note": "5028 sessions, newest 50, one find_sessions (previews cut to 100 characters here)",
+      "ok": true,
+      "warm_median_ms": 1.151,
+      "warm_ms": [
+        1.209,
+        1.12,
+        1.151,
+        1.157,
+        1.104,
+        1.174,
+        1.097
+      ]
+    },
+    "Q14": {
+      "cold_ms": 4.866,
+      "note": "6 models, exact p50/p95/p99, one aggregate_query",
+      "ok": true,
+      "warm_median_ms": 4.786,
+      "warm_ms": [
+        4.853,
+        4.771,
+        4.786,
+        4.774,
+        4.714,
+        4.796,
+        4.798
+      ]
+    },
+    "Q18": {
+      "cold_ms": 13.915,
+      "note": "top 10 by cost, one aggregate_query (sort + limit)",
+      "ok": true,
+      "warm_median_ms": 13.523,
+      "warm_ms": [
+        13.577,
+        13.535,
+        13.478,
+        13.523,
+        13.535,
+        13.51,
+        13.484
+      ]
+    },
+    "Q19": {
+      "cold_ms": 4.873,
+      "note": "168 hours, one aggregate_query",
+      "ok": true,
+      "warm_median_ms": 4.361,
+      "warm_ms": [
+        4.361,
+        4.389,
+        4.388,
+        4.346,
+        4.325,
+        4.323,
+        4.381
+      ]
+    },
+    "Q2": {
+      "cold_ms": 1.058,
+      "note": "50 newest of 24385 spans",
+      "ok": true,
+      "warm_median_ms": 0.644,
+      "warm_ms": [
+        0.706,
+        0.667,
+        0.649,
+        0.643,
+        0.644,
+        0.638,
+        0.63
+      ]
+    },
+    "Q20": {
+      "cold_ms": 1.304,
+      "note": "Q20=18346",
+      "ok": true,
+      "warm_median_ms": 1.073,
+      "warm_ms": [
+        1.095,
+        1.066,
+        1.055,
+        1.169,
+        1.073,
+        1.049,
+        1.116
+      ]
+    },
+    "Q21a": {
+      "cold_ms": 0.533,
+      "note": "1003 rows (hour x model), one aggregate_query with then_by",
+      "ok": true,
+      "warm_median_ms": 0.496,
+      "warm_ms": [
+        0.485,
+        0.534,
+        0.518,
+        0.493,
+        0.475,
+        0.536,
+        0.496
+      ]
+    },
+    "Q3": {
+      "cold_ms": 0.06,
+      "note": "count=24",
+      "ok": true,
+      "warm_median_ms": 0.009,
+      "warm_ms": [
+        0.011,
+        0.009,
+        0.009,
+        0.009,
+        0.008,
+        0.008,
+        0.008
+      ]
+    },
+    "Q4": {
+      "cold_ms": 1.599,
+      "note": "bytes=2228",
+      "ok": true,
+      "warm_median_ms": 1.509,
+      "warm_ms": [
+        1.527,
+        1.509,
+        1.501,
+        1.503,
+        1.516,
+        1.505,
+        1.513
+      ]
+    },
+    "Q5": {
+      "cold_ms": 1.17,
+      "note": "Q5 traces=872",
+      "ok": true,
+      "warm_median_ms": 0.88,
+      "warm_ms": [
+        0.883,
+        0.88,
+        0.884,
+        0.851,
+        0.85,
+        0.894,
+        0.835
+      ]
+    },
+    "Q6": {
+      "cold_ms": 0.276,
+      "note": "6 models, 50309776 tokens",
+      "ok": true,
+      "warm_median_ms": 0.212,
+      "warm_ms": [
+        0.212,
+        0.215,
+        0.231,
+        0.207,
+        0.215,
+        0.192,
+        0.193
+      ]
+    },
+    "Q7": {
+      "cold_ms": 1.053,
+      "note": "Q7 traces=1365",
+      "ok": true,
+      "warm_median_ms": 0.903,
+      "warm_ms": [
+        0.939,
+        0.936,
+        0.903,
+        0.883,
+        0.886,
+        0.884,
+        0.928
+      ]
+    },
+    "Q8": {
+      "cold_ms": 1.15,
+      "note": "count=442",
+      "ok": true,
+      "warm_median_ms": 0.89,
+      "warm_ms": [
+        0.936,
+        0.915,
+        0.908,
+        0.89,
+        0.884,
+        0.881,
+        0.878
+      ]
+    },
+    "Q9": {
+      "cold_ms": 1.47,
+      "note": "Q9 traces=4105",
+      "ok": true,
+      "warm_median_ms": 1.404,
+      "warm_ms": [
+        1.411,
+        1.404,
+        1.349,
+        1.394,
+        1.423,
+        1.422,
+        1.386
+      ]
+    }
+  },
+  "raw_bytes": 999680057,
+  "samples": [
+    {
+      "disk_gb": 0.6821501944214106,
+      "mb_s": 93.98914106261944,
+      "raw_gb": 0.9310246044769883,
+      "rss_mb": 766,
+      "segments": 9,
+      "spans": 1000000,
+      "spans_s": 98586.29957532226,
+      "t_s": 10.1,
+      "traces": 86280
+    }
+  ],
+  "segments": 1,
+  "total_seconds": 35.48598375,
+  "truth": {
+    "decoy_spans": 57,
+    "q11_by_model": {
+      "claude-opus-5-5": [
+        16383,
+        7292232
+      ],
+      "claude-sonnet-5-5": [
+        15596,
+        6853606
+      ],
+      "gemini-4-pro": [
+        15910,
+        6930218
+      ],
+      "gpt-6-luna": [
+        15799,
+        6962149
+      ],
+      "gpt-6-mini": [
+        16247,
+        7133400
+      ],
+      "llama-5-70b": [
+        16072,
+        7066493
+      ]
+    },
+    "q13_sessions": 5028,
+    "q14_by_model": {
+      "claude-opus-5-5": [
+        19107,
+        4619,
+        8569,
+        8907
+      ],
+      "claude-sonnet-5-5": [
+        18127,
+        4614,
+        8563,
+        8910
+      ],
+      "gemini-4-pro": [
+        18559,
+        4603,
+        8553,
+        8913
+      ],
+      "gpt-6-luna": [
+        18441,
+        4670,
+        8556,
+        8915
+      ],
+      "gpt-6-mini": [
+        18994,
+        4673,
+        8569,
+        8915
+      ],
+      "llama-5-70b": [
+        18900,
+        4599,
+        8570,
+        8906
+      ]
+    },
+    "q18_top10": [
+      [
+        "user_0",
+        1218272500
+      ],
+      [
+        "user_1",
+        509872500
+      ],
+      [
+        "user_2",
+        266495000
+      ],
+      [
+        "user_12",
+        185377500
+      ],
+      [
+        "user_8",
+        166277500
+      ],
+      [
+        "user_5",
+        161785000
+      ],
+      [
+        "user_4",
+        149137500
+      ],
+      [
+        "user_3",
+        148077500
+      ],
+      [
+        "user_6",
+        136142500
+      ],
+      [
+        "user_7",
+        129415000
+      ]
+    ],
+    "q19_hours": 168,
+    "q1_rare_spans": 31,
+    "q20_cost_min": 12000000,
+    "q20_traces": 18346,
+    "q21_cells": 1003,
+    "q2_common_spans": 24385,
+    "q3_phrase_spans": 24,
+    "q5_traces": 872,
+    "q6_by_model": {
+      "claude-opus-5-5": [
+        19107,
+        8739829
+      ],
+      "claude-sonnet-5-5": [
+        18127,
+        8022817
+      ],
+      "gemini-4-pro": [
+        18559,
+        8210606
+      ],
+      "gpt-6-luna": [
+        18441,
+        8319882
+      ],
+      "gpt-6-mini": [
+        18994,
+        8447877
+      ],
+      "llama-5-70b": [
+        18900,
+        8568765
+      ]
+    },
+    "q7_traces": 1365,
+    "q8_spans": 442,
+    "q9_traces": 4105,
+    "raw_bytes": 999680057,
+    "spans": 1000000,
+    "traces": 86280
+  },
+  "writer_counts": {
+    "bytes of own text hashed by loads": 0,
+    "bytes of the texts kept": 0,
+    "bytes of the texts written whole because the hour is PLAIN": 0,
+    "bytes of the texts written whole because the trace does not share": 0,
+    "copies (the copy rule: a run of repeats under 512 bytes stays own text)": 0,
+    "hard cases, row 1 (an old version with its piece part known)": 0,
+    "hard cases, row 2 (an old version in the index: a pointer term in its own runs)": 0,
+    "new pieces": 0,
+    "own pieces learned by loads": 0,
+    "pieces the table did not learn (it holds TABLE_LIMIT entries)": 0,
+    "pieces whose hash hit a piece with other bytes (own, not in the table)": 0,
+    "pointer pieces": 0,
+    "recipe numbers visited by loads": 0,
+    "seams": 0,
+    "stitches": 0,
+    "stored documents read by loads": 0,
+    "stored previews": 0,
+    "texts cut and planned with the table of their trace and hour": 0,
+    "texts kept: an upsert sent the text of its one old version again, in its hour of a trace that shares (3.6, gate 3c)": 0,
+    "texts of an upsert with the hash of an old text, not kept: two or more copies of the span id": 0,
+    "texts of an upsert with the hash of the old text, not kept: the trial failed (3.6, point 3)": 0,
+    "texts with a pointer": 0,
+    "texts written to a dirty hour (not planned; the rebuild writes them whole)": 0,
+    "texts written whole because the hour is PLAIN": 0,
+    "texts written whole because the option is off or the numbers ran out": 0,
+    "texts written whole because the trace does not share": 0,
+    "traces loaded from the index (gate 3d: a trace that was not in the cache learns its table again)": 0,
+    "traces not loaded: a doubt (counts that do not agree, two owners of a number, a pointer with no owner) or an error of a read": 0,
+    "traces not loaded: over a limit (the weighted cache, the table limit, the recipe numbers, the bytes held at once, the own text read), or copies of one span on a pick of the summary": 0,
+    "upserts": 0,
+    "upserts of an old version with own pieces in the index that row 2 proved (no pointer term)": 0
+  }
+}

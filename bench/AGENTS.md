@@ -13,7 +13,7 @@ bench/scale/        scale test: data generated in process, answers checked
 bench/import/       the proof of `magpie-server import`: shuffle, import, 8 checks, every span equal, files per moment, peak memory; F40
 bench/gate6/        the gate 6 window (README.md there: `PIECES` 0 or 1 only, the `g6-*` timers, the private case files, row K)
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
-bench/launch-proof/ the launch proof campaign (docs/launch-proof.md): `magpie-proof` (OTLP load through the real server, every accepted span read back), `run.py` (the orchestrator: rows, preflight, slot, report), `cost.py` (the cost table)
+bench/launch-proof/ the launch proof: docs/launch-proof.md; its lessons: docs/agents/lessons.md
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES-old-laptop.md (TABLES.md: AWS race)
 bench/fair.mjs      shared rules of the harnesses (ANU-70): $RESULTS, the Q4 value check (bench/q4-ref.mjs), durability / caches read back, exit 1
@@ -23,7 +23,6 @@ bench/fair-host.mjs the machine (macOS, Linux): power, load, memory, type; bench
 bench/fair-quiet.mjs the quiet gate before each step: waits while the 1-minute load is 12+ or free memory 40% or less (the laptop has hung under load)
 bench/lane.sh       every harness: its own mktemp run root, containers removed by cidfile id, the at-rest step; the server lane; bench/lanes/ the latest-stable lane (configured)
 bench/run-fair.sh   the fair re-run of every engine, one at a time (bench/FAIR-RUN.md)
-                    (the old runners run-all.sh, run-round2.sh, run-round3.sh: removed, last in 52c9417)
 bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements.txt)
 ```
 
@@ -78,11 +77,3 @@ bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements
 
 - See `crates/core/docs/agent-pieces.md`: the bench steps of pieces.
 - See `crates/core/AGENTS.md`: `magpiedb::internals` is not an API.
-
-## The launch proof campaign
-
-- `bench/launch-proof/run.py` runs every row through `~/magpie-work-notes/slot.sh` and writes into `~/magpie-work-notes/launch-proof/<run>/`, never `results/`; only a timed run copies PASS and LOSS rows to `results/launch-proof/<date>/` after a scan for private text. A dry run uses `sizes-dry.json`.
-- A `magpie-proof` check made with `Checks::add` is an answer: when it fails, every number of the run goes under `withheld_unchecked`. `Checks::add_target` is a target (a rate to hold): a miss with every answer right is a LOSS that keeps `measured`. Never make an answer check a target.
-- `magpie-stress` writes its result to `<its tree>/results/` (fixed at build): the orchestrator builds it in a `git archive` copy (`<run>/stress-tree`), never in the checkout. In a copied run folder cargo found the old build fresh (the tar keeps the commit's times) and the tool wrote into the other folder's tree: B0b now gives `stress/src/main.rs` a new time and fails when the binary does not hold its own tree path.
-- The orchestrator sets `CARGO_TARGET_DIR=<run>/target`. A harness script must run its binary from the folder cargo used (`cargo metadata --format-version 1 --no-deps`, field `target_directory`, as `bench/magpie/run.sh` does), never from `./target/release/`: `bench/tantivy/run.sh` did, and every tantivy step of the race failed with "No such file" (2026-12-05).
-- Every dry run, planted fault and finding of the campaign: `docs/launch-proof.md`, section "The dry run". A planted fault (`--plant ID=lost|wrong|refused|corrupt|missing`) must turn its row into FAIL; a row it does not turn is a bug of the row.

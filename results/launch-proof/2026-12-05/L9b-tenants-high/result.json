@@ -1,0 +1,497 @@
+{
+  "answers_checked": true,
+  "args": {
+    "burst": "600",
+    "label": "answers only, busy machine: its times are not results",
+    "max-open": "1000",
+    "old-sample": "20",
+    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/rows/L9b-tenants-high/result.json",
+    "server": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/target/release/magpie-server",
+    "steps": "100,300,1000,2000",
+    "work": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/rows/L9b-tenants-high/work"
+  },
+  "checks": [
+    {
+      "detail": {
+        "steps_asked": 4,
+        "steps_run": 4
+      },
+      "name": "the server never stopped (no crash)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "answers": {
+          "OK": 100
+        },
+        "requests": 100
+      },
+      "kind": "target",
+      "name": "the first step (no more tenants than --max-open): every write accepted at the first try",
+      "ok": true
+    },
+    {
+      "detail": {
+        "clear": [
+          "503 tenant",
+          "Unavailable tenant",
+          "503 THREADS",
+          "Unavailable THREADS",
+          "429 BUSY",
+          "Unavailable BUSY",
+          "503 BODY_TIMEOUT",
+          "DeadlineExceeded TIMEOUT",
+          "503 server",
+          "Unavailable server"
+        ],
+        "other_answers": {}
+      },
+      "name": "every answer that was not OK is a clear refusal (the open-store limit or BUSY)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "answers": {
+          "OK": 600
+        }
+      },
+      "name": "every answer of the burst is OK or a clear refusal with Retry-After",
+      "ok": true
+    },
+    {
+      "detail": {
+        "first": [],
+        "never_ok": 0
+      },
+      "name": "every tenant refused in the burst answers at a later try",
+      "ok": true
+    },
+    {
+      "detail": {
+        "acked_spans": 20600,
+        "bad_lines": 0,
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "first_tenants_not_ok": [],
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "planted_wrong_in": null,
+        "read_ms": 39075,
+        "refused_or_unsent_but_present": 0,
+        "spans_read": 20600,
+        "tenants": 2000,
+        "tenants_not_ok": 0,
+        "tenants_with_no_store": 0,
+        "unknown_present_spans": 0
+      },
+      "name": "every tenant's accepted spans read back whole and once from its own store (live server)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "foreign_spans": 0,
+        "tenants_with_foreign_spans": []
+      },
+      "name": "no tenant's store holds a span of another tenant",
+      "ok": true
+    },
+    {
+      "detail": {
+        "tenants_off": []
+      },
+      "name": "every tenant's span count (GET /v1/storage) equals the spans it exported",
+      "ok": true
+    },
+    {
+      "detail": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 261,
+        "signal": null
+      },
+      "name": "the server stops cleanly (exit 0)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "first": [],
+        "leftover_folders": 0
+      },
+      "name": "no folder is left for a tenant that has no store (a failed open leaves nothing)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "tenants_off": []
+      },
+      "name": "after a clean restart every tenant has the same spans",
+      "ok": true
+    }
+  ],
+  "command": "tenants",
+  "finished_at_ms": 1796482767215,
+  "format": 1,
+  "label": "answers only, busy machine: its times are not results",
+  "limits": {
+    "kern_maxfilesperproc": 92160,
+    "kern_num_taskthreads": 6144,
+    "open_files_ulimit_n": {
+      "hard": "unlimited",
+      "soft": 1048576
+    }
+  },
+  "load1_at_end": 6.0830078125,
+  "load1_at_start": 12.578125,
+  "measured": {
+    "burst": {
+      "answers": {
+        "OK": 600
+      },
+      "past_the_room": true,
+      "refused_then_never_ok": 0,
+      "server_threads_after": 6004,
+      "tenants": 600,
+      "thread_room_stores": 267,
+      "threads_refusals": 0,
+      "wall_ms": 10877
+    },
+    "bytes_per_tenant_after_stop": {
+      "max": 151639.0,
+      "n": 2000,
+      "p50": 86622.0,
+      "p90": 87072.0,
+      "p99": 118981.0
+    },
+    "first_write_p99_vs_the_first_step": [
+      {
+        "ratio": 1.0,
+        "tenants": 100
+      },
+      {
+        "ratio": 0.8973455373099527,
+        "tenants": 300
+      },
+      {
+        "ratio": 1.4490928640447878,
+        "tenants": 1000
+      },
+      {
+        "ratio": 3.3721942494255455,
+        "tenants": 2000
+      }
+    ],
+    "limits": {
+      "kern_maxfilesperproc": 92160,
+      "kern_num_taskthreads": 6144,
+      "open_files_ulimit_n": {
+        "hard": "unlimited",
+        "soft": 1048576
+      }
+    },
+    "read_back": {
+      "acked_spans": 20600,
+      "bad_lines": 0,
+      "changed_spans": 0,
+      "duplicate_spans": 0,
+      "first_tenants_not_ok": [],
+      "foreign_spans": 0,
+      "ids_outside_the_run": 0,
+      "missing_spans": 0,
+      "planted_wrong_in": null,
+      "read_ms": 39075,
+      "refused_or_unsent_but_present": 0,
+      "spans_read": 20600,
+      "tenants": 2000,
+      "tenants_not_ok": 0,
+      "tenants_with_no_store": 0,
+      "unknown_present_spans": 0
+    },
+    "restart": {
+      "restart_ms": 6,
+      "stop_after": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 268,
+        "signal": null
+      },
+      "stop_before": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 261,
+        "signal": null
+      }
+    },
+    "steps": [
+      {
+        "answers": {
+          "OK": 100
+        },
+        "bytes_per_tenant": 86294.39,
+        "first_writes": {
+          "acked": 100,
+          "latency_ms_of_the_accepted_try": {
+            "max": 7300.743625,
+            "n": 100,
+            "p50": 4445.63825,
+            "p90": 6967.808208,
+            "p99": 7200.796708000001
+          },
+          "latency_ms_with_tries_again": {
+            "max": 7300.749959,
+            "n": 100,
+            "p50": 4445.6471249999995,
+            "p90": 6967.817417,
+            "p99": 7200.805167
+          },
+          "no_answer": 0,
+          "refused_on_every_try": 0,
+          "writes": 100
+        },
+        "load1": 15.9501953125,
+        "new_tenants": 100,
+        "new_tenants_s": 31.630765208,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "old_tenants_written": 0,
+        "requests": 100,
+        "server_footprint_mb_now": 837.488883972168,
+        "server_footprint_mb_peak": 837.488883972168,
+        "server_open_files": 1630,
+        "server_threads": 2140,
+        "step": 1,
+        "tenants": 100,
+        "tenants_dir_bytes": 8629439,
+        "tries_again": 0,
+        "wall_s": 31.630766833,
+        "writes_to_old_tenants": {
+          "acked": 0,
+          "latency_ms_of_the_accepted_try": {
+            "max": null,
+            "n": 0,
+            "p50": null,
+            "p90": null,
+            "p99": null
+          },
+          "latency_ms_with_tries_again": {
+            "max": null,
+            "n": 0,
+            "p50": null,
+            "p90": null,
+            "p99": null
+          },
+          "no_answer": 0,
+          "refused_on_every_try": 0,
+          "writes": 0
+        }
+      },
+      {
+        "answers": {
+          "OK": 220
+        },
+        "bytes_per_tenant": 87642.83,
+        "first_writes": {
+          "acked": 200,
+          "latency_ms_of_the_accepted_try": {
+            "max": 6504.927458,
+            "n": 200,
+            "p50": 2916.0521670000003,
+            "p90": 5720.9120410000005,
+            "p99": 6461.602790999999
+          },
+          "latency_ms_with_tries_again": {
+            "max": 6504.936041999999,
+            "n": 200,
+            "p50": 2916.0609590000004,
+            "p90": 5720.934291,
+            "p99": 6461.611583
+          },
+          "no_answer": 0,
+          "refused_on_every_try": 0,
+          "writes": 200
+        },
+        "load1": 21.388671875,
+        "new_tenants": 200,
+        "new_tenants_s": 46.429145708,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "old_tenants_written": 20,
+        "requests": 220,
+        "server_footprint_mb_now": 2216.7767944335938,
+        "server_footprint_mb_peak": 2213.46427154541,
+        "server_open_files": 4387,
+        "server_threads": 5628,
+        "step": 2,
+        "tenants": 300,
+        "tenants_dir_bytes": 26292849,
+        "tries_again": 0,
+        "wall_s": 46.546037875,
+        "writes_to_old_tenants": {
+          "acked": 20,
+          "latency_ms_of_the_accepted_try": {
+            "max": 83.87362499999999,
+            "n": 20,
+            "p50": 62.312959,
+            "p90": 77.90424999999999,
+            "p99": 83.87362499999999
+          },
+          "latency_ms_with_tries_again": {
+            "max": 83.88033300000001,
+            "n": 20,
+            "p50": 62.322333,
+            "p90": 77.913375,
+            "p99": 83.88033300000001
+          },
+          "no_answer": 0,
+          "refused_on_every_try": 0,
+          "writes": 20
+        }
+      },
+      {
+        "answers": {
+          "OK": 720
+        },
+        "bytes_per_tenant": 87549.956,
+        "first_writes": {
+          "acked": 700,
+          "latency_ms_of_the_accepted_try": {
+            "max": 11209.840957999999,
+            "n": 700,
+            "p50": 3821.968209,
+            "p90": 6255.6252079999995,
+            "p99": 10434.623125
+          },
+          "latency_ms_with_tries_again": {
+            "max": 11209.848,
+            "n": 700,
+            "p50": 3821.9730419999996,
+            "p90": 6255.633375,
+            "p99": 10434.706625
+          },
+          "no_answer": 0,
+          "refused_on_every_try": 0,
+          "writes": 700
+        },
+        "load1": 4.71337890625,
+        "new_tenants": 700,
+        "new_tenants_s": 185.087915042,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "old_tenants_written": 20,
+        "requests": 720,
+        "server_footprint_mb_now": 2235.339569091797,
+        "server_footprint_mb_peak": 2399.542694091797,
+        "server_open_files": 4416,
+        "server_threads": 5647,
+        "step": 3,
+        "tenants": 1000,
+        "tenants_dir_bytes": 87549956,
+        "tries_again": 0,
+        "wall_s": 185.332835833,
+        "writes_to_old_tenants": {
+          "acked": 20,
+          "latency_ms_of_the_accepted_try": {
+            "max": 207.39591700000003,
+            "n": 20,
+            "p50": 135.76691699999998,
+            "p90": 184.397,
+            "p99": 207.39591700000003
+          },
+          "latency_ms_with_tries_again": {
+            "max": 207.401,
+            "n": 20,
+            "p50": 135.772208,
+            "p90": 184.40475,
+            "p99": 207.401
+          },
+          "no_answer": 0,
+          "refused_on_every_try": 0,
+          "writes": 20
+        }
+      },
+      {
+        "answers": {
+          "OK": 1020
+        },
+        "bytes_per_tenant": 87458.311,
+        "first_writes": {
+          "acked": 1000,
+          "latency_ms_of_the_accepted_try": {
+            "max": 25611.323333,
+            "n": 1000,
+            "p50": 18570.012166,
+            "p90": 22406.14475,
+            "p99": 24282.48525
+          },
+          "latency_ms_with_tries_again": {
+            "max": 25611.328708999998,
+            "n": 1000,
+            "p50": 18570.018209,
+            "p90": 22406.152834,
+            "p99": 24282.493416
+          },
+          "no_answer": 0,
+          "refused_on_every_try": 0,
+          "writes": 1000
+        },
+        "load1": 7.740234375,
+        "new_tenants": 1000,
+        "new_tenants_s": 990.365981916,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "old_tenants_written": 20,
+        "requests": 1020,
+        "server_footprint_mb_now": 2044.9332962036133,
+        "server_footprint_mb_peak": 2399.542694091797,
+        "server_open_files": 4229,
+        "server_threads": 5495,
+        "step": 4,
+        "tenants": 2000,
+        "tenants_dir_bytes": 174916622,
+        "tries_again": 0,
+        "wall_s": 990.740082458,
+        "writes_to_old_tenants": {
+          "acked": 20,
+          "latency_ms_of_the_accepted_try": {
+            "max": 302.370666,
+            "n": 20,
+            "p50": 201.166459,
+            "p90": 288.453042,
+            "p99": 302.370666
+          },
+          "latency_ms_with_tries_again": {
+            "max": 302.42933300000004,
+            "n": 20,
+            "p50": 201.238833,
+            "p90": 288.456667,
+            "p99": 302.42933300000004
+          },
+          "no_answer": 0,
+          "refused_on_every_try": 0,
+          "writes": 20
+        }
+      }
+    ],
+    "stopped_early": null,
+    "tenants_dir_bytes_after_stop": 175151257
+  },
+  "pass": true,
+  "plant": "none",
+  "plant_cross": false,
+  "read_back_scope": "every tenant written: a full export of its store (x-magpie-tenant), each span compared with the generator, and its GET /v1/storage count; again the count of every tenant after a clean restart",
+  "server_args": [
+    "--tenants-dir",
+    "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/rows/L9b-tenants-high/work/tenants",
+    "--auth",
+    "trusted-header",
+    "--max-open-tenants",
+    "1000",
+    "--tenant-idle-secs",
+    "300"
+  ],
+  "server_version": "magpie-server 0.1.0 (store format 14, GenAI mapping v2)",
+  "tool": "magpie-proof"
+}

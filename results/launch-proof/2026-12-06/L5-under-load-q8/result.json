@@ -1,0 +1,1255 @@
+{
+  "answers_checked": true,
+  "args": {
+    "bench": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/target/release/magpie-bench",
+    "clients": "8",
+    "data": "/Users/anuragojha/magpie-work-notes/launch-proof/qw-checkout/data/small",
+    "label": "timed, quiet machine",
+    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L5-under-load-q8/result.json",
+    "phase-secs": "60",
+    "query-threads": "8",
+    "rates": "0,2,12,120,1200",
+    "server": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/target/release/magpie-server",
+    "span-bytes": "1000",
+    "work": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L5-under-load-q8/work"
+  },
+  "base_store": {
+    "command": "magpie-bench ingest <data> <work>/store zstd9-b1048576",
+    "disk_bytes": 451775484,
+    "secs": 15.734184292,
+    "spans": 809982
+  },
+  "checks": [
+    {
+      "detail": {
+        "loaded": 809982,
+        "truth": 809982
+      },
+      "name": "magpie-bench loaded every span of the data set",
+      "ok": true
+    },
+    {
+      "detail": {
+        "storage_spans": 809982,
+        "truth": 809982
+      },
+      "name": "the server opened the base store with every span of the truth",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 31596,
+        "wrong": 0
+      },
+      "name": "phase 1 (0 spans/s): Q1 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 31597,
+        "wrong": 0
+      },
+      "name": "phase 1 (0 spans/s): Q2 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 31598,
+        "wrong": 0
+      },
+      "name": "phase 1 (0 spans/s): Q3 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 631980,
+        "wrong": 0
+      },
+      "name": "phase 1 (0 spans/s): Q4 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 31592,
+        "wrong": 0
+      },
+      "name": "phase 1 (0 spans/s): Q5 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 31593,
+        "wrong": 0
+      },
+      "name": "phase 1 (0 spans/s): Q6 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 31594,
+        "wrong": 0
+      },
+      "name": "phase 1 (0 spans/s): Q7 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 31595,
+        "wrong": 0
+      },
+      "name": "phase 1 (0 spans/s): Q8 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "phase 1 (0 spans/s): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 29996,
+        "wrong": 0
+      },
+      "name": "phase 2 (2 spans/s): Q1 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 29997,
+        "wrong": 0
+      },
+      "name": "phase 2 (2 spans/s): Q2 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 29998,
+        "wrong": 0
+      },
+      "name": "phase 2 (2 spans/s): Q3 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 599980,
+        "wrong": 0
+      },
+      "name": "phase 2 (2 spans/s): Q4 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 30000,
+        "wrong": 0
+      },
+      "name": "phase 2 (2 spans/s): Q5 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 30001,
+        "wrong": 0
+      },
+      "name": "phase 2 (2 spans/s): Q6 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 30002,
+        "wrong": 0
+      },
+      "name": "phase 2 (2 spans/s): Q7 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 29996,
+        "wrong": 0
+      },
+      "name": "phase 2 (2 spans/s): Q8 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted_spans": 120.0,
+        "answers": {
+          "OK": 12
+        },
+        "asked_spans": 120.0,
+        "traces_unknown": 0
+      },
+      "kind": "target",
+      "name": "phase 2 (2 spans/s): the background load was accepted, every request, at --must-sustain of the asked rate",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "phase 2 (2 spans/s): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28620,
+        "wrong": 0
+      },
+      "name": "phase 3 (12 spans/s): Q1 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28621,
+        "wrong": 0
+      },
+      "name": "phase 3 (12 spans/s): Q2 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28622,
+        "wrong": 0
+      },
+      "name": "phase 3 (12 spans/s): Q3 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 572460,
+        "wrong": 0
+      },
+      "name": "phase 3 (12 spans/s): Q4 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28616,
+        "wrong": 0
+      },
+      "name": "phase 3 (12 spans/s): Q5 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28617,
+        "wrong": 0
+      },
+      "name": "phase 3 (12 spans/s): Q6 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28618,
+        "wrong": 0
+      },
+      "name": "phase 3 (12 spans/s): Q7 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28619,
+        "wrong": 0
+      },
+      "name": "phase 3 (12 spans/s): Q8 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted_spans": 720.0,
+        "answers": {
+          "OK": 72
+        },
+        "asked_spans": 720.0,
+        "traces_unknown": 0
+      },
+      "kind": "target",
+      "name": "phase 3 (12 spans/s): the background load was accepted, every request, at --must-sustain of the asked rate",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "phase 3 (12 spans/s): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28477,
+        "wrong": 0
+      },
+      "name": "phase 4 (120 spans/s): Q1 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28478,
+        "wrong": 0
+      },
+      "name": "phase 4 (120 spans/s): Q2 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28479,
+        "wrong": 0
+      },
+      "name": "phase 4 (120 spans/s): Q3 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 569600,
+        "wrong": 0
+      },
+      "name": "phase 4 (120 spans/s): Q4 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28473,
+        "wrong": 0
+      },
+      "name": "phase 4 (120 spans/s): Q5 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28474,
+        "wrong": 0
+      },
+      "name": "phase 4 (120 spans/s): Q6 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28475,
+        "wrong": 0
+      },
+      "name": "phase 4 (120 spans/s): Q7 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 28476,
+        "wrong": 0
+      },
+      "name": "phase 4 (120 spans/s): Q8 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted_spans": 7200.0,
+        "answers": {
+          "OK": 720
+        },
+        "asked_spans": 7200.0,
+        "traces_unknown": 0
+      },
+      "kind": "target",
+      "name": "phase 4 (120 spans/s): the background load was accepted, every request, at --must-sustain of the asked rate",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "phase 4 (120 spans/s): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 27644,
+        "wrong": 0
+      },
+      "name": "phase 5 (1200 spans/s): Q1 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 27645,
+        "wrong": 0
+      },
+      "name": "phase 5 (1200 spans/s): Q2 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 27646,
+        "wrong": 0
+      },
+      "name": "phase 5 (1200 spans/s): Q3 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 552940,
+        "wrong": 0
+      },
+      "name": "phase 5 (1200 spans/s): Q4 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 27648,
+        "wrong": 0
+      },
+      "name": "phase 5 (1200 spans/s): Q5 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 27649,
+        "wrong": 0
+      },
+      "name": "phase 5 (1200 spans/s): Q6 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 27650,
+        "wrong": 0
+      },
+      "name": "phase 5 (1200 spans/s): Q7 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "failed": 0,
+        "first_problem": null,
+        "right": 27651,
+        "wrong": 0
+      },
+      "name": "phase 5 (1200 spans/s): Q8 answered and equal to the truth every time",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted_spans": 72000.0,
+        "answers": {
+          "OK": 7200
+        },
+        "asked_spans": 72000.0,
+        "traces_unknown": 0
+      },
+      "kind": "target",
+      "name": "phase 5 (1200 spans/s): the background load was accepted, every request, at --must-sustain of the asked rate",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "phase 5 (1200 spans/s): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "phases_asked": 5,
+        "phases_run": 5
+      },
+      "name": "the server never stopped",
+      "ok": true
+    },
+    {
+      "detail": {
+        "days_before_agg_from": 19.99931675925926,
+        "traces": 8004
+      },
+      "name": "every background span is at least 10 days before AGG_FROM",
+      "ok": true
+    },
+    {
+      "detail": {
+        "acked_spans": 80040,
+        "acked_traces": 8004,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 890022,
+        "first_changed": null,
+        "foreign_spans": 809982,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 27896,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 80040,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "name": "every accepted background span read back whole and once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "foreign": 809982,
+        "truth": 809982
+      },
+      "name": "every base span is still there (the foreign spans of the read-back)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "exported": 890022,
+        "storage_spans": 890022,
+        "wait_ms": 2561
+      },
+      "name": "the store's span count equals the spans exported",
+      "ok": true
+    },
+    {
+      "detail": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 60,
+        "signal": null
+      },
+      "name": "the server stops cleanly (exit 0)",
+      "ok": true
+    }
+  ],
+  "command": "under-load",
+  "data": {
+    "dir_name": "small",
+    "q4_traces": 20,
+    "spans": 809982
+  },
+  "finished_at_ms": 1796515320396,
+  "format": 1,
+  "label": "timed, quiet machine",
+  "load1_at_end": 7.8037109375,
+  "load1_at_start": 1.70458984375,
+  "measured": {
+    "phases": [
+      {
+        "background": null,
+        "background_accepted_spans_per_phase_s": null,
+        "load1_after": 6.58544921875,
+        "load1_before": 1.8369140625,
+        "phase_secs": 60.0,
+        "queries_ms": {
+          "Q1": {
+            "failed": 0,
+            "max": 1.100084,
+            "n": 31596,
+            "p50": 0.126333,
+            "p90": 0.165708,
+            "p99": 0.228875,
+            "right": 31596,
+            "wrong": 0
+          },
+          "Q2": {
+            "failed": 0,
+            "max": 29.371917,
+            "n": 31597,
+            "p50": 1.295,
+            "p90": 1.5748330000000001,
+            "p99": 1.8391659999999999,
+            "right": 31597,
+            "wrong": 0
+          },
+          "Q3": {
+            "failed": 0,
+            "max": 0.737667,
+            "n": 31598,
+            "p50": 0.21141700000000002,
+            "p90": 0.27141699999999996,
+            "p99": 0.323,
+            "right": 31598,
+            "wrong": 0
+          },
+          "Q4": {
+            "failed": 0,
+            "max": 6.804042,
+            "n": 631980,
+            "p50": 0.485333,
+            "p90": 0.7331669999999999,
+            "p99": 0.828292,
+            "right": 631980,
+            "wrong": 0
+          },
+          "Q5": {
+            "failed": 0,
+            "max": 10.977125000000001,
+            "n": 31592,
+            "p50": 1.347084,
+            "p90": 1.629375,
+            "p99": 1.752916,
+            "right": 31592,
+            "wrong": 0
+          },
+          "Q6": {
+            "failed": 0,
+            "max": 1.649583,
+            "n": 31593,
+            "p50": 0.460417,
+            "p90": 0.633,
+            "p99": 0.83825,
+            "right": 31593,
+            "wrong": 0
+          },
+          "Q7": {
+            "failed": 0,
+            "max": 4.265708,
+            "n": 31594,
+            "p50": 1.458167,
+            "p90": 1.771541,
+            "p99": 1.9654999999999998,
+            "right": 31594,
+            "wrong": 0
+          },
+          "Q8": {
+            "failed": 0,
+            "max": 2.3262080000000003,
+            "n": 31595,
+            "p50": 0.759417,
+            "p90": 0.9921249999999999,
+            "p99": 1.207208,
+            "right": 31595,
+            "wrong": 0
+          }
+        },
+        "query_threads": 8,
+        "rate_asked": 0,
+        "server_footprint_mb": {
+          "now": 30.01642608642578,
+          "peak_since_start": 51.01642608642578
+        },
+        "wall_s": 60.007244958
+      },
+      {
+        "background": {
+          "accepted_spans": 120,
+          "accepted_spans_per_s": 1.9999006521685743,
+          "accepted_text_mb_per_s": 0.00198680130289687,
+          "accepted_wire_mb_per_s": 0.0024956593580023954,
+          "answers": {
+            "OK": 12
+          },
+          "client_cpu_cores": 0.9363539519888121,
+          "clients": 8,
+          "latency_ms_of_accepted": {
+            "max": 5.163125,
+            "n": 12,
+            "p50": 4.247459,
+            "p90": 5.0794999999999995,
+            "p99": 5.163125
+          },
+          "load1": 8.38134765625,
+          "not_ok_answers": 0,
+          "not_ok_share": 0.0,
+          "ok_requests": 12,
+          "proto": "http",
+          "rate_asked": 2.0,
+          "requests": 12,
+          "secs_asked": 60.0,
+          "server_cpu_cores": 6.941267141980414,
+          "server_cpu_s": 416.4967175416667,
+          "server_cpu_us_per_accepted_span": 3470805.9795138896,
+          "server_peak_footprint_mb": 80.04781341552734,
+          "spans_per_request": 10,
+          "traces_given_up_refused": 0,
+          "traces_unknown": 0,
+          "tries_again": 0,
+          "wall_s": 60.002980583
+        },
+        "background_accepted_spans_per_phase_s": 2.0,
+        "load1_after": 8.38134765625,
+        "load1_before": 6.58544921875,
+        "phase_secs": 60.0,
+        "queries_ms": {
+          "Q1": {
+            "failed": 0,
+            "max": 0.659167,
+            "n": 29996,
+            "p50": 0.12804200000000002,
+            "p90": 0.168625,
+            "p99": 0.231792,
+            "right": 29996,
+            "wrong": 0
+          },
+          "Q2": {
+            "failed": 0,
+            "max": 22.932583,
+            "n": 29997,
+            "p50": 1.3313750000000002,
+            "p90": 1.6039999999999999,
+            "p99": 1.884375,
+            "right": 29997,
+            "wrong": 0
+          },
+          "Q3": {
+            "failed": 0,
+            "max": 1.012083,
+            "n": 29998,
+            "p50": 0.20433300000000001,
+            "p90": 0.267375,
+            "p99": 0.323459,
+            "right": 29998,
+            "wrong": 0
+          },
+          "Q4": {
+            "failed": 0,
+            "max": 24.879542,
+            "n": 599980,
+            "p50": 0.5055,
+            "p90": 0.741,
+            "p99": 0.8317920000000001,
+            "right": 599980,
+            "wrong": 0
+          },
+          "Q5": {
+            "failed": 0,
+            "max": 6.796375,
+            "n": 30000,
+            "p50": 1.399791,
+            "p90": 1.674833,
+            "p99": 1.8402500000000002,
+            "right": 30000,
+            "wrong": 0
+          },
+          "Q6": {
+            "failed": 0,
+            "max": 7.448792,
+            "n": 30001,
+            "p50": 0.563209,
+            "p90": 0.761042,
+            "p99": 0.9674590000000001,
+            "right": 30001,
+            "wrong": 0
+          },
+          "Q7": {
+            "failed": 0,
+            "max": 21.854792,
+            "n": 30002,
+            "p50": 1.5325,
+            "p90": 1.833291,
+            "p99": 2.114917,
+            "right": 30002,
+            "wrong": 0
+          },
+          "Q8": {
+            "failed": 0,
+            "max": 1.767,
+            "n": 29996,
+            "p50": 0.7772089999999999,
+            "p90": 0.9959579999999999,
+            "p99": 1.183916,
+            "right": 29996,
+            "wrong": 0
+          }
+        },
+        "query_threads": 8,
+        "rate_asked": 2,
+        "server_footprint_mb": {
+          "now": 58.782188415527344,
+          "peak_since_start": 80.06350708007812
+        },
+        "wall_s": 60.175658417
+      },
+      {
+        "background": {
+          "accepted_spans": 720,
+          "accepted_spans_per_s": 11.999470823336692,
+          "accepted_text_mb_per_s": 0.011915841178070714,
+          "accepted_wire_mb_per_s": 0.014978639442000606,
+          "answers": {
+            "OK": 72
+          },
+          "client_cpu_cores": 0.8970088752419355,
+          "clients": 8,
+          "latency_ms_of_accepted": {
+            "max": 7.299375,
+            "n": 72,
+            "p50": 4.179042,
+            "p90": 5.1705,
+            "p99": 7.299375
+          },
+          "load1": 9.9423828125,
+          "not_ok_answers": 0,
+          "not_ok_share": 0.0,
+          "ok_requests": 72,
+          "proto": "http",
+          "rate_asked": 12.0,
+          "requests": 72,
+          "secs_asked": 60.0,
+          "server_cpu_cores": 7.376766806806041,
+          "server_cpu_s": 442.62552733333325,
+          "server_cpu_us_per_accepted_span": 614757.6768518517,
+          "server_peak_footprint_mb": 64.96968841552734,
+          "spans_per_request": 10,
+          "traces_given_up_refused": 0,
+          "traces_unknown": 0,
+          "tries_again": 0,
+          "wall_s": 60.002646
+        },
+        "background_accepted_spans_per_phase_s": 12.0,
+        "load1_after": 9.9423828125,
+        "load1_before": 8.38134765625,
+        "phase_secs": 60.0,
+        "queries_ms": {
+          "Q1": {
+            "failed": 0,
+            "max": 1.433334,
+            "n": 28620,
+            "p50": 0.130166,
+            "p90": 0.178417,
+            "p99": 0.272875,
+            "right": 28620,
+            "wrong": 0
+          },
+          "Q2": {
+            "failed": 0,
+            "max": 13.722125,
+            "n": 28621,
+            "p50": 1.3896659999999998,
+            "p90": 1.680166,
+            "p99": 1.988541,
+            "right": 28621,
+            "wrong": 0
+          },
+          "Q3": {
+            "failed": 0,
+            "max": 1.034208,
+            "n": 28622,
+            "p50": 0.199792,
+            "p90": 0.253083,
+            "p99": 0.320291,
+            "right": 28622,
+            "wrong": 0
+          },
+          "Q4": {
+            "failed": 0,
+            "max": 6.298375,
+            "n": 572460,
+            "p50": 0.5272089999999999,
+            "p90": 0.7521249999999999,
+            "p99": 0.841417,
+            "right": 572460,
+            "wrong": 0
+          },
+          "Q5": {
+            "failed": 0,
+            "max": 20.94025,
+            "n": 28616,
+            "p50": 1.474834,
+            "p90": 1.723584,
+            "p99": 1.9633749999999999,
+            "right": 28616,
+            "wrong": 0
+          },
+          "Q6": {
+            "failed": 0,
+            "max": 18.312291000000002,
+            "n": 28617,
+            "p50": 0.598583,
+            "p90": 0.815333,
+            "p99": 1.067041,
+            "right": 28617,
+            "wrong": 0
+          },
+          "Q7": {
+            "failed": 0,
+            "max": 13.465,
+            "n": 28618,
+            "p50": 1.5967500000000001,
+            "p90": 1.89425,
+            "p99": 2.21075,
+            "right": 28618,
+            "wrong": 0
+          },
+          "Q8": {
+            "failed": 0,
+            "max": 2.508375,
+            "n": 28619,
+            "p50": 0.801542,
+            "p90": 0.996083,
+            "p99": 1.1675419999999999,
+            "right": 28619,
+            "wrong": 0
+          }
+        },
+        "query_threads": 8,
+        "rate_asked": 12,
+        "server_footprint_mb": {
+          "now": 50.29783630371094,
+          "peak_since_start": 80.06350708007812
+        },
+        "wall_s": 60.184412375
+      },
+      {
+        "background": {
+          "accepted_spans": 7200,
+          "accepted_spans_per_s": 119.99841560291956,
+          "accepted_text_mb_per_s": 0.11916854322679232,
+          "accepted_wire_mb_per_s": 0.14991752056651583,
+          "answers": {
+            "OK": 720
+          },
+          "client_cpu_cores": 0.8922789188101669,
+          "clients": 8,
+          "latency_ms_of_accepted": {
+            "max": 61.407833000000004,
+            "n": 720,
+            "p50": 4.12725,
+            "p90": 5.036208,
+            "p99": 9.302709
+          },
+          "load1": 10.078125,
+          "not_ok_answers": 0,
+          "not_ok_share": 0.0,
+          "ok_requests": 720,
+          "proto": "http",
+          "rate_asked": 120.0,
+          "requests": 720,
+          "secs_asked": 60.0,
+          "server_cpu_cores": 7.502593648657577,
+          "server_cpu_s": 450.1615625416664,
+          "server_cpu_us_per_accepted_span": 62522.43924189811,
+          "server_peak_footprint_mb": 85.7354507446289,
+          "spans_per_request": 10,
+          "traces_given_up_refused": 0,
+          "traces_unknown": 0,
+          "tries_again": 0,
+          "wall_s": 60.000792209
+        },
+        "background_accepted_spans_per_phase_s": 120.0,
+        "load1_after": 10.078125,
+        "load1_before": 9.9423828125,
+        "phase_secs": 60.0,
+        "queries_ms": {
+          "Q1": {
+            "failed": 0,
+            "max": 0.918459,
+            "n": 28477,
+            "p50": 0.13258399999999998,
+            "p90": 0.185333,
+            "p99": 0.278709,
+            "right": 28477,
+            "wrong": 0
+          },
+          "Q2": {
+            "failed": 0,
+            "max": 11.239167,
+            "n": 28478,
+            "p50": 1.3869170000000002,
+            "p90": 1.6775419999999999,
+            "p99": 1.983417,
+            "right": 28478,
+            "wrong": 0
+          },
+          "Q3": {
+            "failed": 0,
+            "max": 0.808,
+            "n": 28479,
+            "p50": 0.201625,
+            "p90": 0.25525,
+            "p99": 0.322625,
+            "right": 28479,
+            "wrong": 0
+          },
+          "Q4": {
+            "failed": 0,
+            "max": 8.011083000000001,
+            "n": 569600,
+            "p50": 0.530666,
+            "p90": 0.754583,
+            "p99": 0.844167,
+            "right": 569600,
+            "wrong": 0
+          },
+          "Q5": {
+            "failed": 0,
+            "max": 7.023375,
+            "n": 28473,
+            "p50": 1.485292,
+            "p90": 1.718291,
+            "p99": 1.9688750000000002,
+            "right": 28473,
+            "wrong": 0
+          },
+          "Q6": {
+            "failed": 0,
+            "max": 7.615084,
+            "n": 28474,
+            "p50": 0.606292,
+            "p90": 0.8245,
+            "p99": 1.180083,
+            "right": 28474,
+            "wrong": 0
+          },
+          "Q7": {
+            "failed": 0,
+            "max": 9.663209,
+            "n": 28475,
+            "p50": 1.6169170000000002,
+            "p90": 1.91,
+            "p99": 2.20725,
+            "right": 28475,
+            "wrong": 0
+          },
+          "Q8": {
+            "failed": 0,
+            "max": 2.066292,
+            "n": 28476,
+            "p50": 0.819167,
+            "p90": 1.006958,
+            "p99": 1.1730829999999999,
+            "right": 28476,
+            "wrong": 0
+          }
+        },
+        "query_threads": 8,
+        "rate_asked": 120,
+        "server_footprint_mb": {
+          "now": 80.62600708007812,
+          "peak_since_start": 85.7667007446289
+        },
+        "wall_s": 60.169124458
+      },
+      {
+        "background": {
+          "accepted_spans": 72000,
+          "accepted_spans_per_s": 1199.970349072666,
+          "accepted_text_mb_per_s": 1.1917019033836163,
+          "accepted_wire_mb_per_s": 1.4990800248239928,
+          "answers": {
+            "OK": 7200
+          },
+          "client_cpu_cores": 0.8742929964677733,
+          "clients": 8,
+          "latency_ms_of_accepted": {
+            "max": 24.896167000000002,
+            "n": 7200,
+            "p50": 3.826833,
+            "p90": 4.3266659999999995,
+            "p99": 7.9898750000000005
+          },
+          "load1": 11.89794921875,
+          "not_ok_answers": 0,
+          "not_ok_share": 0.0,
+          "ok_requests": 7200,
+          "proto": "http",
+          "rate_asked": 1200.0,
+          "requests": 7200,
+          "secs_asked": 60.0,
+          "server_cpu_cores": 7.419976508649467,
+          "server_cpu_s": 445.20959125000013,
+          "server_cpu_us_per_accepted_span": 6183.466545138891,
+          "server_peak_footprint_mb": 151.9854965209961,
+          "spans_per_request": 10,
+          "traces_given_up_refused": 0,
+          "traces_unknown": 0,
+          "tries_again": 0,
+          "wall_s": 60.001482583
+        },
+        "background_accepted_spans_per_phase_s": 1200.0,
+        "load1_after": 11.89794921875,
+        "load1_before": 10.078125,
+        "phase_secs": 60.0,
+        "queries_ms": {
+          "Q1": {
+            "failed": 0,
+            "max": 4.362792,
+            "n": 27644,
+            "p50": 0.133666,
+            "p90": 0.189333,
+            "p99": 0.297584,
+            "right": 27644,
+            "wrong": 0
+          },
+          "Q2": {
+            "failed": 0,
+            "max": 10.157124999999999,
+            "n": 27645,
+            "p50": 1.543584,
+            "p90": 1.919875,
+            "p99": 2.316625,
+            "right": 27645,
+            "wrong": 0
+          },
+          "Q3": {
+            "failed": 0,
+            "max": 4.2135,
+            "n": 27646,
+            "p50": 0.204042,
+            "p90": 0.260833,
+            "p99": 0.349875,
+            "right": 27646,
+            "wrong": 0
+          },
+          "Q4": {
+            "failed": 0,
+            "max": 8.091625,
+            "n": 552940,
+            "p50": 0.537833,
+            "p90": 0.762,
+            "p99": 0.864125,
+            "right": 552940,
+            "wrong": 0
+          },
+          "Q5": {
+            "failed": 0,
+            "max": 11.232042,
+            "n": 27648,
+            "p50": 1.492041,
+            "p90": 1.7429999999999999,
+            "p99": 2.103625,
+            "right": 27648,
+            "wrong": 0
+          },
+          "Q6": {
+            "failed": 0,
+            "max": 10.876916,
+            "n": 27649,
+            "p50": 0.6145,
+            "p90": 0.850125,
+            "p99": 1.208417,
+            "right": 27649,
+            "wrong": 0
+          },
+          "Q7": {
+            "failed": 0,
+            "max": 7.006875,
+            "n": 27650,
+            "p50": 1.6640419999999998,
+            "p90": 1.969125,
+            "p99": 2.292625,
+            "right": 27650,
+            "wrong": 0
+          },
+          "Q8": {
+            "failed": 0,
+            "max": 4.304125,
+            "n": 27651,
+            "p50": 0.9160839999999999,
+            "p90": 1.17975,
+            "p99": 1.362917,
+            "right": 27651,
+            "wrong": 0
+          }
+        },
+        "query_threads": 8,
+        "rate_asked": 1200,
+        "server_footprint_mb": {
+          "now": 150.0323715209961,
+          "peak_since_start": 152.0167465209961
+        },
+        "wall_s": 60.088713875
+      }
+    ],
+    "read_back": {
+      "acked_spans": 80040,
+      "acked_traces": 8004,
+      "bad_lines": 0,
+      "changed_fields": {},
+      "changed_spans": 0,
+      "duplicate_spans": 0,
+      "export": 890022,
+      "first_changed": null,
+      "foreign_spans": 809982,
+      "ids_outside_the_run": 0,
+      "missing_spans": 0,
+      "missing_traces": 0,
+      "ok": true,
+      "planted_wrong_at": null,
+      "read_ms": 27896,
+      "refused_or_unsent_but_present": 0,
+      "spans_of_this_run_read": 80040,
+      "unknown_present_spans": 0,
+      "unknown_traces_partly_present": 0
+    },
+    "stop": {
+      "clean": true,
+      "code": 0,
+      "how": "SIGTERM",
+      "ms": 60,
+      "signal": null
+    },
+    "store_bytes_after": 503854936
+  },
+  "needles_outside_the_generator_alphabet": true,
+  "pass": true,
+  "plant": "none",
+  "server_args": [
+    "--dir",
+    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L5-under-load-q8/work/store"
+  ],
+  "server_version": "magpie-server 0.1.0 (store format 14, GenAI mapping v2)",
+  "tool": "magpie-proof"
+}

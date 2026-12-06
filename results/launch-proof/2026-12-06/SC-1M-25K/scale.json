@@ -1,0 +1,838 @@
+{
+  "commits": {
+    "all_ms": [
+      1108.2068330000002,
+      1293.319583,
+      1293.9346249999999,
+      1269.585417,
+      1318.754958,
+      1305.987583,
+      1310.345333,
+      1317.957416,
+      1377.018708,
+      1414.100625,
+      1356.2536249999998,
+      1370.867417,
+      1480.58125,
+      1528.2813750000003,
+      1402.9242499999998,
+      1460.124459,
+      1386.63625,
+      1507.093958,
+      1668.436875,
+      1576.8901250000001,
+      1518.307041,
+      1590.4655,
+      1592.669834,
+      1564.4666670000001,
+      1584.57725,
+      1569.621709,
+      1668.8974170000001,
+      1609.511,
+      1633.621,
+      1535.832459,
+      1641.1775,
+      1638.77425,
+      1612.553959,
+      1683.892875,
+      1727.7015,
+      1635.62975,
+      1680.099291,
+      1675.081875,
+      1943.948709,
+      1611.014583,
+      1608.388375,
+      1597.775417,
+      1731.606958,
+      1598.3925829999998,
+      1580.222834,
+      1612.852792,
+      1682.491375,
+      1711.928041,
+      1647.2593749999999,
+      1866.8105420000002,
+      1709.589542,
+      1690.528959,
+      1652.313167,
+      1703.5716249999998,
+      1642.759708,
+      1642.5816659999998,
+      1879.848167,
+      1849.3732499999999,
+      1879.882,
+      1675.76575,
+      1738.183209,
+      1769.87575,
+      1612.330583,
+      1801.652375,
+      1718.73875,
+      1809.291666,
+      1632.550917,
+      1718.8960829999999,
+      1803.330959,
+      1702.827083,
+      1737.411042,
+      1706.7950409999999,
+      1759.506167,
+      1988.480458,
+      1977.7886250000001,
+      1907.2809579999998,
+      1954.311583,
+      1727.8803329999998,
+      1650.332208,
+      1689.207334,
+      1616.526125,
+      1616.430458,
+      1685.249375,
+      1574.5450409999999,
+      1769.738083,
+      1631.8015420000002,
+      1573.489792,
+      1702.851167,
+      1605.5467079999999,
+      1617.1937079999998,
+      1746.455917,
+      1623.480834,
+      549.962083
+    ],
+    "max_ms": 1988.480458,
+    "n": 93,
+    "p50_ms": 1635.62975,
+    "p99_ms": 1988.480458
+  },
+  "concurrency": {
+    "failures": 0,
+    "first_failure": null,
+    "per_query": {
+      "Q1": {
+        "max_ms": 0.126,
+        "n": 30636,
+        "p50_ms": 0.014,
+        "p99_ms": 0.044
+      },
+      "Q2": {
+        "max_ms": 1.591,
+        "n": 30637,
+        "p50_ms": 0.802,
+        "p99_ms": 1.042
+      },
+      "Q3": {
+        "max_ms": 0.644,
+        "n": 30636,
+        "p50_ms": 0.158,
+        "p99_ms": 0.35
+      },
+      "Q4": {
+        "max_ms": 5.513,
+        "n": 30637,
+        "p50_ms": 0.067,
+        "p99_ms": 4.551
+      },
+      "Q5": {
+        "max_ms": 2.579,
+        "n": 30638,
+        "p50_ms": 1.297,
+        "p99_ms": 1.929
+      },
+      "Q7": {
+        "max_ms": 5.805,
+        "n": 30636,
+        "p50_ms": 1.417,
+        "p99_ms": 2.141
+      },
+      "Q8": {
+        "max_ms": 1.133,
+        "n": 30634,
+        "p50_ms": 0.322,
+        "p99_ms": 0.673
+      }
+    },
+    "qps": 10717.305,
+    "seconds": 20.01,
+    "threads": 8,
+    "total_queries": 214454
+  },
+  "counts": {
+    "ok": true,
+    "store_spans": 1000000,
+    "store_traces": 87071
+  },
+  "disk_bytes": 14390657855,
+  "disk_over_raw": 0.5768539627357092,
+  "flags": {
+    "cluster": false,
+    "commit_mb": 256,
+    "conc_secs": 20,
+    "conc_threads": 8,
+    "disk_factor": 1.5,
+    "docstore_block_bytes": 1048576,
+    "durability": "none",
+    "heap_mb": 1024,
+    "interleave": 0,
+    "keep": true,
+    "max_rss_gb": 6.0,
+    "min_free_disk_gb": 25.0,
+    "name": "SC-1M-25K",
+    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/SC-1M-25K/scale.json",
+    "pieces": false,
+    "query_only": false,
+    "seed": 1,
+    "span_bytes": 25000,
+    "spans": 1000000,
+    "spans_per_trace": 12,
+    "store": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/SC-1M-25K/work/store",
+    "threads": 8,
+    "users": 1000000,
+    "verify": false,
+    "zstd_level": 9
+  },
+  "generator": {
+    "mb_per_s": 2094.6600039844852,
+    "spans_per_s": 89474.06530002462
+  },
+  "ingest_mb_per_sec": 134.45140769543445,
+  "ingest_seconds": 176.949565458,
+  "ingest_spans_per_sec": 5651.327808642491,
+  "machine": {
+    "arch": "aarch64",
+    "cores": 10,
+    "os": "macos",
+    "ram_gb": 24.0
+  },
+  "name": "SC-1M-25K",
+  "ok": true,
+  "peak_rss_mb": 6995,
+  "peak_rss_mb_ingest": 6995,
+  "queries": {
+    "Q1": {
+      "cold_ms": 33.112,
+      "note": "count=18",
+      "ok": true,
+      "warm_median_ms": 0.007,
+      "warm_ms": [
+        0.017,
+        0.008,
+        0.007,
+        0.007,
+        0.007,
+        0.007,
+        0.007
+      ]
+    },
+    "Q10": {
+      "cold_ms": 0.525,
+      "note": "Q10 traces=87071",
+      "ok": true,
+      "warm_median_ms": 0.495,
+      "warm_ms": [
+        0.495,
+        0.503,
+        0.488,
+        0.495,
+        0.486,
+        0.483,
+        0.496
+      ]
+    },
+    "Q11": {
+      "cold_ms": 1.829,
+      "note": "6 models, 1116178065 tokens",
+      "ok": true,
+      "warm_median_ms": 0.661,
+      "warm_ms": [
+        0.651,
+        0.683,
+        0.606,
+        0.661,
+        0.708,
+        0.649,
+        0.667
+      ]
+    },
+    "Q13": {
+      "cold_ms": 1.644,
+      "note": "5054 sessions, newest 50, one find_sessions (previews cut to 100 characters here)",
+      "ok": true,
+      "warm_median_ms": 0.388,
+      "warm_ms": [
+        0.439,
+        0.418,
+        0.378,
+        0.383,
+        0.377,
+        0.42,
+        0.388
+      ]
+    },
+    "Q14": {
+      "cold_ms": 2.124,
+      "note": "6 models, exact p50/p95/p99, one aggregate_query",
+      "ok": true,
+      "warm_median_ms": 1.517,
+      "warm_ms": [
+        1.502,
+        1.531,
+        1.551,
+        1.555,
+        1.491,
+        1.479,
+        1.517
+      ]
+    },
+    "Q18": {
+      "cold_ms": 7.814,
+      "note": "top 10 by cost, one aggregate_query (sort + limit)",
+      "ok": true,
+      "warm_median_ms": 6.993,
+      "warm_ms": [
+        7.081,
+        6.841,
+        6.841,
+        7.07,
+        7.152,
+        6.867,
+        6.993
+      ]
+    },
+    "Q19": {
+      "cold_ms": 2.674,
+      "note": "167 hours, one aggregate_query",
+      "ok": true,
+      "warm_median_ms": 1.285,
+      "warm_ms": [
+        1.208,
+        1.233,
+        1.328,
+        1.354,
+        1.31,
+        1.221,
+        1.285
+      ]
+    },
+    "Q2": {
+      "cold_ms": 0.86,
+      "note": "50 newest of 23500 spans",
+      "ok": true,
+      "warm_median_ms": 0.431,
+      "warm_ms": [
+        0.455,
+        0.449,
+        0.425,
+        0.426,
+        0.439,
+        0.431,
+        0.425
+      ]
+    },
+    "Q20": {
+      "cold_ms": 1.354,
+      "note": "Q20=18621",
+      "ok": true,
+      "warm_median_ms": 0.749,
+      "warm_ms": [
+        0.714,
+        0.77,
+        0.715,
+        0.733,
+        0.749,
+        0.759,
+        0.768
+      ]
+    },
+    "Q21a": {
+      "cold_ms": 0.581,
+      "note": "1002 rows (hour x model), one aggregate_query with then_by",
+      "ok": true,
+      "warm_median_ms": 0.551,
+      "warm_ms": [
+        0.554,
+        0.509,
+        0.519,
+        0.569,
+        0.551,
+        0.536,
+        0.574
+      ]
+    },
+    "Q3": {
+      "cold_ms": 5.332,
+      "note": "count=32",
+      "ok": true,
+      "warm_median_ms": 0.059,
+      "warm_ms": [
+        0.065,
+        0.06,
+        0.059,
+        0.059,
+        0.058,
+        0.058,
+        0.058
+      ]
+    },
+    "Q4": {
+      "cold_ms": 3.046,
+      "note": "bytes=2223154",
+      "ok": true,
+      "warm_median_ms": 0.961,
+      "warm_ms": [
+        0.97,
+        0.979,
+        0.959,
+        0.961,
+        0.954,
+        0.953,
+        0.966
+      ]
+    },
+    "Q5": {
+      "cold_ms": 3.357,
+      "note": "Q5 traces=902",
+      "ok": true,
+      "warm_median_ms": 0.841,
+      "warm_ms": [
+        0.864,
+        0.819,
+        0.875,
+        0.866,
+        0.806,
+        0.788,
+        0.841
+      ]
+    },
+    "Q6": {
+      "cold_ms": 0.54,
+      "note": "6 models, 1297208103 tokens",
+      "ok": true,
+      "warm_median_ms": 0.245,
+      "warm_ms": [
+        0.294,
+        0.233,
+        0.259,
+        0.196,
+        0.23,
+        0.245,
+        0.251
+      ]
+    },
+    "Q7": {
+      "cold_ms": 1.776,
+      "note": "Q7 traces=1315",
+      "ok": true,
+      "warm_median_ms": 0.988,
+      "warm_ms": [
+        0.946,
+        1.029,
+        1.022,
+        1.042,
+        0.988,
+        0.928,
+        0.951
+      ]
+    },
+    "Q8": {
+      "cold_ms": 9.336,
+      "note": "count=488",
+      "ok": true,
+      "warm_median_ms": 0.235,
+      "warm_ms": [
+        0.287,
+        0.255,
+        0.239,
+        0.235,
+        0.226,
+        0.227,
+        0.225
+      ]
+    },
+    "Q9": {
+      "cold_ms": 2.83,
+      "note": "Q9 traces=4112",
+      "ok": true,
+      "warm_median_ms": 1.135,
+      "warm_ms": [
+        1.185,
+        1.157,
+        1.109,
+        1.135,
+        1.123,
+        1.118,
+        1.188
+      ]
+    }
+  },
+  "raw_bytes": 24946795523,
+  "samples": [
+    {
+      "disk_gb": 1.2282901741564274,
+      "mb_s": 203.72634391080024,
+      "raw_gb": 2.015955848619342,
+      "rss_mb": 916,
+      "segments": 54,
+      "spans": 86976,
+      "spans_s": 8583.524459513588,
+      "t_s": 10.1,
+      "traces": 7954
+    },
+    {
+      "disk_gb": 2.2956575639545918,
+      "mb_s": 153.07694582973767,
+      "raw_gb": 3.530829739756882,
+      "rss_mb": 1010,
+      "segments": 74,
+      "spans": 151738,
+      "spans_s": 6390.776120137413,
+      "t_s": 20.3,
+      "traces": 13473
+    },
+    {
+      "disk_gb": 3.268702141009271,
+      "mb_s": 178.4795442968737,
+      "raw_gb": 5.300526202656329,
+      "rss_mb": 797,
+      "segments": 80,
+      "spans": 228363,
+      "spans_s": 7546.754049074649,
+      "t_s": 30.4,
+      "traces": 20150
+    },
+    {
+      "disk_gb": 4.28773530293256,
+      "mb_s": 152.6079828995338,
+      "raw_gb": 6.813118450343609,
+      "rss_mb": 875,
+      "segments": 92,
+      "spans": 293646,
+      "spans_s": 6432.140597322854,
+      "t_s": 40.6,
+      "traces": 25831
+    },
+    {
+      "disk_gb": 4.979112562723458,
+      "mb_s": 150.3616219711612,
+      "raw_gb": 8.300547044724226,
+      "rss_mb": 894,
+      "segments": 90,
+      "spans": 355306,
+      "spans_s": 6087.01594630849,
+      "t_s": 50.7,
+      "traces": 30848
+    },
+    {
+      "disk_gb": 6.065507075749338,
+      "mb_s": 130.6913172061351,
+      "raw_gb": 9.591112113557756,
+      "rss_mb": 925,
+      "segments": 93,
+      "spans": 411916,
+      "spans_s": 5598.349754120403,
+      "t_s": 60.8,
+      "traces": 36524
+    },
+    {
+      "disk_gb": 6.479202129878104,
+      "mb_s": 153.27243475965207,
+      "raw_gb": 11.10580699890852,
+      "rss_mb": 990,
+      "segments": 84,
+      "spans": 479793,
+      "spans_s": 6707.51387968197,
+      "t_s": 70.9,
+      "traces": 42200
+    },
+    {
+      "disk_gb": 7.914663041941822,
+      "mb_s": 152.46168748168816,
+      "raw_gb": 12.615238985046744,
+      "rss_mb": 1046,
+      "segments": 110,
+      "spans": 544414,
+      "spans_s": 6374.129627350801,
+      "t_s": 81.1,
+      "traces": 47832
+    },
+    {
+      "disk_gb": 8.265624361112714,
+      "mb_s": 127.29314412185882,
+      "raw_gb": 13.87337246350944,
+      "rss_mb": 1051,
+      "segments": 98,
+      "spans": 592565,
+      "spans_s": 4757.553152782699,
+      "t_s": 91.2,
+      "traces": 52564
+    },
+    {
+      "disk_gb": 9.017915799282491,
+      "mb_s": 144.50991172746063,
+      "raw_gb": 15.308043346740305,
+      "rss_mb": 685,
+      "segments": 103,
+      "spans": 655403,
+      "spans_s": 6181.128164179224,
+      "t_s": 101.4,
+      "traces": 57245
+    },
+    {
+      "disk_gb": 10.156151399947703,
+      "mb_s": 134.93177548808418,
+      "raw_gb": 16.645298389717937,
+      "rss_mb": 704,
+      "segments": 99,
+      "spans": 718477,
+      "spans_s": 6215.132729345939,
+      "t_s": 111.5,
+      "traces": 63004
+    },
+    {
+      "disk_gb": 10.882320112548769,
+      "mb_s": 149.55377619432056,
+      "raw_gb": 18.120849393308163,
+      "rss_mb": 728,
+      "segments": 110,
+      "spans": 774594,
+      "spans_s": 5554.406322115879,
+      "t_s": 121.6,
+      "traces": 67733
+    },
+    {
+      "disk_gb": 11.39337510894984,
+      "mb_s": 130.79417874945202,
+      "raw_gb": 19.417531215585768,
+      "rss_mb": 736,
+      "segments": 118,
+      "spans": 837644,
+      "spans_s": 6210.693924913267,
+      "t_s": 131.8,
+      "traces": 73192
+    },
+    {
+      "disk_gb": 12.167808862403035,
+      "mb_s": 126.75231670182927,
+      "raw_gb": 20.676254699938,
+      "rss_mb": 720,
+      "segments": 86,
+      "spans": 887040,
+      "spans_s": 4857.551303492589,
+      "t_s": 141.9,
+      "traces": 77536
+    },
+    {
+      "disk_gb": 13.151282787322998,
+      "mb_s": 152.8979613278891,
+      "raw_gb": 22.18954637646675,
+      "rss_mb": 728,
+      "segments": 91,
+      "spans": 954957,
+      "spans_s": 6701.277291907871,
+      "t_s": 152.1,
+      "traces": 83617
+    },
+    {
+      "disk_gb": 14.210580608807504,
+      "mb_s": 105.40882886672155,
+      "raw_gb": 23.233513834886253,
+      "rss_mb": 739,
+      "segments": 80,
+      "spans": 1000000,
+      "spans_s": 4441.374330894001,
+      "t_s": 162.2,
+      "traces": 87071
+    },
+    {
+      "disk_gb": 14.404429488815367,
+      "mb_s": 0.0,
+      "raw_gb": 23.233513834886253,
+      "rss_mb": 740,
+      "segments": 27,
+      "spans": 1000000,
+      "spans_s": 0.0,
+      "t_s": 172.4,
+      "traces": 87071
+    }
+  ],
+  "segments": 23,
+  "total_seconds": 197.428394583,
+  "truth": {
+    "decoy_spans": 30,
+    "q11_by_model": {
+      "claude-opus-5-5": [
+        16298,
+        189954126
+      ],
+      "claude-sonnet-5-5": [
+        15990,
+        186517805
+      ],
+      "gemini-4-pro": [
+        15706,
+        182225722
+      ],
+      "gpt-6-luna": [
+        16008,
+        182533243
+      ],
+      "gpt-6-mini": [
+        16229,
+        191076410
+      ],
+      "llama-5-70b": [
+        15821,
+        183870759
+      ]
+    },
+    "q13_sessions": 5054,
+    "q14_by_model": {
+      "claude-opus-5-5": [
+        19173,
+        4648,
+        8582,
+        8923
+      ],
+      "claude-sonnet-5-5": [
+        18483,
+        4669,
+        8569,
+        8903
+      ],
+      "gemini-4-pro": [
+        18529,
+        4653,
+        8580,
+        8909
+      ],
+      "gpt-6-luna": [
+        18629,
+        4713,
+        8550,
+        8913
+      ],
+      "gpt-6-mini": [
+        18981,
+        4643,
+        8557,
+        8915
+      ],
+      "llama-5-70b": [
+        18385,
+        4645,
+        8562,
+        8906
+      ]
+    },
+    "q18_top10": [
+      [
+        "user_0",
+        40191757500
+      ],
+      [
+        "user_1",
+        10169437500
+      ],
+      [
+        "user_9",
+        6959972500
+      ],
+      [
+        "user_3",
+        6317820000
+      ],
+      [
+        "user_7",
+        5924182500
+      ],
+      [
+        "user_6",
+        5500022500
+      ],
+      [
+        "user_2",
+        5479125000
+      ],
+      [
+        "user_8",
+        5466185000
+      ],
+      [
+        "user_4",
+        4981097500
+      ],
+      [
+        "user_17",
+        4949417500
+      ]
+    ],
+    "q19_hours": 167,
+    "q1_rare_spans": 18,
+    "q20_cost_min": 300000000,
+    "q20_traces": 18621,
+    "q21_cells": 1002,
+    "q2_common_spans": 23500,
+    "q3_phrase_spans": 32,
+    "q5_traces": 902,
+    "q6_by_model": {
+      "claude-opus-5-5": [
+        19173,
+        221543559
+      ],
+      "claude-sonnet-5-5": [
+        18483,
+        212398838
+      ],
+      "gemini-4-pro": [
+        18529,
+        215010787
+      ],
+      "gpt-6-luna": [
+        18629,
+        213512084
+      ],
+      "gpt-6-mini": [
+        18981,
+        222303596
+      ],
+      "llama-5-70b": [
+        18385,
+        212439239
+      ]
+    },
+    "q7_traces": 1315,
+    "q8_spans": 488,
+    "q9_traces": 4112,
+    "raw_bytes": 24946795523,
+    "spans": 1000000,
+    "traces": 87071
+  },
+  "writer_counts": {
+    "bytes of own text hashed by loads": 0,
+    "bytes of the texts kept": 0,
+    "bytes of the texts written whole because the hour is PLAIN": 0,
+    "bytes of the texts written whole because the trace does not share": 0,
+    "copies (the copy rule: a run of repeats under 512 bytes stays own text)": 0,
+    "hard cases, row 1 (an old version with its piece part known)": 0,
+    "hard cases, row 2 (an old version in the index: a pointer term in its own runs)": 0,
+    "new pieces": 0,
+    "own pieces learned by loads": 0,
+    "pieces the table did not learn (it holds TABLE_LIMIT entries)": 0,
+    "pieces whose hash hit a piece with other bytes (own, not in the table)": 0,
+    "pointer pieces": 0,
+    "recipe numbers visited by loads": 0,
+    "seams": 0,
+    "stitches": 0,
+    "stored documents read by loads": 0,
+    "stored previews": 0,
+    "texts cut and planned with the table of their trace and hour": 0,
+    "texts kept: an upsert sent the text of its one old version again, in its hour of a trace that shares (3.6, gate 3c)": 0,
+    "texts of an upsert with the hash of an old text, not kept: two or more copies of the span id": 0,
+    "texts of an upsert with the hash of the old text, not kept: the trial failed (3.6, point 3)": 0,
+    "texts with a pointer": 0,
+    "texts written to a dirty hour (not planned; the rebuild writes them whole)": 0,
+    "texts written whole because the hour is PLAIN": 0,
+    "texts written whole because the option is off or the numbers ran out": 0,
+    "texts written whole because the trace does not share": 0,
+    "traces loaded from the index (gate 3d: a trace that was not in the cache learns its table again)": 0,
+    "traces not loaded: a doubt (counts that do not agree, two owners of a number, a pointer with no owner) or an error of a read": 0,
+    "traces not loaded: over a limit (the weighted cache, the table limit, the recipe numbers, the bytes held at once, the own text read), or copies of one span on a pick of the summary": 0,
+    "upserts": 0,
+    "upserts of an old version with own pieces in the index that row 2 proved (no pointer term)": 0
+  }
+}

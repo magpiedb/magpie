@@ -1,0 +1,525 @@
+{
+  "answers_checked": true,
+  "args": {
+    "batch-traces": "50",
+    "label": "timed, quiet machine",
+    "min-free-gb": "40",
+    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L2-ingest-grpc-1k/result.json",
+    "proto": "grpc",
+    "server": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/target/release/magpie-server",
+    "span-bytes": "1000",
+    "spans-per-trace": "10",
+    "step-secs": "60",
+    "steps": "1,2,4,8,16,32,64,128,256",
+    "work": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L2-ingest-grpc-1k/work"
+  },
+  "checks": [
+    {
+      "detail": {
+        "steps_run": 9
+      },
+      "name": "the server never stopped under load",
+      "ok": true
+    },
+    {
+      "detail": {
+        "answers": {
+          "OK": 7216
+        },
+        "requests": 7216
+      },
+      "name": "the lightest step: every request accepted at the first try",
+      "ok": true
+    },
+    {
+      "detail": {
+        "other_answers": {}
+      },
+      "name": "every refusal is a clear, documented one",
+      "ok": true
+    },
+    {
+      "detail": {
+        "acked_spans": 33193000,
+        "acked_traces": 3319300,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 33193000,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 189161,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 33193000,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "name": "every accepted span read back whole and once (live server)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "exported": 33193000,
+        "storage_spans": 33193000,
+        "wait_ms": 3070
+      },
+      "name": "the store's span count equals the spans exported",
+      "ok": true
+    },
+    {
+      "detail": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 231,
+        "signal": null
+      },
+      "name": "the server stops cleanly (exit 0)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "after_restart": 33193000,
+        "before": 33193000
+      },
+      "name": "after a restart the store has the same spans",
+      "ok": true
+    }
+  ],
+  "command": "ingest",
+  "finished_at_ms": 1796513498143,
+  "format": 1,
+  "label": "timed, quiet machine",
+  "load1_at_end": 2.609375,
+  "load1_at_start": 1.71875,
+  "measured": {
+    "best_step": {
+      "accepted_spans": 3715500,
+      "accepted_spans_per_s": 61748.397011696674,
+      "accepted_text_mb_per_s": 61.32386774974125,
+      "accepted_wire_mb_per_s": 76.80224517869539,
+      "answers": {
+        "OK": 7431
+      },
+      "client_cpu_cores": 0.16228841503764188,
+      "clients": 32,
+      "latency_ms_of_accepted": {
+        "max": 853.163666,
+        "n": 7431,
+        "p50": 200.329125,
+        "p90": 459.85833399999996,
+        "p99": 582.396333
+      },
+      "load1": 3.58251953125,
+      "not_ok_answers": 0,
+      "not_ok_share": 0.0,
+      "ok_requests": 7431,
+      "proto": "grpc",
+      "rate_asked": null,
+      "requests": 7431,
+      "secs_asked": 60.0,
+      "server_cpu_cores": 3.02432946671148,
+      "server_cpu_s": 181.97875050000016,
+      "server_cpu_us_per_accepted_span": 48.97826685506665,
+      "server_peak_footprint_mb": 660.3781127929688,
+      "spans_per_request": 500,
+      "stopped_by_the_disk_guard": false,
+      "traces_given_up_refused": 0,
+      "traces_unknown": 0,
+      "tries_again": 0,
+      "wall_s": 60.1716025
+    },
+    "first_step_with_refusals": {
+      "answers": {
+        "OK": 7524,
+        "Unavailable BUSY": 3399
+      },
+      "clients": 128,
+      "step": 8
+    },
+    "read_back": {
+      "acked_spans": 33193000,
+      "acked_traces": 3319300,
+      "bad_lines": 0,
+      "changed_fields": {},
+      "changed_spans": 0,
+      "duplicate_spans": 0,
+      "export": 33193000,
+      "first_changed": null,
+      "foreign_spans": 0,
+      "ids_outside_the_run": 0,
+      "missing_spans": 0,
+      "missing_traces": 0,
+      "ok": true,
+      "planted_wrong_at": null,
+      "read_ms": 189161,
+      "refused_or_unsent_but_present": 0,
+      "spans_of_this_run_read": 33193000,
+      "unknown_present_spans": 0,
+      "unknown_traces_partly_present": 0
+    },
+    "restart": {
+      "stop_after": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 60,
+        "signal": null
+      },
+      "stop_before": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 231,
+        "signal": null
+      }
+    },
+    "steps": [
+      {
+        "accepted_spans": 3608000,
+        "accepted_spans_per_s": 60130.515717584334,
+        "accepted_text_mb_per_s": 59.7169362638949,
+        "accepted_wire_mb_per_s": 74.78975995983123,
+        "answers": {
+          "OK": 7216
+        },
+        "client_cpu_cores": 0.11156005581505127,
+        "clients": 1,
+        "latency_ms_of_accepted": {
+          "max": 260.005875,
+          "n": 7216,
+          "p50": 6.565208,
+          "p90": 8.170083,
+          "p99": 25.849500000000003
+        },
+        "load1": 2.99169921875,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 7216,
+        "proto": "grpc",
+        "rate_asked": null,
+        "requests": 7216,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 2.5263793125204916,
+        "server_cpu_s": 151.58986166666665,
+        "server_cpu_us_per_accepted_span": 42.01492839985218,
+        "server_peak_footprint_mb": 729.5325546264648,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 60.0028115
+      },
+      {
+        "accepted_spans": 3613500,
+        "accepted_spans_per_s": 60220.08244512989,
+        "accepted_text_mb_per_s": 59.80585162110162,
+        "accepted_wire_mb_per_s": 74.90111804592236,
+        "answers": {
+          "OK": 7227
+        },
+        "client_cpu_cores": 0.12531018387255616,
+        "clients": 2,
+        "latency_ms_of_accepted": {
+          "max": 363.54025,
+          "n": 7227,
+          "p50": 10.471333,
+          "p90": 13.497375,
+          "p99": 307.051958
+        },
+        "load1": 3.45068359375,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 7227,
+        "proto": "grpc",
+        "rate_asked": null,
+        "requests": 7227,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 2.867998225771927,
+        "server_cpu_s": 172.09394554166664,
+        "server_cpu_us_per_accepted_span": 47.62527896545362,
+        "server_peak_footprint_mb": 672.5019683837891,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 60.004899583
+      },
+      {
+        "accepted_spans": 3638500,
+        "accepted_spans_per_s": 60405.40100818997,
+        "accepted_text_mb_per_s": 59.99012854388867,
+        "accepted_wire_mb_per_s": 75.13189179389681,
+        "answers": {
+          "OK": 7277
+        },
+        "client_cpu_cores": 0.13948766723754488,
+        "clients": 4,
+        "latency_ms_of_accepted": {
+          "max": 486.647,
+          "n": 7277,
+          "p50": 23.44425,
+          "p90": 32.100249999999996,
+          "p99": 329.258917
+        },
+        "load1": 3.17431640625,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 7277,
+        "proto": "grpc",
+        "rate_asked": null,
+        "requests": 7277,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 2.9007807953546583,
+        "server_cpu_s": 174.7276029583333,
+        "server_cpu_us_per_accepted_span": 48.02187796024002,
+        "server_peak_footprint_mb": 594.2210845947266,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 60.23468
+      },
+      {
+        "accepted_spans": 3657500,
+        "accepted_spans_per_s": 60896.72297688406,
+        "accepted_text_mb_per_s": 60.47803640327429,
+        "accepted_wire_mb_per_s": 75.74293853224017,
+        "answers": {
+          "OK": 7315
+        },
+        "client_cpu_cores": 0.1459283948401162,
+        "clients": 8,
+        "latency_ms_of_accepted": {
+          "max": 522.322958,
+          "n": 7315,
+          "p50": 40.937083,
+          "p90": 101.467208,
+          "p99": 367.895667
+        },
+        "load1": 3.7373046875,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 7315,
+        "proto": "grpc",
+        "rate_asked": null,
+        "requests": 7315,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 2.9843855189909863,
+        "server_cpu_s": 179.2442926666667,
+        "server_cpu_us_per_accepted_span": 49.00732540442014,
+        "server_peak_footprint_mb": 604.143440246582,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 60.060703125
+      },
+      {
+        "accepted_spans": 3681500,
+        "accepted_spans_per_s": 61209.83665468953,
+        "accepted_text_mb_per_s": 60.78898671441473,
+        "accepted_wire_mb_per_s": 76.13236045158568,
+        "answers": {
+          "OK": 7363
+        },
+        "client_cpu_cores": 0.14592346914723464,
+        "clients": 16,
+        "latency_ms_of_accepted": {
+          "max": 753.6158750000001,
+          "n": 7363,
+          "p50": 85.40725,
+          "p90": 347.130583,
+          "p99": 463.134125
+        },
+        "load1": 4.0546875,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 7363,
+        "proto": "grpc",
+        "rate_asked": null,
+        "requests": 7363,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 2.9301355707430767,
+        "server_cpu_s": 176.23464941666657,
+        "server_cpu_us_per_accepted_span": 47.87033801892342,
+        "server_peak_footprint_mb": 647.4561920166016,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 60.145561583
+      },
+      {
+        "accepted_spans": 3715500,
+        "accepted_spans_per_s": 61748.397011696674,
+        "accepted_text_mb_per_s": 61.32386774974125,
+        "accepted_wire_mb_per_s": 76.80224517869539,
+        "answers": {
+          "OK": 7431
+        },
+        "client_cpu_cores": 0.16228841503764188,
+        "clients": 32,
+        "latency_ms_of_accepted": {
+          "max": 853.163666,
+          "n": 7431,
+          "p50": 200.329125,
+          "p90": 459.85833399999996,
+          "p99": 582.396333
+        },
+        "load1": 3.58251953125,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 7431,
+        "proto": "grpc",
+        "rate_asked": null,
+        "requests": 7431,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 3.02432946671148,
+        "server_cpu_s": 181.97875050000016,
+        "server_cpu_us_per_accepted_span": 48.97826685506665,
+        "server_peak_footprint_mb": 660.3781127929688,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 60.1716025
+      },
+      {
+        "accepted_spans": 3743500,
+        "accepted_spans_per_s": 61721.78144115385,
+        "accepted_text_mb_per_s": 61.29717202270087,
+        "accepted_wire_mb_per_s": 76.7688790740012,
+        "answers": {
+          "OK": 7487
+        },
+        "client_cpu_cores": 0.16799189959759234,
+        "clients": 64,
+        "latency_ms_of_accepted": {
+          "max": 1275.0201670000001,
+          "n": 7487,
+          "p50": 553.6242500000001,
+          "p90": 679.552958,
+          "p99": 784.893709
+        },
+        "load1": 4.38427734375,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 7487,
+        "proto": "grpc",
+        "rate_asked": null,
+        "requests": 7487,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 2.997761613988256,
+        "server_cpu_s": 181.81783383333345,
+        "server_cpu_us_per_accepted_span": 48.56894185477053,
+        "server_peak_footprint_mb": 659.1286163330078,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 60.651198209
+      },
+      {
+        "accepted_spans": 3762000,
+        "accepted_spans_per_s": 61344.57579343648,
+        "accepted_text_mb_per_s": 60.92283067710411,
+        "accepted_wire_mb_per_s": 76.2999411756492,
+        "answers": {
+          "OK": 7524,
+          "Unavailable BUSY": 3399
+        },
+        "client_cpu_cores": 0.2248120531009884,
+        "clients": 128,
+        "latency_ms_of_accepted": {
+          "max": 1476.5115,
+          "n": 7524,
+          "p50": 674.4044580000001,
+          "p90": 784.747917,
+          "p99": 975.5509999999999
+        },
+        "load1": 4.47509765625,
+        "not_ok_answers": 3399,
+        "not_ok_share": 0.311178247734139,
+        "ok_requests": 7524,
+        "proto": "grpc",
+        "rate_asked": null,
+        "requests": 10923,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 3.028842824951816,
+        "server_cpu_s": 185.74595324999996,
+        "server_cpu_us_per_accepted_span": 49.37425657894736,
+        "server_peak_footprint_mb": 608.5505599975586,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 24450,
+        "traces_unknown": 0,
+        "tries_again": 2910,
+        "wall_s": 61.325715458
+      },
+      {
+        "accepted_spans": 3773000,
+        "accepted_spans_per_s": 61356.64186062091,
+        "accepted_text_mb_per_s": 60.93465122170397,
+        "accepted_wire_mb_per_s": 76.31480920947142,
+        "answers": {
+          "OK": 7546,
+          "Unavailable BUSY": 12488
+        },
+        "client_cpu_cores": 0.3773270366260186,
+        "clients": 256,
+        "latency_ms_of_accepted": {
+          "max": 1400.131,
+          "n": 7546,
+          "p50": 677.510042,
+          "p90": 789.125792,
+          "p99": 929.929334
+        },
+        "load1": 6.275390625,
+        "not_ok_answers": 12488,
+        "not_ok_share": 0.623340321453529,
+        "ok_requests": 7546,
+        "proto": "grpc",
+        "rate_asked": null,
+        "requests": 20034,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 3.018454806300127,
+        "server_cpu_s": 185.61364570833325,
+        "server_cpu_us_per_accepted_span": 49.195241375121455,
+        "server_peak_footprint_mb": 626.1602096557617,
+        "spans_per_request": 500,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 93650,
+        "traces_unknown": 0,
+        "tries_again": 10615,
+        "wall_s": 61.492935167
+      }
+    ],
+    "stopped_early": {
+      "after_step": 9,
+      "why": "more than 0.5 of the answers were not OK"
+    },
+    "store_bytes_after": 20318212799
+  },
+  "pass": true,
+  "plant": "none",
+  "server_args": [
+    "--dir",
+    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L2-ingest-grpc-1k/work/store"
+  ],
+  "server_version": "magpie-server 0.1.0 (store format 14, GenAI mapping v2)",
+  "tool": "magpie-proof"
+}

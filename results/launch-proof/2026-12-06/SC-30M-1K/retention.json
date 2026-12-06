@@ -1,0 +1,74 @@
+{
+  "after": {
+    "bytes": 11017367055,
+    "dead_span_docs": 942247,
+    "dead_traces_index_docs": 231240,
+    "files": 206,
+    "span_segments": 21,
+    "spans": 14869773,
+    "traces": 1284874,
+    "traces_index_segments": 11
+  },
+  "before": {
+    "bytes": 20599389917,
+    "dead_span_docs": 0,
+    "dead_traces_index_docs": 0,
+    "files": 311,
+    "span_segments": 33,
+    "spans": 29697269,
+    "traces": 2568466,
+    "traces_index_segments": 17
+  },
+  "checks": {
+    "count_from_saved_sums": 14869773,
+    "span_count": 14869773,
+    "span_counts_of_all_summaries": 14869773,
+    "spans_before_minus_dropped": 14869773,
+    "spans_before_the_cutoff_left": 0,
+    "summaries": 1284874,
+    "trace_count": 1284874,
+    "trace_ids_among_the_spans": 1284874
+  },
+  "keep_share": 0.5,
+  "pass": true,
+  "pieces": false,
+  "rule": "the store's rule: the crossing segment keeps its dead documents",
+  "steps": 1,
+  "steps_list": [
+    {
+      "bytes_freed": 9582022862,
+      "cutoff": 1792191600000,
+      "dead_span_docs_left": 942247,
+      "drop_ms": 12239.422625,
+      "files_freed": 105,
+      "segments_removed_whole": 12,
+      "span_docs_written_again_by_merges": 0,
+      "span_segments_after_merges": 21,
+      "span_segments_at_the_commit": 21,
+      "span_segments_before": 33,
+      "span_segments_gone_at_the_commit": 12,
+      "span_segments_written_by_merges": 0,
+      "spans_dropped": 14827496,
+      "step": 1,
+      "traces_cut": 24,
+      "traces_dropped": 1283592,
+      "traces_index_docs_written": 39,
+      "traces_index_segments_written": 1,
+      "wait_for_merges_ms": 54.712375
+    }
+  ],
+  "store": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/SC-30M-1K/work/store",
+  "time_range": {
+    "from": 1790899200364,
+    "last_cutoff": 1792191600000,
+    "to": 1793487684498
+  },
+  "total": {
+    "bytes_freed": 9582022862,
+    "files_freed": 105,
+    "most_dead_span_docs_after_a_step": 942247,
+    "span_docs_written_again_by_merges": 0,
+    "spans_dropped": 14827496,
+    "traces_index_docs_written": 39
+  }
+}

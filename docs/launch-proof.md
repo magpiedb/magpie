@@ -6,8 +6,10 @@ selling point against the rivals and (b) each limit a company must know: where i
 numbers from a run.
 
 This file is the plan: one row per claim and per limit, the orchestrator that runs them, and the window plan.
-**Status (2026-12-05): BUILT and proven by a dry run (untimed, busy machine). No timed row has run. Every duration
-below is an ESTIMATE unless it names a result file.**
+**Status (2026-12-06): RUN on one laptop. 35 rows ran: 34 PASS, 1 FAIL (L1: a limit of the server, not a lost
+span). Gate 6 (B3 and the G6 rows) did NOT RUN: the main session stopped it to run the launch windows first; it runs
+after the launch. Results, sources and the cost table per company tier: section "Results". Every duration in the
+plan sections below is an ESTIMATE unless it names a result file.**
 
 - Orchestrator: `bench/launch-proof/run.py` (Python standard library; run it with `python3 -I`). Its tests:
   `python3 -I bench/launch-proof/test_run.py`.
@@ -17,6 +19,136 @@ below is an ESTIMATE unless it names a result file.**
 - Sizes: `bench/launch-proof/sizes.json` (the real ones) and `sizes-dry.json` (tiny, for a dry run). Every load and
   size is a parameter: change one with `--set key.sub=JSON`, never in the code.
 - Cost table: `bench/launch-proof/cost.py`, the last row.
+- Harness rules and past mistakes of the campaign: `docs/agents/lessons.md`, section "The launch proof campaign".
+
+## Results (2026-12-05 and 2026-12-06)
+
+One laptop (Apple M5, 10 cores, 24 GB, AC power). Run folders under `~/magpie-work-notes/launch-proof/` (not in the
+repo); the orchestrator copied each PASS row, after its scan for private text, to `results/launch-proof/<date>/<row>/`
+(`MANIFEST.json` names its run). The FAIL rows' result files are in `results/launch-proof/<date>/failed/`, the stopped
+B3 in `results/launch-proof/2026-12-06/stopped/`. A FAIL row shows no time (section "Statuses").
+
+| run (commit) | machine | rows |
+|---|---|---|
+| `answers-d40cea4`, `answers-6095dc9`, `answers3-2bd7bd98` (2026-12-05) | busy (answers only) | the window "any" |
+| `quiet-19575736` (2026-12-06 04:30 to 07:05 IST, report `results/launch-proof/2026-12-06/report-quiet-19575736.md`) | quiet | windows 1 and 2, then the "any after" rows |
+| `quiet2-c9ab349b` (2026-12-06 07:35 on, report `report-quiet2-c9ab349b.md`) | quiet | the rerun of S3-minio and Z-cost after the fix of the S3 check; its other rows link to `quiet-19575736` (its `PROVENANCE.md`) |
+
+### Per row
+
+Sources: `results/launch-proof/<date>/<row>/` unless the row says otherwise.
+
+| row | status | numbers (PASS only) | date |
+|---|---|---|---|
+| L7-bigspan-default | PASS | largest accepted text 59,999,994 B; store 51,123,465 B after | 2026-12-05 |
+| L7g-bigspan-grpc | PASS | largest accepted text 59,999,994 B over gRPC | 2026-12-05 |
+| L7c-lib-bigspan | PASS | every answer checked (library) | 2026-12-05 |
+| L8-bigtrace | PASS | store 88,141,271 B after | 2026-12-05 |
+| L8b-lib-bigtrace | PASS | every answer checked (library) | 2026-12-06 (folder) |
+| L9-tenants | PASS | tenant folders 269,799,850 B after the stop | 2026-12-05 |
+| L9b-tenants-high | PASS | tenant folders 175,151,257 B after the stop | 2026-12-05 |
+| K1-killsoak-disk | PASS | 88 kills, all with requests in flight; 0 accepted spans lost | 2026-12-05 |
+| K1-killsoak-os | PASS | 45 kills, all with requests in flight; 0 accepted spans lost | 2026-12-05 |
+| K2-lib-crash | PASS | 100 kills each: disk, os, pieces | 2026-12-05 |
+| K3-lib-soak | PASS at 4,800 s (FAIL at 7,200 s: the row's size, below) | 3,891,240 spans, 3,691.9 MB on disk, max RSS 760.4 MB, at most 25 segments | 2026-12-05 |
+| D1-diskfull | PASS | 13,000 spans (1,300 traces) refused with a clear answer, 0 traces unknown | 2026-12-05 |
+| S6-bindings | PASS | 4 of 4 steps | 2026-12-05 |
+| S7-otel-e2e | PASS | 1 of 1 step | 2026-12-05 |
+| S8-import | PASS | 8 checks; peak memory 256 MB | 2026-12-05 |
+| L1-ingest-http-1k | **FAIL**: at 128 and 256 clients some requests got NO answer (below); every accepted span read back | none (FAIL) | `failed/L1-ingest-http-1k/` |
+| L1b-ingest-http-50k | PASS | 2,166 spans/s (50 KB), 1 client, 109 MB/s wire, p99 9.02 ms | 2026-12-06 |
+| L2-ingest-grpc-1k | PASS | 61,748 spans/s (1 KB, gRPC), 32 clients, p99 582 ms | 2026-12-06 |
+| L3-ingest-json-messages | PASS | 55,893 spans/s (OTLP JSON), 16 clients, p99 485 ms | 2026-12-06 |
+| L4-sustained | PASS | 1,000 spans/s held: p99 14.1 ms, 1.27 server cores, 485 MB server peak | 2026-12-06 |
+| L4b-peaks | PASS | 1,200 spans/s held: p99 14.2 ms, 1.44 cores, 205 MB | 2026-12-06 |
+| L5-under-load-q1 | PASS | queries right under load; store 503,360,241 B | 2026-12-06 |
+| L5-under-load-q8 | PASS | queries right under load; store 503,854,936 B | 2026-12-06 |
+| L6-lib-ingest-max | PASS | every answer checked (library) | 2026-12-06 |
+| L10-mask-lib | PASS | mask cost on `small`: -0.6% (15.7 s off, 15.6 s on: inside the noise) | 2026-12-06 |
+| L10b-mask-server | PASS | best rate, 1 KB over HTTP: mask off 61,655 spans/s, mask on 61,860 spans/s (no cost seen at the best rate) | 2026-12-06 |
+| L1c-sdk-batch-http | PASS | an SDK's full batch of 50 KB spans: 2,079 spans/s, p99 2,597 ms | 2026-12-06 |
+| L1c-sdk-batch-grpc | PASS | the same over gRPC: 2,026 spans/s, p99 2,508 ms | 2026-12-06 |
+| L8c-bigtrace-50k | PASS | store 2,560,477,620 B after | 2026-12-06 |
+| SC-1M-1K | PASS | 1,000,000 spans of 1 KB: 67,176 spans/s, 708 B a span | 2026-12-06 |
+| SC-1M-25K | PASS | 1,000,000 spans of 25 KB: 5,651 spans/s, 14,391 B a span | 2026-12-06 |
+| SC-1M-50K | PASS | 1,000,000 spans of 50 KB: 3,175 spans/s, 29,852 B a span | 2026-12-06 |
+| SC-30M-1K | PASS | 30,000,000 spans of 1 KB: 91,187 spans/s, 693 B a span | 2026-12-06 |
+| S3-minio | PASS in `quiet2-c9ab349b` (FAIL in `quiet-19575736`: a bug of the check, below) | 216,000 spans; 0 wrong answers in 200 queries; kill -9 and restart of the writer keeps 216,000 | 2026-12-06 |
+| Z-cost | PASS in `quiet2-c9ab349b` (FAIL in `quiet-19575736`: no S3 input) | the cost table, below | 2026-12-06 |
+| B0-build, B0b, B0c, B1-data | PASS (setup) | - | 2026-12-06 |
+| B3-gate6-prepare | NOT RUN: stopped by the main session to run the launch windows first (2026-12-06 04:24 IST), after 6 h of verify with 5 of 7 data sets passed | - | `stopped/B3-gate6-prepare/` |
+| G6-pieces (gate 6 window) | NOT RUN: after the launch, by the main session's order | - | - |
+
+### What the runs found
+
+1. **L1 (a limit of the server, ANU-81).** At 128 and 256 clients of 500-span HTTP requests the server answered
+   `429 BUSY` (2,585 and 9,861 times) and some clients got NO answer at all (797 and 2,694 requests): the connection
+   was closed. Up to 64 clients: every request OK. The cause: `otlp_http` (`crates/server/src/lib.rs`) answers
+   `429 BUSY` from its admission (16 slots, a queue of 64) BEFORE it reads the body, and only the 413 path drains a
+   body (`Drain`, ANU-87); hyper reads no more of a body that nobody reads, so a client still sending gets a reset in
+   place of its 429. No accepted span was lost: 33,582,000 accepted spans read back whole and once, also after a
+   restart, and no span of a request with no answer is in the store (`failed/L1-ingest-http-1k/result.json`, field
+   `withheld_unchecked.read_back`). The client does not know if such a request was stored. The fix (drain the body
+   before the 429) is on the branch `t3/busy-429-drain` (another helper).
+2. **S3-minio's first FAIL was a bug of the check, not of the reader.** The check asked a 5-word phrase and wanted the
+   planted span in the first page of 1,000 hits. The generator writes text as runs of a small word pool, so each of
+   the 34 phrases asked is in 2,444 to 2,646 spans of the 216,000 (the ignored test
+   `the_failed_phrases_of_2026_12_06_match_more_spans_than_a_page` in `bench/launch-proof/src/s3.rs` makes the same
+   200 queries again): 21 pages were full of other right hits. The new rule (`phrase_verdict`): every hit must be an
+   accepted span of this run; a full page without the span is `AtLimit`, and after the measured queries the same
+   phrase scoped to the span's trace must find it. The unit test `a_full_page_without_the_span_is_not_a_wrong_answer`
+   fails on the old rule. The rerun: 21 full pages, 21 of 21 found when scoped, 0 wrong.
+3. **A harness script rebuilt a bench binary in the middle of a run.** L10-mask-lib runs `bench/magpie/run.sh`, which
+   built `-p magpie-bench` alone in the run's target; built alone it gets other features of `magpiedb` than B0's
+   build of five packages, so cargo replaced B0's `magpie-bench`, and gate 6's manifest then refused it. Now every
+   `run.sh` step of `run.py` gets `FAIR_PREBUILT=1` (no build); the test
+   `test_no_harness_script_builds_in_the_run_target` fails without it.
+4. **K3's soak of 7,200 s was too long for its disk cap** (4,500 MiB, passed at 5,755 s: "stopped: store over disk
+   limit", `failed/K3-lib-soak/`). The row is now 4,800 s (`sizes.json`, `soak_secs`) and passes.
+5. **`--data-from` read `<checkout>/<profile>`, not `<checkout>/data/<profile>`** (B1 FAIL in the first try); fixed
+   with a test (`test_data_from_is_a_checkout`).
+6. **Gate 6 needs more than its 6 h cap for verify** on the real sizes: verify ran from 2026-12-05 22:19 to the stop at
+   04:24 IST and had passed 5 of 7 data sets (`stopped/B3-gate6-prepare/status.json`). The caps are now 36 h for
+   verify and 24 h for measure. To go on: put back the run's `magpie-bench` (its sha256 must equal gate 6's
+   manifest), then verify on the same manifest (it keeps the 5 data sets that passed). The whole G6 window: OPEN (an
+   ESTIMATE of 13 to 20 h, not measured).
+7. **The private-text scan had false hits** on the planted word of a generated profile (the same planted word as the
+   real sets) and on long notes of the tools (stress settings, the cost table's text and formulas). A generated
+   profile's result skips the needle check; the keys `settings`, `durability_note`, `md` and `formula` skip the
+   long-text rule. Each has a test in `test_run.py`; the long-text rule still holds for every other key.
+
+### The cost table per company tier
+
+`results/launch-proof/2026-12-06/Z-cost/cost.md` (with `cost.json` and `inputs.json`), from the run
+`quiet2-c9ab349b`. USD per month, us-east-1 on-demand list prices of 2026-12-05. The tiers (spans a day, days held,
+peak) are ESTIMATES of the tier research, not measurements of companies.
+
+| tier | span size | smallest instance | Magpie, local disk (EBS) | Magpie, S3 (without queries) | Datadog | Langfuse | LangSmith | Braintrust | Opik | Arize |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1: 10,000 a day, 30 days | 1 KB | m7g.medium | 29.82 | 155.81 | 230 | 16.80 | 25 | 0 | 10 | 200 |
+| | 25 KB | r7g.large | 78.87 | 204.30 | 230 | 16.80 | 25 | 7.50 | 10 | 200 |
+| | 50 KB | m7g.large | 61.00 | 185.79 | 230 | 16.80 | 25 | 30 | 10 | 215 |
+| 2: 100,000 a day, 30 days | 1 KB | r7g.large | 78.52 | 204.25 | 1,175 | 219 | 700 | 0 | 145 | 2,360 |
+| | 25 KB | r7g.large | 85.09 | 205.20 | 1,175 | 219 | 700 | 210 | 145 | 2,555 |
+| | 50 KB | m7g.large | 73.90 | 187.65 | 1,175 | 219 | 700 | 435 | 145 | 2,780 |
+| 3: 1,000,000 a day, 90 days | 1 KB | r7g.large | 88.17 | 205.64 | 10,625 | 2,067 | 7,450 | 105 | 10,195 | 24,020 |
+| | 25 KB | r7g.large | 285.42 | 233.99 | 10,625 | 2,067 | 7,450 | 2,985 | 10,195 | 26,180 |
+| | 50 KB | m7g.large | 489.46 | 247.38 | 10,625 | 2,067 | 7,450 | 5,985 | 10,195 | 28,430 |
+| 4: 10,000,000 a day, 90 days | 1 KB | m7g.xlarge | 218.99 | 259.51 | 105,125 | 18,902 | 74,950 | 1,185 | 101,995 | 240,830 |
+| | 25 KB | m7g.xlarge | 2,191.47 | 543.04 | 105,125 | 18,902 | 74,950 | 29,985 | 101,995 | 262,430 |
+| | 50 KB | c7g.xlarge | 4,404.75 | 849.81 | 105,125 | 18,902 | 74,950 | 59,985 | 101,995 | 284,930 |
+
+Limits of the table (all are in `cost.md`):
+
+- Every instance cell is extrapolated from the laptop: no EC2 machine was measured for it.
+- Memory is the peak of a load of 1,000,000 spans (2,472, 6,995 and 4,718 MB at 1, 25 and 50 KB), so small tiers get
+  more memory than they need, and at 25 KB the instance is larger than at 50 KB (the 25 KB load had the higher peak).
+- The S3 writer's requests (about 126 USD a month in every tier) are the request rate of a writer that loads all the
+  time (measured on MinIO), times AWS prices: an upper bound for a quiet tier, not a measurement of S3.
+- The vendor cells are list prices for the same volume, read 2026-12-05 from the tier research and not checked again;
+  several are lower bounds (a base fee not in the source) or use a shorter retention than the tier (no price for the
+  longer one). They are reference points, not a measured comparison.
+- L1 FAILed, so the 1 KB HTTP rate is not an input; the information row uses L1b (50 KB).
 
 ## How to run
 

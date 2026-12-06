@@ -1,0 +1,545 @@
+{
+  "answers_checked": true,
+  "args": {
+    "label": "answers only, busy machine: its times are not results",
+    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/rows/L8-bigtrace/result.json",
+    "server": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/target/release/magpie-server",
+    "span-bytes": "1000",
+    "spans": "3000,10000,30000,100000",
+    "work": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/rows/L8-bigtrace/work"
+  },
+  "checks": [
+    {
+      "detail": {
+        "answers": {
+          "OK": 3
+        }
+      },
+      "name": "trace 1 (3000 spans): every request accepted",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted": 3000,
+        "storage_spans": 3000
+      },
+      "name": "trace 1 (3000 spans): the store counts every accepted span after the commit",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 3000,
+        "distinct": 3000,
+        "duplicates": 0,
+        "foreign": 0,
+        "pages": 1,
+        "problem": null,
+        "rows": 3000
+      },
+      "name": "trace 1 (3000 spans): the span list walked to its end gives exactly every span once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 3000
+      },
+      "name": "trace 1 (3000 spans): POST /v1/count of the trace = its spans",
+      "ok": true
+    },
+    {
+      "detail": {
+        "is_the_last_span": true,
+        "rows": 1
+      },
+      "name": "trace 1 (3000 spans): the needle of the last span finds that span only",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "trace 1 (3000 spans): GET of the last span gives it byte for byte",
+      "ok": true
+    },
+    {
+      "detail": {
+        "distinct": 3000,
+        "rows": 3000
+      },
+      "name": "trace 1 (3000 spans): GET /v1/traces/{id}, when it completes, has every span once",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "trace 1 (3000 spans): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "answers": {
+          "OK": 10
+        }
+      },
+      "name": "trace 2 (10000 spans): every request accepted",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted": 13000,
+        "storage_spans": 13000
+      },
+      "name": "trace 2 (10000 spans): the store counts every accepted span after the commit",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 10000,
+        "distinct": 10000,
+        "duplicates": 0,
+        "foreign": 0,
+        "pages": 1,
+        "problem": null,
+        "rows": 10000
+      },
+      "name": "trace 2 (10000 spans): the span list walked to its end gives exactly every span once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 10000
+      },
+      "name": "trace 2 (10000 spans): POST /v1/count of the trace = its spans",
+      "ok": true
+    },
+    {
+      "detail": {
+        "is_the_last_span": true,
+        "rows": 1
+      },
+      "name": "trace 2 (10000 spans): the needle of the last span finds that span only",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "trace 2 (10000 spans): GET of the last span gives it byte for byte",
+      "ok": true
+    },
+    {
+      "detail": {
+        "distinct": 10000,
+        "rows": 10000
+      },
+      "name": "trace 2 (10000 spans): GET /v1/traces/{id}, when it completes, has every span once",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "trace 2 (10000 spans): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "answers": {
+          "OK": 30
+        }
+      },
+      "name": "trace 3 (30000 spans): every request accepted",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted": 43000,
+        "storage_spans": 43000
+      },
+      "name": "trace 3 (30000 spans): the store counts every accepted span after the commit",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 30000,
+        "distinct": 30000,
+        "duplicates": 0,
+        "foreign": 0,
+        "pages": 3,
+        "problem": null,
+        "rows": 30000
+      },
+      "name": "trace 3 (30000 spans): the span list walked to its end gives exactly every span once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 30000
+      },
+      "name": "trace 3 (30000 spans): POST /v1/count of the trace = its spans",
+      "ok": true
+    },
+    {
+      "detail": {
+        "is_the_last_span": true,
+        "rows": 1
+      },
+      "name": "trace 3 (30000 spans): the needle of the last span finds that span only",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "trace 3 (30000 spans): GET of the last span gives it byte for byte",
+      "ok": true
+    },
+    {
+      "detail": {
+        "distinct": 30000,
+        "rows": 30000
+      },
+      "name": "trace 3 (30000 spans): GET /v1/traces/{id}, when it completes, has every span once",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "trace 3 (30000 spans): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "answers": {
+          "OK": 100
+        }
+      },
+      "name": "trace 4 (100000 spans): every request accepted",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted": 143000,
+        "storage_spans": 143000
+      },
+      "name": "trace 4 (100000 spans): the store counts every accepted span after the commit",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 100000,
+        "distinct": 100000,
+        "duplicates": 0,
+        "foreign": 0,
+        "pages": 10,
+        "problem": null,
+        "rows": 100000
+      },
+      "name": "trace 4 (100000 spans): the span list walked to its end gives exactly every span once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 100000
+      },
+      "name": "trace 4 (100000 spans): POST /v1/count of the trace = its spans",
+      "ok": true
+    },
+    {
+      "detail": {
+        "is_the_last_span": true,
+        "rows": 1
+      },
+      "name": "trace 4 (100000 spans): the needle of the last span finds that span only",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "trace 4 (100000 spans): GET of the last span gives it byte for byte",
+      "ok": true
+    },
+    {
+      "detail": {
+        "distinct": 100000,
+        "rows": 100000
+      },
+      "name": "trace 4 (100000 spans): GET /v1/traces/{id}, when it completes, has every span once",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "trace 4 (100000 spans): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "acked_spans": 143000,
+        "acked_traces": 4,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 143000,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 569,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 143000,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "name": "every accepted span of every trace read back whole and once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 60,
+        "signal": null
+      },
+      "name": "the server stops cleanly (exit 0)",
+      "ok": true
+    }
+  ],
+  "command": "bigtrace",
+  "finished_at_ms": 1796479780815,
+  "format": 1,
+  "label": "answers only, busy machine: its times are not results",
+  "load1_at_end": 5.8369140625,
+  "load1_at_start": 7.04248046875,
+  "measured": {
+    "proto": "http",
+    "read_back": {
+      "acked_spans": 143000,
+      "acked_traces": 4,
+      "bad_lines": 0,
+      "changed_fields": {},
+      "changed_spans": 0,
+      "duplicate_spans": 0,
+      "export": 143000,
+      "first_changed": null,
+      "foreign_spans": 0,
+      "ids_outside_the_run": 0,
+      "missing_spans": 0,
+      "missing_traces": 0,
+      "ok": true,
+      "planted_wrong_at": null,
+      "read_ms": 569,
+      "refused_or_unsent_but_present": 0,
+      "spans_of_this_run_read": 143000,
+      "unknown_present_spans": 0,
+      "unknown_traces_partly_present": 0
+    },
+    "stop": {
+      "clean": true,
+      "code": 0,
+      "how": "SIGTERM",
+      "ms": 60,
+      "signal": null
+    },
+    "store_bytes_after": 88141271,
+    "traces": [
+      {
+        "answers": {
+          "OK": 3
+        },
+        "batch_spans": 1000,
+        "commit_wait_ms": 2783,
+        "read_ms": {
+          "count": 0.214875,
+          "get_last_span": 0.640791,
+          "needle_search": 0.277334,
+          "span_list_page_ms": {
+            "max": 29.394833,
+            "n": 1,
+            "p50": 29.394833,
+            "p90": 29.394833,
+            "p99": 29.394833
+          },
+          "span_list_pages": 1,
+          "span_list_walk": 30.395374999999998
+        },
+        "request_ms": {
+          "max": 25.6585,
+          "n": 3,
+          "p50": 15.350208,
+          "p90": 25.6585,
+          "p99": 25.6585
+        },
+        "requests_not_ok": 0,
+        "requests_ok": 3,
+        "server_cpu_s_total": 0.15409908333333333,
+        "server_cpu_s_write": 0.043772000000000005,
+        "server_peak_footprint_mb": 60.48492431640625,
+        "server_peak_footprint_since_start_mb": 67.85992431640625,
+        "span_bytes": 1000,
+        "spans": 3000,
+        "tries_again": 0,
+        "whole_trace": {
+          "bytes": 4607421,
+          "completed": true,
+          "ms": 13.806667,
+          "rows": 3000,
+          "server_footprint_before_mb": 62.26617431640625,
+          "server_peak_footprint_mb": 62.26617431640625,
+          "status": 200
+        },
+        "wire_bytes": 3738160,
+        "write_s": 0.055757458,
+        "write_spans_per_s": 53804.46145877023
+      },
+      {
+        "answers": {
+          "OK": 10
+        },
+        "batch_spans": 1000,
+        "commit_wait_ms": 2783,
+        "read_ms": {
+          "count": 0.194167,
+          "get_last_span": 0.4685,
+          "needle_search": 0.22575,
+          "span_list_page_ms": {
+            "max": 64.428334,
+            "n": 1,
+            "p50": 64.428334,
+            "p90": 64.428334,
+            "p99": 64.428334
+          },
+          "span_list_pages": 1,
+          "span_list_walk": 67.166792
+        },
+        "request_ms": {
+          "max": 23.670125,
+          "n": 10,
+          "p50": 15.291708,
+          "p90": 20.037958000000003,
+          "p99": 23.670125
+        },
+        "requests_not_ok": 0,
+        "requests_ok": 10,
+        "server_cpu_s_total": 0.5414611666666667,
+        "server_cpu_s_write": 0.33548066666666665,
+        "server_peak_footprint_mb": 94.46936798095703,
+        "server_peak_footprint_since_start_mb": 94.46936798095703,
+        "span_bytes": 1000,
+        "spans": 10000,
+        "tries_again": 0,
+        "whole_trace": {
+          "bytes": 15357446,
+          "completed": true,
+          "ms": 36.169,
+          "rows": 10000,
+          "server_footprint_before_mb": 69.43809509277344,
+          "server_peak_footprint_mb": 69.43809509277344,
+          "status": 200
+        },
+        "wire_bytes": 12460079,
+        "write_s": 0.183936042,
+        "write_spans_per_s": 54366.723841975465
+      },
+      {
+        "answers": {
+          "OK": 30
+        },
+        "batch_spans": 1000,
+        "commit_wait_ms": 2531,
+        "read_ms": {
+          "count": 0.165292,
+          "get_last_span": 0.221083,
+          "needle_search": 0.23875,
+          "span_list_page_ms": {
+            "max": 65.846583,
+            "n": 3,
+            "p50": 64.844375,
+            "p90": 65.846583,
+            "p99": 65.846583
+          },
+          "span_list_pages": 3,
+          "span_list_walk": 203.272583
+        },
+        "request_ms": {
+          "max": 13.824292,
+          "n": 30,
+          "p50": 9.8285,
+          "p90": 13.299458999999999,
+          "p99": 13.824292
+        },
+        "requests_not_ok": 0,
+        "requests_ok": 30,
+        "server_cpu_s_total": 1.3216402916666667,
+        "server_cpu_s_write": 0.8862827916666666,
+        "server_peak_footprint_mb": 135.5163116455078,
+        "server_peak_footprint_since_start_mb": 176.8132095336914,
+        "span_bytes": 1000,
+        "spans": 30000,
+        "tries_again": 0,
+        "whole_trace": {
+          "bytes": 46074385,
+          "completed": true,
+          "ms": 107.974917,
+          "rows": 30000,
+          "server_footprint_before_mb": 83.56316375732422,
+          "server_peak_footprint_mb": 114.67256164550781,
+          "status": 200
+        },
+        "wire_bytes": 37382097,
+        "write_s": 0.360279875,
+        "write_spans_per_s": 83268.59778110003
+      },
+      {
+        "answers": {
+          "OK": 100
+        },
+        "batch_spans": 1000,
+        "commit_wait_ms": 6850,
+        "read_ms": {
+          "count": 0.170208,
+          "get_last_span": 0.269709,
+          "needle_search": 0.429292,
+          "span_list_page_ms": {
+            "max": 67.867208,
+            "n": 10,
+            "p50": 65.64420799999999,
+            "p90": 67.246084,
+            "p99": 67.867208
+          },
+          "span_list_pages": 10,
+          "span_list_walk": 682.1572500000001
+        },
+        "request_ms": {
+          "max": 173.138959,
+          "n": 100,
+          "p50": 19.100709000000002,
+          "p90": 38.690333,
+          "p99": 64.178209
+        },
+        "requests_not_ok": 0,
+        "requests_ok": 100,
+        "server_cpu_s_total": 4.699628791666667,
+        "server_cpu_s_write": 2.13124,
+        "server_peak_footprint_mb": 498.8292694091797,
+        "server_peak_footprint_since_start_mb": 498.8292694091797,
+        "span_bytes": 1000,
+        "spans": 100000,
+        "tries_again": 0,
+        "whole_trace": {
+          "bytes": 153578450,
+          "completed": true,
+          "ms": 355.746583,
+          "rows": 100000,
+          "server_footprint_before_mb": 146.65711975097656,
+          "server_peak_footprint_mb": 498.8292694091797,
+          "status": 200
+        },
+        "wire_bytes": 124604510,
+        "write_s": 2.5427983750000003,
+        "write_spans_per_s": 39326.75157541737
+      }
+    ]
+  },
+  "pass": true,
+  "plant": "none",
+  "server_args": [
+    "--dir",
+    "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/rows/L8-bigtrace/work/store"
+  ],
+  "server_version": "magpie-server 0.1.0 (store format 14, GenAI mapping v2)",
+  "tool": "magpie-proof"
+}

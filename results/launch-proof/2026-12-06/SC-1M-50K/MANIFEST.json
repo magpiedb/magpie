@@ -1,0 +1,9 @@
+{
+  "row": "SC-1M-50K",
+  "status": "PASS",
+  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736",
+  "files": {
+    "scale.json": "84ed85b1782c7b35ab6d2b5befe10d159f660f20fe9056044f6e58a8e3713d2c",
+    "store-bytes.json": "2627f6224842fd4146cbdbb889a6d32518a7cad532e97863653195223c8ae3e2"
+  }
+}
