@@ -132,7 +132,7 @@ export function SpanTree({ rows, t0, t1, selected, onSelect, hits, query, more }
         {query ? (
           <span className="flex items-center gap-1.5">
             <span className="rounded-full bg-hit px-[5px] font-mono text-[10px] leading-3 font-semibold text-hit-ink">n</span>
-            Hits for “{query}”
+            Hits for <span className="min-w-0 break-words font-mono">{query}</span>
           </span>
         ) : null}
       </div>
