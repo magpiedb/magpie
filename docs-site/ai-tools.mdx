@@ -47,16 +47,18 @@ Your AI coding tool can read these docs directly, so it gives answers about Magp
 
 ## Add the Magpie skill to your agent
 
-The Magpie skill is in the GitHub repo. It tells an agent how to add Magpie tracing to a project, and how to query a running `magpie-server` to find why an agent run failed: a trace by its text, failed tool calls, one whole trace, token and cost sums.
+The Magpie skill tells an agent how to add Magpie tracing to a project, and how to query a running `magpie-server` to find why an agent run failed: a trace by its text, failed tool calls, one whole trace, token and cost sums.
 
-```bash
-npx skills add intojhanurag/magpie
-```
-
-These docs also serve a skill that the docs host makes from these pages:
+Add it from these docs:
 
 ```bash
 npx skills add https://docs.magpiedb.com
+```
+
+Or from the GitHub repo. Both give the same skill, `skills/magpie` in the repo.
+
+```bash
+npx skills add intojhanurag/magpie
 ```
 
 ## Ask about one page
