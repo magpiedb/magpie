@@ -30,9 +30,26 @@ fn openssl(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "openssl {args:?}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// Unix seconds -> the time form of `openssl x509 -not_before` (`YYYYMMDDHHMMSSZ`).
+/// Unix seconds -> the time form of `openssl ca -startdate` (`YYYYMMDDHHMMSSZ`).
 fn asn1(secs: i64) -> String {
     iso(secs * 1000).chars().filter(|c| c.is_ascii_digit() || *c == 'Z').collect()
+}
+
+/// Signs the request `csr` with the CA `ca` (`<ca>.pem`, `<ca>.key`) into `out`, with serial number `serial`, valid
+/// from `from` to `until` (Unix seconds), with the extensions of the file `ext`. `openssl ca -startdate/-enddate`,
+/// not `openssl x509 -not_before/-not_after`: `x509` has those only since OpenSSL 3.4, and the Linux runner of CI
+/// (Ubuntu 24.04) has OpenSSL 3.0, where all 5 tests of this file failed at the first certificate.
+#[allow(clippy::too_many_arguments)]
+fn sign(dir: &Path, csr: &str, ca: &str, serial: u32, from: i64, until: i64, ext: &str, out: &str) {
+    // `openssl ca` keeps a list of what it signed and the next serial number: a new list for each certificate.
+    let (conf, db, next) = (format!("{out}.ca.cnf"), format!("{out}.index"), format!("{out}.serial"));
+    std::fs::write(dir.join(&db), "").unwrap();
+    std::fs::write(dir.join(&next), format!("{serial:02X}\n")).unwrap();
+    std::fs::create_dir_all(dir.join("issued")).unwrap();
+    let text = format!("[ca]\ndefault_ca = test\n[test]\ndatabase = {db}\nserial = {next}\nnew_certs_dir = issued\ndefault_md = sha256\npolicy = any\nunique_subject = no\n[any]\ncommonName = supplied\n");
+    std::fs::write(dir.join(&conf), text).unwrap();
+    let (cert, key) = (format!("{ca}.pem"), format!("{ca}.key"));
+    openssl(dir, &["ca", "-batch", "-notext", "-config", &conf, "-cert", &cert, "-keyfile", &key, "-in", csr, "-startdate", &asn1(from), "-enddate", &asn1(until), "-extfile", ext, "-out", out]);
 }
 
 fn now() -> i64 {
@@ -48,7 +65,7 @@ fn cert(dir: &Path, name: &str, from: i64, until: i64) -> (PathBuf, PathBuf) {
     }
     let (key, csr, pem) = (format!("{name}.key"), format!("{name}.csr"), format!("{name}.pem"));
     openssl(dir, &["req", "-newkey", "rsa:2048", "-nodes", "-keyout", &key, "-out", &csr, "-subj", "/CN=localhost"]);
-    openssl(dir, &["x509", "-req", "-in", &csr, "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "1", "-not_before", &asn1(from), "-not_after", &asn1(until), "-extfile", "ext.cnf", "-out", &pem]);
+    sign(dir, &csr, "ca", 1, from, until, "ext.cnf", &pem);
     (dir.join(pem), dir.join(key))
 }
 
@@ -206,11 +223,11 @@ async fn an_expired_extra_certificate_is_a_warning_not_a_stop() {
     // One intermediate key, signed twice: by the new root (valid), and by the old root (expired 30 days ago).
     let old_end = now - 30 * day;
     openssl(d, &["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "int.key", "-out", "int.csr", "-subj", "/CN=magpie-test-intermediate"]);
-    openssl(d, &["x509", "-req", "-in", "int.csr", "-CA", "root.pem", "-CAkey", "root.key", "-set_serial", "2", "-not_before", &asn1(now - 400 * day), "-not_after", &asn1(now + 3000 * day), "-extfile", "ca.cnf", "-out", "int.pem"]);
-    openssl(d, &["x509", "-req", "-in", "int.csr", "-CA", "old.pem", "-CAkey", "old.key", "-set_serial", "3", "-not_before", &asn1(now - 400 * day), "-not_after", &asn1(old_end), "-extfile", "ca.cnf", "-out", "int-old.pem"]);
+    sign(d, "int.csr", "root", 2, now - 400 * day, now + 3000 * day, "ca.cnf", "int.pem");
+    sign(d, "int.csr", "old", 3, now - 400 * day, old_end, "ca.cnf", "int-old.pem");
     let leaf_end = now + 300 * day;
     openssl(d, &["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "leaf.key", "-out", "leaf.csr", "-subj", "/CN=localhost"]);
-    openssl(d, &["x509", "-req", "-in", "leaf.csr", "-CA", "int.pem", "-CAkey", "int.key", "-set_serial", "4", "-not_before", &asn1(now - day), "-not_after", &asn1(leaf_end), "-extfile", "leaf.cnf", "-out", "leaf.pem"]);
+    sign(d, "leaf.csr", "int", 4, now - day, leaf_end, "leaf.cnf", "leaf.pem");
     let read = |name: &str| std::fs::read_to_string(d.join(name)).unwrap();
     for (name, pem, client_ok, place) in [
         ("leaf, intermediate, expired copy", format!("{}{}{}", read("leaf.pem"), read("int.pem"), read("int-old.pem")), true, "certificate 3 of 3"),
