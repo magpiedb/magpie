@@ -89,13 +89,13 @@ class Pic:
 
 
 def overview():
-    p = Pic(1090, "Magpie: system design", "A trace store for AI agents. One engine, four ways to use it, one file format. Status: 5 Dec 2026.")
+    p = Pic(1090, "Magpie: system design", "A trace store for AI agents. One engine, four ways to use it, one file format. Status: 6 Dec 2026.")
     p.label(40, 150, "1   How apps use it")
     doors = [
         ("Rust app", "Uses the magpiedb crate inside its own process.", "built"),
         ("Node.js app", "Uses magpiedb from npm. Built and tested. Not published yet.", "partly"),
         ("Python app", "Uses magpiedb from PyPI. Built and tested. Not published yet.", "partly"),
-        ("Any app with OpenTelemetry", "Sends traces to magpie-server. Keys, TLS, a store per customer, imports, a web viewer.", "built"),
+        ("Any app with OpenTelemetry", "Sends traces to magpie-server. Keys, TLS, tenants, imports, a viewer, MCP for AI agents.", "built"),
     ]
     for i, (title, body, status) in enumerate(doors):
         x = 40 + i * 390
@@ -131,7 +131,7 @@ def overview():
 
 
 def engine():
-    p = Pic(1565, "Magpie: inside the engine", "What happens to a span from the write call to a query answer. Status: 5 Dec 2026.")
+    p = Pic(1565, "Magpie: inside the engine", "What happens to a span from the write call to a query answer. Status: 6 Dec 2026.")
     p.frame(40, 120, 470, 1040, "Write path")
     steps = [
         ("write / upsert / scores / delete", "The app or the server gives spans. upsert replaces a span. A delete removes all data of a user, a session or a filter."),
