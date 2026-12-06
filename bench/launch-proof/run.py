@@ -1672,6 +1672,11 @@ def tool_text(repo):
     return "\n".join(f.read_text(errors="replace") for d in ("stress/src", "bench/launch-proof/src") for f in sorted((repo / d).glob("*.rs")))
 
 
+# Keys whose long values our tools write from their own settings and numbers, never from data: bench/magpie's
+# `settings` and `durability_note` (bench/magpie/src/main.rs), cost.py's `md` and `formula` cells of a table.
+TOOL_NOTE_KEYS = {"settings", "durability_note", "md", "formula"}
+
+
 def private_hits(files, repo):
     """Text of a real data set in a result file: a needle of a real profile's truth.json, or a long string value
     that is not a literal of a tool's source."""
@@ -1697,7 +1702,7 @@ def private_hits(files, repo):
                 hits.append(f"{f}: a needle of a real data set")
         if f.suffix == ".json":
             for path, s in strings(js):
-                if len(s) > 400 and not s.startswith("/") and s not in src:
+                if len(s) > 400 and not s.startswith("/") and s not in src and path.rsplit("/", 1)[-1] not in TOOL_NOTE_KEYS:
                     hits.append(f"{f}: a long text at {path}")
     return hits
 

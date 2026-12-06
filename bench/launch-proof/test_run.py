@@ -660,6 +660,9 @@ class Publish(unittest.TestCase):
             self.assertTrue(run.private_hits([f], repo))
             run.write_json(f, {"profile": "small", "preview": "x" * 500})
             self.assertTrue(run.private_hits([f], repo))  # the long-text rule holds for every file
+            # the long notes of our tools (bench/magpie's settings, cost.py's cells) are not data text
+            run.write_json(f, {"settings": "y" * 500, "durability_note": "z" * 500, "tiers": [{"cells": {"1000": {"md": "m" * 500, "formula": "f" * 500}}}]})
+            self.assertEqual(run.private_hits([f], repo), [])
             run.write_json(f, {"preview": "x" * 500})
             self.assertTrue(run.private_hits([f], repo))
             note = "the note of a tool, " * 30
