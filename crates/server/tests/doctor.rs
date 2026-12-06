@@ -158,7 +158,7 @@ fn a_server_with_no_keys_passes_every_check() {
 
     // The delete of the report, as it is.
     let curl = t["delete"]["curl"].as_str().unwrap();
-    assert!(curl.starts_with(&format!("curl -s '{url}/v1/traces/delete' -H 'content-type: application/json'")) && curl.contains(trace), "{curl}");
+    assert!(curl.starts_with(&format!("curl -sS --noproxy '*' '{url}/v1/traces/delete' -H 'content-type: application/json'")) && curl.contains(trace), "{curl}");
     let (method, path) = (t["delete"]["method"].as_str().unwrap(), t["delete"]["path"].as_str().unwrap());
     let (status, body) = http(started.http, method, path, None, &t["delete"]["body"].to_string());
     assert_eq!(status, 200, "{body}");
@@ -167,7 +167,16 @@ fn a_server_with_no_keys_passes_every_check() {
     // The same for a person: short lines, the summary, how to delete.
     let (code, out, err) = run(&["--url", &url], &[]);
     assert_eq!(code, Some(0), "{out} {err}");
-    assert!(out.contains("PASS  server") && out.contains("PASS  query") && out.contains("All 5 checks passed.") && out.contains("To delete it:\n  curl -s "), "{out}");
+    assert!(out.contains("PASS  server") && out.contains("PASS  query") && out.contains("All 5 checks passed.") && out.contains("To delete it:\n  curl -sS --noproxy '*' "), "{out}");
+    // The printed delete command works with a proxy variable set (curl reads `http_proxy` also for a local address;
+    // re-check of the doctor, F1): it takes no proxy for a local server and shows an error (`-sS`).
+    let line = out.lines().skip_while(|l| !l.contains("To delete it:")).nth(1).unwrap().trim();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let proxy = format!("http://127.0.0.1:{closed}");
+    let ran = std::process::Command::new("sh").arg("-c").arg(line).env("http_proxy", &proxy).env("HTTP_PROXY", &proxy).env("ALL_PROXY", &proxy).output().unwrap();
+    let answer = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success(), "{line}: {answer} {}", String::from_utf8_lossy(&ran.stderr));
+    assert_eq!(serde_json::from_str::<Value>(&answer).unwrap()["tracesDeleted"], 1, "{line}: {answer}");
 
     // The gRPC port by mistake: the hint names the HTTP port.
     let (code, r, _) = doctor(&["--url", &format!("http://127.0.0.1:{}", started.grpc)], &[]);
@@ -301,7 +310,7 @@ fn a_server_with_tls_needs_its_ca() {
     let (code, r, _) = doctor(&["--url", &url, "--ca", d.join("ca.pem").to_str().unwrap()], &[]);
     assert_eq!(code, Some(0), "{r:#}");
     assert_eq!(statuses(&r), ALL_PASS);
-    assert!(r["testSpan"]["delete"]["curl"].as_str().unwrap().starts_with("curl -s --cacert '"));
+    assert!(r["testSpan"]["delete"]["curl"].as_str().unwrap().starts_with("curl -sS --noproxy '*' --cacert '"));
 
     let (code, r, _) = doctor(&["--url", &url], &[]);
     assert_eq!(code, Some(1));
