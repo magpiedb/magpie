@@ -586,7 +586,7 @@ docker build -t magpie-server .     # or: from the sources of this repo (some mi
 
 The image is Debian 13 slim with the server and `ca-certificates` (for `--s3` on an https endpoint), nothing else. The server runs as uid and gid 10001 (named `magpie`), not root. The image gives them as numbers, so Kubernetes with `runAsNonRoot: true` accepts it. A bind mount instead of a volume must be writable by uid 10001; in Kubernetes, give a new volume `securityContext: {fsGroup: 10001}` in the pod. The health check (`magpie-healthcheck`, every 30 s) asks `GET /healthz` on the HTTP port; it reads the server's `--http-addr` and `--tls-cert`, so it follows another port and TLS. The released image takes the binary of the release archive (`--build-arg BINARY=release`, `.github/workflows/server-release.yml`): it runs the same bytes as the download.
 
-The store is in the volume `/data`. In the container the server listens on `0.0.0.0` (else the published ports cannot reach it); `-p 127.0.0.1:...` keeps it on this machine. To accept traces from other machines, add API keys and TLS (`docker run ... magpie-server --auth keys --keys-file /data/keys.jsonl --tls-cert ... --tls-key ...`: arguments after the image name are added to the server's). With no keys the image's host check is on (section "Host names"): `localhost` and IP addresses pass, a service name must be given with `--allowed-host`. With keys there is no host check.
+The store is in the volume `/data`. In the container the server listens on `0.0.0.0` (else the published ports cannot reach it); `-p 127.0.0.1:...` keeps it on this machine. To accept traces from other machines, add API keys and TLS. Keep the key file and the certificate in a folder of their own, not in `/data` (a new store needs an empty folder): `docker run ... -v "$PWD/magpie-config:/config:ro" ghcr.io/magpiedb/magpie-server:0.1.0 --auth keys --keys-file /config/keys.jsonl --tls-cert /config/cert.pem --tls-key /config/key.pem` (arguments after the image name are added to the server's; on Linux, uid 10001 must be able to read the folder). Other subcommands need `--entrypoint magpie-server`, as the image's flags are for the server: `docker run --rm --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 keygen --rights read,write >> magpie-config/keys.jsonl`. With no keys the image's host check is on (section "Host names"): `localhost` and IP addresses pass, a service name must be given with `--allowed-host`. With keys there is no host check.
 
 Compose, with no keys (an app in the same file sends to the service name `magpie`):
 
@@ -598,6 +598,7 @@ services:
     ports: ["127.0.0.1:4318:4318", "127.0.0.1:4317:4317"]
     volumes: ["magpie-data:/data"]
   app:
+    build: .   # your app
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://magpie:4318
 volumes:
@@ -617,7 +618,7 @@ containers:
       httpGet: {path: /healthz, port: 4318}
 ```
 
-On a network that other people reach, use `--auth keys` and TLS instead. These two files were not run here (no Docker or Kubernetes on the test machine); the host rule they need is tested on the binary (`tests/hardening.rs`, `an_ip_address_passes_the_host_check_and_keys_turn_it_off`). The image runs as a user without rights, and stops cleanly on `docker stop` (SIGTERM: the store is closed).
+On a network that other people reach, use `--auth keys` and TLS instead. The Compose file was run on 2026-12-06 with the image 0.1.0 (Docker Desktop on macOS): an app in the same file reached `magpie` by its service name. The Kubernetes lines were not run (no cluster here); the host rule they need is tested on the binary (`tests/hardening.rs`, `an_ip_address_passes_the_host_check_and_keys_turn_it_off`). The image runs as a user without rights, and stops cleanly on `docker stop` (SIGTERM: the store is closed).
 
 ## A full disk
 

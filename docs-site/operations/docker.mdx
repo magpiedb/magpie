@@ -14,14 +14,21 @@ To build the same image from the sources (some minutes), run `docker build -t ma
 
 ## Open it to other machines
 
-Add API keys and TLS. Arguments after the image name are added to the server's flags:
+Add API keys and TLS. Keep the key file and the certificate in a folder of their own, not in `/data`: a new store needs an empty folder. Make the key with the image (`--entrypoint magpie-server`: the image's own flags would go to `keygen` too); the line for the key file goes to the file, the key itself to the terminal:
 
 ```sh
-docker run -p 4318:4318 -p 4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0 \
-  --auth keys --keys-file /data/keys.jsonl --tls-cert /data/cert.pem --tls-key /data/key.pem
+mkdir -p magpie-config
+docker run --rm --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 keygen --rights read,write >> magpie-config/keys.jsonl
 ```
 
-How to make the key file and the certificate: [Secure the server](/operations/keys-tls).
+Put `cert.pem` and `key.pem` in `magpie-config` too ([how to make them](/operations/keys-tls#turn-on-tls)). On Linux, uid 10001 must be able to read the folder: `sudo chown -R 10001:10001 magpie-config`. Then start the server. Arguments after the image name are added to the server's flags:
+
+```sh
+docker run -p 4318:4318 -p 4317:4317 -v magpie-data:/data -v "$PWD/magpie-config:/config:ro" ghcr.io/magpiedb/magpie-server:0.1.0 \
+  --auth keys --keys-file /config/keys.jsonl --tls-cert /config/cert.pem --tls-key /config/key.pem
+```
+
+Checked on 2026-12-06 with the image 0.1.0 (Docker Desktop on macOS): `curl --cacert ca.pem https://localhost:4318/v1/count` with the key answers `{"count":0}`, and `401` with no key. The same command, `doctor` included, works for every subcommand: `docker run --rm --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 doctor --url ...`.
 
 ## Give the service name
 
@@ -39,6 +46,7 @@ services:
     ports: ["127.0.0.1:4318:4318", "127.0.0.1:4317:4317"]
     volumes: ["magpie-data:/data"]
   app:
+    build: .   # your app
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://magpie:4318
 volumes:
@@ -63,7 +71,7 @@ The image gives its user as numbers (uid and gid 10001), so `runAsNonRoot: true`
   </Tab>
 </Tabs>
 
-These two files were not run (no Docker or Kubernetes on the test machine). The host rule they need is tested on the binary (`tests/hardening.rs`).
+The Compose file was run on 2026-12-06 with the image 0.1.0 (Docker Desktop on macOS): an app container in the same file reached `magpie` by its service name, and `magpie-server doctor` passed. The Kubernetes lines were not run (no cluster here). The host rule they need is tested on the binary (`tests/hardening.rs`).
 
 <Warning>
 On a network that other people reach, use `--auth keys` and TLS, not the host check alone.
