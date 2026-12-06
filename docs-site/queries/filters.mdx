@@ -1,0 +1,108 @@
+---
+title: "Filter spans"
+description: "Match spans by field, time, tag and attribute, and join filters with and, or and not."
+---
+
+A filter is a set of fields. Every field that you set must hold on the span. The examples use the [sample data](/queries/overview#the-sample-data).
+
+| field | matches |
+|---|---|
+| `text`, `errorText` | text (see [Find text](/queries/text-search)) |
+| `traceId`, `kind`, `model`, `userId`, `sessionId`, `name`, `service`, `environment`, `tag` | the exact value |
+| `hasError` | `true`: status `error`, or an error message |
+| `from`, `to` | the start time in ms: `from <= startedAt < to` |
+| `rootOnly` | `true`: spans with no parent |
+| `attributes` | exact values at attribute paths |
+| `and`, `or`, `not` | filters inside a filter (below) |
+
+Text, kind and time together:
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"text": {"words": "refund"}, "kind": "tool_call", "from": 3000}}'
+```
+
+```json
+{"count":1}
+```
+
+A time range. `to` is not in the range:
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"from": 2000, "to": 3000}}'
+```
+
+```json
+{"count":2}
+```
+
+Tag, service and environment:
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"tag": "beta", "service": "api", "environment": "prod"}}'
+```
+
+```json
+{"count":1}
+```
+
+## Attributes
+
+A dot is a step in the path. So `user.plan` matches the nested `{"user": {"plan": "pro"}}` and also the flat OpenTelemetry key `"user.plan"`. Resource attributes of OpenTelemetry are under `resource` (for example `resource.host.name`).
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"attributes": {"user.plan": "pro", "retries": 2}}}'
+```
+
+```json
+{"count":1}
+```
+
+## AND, OR, NOT
+
+`and: [filter]`: every one holds. `or: [filter]`: at least one holds. `not: filter`: it does not hold. They sit next to the other fields.
+
+Tool calls, or spans of the model `gpt-y`:
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"or": [{"kind": "tool_call"}, {"model": "gpt-y"}]}}'
+```
+
+```json
+{"count":3}
+```
+
+Spans that do not have the model `gpt-x`. A span with no model counts too: it does not have that value.
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"not": {"model": "gpt-x"}}}'
+```
+
+```json
+{"count":6}
+```
+
+Agent runs (of user `u2`, or with the word "refund") that are not named "chat":
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"kind": "agent_run", "or": [{"userId": "u2"}, {"text": {"words": "refund"}}], "not": {"name": "chat"}}}'
+```
+
+```json
+{"count":2}
+```
+
+Nested: (a tool call or a model call) and not (failed, or of the model `gpt-y`):
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"and": [{"or": [{"kind": "tool_call"}, {"kind": "model_generation"}]}, {"not": {"or": [{"hasError": true}, {"model": "gpt-y"}]}}]}}'
+```
+
+```json
+{"count":2}
+```
+
+A filter can be at most 32 levels deep. Each `and`, `or` and `not` is one level.
+
+<Card title="Questions about whole traces" icon="diagram-project" href="/queries/traces">
+  Match a trace by its spans, its root, its scores and its totals.
+</Card>

@@ -1,0 +1,108 @@
+---
+title: "Add up numbers"
+description: "Exact sums per group, top N, time series and percentiles with POST /v1/aggregate."
+---
+
+`POST /v1/aggregate`: the count of spans, and exact sums, per group.
+
+- `metrics`: `inputTokens`, `outputTokens`, `totalTokens`, `costNanos`, `durationMs`, `errorCount`, `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens`, `inputCostNanos`, `outputCostNanos`, `timeToFirstTokenMs`. `sums` come in the order of `metrics`.
+- `groupBy`: `"all"` (the default), `{"field": "model"}` (also `traceId`, `kind`, `userId`, `sessionId`, `name`, `tag`), `{"attribute": "user.plan"}`, or `{"time": {"bucketMs": 3600000}}`.
+- `filter`: a span filter, as in [Filter spans](/queries/filters).
+
+One group, every metric:
+
+```sh
+curl -s localhost:4318/v1/aggregate -d '{"groupBy": "all", "metrics": ["inputTokens", "outputTokens", "totalTokens", "costNanos", "durationMs"]}'
+```
+
+```json
+{"rows":[{"key":null,"count":7,"sums":[110,55,165,1600000,6300]}]}
+```
+
+Tokens per model. Spans with no model have the key `null`:
+
+```sh
+curl -s localhost:4318/v1/aggregate -d '{"groupBy": {"field": "model"}, "metrics": ["totalTokens"]}'
+```
+
+```json
+{"rows":[{"key":null,"count":5,"sums":[0]},{"key":"gpt-x","count":1,"sums":[150]},{"key":"gpt-y","count":1,"sums":[15]}]}
+```
+
+**Top N.** The user with the highest cost. `sort` by a sum (`{"sum": 0}` is the first metric), by `count`, or by a percentile; `"order": "asc"` turns it around:
+
+```sh
+curl -s localhost:4318/v1/aggregate -d '{"groupBy": {"field": "userId"}, "metrics": ["costNanos"], "sort": {"by": {"sum": 0}}, "limit": 1}'
+```
+
+```json
+{"rows":[{"key":"u1","count":5,"sums":[1500000]}]}
+```
+
+**By an attribute.** The key keeps its type (`"1"`, `1` and `true` are three groups):
+
+```sh
+curl -s localhost:4318/v1/aggregate -d '{"groupBy": {"attribute": "user.plan"}, "metrics": ["durationMs"]}'
+```
+
+```json
+{"rows":[{"key":null,"count":6,"sums":[6100]},{"key":"pro","count":1,"sums":[200]}]}
+```
+
+## Time series
+
+`{"time": {"bucketMs": ...}}` groups by time. Buckets start at the Unix epoch, so a bucket of a day is a UTC day. Only buckets with a span come back: a chart fills the others with zero. Root spans per second:
+
+```sh
+curl -s localhost:4318/v1/aggregate -d '{"filter": {"rootOnly": true}, "groupBy": {"time": {"bucketMs": 1000}}}'
+```
+
+```json
+{"rows":[{"key":1000,"count":1,"sums":[]},{"key":2000,"count":1,"sums":[]},{"key":3000,"count":1,"sums":[]}]}
+```
+
+**A series per value:** add `thenBy` (a field or an attribute). `key` is the bucket and `key2` the value. Cost per model per second:
+
+```sh
+curl -s localhost:4318/v1/aggregate -d '{"groupBy": {"time": {"bucketMs": 1000}}, "thenBy": {"field": "model"}, "metrics": ["costNanos"]}'
+```
+
+```json
+{"rows":[{"key":1000,"key2":null,"count":2,"sums":[0]},{"key":1000,"key2":"gpt-x","count":1,"sums":[1500000]},{"key":2000,"key2":null,"count":1,"sums":[0]},{"key":2000,"key2":"gpt-y","count":1,"sums":[100000]},{"key":3000,"key2":null,"count":2,"sums":[0]}]}
+```
+
+With `thenBy`, `sort` and `limit` choose whole series: `"sort": {"by": {"sum": 0}}, "limit": 10` gives the 10 values with the highest sum over all buckets, each with every bucket.
+
+## Percentiles
+
+`percentiles: [{"p": 95}]` is the 95th percentile of the duration. `of` picks another value (`costNanos`, `totalTokens`, `inputTokens`, `outputTokens`, `timeToFirstTokenMs`, ...). Exact by default (the nearest-rank rule). Spans with no value do not count: a span that has not ended has no duration.
+
+```sh
+curl -s localhost:4318/v1/aggregate -d '{"percentiles": [{"p": 0}, {"p": 33.3333}, {"p": 50}, {"p": 95}, {"p": 100}]}'
+```
+
+```json
+{"rows":[{"key":null,"count":7,"sums":[],"percentiles":[100,200,500,4000,4000]}]}
+```
+
+`"approx": true` uses a sketch: at most 1% off, and small memory for any number of spans.
+
+```sh
+curl -s localhost:4318/v1/aggregate -d '{"percentiles": [{"p": 50, "approx": true}, {"p": 99.9, "approx": true}]}'
+```
+
+```json
+{"rows":[{"key":null,"count":7,"sums":[],"percentiles":[500,4000]}]}
+```
+
+Percentiles of cost and of tokens, per kind. `null`: no span of the group has a cost.
+
+```sh
+curl -s localhost:4318/v1/aggregate -d '{"groupBy": {"field": "kind"}, "metrics": ["costNanos"], "percentiles": [{"p": 50, "of": "costNanos"}, {"p": 100, "of": "totalTokens"}, {"p": 50}]}'
+```
+
+```json
+{"rows":[{"key":"agent_run","count":3,"sums":[0],"percentiles":[null,0,1000]},{"key":"model_generation","count":2,"sums":[1600000],"percentiles":[100000,150,500]},{"key":"tool_call","count":2,"sums":[0],"percentiles":[null,0,100]}]}
+```
+
+How fast a sum is: a sum with a filter on `kind`, `model` and time only, grouped by kind, model or whole hours, reads saved sums per hour. Every other sum visits each matching span ([limits](/limits#queries)).

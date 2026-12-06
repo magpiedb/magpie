@@ -1,0 +1,92 @@
+---
+title: "Sessions and scores"
+description: "Find sessions (conversations) and write, read and add up scores for evals and feedback."
+---
+
+## Sessions
+
+A session is a conversation: the traces with one `sessionId`. Newest first, with sums and the first input and last output:
+
+```sh
+curl -s localhost:4318/v1/sessions/find -d '{}'
+```
+
+```json
+{"count":1,"sessions":[{"sessionId":"s1","userId":"u1","startedAt":1000,"endedAt":5000,"traceCount":1,"spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"firstTraceId":"t1","lastTraceId":"t1","firstInput":"please refund my order","lastOutput":"refund policy applies"}],"nextCursor":null}
+```
+
+The filter of `/v1/sessions/find` takes `userId`, `from` and `to` (the start of the session). One session with its traces, oldest first:
+
+```sh
+curl -s localhost:4318/v1/sessions/s1
+```
+
+```json
+{"session":{"sessionId":"s1","userId":"u1","startedAt":1000,"endedAt":5000,"traceCount":1,"spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"firstTraceId":"t1","lastTraceId":"t1","firstInput":"please refund my order","lastOutput":"refund policy applies"},"traces":[{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000}]}
+```
+
+## Scores (evals and feedback)
+
+A score is a number, a yes/no or a label on a trace, a span or a session. It can come long after the trace: from a person, an LLM judge or a test.
+
+Write one (`at`, the time of the score, is the time the server gets it when you leave it out):
+
+```sh
+curl -s localhost:4318/v1/scores -H 'content-type: application/json' -d '{"scores": [{"traceId": "t3", "name": "quality", "value": 0.9, "source": "llm-judge", "at": 4000}]}'
+```
+
+```json
+{"written":1}
+```
+
+The scores of a trace, by time:
+
+```sh
+curl -s localhost:4318/v1/traces/t1/scores
+```
+
+```json
+{"scores":[{"traceId":"t1","spanId":"m1","name":"hallucination","value":1.0,"label":null,"source":null,"comment":null,"at":2},{"traceId":"t1","spanId":null,"name":"quality","value":0.4,"label":null,"source":null,"comment":null,"at":3}]}
+```
+
+Traces by their scores (`anyScore` takes `name`, `min`, `max`, `label`, `source`):
+
+```sh
+curl -s localhost:4318/v1/traces/find -d '{"anyScore": [{"name": "quality", "label": "fail", "source": "human"}]}'
+```
+
+```json
+{"count":1,"traces":[{"traceId":"t2","rootSpanId":"r2","startedAt":2000,"endedAt":3000,"name":null,"userId":"u2","sessionId":null,"spanCount":2,"errorCount":0,"inputTokens":10,"outputTokens":5,"costNanos":100000}],"nextCursor":null}
+```
+
+**Sums of scores.** The average and the count per label of the scores with one name, per group. Per model of the trace:
+
+```sh
+curl -s localhost:4318/v1/scores/aggregate -d '{"score": {"name": "tone"}, "groupBy": {"traceField": "model"}}'
+```
+
+```json
+{"rows":[{"avg":null,"count":2,"key":null,"labels":{"polite":1,"rude":1}},{"avg":null,"count":1,"key":"gpt-y","labels":{"polite":1}}]}
+```
+
+The average of a yes/no score is the share of yes (here 3 of 5):
+
+```sh
+curl -s localhost:4318/v1/scores/aggregate -d '{"score": {"name": "helpful"}}'
+```
+
+```json
+{"rows":[{"key":null,"count":5,"avg":0.6,"labels":{}}]}
+```
+
+The average per day (of the score's own time):
+
+```sh
+curl -s localhost:4318/v1/scores/aggregate -d '{"score": {"name": "depth"}, "groupBy": {"time": {"bucketMs": 86400000}}}'
+```
+
+```json
+{"rows":[{"key":0,"count":1,"avg":0.5,"labels":{}},{"key":86400000,"count":2,"avg":0.5,"labels":{}}]}
+```
+
+To compare two experiments, run the same query twice with a `traces` filter, for example `"traces": {"root": {"attributes": {"experiment": "A"}}}` and then `"B"`. All fields: [the server reference, "Query API"](/reference/http-api#query-api) (the item "Scores for evals").

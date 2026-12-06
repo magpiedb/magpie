@@ -60,6 +60,7 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 | Node, Python, `testdata/` | `bindings/AGENTS.md` |
 | benchmarks, data sets, results | `bench/AGENTS.md` |
 | stress runs | `stress/AGENTS.md` |
+| the docs site, `skills/` | `docs-site/AGENTS.md` |
 
 ## Cross-area facts
 

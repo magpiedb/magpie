@@ -1,0 +1,51 @@
+---
+title: "Run Magpie for a company"
+sidebarTitle: "Overview"
+description: "How to turn on keys, TLS, tenants, retention, deletes, masking, backup, S3 and more in magpie-server."
+---
+
+This section is for the person who runs `magpie-server` for a team or for many customers. It shows how to turn on each part, with commands that were run on 2026-12-04 (macOS, the code of `main`). Every flag, with its default: [Server reference, "Run it"](/reference/server).
+
+You need `magpie-server` on your `PATH` ([Quickstart](/quickstart)), and `curl`. The commands in these pages run in an empty folder.
+
+{/* TODO: the source commands use $REPO (the folder of this repo) for scripts/send-trace.sh and testdata/query-examples.json. The source does not say how $REPO is set. Say it here once a decision is made. */}
+
+## The basics
+
+- **One store is one folder.** It holds every span, index and log. Back up the folder, and you back up the store ([Backup](/operations/backup-import#backup)).
+- **One writer per folder.** Only one process may write to a store at a time. A second one is refused. With many app instances, they all send to one server: that server is the writer.
+- **A write is searchable after the next commit.** The server commits every 0.5 s, and a commit takes some time too: 1.1 to 1.2 s in all on the test machine while other builds ran. The commands in these pages wait 2 s after a send.
+- **Stop it with SIGINT or SIGTERM** (Ctrl-C, `kill`, `docker stop`). The server waits for the requests in progress and closes the store. With the default `--durability disk`, a `kill -9` loses no accepted write either ([Durability](/operations/durability-upgrades#durability)).
+- **Health check:** `GET /healthz` answers `ok`. It needs no key.
+- **Containers:** from release 0.1.0 on, the image is `ghcr.io/intojhanurag/magpie-server` (amd64 and arm64; not published yet); the `Dockerfile` in the repo root builds it from the sources. The image runs as a user without rights and has a health check (`GET /healthz`). The Compose and Kubernetes files were not run here: [Server reference, "Docker"](/reference/server).
+
+## In this section
+
+<Columns cols={2}>
+  <Card title="API keys and TLS" icon="key" href="/operations/keys-tls">
+    Turn on keys. Turn on TLS. Use a proxy.
+  </Card>
+  <Card title="Tenants" icon="users" href="/operations/tenants">
+    One store per customer, from the API key.
+  </Card>
+  <Card title="Retention and deletes" icon="trash" href="/operations/data-lifecycle">
+    Drop old spans. Delete a user's data and purge.
+  </Card>
+  <Card title="Masking private data" icon="eye-slash" href="/operations/masking">
+    Replace private data before it is stored.
+  </Card>
+  <Card title="Import and backup" icon="box-archive" href="/operations/backup-import">
+    Load old traces. Back up and restore a store.
+  </Card>
+  <Card title="S3" icon="cloud" href="/operations/s3">
+    Keep the store in a bucket too. Read-only servers.
+  </Card>
+  <Card title="Durability and upgrades" icon="shield" href="/operations/durability-upgrades">
+    What a write survives. The store version.
+  </Card>
+  <Card title="Errors, memory and threads" icon="gauge" href="/operations/errors-memory">
+    What each error means. How much memory and how many threads.
+  </Card>
+</Columns>
+
+Also read [Security](/security) and [Limits](/limits) before you open the server to other machines.

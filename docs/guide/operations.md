@@ -457,7 +457,7 @@ magpie-server import --dir ./other-version --format magpie /dev/null 2>&1 | head
 ```
 
 ```text
-magpie-server import: cannot open store ./other-version: io: ./other-version/store.json: format version 12, and this build of magpiedb reads format version 13 only. An earlier build of Magpie wrote it, and this build does not read that format (there is no upgrade from a build before release 1). Export the store with the build that wrote it (`Store::export` and `Store::export_scores`, or POST /v1/export and /v1/export/scores of its server), and load the export into a new store with `magpie-server import`. Nothing was changed.. (A server on the same store must be stopped for an import.)
+magpie-server import: cannot open store ./other-version: io: ./other-version/store.json: format version 12, and this build of magpiedb reads format version 14 only. An earlier build of Magpie wrote it, and this build does not read that format (there is no upgrade from a build before release 1). Export the store with the build that wrote it (`Store::export` and `Store::export_scores`, or POST /v1/export and /v1/export/scores of its server), and load the export into a new store with `magpie-server import`. Nothing was changed.. (A server on the same store must be stopped for an import.)
 ```
 
 (The last sentence is a general note of the import; here no server runs.) A server, the Node package and the Python package refuse the store with the same message.

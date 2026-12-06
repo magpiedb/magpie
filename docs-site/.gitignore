@@ -1,0 +1,3 @@
+# Vale packages come from `vale sync` (see .vale.ini); only our own vocabulary is kept in git.
+.vale/styles/*
+!.vale/styles/config/

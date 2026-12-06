@@ -1,0 +1,94 @@
+---
+title: "Find text"
+description: "Search the input and output of spans with words, phrase, contains and prefix, and search error messages."
+---
+
+`text` looks in the `input` and the `output` of a span. There are four kinds. The examples use the [sample data](/queries/overview#the-sample-data).
+
+**`words`**: every word, in any order. The newest spans come first (`sort: "newest"` is the default).
+
+```sh
+curl -s localhost:4318/v1/search -d '{"filter": {"text": {"words": "refund"}}, "limit": 3}'
+```
+
+```json
+{"spans":[{"traceId":"t3","spanId":"tl3","startedAt":3100},{"traceId":"t3","spanId":"r3","startedAt":3000},{"traceId":"t2","spanId":"m2","startedAt":2100}],"nextCursor":"eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"}
+```
+
+**`phrase`**: the words next to each other, in this order. `m2` has "policy refund", so it is not found.
+
+```sh
+curl -s localhost:4318/v1/search -d '{"filter": {"text": {"phrase": "refund policy"}}, "limit": 10}'
+```
+
+```json
+{"spans":[{"traceId":"t1","spanId":"m1","startedAt":1100},{"traceId":"t1","spanId":"r1","startedAt":1000}],"nextCursor":null}
+```
+
+With `words`, each word can be in another place: `m2` is found too.
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"text": {"words": "refund policy"}}}'
+```
+
+```json
+{"count":3}
+```
+
+**`contains`**: a piece inside a word, like SQL `LIKE '%efun%'`. Upper and lower case are the same.
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"text": {"contains": "efun"}}}'
+```
+
+```json
+{"count":5}
+```
+
+With a space, the first piece is the end of a word and the last piece is the start of a word. `fund pol` is in "refund policy" (`r1`, `m1`), not in "policy refund" (`m2`):
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"text": {"contains": "fund pol"}}}'
+```
+
+```json
+{"count":2}
+```
+
+**`prefix`**: whole words, and the last word may go on. `look` finds "lookup":
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"text": {"prefix": "look"}}}'
+```
+
+```json
+{"count":2}
+```
+
+## Errors
+
+`text` does not look in the error message of a span. Use `errorText`, with the same four kinds. `tl1` failed with "timeout":
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"errorText": {"words": "timeout"}}}'
+```
+
+```json
+{"count":1}
+```
+
+## What a word is
+
+- Letters and digits with no space between them are found together, in their order: `e-mail` is `e` next to `mail`, and `user@example.com` is that address.
+- Thai, Lao, Khmer, Burmese and Korean have no spaces between words. Magpie finds a run of these characters as pairs of characters. Chinese and Japanese are found too.
+- A word of up to 255 bytes (a hash, an id) is found. A word of 256 bytes or more stays in the stored text, but no text search finds it.
+- Limits of `contains` and `prefix` (a short piece is slow; a piece that matches more than 16,384 words in one part of the store is refused): see [limits](/limits#text-search).
+
+<Columns cols={2}>
+  <Card title="Filter spans" icon="filter" href="/queries/filters">
+    Put text together with kind, time, tag and attributes.
+  </Card>
+  <Card title="Queries overview" icon="list" href="/queries/overview">
+    The sample data and the routes.
+  </Card>
+</Columns>

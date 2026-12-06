@@ -1,0 +1,110 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "Magpie",
+  "description": "Magpie is a trace store for AI agents: full-text search over prompts and replies, whole-trace queries and token and cost sums, in one Rust engine. A library for Rust, Node.js and Python, or one server that takes OpenTelemetry.",
+  "colors": {
+    "primary": "#8A5A00",
+    "light": "#FFE83A",
+    "dark": "#8A5A00"
+  },
+  "background": {
+    "color": {
+      "dark": "#0B0B0A"
+    }
+  },
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg",
+    "href": "https://magpiedb.com"
+  },
+  "favicon": "/favicon.svg",
+  "navbar": {
+    "links": [
+      { "type": "github", "href": "https://github.com/intojhanurag/magpie" }
+    ],
+    "primary": {
+      "type": "button",
+      "label": "Quick start",
+      "href": "/quickstart"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/intojhanurag/magpie",
+      "website": "https://magpiedb.com"
+    }
+  },
+  "contextual": {
+    "options": ["copy", "view", "chatgpt", "claude", "perplexity", "mcp", "cursor", "vscode"]
+  },
+  "markdown": {
+    "instructions": [
+      "Magpie is a trace store for AI agents, used as a library (crate `magpiedb`, npm `magpiedb`, PyPI `magpiedb`) or as `magpie-server`, which takes OpenTelemetry (OTLP over HTTP on 127.0.0.1:4318 and gRPC on 127.0.0.1:4317 by default).",
+      "Use only the commands, flags, routes and JSON shapes that these pages show. Do not guess a flag or a query field: if a page does not show it, say that the docs do not show it.",
+      "Packages and server binaries are not published yet: build from source, as the quick start shows. Check the status note on the introduction page before you suggest `cargo add`, `npm install` or `pip install`.",
+      "Only one process may write to a store folder at a time. For many apps, send traces to one `magpie-server`."
+    ]
+  },
+  "navigation": {
+    "groups": [
+      {
+        "group": "Get started",
+        "pages": ["index", "quickstart", "agent-setup", "library-or-server", "ai-tools"]
+      },
+      {
+        "group": "Send traces",
+        "pages": ["guides/opentelemetry"]
+      },
+      {
+        "group": "Libraries",
+        "pages": ["libraries/rust", "libraries/node", "libraries/python"]
+      },
+      {
+        "group": "Queries",
+        "pages": [
+          "queries/overview",
+          "queries/text-search",
+          "queries/filters",
+          "queries/traces",
+          "queries/sums",
+          "queries/sessions-scores",
+          "queries/read-export",
+          "queries/library"
+        ]
+      },
+      {
+        "group": "Run in production",
+        "pages": [
+          "operations/overview",
+          "operations/keys-tls",
+          "operations/tenants",
+          "operations/data-lifecycle",
+          "operations/masking",
+          "operations/backup-import",
+          "operations/s3",
+          "operations/durability-upgrades",
+          "operations/errors-memory",
+          "security",
+          "limits"
+        ]
+      },
+      {
+        "group": "Server reference",
+        "pages": [
+          "reference/server",
+          "reference/http-api",
+          "reference/tenants-and-keys",
+          "reference/server-s3",
+          "reference/viewer",
+          "reference/import",
+          "reference/mapping-cost-masking"
+        ]
+      },
+      {
+        "group": "Benchmarks",
+        "pages": ["benchmarks"]
+      }
+    ]
+  }
+}

@@ -1,0 +1,68 @@
+---
+title: "Use these docs with AI tools"
+description: "Give Claude, ChatGPT, Cursor or any coding agent the Magpie docs: an MCP server, llms.txt, a skill file and every page as Markdown."
+icon: "robot"
+---
+
+Your AI coding tool can read these docs directly, so it gives answers about Magpie that are current and correct. This site has four ways in.
+
+<Card title="Let an agent set up Magpie" icon="terminal" href="/agent-setup">
+  One prompt to copy into your coding agent. It builds `magpie-server`, adds the OpenTelemetry setup to your app and checks that a trace arrives.
+</Card>
+
+<Columns cols={2}>
+  <Card title="MCP server" icon="plug">
+    `https://docs.magpiedb.com/mcp`: lets an AI tool search and read these docs while it works.
+  </Card>
+  <Card title="llms.txt" icon="list">
+    `/llms.txt` lists every page with a short description. `/llms-full.txt` has all pages in one file.
+  </Card>
+  <Card title="skill.md" icon="wand-magic-sparkles">
+    `/skill.md` tells an agent what it can do with Magpie, what it needs, and the limits.
+  </Card>
+  <Card title="Markdown pages" icon="file-lines">
+    Add `.md` to the address of any page to get it as plain Markdown.
+  </Card>
+</Columns>
+
+## Connect the docs MCP server
+
+<Tabs>
+  <Tab title="Claude Code">
+    ```bash
+    claude mcp add --transport http magpie-docs https://docs.magpiedb.com/mcp
+    ```
+  </Tab>
+  <Tab title="Cursor and VS Code">
+    Open the menu at the top of any page and select **Connect to Cursor** or **Connect to VS Code**.
+  </Tab>
+  <Tab title="Other tools">
+    Add an MCP server of type HTTP with this address:
+
+    ```text
+    https://docs.magpiedb.com/mcp
+    ```
+  </Tab>
+</Tabs>
+
+## Add the Magpie skill to your agent
+
+The Magpie skill is in the GitHub repo. It tells an agent how to add Magpie tracing to a project, and how to query a running `magpie-server` to find why an agent run failed: a trace by its text, failed tool calls, one whole trace, token and cost sums.
+
+```bash
+npx skills add intojhanurag/magpie
+```
+
+These docs also serve a skill that the docs host makes from these pages:
+
+```bash
+npx skills add https://docs.magpiedb.com
+```
+
+## Ask about one page
+
+Every page has a menu at the top. It copies the page as Markdown, or opens it in ChatGPT or Claude with the page as context.
+
+<Note>
+These docs are the source for your AI tool. If an answer of a tool and a page of these docs do not agree, the page is right. Tell us on [GitHub](https://github.com/intojhanurag/magpie/issues) when a page is wrong.
+</Note>
