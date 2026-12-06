@@ -315,7 +315,13 @@ async fn mask_counts(State(srv): State<Server>, h: HeaderMap) -> Reply<Value> {
 async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Body) -> Reply<Value> {
     json_only(&h)?;
     srv.no_writes()?;
-    let place = srv.admission.enter().await?;
+    let place = match srv.admission.enter().await {
+        Ok(p) => p,
+        Err(f) => {
+            srv.drop_refused_body(&h, body); // BUSY: the client gets its 429, not a reset (`Server::drop_refused_body`)
+            return Err(f.into());
+        }
+    };
     let body = srv.body(&h, body).await?;
     // A score object costs about 1 KiB once read (a map with `at` put in it, then a `Score`): the memory first (D269).
     let cost = crate::budget::json(&body, 1024);

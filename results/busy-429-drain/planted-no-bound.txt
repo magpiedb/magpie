@@ -1,0 +1,14 @@
+# A planted bug: Server::drop_refused_body with no bound (u64::MAX, no length check). The test of HTTP must fail on phase 7 (over the limit).
+# Run once, release build, 2026-12-06; the good code was put back from a copy after it.
+
+    "one after another, 100 x 535008 bytes: {\"429\": 100}",
+    "128 clients at once, 256 x 535008 bytes: {\"429\": 256}",
+    "one kept connection, up to 20 x 535008 bytes: {\"429\": 20}",
+    "10 x 8560010 bytes: {\"429\": 10}",
+    "scores, 20 x 430012 bytes: {\"429\": 20}",
+    "expect: Ok(())",
+    "no length, 10 x 1070016 bytes in chunks: {\"429\": 10}",
+    "over the limit, 3 x 33554432 bytes: {\"429\": 3}",
+test a_busy_server_reads_a_refused_body_so_its_client_gets_the_429 ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.10s
+panicked at crates/server/tests/busy.rs:248:5:

@@ -186,7 +186,7 @@ impl Admission {
 pub(crate) async fn read_body(headers: &HeaderMap, body: axum::body::Body, max: usize, drain: Option<Drain>) -> Result<Bytes, Failure> {
     use tokio_stream::StreamExt;
     let too_large = || (StatusCode::PAYLOAD_TOO_LARGE, format!("body is larger than {max} bytes"));
-    let length = headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    let length = content_length(headers);
     let mut stream = body.into_data_stream();
     if let Some(n) = length.filter(|n| *n > max as u64) {
         // Nothing is read yet: the whole body, if it is over the limit by at most `bytes`.
@@ -209,13 +209,18 @@ pub(crate) async fn read_body(headers: &HeaderMap, body: axum::body::Body, max: 
     Ok(Bytes::from(buf))
 }
 
+fn content_length(headers: &HeaderMap) -> Option<u64> {
+    headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok())
+}
+
 /// The rest of an HTTP/1 body over the limit, read and dropped after the 413 is sent (D341). hyper reads no more of a
 /// body that nobody reads and closes the connection after the answer; the client, still sending, then gets a reset
 /// (`EPIPE`, `ECONNRESET`), and a client that reads the answer only after it has sent its whole body may never see the
 /// 413 (the launch proof's reqwest client: no answer in 3 of 13). So the rest is read in its own task, with no place and no
 /// copy: a body over the limit by at most `bytes` (a body that says it is longer is not read at all; one with no length
 /// is read for `bytes` more), within `time`. A request that asks `Expect: 100-continue` is not read: to read it would
-/// ask its client to send the body.
+/// ask its client to send the body. The body of a write refused with `429 BUSY` is read the same way
+/// (`Server::drop_refused_body`).
 #[derive(Clone, Copy)]
 pub(crate) struct Drain {
     pub(crate) bytes: u64,
@@ -325,6 +330,22 @@ impl Server {
         let late = || (StatusCode::REQUEST_TIMEOUT, format!("BODY_TIMEOUT: the body did not arrive within {t:?} (--body-timeout)"));
         let drain = Drain { bytes: DRAIN_BYTES.max(self.max_body as u64), time: t };
         tokio::time::timeout(t, read_body(headers, body, self.max_body, Some(drain))).await.unwrap_or_else(|_| Err(late()))
+    }
+
+    /// The body of a write refused before its body was read (`429 BUSY`, D263): read and dropped after the answer, in
+    /// its own task with no place (`Drain`; D (number at merge)). hyper reads no more of a body that nobody reads and
+    /// closes the connection after the answer, so a client still sending its body got a reset and often lost the 429
+    /// (the launch proof, 128 clients: 2,585 answers 429 and 797 exports with no answer). The 429 still comes at once,
+    /// and a refused body is never kept, decoded or written; what the server pays is the read of its bytes, bounded:
+    /// at most `--max-body-bytes` (a body that says it is longer is not read, and its connection closes as before),
+    /// within `--body-timeout`, on one of the `--max-connections` connections. A request with `Expect: 100-continue`
+    /// is not read: its client sends no body.
+    pub(crate) fn drop_refused_body(&self, headers: &HeaderMap, body: axum::body::Body) {
+        let max = self.max_body as u64;
+        if content_length(headers).is_some_and(|n| n > max) {
+            return;
+        }
+        Drain { bytes: max, time: self.body_timeout }.spawn(headers, body.into_data_stream(), max);
     }
 
     /// Every request (but `/healthz`) needs an API key from `keys`, and the key's tenant is the request's tenant.
@@ -601,7 +622,11 @@ async fn otlp_http(State(srv): State<Server>, req: axum::extract::Request) -> Re
     // The place first, then the body (D263). With keys, the key was checked before this handler (`auth::http`).
     let place = match srv.admission.enter().await {
         Ok(p) => p,
-        Err(f) => return otlp_error(json, f),
+        Err(f) => {
+            // BUSY: the 429 now, and the body is read and dropped, so its client gets the 429 and not a reset.
+            srv.drop_refused_body(&headers, body);
+            return otlp_error(json, f);
+        }
     };
     let (max, caps) = (srv.max_body, srv.caps);
     let body = match srv.body(&headers, body).await {

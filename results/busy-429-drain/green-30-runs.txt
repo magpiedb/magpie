@@ -1,0 +1,19 @@
+# tests/busy.rs with the fix (branch t3/busy-429-drain), release build, the same Mac, 2026-12-06: 30 runs in a row of the final test (20, then 10 after the last edit of comments), each run both tests.
+# Count of runs that printed each line (identical lines across runs are counted).
+
+ 30 runs: "10 x 8560010 bytes: {\"429\": 10}",
+ 30 runs: "128 clients at once, 256 x 535008 bytes: {\"429\": 256}",
+ 30 runs: "128 clients at once, 256 x 535008 bytes: {\"UNAVAILABLE BUSY\": 256}",
+ 30 runs: "expect: Ok(())",
+ 30 runs: "no length, 10 x 1070016 bytes in chunks: {\"429\": 10}",
+ 30 runs: "one after another, 100 x 535008 bytes: {\"429\": 100}",
+ 30 runs: "one connection, 10 x 8560010 bytes: {\"UNAVAILABLE BUSY\": 10}",
+ 30 runs: "one connection, 50 x 535008 bytes: {\"UNAVAILABLE BUSY\": 50}",
+ 30 runs: "one kept connection, up to 20 x 535008 bytes: {\"429\": 20}",
+ 11 runs: "over the limit, 3 x 33554432 bytes: {\"send failed (BrokenPipe), then the 429\": 1, \"send failed (ConnectionReset), then the 429\": 2}",
+  7 runs: "over the limit, 3 x 33554432 bytes: {\"send failed (BrokenPipe), then the 429\": 2, \"send failed (ConnectionReset), then the 429\": 1}",
+  3 runs: "over the limit, 3 x 33554432 bytes: {\"send failed (BrokenPipe), then the 429\": 3}",
+  9 runs: "over the limit, 3 x 33554432 bytes: {\"send failed (ConnectionReset), then the 429\": 3}",
+ 30 runs: "scores, 20 x 430012 bytes: {\"429\": 20}",
+
+runs: 30; results: {'ok. 2 passed; 0 failed': 30}

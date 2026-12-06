@@ -483,7 +483,7 @@ Every error of the API is `{"error": "message"}`. The message never quotes the r
 | `408` | | the body did not arrive within `--body-timeout` (60 s); OTLP over HTTP gets `503` with `Retry-After` instead, gRPC `DEADLINE_EXCEEDED` | |
 | `413` | `RESOURCE_EXHAUSTED` | too large: the body (64 MiB), the spans of one request (100,000), one list (10,000 items), or the memory of the decode | send smaller batches |
 | `415` | | a write without `Content-Type: application/json`, or an unknown OTLP content type | set the header |
-| `429` | `UNAVAILABLE` | 16 writes run and 64 wait: the server is busy (`Retry-After: 1`) | retry later (OTLP SDKs do) |
+| `429` | `UNAVAILABLE` | 16 writes run and 64 wait: the server is busy (`Retry-After: 1`). Over HTTP the server still reads the refused body to its end (at most `--max-body-bytes`, within `--body-timeout`) and drops it, so a client that sends its whole body before it reads gets the `429`, not a broken connection | retry later (OTLP SDKs do) |
 | `500` | | a bug | report it ([`SECURITY.md`](../../SECURITY.md) if it is a security problem) |
 | `503` | `UNAVAILABLE` | the store cannot write now (disk full, a tenant limit, the thread limit: `THREADS`), a slow OTLP body, or an S3 writer that was fenced. Over HTTP with `Retry-After: 1` | retry later (OTLP SDKs do) |
 

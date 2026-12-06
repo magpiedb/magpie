@@ -1,0 +1,95 @@
+# tests/busy.rs on main cacf9eea with only the test added (the fix taken out), release build, macOS 26, one Mac (Apple M5), 2026-12-06 after 08:04 IST.
+# A refused write passes only as "429": its whole body sent, then 429 + Retry-After: 1 + BUSY read. "send failed (...), then the 429": the client's send got a reset; this Mac's kernel still gave the 429 to a read after it, a client that stops at the failed send has no answer.
+# Lines with "UNAVAILABLE BUSY" are the gRPC test (it passes on main).
+
+## The final test (server with --max-body-bytes 16777216), 3 runs
+### run 1
+    "one connection, 50 x 535008 bytes: {\"UNAVAILABLE BUSY\": 50}",
+    "one connection, 10 x 8560010 bytes: {\"UNAVAILABLE BUSY\": 10}",
+    "128 clients at once, 256 x 535008 bytes: {\"UNAVAILABLE BUSY\": 256}",
+test a_busy_server_answers_a_grpc_export_with_unavailable ... ok
+    "one after another, 100 x 535008 bytes: {\"429\": 66, \"send failed (BrokenPipe), then the 429\": 12, \"send failed (ConnectionReset), then the 429\": 22}",
+    "128 clients at once, 256 x 535008 bytes: {\"429\": 7, \"send failed (BrokenPipe), then the 429\": 178, \"send failed (ConnectionReset), then the 429\": 71}",
+    "one kept connection, up to 20 x 535008 bytes: {\"429\": 1, \"send failed (BrokenPipe), then no answer (ConnectionReset after 0 bytes)\": 1}",
+    "10 x 8560010 bytes: {\"send failed (BrokenPipe), then the 429\": 8, \"send failed (ConnectionReset), then the 429\": 2}",
+    "scores, 20 x 430012 bytes: {\"429\": 20}",
+    "expect: Ok(())",
+    "no length, 10 x 1070016 bytes in chunks: {\"send failed (ConnectionReset), then the 429\": 10}",
+    "over the limit, 3 x 33554432 bytes: {\"send failed (ConnectionReset), then the 429\": 3}",
+test a_busy_server_reads_a_refused_body_so_its_client_gets_the_429 ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.46s
+
+### run 2
+    "one connection, 50 x 535008 bytes: {\"UNAVAILABLE BUSY\": 50}",
+    "one connection, 10 x 8560010 bytes: {\"UNAVAILABLE BUSY\": 10}",
+    "128 clients at once, 256 x 535008 bytes: {\"UNAVAILABLE BUSY\": 256}",
+test a_busy_server_answers_a_grpc_export_with_unavailable ... ok
+    "one after another, 100 x 535008 bytes: {\"429\": 82, \"send failed (BrokenPipe), then the 429\": 4, \"send failed (ConnectionReset), then the 429\": 14}",
+    "128 clients at once, 256 x 535008 bytes: {\"429\": 1, \"send failed (BrokenPipe), then the 429\": 158, \"send failed (ConnectionReset), then the 429\": 97}",
+    "one kept connection, up to 20 x 535008 bytes: {\"429\": 1, \"send failed (BrokenPipe), then no answer (ConnectionReset after 0 bytes)\": 1}",
+    "10 x 8560010 bytes: {\"send failed (BrokenPipe), then the 429\": 10}",
+    "scores, 20 x 430012 bytes: {\"429\": 19, \"send failed (BrokenPipe), then the 429\": 1}",
+    "expect: Ok(())",
+    "no length, 10 x 1070016 bytes in chunks: {\"429\": 2, \"send failed (BrokenPipe), then the 429\": 8}",
+    "over the limit, 3 x 33554432 bytes: {\"send failed (BrokenPipe), then the 429\": 3}",
+test a_busy_server_reads_a_refused_body_so_its_client_gets_the_429 ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.51s
+
+### run 3
+    "one connection, 50 x 535008 bytes: {\"UNAVAILABLE BUSY\": 50}",
+    "one connection, 10 x 8560010 bytes: {\"UNAVAILABLE BUSY\": 10}",
+    "128 clients at once, 256 x 535008 bytes: {\"UNAVAILABLE BUSY\": 256}",
+test a_busy_server_answers_a_grpc_export_with_unavailable ... ok
+    "one after another, 100 x 535008 bytes: {\"429\": 64, \"send failed (BrokenPipe), then the 429\": 8, \"send failed (ConnectionReset), then the 429\": 28}",
+    "128 clients at once, 256 x 535008 bytes: {\"429\": 6, \"send failed (BrokenPipe), then the 429\": 148, \"send failed (ConnectionReset), then the 429\": 102}",
+    "one kept connection, up to 20 x 535008 bytes: {\"send failed (ConnectionReset), then the 429\": 1}",
+    "10 x 8560010 bytes: {\"send failed (BrokenPipe), then the 429\": 4, \"send failed (ConnectionReset), then the 429\": 6}",
+    "scores, 20 x 430012 bytes: {\"429\": 20}",
+    "expect: Ok(())",
+    "no length, 10 x 1070016 bytes in chunks: {\"send failed (ConnectionReset), then the 429\": 10}",
+    "over the limit, 3 x 33554432 bytes: {\"send failed (ConnectionReset), then the 429\": 3}",
+test a_busy_server_reads_a_refused_body_so_its_client_gets_the_429 ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.18s
+
+## The first version of the test (the same phases 1 to 5, the server's default body limit), 3 runs
+### run 1
+    "one connection, 50 x 535008 bytes: {\"UNAVAILABLE BUSY\": 50}",
+    "one connection, 10 x 8560010 bytes: {\"UNAVAILABLE BUSY\": 10}",
+    "128 clients at once, 256 x 535008 bytes: {\"UNAVAILABLE BUSY\": 256}",
+test a_busy_server_answers_a_grpc_export_with_unavailable ... ok
+    "one after another, 100 x 535008 bytes: {\"429\": 24, \"send failed (BrokenPipe), then the 429\": 18, \"send failed (ConnectionReset), then the 429\": 58}",
+    "128 clients at once, 256 x 535008 bytes: {\"429\": 5, \"send failed (BrokenPipe), then the 429\": 175, \"send failed (ConnectionReset), then the 429\": 76}",
+    "one kept connection, up to 20 x 535008 bytes: {\"429\": 1, \"send failed (BrokenPipe), then no answer (ConnectionReset after 0 bytes)\": 1}",
+    "10 x 8560010 bytes: {\"send failed (ConnectionReset), then the 429\": 10}",
+    "scores, 20 x 430012 bytes: {\"429\": 17, \"send failed (ConnectionReset), then the 429\": 3}",
+    "expect: Ok(())",
+test a_busy_server_reads_a_refused_body_so_its_client_gets_the_429 ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.63s
+
+### run 2
+    "one connection, 50 x 535008 bytes: {\"UNAVAILABLE BUSY\": 50}",
+    "one connection, 10 x 8560010 bytes: {\"UNAVAILABLE BUSY\": 10}",
+    "128 clients at once, 256 x 535008 bytes: {\"UNAVAILABLE BUSY\": 256}",
+test a_busy_server_answers_a_grpc_export_with_unavailable ... ok
+    "one after another, 100 x 535008 bytes: {\"429\": 26, \"send failed (BrokenPipe), then the 429\": 20, \"send failed (ConnectionReset), then the 429\": 54}",
+    "128 clients at once, 256 x 535008 bytes: {\"429\": 1, \"send failed (BrokenPipe), then the 429\": 140, \"send failed (ConnectionReset), then the 429\": 115}",
+    "one kept connection, up to 20 x 535008 bytes: {\"429\": 1, \"send failed (ConnectionReset), then no answer (ConnectionReset after 0 bytes)\": 1}",
+    "10 x 8560010 bytes: {\"send failed (BrokenPipe), then the 429\": 1, \"send failed (ConnectionReset), then the 429\": 9}",
+    "scores, 20 x 430012 bytes: {\"429\": 17, \"send failed (ConnectionReset), then the 429\": 3}",
+    "expect: Ok(())",
+test a_busy_server_reads_a_refused_body_so_its_client_gets_the_429 ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.61s
+
+### run 3
+    "one connection, 50 x 535008 bytes: {\"UNAVAILABLE BUSY\": 50}",
+    "one connection, 10 x 8560010 bytes: {\"UNAVAILABLE BUSY\": 10}",
+    "128 clients at once, 256 x 535008 bytes: {\"UNAVAILABLE BUSY\": 256}",
+test a_busy_server_answers_a_grpc_export_with_unavailable ... ok
+    "one after another, 100 x 535008 bytes: {\"429\": 9, \"send failed (BrokenPipe), then the 429\": 30, \"send failed (ConnectionReset), then the 429\": 61}",
+    "128 clients at once, 256 x 535008 bytes: {\"429\": 5, \"send failed (BrokenPipe), then the 429\": 192, \"send failed (ConnectionReset), then the 429\": 59}",
+    "one kept connection, up to 20 x 535008 bytes: {\"429\": 1, \"send failed (BrokenPipe), then no answer (ConnectionReset after 0 bytes)\": 1}",
+    "10 x 8560010 bytes: {\"send failed (BrokenPipe), then the 429\": 1, \"send failed (ConnectionReset), then the 429\": 9}",
+    "scores, 20 x 430012 bytes: {\"429\": 14, \"send failed (ConnectionReset), then the 429\": 6}",
+    "expect: Ok(())",
+test a_busy_server_reads_a_refused_body_so_its_client_gets_the_429 ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.36s
