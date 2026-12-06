@@ -37,8 +37,9 @@ fn asn1(secs: i64) -> String {
 
 /// Signs the request `csr` with the CA `ca` (`<ca>.pem`, `<ca>.key`) into `out`, with serial number `serial`, valid
 /// from `from` to `until` (Unix seconds), with the extensions of the file `ext`. `openssl ca -startdate/-enddate`,
-/// not `openssl x509 -not_before/-not_after`: `x509` has those only since OpenSSL 3.4, and the Linux runner of CI
-/// (Ubuntu 24.04) has OpenSSL 3.0, where all 5 tests of this file failed at the first certificate.
+/// not `openssl x509 -not_before/-not_after`: `x509` has those only since OpenSSL 3.4, and on Ubuntu 24.04 (OpenSSL
+/// 3.0.13) all 5 tests of this file failed at the first certificate (2026-12-06; the CI runner, image ubuntu-26.04,
+/// has OpenSSL 3.5.5).
 #[allow(clippy::too_many_arguments)]
 fn sign(dir: &Path, csr: &str, ca: &str, serial: u32, from: i64, until: i64, ext: &str, out: &str) {
     // `openssl ca` keeps a list of what it signed and the next serial number: a new list for each certificate.
