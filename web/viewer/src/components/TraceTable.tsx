@@ -2,13 +2,15 @@
 // of the search (marked yellow), the model, tokens, cost, and the duration with a bar. Used by the trace list and
 // by a session.
 
+import { useMemo } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { m } from 'motion/react';
-import { api } from '../lib/api';
+import { api, enc } from '../lib/api';
 import { dash, dateTime, int, nanos, started, took } from '../lib/format';
 import { firstMatch } from '../lib/highlight';
-import type { GroupRow, TraceRef } from '../lib/types';
+import { textFilter } from '../lib/search';
+import type { GroupRow, Span, SpanList, TraceRef } from '../lib/types';
 import { Highlight } from './ui';
 
 /** The fixed columns (px): dot, started, model, tokens, cost, duration. */
@@ -64,16 +66,61 @@ function Models({ traceId }: { traceId: string }) {
 }
 
 /**
- * One trace. `re`: the search, to mark its first match in the preview. `scale`: the duration of a full bar (the
+ * The first span of a trace (oldest first) whose text matches the search, read whole: for a row whose own input and
+ * output do not show the match, so the row can show where it is (D-ui-11). Two requests per such row, cached; the
+ * span shares its cache with the trace page, so opening the trace reads it again for free.
+ */
+function useFirstHit(traceId: string, q: string | undefined, enabled: boolean) {
+  const tf = enabled && q ? textFilter(q) : null;
+  const hit = useQuery({
+    queryKey: ['first-hit', traceId, q],
+    queryFn: ({ signal }) => api<SpanList>('/v1/search', { filter: { ...tf, traceId }, sort: 'oldest', limit: 1 }, signal),
+    enabled: !!tf,
+    staleTime: 30_000,
+  });
+  const id = tf ? (hit.data?.spans[0]?.spanId ?? null) : null;
+  const span = useQuery({
+    queryKey: ['span', traceId, id],
+    queryFn: ({ signal }) => api<Span>(`/v1/traces/${enc(traceId)}/spans/${enc(id!)}`, undefined, signal),
+    enabled: !!id,
+    staleTime: 30_000,
+  });
+  return id ? span.data : undefined;
+}
+
+/** The most characters of a step's text a row shows: as the trace's own preview (`previewChars` 300). */
+const SHOWN = 300;
+
+/** The first mark in a step's input, else its output, cut to SHOWN characters; null when the text has none. */
+function stepMatch(span: Span, re: RegExp | null) {
+  for (const text of [span.input ?? '', span.output ?? '']) {
+    const m = firstMatch(text, re);
+    if (!m.hits.length) continue;
+    if (m.text.length <= SHOWN) return m;
+    return { ...m, text: m.text.slice(0, SHOWN) + '…', hits: m.hits.filter(([, end]) => end <= SHOWN) };
+  }
+  return null;
+}
+
+/**
+ * One trace. `re`: the search, to mark its first match in the preview. `deep`: may ask for the first matching step
+ * when the preview has no mark (false while the list still shows the rows of the previous search). `scale`: the duration of a full bar (the
  * slow 1 in 20 of the list; a longer trace has a full bar).
  */
-export function TraceRow({ t, re, scale, search, index = 0 }: { t: TraceRef; re: RegExp | null; scale: number; search?: string; index?: number }) {
+export function TraceRow({ t, re, scale, search, index = 0, deep: findDeep = false }: { t: TraceRef; re: RegExp | null; scale: number; search?: string; index?: number; deep?: boolean }) {
   const failed = t.errorCount > 0;
   const input = firstMatch(t.inputPreview ?? '', re);
   const output = firstMatch(t.outputPreview ?? '', re);
   // The line with the first hit: the input when it has one, else the output, else the input.
-  const shown = input.hits.length || !output.hits.length ? (input.text ? input : output) : output;
-  const role = shown === input ? (input.role ?? 'input') : (output.role ?? 'output');
+  let shown = input.hits.length || !output.hits.length ? (input.text ? input : output) : output;
+  let role = shown === input ? (input.role ?? 'input') : (output.role ?? 'output');
+  // The match is in a deeper step: show that step's name and the words around the match (D-ui-11).
+  const deep = useFirstHit(t.traceId, search, findDeep && !!re && !input.hits.length && !output.hits.length);
+  const d = useMemo(() => (deep ? stepMatch(deep, re) : null), [deep, re]);
+  if (deep && d) {
+    shown = d;
+    role = deep.name || deep.kind || 'step';
+  }
   const ms = t.endedAt != null ? t.endedAt - t.startedAt : null;
   const fill = ms == null ? 0 : Math.min(1, ms / Math.max(1, scale));
   return (
@@ -102,7 +149,7 @@ export function TraceRow({ t, re, scale, search, index = 0 }: { t: TraceRef; re:
           </span>
           {shown.text ? (
             <span className="truncate text-[13px] leading-4 whitespace-pre text-muted" data-testid="trace-match">
-              {role}
+              <span className="inline-block max-w-[45%] truncate align-bottom">{role}</span>
               {'  ›  '}
               <span className="[&_mark]:text-hit-ink [&>span]:text-muted">
                 <Highlight text={shown.text} rs={shown.hits} />

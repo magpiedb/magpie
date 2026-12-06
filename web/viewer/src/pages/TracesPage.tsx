@@ -179,7 +179,7 @@ export function TracesPage() {
           ) : null}
           <TraceHead />
           {traces.length ? (
-            traces.map((t, i) => <TraceRow key={t.traceId} t={t} re={re} scale={scale} search={search.q} index={i % PAGE} />)
+            traces.map((t, i) => <TraceRow key={t.traceId} t={t} re={re} scale={scale} search={search.q} index={i % PAGE} deep={!old} />)
           ) : (
             <p className="border-b border-line px-1 py-6 text-[13px] text-muted">No trace matches.</p>
           )}
