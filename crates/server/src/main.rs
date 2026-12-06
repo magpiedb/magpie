@@ -1125,7 +1125,7 @@ async fn main() -> ExitCode {
     };
     let grpc_run = async {
         // Our own HTTP/2 connections (D270, `serve::grpc`): a graceful age, and a deadline for the first request.
-        let router = tonic::service::Routes::new(grpc_srv.grpc()).prepare().into_axum_router();
+        let router = grpc_srv.grpc_routes().prepare().into_axum_router();
         let r = match grpc_tls {
             None => {
                 serve::grpc(serve::Capped::new(grpc, a.max_connections), router, a.header_timeout, a.grpc_max_age, stopped()).await;

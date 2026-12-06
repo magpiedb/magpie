@@ -60,6 +60,12 @@ pub fn check_id(id: &str) -> Result<(), String> {
     }
 }
 
+/// `check_id` for the tenant of a request: a 400 that never names the id, which can be a header of a client (`--auth
+/// trusted-header`; D267).
+pub(crate) fn check_header(id: &str) -> Result<(), Failure> {
+    check_id(id).map_err(|_| (StatusCode::BAD_REQUEST, format!("{TENANT_HEADER} is not a tenant id: 1 to {MAX_ID} characters of a-z, 0-9, _ and -")))
+}
+
 fn unavailable(m: String) -> Failure {
     (StatusCode::SERVICE_UNAVAILABLE, m)
 }
@@ -75,8 +81,7 @@ impl Tenants {
     /// The tenant's store, opened if needed. `create`: make the store if the tenant has none (writes). Without it, a
     /// tenant with no store is a 404, and no folder is made (reads).
     pub(crate) fn get(&self, id: &str, create: bool) -> Result<Arc<Store>, Failure> {
-        // Never the id: it can be a header of a client (`--auth trusted-header`; D267).
-        check_id(id).map_err(|_| (StatusCode::BAD_REQUEST, format!("{TENANT_HEADER} is not a tenant id: 1 to {MAX_ID} characters of a-z, 0-9, _ and -")))?;
+        check_header(id)?;
         let mut open = self.open.lock().unwrap();
         // A store whose writer failed holds writes that were answered OK and that no query shows (they are in its
         // write log): it must be opened again, and that needs every request to let go of it. Under steady load

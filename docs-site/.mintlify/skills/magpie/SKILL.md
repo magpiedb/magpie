@@ -99,7 +99,7 @@ curl -s localhost:4318/v1/traces/5b8efff798038103d269b633813fc60c/spans/eee19b7e
 ```
 
 ```json
-{"traceId":"5b8efff798038103d269b633813fc60c","spanId":"eee19b7ec3c1b175","parentSpanId":"eee19b7ec3c1b174","name":"execute_tool lookup_order","kind":"tool_call","model":null,"userId":null,"sessionId":null,"service":"support-bot","environment":null,"tags":[],"startedAt":1764500000500,"endedAt":1764500001000,"inputTokens":0,"outputTokens":0,"cost":null,"status":"error","error":"order service timeout","input":"order: 4411","output":"","attributes":{"gen_ai.operation.name":"execute_tool","magpie.mapping":2},"events":null}
+{"traceId":"5b8efff798038103d269b633813fc60c","spanId":"eee19b7ec3c1b175","parentSpanId":"eee19b7ec3c1b174","name":"execute_tool lookup_order","kind":"tool_call","model":null,"userId":null,"sessionId":null,"service":"support-bot","environment":null,"tags":[],"startedAt":1764500000500,"endedAt":1764500001000,"inputTokens":0,"outputTokens":0,"cost":null,"status":"error","error":"order service timeout","input":"order: 4411","output":"","attributes":{"gen_ai.operation.name":"execute_tool","magpie.mapping":3},"events":null}
 ```
 
 `GET /v1/traces/<traceId>` returns every span with its text in one answer. Use it only for a short trace: a trace of an agent that ran for hours can be hundreds of MB.

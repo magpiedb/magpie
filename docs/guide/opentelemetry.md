@@ -13,6 +13,8 @@ Start a server first ([quick-start.md](quick-start.md)).
 
 These are the standard OTLP ports. Change them with `--http-addr` and `--grpc-addr`.
 
+Magpie stores traces only. Metrics and logs sent to the same address (`/v1/metrics`, `/v1/logs`, or gRPC) get `200` and are not stored: see "What the server answers".
+
 ## Point your app at Magpie
 
 Most OpenTelemetry SDKs read these environment variables. No code change is needed:
@@ -97,7 +99,11 @@ Call `provider.shutdown()` (or `force_flush()`) before a short script ends. Else
 
 ## From an agent framework
 
-The setups for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and LangGraph, and Mastra are in [`crates/server/README.md`, "From an agent framework"](../../crates/server/README.md#from-an-agent-framework). They come from each project's docs. The Vercel AI SDK and LangChain setups were run against Magpie with a fake model. The OpenAI Agents SDK and Mastra setups are not tested.
+The setups for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and LangGraph, LlamaIndex, Mastra, and Claude Code with the Claude Agent SDK are in [`crates/server/README.md`, "From an agent framework"](../../crates/server/README.md#from-an-agent-framework). They come from each project's docs. The Vercel AI SDK, LangChain and LangGraph, and LlamaIndex setups were run against Magpie with a fake model. The OpenAI Agents SDK, Mastra and Claude Code setups are not tested.
+
+- **LangChain and LangGraph**: before a short script ends, call `wait_for_all_tracers()` (from `langchain_core.tracers.langchain`) and then `provider.force_flush()`. LangSmith makes the spans in a thread of its own after the run. Without the wait, `force_flush()` and then `shutdown()` stored no span in 3 of 3 runs.
+- **LlamaIndex**: two ways are tested. The OpenInference instrumentation (`openinference-instrumentation-llama-index`) gives the text, the kind of each span, the model and the tokens. LlamaIndex's own `llama-index-observability-otel` gives the text only.
+- **Claude Code and the Claude Agent SDK**: set `OTEL_LOG_USER_PROMPTS=1`. Without it, Claude Code sends the prompt as `<REDACTED>`, and a search does not find it.
 
 `magpie-server setup --dir <the folder of your app>` reads its `package.json`, `pyproject.toml`, `requirements.txt` or `Cargo.toml`, and prints the setup of its framework from that list (or the variables above), with whether it was tested. It changes no file. Then `magpie-server doctor` checks the server: [`crates/server/README.md`, "Check and set up from the terminal"](../../crates/server/README.md#check-and-set-up-from-the-terminal).
 
@@ -131,7 +137,7 @@ Each OpenTelemetry span becomes one Magpie span. Magpie reads the [GenAI semanti
 | `kind` | `gen_ai.operation.name`: `chat` and other model calls are `model_generation`, `execute_tool` is `tool_call`, `invoke_agent` is `agent_run`. Other names stay as they are. Without it: OpenInference, Vercel, then the OTel span kind. |
 | `model` | `gen_ai.response.model`, else `gen_ai.request.model` |
 | `inputTokens`, `outputTokens` | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, on model calls and embeddings only |
-| `input`, `output` | `gen_ai.input.messages` (with `gen_ai.system_instructions`) and `gen_ai.output.messages`; else tool arguments and results, `gen_ai.prompt`, `gen_ai.completion`, OpenInference `input.value` and `output.value`, and span events |
+| `input`, `output` | `gen_ai.input.messages` (with `gen_ai.system_instructions`) and `gen_ai.output.messages`; else tool arguments and results, `gen_ai.prompt`, `gen_ai.completion`, OpenInference `input.value` and `output.value`, the names where some agent frameworks keep their text (Claude Code, Pydantic AI, LlamaIndex's own package; since mapping 3), and span events |
 | `userId`, `sessionId` | `user.id`, `session.id` (also `gen_ai.conversation.id`), on the span or on the resource |
 | `service`, `environment` | resource `service.name`, `deployment.environment.name` |
 | `status`, `error` | status ERROR with its message; else the first exception event |
@@ -148,7 +154,7 @@ Some rules to know:
 - **A retry does not make a copy.** Spans are written with `upsert`: a span with the same trace id and span id replaces the one before.
 - **A bad span is refused alone.** A span with bad ids, no start time, an end before its start, or (in OTLP/JSON) a value that is wrong for its field is refused. The answer is `200` with `partialSuccess`, and the other spans are stored. The message names the span by its number and the field, never the value.
 - **A text cut inside an emoji is kept.** The half character is stored as U+FFFD (`�`), as the protobuf exporters send it, and `partialSuccess` says how many there were. `"NaN"` and `"Infinity"` in a JSON `doubleValue` are kept as those values. The rules per value: [`crates/server/README.md`, "Send traces to it"](../../crates/server/README.md#send-traces-to-it).
-- **Every stored span has `magpie.mapping: 2`** in its attributes: the version of the mapping. The GenAI conventions are still in development. When they change, the mapping gets a new version. Spans that are stored keep the old one.
+- **Every stored span has `magpie.mapping: 3`** in its attributes: the version of the mapping. The GenAI conventions are still in development. When they change, the mapping gets a new version. Spans that are stored keep the old one.
 
 **Not stored:** span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. `tags` are never set from OTLP: OpenTelemetry has no standard name for them.
 
@@ -163,6 +169,8 @@ Some rules to know:
 | `415` | the content type or encoding is not known | no |
 | `429` (gRPC `UNAVAILABLE`) | too many writes at once | yes |
 | `503` (gRPC `UNAVAILABLE`) | the store cannot write now (for example, the disk is full) | yes |
+
+**Metrics and logs** (`POST /v1/metrics`, `POST /v1/logs` and their gRPC services) get `200` (gRPC `OK`) with `partialSuccess`: every data point or log record is counted as rejected, and the message says `Magpie stores traces only`. Nothing is stored, and the SDK does not send them again. Before, these routes answered `404`, and the OpenTelemetry Python SDK logged `Failed to export metrics batch code: 404` at every export (OpenLIT sends metrics by default). To stop them, set `OTEL_METRICS_EXPORTER=none` and `OTEL_LOGS_EXPORTER=none` in the app (OpenLIT: `disable_metrics=True`, `disable_events=True`). Keys, tenants, the body limit and `429` hold as for traces.
 
 The largest request is 64 MiB by default (`--max-body-bytes 67108864`, the default that the OTLP spec recommends). That takes an SDK's full batch with the default settings: 512 spans of 50 KB each, about 26 MB, over HTTP and gRPC (`crates/server/tests/sdk_batch.rs`). For larger batches, raise `--max-body-bytes`, or send fewer spans per export (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`). A `413` is not sent again: the batch is lost.
 

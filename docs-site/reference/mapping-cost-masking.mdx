@@ -9,9 +9,9 @@ Three things happen to every span between the OTLP request and the store: the ma
 
 | item | value |
 |---|---|
-| code | `src/genai.rs`, `MAPPING_VERSION = 2` (2: usage and cost; spans stored with mapping 1 have no cached or reasoning tokens, no time to first token and no cost) |
-| conventions | The OpenTelemetry GenAI semantic conventions, `open-telemetry/semantic-conventions-genai` release v0.1.0 (2026-11-21), still marked "Development". So the mapping has its own version, and every stored span has `magpie.mapping: 2` in its attributes. |
-| other names | Older GenAI names, and a few clear names of the Vercel AI SDK and OpenInference. The first name found wins. |
+| code | `src/genai.rs`, `MAPPING_VERSION = 3` (2: usage and cost; spans stored with mapping 1 have no cached or reasoning tokens, no time to first token and no cost. 3: the text of four agent frameworks, see [Text of agent frameworks](#text-of-agent-frameworks); spans stored with mapping 2 keep that text only in their attributes or events, so it is not in their `input` or `output`) |
+| conventions | The OpenTelemetry GenAI semantic conventions, `open-telemetry/semantic-conventions-genai` release v0.1.0 (2026-11-21), still marked "Development". So the mapping has its own version, and every stored span has `magpie.mapping: 3` in its attributes. |
+| other names | Older GenAI names, a few clear names of the Vercel AI SDK and OpenInference, and the names where four agent frameworks keep their text ([the table](#text-of-agent-frameworks)). The first name found wins. |
 
 | Magpie field | taken from |
 |---|---|
@@ -27,8 +27,8 @@ Three things happen to every span between the OTLP request and the store: the ma
 | `reasoningTokens` | same rule: `gen_ai.usage.reasoning.output_tokens` (semconv 1.41 and later), `gen_ai.usage.reasoning_tokens` (OpenLLMetry), `llm.token_count.completion_details.reasoning`, `ai.usage.outputTokenDetails.reasoningTokens`, `ai.usage.reasoningTokens` |
 | `timeToFirstTokenMs` | same rule: `gen_ai.response.time_to_first_chunk` (seconds, semconv 1.41 and later) x 1000; `ai.response.msToFirstChunk`, `ai.stream.msToFirstChunk` (ms) on the span or on its `ai.stream.firstChunk` event. Rounded to whole ms. |
 | `cost`, `inputCost`, `outputCost` | same rule, US dollars: `gen_ai.usage.cost` or `llm.cost.total`; `llm.cost.prompt`; `llm.cost.completion`. The GenAI conventions have no cost attribute. With no cost: `--prices` (see [Cost](/reference/mapping-cost-masking#cost)). A value that is not a number from 0 to 1.8e10 stays in the attributes. |
-| `input` | `gen_ai.system_instructions` + `gen_ai.input.messages`; else `gen_ai.tool.call.arguments`, `gen_ai.retrieval.query.text`, `gen_ai.prompt`, `ai.prompt.messages`, `ai.prompt`, `ai.toolCall.args`, `ai.toolCall.input`, `input.value`; else OpenLLMetry `gen_ai.prompt.N.*`; else span events: `gen_ai.client.inference.operation.details`, `gen_ai.content.prompt`, `gen_ai.{system,user,assistant,tool}.message` |
-| `output` | `gen_ai.output.messages`; else `gen_ai.tool.call.result`, `gen_ai.completion`, `ai.response.text`, `ai.response.object`, `ai.toolCall.result`, `ai.toolCall.output`, `ai.response.toolCalls`, `output.value`; else `gen_ai.completion.N.*`; else events `gen_ai.client.inference.operation.details`, `gen_ai.content.completion`, `gen_ai.choice` |
+| `input` | `gen_ai.system_instructions` + (`gen_ai.input.messages`, `pydantic_ai.all_messages` or `mastra.<type>.input`); else `gen_ai.tool.call.arguments`, `gen_ai.retrieval.query.text`, `gen_ai.prompt`, `ai.prompt.messages`, `ai.prompt`, `ai.toolCall.args`, `ai.toolCall.input`, `input.value`, `user_prompt`, `tool_input`, `full_command`; else OpenLLMetry `gen_ai.prompt.N.*`; else span events: `gen_ai.client.inference.operation.details`, `gen_ai.content.prompt`, `gen_ai.{system,user,assistant,tool}.message`, the LlamaIndex start events; else Claude Code `new_context`. The names of agent frameworks: the next table. |
+| `output` | `gen_ai.output.messages`; else `gen_ai.tool.call.result`, `gen_ai.completion`, `ai.response.text`, `ai.response.object`, `ai.toolCall.result`, `ai.toolCall.output`, `ai.response.toolCalls`, `output.value`, `response.model_output`, `final_result`; else `mastra.<type>.output`; else `gen_ai.completion.N.*`; else events `gen_ai.client.inference.operation.details`, `gen_ai.content.completion`, `gen_ai.choice`, the LlamaIndex end events, Claude Code `tool.output`; else Claude Code `new_context` of a tool |
 | `userId` | span `user.id`, `enduser.id`, `ai.telemetry.metadata.userId`; else the same on the resource |
 | `sessionId` | span `session.id`, `gen_ai.conversation.id`, `ai.telemetry.metadata.sessionId`; else the same on the resource |
 | `service` | resource `service.name` |
@@ -37,7 +37,20 @@ Three things happen to every span between the OTLP request and the store: the ma
 | `attributes` | every span attribute not used above, with its OTel key; resource attributes not used above under `resource`; `otel.scope.name`, `otel.scope.version`; `magpie.mapping`. `gen_ai.operation.name` and `gen_ai.request.model` (when the response model is used) stay. |
 | `events` | every span event: `{"name", "time" (ms), "attributes"}` |
 
-`input` and `output` are readable text, not JSON: a message becomes `role: text`, one line each, and other objects become `key: value` lines. Real line breaks keep every word a word. The core also indexes a word after a JSON escape like `\nRefund` as `refund`, so JSON text is found too.
+`input` and `output` are readable text, not JSON: a message becomes `role: text`, one line each, and other objects become `key: value` lines. An empty text or object makes no line, and `block_type` (LlamaIndex), `providerOptions` and `providerMetadata` (AI SDK) of a message part are left out. Real line breaks keep every word a word. The core also indexes a word after a JSON escape like `\nRefund` as `refund`, so JSON text is found too.
+
+### Text of agent frameworks
+
+Mapping 3 also reads the text that four agent frameworks keep in names of their own. Each row was checked with a real capture of the framework's own exporter (`tests/samples/otlp-*.json`).
+
+| framework | `input` | `output` |
+|---|---|---|
+| Claude Code, also inside the Claude Agent SDK (its traces, beta) | `claude_code.interaction`: `user_prompt`. `claude_code.tool`: `tool_input` (detailed tracing), else `full_command` (a Bash command, `OTEL_LOG_TOOL_DETAILS=1`). The other `claude_code.*` spans: `new_context` (detailed tracing). | `claude_code.tool`: the `tool.output` event (`output`, `content` or `diff`; `OTEL_LOG_TOOL_CONTENT=1`), else `new_context`. `claude_code.llm_request`: `response.model_output` (detailed tracing). |
+| LlamaIndex, its own package `llama-index-observability-otel` | span events: `LLMChatStartEvent` (`messages`), `LLMCompletionStartEvent` (`prompt`), `QueryStartEvent` and `SynthesizeStartEvent` (`query`), `RetrievalStartEvent` (`str_or_query_bundle`) | span events: `LLMChatEndEvent` (`response.message.*`), `LLMCompletionEndEvent` (`response.text`), `LLMPredictEndEvent` (`output`), `QueryEndEvent` and `SynthesizeEndEvent` (`response.response`) |
+| Pydantic AI, the agent span | the system prompt (`gen_ai.system_instructions`), then `pydantic_ai.all_messages` | `final_result` |
+| Mastra's exporter, its own span types | `mastra.<mastra.span.type>.input` | `mastra.<mastra.span.type>.output` |
+
+Claude Code sends the prompt as `<REDACTED>` when `OTEL_LOG_USER_PROMPTS` is not set. That value is not used as `input`: it stays in the attributes. To search the prompts, set `OTEL_LOG_USER_PROMPTS=1`. "Detailed tracing" is Claude Code's `ENABLE_BETA_TRACING_DETAILED=1`. Span events stay on the span when their text is used.
 
 ### Tokens
 

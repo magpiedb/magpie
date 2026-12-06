@@ -26,7 +26,7 @@ A flag takes `--flag value` or `--flag=value`. A time is a whole number and a un
 | `magpie-server keygen [--tenant default] --rights read\|write\|read,write` | Make an API key. The line for the key file goes to stdout, the key to stderr, only this once. See [API keys](/reference/tenants-and-keys#api-keys). |
 | `magpie-server import ...` | Load old traces from files into a store. Flags: [Import](/reference/import). |
 | `magpie-server mask-test --mask <file>` | Read a text on stdin. Print it masked (stdout) and the matches per rule (stderr, JSON). Stores nothing. |
-| `magpie-server --version` (`-V`) | Print the build, the store format and the GenAI mapping: `magpie-server 0.1.0 (store format 14, GenAI mapping v2)`. |
+| `magpie-server --version` (`-V`) | Print the build, the store format and the GenAI mapping: `magpie-server 0.1.0 (store format 14, GenAI mapping v3)`. |
 | `magpie-server --help` (`-h`) | Print every flag. |
 
 A wrong flag prints its reason and one line that points to `--help`, with exit code 2.
@@ -37,7 +37,7 @@ A wrong flag prints its reason and one line that points to `--help`, with exit c
 |---|---|---|
 | `--dir` | one of `--dir` and `--tenants-dir` | The store folder. Made if it does not exist. |
 | `--tenants-dir` | one of `--dir` and `--tenants-dir` | One store per tenant, in `<dir>/<tenant id>`. Needs `--auth`. See [Tenants](/operations/tenants). |
-| `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`), the query API and the viewer. An IP address and a port: the server looks up no host name. |
+| `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`; `/v1/metrics` and `/v1/logs` are answered and not stored), the query API and the viewer. An IP address and a port: the server looks up no host name. |
 | `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. An IP address and a port. |
 | `--durability` | `disk` | What an accepted write survives: `disk` a machine crash, `os` a crash of the server process, `none` nothing after the last commit. See [Durability](/operations/durability-upgrades#durability). |
 | `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that every store keeps on its volume. Under it, new spans and scores get `503`. `0`: no reserve. See [When the disk is full](/operations/disk-full). |

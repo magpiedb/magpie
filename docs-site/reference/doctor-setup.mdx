@@ -19,7 +19,7 @@ MAGPIE_KEY=mgp_... magpie-server doctor --url https://magpie-host:4318 --ca ca.p
 magpie-server doctor 0.1.0: http://127.0.0.1:4318
 PASS  server   it answers, and its store does not refuse writes (GET /healthz: ok)
 PASS  auth     the server takes requests with no API key
-PASS  version  0.1.0, the same as this doctor (store format 14, GenAI mapping v2)
+PASS  version  0.1.0, the same as this doctor (store format 14, GenAI mapping v3)
 PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace b564193805658d50496957d2c43bc3f0
 PASS  query    the test span is found by its word, 0.6 s after it was sent
 All 5 checks passed.

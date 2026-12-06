@@ -86,6 +86,15 @@ fn each_framework_is_found_from_its_project_file() {
     assert_eq!(env(s), ["LANGSMITH_OTEL_ENABLED=true", "LANGSMITH_TRACING=true", "LANGSMITH_OTEL_ONLY=true"]);
     assert!(s["code"].as_str().unwrap().contains("OTLPSpanExporter(endpoint=\"http://127.0.0.1:4318/v1/traces\")"));
 
+    // The LangChain setup waits for LangSmith's spans before it sends them (2026-12-06: without the wait, 0 spans).
+    let code = s["code"].as_str().unwrap();
+    assert!(code.find("wait_for_all_tracers()\n").unwrap() < code.find("provider.force_flush()").unwrap(), "{code}");
+
+    let r = setup(&[("requirements.txt", "llama-index-core==0.14.26\nllama-index-llms-openai\n")], &[]);
+    assert_eq!(ids(&r), ["llamaindex"]);
+    assert_eq!(r["setups"][0]["tested"], true);
+    assert!(r["setups"][0]["code"].as_str().unwrap().contains("LlamaIndexInstrumentor().instrument(tracer_provider=provider)"));
+
     // Poetry's table of dependencies.
     let r = setup(&[("pyproject.toml", "[tool.poetry.dependencies]\npython = \"^3.12\"\nlangchain-openai = \"^0.3\"\n")], &[]);
     assert_eq!(ids(&r), ["langchain"]);

@@ -10,6 +10,7 @@ pub mod doctor;
 mod redact;
 pub mod serve;
 pub mod setup;
+mod signals;
 pub mod stats;
 pub mod genai;
 pub mod otlp_json;
@@ -423,7 +424,8 @@ impl Server {
 
     /// OTLP/HTTP on `POST /v1/traces` and the JSON query API.
     pub fn http(&self) -> Router {
-        let routes = Router::new().route("/v1/traces", post(otlp_http)).merge(api::routes());
+        // Metrics and logs: answered, never stored (`signals.rs`).
+        let routes = Router::new().route("/v1/traces", post(otlp_http)).route("/v1/metrics", post(signals::metrics_http)).route("/v1/logs", post(signals::logs_http)).merge(api::routes());
         // Before the auth layer: `/mcp` needs a key with the `read` right, as the query API does (`auth::ROUTES`).
         let routes = if self.mcp { routes.merge(mcp::routes()) } else { routes };
         let routes = match self.keys {
@@ -467,6 +469,12 @@ impl Server {
         Grpc { srv: self.clone(), inner }
     }
 
+    /// Every OTLP/gRPC service of the server: traces (`grpc`), and metrics and logs, which are answered and never
+    /// stored (`signals.rs`), behind the same door. The binary serves these.
+    pub fn grpc_routes(&self) -> tonic::service::Routes {
+        tonic::service::Routes::new(self.grpc()).add_service(signals::metrics_grpc(self.clone())).add_service(signals::logs_grpc(self.clone()))
+    }
+
     /// Runs a query on the request's store (`blocking`). On a store in a bucket, a query that meets a file that the
     /// writer's cleanup deleted runs once more on the newest manifest (`magpie_s3::Reader::query`).
     async fn query<T: Send + 'static>(&self, tenant: Option<String>, f: impl Fn(&Store) -> Result<T, Error> + Send + 'static) -> Result<Result<T, Error>, Failure> {
@@ -481,6 +489,17 @@ impl Server {
         .await
     }
 
+    /// The tenant rules of `blocking`, with no store opened: for a request that stores nothing (metrics and logs,
+    /// `signals.rs`), refused where a write would be.
+    fn tenant_allowed(&self, tenant: Option<&str>) -> Result<(), Failure> {
+        match (&self.stores, tenant) {
+            (Stores::One(_) | Stores::Local(_), None) => Ok(()),
+            (Stores::One(_) | Stores::Local(_), Some(_)) => Err(no_tenants()),
+            (Stores::Tenants(_), None) => Err(tenant_required()),
+            (Stores::Tenants(_), Some(id)) => tenants::check_header(id),
+        }
+    }
+
     /// Runs `f` on the request's store, on a thread that may block (store calls wait for the disk and for the
     /// writer thread; a tenant's store may have to open). `create`: a write, which makes a new tenant's store.
     async fn blocking<T: Send + 'static>(&self, tenant: Option<String>, create: bool, f: impl FnOnce(&Store) -> T + Send + 'static) -> Result<T, Failure> {
@@ -489,10 +508,8 @@ impl Server {
             let store = match (&stores, tenant) {
                 (Stores::One(s), None) => s.clone(),
                 (Stores::Local(l), None) => l.get()?,
-                (Stores::One(_) | Stores::Local(_), Some(_)) => {
-                    return Err((StatusCode::BAD_REQUEST, format!("this server has one store and no tenants: leave out {TENANT_HEADER}")))
-                }
-                (Stores::Tenants(_), None) => return Err((StatusCode::BAD_REQUEST, format!("{TENANT_HEADER} is required: the tenant of the request"))),
+                (Stores::One(_) | Stores::Local(_), Some(_)) => return Err(no_tenants()),
+                (Stores::Tenants(_), None) => return Err(tenant_required()),
                 (Stores::Tenants(t), Some(id)) => t.get(&id, create)?,
             };
             Ok(f(&store))
@@ -502,6 +519,16 @@ impl Server {
             Err(e) => std::panic::resume_unwind(e.into_panic()),
         }
     }
+}
+
+/// A tenant named to a server with one store.
+fn no_tenants() -> Failure {
+    (StatusCode::BAD_REQUEST, format!("this server has one store and no tenants: leave out {TENANT_HEADER}"))
+}
+
+/// No tenant named to a server with tenants.
+fn tenant_required() -> Failure {
+    (StatusCode::BAD_REQUEST, format!("{TENANT_HEADER} is required: the tenant of the request"))
 }
 
 /// `GET /healthz` (`Server::health`).
@@ -835,38 +862,8 @@ impl Server {
     /// with no compression, and the place in the request's extensions.
     async fn grpc_door(&self, req: GrpcRequest) -> Result<GrpcRequest, GrpcResponse> {
         let refuse = |f: Failure| grpc_status(f).into_http();
-        if !self.host_allowed(authority(&req)) {
-            return Err(tonic::Status::permission_denied(HOST_NOT_ALLOWED).into_http());
-        }
-        // What a page of another site can send: refused before the key is looked at or the body read (D265).
-        if !grpc_type(req.headers()) {
-            let mut resp = tonic::Status::invalid_argument("NOT_GRPC: the content type must be application/grpc").into_http();
-            *resp.status_mut() = StatusCode::UNSUPPORTED_MEDIA_TYPE;
-            return Err(resp);
-        }
-        if !from_this_site(req.headers(), authority(&req)) {
-            return Err(tonic::Status::permission_denied(CROSS_SITE).into_http());
-        }
-        let h = req.headers();
-        self.tenant(h.get("authorization").map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), true).and_then(|_| self.no_writes()).map_err(refuse)?;
-        // An encoding that is not known: refused here, with a message that does not quote the header (D267).
-        let gzip = match h.get("grpc-encoding").map(|e| e.as_bytes()) {
-            None | Some(b"identity") => false,
-            Some(b"gzip") => true,
-            Some(_) => {
-                let mut resp = tonic::Status::unimplemented("UNKNOWN_ENCODING: grpc-encoding must be gzip or identity").into_http();
-                resp.headers_mut().insert("grpc-accept-encoding", header::HeaderValue::from_static("gzip,identity"));
-                return Err(resp);
-            }
-        };
-        let place = self.admission.enter().await.map_err(refuse)?;
-        let (mut parts, body) = req.into_parts();
+        let (mut parts, raw, gzip, place) = self.grpc_body(req, true).await?;
         let max = self.max_body;
-        let raw = match read_body(&parts.headers, axum::body::Body::new(body), max + 5, None).await {
-            Ok(raw) => raw,
-            Err((StatusCode::PAYLOAD_TOO_LARGE, _)) => return Err(refuse((StatusCode::PAYLOAD_TOO_LARGE, too_large(max)))),
-            Err((_, m)) => return Err(refuse((StatusCode::SERVICE_UNAVAILABLE, m))), // broken off: send it again
-        };
         // The message, and what its decode would cost, before tonic decodes it; then the memory for it (D269).
         let counted = tokio::task::spawn_blocking(move || -> Result<(Vec<u8>, budget::Cost), Failure> {
             let msg = unframe(&raw, gzip, max)?;
@@ -890,6 +887,49 @@ impl Server {
         let mut req = GrpcRequest::from_parts(parts, tonic::body::Body::new(axum::body::Body::from(framed)));
         req.extensions_mut().insert(Admitted(Arc::new(std::sync::Mutex::new(Some(place)))));
         Ok(req)
+    }
+
+    /// The door of every gRPC export up to its body: the checks in the order of `grpc_door`, then a place, then the
+    /// body (framed; `unframe` reads it) and whether its frame may be gzip. `stores`: the export writes to the store
+    /// (traces), so a server that takes no writes refuses it; else (metrics and logs, `signals.rs`) no store is
+    /// opened, and only the tenant is checked.
+    pub(crate) async fn grpc_body(&self, req: GrpcRequest, stores: bool) -> Result<(tonic::codegen::http::request::Parts, Bytes, bool, Place), GrpcResponse> {
+        let refuse = |f: Failure| grpc_status(f).into_http();
+        if !self.host_allowed(authority(&req)) {
+            return Err(tonic::Status::permission_denied(HOST_NOT_ALLOWED).into_http());
+        }
+        // What a page of another site can send: refused before the key is looked at or the body read (D265).
+        if !grpc_type(req.headers()) {
+            let mut resp = tonic::Status::invalid_argument("NOT_GRPC: the content type must be application/grpc").into_http();
+            *resp.status_mut() = StatusCode::UNSUPPORTED_MEDIA_TYPE;
+            return Err(resp);
+        }
+        if !from_this_site(req.headers(), authority(&req)) {
+            return Err(tonic::Status::permission_denied(CROSS_SITE).into_http());
+        }
+        let h = req.headers();
+        let tenant = self.tenant(h.get("authorization").map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), true);
+        let checked = if stores { tenant.and_then(|_| self.no_writes()) } else { tenant.and_then(|t| self.tenant_allowed(t.as_deref())) };
+        checked.map_err(refuse)?;
+        // An encoding that is not known: refused here, with a message that does not quote the header (D267).
+        let gzip = match h.get("grpc-encoding").map(|e| e.as_bytes()) {
+            None | Some(b"identity") => false,
+            Some(b"gzip") => true,
+            Some(_) => {
+                let mut resp = tonic::Status::unimplemented("UNKNOWN_ENCODING: grpc-encoding must be gzip or identity").into_http();
+                resp.headers_mut().insert("grpc-accept-encoding", header::HeaderValue::from_static("gzip,identity"));
+                return Err(resp);
+            }
+        };
+        let place = self.admission.enter().await.map_err(refuse)?;
+        let (parts, body) = req.into_parts();
+        let max = self.max_body;
+        let raw = match read_body(&parts.headers, axum::body::Body::new(body), max + 5, None).await {
+            Ok(raw) => raw,
+            Err((StatusCode::PAYLOAD_TOO_LARGE, _)) => return Err(refuse((StatusCode::PAYLOAD_TOO_LARGE, too_large(max)))),
+            Err((_, m)) => return Err(refuse((StatusCode::SERVICE_UNAVAILABLE, m))), // broken off: send it again
+        };
+        Ok((parts, raw, gzip, place))
     }
 }
 

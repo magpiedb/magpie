@@ -94,7 +94,7 @@ const LANGCHAIN: Recipe = Recipe {
     title: "LangChain and LangGraph (Python)",
     language: "python",
     tested: true,
-    tested_note: "Tested with the LangSmith way, this code as it is and LangChain's `FakeListChatModel` in a prompt-and-model chain (`langsmith` 0.14.17, `langchain` 1.4.10, `langchain-core` 1.7.7): the run is found by a word of its prompt, with the chain's input and output as text.",
+    tested_note: "Tested with the LangSmith way, this code as it is and LangChain's `FakeListChatModel` in a prompt-and-model chain inside a one-node LangGraph graph (`langsmith` 0.16.8, `langchain` 1.5.2, `langchain-core` 1.9.1, `langgraph` 1.2.25): the run is found by a word of its prompt, with its 5 spans and their input and output as text, in 3 of 3 runs.",
     install: Some(r#"pip install "langsmith[otel]" langchain"#),
     env: &[("LANGSMITH_OTEL_ENABLED", "true"), ("LANGSMITH_TRACING", "true"), ("LANGSMITH_OTEL_ONLY", "true")],
     code: Some((
@@ -103,15 +103,52 @@ const LANGCHAIN: Recipe = Recipe {
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from langchain_core.tracers.langchain import wait_for_all_tracers
 
 provider = TracerProvider()
 provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint="http://127.0.0.1:4318/v1/traces")))
 trace.set_tracer_provider(provider)
-# ... then run your chains and graphs as usual"#,
+# ... then run your chains and graphs as usual
+
+# Before a short script ends: LangSmith makes the spans first, then the provider sends them.
+wait_for_all_tracers()
+provider.force_flush()"#,
     )),
-    notes: &["`LANGSMITH_OTEL_ONLY=true` sends to your endpoint only, not to LangSmith.", "Call `provider.force_flush()` before a short script ends."],
+    notes: &[
+        "`LANGSMITH_OTEL_ONLY=true` sends to your endpoint only, not to LangSmith.",
+        "Call `wait_for_all_tracers()` and then `provider.force_flush()` before a short script ends, in this order. LangSmith makes the spans in a thread of its own after the run: `force_flush()` and `shutdown()` without the wait stored 0 of 5 spans in 3 of 3 runs.",
+    ],
     source: README,
     docs: Some("https://docs.langchain.com/langsmith/trace-with-opentelemetry"),
+};
+
+const LLAMAINDEX: Recipe = Recipe {
+    id: "llamaindex",
+    title: "LlamaIndex (Python)",
+    language: "python",
+    tested: true,
+    tested_note: "Tested with this code as it is and LlamaIndex's `MockLLM` and `MockEmbedding` (`llama-index-core` 0.14.26, `openinference-instrumentation-llama-index` 4.7.12, `opentelemetry-sdk` 1.46.1): a query engine over one document and a chat are each found by a word of their prompt, with the prompt and the answer of each model call as text, in 3 of 3 runs.",
+    install: Some("pip install openinference-instrumentation-llama-index opentelemetry-sdk opentelemetry-exporter-otlp"),
+    env: &[],
+    code: Some((
+        "python",
+        r#"from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from openinference.instrumentation.llama_index import LlamaIndexInstrumentor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter("http://127.0.0.1:4318/v1/traces")))
+LlamaIndexInstrumentor().instrument(tracer_provider=provider)
+# ... then run your queries, chats and agents as usual"#,
+    )),
+    notes: &[
+        "It writes OpenInference attributes (`openinference.span.kind`, `input.value`, `output.value`, `llm.model_name`).",
+        "Call `provider.shutdown()` before a short script ends.",
+        "LlamaIndex's own package `llama-index-observability-otel` also works (tested; its setup is in the docs), but its spans have no kind, model name or token counts.",
+    ],
+    source: README,
+    docs: Some("https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-llama-index"),
 };
 
 const MASTRA: Recipe = Recipe {
@@ -159,7 +196,7 @@ const PLAIN: Recipe = Recipe {
 };
 
 /// Every setup, in the order of the README.
-const RECIPES: [&Recipe; 5] = [&OPENAI_AGENTS, &VERCEL_AI, &LANGCHAIN, &MASTRA, &PLAIN];
+const RECIPES: [&Recipe; 6] = [&OPENAI_AGENTS, &VERCEL_AI, &LANGCHAIN, &LLAMAINDEX, &MASTRA, &PLAIN];
 
 /// With `--auth keys`: the key in a header. With an https address: the CA of the server's certificate.
 const KEY_ENV: (&str, &str) = ("OTEL_EXPORTER_OTLP_HEADERS", "authorization=Bearer%20mgp_...");
@@ -295,6 +332,8 @@ fn python_framework(name: &str) -> Option<&'static Recipe> {
         "openai-agents" => Some(&OPENAI_AGENTS),
         "langchain" | "langgraph" | "langsmith" => Some(&LANGCHAIN),
         n if n.starts_with("langchain-") || n.starts_with("langgraph-") => Some(&LANGCHAIN),
+        "llama-index" => Some(&LLAMAINDEX),
+        n if n.starts_with("llama-index-") => Some(&LLAMAINDEX),
         _ => None,
     }
 }

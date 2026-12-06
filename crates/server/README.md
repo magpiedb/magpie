@@ -25,7 +25,7 @@ target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir 
 | `--tenants-dir` | (one of the two) | One store per tenant, in `<dir>/<tenant id>`. See "Tenants". |
 | `--max-open-tenants` | `100` | Tenants: stores open at once. |
 | `--tenant-idle-secs` | `300` | Tenants: a store that no request used for this long is closed. |
-| `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`) and the query API. An IP address and a port (a host name is not looked up). |
+| `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`; `/v1/metrics` and `/v1/logs` are answered and not stored) and the query API. An IP address and a port (a host name is not looked up). |
 | `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. An IP address and a port. |
 | `--durability` | `disk` | What an accepted export survives. `disk`: a machine crash. `os`: a crash of the server process. `none`: nothing after the last commit. |
 | `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that every store keeps on its volume: under it, new spans and scores are refused. `0`: no reserve. See "A full disk". |
@@ -60,7 +60,7 @@ target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir 
 | `--cache-block-kb` | `256` | Read-only: the bucket is read in blocks of this size. |
 | `--s3-refresh` | `5s` | Read-only: how often the server looks for a newer manifest. At most half of the writer's `--s3-gc-grace`. |
 
-`magpie-server --version` prints the build, the store format it reads and writes, and the version of the GenAI mapping: `magpie-server 0.1.0 (store format 14, GenAI mapping v2)`. `--help` prints every flag. A wrong flag prints its reason and one line that points to `--help`, with exit code 2 (D-ur-6).
+`magpie-server --version` prints the build, the store format it reads and writes, and the version of the GenAI mapping: `magpie-server 0.1.0 (store format 14, GenAI mapping v3)`. `--help` prints every flag. A wrong flag prints its reason and one line that points to `--help`, with exit code 2 (D-ur-6).
 
 New spans are searchable after the next commit. The store commits 0.5 s after the first write that waits for a commit (`Options::commit_interval` in magpiedb), and the commit itself takes time (with `--durability disk`, a full flush of the disk) before a query sees it. So a span is found no sooner than about 0.5 s after its `200`, and later on a busy machine: how much later depends on the machine, not on a setting (`tests/searchable.rs` counts it; F90).
 SIGINT or SIGTERM stops both listeners, waits for requests in progress, and closes the store (a final commit). A slow client cannot hold that wait for long: its request ends at `--header-timeout` or `--body-timeout` (an export to a slow reader still has no limit, see "Limits").
@@ -98,9 +98,14 @@ service:
 
 What is tested: the OpenTelemetry JS exporters for protobuf, JSON and gRPC, with an API key and TLS from the environment variables above (`e2e/`), and Rust clients (`tests/server.rs`, `tests/auth.rs`). A Collector binary was not tested; it speaks the same protocol.
 
+**Metrics and logs are not stored.** Magpie stores traces only. Some apps send metrics or logs to the same address too: OpenLIT sends metrics and events (logs) by default, and Claude Code sends its events as logs. `POST /v1/metrics`, `POST /v1/logs` and their gRPC services answer `200` (gRPC `OK`) with the OTLP partial success: every data point or log record is counted as rejected (`rejectedDataPoints`, `rejectedLogRecords`), and `errorMessage` starts with `Magpie stores traces only`. Nothing of the request is stored, and a client does not send it again. The request passes the same checks as `POST /v1/traces` (a key with the `write` right, the tenant, the body limit, `429 BUSY`), but no store opens for it. The server prints one line on stderr for the first metrics request and one for the first logs request (`src/signals.rs`, `tests/metrics_logs.rs`).
+
+- Before, these routes answered `404` (gRPC `UNIMPLEMENTED`), and the OpenTelemetry Python SDK logged `Failed to export metrics batch code: 404, reason: Not Found` at every export. Now it logs nothing: run on 2026-12-06 with `opentelemetry-sdk` 1.46.1 (OTLP/HTTP and gRPC) and OpenLIT 1.45.0 (`openlit.init(otlp_endpoint=...)`, metrics and events on), whose traces were stored. The Python SDK does not read the body of a `200`; the JS SDK (`@opentelemetry/otlp-exporter-base` 0.302.0) gives a partial success to its `diag` logger as a warning.
+- To stop sending them, turn the exporter off in the app: `OTEL_METRICS_EXPORTER=none`, `OTEL_LOGS_EXPORTER=none` (OpenLIT: `disable_metrics=True`, `disable_events=True`).
+
 ### From an agent framework
 
-Each framework below sends OpenTelemetry spans; Magpie reads their GenAI attribute names (section "Mapping"). The setups are from each project's own docs (links). Two were run against Magpie on 2026-12-03 with the framework's own fake model (no API key, no call to a provider), in a scratch folder: the Vercel AI SDK and LangChain. The OpenAI Agents SDK and Mastra setups were **not tested**. With API keys, add the header to each exporter (`authorization: Bearer mgp_...`), or set `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."`.
+Each framework below sends OpenTelemetry spans; Magpie reads their GenAI attribute names (section "Mapping"). The setups are from each project's own docs (links). Three were run against Magpie with the framework's own fake model (no API key, no call to a provider), in a scratch folder: the Vercel AI SDK (2026-12-03), LangChain with LangGraph, and LlamaIndex (both ways, 2026-12-06). The OpenAI Agents SDK, Mastra and Claude Code setups were **not tested**. With API keys, add the header to each exporter (`authorization: Bearer mgp_...`), or set `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."`.
 
 **OpenAI Agents SDK (Python)**, through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai-agents); the SDK's own tracing page lists such processors: [openai.github.io/openai-agents-python/tracing](https://openai.github.io/openai-agents-python/tracing/)). It writes OpenInference attributes (`openinference.span.kind`, `input.value`, `output.value`, `llm.model_name`). Not tested.
 
@@ -132,7 +137,9 @@ registerTelemetry(new OpenTelemetry())
 // ... then generateText / streamText as usual
 ```
 
-**LangChain and LangGraph (Python)**, through LangSmith's OpenTelemetry mode ([docs.langchain.com/langsmith/trace-with-opentelemetry](https://docs.langchain.com/langsmith/trace-with-opentelemetry), section "Configure alternate OTLP endpoints"). `LANGSMITH_OTEL_ONLY=true` sends to your endpoint only, not to LangSmith. Another way is the OpenInference instrumentation `openinference-instrumentation-langchain` ([README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-langchain)), set up like the OpenAI Agents one above. Tested with the LangSmith way, this code as it is and LangChain's `FakeListChatModel` in a prompt-and-model chain (`langsmith` 0.14.17, `langchain` 1.4.10, `langchain-core` 1.7.7): the run is found by a word of its prompt, with the chain's input and output as text. Limits seen: the prompt-template step is stored with the kind `model_generation` (no tokens), the input of the model call is LangChain's serialized message list as `key: value` lines, and the fake model has no model name (a real one sends `ls_model_name`; not checked). Call `provider.force_flush()` before a short script ends.
+**LangChain and LangGraph (Python)**, through LangSmith's OpenTelemetry mode ([docs.langchain.com/langsmith/trace-with-opentelemetry](https://docs.langchain.com/langsmith/trace-with-opentelemetry), section "Configure alternate OTLP endpoints"). `LANGSMITH_OTEL_ONLY=true` sends to your endpoint only, not to LangSmith. Another way is the OpenInference instrumentation `openinference-instrumentation-langchain` ([README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-langchain)), set up like the OpenAI Agents one above. Tested with the LangSmith way, this code as it is and LangChain's `FakeListChatModel` in a prompt-and-model chain inside a one-node LangGraph graph (`langsmith` 0.16.8, `langchain` 1.5.2, `langchain-core` 1.9.1, `langgraph` 1.2.25): the run is found by a word of its prompt, with its 5 spans and their input and output as text, in 3 of 3 runs. Limits seen: the prompt-template step is stored with the kind `model_generation` (no tokens), the input of the model call is LangChain's serialized message list as lines of text, and the fake model has no model name (a real one sends `ls_model_name`; not checked).
+
+Call `wait_for_all_tracers()` and then `provider.force_flush()` before a short script ends, in this order (the end of the code). LangSmith makes the spans in a thread of its own after the run (`langsmith/_internal/_background_thread.py`). Without the wait, `force_flush()` and then `shutdown()` stored 0 of 5 spans in 3 of 3 runs (2026-12-06). `from langsmith import wait_for_all_tracers` fails in `langsmith` 0.16.8: import it from `langchain_core`.
 
 ```python
 # pip install "langsmith[otel]" langchain
@@ -141,11 +148,45 @@ from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from langchain_core.tracers.langchain import wait_for_all_tracers
 
 provider = TracerProvider()
 provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint="http://127.0.0.1:4318/v1/traces")))
 trace.set_tracer_provider(provider)
 # ... then run your chains and graphs as usual
+
+# Before a short script ends: LangSmith makes the spans first, then the provider sends them.
+wait_for_all_tracers()
+provider.force_flush()
+```
+
+**LlamaIndex (Python)**, through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-llama-index)). It writes OpenInference attributes (`openinference.span.kind`, `input.value`, `output.value`, `llm.model_name`). Tested with this code as it is and LlamaIndex's `MockLLM` and `MockEmbedding` (`llama-index-core` 0.14.26, `openinference-instrumentation-llama-index` 4.7.12, `opentelemetry-sdk` 1.46.1): a query engine over one document and a chat are each found by a word of their prompt, with the prompt and the answer of each model call as text, in 3 of 3 runs. Call `provider.shutdown()` before a short script ends. LlamaIndex's own package works too (below).
+
+```python
+# pip install openinference-instrumentation-llama-index opentelemetry-sdk opentelemetry-exporter-otlp
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from openinference.instrumentation.llama_index import LlamaIndexInstrumentor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter("http://127.0.0.1:4318/v1/traces")))
+LlamaIndexInstrumentor().instrument(tracer_provider=provider)
+# ... then run your queries, chats and agents as usual
+```
+
+The other way is LlamaIndex's own package `llama-index-observability-otel` ([PyPI](https://pypi.org/project/llama-index-observability-otel/)). It keeps the text in span events (`LLMChatStartEvent`, `QueryEndEvent`, ...), which mapping 3 reads (section "Mapping"). Tested with this code as it is, the same mock model and the same run (`llama-index-observability-otel` 0.8.0, `llama-index-core` 0.14.26): the query and the chat are each found by a word of their prompt, in 3 of 3 runs, with no flush call (the package's provider sends its last spans when Python exits). Its spans have no attributes, so each one has the kind `internal`, no model name and no token counts: for those, use OpenInference. With mapping 2, the same spans were stored but no word was found.
+
+```python
+# pip install llama-index-observability-otel opentelemetry-exporter-otlp
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from llama_index.observability.otel import LlamaIndexOpenTelemetry
+
+LlamaIndexOpenTelemetry(
+    service_name_or_resource="my-app",
+    span_exporter=OTLPSpanExporter("http://127.0.0.1:4318/v1/traces"),
+).start_registering()
+# ... then run your queries, chats and agents as usual
 ```
 
 **Mastra**, through `@mastra/otel-exporter` ([mastra.ai/docs/observability/tracing/exporters/otel](https://mastra.ai/docs/observability/tracing/exporters/otel), "Custom or generic OTEL endpoints"). It follows the GenAI conventions (semconv 1.41: `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.usage.*`). Not tested.
@@ -165,6 +206,21 @@ export const mastra = new Mastra({
   }),
 })
 ```
+
+**Claude Code and the Claude Agent SDK**, through Claude Code's own traces, a beta ([code.claude.com/docs/en/monitoring-usage](https://code.claude.com/docs/en/monitoring-usage), "Traces (beta)"; for the SDK: [code.claude.com/docs/en/agent-sdk/observability](https://code.claude.com/docs/en/agent-sdk/observability)). The Agent SDK runs the Claude Code CLI, and the CLI reads these variables from the environment of your app. You can also give them in the SDK's `env` option: in Python, `ClaudeAgentOptions(env={...})` adds them to the environment; in TypeScript, `env` replaces it, so add `...process.env`. Magpie reads the text of these spans with mapping 3 (the table of agent frameworks in "Mapping"). The mapping was checked with a capture of the Claude Agent SDK 0.2.190 (its CLI 2.1.337); this setup was **not run** against the server.
+
+```sh
+export CLAUDE_CODE_ENABLE_TELEMETRY=1
+export CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1   # the traces
+export OTEL_TRACES_EXPORTER=otlp
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+export OTEL_LOG_USER_PROMPTS=1   # the prompt text
+export OTEL_LOG_TOOL_DETAILS=1   # the command of a Bash tool
+export OTEL_LOG_TOOL_CONTENT=1   # the output of a tool
+```
+
+Without `OTEL_LOG_USER_PROMPTS=1`, Claude Code sends the prompt as `<REDACTED>`: the span is stored, but a search does not find the prompt. Do not set `OTEL_METRICS_EXPORTER` or `OTEL_LOGS_EXPORTER` to `otlp`: Magpie does not store metrics and logs. `ENABLE_BETA_TRACING_DETAILED=1` (with `BETA_TRACING_ENDPOINT`) adds the input and the answer of each model call; Claude Code's docs say to use it for debugging only.
 
 OTLP behavior:
 - Bodies: protobuf (`application/x-protobuf`) and JSON (`application/json`), plain or gzip. gRPC accepts gzip.
@@ -192,7 +248,7 @@ MAGPIE_KEY=mgp_... magpie-server doctor --url https://magpie-host:4318 --ca ca.p
 magpie-server doctor 0.1.0: http://127.0.0.1:4318
 PASS  server   it answers, and its store does not refuse writes (GET /healthz: ok)
 PASS  auth     the server takes requests with no API key
-PASS  version  0.1.0, the same as this doctor (store format 14, GenAI mapping v2)
+PASS  version  0.1.0, the same as this doctor (store format 14, GenAI mapping v3)
 PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace b564193805658d50496957d2c43bc3f0
 PASS  query    the test span is found by its word, 0.6 s after it was sent
 All 5 checks passed.
@@ -231,14 +287,14 @@ It reads four files of the folder (not its sub-folders) and finds the language a
 | file | framework, by its package |
 |---|---|
 | `package.json` (`dependencies`, `devDependencies`, `peerDependencies`, `optionalDependencies`) | Vercel AI SDK: `ai`. Mastra: `@mastra/...` |
-| `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...` |
+| `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...`. LlamaIndex: `llama-index`, `llama-index-...` |
 | `Cargo.toml` | none (the plain setup) |
 
 For each framework it finds, it prints the setup of "From an agent framework" above: the install line, the environment variables, the code, whether it was tested (the OpenAI Agents SDK and Mastra setups were not), and the link to the project's docs. A project with none of them (or no project file) gets the plain OpenTelemetry variables of [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md), with a pointer to the tested code of its language. It never writes a file and never connects to anything; exit code `0`, or `2` for wrong flags or a `--dir` that is not a folder.
 
 - `--url` goes into the variables and the code. `--auth keys` (the server has API keys) adds `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."`; an `https://` address adds `OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem`.
 - The end of the output is the doctor command that checks the server.
-- `--json` prints `{"dir", "url", "files": [{"file", "language", "problem"}], "frameworks": [{"framework", "package", "versionSpec", "file"}], "setups": [{"id", "title", "language", "tested", "testedNote", "install", "env": [{"name", "value"}], "code", "codeLanguage", "notes", "source", "docs"}], "notes", "check"}`. `id` is `openai-agents`, `vercel-ai-sdk`, `langchain`, `mastra` or `opentelemetry` (the plain setup).
+- `--json` prints `{"dir", "url", "files": [{"file", "language", "problem"}], "frameworks": [{"framework", "package", "versionSpec", "file"}], "setups": [{"id", "title", "language", "tested", "testedNote", "install", "env": [{"name", "value"}], "code", "codeLanguage", "notes", "source", "docs"}], "notes", "check"}`. `id` is `openai-agents`, `vercel-ai-sdk`, `langchain`, `llamaindex`, `mastra` or `opentelemetry` (the plain setup).
 - The setups are copied from this README, word for word, and `src/setup.rs` `every_setup_is_in_the_docs` fails when the two differ. To change a setup: run the new one against Magpie, change it here, then in `src/setup.rs`.
 - Tested in `tests/setup.rs`: a folder for each framework, a plain Python, Rust, empty and broken project, `--url` and `--auth keys`; the folder is checked to be the same, byte for byte, after each run.
 
@@ -373,7 +429,7 @@ The routes that write (`POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/pu
 | `POST /v1/purge` | | `{"segmentsRewritten", "docsRewritten", "docsRemoved", "segmentsWithDeleted", "bytesBefore", "bytesAfter"}`. Takes the bytes of deleted data off the disk; see below |
 | `GET /v1/storage` | | Where the store is and how big: `{"mode": "local", "spans": n, "traces": n, "diskBytes": n}`, or with `--s3` the uploader's or the reader's state too (section "S3"). With tenants: the request's tenant's store |
 | `GET /v1/mask` | | `{"enabled", "rules": [{"name", "masked"}], "droppedAttributes"}`: what the mask policy replaced since the store opened. Counts only (section "Masking") |
-| `GET /v1/version` | | `{"name": "magpie-server", "version": "0.1.0", "storeFormat": 14, "genaiMapping": 2}`: the build, as `--version` prints it. With keys it needs the `read` right. `magpie-server doctor` reads it (section "Check and set up from the terminal") |
+| `GET /v1/version` | | `{"name": "magpie-server", "version": "0.1.0", "storeFormat": 14, "genaiMapping": 3}`: the build, as `--version` prints it. With keys it needs the `read` right. `magpie-server doctor` reads it (section "Check and set up from the terminal") |
 | `GET /healthz` | | `200` `ok` while the server takes writes. `503` with one line of text while it refuses them: `writes are refused: the disk is nearly full` or `writes are refused: the store cannot write` (section "A full disk"). Queries can still answer then. A server that is read-only by its flags says `ok`. |
 
 - `filter` (all set fields must hold, on one span): `text`, `traceId`, `kind`, `model`, `userId`, `sessionId`, `name`, `service`, `environment`, `tag`, `hasError`, `from`, `to` (ms, `from <= startedAt < to`), `rootOnly`, `attributes`, and the tree fields `and`, `or`, `not`.
@@ -763,7 +819,7 @@ Test certificates: `e2e/run.mjs` and `tests/auth.rs` make a test CA and a server
 
 ## Mapping: OpenTelemetry span -> Magpie span
 
-`src/genai.rs`, `MAPPING_VERSION = 2` (2: usage and cost; spans stored with mapping 1 have no cached or reasoning tokens, no time to first token and no cost). It follows the OpenTelemetry GenAI semantic conventions, `open-telemetry/semantic-conventions-genai` release v0.1.0 (2026-11-21). These are still marked "Development", so the mapping has its own version, and every stored span has `magpie.mapping: 2` in its attributes. It also reads older GenAI names and a few clear names of the Vercel AI SDK and OpenInference. The first name found wins.
+`src/genai.rs`, `MAPPING_VERSION = 3` (2: usage and cost; spans stored with mapping 1 have no cached or reasoning tokens, no time to first token and no cost. 3: the text of four agent frameworks, see the table after this one; spans stored with mapping 2 keep that text only in their attributes or events, so it is not in their `input` or `output`). It follows the OpenTelemetry GenAI semantic conventions, `open-telemetry/semantic-conventions-genai` release v0.1.0 (2026-11-21). These are still marked "Development", so the mapping has its own version, and every stored span has `magpie.mapping: 3` in its attributes. It also reads older GenAI names, a few clear names of the Vercel AI SDK and OpenInference, and the names where four agent frameworks keep their text (the table after this one). The first name found wins.
 
 | Magpie field | taken from |
 |---|---|
@@ -779,8 +835,8 @@ Test certificates: `e2e/run.mjs` and `tests/auth.rs` make a test CA and a server
 | `reasoningTokens` | same rule: `gen_ai.usage.reasoning.output_tokens` (semconv 1.41 and later), `gen_ai.usage.reasoning_tokens` (OpenLLMetry), `llm.token_count.completion_details.reasoning`, `ai.usage.outputTokenDetails.reasoningTokens`, `ai.usage.reasoningTokens` |
 | `timeToFirstTokenMs` | same rule: `gen_ai.response.time_to_first_chunk` (seconds, semconv 1.41 and later) x 1000; `ai.response.msToFirstChunk`, `ai.stream.msToFirstChunk` (ms) on the span or on its `ai.stream.firstChunk` event. Rounded to whole ms. |
 | `cost`, `inputCost`, `outputCost` | same rule, US dollars: `gen_ai.usage.cost` or `llm.cost.total`; `llm.cost.prompt`; `llm.cost.completion`. The GenAI conventions have no cost attribute. With no cost: `--prices` (see "Cost"). A value that is not a number from 0 to 1.8e10 stays in the attributes. |
-| `input` | `gen_ai.system_instructions` + `gen_ai.input.messages`; else `gen_ai.tool.call.arguments`, `gen_ai.retrieval.query.text`, `gen_ai.prompt`, `ai.prompt.messages`, `ai.prompt`, `ai.toolCall.args`, `ai.toolCall.input`, `input.value`; else OpenLLMetry `gen_ai.prompt.N.*`; else span events: `gen_ai.client.inference.operation.details`, `gen_ai.content.prompt`, `gen_ai.{system,user,assistant,tool}.message` |
-| `output` | `gen_ai.output.messages`; else `gen_ai.tool.call.result`, `gen_ai.completion`, `ai.response.text`, `ai.response.object`, `ai.toolCall.result`, `ai.toolCall.output`, `ai.response.toolCalls`, `output.value`; else `gen_ai.completion.N.*`; else events `gen_ai.client.inference.operation.details`, `gen_ai.content.completion`, `gen_ai.choice` |
+| `input` | `gen_ai.system_instructions` + (`gen_ai.input.messages`, `pydantic_ai.all_messages` or `mastra.<type>.input`); else `gen_ai.tool.call.arguments`, `gen_ai.retrieval.query.text`, `gen_ai.prompt`, `ai.prompt.messages`, `ai.prompt`, `ai.toolCall.args`, `ai.toolCall.input`, `input.value`, `user_prompt`, `tool_input`, `full_command`; else OpenLLMetry `gen_ai.prompt.N.*`; else span events: `gen_ai.client.inference.operation.details`, `gen_ai.content.prompt`, `gen_ai.{system,user,assistant,tool}.message`, the LlamaIndex start events; else Claude Code `new_context`. The names of agent frameworks: the next table. |
+| `output` | `gen_ai.output.messages`; else `gen_ai.tool.call.result`, `gen_ai.completion`, `ai.response.text`, `ai.response.object`, `ai.toolCall.result`, `ai.toolCall.output`, `ai.response.toolCalls`, `output.value`, `response.model_output`, `final_result`; else `mastra.<type>.output`; else `gen_ai.completion.N.*`; else events `gen_ai.client.inference.operation.details`, `gen_ai.content.completion`, `gen_ai.choice`, the LlamaIndex end events, Claude Code `tool.output`; else Claude Code `new_context` of a tool |
 | `userId` | span `user.id`, `enduser.id`, `ai.telemetry.metadata.userId`; else the same on the resource |
 | `sessionId` | span `session.id`, `gen_ai.conversation.id`, `ai.telemetry.metadata.sessionId`; else the same on the resource |
 | `service` | resource `service.name` |
@@ -789,7 +845,18 @@ Test certificates: `e2e/run.mjs` and `tests/auth.rs` make a test CA and a server
 | `attributes` | every span attribute not used above, with its OTel key; resource attributes not used above under `resource`; `otel.scope.name`, `otel.scope.version`; `magpie.mapping`. `gen_ai.operation.name` and `gen_ai.request.model` (when the response model is used) stay. |
 | `events` | every span event: `{"name", "time" (ms), "attributes"}` |
 
-`input` and `output` are readable text, not JSON. A message becomes `role: text`, one line each; other objects become `key: value` lines. Why: it is easier to read, and real line breaks keep every word a word. (The core also indexes a word after a JSON escape like `\nRefund` as `refund`, so JSON text is found too.)
+Mapping 3 also reads the text that four agent frameworks keep in names of their own. Each row was checked with a real capture of the framework's own exporter (`tests/samples/otlp-*.json`).
+
+| framework | `input` | `output` |
+|---|---|---|
+| Claude Code, also inside the Claude Agent SDK (its traces, beta) | `claude_code.interaction`: `user_prompt`. `claude_code.tool`: `tool_input` (detailed tracing), else `full_command` (a Bash command, `OTEL_LOG_TOOL_DETAILS=1`). The other `claude_code.*` spans: `new_context` (detailed tracing). | `claude_code.tool`: the `tool.output` event (`output`, `content` or `diff`; `OTEL_LOG_TOOL_CONTENT=1`), else `new_context`. `claude_code.llm_request`: `response.model_output` (detailed tracing). |
+| LlamaIndex, its own package `llama-index-observability-otel` | span events: `LLMChatStartEvent` (`messages`), `LLMCompletionStartEvent` (`prompt`), `QueryStartEvent` and `SynthesizeStartEvent` (`query`), `RetrievalStartEvent` (`str_or_query_bundle`) | span events: `LLMChatEndEvent` (`response.message.*`), `LLMCompletionEndEvent` (`response.text`), `LLMPredictEndEvent` (`output`), `QueryEndEvent` and `SynthesizeEndEvent` (`response.response`) |
+| Pydantic AI, the agent span | the system prompt (`gen_ai.system_instructions`), then `pydantic_ai.all_messages` | `final_result` |
+| Mastra's exporter, its own span types | `mastra.<mastra.span.type>.input` | `mastra.<mastra.span.type>.output` |
+
+Claude Code sends the prompt as `<REDACTED>` when `OTEL_LOG_USER_PROMPTS` is not set. That value is not used as `input`: it stays in the attributes. To search the prompts, set `OTEL_LOG_USER_PROMPTS=1`. "Detailed tracing" is Claude Code's `ENABLE_BETA_TRACING_DETAILED=1`. Span events stay on the span when their text is used.
+
+`input` and `output` are readable text, not JSON. A message becomes `role: text`, one line each; other objects become `key: value` lines. An empty text or object makes no line, and `block_type` (LlamaIndex), `providerOptions` and `providerMetadata` (AI SDK) of a message part are left out. Why: it is easier to read, and real line breaks keep every word a word. (The core also indexes a word after a JSON escape like `\nRefund` as `refund`, so JSON text is found too.)
 
 Why tokens come from model calls only: an `invoke_agent` span reports the sum of the model calls under it (the conventions say so). Counting both would count the same tokens twice in trace totals and sums. The agent's own numbers stay in its attributes. The same holds for cached and reasoning tokens, the cost and the time to first token.
 

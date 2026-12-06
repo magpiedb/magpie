@@ -21,7 +21,8 @@ libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
 # The OTLP/JSON reader is the server's own (src/otlp_json.rs, D-ur-2): the serde code of the crate is for tests only.
-opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "trace"] }
+# metrics, logs: their gRPC services and answers (src/signals.rs: answered, never stored).
+opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "trace", "metrics", "logs"] }
 prost = "0.14"
 # tls-ring: TLS on the gRPC port (rustls with the ring crypto provider; README "TLS").
 tonic = { version = "0.14", default-features = false, features = ["server", "router", "gzip", "tls-ring"] }
@@ -44,8 +45,9 @@ ring = "0.17"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
-# The tests write OTLP/JSON bodies with the serde code of the crate (and compare the server's reader with it).
-opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "trace", "with-serde"] }
+# The tests write OTLP/JSON bodies with the serde code of the crate (and compare the server's reader with it), and
+# send metrics and logs with its clients (`tests/metrics_logs.rs`).
+opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "trace", "metrics", "logs", "with-serde"] }
 tower = { version = "0.5", features = ["util"] }
 # The tests are built with `raw_value` of `serde_json` on, whatever axum asks for: with it the reader of
 # `serde_json::Value` takes a reserved key in its own way, and JSON of a client must still be read as it is

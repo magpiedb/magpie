@@ -14,6 +14,7 @@ curl -s localhost:4318/v1/count -d '{"filter": {"hasError": true}}'
 | Method | Path | Right | What it does |
 |---|---|---|---|
 | `POST` | `/v1/traces` | `write` | [Take spans over OTLP](/reference/api/otlp) |
+| `POST` | `/v1/metrics`, `/v1/logs` | `write` | [Answer OTLP metrics and logs, store nothing](/reference/api/otlp#metrics-and-logs) |
 | `POST` | `/v1/search` | `read` | [Find spans](/reference/api/search) |
 | `POST` | `/v1/count` | `read` | [Count spans](/reference/api/count) |
 | `POST` | `/v1/traces/find` | `read` | [Find traces](/reference/api/traces-find) |

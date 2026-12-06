@@ -71,7 +71,7 @@ magpie-server --dir ./traces
 It prints one line and waits. Keep it open, and use a second terminal for the next steps.
 
 ```text
-magpie-server: store ./traces, 0 spans; no API keys; no price table; no mask policy. OTLP/HTTP and query API on http://127.0.0.1:4318, OTLP/gRPC on 127.0.0.1:4317. GenAI mapping v2 (semantic-conventions-genai v0.1.0). Viewer: http://127.0.0.1:4318/
+magpie-server: store ./traces, 0 spans; no API keys; no price table; no mask policy. OTLP/HTTP and query API on http://127.0.0.1:4318, OTLP/gRPC on 127.0.0.1:4317. GenAI mapping v3 (semantic-conventions-genai v0.1.0). Viewer: http://127.0.0.1:4318/
 ```
 
 - `./traces` is the store: one folder that holds all the data. The server makes it.
@@ -204,7 +204,7 @@ magpie-server doctor
 magpie-server doctor 0.1.0: http://127.0.0.1:4318
 PASS  server   it answers, and its store does not refuse writes (GET /healthz: ok)
 PASS  auth     the server takes requests with no API key
-PASS  version  0.1.0, the same as this doctor (store format 14, GenAI mapping v2)
+PASS  version  0.1.0, the same as this doctor (store format 14, GenAI mapping v3)
 PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace b564193805658d50496957d2c43bc3f0
 PASS  query    the test span is found by its word, 0.6 s after it was sent
 All 5 checks passed.
@@ -214,7 +214,7 @@ The test span stays in the store (trace b564193805658d50496957d2c43bc3f0, servic
 
 The trace id and the time are new in each run. A step that fails says how to fix it. The exit code is 0 only when all five pass, and `--json` gives the same report to a program or a coding agent.
 
-In the folder of your app, `magpie-server setup` prints how the app sends its traces: it finds the agent framework (OpenAI Agents SDK, LangChain and LangGraph, Vercel AI SDK, Mastra) in `package.json`, `pyproject.toml` or `requirements.txt`, and prints the install line, the variables and the code from [opentelemetry.md](opentelemetry.md#from-an-agent-framework). It changes no file. Both commands: the server README, ["Check and set up from the terminal"](../../crates/server/README.md#check-and-set-up-from-the-terminal).
+In the folder of your app, `magpie-server setup` prints how the app sends its traces: it finds the agent framework (OpenAI Agents SDK, LangChain and LangGraph, LlamaIndex, Vercel AI SDK, Mastra) in `package.json`, `pyproject.toml` or `requirements.txt`, and prints the install line, the variables and the code from [opentelemetry.md](opentelemetry.md#from-an-agent-framework). It changes no file. Both commands: the server README, ["Check and set up from the terminal"](../../crates/server/README.md#check-and-set-up-from-the-terminal).
 
 ## 5. Or: the library in your app
 

@@ -1,6 +1,6 @@
 ---
 title: "Ingest traces (OTLP)"
-description: "POST /v1/traces and the gRPC port: the OpenTelemetry bodies magpie-server takes, partial success, and the status an exporter gets."
+description: "POST /v1/traces and the gRPC port: the OpenTelemetry bodies magpie-server takes, partial success, the status an exporter gets, and what happens to metrics and logs."
 ---
 
 `POST /v1/traces` takes OTLP over HTTP on `--http-addr` (default `127.0.0.1:4318`). The gRPC port, `--grpc-addr` (default `127.0.0.1:4317`), takes OTLP/gRPC. With API keys, the key needs the `write` right.
@@ -58,6 +58,19 @@ The server refuses a bad span alone. The answer is `200` with `partialSuccess` (
 - In OTLP/JSON, a span is also refused for a value that is wrong for its field: a time that is no whole number from 0 to 2^64-1, an `intValue` that is no 64-bit integer, a `bytesValue` that is not base64, an item of `attributes` that is not an object.
 - The message names the span by its number in the request and the field by its path (`span 7: attributes[1].value.intValue is not a whole number of 64 bits ...`). It does not give the value.
 - A wrong value of a resource or a scope refuses the spans of that resource or scope.
+
+## Metrics and logs
+
+Magpie stores traces only. `POST /v1/metrics`, `POST /v1/logs` and the gRPC services `MetricsService` and `LogsService` answer `200` (gRPC `OK`) with a partial success. Every data point or log record is counted as rejected, and nothing is stored. An SDK does not send such a request again.
+
+```json
+{"partialSuccess":{"errorMessage":"Magpie stores traces only: the 1 metric data point of this request is not stored. Turn off the app's metrics exporter (OTEL_METRICS_EXPORTER=none) or send metrics to another backend.","rejectedDataPoints":"1"}}
+```
+
+- Logs get `rejectedLogRecords` and `OTEL_LOGS_EXPORTER=none` in the message.
+- The checks of `/v1/traces` hold: content type, gzip, the key and its `write` right, the tenant, the body limit, `429` when busy. A body that is not a request is `400`. No store opens for the request.
+- The server prints one line on stderr for the first metrics request, and one for the first logs request.
+- Before, these routes answered `404` (gRPC `UNIMPLEMENTED`). The OpenTelemetry Python SDK logged an error at every export. OpenLIT sends metrics and events by default.
 
 <AccordionGroup>
   <Accordion title="How the server reads OTLP/JSON values">

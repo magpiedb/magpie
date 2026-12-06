@@ -323,3 +323,32 @@ async fn a_busy_server_answers_a_grpc_export_with_unavailable() {
     assert!(all(&seq) && all(&large) && all(&at_once), "{report:#?}");
     tokio::task::spawn_blocking(move || drop(b)).await.unwrap();
 }
+
+/// Metrics and logs take a place of the writes as `/v1/traces` does (they are read and counted, never stored;
+/// `tests/metrics_logs.rs`): on a busy server they get `429 BUSY` with `Retry-After: 1` over HTTP, and `UNAVAILABLE
+/// BUSY` over gRPC. Before: 404 / UNIMPLEMENTED, busy or not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn metrics_and_logs_get_busy_as_traces_do() {
+    use opentelemetry_proto::tonic::collector::logs::v1::logs_service_client::LogsServiceClient;
+    use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
+    use opentelemetry_proto::tonic::collector::metrics::v1::metrics_service_client::MetricsServiceClient;
+    use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
+    let b = tokio::task::spawn_blocking(|| busy("signals", &[])).await.unwrap();
+    let http = b.http;
+    let outcomes = tokio::task::spawn_blocking(move || {
+        ["/v1/metrics", "/v1/logs"].map(|path| {
+            let mut s = connect(http);
+            refused(&mut s, &head(path, "application/x-protobuf", 0, "connection: close\r\n"), b"")
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(outcomes, ["429", "429"]);
+    let url = format!("http://127.0.0.1:{}", b.grpc);
+    let busy = |s: tonic::Status| s.code() == tonic::Code::Unavailable && s.message().contains("BUSY");
+    let m = MetricsServiceClient::connect(url.clone()).await.unwrap().export(ExportMetricsServiceRequest::default()).await;
+    assert!(m.as_ref().is_err_and(|s| busy(s.clone())), "{m:?}");
+    let l = LogsServiceClient::connect(url).await.unwrap().export(ExportLogsServiceRequest::default()).await;
+    assert!(l.as_ref().is_err_and(|s| busy(s.clone())), "{l:?}");
+    tokio::task::spawn_blocking(move || drop(b)).await.unwrap();
+}

@@ -31,6 +31,9 @@ const KEY_PREFIX: &str = "mgp_";
 /// new route here (a query: read; anything that changes data: write).
 const ROUTES: &[(&str, &str, Right)] = &[
     ("POST", "/v1/traces", Right::Write),
+    // OTLP metrics and logs: answered and never stored (`signals.rs`), with the right of an export.
+    ("POST", "/v1/metrics", Right::Write),
+    ("POST", "/v1/logs", Right::Write),
     ("POST", "/v1/scores", Right::Write),
     ("POST", "/v1/scores/aggregate", Right::Read),
     ("GET", "/v1/sessions/{id}/scores", Right::Read),
@@ -229,7 +232,7 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 pub(crate) async fn http(State(srv): State<Server>, mut req: Request, next: Next) -> Response {
     let method = if req.method() == Method::HEAD { "GET" } else { req.method().as_str() };
     let path = req.extensions().get::<MatchedPath>().map_or("", MatchedPath::as_str);
-    let otlp = path == "/v1/traces";
+    let otlp = matches!(path, "/v1/traces" | "/v1/metrics" | "/v1/logs");
     let res = match ROUTES.iter().find(|(m, p, _)| *m == method && *p == path) {
         // A known path with another method: the 405 of a server without keys (user review F5: it was a 500 that
         // named this file). No handler runs, and nothing about the key is told.
