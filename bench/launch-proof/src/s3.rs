@@ -246,7 +246,7 @@ impl Q {
     }
     fn body(&self) -> (&'static str, Value) {
         match self {
-            Q::Phrase { phrase, .. } => ("/v1/search", json!({"filter": {"text": {"phrase": phrase}}, "limit": 1000})),
+            Q::Phrase { phrase, .. } => ("/v1/search", json!({"filter": {"text": {"phrase": phrase}}, "limit": PHRASE_LIMIT})),
             Q::CountAll => ("/v1/count", json!({"filter": {}})),
             Q::Kind(k) => ("/v1/count", json!({"filter": {"kind": KINDS[*k as usize]}})),
             Q::Model(m) => ("/v1/count", json!({"filter": {"model": MODELS[*m as usize]}})),
@@ -313,8 +313,45 @@ fn queries(g: &Gen, l: &Ledger, n: u64, seed: u64) -> Vec<Q> {
     out
 }
 
-/// Runs one query; Ok(ms) when its answer is right, Err(why) when not (a class, never the server's text).
-async fn ask(http: &Http, g: &Gen, l: &Ledger, rows: &[Row], q: &Q) -> Result<f64, String> {
+/// The hits of a phrase search for the target span `(trace hex, span hex)`.
+#[derive(Debug, PartialEq)]
+pub enum Verdict {
+    Found,
+    /// a full page (`limit` hits) without the target: the phrase matched more spans than one page holds
+    AtLimit,
+    Wrong(String),
+}
+
+/// The rule of a phrase answer. `accepted(trace hex, span hex)`: the hit is an accepted (or unknown) span of this run.
+/// `in_trace`: the search was scoped to the target's trace.
+/// (Before 2026-12-06 a full page without the target was a wrong answer: on S3-minio of quiet-19575736, 216,000 spans
+/// of 50 KB of generator text, 21 of 34 phrases filled the page of 1,000 hits; the target was on a later page.)
+pub fn phrase_verdict(hits: &[Value], target: (&str, &str), limit: usize, in_trace: Option<&str>, accepted: &dyn Fn(&str, &str) -> bool) -> Verdict {
+    for h in hits {
+        let (t, s) = (h["traceId"].as_str().unwrap_or(""), h["spanId"].as_str().unwrap_or(""));
+        if !accepted(t, s) {
+            return Verdict::Wrong("a hit that is not an accepted span of this run".into());
+        }
+        if in_trace.is_some_and(|x| x != t) {
+            return Verdict::Wrong("a hit of another trace in a search scoped to one trace".into());
+        }
+    }
+    if hits.iter().any(|h| h["traceId"] == json!(target.0) && h["spanId"] == json!(target.1)) {
+        return Verdict::Found;
+    }
+    if in_trace.is_none() && hits.len() >= limit {
+        return Verdict::AtLimit;
+    }
+    Verdict::Wrong(format!("the span is not in the {} hits", hits.len()))
+}
+
+/// The hits of one page of a phrase search.
+pub const PHRASE_LIMIT: usize = 1000;
+
+/// Runs one query; Ok((ms, false)) when its answer is right, Err(why) when not (a class, never the server's text).
+/// Ok((ms, true)): a phrase search filled its page without the target, every hit right; `confirm` must then find the
+/// target (it runs after the measured queries, so their request counts are those of the search alone).
+async fn ask(http: &Http, g: &Gen, l: &Ledger, rows: &[Row], q: &Q) -> Result<(f64, bool), String> {
     let (path, body) = q.body();
     let t = Instant::now();
     let (st, v) = http.post(path, &body).await?;
@@ -326,16 +363,10 @@ async fn ask(http: &Http, g: &Gen, l: &Ledger, rows: &[Row], q: &Q) -> Result<f6
         Q::Phrase { t, s, .. } => {
             let hits = v["spans"].as_array().ok_or("no spans list")?;
             let (ti, si) = (hex(&g.trace_id(*t)), hex(&g.span_id(*t, *s)));
-            if !hits.iter().any(|h| h["traceId"] == json!(ti) && h["spanId"] == json!(si)) {
-                return Err(format!("the span is not in the {} hits", hits.len()));
-            }
-            // every hit must be a span of this run that was not refused
-            for h in hits {
-                let d = g.decode(h["traceId"].as_str().unwrap_or(""), h["spanId"].as_str().unwrap_or(""));
-                match d {
-                    Some((t, _)) if matches!(l.state(t), State::Acked | State::Unknown) => {}
-                    _ => return Err("a hit that is not an accepted span of this run".into()),
-                }
+            match phrase_verdict(hits, (&ti, &si), PHRASE_LIMIT, None, &|a, b| accepted(g, l, a, b)) {
+                Verdict::Found => {}
+                Verdict::AtLimit => return Ok((ms, true)),
+                Verdict::Wrong(why) => return Err(why),
             }
         }
         _ => {
@@ -346,7 +377,30 @@ async fn ask(http: &Http, g: &Gen, l: &Ledger, rows: &[Row], q: &Q) -> Result<f6
             }
         }
     }
-    Ok(ms)
+    Ok((ms, false))
+}
+
+/// A span of this run that was not refused.
+fn accepted(g: &Gen, l: &Ledger, trace_hex: &str, span_hex: &str) -> bool {
+    matches!(g.decode(trace_hex, span_hex), Some((t, _)) if matches!(l.state(t), State::Acked | State::Unknown))
+}
+
+/// The same phrase, scoped to the target's trace (`traceId`): the target must be a hit, and every hit a span of this
+/// run in that trace. For a phrase search whose page was full without the target (`ask` gave `true`).
+async fn confirm(http: &Http, g: &Gen, l: &Ledger, q: &Q) -> Result<(), String> {
+    let Q::Phrase { t, s, phrase } = q else { return Ok(()) };
+    let (ti, si) = (hex(&g.trace_id(*t)), hex(&g.span_id(*t, *s)));
+    let body = json!({"filter": {"text": {"phrase": phrase}, "traceId": ti}, "limit": PHRASE_LIMIT});
+    let (st, v) = http.post("/v1/search", &body).await?;
+    if st != 200 {
+        return Err(format!("status {st} (scoped to the trace)"));
+    }
+    let hits = v["spans"].as_array().ok_or("no spans list (scoped to the trace)")?;
+    match phrase_verdict(hits, (&ti, &si), PHRASE_LIMIT, Some(&ti), &|a, b| accepted(g, l, a, b)) {
+        Verdict::Found => Ok(()),
+        Verdict::AtLimit => Err("a full page in one trace (scoped to the trace)".into()),
+        Verdict::Wrong(why) => Err(format!("{why} (scoped to the trace)")),
+    }
 }
 
 /// Polls `GET /v1/storage` until `done(status)` or `max`. Returns the last status and the wait.
@@ -535,16 +589,32 @@ pub fn run(a: Args) -> Res<bool> {
             let before = rt.block_on(status(&rhttp)).unwrap_or(Value::Null);
             let t = Instant::now();
             let mut wrong: Vec<Value> = Vec::new();
+            let mut at_limit: Vec<usize> = Vec::new();
             let mut ms: std::collections::BTreeMap<&str, Vec<f64>> = Default::default();
             for (i, q) in qs.iter().enumerate() {
                 match rt.block_on(ask(&rhttp, &g, &l, &rows, q)) {
-                    Ok(x) => ms.entry(q.name()).or_default().push(x),
+                    Ok((x, full)) => {
+                        ms.entry(q.name()).or_default().push(x);
+                        if full {
+                            at_limit.push(i);
+                        }
+                    }
                     Err(why) => wrong.push(json!({"query": i, "kind": q.name(), "why": why})),
                 }
             }
             let q_wall = t.elapsed().as_secs_f64();
             let after = rt.block_on(status(&rhttp)).unwrap_or(Value::Null);
-            checks.add("every query answer on the reader is right", wrong.is_empty() && qs.len() as u64 == nq, json!({"queries": qs.len(), "wrong": wrong.iter().take(20).collect::<Vec<_>>(), "wrong_count": wrong.len()}));
+            // after the measured queries: the phrase searches whose page was full without their span, scoped to its trace
+            let mut found_scoped = 0;
+            for &i in &at_limit {
+                match rt.block_on(confirm(&rhttp, &g, &l, &qs[i])) {
+                    Ok(()) => found_scoped += 1,
+                    Err(why) => wrong.push(json!({"query": i, "kind": qs[i].name(), "why": why})),
+                }
+            }
+            checks.add("every query answer on the reader is right", wrong.is_empty() && qs.len() as u64 == nq,
+                       json!({"queries": qs.len(), "wrong": wrong.iter().take(20).collect::<Vec<_>>(), "wrong_count": wrong.len(),
+                              "phrase_pages_full_without_the_span": at_limit.len(), "found_when_scoped_to_the_trace": found_scoped}));
             let n = qs.len().max(1) as f64;
             let d = |k: &str| after[k].as_u64().unwrap_or(0).saturating_sub(before[k].as_u64().unwrap_or(0));
             let dc = |k: &str| after["cache"][k].as_u64().unwrap_or(0).saturating_sub(before["cache"][k].as_u64().unwrap_or(0));
@@ -574,9 +644,15 @@ pub fn run(a: Args) -> Res<bool> {
                     let first = qs.first().cloned().unwrap_or(Q::CountAll);
                     let r = rt.block_on(ask(&ch, &g, &l, &rows, &first));
                     let s1 = rt.block_on(status(&ch)).unwrap_or(Value::Null);
-                    checks.add("the cold reader's first query answer is right", shown2 && r.is_ok(), json!({"kind": first.name(), "answer": r.as_ref().map(|_| "right").unwrap_or_else(|e| e.as_str()), "shown": shown2}));
+                    // a full page without the span: the scoped search after the measured one (its requests not counted)
+                    let r = match r {
+                        Ok((x, true)) => rt.block_on(confirm(&ch, &g, &l, &first)).map(|()| (x, true)),
+                        other => other,
+                    };
+                    checks.add("the cold reader's first query answer is right", shown2 && r.is_ok(), json!({"kind": first.name(), "answer": r.as_ref().map(|_| "right").unwrap_or_else(|e| e.as_str()), "shown": shown2,
+                        "page_full_without_the_span": r.as_ref().is_ok_and(|x| x.1)}));
                     let v = json!({
-                        "kind": first.name(), "ms": r.as_ref().ok(), "cache_dir_empty_at_start": true,
+                        "kind": first.name(), "ms": r.as_ref().ok().map(|x| x.0), "cache_dir_empty_at_start": true,
                         "requests_at_start": wire_of(&s0), "requests_of_the_query": wire_delta(&s0, &s1),
                         "fetched_bytes_at_start": s0["fetchedBytes"], "fetched_bytes_of_the_query": s1["fetchedBytes"].as_u64().unwrap_or(0).saturating_sub(s0["fetchedBytes"].as_u64().unwrap_or(0)),
                     });
@@ -691,6 +767,78 @@ mod tests {
             Q::Phrase { t, .. } => *t < 2,
             _ => true,
         }));
+    }
+
+    #[test]
+    fn a_full_page_without_the_span_is_not_a_wrong_answer() {
+        let hit = |t: &str, s: &str| json!({"traceId": t, "spanId": s});
+        let others: Vec<Value> = (0..1000).map(|i| hit("aa", &format!("{i:016x}"))).collect();
+        let ok = |_: &str, _: &str| true;
+        // the run of 2026-12-06: 1,000 hits (the limit), all accepted, the target not among them
+        assert_eq!(phrase_verdict(&others, ("bb", "01"), 1000, None, &ok), Verdict::AtLimit);
+        // fewer hits than the limit and no target: a wrong answer
+        assert!(matches!(phrase_verdict(&others[..999], ("bb", "01"), 1000, None, &ok), Verdict::Wrong(_)));
+        let mut with = others[..10].to_vec();
+        with.push(hit("bb", "01"));
+        assert_eq!(phrase_verdict(&with, ("bb", "01"), 1000, None, &ok), Verdict::Found);
+        // a hit that is not an accepted span of this run: wrong, on a full page too
+        let five = format!("{:016x}", 5);
+        let not_five = |_: &str, s: &str| s != five;
+        assert!(matches!(phrase_verdict(&others, ("bb", "01"), 1000, None, &not_five), Verdict::Wrong(_)));
+        // scoped to the trace: a hit of another trace is wrong, and so is a full page
+        assert!(matches!(phrase_verdict(&with, ("bb", "01"), 1000, Some("bb"), &ok), Verdict::Wrong(_)));
+        assert_eq!(phrase_verdict(&[hit("bb", "01")], ("bb", "01"), 1000, Some("bb"), &ok), Verdict::Found);
+        let full: Vec<Value> = (0..1000).map(|i| hit("bb", &format!("{i:016x}"))).collect();
+        assert!(matches!(phrase_verdict(&full, ("bb", "01"), 1000, Some("bb"), &ok), Verdict::Wrong(_)));
+    }
+
+    /// The words of `phrase` one after the other in `text` (generator text: lower-case words, one space between).
+    fn has_phrase(text: &str, phrase: &str) -> bool {
+        text.match_indices(phrase).any(|(i, _)| {
+            let end = i + phrase.len();
+            (i == 0 || text.as_bytes()[i - 1] == b' ') && (end == text.len() || text.as_bytes()[end] == b' ')
+        })
+    }
+
+    /// The proof that S3-minio of quiet-19575736 (2026-12-06) failed by its rule, not by a wrong answer: the same
+    /// queries again (its ledger: 21,600 traces of 10 spans, every one acked; seed 1; 50,000 bytes a span; 200
+    /// queries), and for each phrase the spans of the run that hold it in their input or output. Every phrase the run
+    /// reported as "the span is not in the 1000 hits" is in 1,000 spans or more. Slow (about 10 GB of text):
+    /// `cargo test --release -p magpie-proof --bin magpie-proof -- --ignored --nocapture the_failed_phrases_of`.
+    #[test]
+    #[ignore]
+    fn the_failed_phrases_of_2026_12_06_match_more_spans_than_a_page() {
+        let g = Gen::new(1, 50_000, 10, 1_700_000_000_000, Shape::Plain);
+        let mut l = Ledger::default();
+        l.set(0, 21_600, 10, State::Acked);
+        let qs = queries(&g, &l, 200, 1);
+        let failed = [0usize, 6, 18, 30, 42, 54, 66, 72, 78, 84, 102, 108, 114, 120, 132, 138, 144, 150, 174, 186];
+        let phrases: Vec<(usize, String, u64, u32)> = qs.iter().enumerate()
+            .filter_map(|(i, q)| match q { Q::Phrase { t, s, phrase } => Some((i, phrase.clone(), *t, *s)), _ => None })
+            .collect();
+        assert_eq!(phrases.len(), 34);
+        let mut count = vec![0u64; phrases.len()];
+        for t in 0..21_600u64 {
+            for s in 0..10u32 {
+                let v = g.span(t, s);
+                let (a, b) = (g.stored_input(&v), g.stored_output(&v));
+                for (k, (_, p, _, _)) in phrases.iter().enumerate() {
+                    if has_phrase(&a, p) || has_phrase(&b, p) {
+                        count[k] += 1;
+                    }
+                }
+            }
+        }
+        for (k, (i, _, t, s)) in phrases.iter().enumerate() {
+            let v = g.span(*t, *s);
+            assert!(has_phrase(&g.stored_input(&v), &phrases[k].1), "query {i}: the target holds its phrase");
+            println!("query {i}: {} spans hold the phrase; reported failed: {}", count[k], failed.contains(i));
+        }
+        for (k, (i, ..)) in phrases.iter().enumerate() {
+            if failed.contains(i) {
+                assert!(count[k] >= 1000, "query {i}: {} spans", count[k]);
+            }
+        }
     }
 
     #[test]

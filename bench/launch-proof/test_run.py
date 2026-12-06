@@ -528,6 +528,9 @@ class SizesAndRows(unittest.TestCase):
             self.assertEqual(argv[argv.index("--base-bin-dir") + 1], str(base / "target" / "release"))
             self.assertEqual(argv[argv.index("--base-checkout") + 1], str(base))
             self.assertEqual(argv[argv.index("--default-rounds") + 1], "5")
+            caps = {st.name: st.timeout for r in ("B3-gate6-prepare", "G6-pieces") for st in rows[r].steps(c, c.rowdir(r))}
+            self.assertGreaterEqual(caps["gate6 verify"], 24 * 3600)  # the real verify ran past 6 h; gate 6 caps each step itself
+            self.assertGreaterEqual(caps["gate6 measure"], 24 * 3600)
             self.assertEqual(c.sizes["gate6"]["base_commit"], "60ff0c8858a3d0032b5e68db0f9453e2ee34ec2f")
             b = rows["B0c-gate6-base"].steps(c, c.rowdir("B0c-gate6-base"))[0]
             self.assertEqual((str(b.cwd), str(b.env["CARGO_TARGET_DIR"])), (str(base), str(base / "target")))  # its own target folder

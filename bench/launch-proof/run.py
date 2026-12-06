@@ -797,7 +797,8 @@ def all_rows(ctx):
                                            "--slot", "none", "--base-bin-dir", base_dir(c) / "target" / "release",
                                            "--base-checkout", base_dir(c), "--default-rounds", c.sizes["gate6"]["default_rounds"]],
                      cwd=c.repo, timeout=3 * 3600),
-                Step("gate6 verify", g + ["verify", "--manifest", m, "--test-build-json", d / "test-build.jsonl"], cwd=c.repo, timeout=6 * 3600)]
+                # verify of the 7 real-size data sets ran past 6 h (quiet-19575736: 4 done in 4 h); gate 6 caps each step itself
+                Step("gate6 verify", g + ["verify", "--manifest", m, "--test-build-json", d / "test-build.jsonl"], cwd=c.repo, timeout=36 * 3600)]
 
     def gate6_setup_verify(c, d, exits):
         if not exits_ok(exits):
@@ -810,7 +811,7 @@ def all_rows(ctx):
                  gate6_setup_steps, gate6_setup_verify, data=GATE6_PROFILES if not ctx.dry else ("dev",),
                  needs=(need_file("bench/gate6/run.py", "gate 6 is not in this checkout"),
                         lambda c: need_rows(c, ("B0c-gate6-base",), ("PASS",))),
-                 est="about 1 to 2 h (an estimate: loads each data set once per side, untimed)", quiet=False, kind="gate6-setup"))
+                 est="OPEN: more than 6 h on the real sizes (quiet-19575736)", quiet=False, kind="gate6-setup"))
 
     def gate6_steps(c, d):
         if c.dry:
@@ -820,7 +821,7 @@ def all_rows(ctx):
         # the window holds slots 1-64 itself and refuses any other slot: never through slot.sh
         return [Step("gate6 preflight", g + ["preflight", "--manifest", m], cwd=c.repo, slot=False, nice=False, timeout=600),
                 Step("gate6 sentinel", g + ["sentinel", "--manifest", m], cwd=c.repo, slot=False, nice=False, ok=(0, 5), timeout=4 * 3600),
-                Step("gate6 measure", g + ["measure", "--manifest", m], cwd=c.repo, slot=False, nice=False, timeout=12 * 3600),
+                Step("gate6 measure", g + ["measure", "--manifest", m], cwd=c.repo, slot=False, nice=False, timeout=24 * 3600),
                 Step("gate6 report", g + ["report", "--manifest", m, "--out", d / "report.md"], cwd=c.repo, slot=False, nice=False,
                      timeout=3600)]
 
