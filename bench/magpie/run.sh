@@ -12,9 +12,11 @@ set -euo pipefail
 [ -z "${CUT:-}" ] || { echo "CUT=1 is gone: use PIECES=1 (Options::pieces)" >&2; exit 2; }
 TAG=
 # Only the bench binary reads MAGPIE_BENCH_PIECES; set here every time, so the name of a store says what it holds.
+# In bench/run-fair.sh the plan's FAIR_PIECES=1 is the switch (PIECES of a shell never reaches a step there).
 # 0 or 1, nothing else (gate 6): a typo must never run an "on" side with the option off. The binary refuses too.
-case "${PIECES:-0}" in 0|1) ;; *) echo "PIECES must be 0 or 1, not $PIECES" >&2; exit 2 ;; esac
-export MAGPIE_BENCH_PIECES="${PIECES:-0}"
+P="${PIECES:-${FAIR_PIECES:-0}}"
+case "$P" in 0|1) ;; *) echo "PIECES (or FAIR_PIECES) must be 0 or 1, not $P" >&2; exit 2 ;; esac
+export MAGPIE_BENCH_PIECES="$P"
 if [ "$MAGPIE_BENCH_PIECES" = 1 ]; then
   TAG=-pieces
 fi

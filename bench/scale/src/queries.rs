@@ -10,17 +10,6 @@ use crate::gen::*;
 
 pub const NAMES: [&str; 17] = ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10", "Q11", "Q13", "Q14", "Q18", "Q19", "Q20", "Q21a"];
 
-/// Checks the engine cannot answer today (bench/SPEC.md): reported, not run. None since ANU-39 gave a session list.
-fn not_supported(_q: usize, _t: &Truth) -> Option<String> {
-    None
-}
-
-/// Answers built in the harness from several engine calls (SPEC: say so). None since ANU-41 gave aggregate
-/// percentiles, top-N and an error count.
-fn client_side(_q: usize) -> bool {
-    false
-}
-
 fn words(w: &str) -> Filter {
     Filter { text: Some(Text::words(w)), ..Default::default() }
 }
@@ -228,11 +217,6 @@ fn r3(x: f64) -> f64 {
 pub fn sequential(st: &Store, t: &Truth) -> (Value, bool) {
     let (mut out, mut all_ok) = (serde_json::Map::new(), true);
     for (q, name) in NAMES.iter().enumerate() {
-        if let Some(why) = not_supported(q, t) {
-            eprintln!("{name:>4} n/a  not supported: {why}");
-            out.insert(name.to_string(), json!({"ok": false, "cold_ms": null, "warm_ms": [], "note": format!("not supported: {why}")}));
-            continue;
-        }
         let (mut times, mut fail, mut note) = (vec![], None::<String>, String::new());
         for _ in 0..8 {
             let reps = if q == 3 { t.q4_traces.len().max(1) } else { 1 };
@@ -255,10 +239,7 @@ pub fn sequential(st: &Store, t: &Truth) -> (Value, bool) {
         let note = fail.map_or(note, |m| format!("FAIL: {m}"));
         eprintln!("{:>4} {} cold {:>9.2} ms  warm median {:>9.2} ms  {}", name, if ok { "ok  " } else { "FAIL" }, times[0], med, note);
         warm.iter_mut().for_each(|x| *x = r3(*x));
-        let mut v = json!({"ok": ok, "cold_ms": r3(times[0]), "warm_ms": warm, "warm_median_ms": r3(med), "note": note});
-        if client_side(q) {
-            v["client_side"] = true.into();
-        }
+        let v = json!({"ok": ok, "cold_ms": r3(times[0]), "warm_ms": warm, "warm_median_ms": r3(med), "note": note});
         out.insert(name.to_string(), v);
     }
     (Value::Object(out), all_ok)

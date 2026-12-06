@@ -1,0 +1,27 @@
+# 2026-12-06T01:10:32Z cleanup of run ec2-20261205T1008-4628e8
+## instance i-07984756519d05a59
+i-07984756519d05a59	terminated	User initiated (2026-12-06 01:09:42 GMT)
+## volumes of the run (tag Project=magpie-test, attached to the instance)
+## network interfaces of the security group
+## security group sg-0cee4a3aa57e110e3
+
+aws: [ERROR]: An error occurred (InvalidGroup.NotFound) when calling the DescribeSecurityGroups operation: The security group 'sg-0cee4a3aa57e110e3' does not exist
+## instance profile magpie-test-ec2-20261205T1008-4628e8
+
+aws: [ERROR]: An error occurred (NoSuchEntity) when calling the GetInstanceProfile operation: Instance Profile magpie-test-ec2-20261205T1008-4628e8 cannot be found.
+## role magpie-test-ec2-20261205T1008-4628e8
+
+aws: [ERROR]: An error occurred (NoSuchEntity) when calling the GetRole operation: The role with name magpie-test-ec2-20261205T1008-4628e8 cannot be found.
+## everything tagged Project=magpie-test that is not terminated
+## s3://magpie-s3-test-20261205-70dd16ae/deploy/ec2-20261205T1008-4628e8/ objects, versions, delete markers, unfinished uploads
+0	0
+0
+## account-wide check 2026-12-06T01:10:57Z (us-east-1)
+roles named magpie-test*: 0
+instance profiles named magpie-test*: 0
+instances not terminated (any): 0
+EBS volumes (any): 0
+Elastic IPs (any): 0
+security groups: default
+s3://magpie-s3-test-20261205-70dd16ae/deploy/ (all runs) objects and versions: 0	0
+the bucket itself (kept): exists

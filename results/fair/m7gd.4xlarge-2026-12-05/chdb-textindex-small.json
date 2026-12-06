@@ -1,0 +1,261 @@
+{
+ "engine": "chdb",
+ "variant": "textindex",
+ "profile": "small",
+ "version": "26.11.1.1",
+ "settings": "chdb 4.5.1 (Python, in process) with chdb-core 26.11.1; one Session on a disk path, MergeTree table b.spans, typed columns: LowCardinality spanType/model, Int64 times and tokens, Nullable parentSpanId/model/error, raw input/output text (not JSON-quoted). input/output CODEC(ZSTD(1)): ClickHouse docs: ZSTD gives the best rates, levels above 3 rarely pay (https://clickhouse.com/docs/guides/clickhouse/data-modelling/compression/compression-in-clickhouse); other columns default codec. ORDER BY (traceId, startedAt, spanId): one trace is one range (Q4). Text index per column TYPE text(tokenizer = splitByNonAlpha, preprocessor = lower(<col>), support_phrase_search = 1) with MergeTree setting allow_experimental_text_index_phrase_search=1 (positions, experimental on-disk format) [https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/textindexes]. Word = hasToken(input, W) OR hasToken(output, W); phrase = hasPhrase(input, P) OR hasPhrase(output, P) (exact direct read from the positional index). Load: one INSERT ... SELECT FROM file(ndjson, JSONEachRow, typed structure) SETTINGS max_insert_block_size_bytes = 268402944 (memory guard for 50 KB spans). Not frozen: no OPTIMIZE FINAL; queries see the parts as the insert and background merges left them. fsync_after_insert=0, fsync_part_directory=0 (defaults). Queries: SET use_query_cache=0, use_query_condition_cache=0 in the session (checked with getSetting). Results decoded in the client as ArrowTable -> Python rows.",
+ "ingest_seconds": 20.24380284399922,
+ "ingest_spans_per_sec": 40011,
+ "raw_bytes": 1132541551,
+ "durability": "OS-buffered",
+ "durability_note": "Defaults fsync_after_insert=0, fsync_part_directory=0 [https://clickhouse.com/docs/reference/settings/merge-tree-settings]: the insert returns when the part is written to the OS and renamed into place, no fsync: an acknowledged insert survives a crash of the process, not of the machine. The -fsync variant syncs.",
+ "caches_off": "SET use_query_cache=0 (https://clickhouse.com/docs/concepts/features/performance/caches/query-cache) and use_query_condition_cache=0 (https://clickhouse.com/docs/reference/settings/session-settings#use_query_condition_cache), both checked with getSetting() in the session. Mark, primary-index and text-index header/tokens/postings caches stay on (warm runs, like page caches).",
+ "caches_checked": {
+  "use_query_cache": 0,
+  "use_query_condition_cache": 0
+ },
+ "disk_contract": "fair-disk-4",
+ "disk_inventory": {
+  "contract": "fair-disk-4",
+  "headline_phase": "at-rest",
+  "snapshots": [
+   {
+    "phase": "at-rest",
+    "at": "2026-12-05T12:01:10.880Z",
+    "roots": [
+     "bench/chdb/.data/run-f1JTV5W8/store"
+    ],
+    "boundary": "",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+     "load_process": "exited",
+     "load_pid": 100447,
+     "server": "none"
+    },
+    "folder_file_bytes": {
+     "bytes": 491460057,
+     "files": 307,
+     "dirs": 15,
+     "symlinks": 2,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 78,
+       "files": 1
+      },
+      "data": {
+       "bytes": 491459979,
+       "files": 306
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 492408832,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": 491459021,
+     "exact": true,
+     "method": "st_size of every regular file under the active part folders of the table (a part is active unless another part folder contains it, as ClickHouse loads a table), read from the stopped store, each inode once",
+     "files": 304
+    }
+   },
+   {
+    "phase": "after-queries",
+    "at": "2026-12-05T12:01:13.897Z",
+    "roots": [
+     "bench/chdb/.data/run-f1JTV5W8/store"
+    ],
+    "boundary": "",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "folder_file_bytes": {
+     "bytes": 491460117,
+     "files": 308,
+     "dirs": 15,
+     "symlinks": 2,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 138,
+       "files": 2
+      },
+      "data": {
+       "bytes": 491459979,
+       "files": 306
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 492412928,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured after the queries"
+    }
+   }
+  ]
+ },
+ "disk_bytes": 491443016,
+ "disk_bytes_legacy": "LEGACY, not comparable between engines: sum(bytes_on_disk) of the active parts of b.spans in system.parts after the load (as bench/clickhouse)",
+ "runtime": {
+  "python": "3.12.13",
+  "host": "linux aarch64",
+  "packages": {
+   "chdb": "4.5.1",
+   "chdb-core": "26.11.1"
+  },
+  "memory": {
+   "ingest_peak_rss_bytes": 3903225856,
+   "query_peak_rss_bytes": 664584192,
+   "method": "getrusage ru_maxrss of the harness process, the engine runs in it; counts mapped file pages, not the engine heap; no memory cap is set (macOS has none per process)"
+  }
+ },
+ "fair_run": {
+  "run_id": "fair-small-nodocker-20261205T114210-94822-3d5ac92d",
+  "config_sha256": "4d15df776b6ab2b38dda4d06c3e3037465366b70f8f96480e302d072e20e4995"
+ },
+ "parts": 4,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 8.56,
+   "warm_ms": [
+    5.36,
+    5.27,
+    5.12,
+    5.16,
+    5.17,
+    5.21,
+    5.13
+   ],
+   "note": "count=102 want 102; cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q2": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 10.99,
+   "warm_ms": [
+    16.5,
+    9.52,
+    9.29,
+    9.14,
+    9.13,
+    8.92,
+    8.82
+   ],
+   "note": "rows=50; cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q3": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 7.58,
+   "warm_ms": [
+    6.88,
+    6.8,
+    6.72,
+    6.82,
+    7.0,
+    6.5,
+    6.83
+   ],
+   "note": "count=381 want 381; cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q4": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 13.38,
+   "warm_ms": [
+    13.34,
+    13.21,
+    13.29,
+    12.59,
+    12.31,
+    12.09,
+    12.08
+   ],
+   "note": "median ms over 20 traces, all 14 fields; every span checked: all 14 values equal to its data line in q4-ref.ndjson, outside the timed part; payload_chars=148949; cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q5": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 10.4,
+   "warm_ms": [
+    10.0,
+    10.17,
+    10.32,
+    10.0,
+    10.35,
+    9.93,
+    10.62
+   ],
+   "note": "rows=50; cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q6": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 9.42,
+   "warm_ms": [
+    9.14,
+    9.07,
+    33.38,
+    9.26,
+    9.11,
+    9.05,
+    9.02
+   ],
+   "note": "groups=4; GROUP BY in the engine; cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q7": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 23.86,
+   "warm_ms": [
+    22.53,
+    23.03,
+    53.72,
+    22.2,
+    22.36,
+    22.35,
+    22.21
+   ],
+   "note": "one query (GROUP BY traceId HAVING, count() OVER ()); count=2515 want 2515; cold = 1st run in a new process, OS cache may be warm"
+  },
+  "Q8": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 8.9,
+   "warm_ms": [
+    8.48,
+    8.5,
+    8.39,
+    8.51,
+    8.35,
+    8.34,
+    8.31
+   ],
+   "note": "count=867 want 867; cold = 1st run in a new process, OS cache may be warm"
+  }
+ }
+}

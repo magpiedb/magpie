@@ -1,0 +1,6 @@
+{"step":"greptimedb:fulltext-sync","harness":"greptimedb","variant":"fulltext-sync","run_id":"fair-real-wildchat-docker-20261205T130137-168103-d125159a","gate":{"load":1.21,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":61.596,"started_at":"2026-12-05T13:02:08.681Z","left_behind":0}
+{"step":"containers:greptimedb:fulltext-sync","run_id":"fair-real-wildchat-docker-20261205T130137-168103-d125159a","code":"OK"}
+{"step":"root:greptimedb:fulltext-sync","run_id":"fair-real-wildchat-docker-20261205T130137-168103-d125159a","code":"OK"}
+{"step":"greptimedb:fulltext","harness":"greptimedb","variant":"fulltext","run_id":"fair-real-wildchat-docker-20261205T130137-168103-d125159a","gate":{"load":1.9,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":63.967,"started_at":"2026-12-05T13:03:10.512Z","left_behind":0}
+{"step":"containers:greptimedb:fulltext","run_id":"fair-real-wildchat-docker-20261205T130137-168103-d125159a","code":"OK"}
+{"step":"root:greptimedb:fulltext","run_id":"fair-real-wildchat-docker-20261205T130137-168103-d125159a","code":"OK"}

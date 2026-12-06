@@ -1,0 +1,1 @@
+pieces on (main 4ac8f75 code; gate 6 adds memory limits, not a format change). Magpie alone, FAIR_PIECES=1 of bench/run-fair.sh (tree 5da80d73f9991aac5f02b149134ff7f23bc0fdc6), on the machine and in the session of the race, same rules (a load under 2 at each step, every answer checked); NOT the default of main.

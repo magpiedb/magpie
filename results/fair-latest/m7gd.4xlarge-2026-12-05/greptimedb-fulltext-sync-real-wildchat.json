@@ -1,0 +1,320 @@
+{
+ "engine": "greptimedb",
+ "variant": "fulltext-sync",
+ "profile": "real-wildchat",
+ "version": "PostgreSQL 16.3 GreptimeDB 1.3.2",
+ "settings": "Docker greptime/greptimedb:v1.3.2@sha256:088c75184a30e2d544352f1a6a21115b40ab8600a28476d210d1bbd68f273b62 (GREPTIMEDB_IMAGE overrides; the doc and source links are for the pin v1.3.1), standalone, fresh container per run, server lane SERVER_MEM=6g SERVER_CPUS=8 (bench/lane.sh: --memory = --memory-swap, --cpus; what Docker applied is in runtime.container; before ANU-70: --memory 4g), storage.data_home bind-mounted from a fresh run root bench/greptimedb/.data/run-XXXXXXXX/store (bench/lane.sh) (native Docker on Linux: a folder of the local disk), local fs storage (no object store). storage.copy_root=/data (env GREPTIMEDB_STANDALONE__STORAGE__COPY_ROOT): v1.2+ only allows server-side COPY from local paths below this root, so the read-only dataset mount is the root. region_engine.mito.scan_memory_limit=75% (bench/greptimedb/standalone.toml, a share of the container memory): the default 25% (1 GiB in the old 4 GB container) made every query on heavy data fail with \"Exceeded memory limit\". [wal] sync_write=true (env GREPTIMEDB_STANDALONE__WAL__SYNC_WRITE; non-default: the disk-synced variant). Result caches 0 (standalone.toml): selector_result_cache_size, range_result_cache_size, prefilter_result_cache_size, [region_engine.mito.index] result_cache_size. Effective config read from GET /config before the queries (the four caches and wal.sync_write checked, a mismatch stops the run): wal.sync_write=true; wal.sync_period=undefined; region_engine.mito.scan_memory_limit=75%; region_engine.mito.selector_result_cache_size=0KiB; region_engine.mito.range_result_cache_size=0KiB; region_engine.mito.prefilter_result_cache_size=0KiB; region_engine.mito.index.result_cache_size=0KiB. Table: append_mode='true' (no de-dup; a time index + primary key would otherwise merge rows with equal key); startedAt is the TIME INDEX timestamp(3); PRIMARY KEY (traceId) sorts rows by trace for Q4/Q7 (not spanId: every row is unique so it would only add index size); inverted index on userId, spanType, model; FULLTEXT INDEX (analyzer English, case_sensitive false, backend tantivy) on input and output. Word = matches(col, w) AND matches_term(col, w) per field: matches() is the function the Tantivy index serves in 1.3 (https://docs.greptime.com/user-guide/manage-data/data-index/), its row filter is a substring LIKE, so matches_term is the exact whole-word recheck. Phrase = matches(col, '\"a b c\"') per field (Tantivy phrase on positions, then LIKE '%a b c%' on the raw text). The full-text index applier takes only AND-ed predicates (an OR of two columns scans), so input OR output = UNION (distinct on traceId, spanId) of two indexed selects in one SQL statement. Before ANU-70 the harness used matches_term alone and OR: both scanned. Load: server-side COPY FROM json, then ADMIN flush_table + ADMIN compact_table (inside the timer). Queries run after a container restart; cold_ms: OS file cache may be warm.",
+ "durability": "disk-synced",
+ "durability_note": "[wal] provider raft_engine, sync_write=true: \"Whether to sync log file after every write\" (src/common/wal/src/config/raft_engine.rs at v1.3.1), so a write is acknowledged after the WAL file is synced. Keys and defaults: https://raw.githubusercontent.com/GreptimeTeam/greptimedb/v1.3.1/config/standalone.example.toml. The load ends with ADMIN flush_table (SST files written; whether the SST writer fsyncs was not checked). Docker runs natively on this Linux host: the fsync of the container is the host kernel's, on a bind mount of a folder of the machine's local disk; Linux has no F_FULLFSYNC (fsync is its strongest sync call).",
+ "caches_off": "region_engine.mito selector_result_cache_size=0, range_result_cache_size=0, prefilter_result_cache_size=0 (\"Setting it to 0 to disable the cache\", standalone.example.toml v1.3.1); [region_engine.mito.index] result_cache_size=0 (0 disables it: src/mito2/src/cache.rs v1.3.1, `(index_result_cache_size != 0).then(..)`). No SQL-level answer cache found in [query]. Page, SST-meta, vector and index content/metadata caches stay on (data caches).",
+ "caches_checked": {
+  "region_engine.mito.selector_result_cache_size": 0,
+  "region_engine.mito.range_result_cache_size": 0,
+  "region_engine.mito.prefilter_result_cache_size": 0,
+  "region_engine.mito.index.result_cache_size": 0
+ },
+ "disk_contract": "fair-disk-4",
+ "disk_inventory": {
+  "contract": "fair-disk-4",
+  "headline_phase": "at-rest",
+  "snapshots": [
+   {
+    "phase": "at-rest",
+    "at": "2026-12-05T13:03:03.051Z",
+    "roots": [
+     "bench/greptimedb/.data/run-3jotfe7P/store"
+    ],
+    "boundary": "one root: the store of this variant = storage.data_home /greptimedb_data (region data and manifests, WAL, metadata store, the log files in logs/). Outside on purpose: the read-only data set mount /data (copy_root, the input), standalone.toml, the image.",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+     "load_process": "exited",
+     "load_pid": 168773,
+     "server": "stopped",
+     "container": "80f6927bebbcab883aac2a45a665320206fcc3dbb252967911848020632629e6",
+     "shutdown": {
+      "running_before_stop": true,
+      "exit_code": 0,
+      "oom_killed": false,
+      "error": "",
+      "stop_ms": 7230,
+      "stop_timeout_s": 300
+     }
+    },
+    "folder_file_bytes": {
+     "bytes": 1636114787,
+     "files": 1186,
+     "dirs": 133,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "other": {
+       "bytes": 36,
+       "files": 1
+      },
+      "data": {
+       "bytes": 527913483,
+       "files": 42
+      },
+      "metadata": {
+       "bytes": 2191459,
+       "files": 16
+      },
+      "temp": {
+       "bytes": 777865674,
+       "files": 1120
+      },
+      "logs": {
+       "bytes": 252594,
+       "files": 2
+      },
+      "wal": {
+       "bytes": 327891541,
+       "files": 5
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 1639190528,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured: the live files of a stopped GreptimeDB (its region manifest) are not read yet; a list read before the stop can be stale (review TB2)"
+    }
+   },
+   {
+    "phase": "after-queries",
+    "at": "2026-12-05T13:03:09.123Z",
+    "roots": [
+     "bench/greptimedb/.data/run-3jotfe7P/store"
+    ],
+    "boundary": "one root: the store of this variant = storage.data_home /greptimedb_data (region data and manifests, WAL, metadata store, the log files in logs/). Outside on purpose: the read-only data set mount /data (copy_root, the input), standalone.toml, the image.",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "folder_file_bytes": {
+     "bytes": 1634129738,
+     "files": 1186,
+     "dirs": 131,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "other": {
+       "bytes": 36,
+       "files": 1
+      },
+      "data": {
+       "bytes": 527913483,
+       "files": 42
+      },
+      "metadata": {
+       "bytes": 154417,
+       "files": 16
+      },
+      "temp": {
+       "bytes": 777865674,
+       "files": 1120
+      },
+      "logs": {
+       "bytes": 303029,
+       "files": 2
+      },
+      "wal": {
+       "bytes": 327893099,
+       "files": 5
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 1637425152,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured after the queries"
+    }
+   }
+  ]
+ },
+ "disk_bytes": 1565294557,
+ "disk_bytes_legacy": "LEGACY, not comparable between engines: file lengths of every file under the data home after flush + compact, logs included (WAL, manifests, metadata and old files too)",
+ "fair_run": {
+  "run_id": "fair-real-wildchat-docker-20261205T130137-168103-d125159a",
+  "config_sha256": "4d15df776b6ab2b38dda4d06c3e3037465366b70f8f96480e302d072e20e4995"
+ },
+ "runtime": {
+  "node": "24.11.0",
+  "host": "linux arm64",
+  "container": {
+   "id": "80f6927bebbcab883aac2a45a665320206fcc3dbb252967911848020632629e6",
+   "name": "suspicious_noether",
+   "image_ref": "greptime/greptimedb:v1.3.2@sha256:088c75184a30e2d544352f1a6a21115b40ab8600a28476d210d1bbd68f273b62",
+   "image_id": "sha256:8ddd677b3183c95e42aa311336e79cc03a0614e38987cb8222562df70d2d068d",
+   "repo_digests": [
+    "greptime/greptimedb@sha256:088c75184a30e2d544352f1a6a21115b40ab8600a28476d210d1bbd68f273b62"
+   ],
+   "platform": "linux/arm64",
+   "memory_bytes": 6442450944,
+   "memory_swap_bytes": 6442450944,
+   "nano_cpus": 8000000000,
+   "lane": {
+    "server_mem": "6g",
+    "server_cpus": "8",
+    "run": "fair-real-wildchat-docker-20261205T130137-168103-d125159a"
+   },
+   "docker_vm": {
+    "id": "d67927bf-954d-450b-ab9f-1190202b19e2",
+    "host": "unix:///var/run/docker.sock",
+    "ncpu": 16,
+    "mem_total_bytes": 66198306816,
+    "server_version": "25.0.18",
+    "os": "Amazon Linux 2023.12.20261204"
+   }
+  }
+ },
+ "ingest_seconds": 46.460749762,
+ "ingest_spans_per_sec": 9781,
+ "raw_bytes": 899301207,
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 42.13,
+   "warm_ms": [
+    26.243,
+    27.475,
+    25.648,
+    25.436,
+    26.865,
+    26.191,
+    24.839
+   ],
+   "note": "count=16"
+  },
+  "Q2": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 135.109,
+   "warm_ms": [
+    108.514,
+    106.478,
+    106.62,
+    106.384,
+    106.516,
+    107.3,
+    107.892
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 46.073,
+   "warm_ms": [
+    44.109,
+    42.994,
+    43.566,
+    45.05,
+    43.016,
+    43.663,
+    43.532
+   ],
+   "note": "count=87"
+  },
+  "Q4": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 17.742,
+   "warm_ms": [
+    17.379,
+    17.229,
+    17.098,
+    17.31,
+    17.473,
+    17.062,
+    17.558
+   ],
+   "note": "payload_chars=87730"
+  },
+  "Q5": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 11.348,
+   "warm_ms": [
+    9.864,
+    10.015,
+    9.737,
+    10.005,
+    9.832,
+    9.721,
+    9.965
+   ],
+   "note": "rows=50"
+  },
+  "Q6": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 14.991,
+   "warm_ms": [
+    14.317,
+    14.061,
+    14.234,
+    14.063,
+    14.42,
+    14.704,
+    14.007
+   ],
+   "note": "groups=2"
+  },
+  "Q7": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 71.851,
+   "warm_ms": [
+    69.964,
+    69.125,
+    68.303,
+    70.226,
+    66.99,
+    69.906,
+    68.44
+   ],
+   "note": "count=0"
+  },
+  "Q8": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 6.95,
+   "warm_ms": [
+    7.165,
+    6.607,
+    6.723,
+    6.414,
+    7.092,
+    6.591,
+    6.507
+   ],
+   "note": "count=0"
+  }
+ }
+}

@@ -1,0 +1,237 @@
+{
+ "contract": "fair-manifest-1",
+ "profile": "dev",
+ "private": false,
+ "run_id": "fair-dev-nodocker-20261205T145240-253573-baae1083",
+ "part": "nodocker",
+ "lane": "latest",
+ "started_at": "2026-12-05T14:52:40.755Z",
+ "git": {
+  "commit": "5da80d73f9991aac5f02b149134ff7f23bc0fdc6",
+  "dirty": true
+ },
+ "host": {
+  "os": "Linux 6.18.65-130.183.amzn2023.aarch64",
+  "platform": "linux",
+  "arch": "arm64",
+  "cpus": 16,
+  "cpu_model": "unknown",
+  "mem_bytes": 66198306816,
+  "machine": {
+   "platform": "linux",
+   "ec2_instance_type": "m7gd.4xlarge",
+   "dmi_product": "m7gd.4xlarge"
+  },
+  "power": {
+   "ok": true,
+   "why": "no battery (/sys/class/power_supply: empty)"
+  },
+  "loadavg_at_start": [
+   1.64,
+   0.83,
+   0.88
+  ]
+ },
+ "tools": {
+  "node": "24.11.0",
+  "sqlite_in_node": "3.50.4",
+  "pnpm": "10.33.0",
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "chdb_python": "Python 3.12.13",
+  "docker": "25.0.18"
+ },
+ "server_lane": {
+  "SERVER_MEM": "6g",
+  "SERVER_CPUS": "8"
+ },
+ "versions": {
+  "lane": "latest",
+  "images": {
+   "clickhouse": "clickhouse/clickhouse-server:26.10.3.7@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce",
+   "quickwit": "quickwit/quickwit:v0.9.3@sha256:7c3f5061ea7c00921205c295833f152871d057ec1a9e4c9b1d36131dacc420bd",
+   "greptimedb": "greptime/greptimedb:v1.3.2@sha256:088c75184a30e2d544352f1a6a21115b40ab8600a28476d210d1bbd68f273b62",
+   "postgres": "postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e",
+   "paradedb": "paradedb/paradedb:0.27.1-pg18@sha256:5b4acb9de782433c2c990d2285dcc66db7bf85a1f3b2bc2025ac4660408193e3",
+   "elasticsearch": "docker.elastic.co/elasticsearch/elasticsearch:9.5.7@sha256:8aa3b18f6a26880f4c2fa1ffb37a48213e201b0b6a1a47412c66b1f5d533de91",
+   "doris": "apache/doris:all-in-one-4.1.5@sha256:7c9c0348659d3229c667246926bb8cc72d0593cef9945126c5cf8fda92fcebab",
+   "openobserve": "public.ecr.aws/zinclabs/openobserve:v1.2.0@sha256:896361d533cac56ef346d940b1ddd6664e04d5f9606bd80b4a2e28069a33020e"
+  },
+  "lancedb": "0.42.1"
+ },
+ "keep_stores": false,
+ "untimed": false,
+ "pieces": true,
+ "heavy_wrap": null,
+ "quiet_gate": {
+  "max_load": 12,
+  "timed_max_load": 2,
+  "min_free_pct": 40
+ },
+ "required_inputs": [
+  "spans.ndjson",
+  "truth.json",
+  "q4-ref.ndjson",
+  "extra.ndjson",
+  "truth-extra.json"
+ ],
+ "inputs": {
+  "spans.ndjson": {
+   "bytes": 3147583,
+   "mtime_ms": 1796465344434.4915,
+   "sha256": "0acdb0338c075c85beb0856ff0dd3353349aaf1e7a0484e0b61474e53c05d0a4",
+   "lines": 1331
+  },
+  "truth.json": {
+   "bytes": 3659,
+   "mtime_ms": 1796465344434.4915,
+   "sha256": "5649606ed264ee10caa15eb7f00f5b5a1541c06c3b1f506640ee3fbb0789819a",
+   "lines": 189
+  },
+  "q4-ref.ndjson": {
+   "bytes": 377795,
+   "mtime_ms": 1796466117186.5654,
+   "sha256": "5efcbc0067b86b7154034fd2d426a2d0160abef75a9339304836f9d55e69262a",
+   "lines": 165
+  },
+  "extra.ndjson": {
+   "bytes": 3333787,
+   "mtime_ms": 1796466127876.8713,
+   "sha256": "9df452204167475b7ebc500503c3fc3c2d2705104b65092a059fab91f5ef60d2",
+   "lines": 1406
+  },
+  "truth-extra.json": {
+   "bytes": 49576,
+   "mtime_ms": 1796466127876.8713,
+   "sha256": "7405fa98180fdc07e3d6fe75d72a2f63a93bf37061ffd32df39e6206dc8c1302",
+   "lines": 1740
+  }
+ },
+ "config_sha256": "713a21307cb5a4a40a59fa58df68642500bb607696a0c9a131739bbbef9e0cb0",
+ "configs": {
+  "Cargo.lock": "5cccfaf9dc5b243dc338b7fb521c8830054107b92ecb355f505a56bb1e10a9a3",
+  "bench/chdb/requirements.txt": "8a514826e50508d50769c73eee821c83ea6d10c84bd50fb7d79c4b96e50c80eb",
+  "bench/chdb/run.py": "e985fa71e6e86ed2519f3e11d89581a942c8020f1f53354c2703881511f7727a",
+  "bench/chdb/run.sh": "cb9a1341df1d3095e03f5e760d3ebc7ca1a11b3124c1f0f0d4880ca661e4e440",
+  "bench/clickhouse/.gitignore": "d454f8d41f875850acf919f7ca10c93716c38ece57800661d8c2ef5e3214bef5",
+  "bench/clickhouse/bench.mjs": "57ce0636bc46cd0044ee17e080c55cf435ef281930a92d048e7509d235bd9296",
+  "bench/clickhouse/run.sh": "7c59fec5ac95743cfadf34325dabdb98c6e75ab27730788706fd5d85cb2d4c68",
+  "bench/doris/run.mjs": "6da1456b2ce0d1d336088c516fb4dfd46af8fb45e7b390cc4da18388fa3f3763",
+  "bench/doris/run.sh": "1aa71f16e5dcdad5e0f4c2721daa105b1b52e5c3f3734e1475378e14609cac05",
+  "bench/duckdb/run.mjs": "9a45b0d1d318c45a92861001c7671d42973936340959722e4f13ec27db3f7923",
+  "bench/duckdb/run.sh": "aea740f285780806d3ee911683c4f6ae54f318590d70eba4667d9121b76e29be",
+  "bench/elasticsearch/run.mjs": "232fbf527da2a3b9f5f4b2997cb3c70ee974efbce3c66c880d84cc1c57efe825",
+  "bench/elasticsearch/run.sh": "8c9a6bab97e1fcb831f30f1296943dcf5a2d0506135265bf8da758f7d52404b6",
+  "bench/fair-disk.mjs": "3331bf416f36b1290abc228d394b22c453bd36ce5c6593bc15d750087b99ef63",
+  "bench/fair-host.mjs": "8f9ad16008e2102c1dbe4b3f17473fbf3b42c039f7b4387b277fb5e4273170b7",
+  "bench/fair-manifest.mjs": "6968728279aff039a2909ddfbe99fa36c55998d5866be48b145862571cd5b80c",
+  "bench/fair-quiet.mjs": "57c62c519b76e22786852c11accf6e40f2f099e921d4a81ea6f52d30eba24252",
+  "bench/fair-step.mjs": "95e0e1255937282d9ef8381a056c1deff5e326562088a4c69a127e04eb00d570",
+  "bench/fair.mjs": "fa25cf177fa28c37290ec74b685d324a7138da92f8af8a5cd7b4ca05906cecf1",
+  "bench/fair.py": "9055852201b46e8c1b91a036d73f2c253323f7101e18d974a451b6a67dccbf55",
+  "bench/greptimedb/run.mjs": "88ccb1fe0180f421c8cea0cb42564d98d7591d7c3422198187698b1f8eb46aa7",
+  "bench/greptimedb/run.sh": "94f4150d6a95c942276ae6bfdbba787d567997c52a2836cc087d0125f6846afe",
+  "bench/greptimedb/standalone.toml": "b0d12bae17a2601d5033a5fb39e1afb4954cea9591b1a02a81178f22762fd8a3",
+  "bench/lancedb/.gitignore": "f028801b42e22ab1b666abfa5a47f7f5cb4e373af65d32e37efc9b3f2c3910f8",
+  "bench/lancedb/run.mjs": "24f52fd5e84ad21ec12fd66098cdcc13222109fd4f697504391f5de7ab0200bc",
+  "bench/lancedb/run.sh": "79d5ebab0d9fc578b14d7a5b9548f709159195d658bc2658641419f7e8a7d22f",
+  "bench/lane.sh": "512eef093de0a0b141788cda229ea623f0043afef6cf366a685df434f4106d10",
+  "bench/lanes/latest.env": "f94c0ad3579833abb11a00e68011fecbcb9e5a059cd80c93449a1e188a026a2a",
+  "bench/lanes/latest/package.json": "07b5f19cc6eadc7c487cceb4323bb9313032d5038828dceccf18ee92f19a45a0",
+  "bench/lanes/latest/pnpm-lock.yaml": "2794c8c48d2caa9de65845017ae3c1617b5e4e0bf63cc054a5c15d7cc18f2d11",
+  "bench/magpie/Cargo.toml": "754f90bce01b4bafbd5d85a592846731542f29a6f77154dbaf152a996e950adf",
+  "bench/magpie/run.sh": "72d43b3bb1f316a85882792a413ce0d615c83dc4c6367f48a2cab3aaa954ad0c",
+  "bench/magpie/src/main.rs": "15fc98b257a17b9c3e97e5d740b8b4bb8005a60d8e994094b48b92e9805ad872",
+  "bench/openobserve/run.mjs": "96efad988bd59fc265f4d3e6a2ea9c7d9cc10d211576d88edf95f1027bd80771",
+  "bench/openobserve/run.sh": "e36367515fc560b000097c8e1ccd70123c45bd12cfa21a97276e2631ed364987",
+  "bench/paradedb/run.mjs": "07ab3883d471e0e411bc85ae02edc0aff0d5a69399881dee3e70cf0af7c36002",
+  "bench/paradedb/run.sh": "263e36ea6aca6aad051da4c9aa1779d8d23c3ff1ef84a081dfb84e30e2c3ca5d",
+  "bench/postgres/disk.mjs": "2fa4477df2f3d1a3f22de4dd713240b921fb98370c1d0690c44460c6a7482cec",
+  "bench/postgres/run.mjs": "5c53e0c62ea866a1cd52e78f5bdae4c3c37ef4ec297d359c0812e6a0ea68c05f",
+  "bench/postgres/run.sh": "484f52f9637a5fb6527c8007b1b9b95404704da1b371e1c3d3d96a6c191aaee4",
+  "bench/q4-ref.mjs": "06f7f7277104ded80f7ec506363edb07da27d8d3ace3fe7a4a0701c30446ff89",
+  "bench/quickwit/.gitignore": "d454f8d41f875850acf919f7ca10c93716c38ece57800661d8c2ef5e3214bef5",
+  "bench/quickwit/index.yaml": "aa50fb19692ea63efc911a6ef1e2c555b294dd341b01428586dcc086dfa2562c",
+  "bench/quickwit/metrics.mjs": "338f880c2b5aa1c8ffe508a62c535ca0f2b69a487f0d99eb971975bd1039f23f",
+  "bench/quickwit/node.yaml": "54f49d21db2f9d5433c7e4a2630066813ccd323161ad55d00f7fc31ad0929e08",
+  "bench/quickwit/query.mjs": "204c1bafa7291649de908d469cf81870a1017ea124474562608404759104de6a",
+  "bench/quickwit/restart-poll.mjs": "5e0fc88ea344a0c1db622e0b31a87b568d5d19f648c253d899d04c3cfa0cb706",
+  "bench/quickwit/restart-probe.sh": "486f80c2cad3fdfcdb1ead2018bd9543d817541d7b18cd143a550c5317c4c048",
+  "bench/quickwit/run.sh": "723c83a84f5682c9e7baa62b7a01eb152420158b298d202431a12b586be248d9",
+  "bench/quickwit/wait.mjs": "d9587a02ba527ba56aea6afc79d9cd9368906eb9981956ae466859b516a70f06",
+  "bench/report.mjs": "3b9e1020620f5083710990254520b43803acfb8a154b177be1f73284eac879d5",
+  "bench/run-fair.sh": "0c9ab6f2a400d69f51106bd3985ffd3ead1e627c78645a5c48e9f2cf7f36b67c",
+  "bench/sqlite/run.mjs": "548e7adaa433cbbb159f17fe35e0db88ea42039d52be993cfb834faebfbf1cab",
+  "bench/sqlite/run.sh": "f283997206c814b5fcba39e7cd58f0395f13514c98618b893d88a18cafb5edf7",
+  "bench/tantivy/.gitignore": "aca9deb08b4a94e6c6c8b0296449299dffff036469f74485494c3088ee90a736",
+  "bench/tantivy/Cargo.lock": "0914254dbfde3ac42c395667b0d9c2eeb3c9aeaca2262cef5b3f5ed14168fe9a",
+  "bench/tantivy/Cargo.toml": "ed9a5ace432b8f1d8cd04ca1880620f5193f0a68fe9d19c7aba8fc42ce7030d1",
+  "bench/tantivy/run.sh": "cdf31ec8513a4215aa359223f32ed2b2f48cfb10fe6d773c1a7c48128eb74afd",
+  "bench/tantivy/src/main.rs": "948c9a3dce59adac50cc8b66f4a8b14ea08abafabfd477d432247381a9e4e78a",
+  "package.json": "167f4634fe3dc886b5838d791711ef0286dc87cdb0e18521261ba2cd55a778c9",
+  "pnpm-lock.yaml": "8ac374a591f6b4e6259a7bfda73f9726f78612ba51cf0e13a333e4fec172f1ad"
+ },
+ "planned": [
+  "magpie:zstd9-b1048576"
+ ],
+ "finished_at": "2026-12-05T14:52:42.639Z",
+ "steps": [
+  {
+   "step": "magpie:zstd9-b1048576",
+   "result_file": "magpie-zstd9-b1048576-pieces-dev.json",
+   "exit": 0,
+   "seconds": 1.029,
+   "codes": [],
+   "gate": {
+    "load": 1.64,
+    "free": 97,
+    "max_load": 2
+   },
+   "result_sha256": "3a265be3b5db7fd1f555ff837260a9b4bc000310cec160ca70934c827c6a601b",
+   "statuses": {
+    "Q1": "ok",
+    "Q12": "ok",
+    "Q13": "ok",
+    "Q14": "ok",
+    "Q15": "ok",
+    "Q16a": "ok",
+    "Q16b": "ok",
+    "Q17": "ok",
+    "Q18": "ok",
+    "Q19": "ok",
+    "Q2": "ok",
+    "Q20": "ok",
+    "Q21a": "ok",
+    "Q21b": "ok",
+    "Q22": "ok",
+    "Q23": "ok",
+    "Q3": "ok",
+    "Q4": "ok",
+    "Q5": "ok",
+    "Q6": "ok",
+    "Q7": "ok",
+    "Q8": "ok"
+   }
+  }
+ ],
+ "runner_checks": [
+  {
+   "step": "containers:magpie:zstd9-b1048576",
+   "code": "OK"
+  },
+  {
+   "step": "root:magpie:zstd9-b1048576",
+   "code": "OK"
+  }
+ ],
+ "summary": {
+  "planned": 1,
+  "ok": 1,
+  "not_ok": 0,
+  "inputs_changed": [],
+  "inputs_not_hashed": [],
+  "config_changed": false,
+  "runner_failures": 0,
+  "codes": {},
+  "publishable": true
+ }
+}

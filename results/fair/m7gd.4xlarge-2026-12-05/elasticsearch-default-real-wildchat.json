@@ -1,0 +1,332 @@
+{
+ "engine": "elasticsearch",
+ "variant": "default",
+ "profile": "real-wildchat",
+ "version": "9.5.7",
+ "settings": "Docker docker.elastic.co/elasticsearch/elasticsearch:9.5.7@sha256:8aa3b18f6a26880f4c2fa1ffb37a48213e201b0b6a1a47412c66b1f5d533de91, new container per run in the server lane of bench/lane.sh (SERVER_MEM=6g, SERVER_CPUS=8, swap off; the limits Docker applied and the image digest are in runtime.container), single node, data and logs bind-mounted from a fresh run root bench/elasticsearch/.data/run-XXXXXXXX/store (bench/lane.sh)/{data,logs}. Non-default: xpack.security.enabled=false (no auth overhead, local only); discovery.type=single-node; ES_JAVA_OPTS -Xms/-Xmx = 3072m (half the lane memory, rest for Lucene OS file cache: https://www.elastic.co/docs/reference/elasticsearch/jvm-settings); cluster.routing.allocation.disk.threshold_enabled=false (Docker disk may be near full watermarks, would block shard allocation). Index: 1 shard, 0 replicas (single node), refresh_interval=-1 during load then restored to 1s, index sort startedAt desc (Q2/Q5/Q7 sort by startedAt desc: early termination on the sorted segment; costs some ingest time). Effective index settings (read after the load): {\"index.codec\":\"default\",\"index.translog.durability\":\"request\",\"index.queries.cache.enabled\":\"false\",\"index.requests.cache.enable\":\"false\"}. Mapping dynamic:strict; ids/spanType/model/userId/name/error = keyword (error: exists query = IS NOT NULL), times/tokens = long, input/output = text (standard analyzer, index_options default = positions, so phrases work). Variant default: default codec (LZ4) and norms on (Elasticsearch defaults). _source stored (default): Q4 reads full input+output from it; it is the only way to return the text. Load: _bulk in ~16 MB requests, streamed, sequential, auto ids, then _refresh, _forcemerge max_num_segments=1, _flush; ingest_seconds includes all of that and index creation. Q1/Q3/Q8 = _count (exact); word = match on input OR output; phrase = match_phrase on input OR output. Q2/Q5 = _search sort startedAt desc + id asc, size 50, track_total_hits false (SPEC asks for the 50 ids only). Q4 = term query on traceId, size 10000, track_total_hits true: a trace that the window would cut fails (inside the timed part). Q6 = terms agg on model (size 1000; sum_other_doc_count > 0 = cut = fail) + sum(inputTokens) + sum(outputTokens). Q7 = 2 steps: composite agg over traceId paged with after_key to the end (pages of 10000) with two filter sub-aggs; bucket_selector is not supported under composite (https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation), so the client keeps the traces with both span kinds (client_side); then roots of those traces sorted newest first via terms query chunks (client merges). Q7 time includes both steps. Queries run after container restart (new server process); cold_ms: OS file cache may be warm.",
+ "ingest_seconds": 109.99388751299999,
+ "ingest_spans_per_sec": 4132,
+ "raw_bytes": 899301207,
+ "durability": "disk-synced",
+ "durability_note": "index.translog.durability=request (set at index creation; request = fsync and commit of the translog after every request, before the ack: https://www.elastic.co/docs/reference/elasticsearch/index-settings/translog). The load ends with refresh, force merge and _flush (a Lucene commit). Docker runs natively on this Linux host: the fsync of the container is the host kernel's, on a bind mount of a folder of the machine's local disk; Linux has no F_FULLFSYNC (fsync is its strongest sync call).",
+ "caches_off": "Shard request cache off: index.requests.cache.enable=false at creation (this covers _count too, which has no request_cache parameter) and request_cache=false on every _search (https://www.elastic.co/docs/reference/elasticsearch/rest-apis/shard-request-cache). Query (filter) cache off: index.queries.cache.enabled=false at creation (https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/node-query-cache-settings). Kept on: OS file cache, fielddata/doc values in memory.",
+ "caches_checked": {
+  "index_settings": {
+   "index.requests.cache.enable": "false",
+   "index.queries.cache.enabled": "false"
+  },
+  "request_cache_param": "request_cache=false on every _search",
+  "counters_before_queries": {
+   "request_cache_hits": 0,
+   "request_cache_misses": 0,
+   "query_cache_hits": 0,
+   "query_cache_misses": 0
+  },
+  "counters_after_queries": {
+   "request_cache_hits": 0,
+   "request_cache_misses": 0,
+   "query_cache_hits": 0,
+   "query_cache_misses": 0
+  }
+ },
+ "disk_contract": "fair-disk-4",
+ "disk_inventory": {
+  "contract": "fair-disk-4",
+  "headline_phase": "at-rest",
+  "snapshots": [
+   {
+    "phase": "at-rest",
+    "at": "2026-12-05T13:45:48.669Z",
+    "roots": [
+     "bench/elasticsearch/.data/run-iY5fvSqP/store"
+    ],
+    "boundary": "the root holds the data path (data/) and the logs path (logs/) of the image. The server log goes to the console (docker logs), outside the root: the Docker image turns the file appenders of log4j2 into console ones (build-tools-internal/src/main/java/org/elasticsearch/gradle/internal/docker/TransformLog4jConfigFilter.java at v9.5.7). The GC log (jvm.options file=gc.log, \"the same default location as the Elasticsearch logs\": https://www.elastic.co/docs/reference/elasticsearch/jvm-settings) is in logs/. config/ (keystore, jvm.options.d) stays in the image layer, outside.",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+     "load_process": "exited",
+     "load_pid": 240787,
+     "server": "stopped",
+     "container": "3f20271e0205b625917e67e742057b90970597e2eb0b1d042dbb24889666ab7e",
+     "shutdown": {
+      "running_before_stop": true,
+      "exit_code": 143,
+      "oom_killed": false,
+      "error": "",
+      "stop_ms": 3013,
+      "stop_timeout_s": 300
+     }
+    },
+    "folder_file_bytes": {
+     "bytes": 798573064,
+     "files": 56,
+     "dirs": 24,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 72383,
+       "files": 39
+      },
+      "data": {
+       "bytes": 798450036,
+       "files": 9
+      },
+      "wal": {
+       "bytes": 429,
+       "files": 6
+      },
+      "other": {
+       "bytes": 114,
+       "files": 1
+      },
+      "logs": {
+       "bytes": 50102,
+       "files": 1
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 799129600,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": 798427567,
+     "exact": false,
+     "method": "_stats primaries.store.size_in_bytes of the index (one shard, no replica): an API statistic of the shard store, not checked against the files of the last Lucene commit (OPEN) (https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-stats)",
+     "cross_check": {
+      "translog_bytes": 55,
+      "translog_uncommitted_bytes": 55,
+      "segments": 1,
+      "docs": 454445,
+      "note": "the translog is WAL (counted in W), never added to L"
+     }
+    }
+   },
+   {
+    "phase": "after-queries",
+    "at": "2026-12-05T13:46:17.531Z",
+    "roots": [
+     "bench/elasticsearch/.data/run-iY5fvSqP/store"
+    ],
+    "boundary": "the root holds the data path (data/) and the logs path (logs/) of the image. The server log goes to the console (docker logs), outside the root: the Docker image turns the file appenders of log4j2 into console ones (build-tools-internal/src/main/java/org/elasticsearch/gradle/internal/docker/TransformLog4jConfigFilter.java at v9.5.7). The GC log (jvm.options file=gc.log, \"the same default location as the Elasticsearch logs\": https://www.elastic.co/docs/reference/elasticsearch/jvm-settings) is in logs/. config/ (keystore, jvm.options.d) stays in the image layer, outside.",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "folder_file_bytes": {
+     "bytes": 798655582,
+     "files": 50,
+     "dirs": 24,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 116025,
+       "files": 32
+      },
+      "data": {
+       "bytes": 798450036,
+       "files": 9
+      },
+      "wal": {
+       "bytes": 429,
+       "files": 6
+      },
+      "other": {
+       "bytes": 114,
+       "files": 1
+      },
+      "logs": {
+       "bytes": 88978,
+       "files": 2
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 799195136,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured after the queries"
+    }
+   }
+  ]
+ },
+ "disk_bytes": 798427567,
+ "disk_bytes_legacy": "LEGACY, not comparable between engines: _stats primaries.store.size_in_bytes after the force merge and flush (the Lucene files of the one shard; no translog, no node or shard state); the same number as published_file_bytes after the load",
+ "fair_run": {
+  "run_id": "fair-real-wildchat-docker-20261205T133519-227975-f101e1ad",
+  "config_sha256": "4d15df776b6ab2b38dda4d06c3e3037465366b70f8f96480e302d072e20e4995"
+ },
+ "runtime": {
+  "node": "24.11.0",
+  "host": "linux arm64",
+  "container": {
+   "id": "3f20271e0205b625917e67e742057b90970597e2eb0b1d042dbb24889666ab7e",
+   "name": "recursing_chatterjee",
+   "image_ref": "docker.elastic.co/elasticsearch/elasticsearch:9.5.7@sha256:8aa3b18f6a26880f4c2fa1ffb37a48213e201b0b6a1a47412c66b1f5d533de91",
+   "image_id": "sha256:8b0098185d339d805cebc9bfcdbdd00b09ab12689e0b9c0f3834ae4421fc4927",
+   "repo_digests": [
+    "docker.elastic.co/elasticsearch/elasticsearch@sha256:8aa3b18f6a26880f4c2fa1ffb37a48213e201b0b6a1a47412c66b1f5d533de91"
+   ],
+   "platform": "linux/arm64",
+   "memory_bytes": 6442450944,
+   "memory_swap_bytes": 6442450944,
+   "nano_cpus": 8000000000,
+   "lane": {
+    "server_mem": "6g",
+    "server_cpus": "8",
+    "run": "fair-real-wildchat-docker-20261205T133519-227975-f101e1ad"
+   },
+   "docker_vm": {
+    "id": "d67927bf-954d-450b-ab9f-1190202b19e2",
+    "host": "unix:///var/run/docker.sock",
+    "ncpu": 16,
+    "mem_total_bytes": 66198306816,
+    "server_version": "25.0.18",
+    "os": "Amazon Linux 2023.12.20261204"
+   }
+  }
+ },
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 70.5,
+   "warm_ms": [
+    9.499,
+    7.468,
+    6.992,
+    6.244,
+    7.323,
+    6.93,
+    6.857
+   ],
+   "note": "count=16"
+  },
+  "Q2": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 103.054,
+   "warm_ms": [
+    23.175,
+    22.133,
+    19.778,
+    13.911,
+    14.096,
+    13.184,
+    12.698
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 14.875,
+   "warm_ms": [
+    6.485,
+    6.001,
+    5.586,
+    5.21,
+    5.163,
+    5.229,
+    5.263
+   ],
+   "note": "count=87"
+  },
+  "Q4": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 6.238,
+   "warm_ms": [
+    5.6,
+    5.333,
+    4.573,
+    4.479,
+    4.249,
+    4.114,
+    5.635
+   ],
+   "note": "payload_chars=87730"
+  },
+  "Q5": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 15.624,
+   "warm_ms": [
+    10.221,
+    9.521,
+    9.329,
+    9.263,
+    9.02,
+    8.795,
+    8.848
+   ],
+   "note": "rows=50"
+  },
+  "Q6": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 100.757,
+   "warm_ms": [
+    18.126,
+    16.757,
+    14.219,
+    14.212,
+    14.012,
+    13.751,
+    13.854
+   ],
+   "note": "groups=2"
+  },
+  "Q7": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 1055.989,
+   "warm_ms": [
+    739.416,
+    720.311,
+    726.976,
+    720.28,
+    741.755,
+    695.922,
+    694.21
+   ],
+   "note": "count=0; client_side: the harness keeps the composite buckets (traceId) where both filter counts are > 0, and merges the top 50 of the root-span searches",
+   "client_side": true
+  },
+  "Q8": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 5.373,
+   "warm_ms": [
+    4.431,
+    4.304,
+    4.151,
+    4.392,
+    4.748,
+    4.448,
+    4.441
+   ],
+   "note": "count=0"
+  }
+ }
+}

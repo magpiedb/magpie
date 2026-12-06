@@ -1,0 +1,400 @@
+{
+ "what": "The doc-store zstd level A/B (F-docstore-ab): bulk-load wall time (ingest_seconds of magpie-bench ingest: open, writes, commits, close with its merges) and the live bytes L at rest, per (spans, traces) level pair, on small and real-wildchat, pieces on. Every load answered Q1..Q8 right (checked); a pair with a wrong answer would have no time. Hashes and counts only.",
+ "date": "2026-12-05",
+ "all_right": true,
+ "rule": "the highest pair whose bulk-load wall time stays within about +10% of 9/3 (the levels before D-ds-1) on both data sets (Anurag, 2026-12-04)",
+ "decision": "9/3: no higher pair is within +10% (the nearest, 15/15, is 2.77x on small and 2.24x on real-wildchat); main keeps its default, the branch is not merged (Anurag, 2026-12-05)",
+ "machine": {
+  "where": "AWS us-east-1, one on-demand instance, nothing else running",
+  "instance_type": "m7gd.4xlarge",
+  "cpus": 16,
+  "mem_kib": 64646784,
+  "os": "Amazon Linux 2023.12.20261204",
+  "kernel": "6.18.65-130.183.amzn2023.aarch64",
+  "disk": "local NVMe instance store, XFS (noatime)",
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "node": "v24.11.0"
+ },
+ "tree": {
+  "branch": "t3/docstore-zstd-levels at 0ab2bb7, with main at 4ac8f75 merged in a scratch copy (a6518891919d2628aeee91d8fa76c15b52f2ce64, not pushed); one binary per pair with DOC_STORE_LEVELS set to the pair"
+ },
+ "script": {
+  "file": "bench/magpie/docstore-ab.sh of that tree, run as a Linux copy: three lines differ (docstore-ab-aws-2026-12-05.linux.diff; a fourth is a comment): the power check (no battery), the load of the log line (/proc/loadavg), /usr/bin/time -v instead of -l",
+  "command": "PURGE=0 DATA=<data> bash bench/magpie/docstore-ab-linux.sh <out> 3",
+  "rounds": 3,
+  "pairs": [
+   "9/3",
+   "15/15",
+   "18/19",
+   "19/19"
+  ],
+  "profiles": [
+   "small",
+   "real-wildchat"
+  ],
+  "pieces": 1,
+  "purge": 0,
+  "order": "in round r the pairs start at place r of the list; for each profile and pair: ingest, the at-rest disk (bench/fair-disk.mjs rest), the live files by index and kind, Q1..Q8 once (MAGPIE_BENCH_RUNS=1, not timed), the store deleted"
+ },
+ "data_sha256": {
+  "data/small/spans.ndjson": "52685f776eded145a9ceef9c7269927b6b57158027bd4cecaa2f7a538abaf2d9",
+  "data/small/truth.json": "1faf6c103e7785a365831e7639ce90b4af93688d99cb321aa748a0c8bcd15af7",
+  "data/real-wildchat/spans.ndjson": "42b092e6de04ba1cce1ee79a1c8e5841a79cdfa3f62ee7086a7df9ba9d020bb3",
+  "data/real-wildchat/truth.json": "20d69d8d3e28cf4b543d9ee4f8ebe67b9e1685304dfc3c1f5471a8560847f07a"
+ },
+ "limits": "one machine (Linux on Graviton3, local NVMe); 3 rounds; no file-cache purge (PURGE=0); pieces on; the levels of the doc store only; the query speed of the levels is not measured here",
+ "rows": [
+  {
+   "profile": "small",
+   "pair": "9/3",
+   "spans_level": 9,
+   "traces_level": 3,
+   "status": "right",
+   "rounds_right": 3,
+   "rounds_planned": 3,
+   "ingest_seconds": [
+    59.631705077,
+    52.69859655,
+    53.585690029
+   ],
+   "median_s": 53.585690029,
+   "best_s": 52.69859655,
+   "median_ratio_to_9_3": 1,
+   "L_bytes": [
+    463695416,
+    463707112,
+    463709708
+   ],
+   "live_files_round_1": {
+    "L": 463709708,
+    "by_index_and_kind": {
+     "spans": {
+      "fast": 30449419,
+      "fieldnorm": 297,
+      "idx": 135470092,
+      "pos": 71714275,
+      "store": 166013350,
+      "term": 27587676
+     },
+     "traces": {
+      "del": 12052,
+      "fast": 4932236,
+      "fieldnorm": 297,
+      "idx": 944882,
+      "pos": 781,
+      "store": 20145676,
+      "term": 6438675
+     }
+    }
+   }
+  },
+  {
+   "profile": "small",
+   "pair": "15/15",
+   "spans_level": 15,
+   "traces_level": 15,
+   "status": "right",
+   "rounds_right": 3,
+   "rounds_planned": 3,
+   "ingest_seconds": [
+    133.720627242,
+    148.175008539,
+    149.119037659
+   ],
+   "median_s": 148.175008539,
+   "best_s": 133.720627242,
+   "median_ratio_to_9_3": 2.7651973588248895,
+   "L_bytes": [
+    460682877,
+    460683392,
+    460691442
+   ],
+   "live_files_round_1": {
+    "L": 460683392,
+    "by_index_and_kind": {
+     "spans": {
+      "fast": 30449419,
+      "fieldnorm": 297,
+      "idx": 135470092,
+      "pos": 71714275,
+      "store": 163593960,
+      "term": 27587676
+     },
+     "traces": {
+      "del": 12050,
+      "fast": 4931713,
+      "fieldnorm": 297,
+      "idx": 944753,
+      "pos": 781,
+      "store": 19539404,
+      "term": 6438675
+     }
+    }
+   }
+  },
+  {
+   "profile": "small",
+   "pair": "18/19",
+   "spans_level": 18,
+   "traces_level": 19,
+   "status": "right",
+   "rounds_right": 3,
+   "rounds_planned": 3,
+   "ingest_seconds": [
+    225.540629221,
+    216.66939209,
+    228.11259248
+   ],
+   "median_s": 225.540629221,
+   "best_s": 216.66939209,
+   "median_ratio_to_9_3": 4.208971258911471,
+   "L_bytes": [
+    454331419,
+    454334431,
+    454336208
+   ],
+   "live_files_round_1": {
+    "L": 454336208,
+    "by_index_and_kind": {
+     "spans": {
+      "fast": 30449419,
+      "fieldnorm": 297,
+      "idx": 135470092,
+      "pos": 71714275,
+      "store": 157485606,
+      "term": 27587676
+     },
+     "traces": {
+      "del": 12052,
+      "fast": 4931529,
+      "fieldnorm": 297,
+      "idx": 944884,
+      "pos": 781,
+      "store": 19300628,
+      "term": 6438672
+     }
+    }
+   }
+  },
+  {
+   "profile": "small",
+   "pair": "19/19",
+   "spans_level": 19,
+   "traces_level": 19,
+   "status": "right",
+   "rounds_right": 3,
+   "rounds_planned": 3,
+   "ingest_seconds": [
+    294.372792808,
+    299.684193193,
+    299.519353809
+   ],
+   "median_s": 299.519353809,
+   "best_s": 294.372792808,
+   "median_ratio_to_9_3": 5.589539924687045,
+   "L_bytes": [
+    453916221,
+    453916885,
+    453920115
+   ],
+   "live_files_round_1": {
+    "L": 453916221,
+    "by_index_and_kind": {
+     "spans": {
+      "fast": 30449419,
+      "fieldnorm": 297,
+      "idx": 135470092,
+      "pos": 71714275,
+      "store": 157068217,
+      "term": 27587676
+     },
+     "traces": {
+      "del": 12052,
+      "fast": 4932096,
+      "fieldnorm": 297,
+      "idx": 945899,
+      "pos": 781,
+      "store": 19296445,
+      "term": 6438675
+     }
+    }
+   }
+  },
+  {
+   "profile": "real-wildchat",
+   "pair": "9/3",
+   "spans_level": 9,
+   "traces_level": 3,
+   "status": "right",
+   "rounds_right": 3,
+   "rounds_planned": 3,
+   "ingest_seconds": [
+    38.443717482,
+    41.231481622,
+    42.014968946
+   ],
+   "median_s": 41.231481622,
+   "best_s": 38.443717482,
+   "median_ratio_to_9_3": 1,
+   "L_bytes": [
+    525239088,
+    525243815,
+    525249212
+   ],
+   "live_files_round_1": {
+    "L": 525243815,
+    "by_index_and_kind": {
+     "spans": {
+      "fast": 18259872,
+      "fieldnorm": 693,
+      "idx": 91003114,
+      "pos": 120264418,
+      "store": 196215054,
+      "term": 49375894
+     },
+     "traces": {
+      "del": 15616,
+      "fast": 6547612,
+      "fieldnorm": 594,
+      "idx": 855463,
+      "pos": 1420,
+      "store": 34136006,
+      "term": 8568059
+     }
+    }
+   }
+  },
+  {
+   "profile": "real-wildchat",
+   "pair": "15/15",
+   "spans_level": 15,
+   "traces_level": 15,
+   "status": "right",
+   "rounds_right": 3,
+   "rounds_planned": 3,
+   "ingest_seconds": [
+    93.322583727,
+    87.605309464,
+    92.523301505
+   ],
+   "median_s": 92.523301505,
+   "best_s": 87.605309464,
+   "median_ratio_to_9_3": 2.243996525597375,
+   "L_bytes": [
+    519752061,
+    519752779,
+    519761275
+   ],
+   "live_files_round_1": {
+    "L": 519752061,
+    "by_index_and_kind": {
+     "spans": {
+      "fast": 18259872,
+      "fieldnorm": 693,
+      "idx": 91003114,
+      "pos": 120264418,
+      "store": 193509582,
+      "term": 49375894
+     },
+     "traces": {
+      "del": 15616,
+      "fast": 6548498,
+      "fieldnorm": 594,
+      "idx": 855061,
+      "pos": 1420,
+      "store": 31349274,
+      "term": 8568025
+     }
+    }
+   }
+  },
+  {
+   "profile": "real-wildchat",
+   "pair": "18/19",
+   "spans_level": 18,
+   "traces_level": 19,
+   "status": "right",
+   "rounds_right": 3,
+   "rounds_planned": 3,
+   "ingest_seconds": [
+    165.413561934,
+    169.546463633,
+    162.420287436
+   ],
+   "median_s": 165.413561934,
+   "best_s": 162.420287436,
+   "median_ratio_to_9_3": 4.0118267747560115,
+   "L_bytes": [
+    507186367,
+    507193618,
+    507198374
+   ],
+   "live_files_round_1": {
+    "L": 507186367,
+    "by_index_and_kind": {
+     "spans": {
+      "fast": 18259872,
+      "fieldnorm": 693,
+      "idx": 91003114,
+      "pos": 120264418,
+      "store": 181193494,
+      "term": 49375894
+     },
+     "traces": {
+      "del": 15615,
+      "fast": 6546588,
+      "fieldnorm": 594,
+      "idx": 855730,
+      "pos": 1420,
+      "store": 31100556,
+      "term": 8568379
+     }
+    }
+   }
+  },
+  {
+   "profile": "real-wildchat",
+   "pair": "19/19",
+   "spans_level": 19,
+   "traces_level": 19,
+   "status": "right",
+   "rounds_right": 3,
+   "rounds_planned": 3,
+   "ingest_seconds": [
+    209.207232517,
+    203.235546412,
+    204.688856614
+   ],
+   "median_s": 204.688856614,
+   "best_s": 203.235546412,
+   "median_ratio_to_9_3": 4.964382761952061,
+   "L_bytes": [
+    506905938,
+    506909420,
+    506911897
+   ],
+   "live_files_round_1": {
+    "L": 506905938,
+    "by_index_and_kind": {
+     "spans": {
+      "fast": 18259872,
+      "fieldnorm": 693,
+      "idx": 91003114,
+      "pos": 120264418,
+      "store": 180910310,
+      "term": 49375894
+     },
+     "traces": {
+      "del": 15616,
+      "fast": 6547750,
+      "fieldnorm": 594,
+      "idx": 856096,
+      "pos": 1420,
+      "store": 31102167,
+      "term": 8567994
+     }
+    }
+   }
+  }
+ ]
+}

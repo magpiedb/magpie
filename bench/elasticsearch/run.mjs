@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { resultFile as fairResultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong } from '../fair.mjs';
+import { resultFile as fairResultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong, dockerSyncNote } from '../fair.mjs';
 import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'default'] = process.argv.slice(2);
@@ -249,7 +249,7 @@ fs.writeFileSync(resultFile, JSON.stringify({
   ...fairFields({
     durability: 'disk-synced',
     durability_note: `index.translog.durability=${ing.effective?.['index.translog.durability']} (set at index creation; request = fsync and commit of the translog after every request, before the ack: https://www.elastic.co/docs/reference/elasticsearch/index-settings/translog). ` +
-      'The load ends with refresh, force merge and _flush (a Lucene commit). The fsync runs in the Linux VM of Docker Desktop on a virtiofs bind mount of a macOS folder; whether the host then does a full flush (F_FULLFSYNC) was not checked.',
+      'The load ends with refresh, force merge and _flush (a Lucene commit). ' + dockerSyncNote() + '.',
     caches_off: 'Shard request cache off: index.requests.cache.enable=false at creation (this covers _count too, which has no request_cache parameter) and request_cache=false on every _search (https://www.elastic.co/docs/reference/elasticsearch/rest-apis/shard-request-cache). ' +
       'Query (filter) cache off: index.queries.cache.enabled=false at creation (https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/node-query-cache-settings). Kept on: OS file cache, fielddata/doc values in memory.',
     caches_checked,

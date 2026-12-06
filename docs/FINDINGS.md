@@ -7827,3 +7827,184 @@ What the first dry run of row K found: the rule of Q12-Q23 said NOT RUN. The run
 - The check "built from its checkout" is a search for the checkout's path in the bench binary. A build with remapped paths would be refused (not a wrong pass).
 - "Caught" means a named test failed on the planted copy and passed on the unchanged copy. That the test is the one of the bug's rule was read by eye in the printed names.
 - One Mac. The runner has no Linux path (F102, section 10).
+
+## F104 (was F-docstore-ab). The doc-store zstd levels: 9/3 stays (the A/B on one EC2 machine)
+
+**Status: MEASURED, decided: 9/3** (Anurag, 2026-12-05; main keeps its default, the branch `t3/docstore-zstd-levels` is not merged). Date: 2026-12-05. Source: `results/docstore-ab-aws-2026-12-05.json` (every load, its time, its live bytes by index and kind, the machine), `results/docstore-ab-aws-2026-12-05.linux.diff`.
+
+**In plain words.** Higher zstd levels for the stored documents save 0.7 to 3.5% of the live bytes and make the bulk load 2.2 to 5.6 times slower. The rule asked for the highest pair within about +10% of 9/3's bulk-load wall time; no higher pair comes near it, so the level stays 9/3.
+
+**How.** `bench/magpie/docstore-ab.sh` of branch `t3/docstore-zstd-levels` with main at `4ac8f75` merged (a scratch merge, `a651889`, not pushed), one `magpie-bench` per (spans, traces) level pair, pieces on, on `small` and `real-wildchat`, 3 rounds whose pair order turns each round, `PURGE=0`. Each load: `magpie-bench ingest` (its `ingest_seconds`: open, writes, commits, close with its merges), the disk at rest (`bench/fair-disk.mjs rest`), then Q1..Q8 once, checked: all 24 loads right. Machine: AWS us-east-1, one on-demand m7gd.4xlarge (16 vCPU Graviton3, 64 GiB, local NVMe, XFS), Amazon Linux 2023, rustc 1.99.1, nothing else running. The script ran as a Linux copy: three lines differ (the power check is "no battery", the load of the log line comes from `/proc/loadavg`, GNU `/usr/bin/time -v`).
+
+| data set | pair | median load (s) | best (s) | vs 9/3 | L bytes (median of 3) | L vs 9/3 |
+|---|---|---:|---:|---:|---:|---:|
+| small | 9/3 | 53.6 | 52.7 | 1.00x | 463,707,112 | |
+| small | 15/15 | 148.2 | 133.7 | 2.77x | 460,683,392 | -0.65% |
+| small | 18/19 | 225.5 | 216.7 | 4.21x | 454,334,431 | -2.0% |
+| small | 19/19 | 299.5 | 294.4 | 5.59x | 453,916,885 | -2.1% |
+| real-wildchat | 9/3 | 41.2 | 38.4 | 1.00x | 525,243,815 | |
+| real-wildchat | 15/15 | 92.5 | 87.6 | 2.24x | 519,752,779 | -1.0% |
+| real-wildchat | 18/19 | 165.4 | 162.4 | 4.01x | 507,193,618 | -3.4% |
+| real-wildchat | 19/19 | 204.7 | 203.2 | 4.96x | 506,909,420 | -3.5% |
+
+**Limits.** One machine (Linux on Graviton3, local NVMe), not the laptop; 3 rounds; no file-cache purge; pieces on; only the levels of the doc store change; the query speed of the levels is not measured here. The first attempt stopped at its first query because `q4-ref.ndjson` was missing on the machine (an input, not a wrong answer); the whole A/B then ran again from the start.
+
+## F105 (was F-fair-aws). The fair race on one EC2 machine: Magpie is the smallest on disk on `small` and `heavy`, not on `real-wildchat`; its load is 3.5 to 4.6x slower than the fastest; it has the fastest median on 3 or 4 of 8 queries
+
+**Status: MEASURED, timed, every answer checked.** Date: 2026-12-05. Machine: AWS us-east-1, one on-demand m7gd.4xlarge (16 vCPU Graviton3, 64 GiB, local NVMe, XFS), Amazon Linux 2023 (kernel 6.18), nothing else running; each step started only under a 1-minute load of 2 (the reading is in each step record; the manifests check it). Tools as on the laptop: Node 24.11.0 (SQLite 3.50.4), rustc 1.99.1, Python 3.12 (chDB), Docker 25.0.18 native. Server lane: the harness default, `SERVER_MEM=6g SERVER_CPUS=8` per container; the in-process engines run with no cap (two groups, `bench/FAIR-RUN.md`). Data: `dev`, `small`, `heavy` from `bench/gen.mjs` with the macOS word list (sha256 equal to the laptop's) and `real-wildchat`. Trees: `483ef50` (main `4ac8f75`, store format 14) for window 1; `5da80d7` (a harness-only change, `FAIR_PIECES`) for the pieces-on runs and `heavy`. Sources: `results/fair/m7gd.4xlarge-2026-12-05/` (pinned lane), `results/fair-latest/m7gd.4xlarge-2026-12-05/` (Postgres 19.0, GreptimeDB v1.3.2, LanceDB 0.42.1), `results/fair-doris/m7gd.4xlarge-2026-12-05/`; every table: `node bench/fair-summary.mjs results m7gd.4xlarge-2026-12-05` (`SUMMARY.md` there): each engine's fair default variant, load s, W / A / L at rest, p50 and p99 of the 7 warm runs of Q1..Q8 (p99 of 7 runs = the slowest).
+
+**In plain words.** Magpie's store is the smallest of every engine whose step passed every check, at all three disk sizes, on `small` (L 451.7 MB; next Quickwit 472.5) and on `heavy` (L 1,623.7 MB; next exact L Quickwit 1,958.2; only OpenObserve's L proxy, 1,589.4~, is smaller, and its W and A are larger). On `real-wildchat` it is the smallest by file lengths, but Quickwit's live files are smaller (L 491.5 MB against 523.5) and OpenObserve's allocated bytes too (its L is a proxy). Magpie's bulk load is the slow side: 3.5x DuckDB's on `small` and `real-wildchat`, 4.6x Tantivy's on `heavy`. It has the fastest median on Q2, Q6, Q7, Q8 on `small`, Q2, Q6, Q7, Q8 on `heavy` (Q8 by 2%), and Q2, Q6, Q8 on `real-wildchat`; it loses Q1 and Q3 (under 0.11 ms, by 0.003 to 0.023 ms), Q4 (one whole trace: 0.6 to 1.0 ms against Tantivy's 0.01 to 0.13) and Q5 (SQLite's B-tree look-up).
+
+| data set | load s (best rival) | L MB (best exact rival) | Q1 | Q2 | Q3 | Q4 | Q5 | Q6 | Q7 | Q8 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| small | 46.3 (DuckDB 12.9): LOSE | 451.7 (Quickwit 472.5): WIN | LOSE | WIN | LOSE | LOSE | LOSE | WIN | WIN | WIN |
+| real-wildchat | 40.1 (DuckDB 11.5): LOSE | 523.5 (Quickwit 491.5): LOSE | LOSE | WIN | LOSE | LOSE | LOSE | WIN | LOSE | WIN |
+| heavy | 158.7 (Tantivy 34.3): LOSE | 1,623.7 (Quickwit 1,958.2): WIN | LOSE | WIN | LOSE | LOSE | LOSE | WIN | WIN | WIN |
+
+(query columns: Magpie's p50 against the best rival's p50, each rival's step passed every check; the p99 columns of `SUMMARY.md` give the same result except Q8 on `heavy`, where Tantivy and Magpie tie at 0.30 ms.)
+
+**Pieces on** (main `4ac8f75` code; gate 6 adds memory limits, not a format change; `FAIR_PIECES=1`, Magpie alone, both lanes, the same machine and session): L on `small` 463.7 MB (+2.7%), on `real-wildchat` 525.2 MB (+0.3%), on `heavy` 1,012.3 MB (-38%: its text repeats inside a trace); load +26% on `small`, +3% on `real-wildchat`, +5% on `heavy`; Q4 on `heavy` 1.38 ms against 0.71. With pieces on, Magpie stays the smallest on `small` (463.7 against Quickwit's 472.5) and is far the smallest on `heavy`; `real-wildchat` stays a loss at L.
+
+**What failed (every answer that was given was right).**
+- ClickHouse ran out of memory during its load (its insert request got MEMORY_LIMIT_EXCEEDED: "would use 5.40 GiB, maximum: 5.40 GiB", inside the 6 GiB lane): on `small` once for `textindex` and once for `textindex-pos` (each passed in its other run), on `heavy` for `textindex-pos`; `textindex` and `mastra` passed on `heavy`. So the manifest of the `small` server part (11/12) and of `heavy` (6/7) is not publishable as a whole; the separate run of `textindex` on `small` is (`rerun-clickhouse-textindex/`).
+- Doris: 8/8 right on `dev`, `small`, `real-wildchat`, refused for its stop (`UNCLEAN_SHUTDOWN`: its image kills FE and BE); on `heavy` its load failed with its own memory limit (BE 3.9 GB, 65% of the lane).
+- Postgres and ParadeDB cannot load `real-wildchat` (4 spans hold U+0000; left out of that data set by plan). OpenObserve Q7 on `real-wildchat` and LanceDB Q6 are `unsupported` by the harness rule.
+
+**Limits.** One machine type, one session (window 1 from 11:41 to 13:51 UTC; the pieces-on runs and `heavy` from 14:50 to 18:35); not the laptop: no table may mix these files with laptop files. The in-process engines (Magpie among them) used all 16 vCPU, the servers 8 each. Q1, Q3 and the `real-wildchat` Q8 take under 0.1 ms in every engine: Magpie's losses there are 0.003 to 0.023 ms (medians), its Q8 win 0.003 ms. `real-wildchat` Q7 matches no trace (no span has an error). L is an API figure for LanceDB, ParadeDB, Elasticsearch, Doris and OpenObserve (`~` in the tables) and not known for GreptimeDB. `git.dirty` is true in most manifests only because the run's own files under `results/` were untracked; the hash of the harness and config files did not change. The first `heavy` attempt was stopped by the operator before its end (a change of plan); all `heavy` files are from the second.
+
+**What changed against the old runs** (added 2026-12-06 for ANU-70; the measured text above is not changed). The old comparison is the laptop tables of 2026-11-15 to 2026-11-30 (F2, F3, F14), which were `results/TABLES.md` and are now `results/TABLES-old-laptop.md`; the first table of `docs/MARKET.md` section 5 showed them on `heavy`. Times from the two machines are not compared with each other: only the order of the engines inside each run, and sizes against the raw bytes. The new tables: `results/TABLES.md`.
+
+- **How it was run.** Before: one laptop, three rounds at different times, each rival with its default settings, ClickHouse's text index with no word positions (its phrase time was not a fair test), Quickwit with no memory limit, DuckDB files that say 1.5.2, and one disk number that meant different things per engine (allocated blocks, relation sizes, parts of folders). Now: one AWS machine in one session; each rival with the best settings its own docs give for its pinned version (a doc link for each, `bench/FAIR-RUN.md`); result caches off and read back; one server lane (6 GiB, 8 CPUs); the three disk sizes at rest for every engine (W, A, L, `bench/fair-disk.mjs`); a manifest for each run that refuses a step with a failed check. New engines: chDB, Tantivy with a fair schema (`fair-lz4`), ClickHouse with word positions (`textindex-pos`, `hasPhrase`), and the latest lane. Every engine ran real text (`real-wildchat`); before, only Magpie did.
+- **Magpie.** Before: zstd 3 in 16 KB blocks (`magpie/zstd`, the default until F50) on older store formats. Now: the default store (zstd 9 in 1 MB blocks, format 14, F87), pieces off; pieces on as a separate run.
+- **Disk: the loss on `heavy` is now a win.** Before (`heavy`, the legacy number against raw): Magpie 0.72, OpenObserve 0.33, ClickHouse 0.39, Quickwit 0.41. Now (L against the same 4,757,883,053 raw bytes): Magpie 0.341 (1,623.7 MB), OpenObserve ~0.334 (an API figure, not exact), ClickHouse `textindex` 0.387 (its fair default ran out of memory), Quickwit 0.412; with pieces on, Magpie 0.213. On `small` Magpie has the smallest exact L too (451.7 MB against Quickwit's 472.5). `real-wildchat` is still a loss: at L against Quickwit (523.5 MB against 491.5) and at A against OpenObserve (523.8 against 470.3). Stores with no text index are smaller still: DuckDB as a plain table on `small` and `heavy` (450.1 and 885.8 MB), ClickHouse with Mastra's table on `real-wildchat` (460.6 MB).
+- **Load: the order turned.** Before, Magpie loaded fastest of the engines with a text index on `small` and `heavy` (old tables: `magpie/zstd` 14.8 s and 43.4 s; next Tantivy `ordered`, 16.3 s and 54.0 s). Now it is 3.5 to 4.6x slower than the fastest (DuckDB on `small` and `real-wildchat`, Tantivy with 8 indexing threads on `heavy`; Magpie loads with 1). Magpie's settings, the rivals' settings and the machine all changed between the runs; which of them turned the order is not measured.
+- **Queries.** Before, on `heavy`, Magpie was faster than every server engine on Q1, Q3, Q6 and Q7; SQLite was level on Q1 and faster on Q3; Tantivy (old schema) was faster on Q4 and Q5. Now, on every data set, Magpie loses Q1 and Q3 (by 0.0025 to 0.023 ms) to Tantivy or SQLite, Q4 to Tantivy and Q5 to SQLite, and wins Q2, Q6 and Q8 (Q8 on `heavy` by 2%, a tie at p99) and Q7 on `small` and `heavy`. Q5 turned most: on the old laptop SQLite was 39x slower than Magpie on `heavy` (8.11 against 0.21 ms); with its fair indexes (F5 showed that its slow Q5 was our harness) it is 4.1x faster (0.10 against 0.42 ms).
+- **Answers.** Before, Postgres gave a wrong phrase count on `heavy` (117, truth 119; F6). Now every answer that was given is right. Postgres's limit stays (positions stop at 16,383): its fair harness checks a row whose positions were cut with a regex on the raw text, and then counts 119 (4,821 ms).
+- **The ClickHouse phrase test is fair now.** With word positions, ClickHouse's Q3 on `small` takes 17.8 ms; its old index (`textindex`) took 108 ms in the same session (`rerun-clickhouse-textindex/`).
+- **Not run, still open** (ANU-70 asked for them): the six stores made for agent traces (NightsWatchDB, IMBH, Zenith, WispTraceDB, Farfield, Pitot), several queries at once, a kill during writes for the other engines, and `real-swe-smith` and `real-lmcache` for the other engines.
+- **Two notes on the words above.** The smallest Q1 loss is 0.0025 ms (`small`: 0.01185 against 0.00937), which the text above rounds to 0.003. "Under 0.1 ms in every engine" for Q1, Q3 and the `real-wildchat` Q8 holds for Magpie and the best rival, not for every engine (DuckDB's Q1 on `small` is 69.4 ms), and Magpie's Q3 on `small` is 0.102 ms.
+
+## F106. One billion spans of 1 KB in one store on one AWS machine (c6gd.8xlarge, synthetic data): every checked answer right, 786 bytes per span; the load slows from 41,000 to 11,000 spans/s as each commit takes longer
+
+**Status: RUN on AWS, 2026-12-05 and 06, one run.** Branch `t3/scale-1b`. Every number below is in `results/scale-1b-2026-12-05/summary.json` (made by `node bench/ec2/scale-summary.mjs`), with the raw files next to it. **Every number is from one c6gd.8xlarge in us-east-1 and synthetic data (the `magpie-scale` generator: spans of 1 KB, the F21 shape), one run: not a laptop number, not real text.**
+
+**The code.** The engine: a `git archive` of main `4ac8f75` (F97, F98), as it is (`build-4ac8f753dcdd.env`: sha256 of the `crates/core` files `d9385937…`). The harness: `bench/scale` of this branch put over it. The calibration and the 1 B run used `reopen` and `peak_anon_mb` (sha256 of `bench/scale` `a1d40ba5…`). `prefix` was added during the run for a load stopped before its end (`0fb940bd…`, the `bench/scale` of this commit); the 1 B load ended by itself, so `prefix` checked nothing (`scale-1b-1k-prefix-*.json`). **The doc store: zstd level 9 in blocks of 1 MiB**, the default of `Options` at `4ac8f75`. The bytes per span with only another doc store level (for example 3) are NOT measured here.
+
+**The machine** (`bench/ec2/aws.sh` with `KIND=scale`, `scale-user-data.sh`, `scale-run.sh`): c6gd.8xlarge, 32 vCPU Graviton2 (Neoverse-N1), 64 GiB, no swap, one 1,900 GB NVMe instance store (XFS, `noatime`), Amazon Linux 2023, rustc 1.100.1. A security group with no inbound rule; control only through Systems Manager; an instance role that may only read `deploy/<run>/in/*` and write `deploy/<run>/out/*` of the bucket; no access key. A dead-man switch (`shutdown -h`, shutdown behavior `terminate`). **Why this type:** the AWS Price List API (`prices.tsv`, the query in `prices-query.txt`): the cheapest per hour with 32 vCPU and a local disk that holds 1 B spans under the harness's disk rule (1.5 times the raw text + 25 GiB free: 1,527 GB). is4gen.2xlarge is cheaper per hour (1.1526 USD, 8 vCPU, 48 GiB) and was not chosen: that it would not end in 12 hours was an estimate, not measured. i4g.4xlarge (16 vCPU) is 1.2355 USD, m7gd.8xlarge 1.7086. The generator on one core of this machine: 183,062 spans/s alone (`gen-only-*.json`), 202,812 spans/s inside the 1 B run (`generator` in `scale-1b-1k-*.json`): about ten times the load rate, not the limit.
+
+**The settings of the load:** the harness defaults (`--heap-mb 1024`, a commit every 256 MB of raw text, `--durability none`, 1,000,000 users, 12 spans per trace on average, seed 1), and 8 indexing threads (the calibration).
+
+### Calibration: more indexing threads made the load slower (10 M spans of 1 KB each, every answer right)
+
+| indexing threads | load | spans/s | file bytes per span | span segments at the end | 8-thread mix | peak anonymous memory |
+|---|---|---|---|---|---|---|
+| **8** | 253.8 s | **39,405** | **790** | 12 | 2,983 queries/s | 2,078 MB |
+| 16 | 258.6 s | 38,674 | 857 | 14 | 1,999 | 2,669 |
+| 24 | 275.9 s | 36,241 | 871 | 16 | 2,074 | 3,107 |
+| 32 | 365.6 s | 27,353 | 874 | 11 | 2,213 | 3,562 |
+
+Two looks at the threads (`top -H`, `ps -T`; not in `results/`): in the 16-thread calibration at 40 s, Tantivy's 4 merge threads at 41 to 100% each, the store's writer thread at 45%, the doc store compressors at about 30% each, the machine 69% idle; in the 1 B load at 626 M spans, 3 merge threads at 39 to 65%, the compressors at 38%, the machine 68% idle. The merge pool is Tantivy's default of 4 threads (`IndexWriterOptions::num_merge_threads`, tantivy-0.27.0 `src/indexer/index_writer.rs:60-62`); the store makes its writer with `writer_with_num_threads` (`crates/core/src/store.rs:3259`) and does not set it. That the merges are a limit is a reading of two looks, not proven. More indexing threads make more segments per commit, so more merge work.
+
+### The load of 1 B spans
+
+| spans written | time | spans/s from the start | spans/s in this tenth | file bytes per span | span segments | anonymous memory |
+|---|---|---|---|---|---|---|
+| 100 M | 2,431 s | 41,274 | 41,274 | 791 | 121 | 2,633 MB |
+| 200 M | 5,052 s | 39,614 | 38,074 | 788 | 205 | 2,982 MB |
+| 300 M | 8,163 s | 36,777 | 32,172 | 787 | 296 | 3,195 MB |
+| 400 M | 11,714 s | 34,148 | 28,106 | 787 | 380 | 3,328 MB |
+| 500 M | 15,907 s | 31,441 | 23,876 | 787 | 460 | 3,426 MB |
+| 600 M | 20,940 s | 28,659 | 19,867 | 787 | 543 | 3,551 MB |
+| 700 M | 27,034 s | 25,897 | 16,404 | 787 | 607 | 3,614 MB |
+| 800 M | 34,129 s | 23,443 | 14,092 | 787 | 677 | 3,704 MB |
+| 900 M | 42,195 s | 21,330 | 12,390 | 786 | 723 | 3,776 MB |
+| **1,000 M** | **51,212 s** | **19,526** | 11,087 | **787** | 804 | 3,861 MB |
+
+(`on_the_way` and `spans_per_s_by_stage` in `summary.json`, from the samples of the watchdog every 10 s; the file bytes of the store folder at that moment, with merges running. Anonymous memory: `RssAnon` at the sample.) After the last span, the last commit and the close took 25 s: **the load took 51,237 s (14 h 14 min), 19,517 spans/s and 19.5 MB/s of text on average, with 8 indexing threads; 3,708 commits.** The 100 M and 300 M rows are these samples: no separate 100 M or 300 M run was made (below).
+
+**Disk at 1 B** (`du` of the closed store): **785,896,796,593 bytes of files, 786 bytes per span, 0.786 of the raw text** (999,920,694,301 bytes); allocated 785,908,678,656 bytes; 4,816 files; 773 span segments (804 at most during the load). The bytes per span were 786 to 791 from 100 M to 1 B. The folder was at most 732.6 GiB during the load, its size at the end: no merge needed room over the final size.
+
+**Memory:** at most 3,995 MB of anonymous memory during the load (read every second), 6,431 MB with the queries; 13.3 GB counted with the pages of the mapped store files (`getrusage`; `/usr/bin/time` 13,644,568 KB), on 64 GiB.
+
+**Where the time went.** The harness waits for each commit. **The median commit grew from 1,374 ms in the first tenth of the commits to 9,996 ms in the last tenth, and the commits took 20,997 s: 41% of the load** (`commits_by_tenths`). Each commit holds 256 MB of text, so the tenths of the commits are about the tenths of the spans. The writes outside the commits slowed too (derived from the table and the commit sums: the first 100 M had 1,889 s of writing, 53,000 spans/s; the last 100 M had 4,621 s, 21,600 spans/s). Where a commit spends its time on a large store is not measured. A server commits every 0.5 s by default (`commit_interval`); how a commit cost that grows with the store acts there is not measured either.
+
+### The checks at 1 B spans (`scale-1b-1k-4ac8f753dcdd.json`)
+
+**The store holds 1,000,000,000 spans and 86,524,311 traces: equal to the truth of the generator. All 17 checked queries right in all 8 runs; the 8-thread mix: 1,035 queries in 20.7 s, 50.1 per second, 0 wrong.** Query times in ms. The first run is right after the load, in the same process: the OS cache held part of the store (64 GiB of RAM for 732 GiB), so it is not a cold read. "Warm" is runs 2 to 8.
+
+| query | answer at 1 B | 10 M warm median (calibration, 8 threads) | 1 B first run | 1 B warm median | 1 B warm max | 1 B mix p50 / p99 |
+|---|---|---|---|---|---|---|
+| Q1 count of a rare word | 10,243 spans | 0.046 | 1,374 | 46.7 | 46.7 | 48.6 / 54.8 |
+| Q2 newest 50 spans with a word | of 24,504,560 | 1.71 | 332 | 66.6 | 67.6 | 68.0 / 78.4 |
+| Q3 count of a phrase | 34,166 | 0.24 | 501 | 178.5 | 179.2 | 193.4 / 205.2 |
+| Q4 a whole trace | 20 traces | 8.04 | 129 | 7.8 | 7.8 | 8.1 / 13.6 |
+| Q5 newest 50 traces of a user | of 865,885 | 2.28 | 19.8 | 8.0 | 8.1 | 8.8 / 28.9 |
+| Q6 tokens per model, 7 days | 6 models | 0.34 | 1.9 | 2.6 | 2.6 | |
+| Q7 traces with a failed tool or a model | of 1,317,530 | 2.67 | 27.0 | 24.8 | 24.9 | 25.8 / 39.1 |
+| Q8 word + kind + 7 days | 477,685 spans | 4.01 | 1,402 | 696.7 | 707.2 | 739.7 / 759.2 |
+| Q9 traces with a word | of 4,176,574 | 7.54 | 786 | 528.0 | 533.0 | |
+| Q10 newest 50 of all traces | of 86,524,311 | 2.38 | 11.0 | 10.6 | 10.7 | |
+| Q11 tokens per model, 6 days and some hours | 6 models | 19.0 | 299 | 168.0 | 169.7 | |
+| Q13 sessions of 7 days | 5,023,872 | 3.80 | 144 | 119.0 | 119.1 | |
+| Q14 duration percentiles per model | 6 models | 63.0 | 2,566 | 2,507.6 | 2,523.5 | |
+| Q18 top 10 users by cost, 7 days | 10 of 1 M users | 376.6 | 20,051 | 19,361.0 | 19,846.0 | |
+| Q19 per hour, prod model calls | 168 hours | 47.2 | 1,673 | 1,464.1 | 1,464.8 | |
+| Q20 failed or costly traces without a model | 18,161,004 | 5.13 | 353 | 341.4 | 341.7 | |
+| Q21a spans and cost per hour and model | 1,008 rows | 1.44 | 14.0 | 1.8 | 1.8 | |
+
+**Reopen at 1 B** (`reopen-cold-1b-1k-*.json`, `reopen-warm-1b-1k-*.json`; `magpie-scale reopen`, up to its span and trace counts, both right): after the OS cache was emptied, **the writer opened in 1,956 ms** (close 129 ms) and a read-only open took 435 ms; warm, 456 ms and 440 ms. The process held at most 925 MB.
+
+**What this says.**
+1. **One store on one machine holds 1 B spans and gives every checked answer right.** At 786 bytes per span, 1 B spans of 1 KB are 786 GB, on a 1,900 GB disk. The "large production AI workload" tier of the research note of 2026-12-05 (in the owner's notes, not in the repo: 10 M spans a day, 900 M held at 90 days, planning estimates) is about 707 GB at this size. That is synthetic text of 1 KB per span: the bytes per span of real text and of larger spans are not measured here (the run of 5 KB spans was not done).
+2. **The load slows as the store grows, and the measured part is the commit:** 41,000 spans/s for the first 100 M, 11,000 for the last; the median commit 1.4 s at the start and 10.0 s at the end; 41% of the load was waiting for commits. A load of 1 B spans in one go is 14 hours here.
+3. **The cores were not the limit.** 8 indexing threads loaded fastest; 16, 24 and 32 were slower. The machine was about two-thirds idle in both looks.
+4. **Lookups by a key stay in milliseconds at 1 B** (Q4 a whole trace 7.8 ms, Q5 8.0, Q10 10.6, Q6 2.6, Q21a 1.8, Q7 24.8). **Text searches and the big sums grow with the data:** a count of a rare word 46.7 ms (0.046 at 10 M), a phrase count 179 ms, Q9 0.53 s, Q8 0.70 s, Q19 1.5 s, Q14 2.5 s, and **the top 10 users by cost 19.4 s** (ANU-53, slow already at 100 M). The store has 773 span segments of about 1 GiB (D23 caps a segment at twice `final_segment_bytes`): a query that opens every segment pays for each of them; a likely part of the cost of Q1 to Q3, not measured.
+5. **A reopen of 1 B spans takes under 2 s**, also after the OS cache was emptied.
+
+**Plans to win** (each starts with a measurement): (a) a profile of one commit on a store of a few hundred million spans: which part grows with the store; the target is a commit time that does not grow (ANU-89); (b) the segments of a large store: a larger final segment, or a skip of whole segments, for the text counts (Q1 to Q3) (ANU-90); (c) the merge pool: Tantivy's `num_merge_threads` from the cores, measured on this machine type (ANU-91); (d) Q18 at 1 B: ANU-53.
+
+**Not done, and limits.**
+- **Queries were checked at 1 B only** (and at 10 M in the calibration). The separate checked runs of 100 M and 300 M spans and the run of 5 KB spans were cancelled during the run for the owner's budget; the 100 M and 300 M rows come from the samples of the 1 B load. In `scale-run-4ac8f753dcdd.jsonl` they show as `skipped: time`: the plan still counted its time left from the first dead-man time.
+- One run, one machine, synthetic text. Not compared with the laptop: another CPU and another doc store level than F21.
+- The stop of the load: during the run its last moment moved (19:00, 20:30, 00:30, then 01:15 UTC on 2026-12-06: a timer that kills the load only if it has not written every span; `stop-load.sh`, and `decide-0040.sh`, which at 00:40 UTC projected 1 B at 01:02 and kept 01:15). No stop fired: every span was written at 01:02 UTC. The dead-man switch (720 minutes from the boot, moved during the run to 02:29 UTC) was not used: `aws.sh down` ran at 01:09:41 UTC and the machine was terminated at 01:10:15 UTC.
+- Next to the timed load: from 13:06 UTC the `prefix` follower used one core for about 30 minutes, and about a tenth of a core after that (it followed the load 20 M spans behind); a build of the harness (15 s, `nice -n 19`, 2 jobs) ran at 13:06. Their effect on the load rate is not measured.
+- The first run of each query is not a cold read (above). Reopen after `drop_caches` is the only cold number.
+
+### Cost
+
+| item | | USD |
+|---|---|---|
+| c6gd.8xlarge on demand, 2026-12-05 10:10:03 to 2026-12-06 01:10:15 UTC | 15.003 h x 1.2288 | 18.436 |
+| root disk, gp3 30 GB | 15.003 h | 0.049 |
+| public IPv4 address | 15.003 h x 0.005 | 0.075 |
+| S3 requests and storage of the code and the results | under 100 requests, under 1 MB | under 0.001 (not counted) |
+| **total** | | **18.56** |
+
+**Cleanup** (`cleanup-proof.txt`, the account id removed): the instance terminated; the security group, the instance profile and the role answer "not found"; `deploy/<run>/` of the bucket has 0 objects, 0 versions, 0 unfinished uploads. Across the account in us-east-1: 0 roles and 0 instance profiles named `magpie-test*`, 0 instances that are not terminated, 0 EBS volumes, 0 Elastic IPs, no security group but `default`, 0 objects under `deploy/`. The bucket stays.
+
+Rerun: `bench/ec2/README.md` "The scale run" (it costs money and needs Anurag's yes).
+
+## F107. Today's main keeps the speed of the code the race numbers were measured on: load, disk and 50 of 52 query cells within 5%; Q8 is about 6% slower on `small` (ANU-92)
+
+**Status: MEASURED, timed, every answer checked, 2026-12-06, on the laptop (macOS, AC power).** The question (LAUNCH item 5, the fallback of row K): the README and landing numbers come from the race on `4ac8f75` (F105). Does the code that launches (main `51d62d4d`: gate 6, ANU-87, ANU-88 and the rest on top, 62 engine and server commits) keep that speed with `pieces` off, its default? Files: `results/ab-launch-2026-12-06/` (the 60 result files, `compare.txt`, the scripts `ab.sh` and `ab2.sh` and their logs).
+
+**How.** One detached checkout per commit, one target folder per commit (both built before the first timed step); `PIECES=0 FAIR_PREBUILT=1 bench/magpie/run.sh <set> zstd9-b1048576`; the same data files for both. Rounds 1 to 3 on `small`, `heavy`, `real-wildchat`; rounds 4 to 6 on `small` and `real-wildchat` only (to settle the three cells over 1.05 after round 3). The side that goes first alternates by round. Each step waits for no `cargo`/`rustc` and a 1-minute load under 3 (it was 2.0 to 2.9). A cell is the median over the rounds of each round's warm median (7 warm runs). Pass rule set before the run: the load and every query at most 1.05x of `4ac8f75`, and every answer right.
+
+**Result.** 30 runs per side, 0 wrong answers (run.sh exits 1 on one; every exit was 0).
+
+| data set | rounds | load new / base | disk bytes new / base | query cells over 1.05 |
+|---|---|---|---|---|
+| `small` | 6 | 1.001 (16.1 s) | 1.0000 (451,769,281) | Q8: 0.409 ms against 0.384 ms, **1.067** |
+| `heavy` | 3 | 0.996 (49.0 s) | 1.0000 (1,623,766,749) | none (Q8 0.998) |
+| `real-wildchat` | 6 | 0.995 (13.7 s) | 1.0000 (523,526,988) | Q8: 0.0030 ms against 0.0028 ms, **1.059** (it matches 0 spans there) |
+
+52 query cells in all (`small` and `heavy`: Q1 to Q8 and the extra queries Q12 to Q23, 22 each; `real-wildchat`: Q1 to Q8). The other 50 are 0.83 to 1.04 (`compare.txt`; the fastest change is Q19 on `heavy`, 0.83). Q1 on `real-wildchat` was 1.098 after 3 rounds and 0.996 after 6: noise at 5 microseconds.
+
+**What this says.**
+1. The launch code loads as fast, stores the same bytes and answers right on all three data sets. The published load and disk numbers (F105) hold for it.
+2. Q8 is slower on `small` by 0.025 ms (6.7%). The rounds of the two sides overlap (new 0.36 to 0.42 ms, base 0.37 to 0.41 ms), but the median stayed higher in 6 rounds: it is counted as a loss, not as noise. On `real-wildchat` the difference is 0.2 microseconds on a query that finds nothing.
+3. The README's Q8 wins (F105: `small` 0.97 ms against Tantivy 1.1 ms; `real-wildchat` 0.008 against 0.011) leave room for this slip. That is a calculation from a laptop ratio and AWS times, NOT measured on AWS.
+
+**Plan to win (ANU-92):** bisect `4ac8f75..51d62d4d` with Q8 on `small`, 6 rounds per step; find the commit; remove the cost with `pieces` off.
+
+**Limits.** One laptop, one session (F21: compare only back-to-back runs, which these are). Pieces on was not part of this check (gate 6's own window measures it). The race numbers themselves were not run again on AWS.

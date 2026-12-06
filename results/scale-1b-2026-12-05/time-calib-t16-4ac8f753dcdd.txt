@@ -1,0 +1,23 @@
+	Command being timed: "/mnt/nvme/bin/magpie-scale-4ac8f753dcdd run --spans 10000000 --span-bytes 1000 --threads 16 --name calib-t16 --store /mnt/nvme/work/calib-t16 --out /mnt/nvme/out/scale-calib-t16-4ac8f753dcdd.json --keep --max-rss-gb 40"
+	User time (seconds): 2649.49
+	System time (seconds): 78.99
+	Percent of CPU this job got: 957%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 4:44.88
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 5125548
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 52
+	Minor (reclaiming a frame) page faults: 1180582
+	Voluntary context switches: 9356580
+	Involuntary context switches: 59736
+	Swaps: 0
+	File system inputs: 11344
+	File system outputs: 66909896
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

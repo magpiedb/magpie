@@ -1,6 +1,6 @@
 # General databases for agent traces
 
-Research, first and second passes, read 2026-11-30. This report covers general databases and the MLflow stack, not dedicated trace stores or the separate S3-engine group. Public sources are references, not independent proof of performance. Our comparisons use only the checked answers in `results/TABLES.md` and `docs/FINDINGS.md`.
+Research, first and second passes, read 2026-11-30. This report covers general databases and the MLflow stack, not dedicated trace stores or the separate S3-engine group. Public sources are references, not independent proof of performance. Our comparisons use only the checked answers in `results/TABLES-old-laptop.md` and `docs/FINDINGS.md`.
 
 The supplied thread list is a collection of individual opinions, not a market survey. Its counts describe that thread only. The list says ClickHouse received seven mentions including reposts, ObsessionDB two, PostgreSQL two, and Doris, Pinot, DuckDB, Elasticsearch, Neon and the MLflow stack one each. The listed claims need independent checking.
 
@@ -12,7 +12,7 @@ This report contains measured results, vendor claims and selected issue reports.
 
 - ClickHouse is a serious direct competitor, not just a generic database. Our tested server was 26.10.3.7, but the harness omitted experimental position storage. Langfuse runs on it and its owner bought Langfuse in January 2026. Its text index has changed since our benchmark, including experimental positional phrase indexes. Retest before making a speed claim.
 - chDB embeds ClickHouse in the application. It challenges any claim that this deployment shape is unique. SQLite and DuckDB do too.
-- Our heavy run shows a real disk loss: ClickHouse with a text index used 0.39 times raw data size; Magpie zstd used 0.72. DuckDB without a text index loaded in 2.59 seconds against 43.4 seconds for Magpie. These are different indexing jobs, not a like-for-like text index load. See `results/TABLES.md` and F1–F6.
+- Our heavy run shows a real disk loss: ClickHouse with a text index used 0.39 times raw data size; Magpie zstd used 0.72. DuckDB without a text index loaded in 2.59 seconds against 43.4 seconds for Magpie. These are different indexing jobs, not a like-for-like text index load. See `results/TABLES-old-laptop.md` and F1–F6.
 - SQLite's text search is already competitive. Its tuned user-trace list also changed the conclusion of the original comparison. F5 records this; do not use the untuned result as an inherent SQLite limitation.
 - Managed databases sell operations, replication, SQL and support. Magpie is private and unreleased, has one writer, and its S3 work needs real-S3 testing. See `docs/PRODUCT.md`, `docs/S3.md` and F21. Do not present it as a mature cluster or managed service.
 
@@ -30,7 +30,7 @@ All public links below were read on **2026-11-30**. A vendor's result is its own
 
 **Reported problems, 3 sources, not prevalence.** Search correctness: [issue 120951](https://github.com/ClickHouse/ClickHouse/issues/120951) reports missing rows under a particular postings-cache configuration; the issue says fixes and backports exist. JSON and indexing: [issue 128708](https://github.com/ClickHouse/ClickHouse/issues/128708) requests a simpler way to extract JSON leaves and reports indexing overhead on its own test. Cold object storage: [issue 97723](https://github.com/ClickHouse/ClickHouse/issues/97723) discusses seeks and index-layout tradeoffs; it records implementation in May 2026. These reports are not proof current releases all have those failures. For the second-pass count, see the issue reports below.
 
-**Our evidence.** In heavy `results/TABLES.md`, indexed ClickHouse Q1/Q2/Q3 are 5.13/31.9/85.9 ms versus Magpie zstd 0.01/0.58/0.03 ms; Q7 is 31.1 versus 0.47 ms. Disk is 0.39 versus 0.72 of raw. Our test used ClickHouse 26.10.3.7 but did not enable the positional option; the version itself does not predate that option (see `results/clickhouse-textindex-heavy.json` and `bench/clickhouse/bench.mjs`). F4 explains the in-process/network advantage and F1 defines the queries and limits. The server supports distributed operation and SQL; Magpie has no cluster, replication or SQL (`docs/PRODUCT.md`).
+**Our evidence.** In heavy `results/TABLES-old-laptop.md`, indexed ClickHouse Q1/Q2/Q3 are 5.13/31.9/85.9 ms versus Magpie zstd 0.01/0.58/0.03 ms; Q7 is 31.1 versus 0.47 ms. Disk is 0.39 versus 0.72 of raw. Our test used ClickHouse 26.10.3.7 but did not enable the positional option; the version itself does not predate that option (see `results/clickhouse-textindex-heavy.json` and `bench/clickhouse/bench.mjs`). F4 explains the in-process/network advantage and F1 defines the queries and limits. The server supports distributed operation and SQL; Magpie has no cluster, replication or SQL (`docs/PRODUCT.md`).
 
 ## ObsessionDB
 
@@ -88,7 +88,7 @@ Our Elasticsearch 9.5.7 heavy run used 1.03 times raw disk and Q1/Q2/Q3 of 3.66/
 2. **Current ClickHouse back to back with our current code.** Include `support_phrase_search` and `allow_experimental_text_index_phrase_search` where supported, plus a non-experimental baseline. Try the documented tokenizer and `JSONAllValues` index for JSON fields. Record all settings and verify each answer, especially long phrases. Measure disk and write costs as well as query latency.
 3. **SQLite with query-specific indexes and trigram FTS5.** Repeat the F5 tuned Q5 and test short needles, phrase correctness, update cost and disk. Compare current Magpie under identical conditions. This tests the strongest embedded alternative rather than treating an untuned schema as fundamental.
 4. **DuckDB current incremental FTS and Pinot `TEXT_MATCH`.** Check phrase order and substring semantics against the same answers. Record DuckDB `incremental`, stemmer and stopword settings; record Pinot text index and `enablePrefixSuffixMatchingInPhraseQueries` configuration. Measure the cost of maintaining each index, not scan-only load as though it were equivalent.
-5. **Real S3 and concurrent writers/readers.** Measure the actual deployment path and recovery as well as cold and warm reads. F1 only compared one writer and one query at a time; F19's real text has no competitor rows in `results/TABLES.md`. Use real prompts only with permission and protect sensitive data.
+5. **Real S3 and concurrent writers/readers.** Measure the actual deployment path and recovery as well as cold and warm reads. F1 only compared one writer and one query at a time; F19's real text has no competitor rows in `results/TABLES-old-laptop.md`. Use real prompts only with permission and protect sensitive data.
 
 ## Landing page ideas
 
@@ -101,7 +101,7 @@ Our Elasticsearch 9.5.7 heavy run used 1.03 times raw disk and Q1/Q2/Q3 of 3.66/
 
 The thread CSV was supplied locally. Its counts are not market share, and its text is attributed to participants, not verified fact. We did not open the X replies themselves. We did not systematically read Reddit, so no claim is made about whether particular pages were blocked. Public pages above were read as text, not through a visual browser; first-image and exact visual layout observations are incomplete.
 
-No product, build, benchmark or sign-up was run. Our comparisons use `results/TABLES.md` and F1–F6/F14, not vendor rankings. The tests used one Apple M5 laptop with 24 GB RAM and a Docker VM; the text was synthetic English. Server calls pay a network trip while embedded calls do not (F4). Configurations were not equally tuned; Doris in particular required memory and load adjustments (F14), so “all defaults” would be wrong. The Magpie rows in TABLES are older code; they should not be presented as current head results. F19 uses real public text for Magpie alone; it is not an inter-engine comparison. F21 shows later internal changes and is not a fresh comparison against these vendors.
+No product, build, benchmark or sign-up was run. Our comparisons use `results/TABLES-old-laptop.md` and F1–F6/F14, not vendor rankings. The tests used one Apple M5 laptop with 24 GB RAM and a Docker VM; the text was synthetic English. Server calls pay a network trip while embedded calls do not (F4). Configurations were not equally tuned; Doris in particular required memory and load adjustments (F14), so “all defaults” would be wrong. The Magpie rows in TABLES are older code; they should not be presented as current head results. F19 uses real public text for Magpie alone; it is not an inter-engine comparison. F21 shows later internal changes and is not a fresh comparison against these vendors.
 
 The complaint-source counts and their limits are updated in the second-pass sections below. Several pages are vendor claims or issue reports, not independent user complaints. Some price/free-tier details, product licenses, ownership histories, trace-product deployments, and benchmark machines and versions still need investigation. The report does not establish absence where it says “not found” or “not checked”.
 
@@ -229,7 +229,7 @@ A 2025 [research prototype](https://www.performance-symposium.org/wp-content/upl
 
 ## Comparison rows for a future market table
 
-These are **our heavy run only**, from `results/TABLES.md`, with Q1–Q3 for text, Q7 for whole-trace questions and Q6 for sums. W means Magpie zstd was faster on the stated workload; L means slower; mixed gives a counterexample. N means not tested or no comparable measurement. Disk is the ratio to raw, lower is smaller. App and SQL are product capabilities, not speed measurements. For untested products, every comparison is N; do not transfer a related engine's numbers to the service. Vendor reference links are in each product section above.
+These are **our heavy run only**, from `results/TABLES-old-laptop.md`, with Q1–Q3 for text, Q7 for whole-trace questions and Q6 for sums. W means Magpie zstd was faster on the stated workload; L means slower; mixed gives a counterexample. N means not tested or no comparable measurement. Disk is the ratio to raw, lower is smaller. App and SQL are product capabilities, not speed measurements. For untested products, every comparison is N; do not transfer a related engine's numbers to the service. Vendor reference links are in each product section above.
 
 | Database | Text | Whole trace | Sums | Load | Disk | In app | S3 files | Many servers / replication | SQL | Maturity |
 |---|---|---|---|---|---|---|---|---|---|---|---|

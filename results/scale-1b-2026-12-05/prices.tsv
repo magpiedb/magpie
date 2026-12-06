@@ -1,0 +1,19 @@
+m7gd.8xlarge	32	128 GiB	1 x 1900 NVMe SSD	AWS Graviton3 Processor	1.7086000000
+c7gd.8xlarge	32	64 GiB	1 x 1900 NVMe SSD	AWS Graviton3 Processor	1.4515000000
+c6gd.8xlarge	32	64 GiB	1 x 1900 NVMe SSD	AWS Graviton2 Processor	1.2288000000
+m6gd.8xlarge	32	128 GiB	1 x 1900 NVMe SSD	AWS Graviton2 Processor	1.4464000000
+c8gd.8xlarge	32	64 GiB	1 x 1900 NVMe SSD	AWS Graviton4 Processor	1.5676800000
+m8gd.8xlarge	32	128 GiB	1 x 1900 NVMe SSD	AWS Graviton4 Processor	1.8451200000
+i4g.4xlarge	16	128 GiB	1 x 3750 SSD	AWS Graviton2 Processor	1.2355200000
+i4g.8xlarge	32	256 GiB	2 x 3750 SSD	AWS Graviton2 Processor	2.4710400000
+i8g.4xlarge	16	128 GiB	1 x 3750GB	AWS Graviton4 Processor	1.3728000000
+i8g.8xlarge	32	256 GiB	2 x 3750GB	AWS Graviton4 Processor	2.7456000000
+im4gn.4xlarge	16	64 GiB	1 x 7500 SSD	AWS Graviton2 Processor	1.4551700000
+is4gen.2xlarge	8	48 GiB	1 x 7500 SSD	AWS Graviton2 Processor	1.1526000000
+c6id.8xlarge	32	64 GiB	1 x 1900 NVMe SSD	Intel Xeon 8375C (Ice Lake)	1.6128000000
+m6id.8xlarge	32	128 GiB	1 x 1900 NVMe SSD	Intel Xeon 8375C (Ice Lake)	1.8984000000
+i4i.4xlarge	16	128 GiB	1 x 3750 NVMe SSD	Intel Xeon 8375C (Ice Lake)	1.3730000000
+i7ie.3xlarge	12	96 GiB	1 x 7500 NVMe SSD	Intel Xeon Scalable (Emerald Rapids)	1.5594000000
+c7gd.12xlarge	48	96 GiB	2 x 1425 NVMe SSD	AWS Graviton3 Processor	2.1773000000
+m7gd.12xlarge	48	192 GiB	2 x 1425 NVMe SSD	AWS Graviton3 Processor	2.5628000000
+c8gd.12xlarge	48	96 GiB	3 x 950 NVMe SSD	AWS Graviton4 Processor	2.3515200000

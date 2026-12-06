@@ -4,7 +4,7 @@
 //        node query.mjs query <profile> <variant>   Q1..Q8, checks against the truth, the result file
 import fs from 'node:fs';
 import path from 'node:path';
-import { resultFile, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong, finishQueries, errorNote } from '../fair.mjs';
+import { resultFile, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong, finishQueries, errorNote, dockerSyncNote } from '../fair.mjs';
 import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 import { cacheHits } from './metrics.mjs';
 
@@ -238,7 +238,7 @@ const out = {
     durability_note: 'The load is `quickwit tool local-ingest`: its end (= the acknowledgment) comes after every split is published. Local file storage put() writes a temp file, flush + sync_data (fdatasync), ' +
       'rename, then sync_data on the parent directory (quickwit/quickwit-storage/src/local_file_storage.rs at v0.9.3); the file metastore is written through the same storage. ' +
       'Not traced: that every split upload goes through put(). The ingest API (not used here) has its own WAL with another policy. ' +
-      'In Docker the sync is the one of the Linux VM of Docker Desktop on a bind mount: whether it reaches the Mac disk as F_FULLFSYNC was not checked.',
+      '' + dockerSyncNote() + '.',
     caches_off: 'searcher.partial_request_cache_capacity=0 (the leaf results of a request per split; "It can be disabled by setting the size to 0", https://github.com/quickwit-oss/quickwit/blob/v0.9.3/docs/configuration/node-config.md) and ' +
       'searcher.predicate_cache_capacity=0 (the matching documents per split and query AST, an intermediate-result cache, default 256 MB: quickwit/quickwit-search/src/leaf_cache.rs at v0.9.3), both in bench/quickwit/node.yaml; ' +
       'a capacity of 0 admits no entry (quickwit/quickwit-storage/src/cache/base_cache.rs). Fast-field and split-footer caches stay on (data caches).',

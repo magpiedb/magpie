@@ -1,0 +1,333 @@
+{
+ "engine": "clickhouse",
+ "variant": "textindex-pos",
+ "profile": "real-wildchat",
+ "version": "26.10.3.7",
+ "settings": "docker clickhouse/clickhouse-server:26.10.3.7@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce (CLICKHOUSE_IMAGE overrides; the doc and source links below are for the pin 26.10.3.7), server lane SERVER_MEM=6g SERVER_CPUS=8 (bench/lane.sh: --memory = --memory-swap, --cpus; what Docker applied is in runtime.container; ClickHouse caps itself at 90% of the cgroup memory), --ulimit nofile=262144 (ClickHouse docs recommend it). Ingest: one streaming INSERT ... SELECT FROM input() FORMAT JSONEachRow over HTTP from the ndjson file, then OPTIMIZE TABLE FINAL on both tables (included in ingest time). Ingest setting max_insert_block_size_bytes=268402944 (default 0 = no byte cap; needed so 50 KB spans do not form 1M-row blocks). Schema: Mastra v-next mastra_span_events (ReplacingMergeTree, PARTITION BY toDate(endedAt), ORDER BY (traceId, endedAt, spanId, dedupeKey), no codecs, no skip indexes) + mastra_trace_roots (ORDER BY (startedAt, traceId, dedupeKey), bloom_filter(traceId)) filled by Mastra's MV. disk_bytes counts both tables. Mapping: dedupeKey=traceId:spanId, the 14 fields as they are (not Mastra spanRecordToRow). textindex-pos: the same two tables, but model LowCardinality(Nullable(String)), inputTokens Int64, outputTokens Int64 as typed columns (Q6/Q7 read them, no JSON extraction; attributes stays NULL), input/output String and error raw (not JSON-encoded). INDEX text(tokenizer = 'splitByNonAlpha', preprocessor = lower(col), support_phrase_search = 1) on input and on output, table setting allow_experimental_text_index_phrase_search = 1. EXPERIMENTAL: the docs say positions are \"experimental and should only be used for testing\", the on-disk format may change (https://clickhouse.com/docs/reference/engines/table-engines/mergetree-family/textindexes; checked in the docs and MergeTreeSettings.cpp at tag v26.10.3.7-stable). Word = hasAnyTokens(input, w) OR hasAnyTokens(output, w); phrase = hasPhrase(input, p) OR hasPhrase(output, p), exact reads of the positions. Queries: no FINAL (data merged by OPTIMIZE FINAL, no duplicate dedupeKeys). use_query_cache=0 and use_query_condition_cache=0 on every query (ANU-70; the condition cache is on by default: results before ANU-70 ran with it). Read back in the query session before the first timed query: {\"use_query_cache\":\"0\",\"use_query_condition_cache\":\"0\"}; the four query-cache and condition-cache events stayed 0 (caches_checked). HTTP compression off in client; send_progress_in_http_headers=1 (10 s) so long ingest/OPTIMIZE requests stay alive.",
+ "ingest_seconds": 29.402663142,
+ "ingest_spans_per_sec": 15456,
+ "disk_bytes": 831028660,
+ "raw_bytes": 899301207,
+ "parts": [
+  {
+   "table": "mastra_trace_roots",
+   "b": 95327956,
+   "r": 119714,
+   "n": 43
+  },
+  {
+   "table": "mastra_span_events",
+   "b": 735700704,
+   "r": 454445,
+   "n": 43
+  }
+ ],
+ "skip_indexes": [
+  {
+   "table": "mastra_span_events",
+   "name": "idx_input",
+   "b": 114011849
+  },
+  {
+   "table": "mastra_span_events",
+   "name": "idx_output",
+   "b": 261895178
+  },
+  {
+   "table": "mastra_trace_roots",
+   "name": "idx_traceId",
+   "b": 151472
+  }
+ ],
+ "durability": "OS-buffered",
+ "durability_note": "MergeTree fsync_after_insert=0, fsync_part_directory=0 (defaults false: src/Storages/MergeTree/MergeTreeSettings.cpp at v26.10.3.7-stable; https://clickhouse.com/docs/reference/settings/merge-tree-settings): an INSERT returns after its part files are written to the OS, not fsynced; MergeTree has no write-ahead log (the in-memory-part WAL settings are obsolete). Docker runs natively on this Linux host: the files are on a bind mount of a folder of the machine's local disk.",
+ "caches_off": "use_query_cache=0 (query cache, https://clickhouse.com/docs/operations/query-cache) and use_query_condition_cache=0 (query condition cache, https://clickhouse.com/docs/operations/query-condition-cache), sent with every query; both exist in src/Core/Settings.cpp at v26.10.3.7-stable. Read back: {\"use_query_cache\":\"0\",\"use_query_condition_cache\":\"0\"}. Mark, uncompressed, primary-index and text-index (tokens, header, postings) caches stay on: data caches.",
+ "caches_checked": {
+  "settings_before_queries": {
+   "use_query_cache": "0",
+   "use_query_condition_cache": "0"
+  },
+  "events_after_queries": {
+   "QueryCacheHits": 0,
+   "QueryCacheMisses": 0,
+   "QueryConditionCacheHits": 0,
+   "QueryConditionCacheMisses": 0
+  }
+ },
+ "disk_contract": "fair-disk-4",
+ "disk_inventory": {
+  "contract": "fair-disk-4",
+  "headline_phase": "at-rest",
+  "snapshots": [
+   {
+    "phase": "at-rest",
+    "at": "2026-12-05T13:36:27.160Z",
+    "roots": [
+     "bench/clickhouse/.data/run-3kXWVPGv/store"
+    ],
+    "boundary": "one root: the store of this variant, lib/ = /var/lib/clickhouse and log/ = /var/log/clickhouse-server (the text logs of the image's config.xml, logger.log and logger.errorlog at v26.10.3.7). Outside on purpose: the image and its config (/etc/clickhouse-server), the container's stdout.",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+     "load_process": "exited",
+     "load_pid": 228880,
+     "server": "stopped",
+     "container": "511c083d7bb2a794efd4d4364f40b196727dc43c60be848bc0f02c74a0dfd35c",
+     "shutdown": {
+      "running_before_stop": true,
+      "exit_code": 0,
+      "oom_killed": false,
+      "error": "",
+      "stop_ms": 3978,
+      "stop_timeout_s": 300
+     }
+    },
+    "folder_file_bytes": {
+     "bytes": 1671576444,
+     "files": 24112,
+     "dirs": 277,
+     "symlinks": 14,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 2032753,
+       "files": 37
+      },
+      "data": {
+       "bytes": 1668864948,
+       "files": 24073
+      },
+      "logs": {
+       "bytes": 678743,
+       "files": 2
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 1753559040,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": 831672130,
+     "exact": true,
+     "method": "st_size of every regular file under the active part folders of the 3 tables of database tracestore (a part is active unless another part folder contains it, as ClickHouse loads a table), read from the stopped store, each inode once",
+     "files": 11567
+    }
+   },
+   {
+    "phase": "after-queries",
+    "at": "2026-12-05T13:36:32.977Z",
+    "roots": [
+     "bench/clickhouse/.data/run-3kXWVPGv/store"
+    ],
+    "boundary": "one root: the store of this variant, lib/ = /var/lib/clickhouse and log/ = /var/log/clickhouse-server (the text logs of the image's config.xml, logger.log and logger.errorlog at v26.10.3.7). Outside on purpose: the image and its config (/etc/clickhouse-server), the container's stdout.",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "folder_file_bytes": {
+     "bytes": 1675861105,
+     "files": 24113,
+     "dirs": 277,
+     "symlinks": 14,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 2032808,
+       "files": 38
+      },
+      "data": {
+       "bytes": 1668864948,
+       "files": 24073
+      },
+      "logs": {
+       "bytes": 4963349,
+       "files": 2
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 1761935360,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured after the queries"
+    }
+   }
+  ]
+ },
+ "disk_bytes_legacy": "LEGACY, not comparable between engines: sum of bytes_on_disk of the active parts of both tracestore tables in system.parts after OPTIMIZE FINAL (the parts only: no inactive parts, metadata, system tables or logs)",
+ "fair_run": {
+  "run_id": "fair-real-wildchat-docker-20261205T133519-227975-f101e1ad",
+  "config_sha256": "4d15df776b6ab2b38dda4d06c3e3037465366b70f8f96480e302d072e20e4995"
+ },
+ "runtime": {
+  "node": "24.11.0",
+  "host": "linux arm64",
+  "container": {
+   "id": "511c083d7bb2a794efd4d4364f40b196727dc43c60be848bc0f02c74a0dfd35c",
+   "name": "hopeful_carson",
+   "image_ref": "clickhouse/clickhouse-server:26.10.3.7@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce",
+   "image_id": "sha256:0ba5c7fa971253d217f9ad47569ea748fad8457965e7131b5bf8fb7e7a16eace",
+   "repo_digests": [
+    "clickhouse/clickhouse-server@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce"
+   ],
+   "platform": "linux/arm64",
+   "memory_bytes": 6442450944,
+   "memory_swap_bytes": 6442450944,
+   "nano_cpus": 8000000000,
+   "lane": {
+    "server_mem": "6g",
+    "server_cpus": "8",
+    "run": "fair-real-wildchat-docker-20261205T133519-227975-f101e1ad"
+   },
+   "docker_vm": {
+    "id": "d67927bf-954d-450b-ab9f-1190202b19e2",
+    "host": "unix:///var/run/docker.sock",
+    "ncpu": 16,
+    "mem_total_bytes": 66198306816,
+    "server_version": "25.0.18",
+    "os": "Amazon Linux 2023.12.20261204"
+   }
+  }
+ },
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "cold_ms": 41.98,
+   "warm_ms": [
+    10.07,
+    10.09,
+    10.66,
+    10.02,
+    10.4,
+    9.8,
+    9.7
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. hasAnyTokens(input) OR (output) via text index",
+   "status": "ok"
+  },
+  "Q2": {
+   "ok": true,
+   "cold_ms": 16.8,
+   "warm_ms": [
+    14.47,
+    14.17,
+    13.9,
+    13.92,
+    13.5,
+    13.59,
+    13.54
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. hasAnyTokens(input) OR (output) via text index",
+   "status": "ok"
+  },
+  "Q3": {
+   "ok": true,
+   "cold_ms": 23.6,
+   "warm_ms": [
+    20.52,
+    19.95,
+    21.16,
+    20.46,
+    20.25,
+    19.87,
+    20
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. hasPhrase(input) OR hasPhrase(output) via text index with positions (experimental)",
+   "status": "ok"
+  },
+  "Q4": {
+   "ok": true,
+   "cold_ms": 17.3,
+   "warm_ms": [
+    16.09,
+    15.73,
+    15.85,
+    15.69,
+    15.71,
+    15.5,
+    15.59
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. value per run = median over 20 traces; raw text read in client; every span checked field by field outside the timer",
+   "status": "ok"
+  },
+  "Q5": {
+   "ok": true,
+   "cold_ms": 18.87,
+   "warm_ms": [
+    9.44,
+    9.25,
+    9.45,
+    9.24,
+    8.28,
+    9.11,
+    9.18
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared",
+   "status": "ok"
+  },
+  "Q6": {
+   "ok": true,
+   "cold_ms": 15.43,
+   "warm_ms": [
+    9.49,
+    9.52,
+    32.51,
+    9.43,
+    9.57,
+    9.53,
+    9.54
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared",
+   "status": "ok"
+  },
+  "Q7": {
+   "ok": true,
+   "cold_ms": 28.55,
+   "warm_ms": [
+    27.94,
+    27.19,
+    56.46,
+    26.6,
+    26.1,
+    26.16,
+    25.86
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared",
+   "status": "ok"
+  },
+  "Q8": {
+   "ok": true,
+   "cold_ms": 9.67,
+   "warm_ms": [
+    9.43,
+    9.12,
+    9.13,
+    9.29,
+    9.47,
+    9.59,
+    9.56
+   ],
+   "note": "cold = first run after server restart + new client process; OS file cache not cleared. hasAnyTokens(input) OR (output) via text index",
+   "status": "ok"
+  }
+ }
+}

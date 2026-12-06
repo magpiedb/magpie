@@ -1,0 +1,14 @@
+29c29
+< #      purge, then `magpie-bench ingest` under /usr/bin/time -l (`ingest_seconds` of <store>.ingest.json is the wall
+---
+> #      purge, then `magpie-bench ingest` under /usr/bin/time -v (`ingest_seconds` of <store>.ingest.json is the wall
+88c88
+<       pmset -g batt | grep -q "AC Power" || { say "STOP: not on AC power"; exit 9; }
+---
+>       [ -d /sys/class/power_supply ] && ! grep -qsx Battery /sys/class/power_supply/*/type || { say "STOP: not on AC power"; exit 9; }
+91,92c91,92
+<       say "LOAD $name load=$(sysctl -n vm.loadavg | awk '{print $2}') compilers=$(pgrep -f 'rustc|cargo' | wc -l | tr -d ' ')"
+<       (cd "$SRC/bench/magpie" && MAGPIE_BENCH_PIECES=$PIECES /usr/bin/time -l "$OUT/bin/magpie-bench-s$s-t$t" ingest "$DATA/$p" "$store" "zstd$s-b1048576") \
+---
+>       say "LOAD $name load=$(cut -d' ' -f1 /proc/loadavg) compilers=$(pgrep -f 'rustc|cargo' | wc -l | tr -d ' ')"
+>       (cd "$SRC/bench/magpie" && MAGPIE_BENCH_PIECES=$PIECES /usr/bin/time -v "$OUT/bin/magpie-bench-s$s-t$t" ingest "$DATA/$p" "$store" "zstd$s-b1048576") \

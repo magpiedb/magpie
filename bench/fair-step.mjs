@@ -27,7 +27,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 export const ENV_ALLOW = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'SDKROOT', 'CARGO_TARGET_DIR', 'CARGO_HOME', 'RUSTUP_HOME', 'RUSTUP_TOOLCHAIN',
   'DOCKER_HOST', 'DOCKER_CONFIG', 'DOCKER_CERT_PATH', 'DOCKER_TLS_VERIFY', 'FAIR_DOCKER_ID',
   'RESULTS', 'PRIVATE', 'KEEP_STORES', 'LANE', 'SERVER_MEM', 'SERVER_CPUS', 'POSTGRES_IMAGE', 'GREPTIMEDB_IMAGE', 'LANCEDB_LANE_DIR',
-  'FAIR_RUN_ID', 'FAIR_CONFIG_SHA256', 'FAIR_RUNNER', 'FAIR_PREBUILT', 'FAIR_ROOT_REPORT', 'FAIR_PART'];
+  'FAIR_RUN_ID', 'FAIR_CONFIG_SHA256', 'FAIR_RUNNER', 'FAIR_PREBUILT', 'FAIR_ROOT_REPORT', 'FAIR_PART', 'FAIR_PIECES'];
 export const cleanEnv = (env = process.env) => Object.fromEntries(ENV_ALLOW.filter(k => env[k] != null).map(k => [k, env[k]]));
 
 // The pids of a process group, read from ps (this process excluded).

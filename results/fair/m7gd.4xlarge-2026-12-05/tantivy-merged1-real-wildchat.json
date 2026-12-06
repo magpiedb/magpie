@@ -1,0 +1,259 @@
+{
+  "caches_checked": "nothing to read back: no answer cache exists in tantivy 0.27.0 (the harness builds every search itself)",
+  "caches_off": "nothing to turn off: tantivy 0.27.0 has no answer cache or query result cache (searcher and collectors compute each search; https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/collector/mod.rs). Data caches stay on: the doc store block cache (100 blocks per segment, default; q4_doc_cache_1_block gives the time with 1 block) and the OS page cache of the mmap files.",
+  "disk_bytes": 807651811,
+  "disk_bytes_legacy": "LEGACY, not comparable between engines: lengths of every file of the index folder at the end of the ingest process",
+  "disk_contract": "fair-disk-4",
+  "disk_inventory": {
+    "contract": "fair-disk-4",
+    "headline_phase": "at-rest",
+    "snapshots": [
+      {
+        "at": "2026-12-05T12:16:29.262Z",
+        "attempts": 1,
+        "boundary": "",
+        "complete": true,
+        "filesystem": {
+          "block_size": 4096,
+          "statfs_type": 1481003842
+        },
+        "folder_allocated_bytes": {
+          "bytes": 807669760,
+          "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+        },
+        "folder_file_bytes": {
+          "by_kind": {
+            "data": {
+              "bytes": 807648095,
+              "files": 6
+            },
+            "metadata": {
+              "bytes": 3716,
+              "files": 4
+            }
+          },
+          "bytes": 807651811,
+          "dirs": 1,
+          "files": 10,
+          "hard_links_counted_once": 0,
+          "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)",
+          "special_files": 0,
+          "symlinks": 0
+        },
+        "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+        "lifecycle": {
+          "load_pid": 105171,
+          "load_process": "exited",
+          "server": "none"
+        },
+        "phase": "at-rest",
+        "problems": [],
+        "published_file_bytes": {
+          "bytes": 807648095,
+          "exact": true,
+          "files": 6,
+          "method": "st_size of the segment files meta.json names (IndexMeta::list_segment_files; the delete file only for a segment with deletes), each inode once"
+        },
+        "roots": [
+          "bench/tantivy/.data/run-DWwXZK2z/store"
+        ]
+      },
+      {
+        "at": "2026-12-05T12:16:29.663Z",
+        "attempts": 1,
+        "boundary": "",
+        "complete": true,
+        "filesystem": {
+          "block_size": 4096,
+          "statfs_type": 1481003842
+        },
+        "folder_allocated_bytes": {
+          "bytes": 807669760,
+          "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+        },
+        "folder_file_bytes": {
+          "by_kind": {
+            "data": {
+              "bytes": 807648095,
+              "files": 6
+            },
+            "metadata": {
+              "bytes": 3716,
+              "files": 4
+            }
+          },
+          "bytes": 807651811,
+          "dirs": 1,
+          "files": 10,
+          "hard_links_counted_once": 0,
+          "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)",
+          "special_files": 0,
+          "symlinks": 0
+        },
+        "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+        "phase": "after-queries",
+        "problems": [],
+        "published_file_bytes": {
+          "bytes": null,
+          "exact": null,
+          "method": null,
+          "reason": "not measured after the queries"
+        },
+        "roots": [
+          "bench/tantivy/.data/run-DWwXZK2z/store"
+        ]
+      }
+    ]
+  },
+  "durability": "disk-synced",
+  "durability_note": "Load acknowledged by IndexWriter::commit (one per 64 MiB of input + a final one). tantivy 0.27.0 MmapDirectory: every segment file is closed with File::sync_data (SafeFileWriter::terminate_ref), save_metas syncs the directory, then meta.json is written by atomic_write: temp file + sync_data + rename (https://github.com/quickwit-oss/tantivy/blob/0.27.0/src/directory/mmap_directory/mod.rs, src/indexer/segment_updater.rs save_metas). On Linux Rust's sync_data is fdatasync(2) (https://github.com/rust-lang/rust/blob/1.99.1/library/std/src/sys/fs/unix.rs os_datasync; F_FULLFSYNC exists only on macOS). Limit: the directory is not synced again after the rename of meta.json, so a machine crash right after the ack can come back at the commit before (no torn index; the files of the last commit are synced)",
+  "engine": "tantivy",
+  "fair_run": {
+    "config_sha256": "4d15df776b6ab2b38dda4d06c3e3037465366b70f8f96480e302d072e20e4995",
+    "run_id": "fair-real-wildchat-nodocker-20261205T120215-101262-1315e90a"
+  },
+  "ingest_seconds": 40.128572881,
+  "ingest_spans_per_sec": 11324.723691212295,
+  "open_ms": 0.284232,
+  "profile": "real-wildchat",
+  "q4_doc_cache_1_block": {
+    "median_ms_per_trace_runs_2_8": 0.026663,
+    "note": "diagnostic after Q8: Q4 with a doc store cache of 1 block per segment; not in any query time"
+  },
+  "queries": {
+    "Q1": {
+      "cold_ms": 0.087012,
+      "note": "count=16",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.003558,
+        0.00243,
+        0.0021100000000000003,
+        0.0020940000000000004,
+        0.002049,
+        0.00216,
+        0.002045
+      ]
+    },
+    "Q2": {
+      "cold_ms": 0.8688469999999999,
+      "note": "top-50 collector, sort key (startedAt desc, spanId asc) from fast fields",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.628033,
+        0.629229,
+        0.5588029999999999,
+        0.538575,
+        0.52127,
+        0.509538,
+        0.502478
+      ]
+    },
+    "Q3": {
+      "cold_ms": 0.083897,
+      "note": "count=87; PhraseQuery slop 0 on input OR output",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.020633000000000002,
+        0.018609999999999998,
+        0.017703999999999998,
+        0.017089,
+        0.016299,
+        0.016042,
+        0.015674
+      ]
+    },
+    "Q4": {
+      "cold_ms": 0.056637,
+      "note": "each value = median ms per trace over 20 traces; every trace checked outside the timer: span count, traceId of each span, all 14 fields as JSON = truth bytes; input+output bytes read over all traces = 105676; run 1: first trace 0.085 ms, slowest trace 0.130 ms; warm runs hit tantivy's doc store block cache (default 100 blocks per segment); the time with that cache at 1 block is in q4_doc_cache_1_block (measured after Q8, outside the query sequence)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.012498,
+        0.010423,
+        0.010166000000000001,
+        0.009779000000000001,
+        0.009738,
+        0.009635,
+        0.009309
+      ]
+    },
+    "Q5": {
+      "cold_ms": 0.726469,
+      "note": "root spans only; traceId from fast field",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.49821499999999996,
+        0.48036,
+        0.47182,
+        0.48796700000000004,
+        0.470009,
+        0.465659,
+        0.461775
+      ]
+    },
+    "Q6": {
+      "cold_ms": 3.813077,
+      "note": "aggregation API: terms(model) + 2 sum sub-aggs on fast fields (f64 sums)",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        3.697534,
+        3.701533,
+        3.681101,
+        3.743989,
+        3.686351,
+        3.681029,
+        3.695161
+      ]
+    },
+    "Q7": {
+      "cold_ms": 43.414208,
+      "note": "count=0; 3 searches: 2 distinct-traceId scans (custom collector on fast field) + client intersect + TermSetQuery on roots",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        40.29054,
+        39.989934,
+        38.14319,
+        37.198825,
+        36.870212,
+        38.175476,
+        37.271919000000004
+      ]
+    },
+    "Q8": {
+      "cold_ms": 0.026699,
+      "note": "count=0",
+      "ok": true,
+      "status": "ok",
+      "warm_ms": [
+        0.00421,
+        0.0038449999999999995,
+        0.003468,
+        0.003405,
+        0.003145,
+        0.002923,
+        0.003003
+      ]
+    }
+  },
+  "raw_bytes": 899301207,
+  "runtime": {
+    "host": "linux aarch64",
+    "memory": {
+      "ingest_peak_rss_bytes": 1203138560,
+      "method": "getrusage ru_maxrss of the harness process, the engine runs in it; counts mapped file pages, not the engine heap; no memory cap is set (macOS has none per process)",
+      "query_peak_rss_bytes": 150659072
+    }
+  },
+  "segments": 1,
+  "settings": "embedded Rust library, cargo --release (default profile). Ingest: 8 indexing threads (JSON parse on 1 thread), writer heap 1073741824 bytes total (split over the threads), 14 commits (one per 64 MiB of raw input + a final one), default LogMergePolicy, wait_merging_threads inside the timer; then force-merged to 1 segment inside the timer. Doc store: LZ4, 16 KB blocks (tantivy default); all 14 span fields stored. input/output: default tokenizer (SimpleTokenizer + RemoveLongFilter 40 bytes + LowerCaser) with freqs, positions and field norms; startedAt indexed with field norms (INDEXED). Queries: 1 IndexReader (ReloadPolicy::Manual, doc store cache 100 blocks = default), fresh Searcher per run, single-threaded search (default executor), mmap directory. cold_ms = first run in a new process, OS file cache not cleared. Index open (not in any query time): 0.28 ms.",
+  "spans": 454445,
+  "variant": "merged1",
+  "version": "tantivy v0.27.0, index_format v7"
+}

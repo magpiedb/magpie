@@ -14,11 +14,20 @@
 #   bench/ec2/aws.sh down                terminate, delete profile, role, policies, security group and every object
 #                                        of the run in the bucket; list and describe each to prove it is gone
 # State (resource ids, never the account id): $NOTES/state.env. Never prints a key or the account id.
+#
+# KIND=scale (the 1 B spans run of bench/scale, README.md "The scale run"): TYPE, NOTES and DEADMAN (minutes) set the
+# machine; no S3 store policy, only the deploy prefix of the run. Then:
+#   bench/ec2/aws.sh code <git ref>      upload a git archive of <ref> and the harness of this checkout (bench/scale,
+#                                        bench/ec2) as code-<sha12>; `up` does it for main
+#   bench/ec2/aws.sh build <sha12>       build magpie-scale of that code on the machine (scale-build.sh, detached)
+#   bench/ec2/aws.sh start <unit> '<sh>' run a shell command on the machine as a systemd unit (it goes on alone)
 set +x
 set -uo pipefail
 REGION=us-east-1
 BUCKET=${BUCKET:-magpie-s3-test-20261205-70dd16ae}
-TYPE=m7gd.2xlarge
+KIND=${KIND:-deploy}
+TYPE=${TYPE:-m7gd.2xlarge}
+DEADMAN=${DEADMAN:-240}
 NOTES=${NOTES:-$HOME/magpie-work-notes/2026-12-05/ec2-deploy}
 STATE=$NOTES/state.env
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -65,14 +74,19 @@ up() {
   mkdir -p "$NOTES"
   : > "$STATE"
   save RUN "ec2-$(date -u +%Y%m%dT%H%M)-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
-  save STORE_PREFIX "magpie-ec2-${RUN#ec2-}/store"
-  say "run $RUN; bucket $BUCKET; store prefix $STORE_PREFIX"
+  save KIND "$KIND"
+  save TYPE "$TYPE"
+  [ "$KIND" = scale ] || save STORE_PREFIX "magpie-ec2-${RUN#ec2-}/store"
+  say "run $RUN ($KIND, $TYPE); bucket $BUCKET; store prefix ${STORE_PREFIX:-none}"
   local vpc subnet ami
   vpc=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)
   subnet=$(aws ec2 describe-subnets --filters Name=vpc-id,Values=$vpc Name=availability-zone,Values=us-east-1a --query 'Subnets[0].SubnetId' --output text)
   ami=$(aws ssm get-parameter --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64 --query Parameter.Value --output text)
   save AMI "$ami"
 
+  if [ "$KIND" = scale ]; then
+    upload_code "${CODE_REF:-origin/main}"
+  else
   # The code: a git archive of main, and the test tools of this run (the files of this change that are not on main).
   local d; d=$(mktemp -d)
   save MAIN_SHA "$(git -C "$ROOT" rev-parse main)"
@@ -83,6 +97,7 @@ up() {
   for f in SHA256SUMS magpie-main.tar.gz tools.tar.gz words; do aws s3 cp --only-show-errors "$d/$f" "s3://$BUCKET/deploy/$RUN/in/$f" || die "upload $f"; done
   cp "$d/SHA256SUMS" "$NOTES/deploy-SHA256SUMS"
   rm -rf "$d"
+  fi
 
   save SG "$(aws ec2 create-security-group --group-name "magpie-test-$RUN" --description 'magpie test: no inbound rule' --vpc-id "$vpc" \
     --tag-specifications "ResourceType=security-group,Tags=[$TAGS]" --query GroupId --output text)" || die "security group"
@@ -90,8 +105,10 @@ up() {
   aws iam create-role --role-name "$ROLE" --tags Key=Project,Value=magpie-test Key=Owner,Value=magpie-main-session \
     --assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}' > /dev/null || die "role"
   aws iam attach-role-policy --role-name "$ROLE" --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore || die "ssm policy"
-  aws iam put-role-policy --role-name "$ROLE" --policy-name run-s3 --policy-document "$(policy_run)" || die "run policy"
-  aws iam put-role-policy --role-name "$ROLE" --policy-name store --policy-document "$(policy_store)" || die "store policy"
+  if [ "$KIND" != scale ]; then
+    aws iam put-role-policy --role-name "$ROLE" --policy-name run-s3 --policy-document "$(policy_run)" || die "run policy"
+    aws iam put-role-policy --role-name "$ROLE" --policy-name store --policy-document "$(policy_store)" || die "store policy"
+  fi
   aws iam put-role-policy --role-name "$ROLE" --policy-name deploy --policy-document "$(policy_deploy)" || die "deploy policy"
   save PROFILE "magpie-test-$RUN"
   aws iam create-instance-profile --instance-profile-name "$PROFILE" --tags Key=Project,Value=magpie-test Key=Owner,Value=magpie-main-session > /dev/null || die "profile"
@@ -106,7 +123,11 @@ launch() {   # the instance only (again after a refused launch: the rest of `up`
   vpc=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)
   subnet=$(aws ec2 describe-subnets --filters Name=vpc-id,Values=$vpc Name=availability-zone,Values=us-east-1a --query 'Subnets[0].SubnetId' --output text)
   local ud; ud=$(mktemp)
-  sed -e "s/@BUCKET@/$BUCKET/" -e "s/@RUN@/$RUN/" "$ROOT/bench/ec2/user-data.sh" > "$ud"
+  if [ "$KIND" = scale ]; then
+    sed -e "s/@BUCKET@/$BUCKET/" -e "s/@RUN@/$RUN/" -e "s/@CODE@/$CODE/" -e "s/@DEADMAN@/$DEADMAN/" "$ROOT/bench/ec2/scale-user-data.sh" > "$ud"
+  else
+    sed -e "s/@BUCKET@/$BUCKET/" -e "s/@RUN@/$RUN/" "$ROOT/bench/ec2/user-data.sh" > "$ud"
+  fi
   local id="" i
   for i in $(seq 1 20); do   # a new instance profile takes some seconds to be usable
     id=$(aws ec2 run-instances --image-id "$AMI" --instance-type $TYPE --count 1 \
@@ -209,7 +230,7 @@ down() {
     for i in $(seq 1 30); do aws ec2 delete-security-group --group-id "$SG" 2> /dev/null && break; sleep 10; done
   fi
   [ -n "${RUN:-}" ] && empty_prefix "deploy/$RUN/"
-  [ -n "${STORE_PREFIX:-}" ] && empty_prefix "${STORE_PREFIX%/store}/"
+  if [ -n "${STORE_PREFIX:-}" ]; then empty_prefix "${STORE_PREFIX%/store}/"; fi
   local rp
   for rp in ${RUN_PREFIXES:-}; do empty_prefix "$rp/"; done
 
@@ -225,7 +246,7 @@ down() {
     echo "## everything tagged Project=magpie-test that is not terminated"; aws ec2 describe-instances --filters Name=tag:Project,Values=magpie-test Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down --query 'Reservations[].Instances[].InstanceId' --output text 2>&1
     aws ec2 describe-volumes --filters Name=tag:Project,Values=magpie-test --query 'Volumes[].VolumeId' --output text 2>&1
     aws ec2 describe-security-groups --filters Name=tag:Project,Values=magpie-test --query 'SecurityGroups[].GroupId' --output text 2>&1
-    for p in "deploy/$RUN/" "${STORE_PREFIX%/store}/" ${RUN_PREFIXES:+$(printf '%s/ ' $RUN_PREFIXES)}; do
+    for p in "deploy/$RUN/" ${STORE_PREFIX:+"${STORE_PREFIX%/store}/"} ${RUN_PREFIXES:+$(printf '%s/ ' $RUN_PREFIXES)}; do
       echo "## s3://$BUCKET/$p objects, versions, delete markers, unfinished uploads"
       aws s3api list-object-versions --bucket "$BUCKET" --prefix "$p" --query '[length(Versions || `[]`), length(DeleteMarkers || `[]`)]' --output text 2>&1
       aws s3api list-multipart-uploads --bucket "$BUCKET" --prefix "$p" --query 'length(Uploads || `[]`)' --output text 2>&1
@@ -234,8 +255,32 @@ down() {
   cat "$proof"
 }
 
+upload_code() {   # code <ref>: a git archive of <ref> and the harness of this checkout, as code-<sha12> (scale)
+  local ref=$1 sha d
+  sha=$(git -C "$ROOT" rev-parse --verify "$ref^{commit}") || die "no commit $ref"
+  local c=${sha:0:12}
+  d=$(mktemp -d)
+  git -C "$ROOT" archive --format=tar.gz -o "$d/code-$c.tar.gz" "$sha"
+  # The harness of this run over the code: bench/scale (with `reopen`) and bench/ec2 of this checkout.
+  COPYFILE_DISABLE=1 tar --no-xattrs -czf "$d/tools-$c.tar.gz" -C "$ROOT" bench/scale/Cargo.toml bench/scale/README.md bench/scale/src bench/ec2
+  (cd "$d" && shasum -a 256 "code-$c.tar.gz" "tools-$c.tar.gz" > "code-$c.SHA256SUMS")
+  for f in "code-$c.SHA256SUMS" "code-$c.tar.gz" "tools-$c.tar.gz"; do aws s3 cp --only-show-errors "$d/$f" "s3://$BUCKET/deploy/$RUN/in/$f" || die "upload $f"; done
+  cp "$d/code-$c.SHA256SUMS" "$NOTES/"
+  rm -rf "$d"
+  save CODE "$c"
+  printf 'code %s = %s (%s)\n' "$c" "$sha" "$ref" >> "$NOTES/codes.txt"
+  say "code $c ($ref) uploaded"
+}
+
+start() {   # start <unit> '<shell>': a systemd unit on the machine, as root, with a high open-file limit
+  ssm "systemd-run --unit=$1 -p LimitNOFILE=1048576 --setenv=HOME=/root bash -c $(printf %q "$2") && echo started $1"
+}
+
 case ${1:-} in
   up) up ;;
+  code) upload_code "$2" ;;
+  build) start "build-$2" "set -euo pipefail; d=/mnt/nvme/in/$2; mkdir -p \$d; cd \$d; for f in code-$2.SHA256SUMS code-$2.tar.gz tools-$2.tar.gz; do aws s3 cp --only-show-errors s3://$BUCKET/deploy/$RUN/in/\$f \$f; done; sha256sum -c code-$2.SHA256SUMS; rm -rf /mnt/nvme/tools; mkdir -p /mnt/nvme/tools; tar -xzf tools-$2.tar.gz -C /mnt/nvme/tools; exec bash /mnt/nvme/tools/bench/ec2/scale-build.sh $2 > /mnt/nvme/out/build-$2.log 2>&1" ;;
+  start) start "$2" "$3" ;;
   launch) launch ;;
   wait-ssm) wait_ssm ;;
   ssm) ssm "$2" "${3:-600}" ;;
