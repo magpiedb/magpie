@@ -7983,3 +7983,28 @@ Two looks at the threads (`top -H`, `ps -T`; not in `results/`): in the 16-threa
 **Cleanup** (`cleanup-proof.txt`, the account id removed): the instance terminated; the security group, the instance profile and the role answer "not found"; `deploy/<run>/` of the bucket has 0 objects, 0 versions, 0 unfinished uploads. Across the account in us-east-1: 0 roles and 0 instance profiles named `magpie-test*`, 0 instances that are not terminated, 0 EBS volumes, 0 Elastic IPs, no security group but `default`, 0 objects under `deploy/`. The bucket stays.
 
 Rerun: `bench/ec2/README.md` "The scale run" (it costs money and needs Anurag's yes).
+
+## F107. Today's main keeps the speed of the code the race numbers were measured on: load, disk and 50 of 52 query cells within 5%; Q8 is about 6% slower on `small` (ANU-92)
+
+**Status: MEASURED, timed, every answer checked, 2026-12-06, on the laptop (macOS, AC power).** The question (LAUNCH item 5, the fallback of row K): the README and landing numbers come from the race on `4ac8f75` (F105). Does the code that launches (main `51d62d4d`: gate 6, ANU-87, ANU-88 and the rest on top, 62 engine and server commits) keep that speed with `pieces` off, its default? Files: `results/ab-launch-2026-12-06/` (the 60 result files, `compare.txt`, the scripts `ab.sh` and `ab2.sh` and their logs).
+
+**How.** One detached checkout per commit, one target folder per commit (both built before the first timed step); `PIECES=0 FAIR_PREBUILT=1 bench/magpie/run.sh <set> zstd9-b1048576`; the same data files for both. Rounds 1 to 3 on `small`, `heavy`, `real-wildchat`; rounds 4 to 6 on `small` and `real-wildchat` only (to settle the three cells over 1.05 after round 3). The side that goes first alternates by round. Each step waits for no `cargo`/`rustc` and a 1-minute load under 3 (it was 2.0 to 2.9). A cell is the median over the rounds of each round's warm median (7 warm runs). Pass rule set before the run: the load and every query at most 1.05x of `4ac8f75`, and every answer right.
+
+**Result.** 30 runs per side, 0 wrong answers (run.sh exits 1 on one; every exit was 0).
+
+| data set | rounds | load new / base | disk bytes new / base | query cells over 1.05 |
+|---|---|---|---|---|
+| `small` | 6 | 1.001 (16.1 s) | 1.0000 (451,769,281) | Q8: 0.409 ms against 0.384 ms, **1.067** |
+| `heavy` | 3 | 0.996 (49.0 s) | 1.0000 (1,623,766,749) | none (Q8 0.998) |
+| `real-wildchat` | 6 | 0.995 (13.7 s) | 1.0000 (523,526,988) | Q8: 0.0030 ms against 0.0028 ms, **1.059** (it matches 0 spans there) |
+
+52 query cells in all (`small` and `heavy`: Q1 to Q8 and the extra queries Q12 to Q23, 22 each; `real-wildchat`: Q1 to Q8). The other 50 are 0.83 to 1.04 (`compare.txt`; the fastest change is Q19 on `heavy`, 0.83). Q1 on `real-wildchat` was 1.098 after 3 rounds and 0.996 after 6: noise at 5 microseconds.
+
+**What this says.**
+1. The launch code loads as fast, stores the same bytes and answers right on all three data sets. The published load and disk numbers (F105) hold for it.
+2. Q8 is slower on `small` by 0.025 ms (6.7%). The rounds of the two sides overlap (new 0.36 to 0.42 ms, base 0.37 to 0.41 ms), but the median stayed higher in 6 rounds: it is counted as a loss, not as noise. On `real-wildchat` the difference is 0.2 microseconds on a query that finds nothing.
+3. The README's Q8 wins (F105: `small` 0.97 ms against Tantivy 1.1 ms; `real-wildchat` 0.008 against 0.011) leave room for this slip. That is a calculation from a laptop ratio and AWS times, NOT measured on AWS.
+
+**Plan to win (ANU-92):** bisect `4ac8f75..51d62d4d` with Q8 on `small`, 6 rounds per step; find the commit; remove the cost with `pieces` off.
+
+**Limits.** One laptop, one session (F21: compare only back-to-back runs, which these are). Pieces on was not part of this check (gate 6's own window measures it). The race numbers themselves were not run again on AWS.

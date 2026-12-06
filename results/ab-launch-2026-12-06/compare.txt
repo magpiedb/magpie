@@ -1,0 +1,79 @@
+A/B 2026-12-06: new = main 51d62d4d, base = 4ac8f75; PIECES=0, zstd9-b1048576; 3 rounds alternating; ratio = median over rounds of new / median over rounds of base
+
+small: load new 16.10s base 16.19s ratio 0.994 | disk ratio 1.0000 (new 451769281, base 451775041)
+  Q1   new    0.0052 ms  base    0.0055 ms  ratio 0.939
+  Q2   new    0.6360 ms  base    0.6390 ms  ratio 0.995
+  Q3   new    0.0415 ms  base    0.0417 ms  ratio 0.996
+  Q4   new    0.3000 ms  base    0.3006 ms  ratio 0.998
+  Q5   new    0.6324 ms  base    0.6253 ms  ratio 1.011
+  Q6   new    0.1910 ms  base    0.1853 ms  ratio 1.031
+  Q7   new    0.6818 ms  base    0.6802 ms  ratio 1.002
+  Q8   new    0.4100 ms  base    0.3862 ms  ratio 1.062 <-- over 1.05
+  Q12  new   41.9498 ms  base   42.1430 ms  ratio 0.995
+  Q13  new    0.9962 ms  base    1.0041 ms  ratio 0.992
+  Q14  new    4.0217 ms  base    4.0167 ms  ratio 1.001
+  Q15  new    1.4875 ms  base    1.5419 ms  ratio 0.965
+  Q17  new    4.0095 ms  base    4.0645 ms  ratio 0.986
+  Q18  new    3.9445 ms  base    3.9531 ms  ratio 0.998
+  Q19  new    0.3519 ms  base    0.3613 ms  ratio 0.974
+  Q20  new    0.8835 ms  base    0.8739 ms  ratio 1.011
+  Q22  new    6.1982 ms  base    6.1905 ms  ratio 1.001
+  Q23  new    0.9785 ms  base    0.9997 ms  ratio 0.979
+  Q16a new    7.3536 ms  base    7.3461 ms  ratio 1.001
+  Q16b new    0.6304 ms  base    0.6263 ms  ratio 1.007
+  Q21a new    0.4503 ms  base    0.4482 ms  ratio 1.005
+  Q21b new    5.3836 ms  base    5.4116 ms  ratio 0.995
+
+heavy: load new 49.03s base 49.21s ratio 0.996 | disk ratio 1.0000 (new 1623766749, base 1623766882)
+  Q1   new    0.0067 ms  base    0.0069 ms  ratio 0.976
+  Q2   new    0.5598 ms  base    0.5700 ms  ratio 0.982
+  Q3   new    0.0305 ms  base    0.0302 ms  ratio 1.011
+  Q4   new    0.3434 ms  base    0.3447 ms  ratio 0.996
+  Q5   new    0.2212 ms  base    0.2203 ms  ratio 1.004
+  Q6   new    0.1190 ms  base    0.1200 ms  ratio 0.992
+  Q7   new    0.4756 ms  base    0.4846 ms  ratio 0.982
+  Q8   new    0.1358 ms  base    0.1360 ms  ratio 0.998
+  Q12  new  109.6661 ms  base  109.6702 ms  ratio 1.000
+  Q13  new    0.5555 ms  base    0.5472 ms  ratio 1.015
+  Q14  new    0.3566 ms  base    0.3483 ms  ratio 1.024
+  Q15  new    0.4990 ms  base    0.5017 ms  ratio 0.995
+  Q17  new    1.6738 ms  base    1.6710 ms  ratio 1.002
+  Q18  new    0.4956 ms  base    0.5011 ms  ratio 0.989
+  Q19  new    0.1297 ms  base    0.1565 ms  ratio 0.829
+  Q20  new    0.5437 ms  base    0.5447 ms  ratio 0.998
+  Q22  new    2.8804 ms  base    2.8857 ms  ratio 0.998
+  Q23  new    0.5470 ms  base    0.5468 ms  ratio 1.000
+  Q16a new    1.4616 ms  base    1.4556 ms  ratio 1.004
+  Q16b new    0.0852 ms  base    0.0843 ms  ratio 1.011
+  Q21a new    0.3162 ms  base    0.3203 ms  ratio 0.987
+  Q21b new    0.8286 ms  base    0.8633 ms  ratio 0.960
+
+real-wildchat: load new 13.74s base 13.76s ratio 0.999 | disk ratio 1.0000 (new 523526988, base 523524423)
+  Q1   new    0.0051 ms  base    0.0047 ms  ratio 1.098 <-- over 1.05
+  Q2   new    0.5040 ms  base    0.5078 ms  ratio 0.993
+  Q3   new    0.0229 ms  base    0.0229 ms  ratio 1.002
+  Q4   new    0.4740 ms  base    0.4730 ms  ratio 1.002
+  Q5   new    0.6910 ms  base    0.6936 ms  ratio 0.996
+  Q6   new    0.3235 ms  base    0.3295 ms  ratio 0.982
+  Q7   new    0.0733 ms  base    0.0766 ms  ratio 0.956
+  Q8   new    0.0030 ms  base    0.0027 ms  ratio 1.076 <-- over 1.05
+
+not ok answers: none
+over 1.05: [('small', 'Q8', 1.0615948220064726), ('real-wildchat', 'Q1', 1.0981358474394687), ('real-wildchat', 'Q8', 1.0756363636363635)]
+
+per-round warm medians (ms) of the 3 over 1.05, and their 7 warm runs:
+small Q8 new: medians [0.3605, 0.4208, 0.41]  min 0.3425  max 0.4722
+small Q8 base: medians [0.3862, 0.3977, 0.381]  min 0.3628  max 0.4783
+real-wildchat Q1 new: medians [0.0053, 0.0048, 0.0051]  min 0.0044  max 0.0089
+real-wildchat Q1 base: medians [0.0045, 0.0047, 0.005]  min 0.0042  max 0.0084
+real-wildchat Q8 new: medians [0.003, 0.0028, 0.003]  min 0.0027  max 0.0040
+real-wildchat Q8 base: medians [0.0028, 0.0027, 0.0027]  min 0.0025  max 0.0038
+
+6 rounds (1..6) on small and real-wildchat: ratio of medians over rounds; queries over 1.03 shown
+small: wrong answers 0; load ratio 1.001
+  Q1   new 0.0057 base 0.0055 ratio 1.038  new rounds [0.005, 0.0057, 0.0052, 0.0063, 0.006, 0.0056]  base rounds [0.0055, 0.005, 0.0064, 0.0063, 0.0054, 0.0054]
+  Q6   new 0.1906 base 0.1841 ratio 1.035  new rounds [0.1791, 0.2504, 0.191, 0.1903, 0.1912, 0.187]  base rounds [0.1853, 0.2553, 0.1792, 0.183, 0.1882, 0.1766]
+  Q8   new 0.4092 base 0.3836 ratio 1.067  new rounds [0.3605, 0.4208, 0.41, 0.3665, 0.4168, 0.4083]  base rounds [0.3862, 0.3977, 0.381, 0.4139, 0.3786, 0.3684]
+real-wildchat: wrong answers 0; load ratio 0.995
+  Q1   new 0.0048 base 0.0048 ratio 0.996  new rounds [0.0053, 0.0048, 0.0051, 0.0047, 0.0047, 0.0047]  base rounds [0.0045, 0.0047, 0.005, 0.0051, 0.0044, 0.005]
+  Q8   new 0.0030 base 0.0028 ratio 1.059  new rounds [0.003, 0.0028, 0.003, 0.003, 0.0032, 0.0029]  base rounds [0.0028, 0.0027, 0.0027, 0.003, 0.0028, 0.003]
