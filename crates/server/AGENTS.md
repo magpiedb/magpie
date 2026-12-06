@@ -40,6 +40,7 @@ crates/server/      magpie-server: OTLP in (HTTP, gRPC), JSON query API out. REA
 
 ## Routes and answers
 
+- MCP (`src/mcp.rs`): README "MCP" first.
 - A local read-only store answers writes with 503 (`store_that_cannot_write_gets_503`). Do not change how `Error::ReadOnly` maps. A read-only server on a bucket answers 405.
 
 ## Import

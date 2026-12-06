@@ -1,0 +1,1031 @@
+//! MCP, the Model Context Protocol (modelcontextprotocol.io), on `POST /mcp`: read-only tools over the query API,
+//! so that an AI agent (Claude Code, Cursor, Codex) can search and read the traces of the store. README "MCP".
+//!
+//! Streamable HTTP with no session: every POST is one JSON-RPC message, answered with one JSON object
+//! (`application/json`, never an SSE stream). Both eras of the protocol on the one endpoint (a "dual-era" server,
+//! spec 2026-07-28 "Versioning"):
+//! - legacy (2025-03-26 to 2025-11-25): `initialize`, then calls with no `_meta` version. No `Mcp-Session-Id` is
+//!   made; GET and DELETE are 405 (axum's method router, or `auth::http` with keys).
+//! - modern (2026-07-28): no `initialize`; every request names its version in
+//!   `params._meta["io.modelcontextprotocol/protocolVersion"]`, and the headers `MCP-Protocol-Version`,
+//!   `Mcp-Method` and (for `tools/call`) `Mcp-Name` must match the body (else 400, `-32020`). Results carry
+//!   `resultType`; those of `server/discover` and `tools/list` also `ttlMs` and `cacheScope`.
+//!
+//! The tools map to the store calls of the query API (`api.rs`) and run through `Server::query`, so the same engine,
+//! the same tenant and the same auth (`auth::ROUTES`: the `read` right). Nothing here writes.
+//!
+//! Written by hand, not with the official SDK (`rmcp` 3.12.1, 2026-12-02), because the SDK reads the body itself:
+//! its error for a body that does not parse holds serde's text, which can quote the request (D262: an error never
+//! quotes a request); it reads client JSON with the reader of `serde_json::Value`, which in this build (`raw_value`
+//! on) takes a reserved key in its own way (`crates/server/AGENTS.md`, "JSON"), and with no stack rule for deep
+//! text (F65); and it would bring 15 crates that `Cargo.lock` does not have (schemars, jiff, sha2 0.11, sse-stream,
+//! ...). A stateless server with tools only needs five methods.
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::Router;
+use magpiedb::{AggregateQuery, Error, SearchQuery, SessionQuery, Store, TraceQuery, TraceSpansQuery};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+use crate::{tenant_of, Server, TENANT_HEADER};
+
+/// The path of the endpoint.
+pub(crate) const PATH: &str = "/mcp";
+/// The largest body of one message. A call is a small JSON object: a phrase of 4,096 words (the most a query takes)
+/// is about 40 KB. More: 413.
+pub(crate) const MAX_BODY: usize = 1 << 20;
+/// The most characters of the JSON text of one tool answer. Claude Code takes at most 50,000 characters of a tool's
+/// text (more goes to a file) and warns above 10,000 tokens (code.claude.com/docs/en/mcp, 2026-12-06): 40,000
+/// leaves room for the envelope and the note. Longer texts are cut (`fit`).
+pub(crate) const ANSWER_CHARS: usize = 40_000;
+
+/// The protocol versions served, newest first. 2026-07-28 is modern (no `initialize`); the others legacy.
+const VERSIONS: [&str; 4] = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
+const MODERN: &str = "2026-07-28";
+/// What `initialize` answers when the client asks for a version that is not served.
+const LEGACY_LATEST: &str = "2025-11-25";
+const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+const META_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+const META_SERVER: &str = "io.modelcontextprotocol/serverInfo";
+
+/// JSON-RPC and MCP error codes.
+const PARSE_ERROR: i64 = -32700;
+const INVALID_REQUEST: i64 = -32600;
+const METHOD_NOT_FOUND: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
+const HEADER_MISMATCH: i64 = -32020;
+const UNSUPPORTED_VERSION: i64 = -32022;
+
+/// How long a client may keep the answer of `server/discover` and `tools/list` (`ttlMs`, 2026-07-28): they change
+/// only with another build of the server. `cacheScope` is `private`: with keys, an answer is for a key that may read,
+/// so a shared cache must not give it to a client with no key.
+const CACHE_MS: u64 = 3_600_000;
+
+const INSTRUCTIONS: &str = "Magpie stores the traces of AI agents. A trace is one run of an agent; its spans are the steps \
+(agent runs, model calls, tool calls), with input, output, error, tokens and cost. Start with find_traces (the newest runs, \
+or the runs that match conditions) or search_spans (words in prompts and answers), then read one run with get_trace and one \
+step with get_span. aggregate sums tokens, cost and errors per model, user or time. Times are Unix milliseconds. costNanos: \
+1 dollar = 1000000000. Every answer is at most about 40000 characters: longer texts end with \"…[cut: N more characters]\".";
+
+pub(crate) fn routes() -> Router<Server> {
+    Router::new().route(PATH, post(handle))
+}
+
+// ---- the JSON-RPC envelope ----
+
+/// One JSON-RPC message. Read with `internals::read_json` (the stack rule of F65), its free parts with the plain
+/// reader (`internals::plain_value`). Never an array: serde reads a struct from an array of its fields too, and a
+/// batch is refused before (`handle`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    jsonrpc: String,
+    /// None: a notification. Some(Null): an id that is null, which MCP refuses.
+    #[serde(default, deserialize_with = "present")]
+    id: Option<Value>,
+    method: String,
+    #[serde(default, deserialize_with = "present")]
+    params: Option<Value>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    magpiedb::internals::plain_value(d).map(Some)
+}
+
+fn reply(status: StatusCode, body: &Value) -> Response {
+    (status, [(header::CONTENT_TYPE, "application/json")], body.to_string()).into_response()
+}
+
+/// A JSON-RPC error. `id` None: the id could not be read. The message is the server's own: it never quotes the
+/// request (D262).
+fn rpc_error(id: Option<&Value>, code: i64, message: &str, data: Option<Value>) -> Value {
+    let mut error = json!({"code": code, "message": message});
+    if let Some(d) = data {
+        error["data"] = d;
+    }
+    let mut out = json!({"jsonrpc": "2.0", "error": error});
+    if let Some(id) = id {
+        out["id"] = id.clone();
+    }
+    out
+}
+
+/// An error before the message is known: an HTTP status and a JSON-RPC error with no id.
+fn refuse(status: StatusCode, code: i64, message: &str) -> Response {
+    reply(status, &rpc_error(None, code, message, None))
+}
+
+fn server_info() -> Value {
+    json!({"name": "magpie-server", "title": "Magpie", "version": env!("CARGO_PKG_VERSION")})
+}
+
+/// The error of a request that is not answered: an HTTP status, a JSON-RPC code, a message and its data.
+type Refusal = (StatusCode, i64, String, Option<Value>);
+
+async fn handle(State(srv): State<Server>, h: HeaderMap, body: Body) -> Response {
+    // MCP clients send JSON. A page of another site can send a form type with no CORS preflight (D260); the
+    // cross-site rule (`same_site`) refuses that page anyway.
+    let ct = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if !ct.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json") {
+        return refuse(StatusCode::UNSUPPORTED_MEDIA_TYPE, INVALID_REQUEST, "an MCP message needs Content-Type: application/json");
+    }
+    let body = match srv.body_at_most(&h, body, MAX_BODY).await {
+        Ok(b) => b,
+        Err((status, m)) => return refuse(status, INVALID_REQUEST, &m),
+    };
+    let items = crate::budget::json(&body, 0).items;
+    if items > srv.caps.items {
+        return refuse(StatusCode::PAYLOAD_TOO_LARGE, INVALID_REQUEST, &crate::genai::list_too_long(items, srv.caps.items));
+    }
+    match body.iter().find(|b| !b.is_ascii_whitespace()) {
+        Some(b'{') => {}
+        Some(b'[') => return refuse(StatusCode::BAD_REQUEST, INVALID_REQUEST, "a batch (a JSON array) is not taken: send one JSON-RPC message per POST"),
+        _ => return refuse(StatusCode::BAD_REQUEST, PARSE_ERROR, "the body is not a JSON object"),
+    }
+    let msg: Envelope = match magpiedb::internals::read_json(&body) {
+        Ok(m) => m,
+        Err(e) => {
+            let code = if matches!(e.classify(), serde_json::error::Category::Syntax | serde_json::error::Category::Eof) { PARSE_ERROR } else { INVALID_REQUEST };
+            return refuse(StatusCode::BAD_REQUEST, code, &format!("not a JSON-RPC message: {}", crate::redact::json(&e)));
+        }
+    };
+    if msg.jsonrpc != "2.0" {
+        return refuse(StatusCode::BAD_REQUEST, INVALID_REQUEST, "jsonrpc must be \"2.0\"");
+    }
+    let params = match msg.params {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(m)) => m,
+        Some(_) => return refuse(StatusCode::BAD_REQUEST, INVALID_REQUEST, "params must be an object"),
+    };
+    // A notification (`notifications/initialized`, `notifications/cancelled`): taken, nothing to do.
+    let Some(id) = msg.id else { return StatusCode::ACCEPTED.into_response() };
+    if !(id.is_string() || id.is_i64() || id.is_u64()) {
+        return refuse(StatusCode::BAD_REQUEST, INVALID_REQUEST, "id must be a string or a whole number");
+    }
+    let method = msg.method.as_str();
+    let header_version = h.get("mcp-protocol-version").map(|v| v.as_bytes());
+    // `initialize` is legacy whatever it names; any other request with a version in `_meta` (or the modern version in
+    // its header) is modern.
+    let meta = params.get("_meta").and_then(Value::as_object);
+    let modern = method != "initialize" && (meta.is_some_and(|m| m.contains_key(META_VERSION)) || header_version == Some(MODERN.as_bytes()));
+    let checked = if modern { check_modern(&h, method, &params) } else { check_legacy(method, header_version) };
+    if let Err((status, code, m, data)) = checked {
+        return reply(status, &rpc_error(Some(&id), code, &m, data));
+    }
+    let result = match method {
+        "initialize" => {
+            let asked = params.get("protocolVersion").and_then(Value::as_str);
+            let version = asked.filter(|v| VERSIONS[1..].contains(v)).unwrap_or(LEGACY_LATEST);
+            json!({"protocolVersion": version, "capabilities": {"tools": {"listChanged": false}}, "serverInfo": server_info(), "instructions": INSTRUCTIONS})
+        }
+        "server/discover" => json!({"supportedVersions": [MODERN], "capabilities": {"tools": {"listChanged": false}}, "instructions": INSTRUCTIONS}),
+        "ping" => json!({}),
+        "tools/list" => json!({"tools": tools()}),
+        "tools/call" => match call(&srv, &h, &params).await {
+            Ok(r) => r,
+            Err(m) => return reply(StatusCode::OK, &rpc_error(Some(&id), INVALID_PARAMS, &m, None)),
+        },
+        _ => {
+            // Modern: 404 (spec 2026-07-28, "Protocol Version Header"); legacy: the error in a 200, as before.
+            let status = if modern { StatusCode::NOT_FOUND } else { StatusCode::OK };
+            let m = "method not found: this server has initialize, server/discover, ping, tools/list and tools/call";
+            return reply(status, &rpc_error(Some(&id), METHOD_NOT_FOUND, m, None));
+        }
+    };
+    let mut result = result;
+    if modern {
+        result["resultType"] = "complete".into();
+        result["_meta"] = json!({ META_SERVER: server_info() });
+        // CacheableResult (schema 2026-07-28, SEP-2549): both fields are required on these two.
+        if matches!(method, "server/discover" | "tools/list") {
+            result["ttlMs"] = CACHE_MS.into();
+            result["cacheScope"] = "private".into();
+        }
+    }
+    reply(StatusCode::OK, &json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+/// A legacy request: an `MCP-Protocol-Version` header, if sent, names a version that is served (2025-06-18 on: else
+/// 400). None: 2025-03-26. `initialize` sends none.
+fn check_legacy(method: &str, header_version: Option<&[u8]>) -> Result<(), Refusal> {
+    match header_version {
+        Some(v) if method != "initialize" && !VERSIONS.iter().any(|s| s.as_bytes() == v) => {
+            Err((StatusCode::BAD_REQUEST, INVALID_REQUEST, format!("MCP-Protocol-Version is not a version this server takes: {}", VERSIONS.join(", ")), None))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A modern request (2026-07-28): the `_meta` fields it must have, a served version, and headers that match the body.
+fn check_modern(h: &HeaderMap, method: &str, params: &Map<String, Value>) -> Result<(), Refusal> {
+    let bad_meta = || (StatusCode::BAD_REQUEST, INVALID_PARAMS, format!("params._meta must hold {META_VERSION} (a string) and {META_CAPABILITIES} (an object)"), None);
+    let meta = params.get("_meta").and_then(Value::as_object).ok_or_else(bad_meta)?;
+    let version = meta.get(META_VERSION).and_then(Value::as_str).ok_or_else(bad_meta)?;
+    if !meta.get(META_CAPABILITIES).is_some_and(Value::is_object) {
+        return Err(bad_meta());
+    }
+    if version != MODERN {
+        // The version is named back only when it has the shape of a version: it is a value of the request (D262).
+        let mut data = json!({"supported": VERSIONS});
+        if version.len() == 10 && version.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+            data["requested"] = version.into();
+        }
+        return Err((StatusCode::BAD_REQUEST, UNSUPPORTED_VERSION, "Unsupported protocol version".into(), Some(data)));
+    }
+    let mismatch = |what: &str| (StatusCode::BAD_REQUEST, HEADER_MISMATCH, format!("Header mismatch: {what} is missing or is not the value of the body"), None);
+    if h.get("mcp-protocol-version").map(|v| v.as_bytes()) != Some(version.as_bytes()) {
+        return Err(mismatch("MCP-Protocol-Version"));
+    }
+    if h.get("mcp-method").map(|v| v.as_bytes()) != Some(method.as_bytes()) {
+        return Err(mismatch("Mcp-Method"));
+    }
+    if method == "tools/call" {
+        let name = params.get("name").and_then(Value::as_str);
+        if name.is_none() || h.get("mcp-name").and_then(|v| header_text(v.as_bytes())).as_deref() != name {
+            return Err(mismatch("Mcp-Name"));
+        }
+    }
+    Ok(())
+}
+
+/// The text of a header value: as it is, or the UTF-8 of `=?base64?...?=` (spec 2026-07-28, "Value Encoding").
+fn header_text(v: &[u8]) -> Option<String> {
+    let s = std::str::from_utf8(v).ok()?;
+    match s.strip_prefix("=?base64?").and_then(|r| r.strip_suffix("?=")) {
+        Some(b64) => String::from_utf8(base64(b64)?).ok(),
+        None => Some(s.to_owned()),
+    }
+}
+
+/// Standard base64 (`+`, `/`, padding optional). None: a character that is not base64.
+fn base64(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim_end_matches('=');
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in s.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+// ---- the tools ----
+
+/// The names of the tools, in the order of `tools/list`.
+pub(crate) const TOOLS: [&str; 6] = ["find_traces", "search_spans", "get_trace", "get_span", "find_sessions", "aggregate"];
+
+/// Most rows of a list tool; most characters of a preview; of a text of `get_trace` and of `get_span`.
+const MAX_SPAN_ROWS: usize = 100;
+const MAX_TRACE_ROWS: usize = 50;
+const MAX_TRACE_SPANS: usize = 50;
+const MAX_GROUPS: usize = 200;
+const MAX_PREVIEW: usize = 1000;
+const MAX_TRACE_TEXT: usize = 5000;
+const MAX_SPAN_TEXT: usize = 40_000;
+const MAX_SCORES: usize = 50;
+/// Defaults.
+const ROWS: usize = 20;
+const GROUPS: usize = 50;
+const TRACE_SPANS: usize = 25;
+const PREVIEW: usize = 200;
+const TRACE_TEXT: usize = 500;
+const SPAN_TEXT: usize = 10_000;
+
+/// `get_trace`'s arguments.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TraceArgs {
+    trace_id: String,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    cursor: Option<String>,
+    #[serde(default)]
+    text_chars: Option<usize>,
+}
+
+/// `get_span`'s arguments.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SpanArgs {
+    trace_id: String,
+    span_id: String,
+    #[serde(default)]
+    text_chars: Option<usize>,
+    #[serde(default)]
+    text_offset: Option<usize>,
+}
+
+/// A tool call, read and checked.
+enum Tool {
+    Search(SearchQuery),
+    Traces(TraceQuery),
+    Trace { trace_id: String, limit: usize, cursor: Option<String>, text: usize },
+    Span { trace_id: String, span_id: String, text: usize, offset: usize },
+    Sessions(SessionQuery),
+    Sums(AggregateQuery),
+}
+
+/// The arguments of a tool, read as the query API reads its bodies (`internals::read_json`; unknown fields refused),
+/// with the defaults and the limits of MCP. Err: the text of a tool error (it never quotes the arguments).
+fn parse(name: &str, mut args: Value) -> Result<Tool, String> {
+    let set = |args: &mut Value, key: &str, v: usize| {
+        if args.get(key).is_none_or(Value::is_null) {
+            args[key] = v.into();
+        }
+    };
+    let at_most = |what: &str, v: usize, max: usize| if v > max { Err(format!("{what} must be at most {max}")) } else { Ok(()) };
+    Ok(match name {
+        "search_spans" => {
+            set(&mut args, "limit", ROWS);
+            set(&mut args, "previewChars", PREVIEW);
+            let q: SearchQuery = read(&args)?;
+            at_most("limit", q.limit, MAX_SPAN_ROWS)?;
+            at_most("previewChars", q.preview_chars.unwrap_or(0), MAX_PREVIEW)?;
+            Tool::Search(q)
+        }
+        "find_traces" => {
+            set(&mut args, "limit", ROWS);
+            set(&mut args, "previewChars", PREVIEW);
+            let q: TraceQuery = read(&args)?;
+            at_most("limit", q.limit, MAX_TRACE_ROWS)?;
+            at_most("previewChars", q.preview_chars.unwrap_or(0), MAX_PREVIEW)?;
+            Tool::Traces(q)
+        }
+        "get_trace" => {
+            let a: TraceArgs = read(&args)?;
+            let (limit, text) = (a.limit.unwrap_or(TRACE_SPANS), a.text_chars.unwrap_or(TRACE_TEXT));
+            at_most("limit", limit, MAX_TRACE_SPANS)?;
+            at_most("textChars", text, MAX_TRACE_TEXT)?;
+            Tool::Trace { trace_id: a.trace_id, limit, cursor: a.cursor, text }
+        }
+        "get_span" => {
+            let a: SpanArgs = read(&args)?;
+            let text = a.text_chars.unwrap_or(SPAN_TEXT);
+            at_most("textChars", text, MAX_SPAN_TEXT)?;
+            Tool::Span { trace_id: a.trace_id, span_id: a.span_id, text, offset: a.text_offset.unwrap_or(0) }
+        }
+        "find_sessions" => {
+            set(&mut args, "limit", ROWS);
+            let q: SessionQuery = read(&args)?;
+            at_most("limit", q.limit, MAX_TRACE_ROWS)?;
+            Tool::Sessions(q)
+        }
+        "aggregate" => {
+            set(&mut args, "limit", GROUPS);
+            let q: AggregateQuery = read(&args)?;
+            at_most("limit", q.limit.unwrap_or(0), MAX_GROUPS)?;
+            Tool::Sums(q)
+        }
+        _ => return Err("unknown tool".into()),
+    })
+}
+
+/// A JSON value of a client -> a typed value, by the reader of the query API.
+fn read<T: DeserializeOwned + Send>(args: &Value) -> Result<T, String> {
+    let text = serde_json::to_vec(args).map_err(|_| "the arguments cannot be read".to_string())?;
+    magpiedb::internals::read_json(&text).map_err(|e| format!("bad arguments: {}", crate::redact::json(&e)))
+}
+
+/// `tools/call`. Ok: the result (also a tool error, `isError`). Err: a protocol error (an unknown tool, arguments
+/// that are not an object).
+async fn call(srv: &Server, h: &HeaderMap, params: &Map<String, Value>) -> Result<Value, String> {
+    let name = params.get("name").and_then(Value::as_str).ok_or("params.name must be the name of a tool")?;
+    if !TOOLS.contains(&name) {
+        return Err(format!("unknown tool: the tools are {}", TOOLS.join(", ")));
+    }
+    let args = match params.get("arguments") {
+        None | Some(Value::Null) => Value::Object(Map::new()),
+        Some(v @ Value::Object(_)) => v.clone(),
+        Some(_) => return Err("params.arguments must be an object".into()),
+    };
+    let out = match parse(name, args) {
+        Ok(tool) => run(srv, h, tool).await,
+        Err(m) => Err(m),
+    };
+    Ok(match out {
+        Ok(text) => json!({"content": [{"type": "text", "text": text}], "isError": false}),
+        Err(m) => json!({"content": [{"type": "text", "text": m}], "isError": true}),
+    })
+}
+
+/// Runs a tool on the request's store, and gives the text of its answer (`fit`).
+async fn run(srv: &Server, h: &HeaderMap, tool: Tool) -> Result<String, String> {
+    let tenant = tenant_of(h.get(TENANT_HEADER).map(|v| v.as_bytes())).map_err(|(_, m)| m)?;
+    // What to ask for to get a shorter answer.
+    let lever = match tool {
+        Tool::Search(_) | Tool::Traces(_) => "fewer rows (limit) or fewer characters (previewChars)",
+        Tool::Sessions(_) | Tool::Sums(_) => "fewer rows (limit) or a narrower filter",
+        Tool::Trace { .. } => "fewer spans (limit) or fewer characters (textChars)",
+        Tool::Span { .. } => "fewer characters (textChars), and read on with textOffset",
+    };
+    let mut answer = match tool {
+        Tool::Search(q) => query(srv, tenant, move |s| s.search_query(&q).map(|l| to_value(&l))).await?,
+        Tool::Traces(q) => query(srv, tenant, move |s| s.find_traces(&q).map(|l| to_value(&l))).await?,
+        Tool::Sessions(q) => query(srv, tenant, move |s| s.find_sessions(&q).map(|l| to_value(&l))).await?,
+        Tool::Sums(q) => {
+            let mut v = query(srv, tenant, move |s| s.aggregate_query(&q).map(|rows| json!({ "rows": to_value(&rows) }))).await?;
+            // With `thenBy`, `limit` counts series, and each series has a row per bucket.
+            if let Some(rows) = v["rows"].as_array_mut().filter(|r| r.len() > MAX_GROUPS) {
+                let n = rows.len();
+                rows.truncate(MAX_GROUPS);
+                v["note"] = format!("only the first {MAX_GROUPS} of {n} rows: use a smaller limit, larger time buckets or a narrower filter").into();
+            }
+            v
+        }
+        Tool::Trace { trace_id, limit, cursor, text } => {
+            let v = query(srv, tenant, move |s| trace(s, &trace_id, limit, cursor.clone(), text)).await?;
+            if v["count"] == 0 {
+                return Err("no spans with this trace id".into());
+            }
+            v
+        }
+        Tool::Span { trace_id, span_id, text, offset } => {
+            let v = query(srv, tenant, move |s| s.get_span(&trace_id, &span_id).map(|sp| sp.map(|sp| span(&sp, text, offset)))).await?;
+            v.ok_or("no span with this trace id and span id")?
+        }
+    };
+    match fit(&mut answer, lever) {
+        // A span whose attributes or events alone are too long: its texts still come.
+        Err(_) if answer.get("attributes").is_some() => {
+            let o = answer.as_object_mut().expect("a span is an object");
+            o.remove("attributes");
+            o.remove("events");
+            answer["note"] = "attributes and events left out: too long for one answer".into();
+            fit(&mut answer, lever)
+        }
+        r => r,
+    }
+}
+
+fn to_value<T: serde::Serialize>(v: &T) -> Value {
+    serde_json::to_value(v).expect("an answer of the store is JSON")
+}
+
+/// `Server::query`, with its errors as the text of a tool error. An error of the engine is shown as the query API
+/// shows it (`redact::error`: no part of the request).
+async fn query<T: Send + 'static>(srv: &Server, tenant: Option<String>, f: impl Fn(&Store) -> Result<T, Error> + Send + 'static) -> Result<T, String> {
+    match srv.query(tenant, f).await {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(crate::redact::error(&e)),
+        Err((_, m)) => Err(m),
+    }
+}
+
+/// One page of the spans of a trace (`Store::trace_spans`: from columns), each with the first `text` characters of
+/// its input, output and error (one stored span read per row, `Store::get_span`), and on the first page the trace's
+/// scores (at most `MAX_SCORES`).
+fn trace(s: &Store, trace_id: &str, limit: usize, cursor: Option<String>, text: usize) -> Result<Value, Error> {
+    let first = cursor.is_none();
+    let page = s.trace_spans(&TraceSpansQuery { trace_id: trace_id.to_owned(), limit, cursor })?;
+    let mut spans = Vec::with_capacity(page.spans.len());
+    for light in &page.spans {
+        let mut row = to_value(light);
+        if let Some(full) = s.get_span(trace_id, &light.span_id)? {
+            row["status"] = to_value(&full.status);
+            row["input"] = cut_to(&full.input, text).into();
+            row["output"] = cut_to(&full.output, text).into();
+            if let Some(e) = &full.error {
+                row["error"] = cut_to(e, text).into();
+            }
+        }
+        spans.push(row);
+    }
+    let mut out = json!({"traceId": trace_id, "count": page.count, "spans": spans, "nextCursor": page.next_cursor});
+    if first {
+        let mut scores = s.get_scores(trace_id)?;
+        out["scoreCount"] = scores.len().into();
+        scores.truncate(MAX_SCORES);
+        out["scores"] = to_value(&scores);
+    }
+    Ok(out)
+}
+
+/// One span with every field: `text` characters of input, output and error from character `offset`, the full
+/// lengths in `textLengths`, and each text in attributes and events cut to `text` characters.
+fn span(sp: &magpiedb::Span, text: usize, offset: usize) -> Value {
+    let mut v = to_value(sp);
+    let window = |s: &str| {
+        let rest: String = s.chars().skip(offset).collect();
+        cut_to(&rest, text)
+    };
+    v["input"] = window(&sp.input).into();
+    v["output"] = window(&sp.output).into();
+    if let Some(e) = &sp.error {
+        v["error"] = window(e).into();
+    }
+    for key in ["attributes", "events"] {
+        texts(&mut v[key], &mut |s| {
+            if let Some(c) = cut(s, text) {
+                *s = c;
+            }
+        });
+    }
+    let len = |s: &str| s.chars().count();
+    v["textLengths"] = json!({"input": len(&sp.input), "output": len(&sp.output), "error": sp.error.as_deref().map_or(0, len)});
+    v
+}
+
+// ---- answers that fit ----
+
+/// What ends a text that was cut: `…[cut: N more characters]`.
+const MARK: &str = "…[cut: ";
+const MARK_END: &str = " more characters]";
+
+/// Values that are never cut: an id or a cursor that was cut cannot be used, and the notes say what to do.
+const WHOLE: [&str; 11] = ["traceId", "spanId", "parentSpanId", "rootSpanId", "sessionId", "userId", "authorId", "evalId", "nextCursor", "note", "cut"];
+
+/// `s` as its text and the count of the mark at its end (0: no mark).
+fn unmark(s: &str) -> (&str, usize) {
+    if let Some((text, rest)) = s.rsplit_once(MARK) {
+        if let Some(d) = rest.strip_suffix(MARK_END).and_then(|d| d.parse::<usize>().ok()) {
+            return (text, d);
+        }
+    }
+    (s, 0)
+}
+
+/// `s` cut to its first `n` characters and a mark, or None when it has at most `n`. A text that ends with a mark
+/// already is cut again with the count of both.
+fn cut(s: &str, n: usize) -> Option<String> {
+    let (text, before) = unmark(s);
+    let end = text.char_indices().nth(n).map(|(i, _)| i)?;
+    let more = text[end..].chars().count() + before;
+    Some(format!("{}{MARK}{more}{MARK_END}", &text[..end]))
+}
+
+/// The characters of `s` in JSON text, without its quotes.
+fn json_len(s: &str) -> usize {
+    s.chars().map(json_chars).sum()
+}
+
+/// `cut(s, n)` when that makes `s` shorter in JSON text, else None: a text only a little longer than `n` stays whole,
+/// because its mark would make it longer. So an answer never grows when `n` gets smaller.
+fn shorten(s: &str, n: usize) -> Option<String> {
+    cut(s, n).filter(|c| json_len(c) < json_len(s))
+}
+
+fn cut_to(s: &str, n: usize) -> String {
+    cut(s, n).unwrap_or_else(|| s.to_owned())
+}
+
+/// Calls `f` on every string of `v` that may be cut: not the keys of objects, not the values of `WHOLE`.
+fn texts(v: &mut Value, f: &mut impl FnMut(&mut String)) {
+    match v {
+        Value::String(s) => f(s),
+        Value::Array(a) => a.iter_mut().for_each(|x| texts(x, f)),
+        Value::Object(m) => m.iter_mut().filter(|(k, _)| !WHOLE.contains(&k.as_str())).for_each(|(_, x)| texts(x, f)),
+        _ => {}
+    }
+}
+
+/// `texts`, to read.
+fn each_text<'a>(v: &'a Value, f: &mut impl FnMut(&'a str)) {
+    match v {
+        Value::String(s) => f(s),
+        Value::Array(a) => a.iter().for_each(|x| each_text(x, f)),
+        Value::Object(m) => m.iter().filter(|(k, _)| !WHOLE.contains(&k.as_str())).for_each(|(_, x)| each_text(x, f)),
+        _ => {}
+    }
+}
+
+/// The characters of `c` in JSON text, as serde_json writes a string: `"`, `\` and the controls with a short form
+/// (`\n`) take 2, the other controls 6 (`\u001f`), every other character 1.
+fn json_chars(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\u{8}' | '\u{c}' | '\n' | '\r' | '\t' => 2,
+        '\0'..='\u{1f}' => 6,
+        _ => 1,
+    }
+}
+
+/// The field `cut` of an answer whose texts were cut to `n` characters (no character that JSON escapes).
+fn cut_note(n: usize, lever: &str) -> String {
+    format!("long texts were cut to {n} characters to keep this answer at most {ANSWER_CHARS} characters: ask for {lever}")
+}
+
+/// The JSON text of `answer`, at most `ANSWER_CHARS` characters. When it is longer, every text (`texts`) that gets
+/// shorter when cut to one length `n` is cut to `n` characters and a mark (`shorten`), and the field `cut` says so and names the `lever` (what to ask
+/// for to get less). `n` is found by halving: the answer fits at `n` and not at `n + 1`. The sizes are counted as JSON
+/// text: a quote or a new line is written as two characters. Err: it does not fit even with every text cut to its
+/// mark (too many rows or keys).
+fn fit(answer: &mut Value, lever: &str) -> Result<String, String> {
+    let text = answer.to_string();
+    let full = text.chars().count();
+    if full <= ANSWER_CHARS {
+        return Ok(text);
+    }
+    let note = |n: usize| cut_note(n, lever);
+    let too_long = || format!("the answer is longer than {ANSWER_CHARS} characters even with its texts cut: ask for {lever}");
+    let n = {
+        // Each text: its characters in JSON, its characters before a mark, the count of the mark.
+        let mut items = Vec::new();
+        each_text(answer, &mut |s| {
+            let (text, before) = unmark(s);
+            items.push((json_len(s), text, text.chars().count(), before));
+        });
+        let base = full - items.iter().map(|t| t.0).sum::<usize>();
+        let marks = MARK.chars().count() + MARK_END.chars().count();
+        // The size of the answer with its texts cut to `n` (`shorten`: a cut that is not shorter is not made), and the
+        // note (`,"cut":"..."`); at most a bit over the limit. It does not grow when `n` gets smaller, so halving
+        // finds the largest `n` that fits.
+        let size = |n: usize| {
+            let mut total = base + 9 + note(n).chars().count();
+            for &(whole, text, chars, before) in &items {
+                total += if chars <= n {
+                    whole
+                } else {
+                    let more = chars - n + before;
+                    let cut = text.chars().take(n).map(json_chars).sum::<usize>() + marks + more.checked_ilog10().map_or(1, |d| d as usize + 1);
+                    cut.min(whole)
+                };
+                if total > ANSWER_CHARS {
+                    break;
+                }
+            }
+            total
+        };
+        if size(0) > ANSWER_CHARS {
+            return Err(too_long());
+        }
+        // It fits at `lo` and not at `hi`: at the longest text, nothing is cut and the answer is `full`.
+        let (mut lo, mut hi) = (0, items.iter().map(|t| t.2).max().unwrap_or(0));
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if size(mid) <= ANSWER_CHARS {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
+    texts(answer, &mut |s| {
+        if let Some(c) = shorten(s, n) {
+            *s = c;
+        }
+    });
+    answer["cut"] = note(n).into();
+    let text = answer.to_string();
+    // The count above is that of serde_json (unit test `the_size_of_a_cut_answer_is_counted_as_json`).
+    if text.chars().count() > ANSWER_CHARS {
+        return Err(too_long());
+    }
+    Ok(text)
+}
+
+// ---- the list of tools ----
+
+fn text_schema(what: &str) -> Value {
+    json!({
+        "type": "object",
+        "description": format!("Text to find in {what}. One of: {{\"words\": \"refund policy\"}} (every word, any order), {{\"phrase\": \"refund policy\"}} (the words next to each other), {{\"contains\": \"fund\"}} (a part of a word), {{\"prefix\": \"refund pol\"}} (the last word may go on). Not case-sensitive."),
+        "properties": {"words": {"type": "string"}, "phrase": {"type": "string"}, "contains": {"type": "string"}, "prefix": {"type": "string"}},
+        "additionalProperties": false
+    })
+}
+
+/// A filter on spans (`magpiedb::Filter`).
+fn span_filter() -> Value {
+    let s = |d: &str| json!({"type": "string", "description": d});
+    json!({
+        "type": "object",
+        "description": "Conditions on one span; all that are set must hold.",
+        "properties": {
+            "text": text_schema("the span's input or output"),
+            "errorText": text_schema("the span's error message"),
+            "traceId": s("exact"),
+            "kind": s("exact: agent_run, model_generation, tool_call, ..."),
+            "model": s("exact model name"),
+            "name": s("exact span name (a tool's name for a tool call)"),
+            "userId": s("exact"),
+            "sessionId": s("exact"),
+            "service": s("exact"),
+            "environment": s("exact"),
+            "tag": s("the span has this tag"),
+            "hasError": {"type": "boolean", "description": "true: failed spans; false: spans that did not fail"},
+            "from": {"type": "integer", "description": "started at or after this time (Unix ms)"},
+            "to": {"type": "integer", "description": "started before this time (Unix ms)"},
+            "rootOnly": {"type": "boolean", "description": "only spans with no parent"},
+            "attributes": {"type": "object", "description": "exact values by path: {\"gen_ai.tool.name\": \"lookup\"}; resource attributes are under resource."},
+            "and": {"type": "array", "items": {"type": "object"}, "description": "filters of this same shape: every one holds"},
+            "or": {"type": "array", "items": {"type": "object"}, "description": "filters of this same shape: at least one holds"},
+            "not": {"type": "object", "description": "a filter of this same shape that does not hold"}
+        },
+        "additionalProperties": false
+    })
+}
+
+/// A filter on traces (`magpiedb::TraceFilter`).
+fn trace_filter() -> Value {
+    let s = |d: &str| json!({"type": "string", "description": d});
+    let range = |d: &str| json!({"type": "object", "description": format!("{d}: {{\"min\": a, \"max\": b}}, each end may be left out"), "properties": {"min": {"type": "integer"}, "max": {"type": "integer"}}, "additionalProperties": false});
+    json!({
+        "type": "object",
+        "description": "Conditions on a whole trace; all that are set must hold.",
+        "properties": {
+            "traceId": s("exact"),
+            "userId": s("the user of the trace"),
+            "sessionId": s("exact"),
+            "name": s("the name of the root span"),
+            "hasError": {"type": "boolean", "description": "true: traces with a failed span"},
+            "from": {"type": "integer", "description": "the trace started at or after this time (Unix ms)"},
+            "to": {"type": "integer", "description": "the trace started before this time (Unix ms)"},
+            "tag": s("a span of the trace has this tag"),
+            "service": s("a span of the trace has this service"),
+            "environment": s("a span of the trace has this environment"),
+            "spanCount": range("number of spans"),
+            "errorCount": range("number of failed spans"),
+            "inputTokens": range("input tokens"),
+            "outputTokens": range("output tokens"),
+            "totalTokens": range("input plus output tokens"),
+            "costNanos": range("cost in nano-dollars (1 dollar = 1000000000)"),
+            "durationMs": range("end of the last span minus start of the first, ms"),
+            "root": {"type": "object", "description": "a span filter (as in search_spans) that the root span meets"},
+            "anySpan": {"type": "array", "items": {"type": "object"}, "description": "span filters (as in search_spans): for each, some span of the trace meets it"},
+            "anyScore": {"type": "array", "items": {"type": "object"}, "description": "score conditions {name, min, max, label, source}: for each, some score of the trace meets it"},
+            "and": {"type": "array", "items": {"type": "object"}, "description": "trace filters: every one holds"},
+            "or": {"type": "array", "items": {"type": "object"}, "description": "trace filters: at least one holds"},
+            "not": {"type": "object", "description": "a trace filter that does not hold"}
+        },
+        "additionalProperties": false
+    })
+}
+
+fn sort_schema() -> Value {
+    json!({"type": "string", "enum": ["newest", "oldest"], "description": "default newest"})
+}
+
+fn limit_schema(default: usize, max: usize) -> Value {
+    json!({"type": "integer", "minimum": 0, "maximum": max, "description": format!("rows to return; default {default}, at most {max}")})
+}
+
+fn cursor_schema() -> Value {
+    json!({"type": "string", "description": "the nextCursor of the page before, unchanged"})
+}
+
+fn preview_schema() -> Value {
+    json!({"type": "integer", "minimum": 0, "maximum": MAX_PREVIEW, "description": format!("characters of input and output per row; default {PREVIEW}, at most {MAX_PREVIEW}")})
+}
+
+/// The `tools/list` answer: name, title, description, input schema and hints of each tool, in `TOOLS` order.
+pub(crate) fn tools() -> Value {
+    let read_only = json!({"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false});
+    let tool = |name: &str, title: &str, description: String, schema: Value| {
+        json!({"name": name, "title": title, "description": description, "inputSchema": schema, "annotations": read_only})
+    };
+    let metrics = ["inputTokens", "outputTokens", "totalTokens", "costNanos", "durationMs", "errorCount", "cacheReadTokens", "cacheWriteTokens", "reasoningTokens", "inputCostNanos", "outputCostNanos", "timeToFirstTokenMs"];
+    let group = "\"all\", {\"field\": \"model\"} (or kind, userId, sessionId, name, tag, traceId), {\"attribute\": \"user.plan\"}, or {\"time\": {\"bucketMs\": 3600000}}";
+    json!([
+        tool("find_traces", "Find traces", format!(
+            "Find traces (one whole agent run each) that match conditions, or list the newest traces (no conditions). \
+             Returns count (all matches), up to limit traces (default {ROWS}, at most {MAX_TRACE_ROWS}) with their totals (spans, failed spans, tokens, \
+             costNanos: 1 dollar = 1000000000) and the first previewChars characters of the run's input and output, and nextCursor for the next page. \
+             Example, failed runs that called the tool lookup: {{\"filter\": {{\"hasError\": true}}, \"anySpan\": [{{\"kind\": \"tool_call\", \"name\": \"lookup\"}}]}}."),
+            json!({"type": "object", "properties": {
+                "filter": trace_filter(),
+                "root": {"type": "object", "description": "a span filter (as in search_spans) that the root span meets"},
+                "anySpan": {"type": "array", "items": span_filter(), "description": "for each entry, some span of the trace meets it (different spans may meet different entries)"},
+                "anyScore": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "min": {"type": "number"}, "max": {"type": "number"}, "label": {"type": "string"}, "source": {"type": "string"}}, "required": ["name"]}, "description": "for each entry, some score of the trace meets it"},
+                "sort": sort_schema(), "limit": limit_schema(ROWS, MAX_TRACE_ROWS), "cursor": cursor_schema(), "previewChars": preview_schema()
+            }, "additionalProperties": false})),
+        tool("search_spans", "Search spans", format!(
+            "Find spans (single steps: model calls, tool calls, agent runs) by words in their input or output, and by other conditions. \
+             Returns up to limit spans (default {ROWS}, at most {MAX_SPAN_ROWS}), newest first: traceId, spanId, startedAt and the first previewChars \
+             characters of input and output, and nextCursor for the next page. Read a whole run with get_trace, one step with get_span. \
+             Example: {{\"filter\": {{\"text\": {{\"words\": \"refund policy\"}}, \"kind\": \"tool_call\", \"hasError\": true}}}}."),
+            json!({"type": "object", "properties": {
+                "filter": span_filter(), "sort": sort_schema(), "limit": limit_schema(ROWS, MAX_SPAN_ROWS), "cursor": cursor_schema(), "previewChars": preview_schema()
+            }, "additionalProperties": false})),
+        tool("get_trace", "Read a trace", format!(
+            "Read one trace: its spans in start order (parentSpanId gives the tree), each with name, kind, model, times, tokens, cost, status \
+             and the first textChars characters of its input, output and error; and on the first page the trace's scores. \
+             Up to limit spans per call (default {TRACE_SPANS}, at most {MAX_TRACE_SPANS}); count is all spans; nextCursor gives the next page. \
+             For the whole text of one span use get_span."),
+            json!({"type": "object", "properties": {
+                "traceId": {"type": "string"},
+                "limit": limit_schema(TRACE_SPANS, MAX_TRACE_SPANS),
+                "cursor": cursor_schema(),
+                "textChars": {"type": "integer", "minimum": 0, "maximum": MAX_TRACE_TEXT, "description": format!("characters of each text; default {TRACE_TEXT}, at most {MAX_TRACE_TEXT}")}
+            }, "required": ["traceId"], "additionalProperties": false})),
+        tool("get_span", "Read a span", format!(
+            "Read one span with every field: input, output, error, status, attributes, events, tokens, cost, times. Long texts come in windows: \
+             textChars characters (default {SPAN_TEXT}, at most {MAX_SPAN_TEXT}) from character textOffset (default 0) of input, output and error; \
+             textLengths gives their full lengths, so read on with a larger textOffset."),
+            json!({"type": "object", "properties": {
+                "traceId": {"type": "string"},
+                "spanId": {"type": "string"},
+                "textChars": {"type": "integer", "minimum": 0, "maximum": MAX_SPAN_TEXT},
+                "textOffset": {"type": "integer", "minimum": 0}
+            }, "required": ["traceId", "spanId"], "additionalProperties": false})),
+        tool("find_sessions", "Find sessions", format!(
+            "List sessions (conversations: the traces that share a sessionId), newest first, with their trace count, totals, the first 200 characters \
+             of the first input and of the last output. Up to limit (default {ROWS}, at most {MAX_TRACE_ROWS}); nextCursor for the next page. \
+             For the traces of one session use find_traces with {{\"filter\": {{\"sessionId\": \"...\"}}}}."),
+            json!({"type": "object", "properties": {
+                "filter": {"type": "object", "properties": {
+                    "userId": {"type": "string"},
+                    "from": {"type": "integer", "description": "the session started at or after this time (Unix ms)"},
+                    "to": {"type": "integer", "description": "the session started before this time (Unix ms)"}
+                }, "additionalProperties": false},
+                "sort": sort_schema(), "limit": limit_schema(ROWS, MAX_TRACE_ROWS), "cursor": cursor_schema()
+            }, "additionalProperties": false})),
+        tool("aggregate", "Sums per group", format!(
+            "Sums over the spans that match filter, per group: count, the metrics asked for and percentiles. \
+             Example, tokens and cost per model since a time: {{\"filter\": {{\"from\": 1764000000000}}, \"groupBy\": {{\"field\": \"model\"}}, \
+             \"metrics\": [\"inputTokens\", \"outputTokens\", \"costNanos\"]}}. Rows: {{key, count, sums (in the order of metrics), percentiles}}. \
+             At most limit rows (default {GROUPS}, at most {MAX_GROUPS}); with thenBy, limit counts series."),
+            json!({"type": "object", "properties": {
+                "filter": span_filter(),
+                "groupBy": {"type": ["string", "object"], "description": format!("one group per value: {group}; default \"all\"")},
+                "thenBy": {"type": "object", "description": "a second key for a time series per value, with groupBy a time bucket: {\"field\": \"model\"} or {\"attribute\": path}"},
+                "metrics": {"type": "array", "items": {"type": "string", "enum": metrics}},
+                "percentiles": {"type": "array", "items": {"type": "object", "properties": {"p": {"type": "number"}, "approx": {"type": "boolean"}, "of": {"type": "string"}}, "required": ["p"]}, "description": "[{\"p\": 95}] of durationMs, or {\"p\": 95, \"of\": \"costNanos\"}"},
+                "sort": {"type": "object", "description": "{\"by\": \"count\" | {\"sum\": i} | {\"percentile\": i}, \"order\": \"desc\" | \"asc\"}; default by key"},
+                "limit": limit_schema(GROUPS, MAX_GROUPS)
+            }, "additionalProperties": false})),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_of_the_spec_examples() {
+        assert_eq!(header_text(b"=?base64?SGVsbG8sIOS4lueVjA==?=").as_deref(), Some("Hello, 世界"));
+        assert_eq!(header_text(b"=?base64?IHBhZGRlZCA=?=").as_deref(), Some(" padded "));
+        assert_eq!(header_text(b"get_trace").as_deref(), Some("get_trace"));
+        assert_eq!(header_text(b"=?base64?a*b?="), None);
+    }
+
+    #[test]
+    fn a_cut_text_counts_what_it_left_out() {
+        assert_eq!(cut("abcdef", 6), None);
+        assert_eq!(cut("abcdef", 2).as_deref(), Some("ab…[cut: 4 more characters]"));
+        // Cut again: the counts add up.
+        assert_eq!(cut("ab…[cut: 4 more characters]", 1).as_deref(), Some("a…[cut: 5 more characters]"));
+        // Characters, not bytes.
+        assert_eq!(cut("ééé", 1).as_deref(), Some("é…[cut: 2 more characters]"));
+    }
+
+    #[test]
+    fn a_long_answer_fits_and_keeps_its_ids() {
+        let row = |i: usize| json!({"traceId": format!("{i:032x}"), "spanId": "s".repeat(100), "input": "x".repeat(5000), "output": "y".repeat(3000)});
+        let mut v = json!({"traces": (0..20).map(row).collect::<Vec<_>>(), "nextCursor": "c".repeat(300)});
+        let text = fit(&mut v, "less").unwrap();
+        assert_eq!(text, v.to_string());
+        assert!(text.chars().count() <= ANSWER_CHARS);
+        for (i, r) in v["traces"].as_array().unwrap().iter().enumerate() {
+            assert_eq!((&r["traceId"], &r["spanId"]), (&json!(format!("{i:032x}")), &json!("s".repeat(100))), "an id was cut");
+            assert!(r["input"].as_str().unwrap().ends_with("more characters]"));
+        }
+        assert_eq!(v["nextCursor"], "c".repeat(300));
+        assert!(v["cut"].as_str().unwrap().ends_with("ask for less"), "{}", v["cut"]);
+        // A short answer is not touched. One that does not fit with every text cut: refused.
+        let mut small = json!({"a": "b"});
+        assert_eq!(fit(&mut small, "less").as_deref(), Ok("{\"a\":\"b\"}"));
+        let mut rows = json!({"rows": (0..5000).map(|i| json!({"key": i})).collect::<Vec<_>>()});
+        assert_eq!(fit(&mut rows, "less"), Err(format!("the answer is longer than {ANSWER_CHARS} characters even with its texts cut: ask for less")));
+    }
+
+    /// The ids of a trace summary and of a score stay whole when the texts are cut shorter than they are
+    /// (re-check of 081a8c7, note 1): a 36-character UUID as `authorId`, `evalId` or `rootSpanId`.
+    #[test]
+    fn the_ids_of_summaries_and_scores_are_never_cut() {
+        let uuid = "123e4567-e89b-12d3-a456-426614174000";
+        let row = |_| json!({"rootSpanId": uuid, "authorId": uuid, "evalId": uuid, "comment": "x".repeat(1000)});
+        let mut v = json!({"rows": (0..190).map(row).collect::<Vec<_>>()});
+        fit(&mut v, "less").unwrap();
+        let note = v["cut"].as_str().unwrap();
+        let n: usize = note.split(' ').find_map(|w| w.parse().ok()).unwrap();
+        assert!(n < uuid.len(), "{note}");
+        for r in v["rows"].as_array().unwrap() {
+            assert_eq!((&r["rootSpanId"], &r["authorId"], &r["evalId"]), (&json!(uuid), &json!(uuid), &json!(uuid)), "an id was cut");
+            assert!(r["comment"].as_str().unwrap().ends_with("more characters]"));
+        }
+    }
+
+    /// A text only a little longer than the length is not cut: its mark would make it longer (re-check of 081a8c7,
+    /// note 2). Before, 1,250 texts of 20 characters each grew to 26 at length 0, and the answer was refused although
+    /// cutting the one long text was enough.
+    #[test]
+    fn a_text_is_cut_only_when_that_makes_it_shorter() {
+        let short = "s".repeat(20);
+        let row = |_| json!({"a": short, "b": short, "c": short, "d": short, "e": short});
+        let mut v = json!({"rows": (0..250).map(row).collect::<Vec<_>>(), "long": "y".repeat(6000)});
+        let text = fit(&mut v, "less").unwrap();
+        assert!(text.chars().count() <= ANSWER_CHARS);
+        assert!(v["long"].as_str().unwrap().ends_with("more characters]"), "the long text was not cut");
+        for r in v["rows"].as_array().unwrap() {
+            assert!(r.as_object().unwrap().values().all(|x| x == &json!(short)), "a short text was cut");
+        }
+        // The size does not grow when the length gets smaller: the length found is the largest that fits.
+        assert_eq!(shorten("abcdef", 2), None);
+        assert_eq!(shorten(&"a".repeat(100), 2).as_deref(), Some("aa…[cut: 98 more characters]"));
+    }
+
+    #[test]
+    fn json_chars_counts_as_serde_json_writes() {
+        for c in (0u32..0x80).filter_map(char::from_u32).chain(['é', '…', '世', '😀', '\u{7f}', '\u{2028}', '\u{feff}']) {
+            assert_eq!(json_chars(c), serde_json::to_string(&c.to_string()).unwrap().chars().count() - 2, "{:?}", c);
+        }
+    }
+
+    /// The size that `fit` counts is the size of the JSON text: the answer fits at the length it picks and not at
+    /// the next one, with texts of quotes, new lines, other controls, letters of many bytes and marks of an earlier cut.
+    #[test]
+    fn the_size_of_a_cut_answer_is_counted_as_json() {
+        let pieces = ["{\"role\": \"user\"}\n", "tab\there\r\n", "\u{1}\u{1f}", "ééé", "世界", "😀", "plain words ", "back\\slash"];
+        let text = |i: usize, len: usize| pieces.iter().cycle().skip(i).flat_map(|p| p.chars()).take(len).collect::<String>();
+        for (rows, len) in [(10, 9000), (40, 3000), (100, 1000), (7, 30_000)] {
+            let mut v = json!({"spans": (0..rows).map(|i| json!({"traceId": format!("t{i}"), "input": text(i, len + i * 37), "output": cut_to(&text(i + 3, len), len / 2)})).collect::<Vec<_>>()});
+            let original = v.clone();
+            let out = fit(&mut v, "less").unwrap();
+            let n: usize = v["cut"].as_str().unwrap().split(' ').find_map(|w| w.parse().ok()).unwrap();
+            let at = |n: usize| {
+                let mut w = original.clone();
+                texts(&mut w, &mut |s| {
+                    if let Some(c) = shorten(s, n) {
+                        *s = c;
+                    }
+                });
+                w["cut"] = cut_note(n, "less").into();
+                w.to_string()
+            };
+            assert_eq!(out, at(n));
+            let (fits, next) = (at(n).chars().count(), at(n + 1).chars().count());
+            assert!(fits <= ANSWER_CHARS && next > ANSWER_CHARS, "{rows} rows of {len}: {fits} at {n}, {next} at {}", n + 1);
+        }
+    }
+
+    /// Every property of every input schema is a field that the tool reads (a renamed field of the query types
+    /// must change the schema too), and each tool reads its own required properties.
+    #[test]
+    fn the_schemas_name_the_fields_the_tools_read() {
+        let tools = tools();
+        let mut seen = Vec::new();
+        for t in tools.as_array().unwrap() {
+            let name = t["name"].as_str().unwrap();
+            seen.push(name.to_owned());
+            let schema = &t["inputSchema"];
+            let required: Vec<&str> = schema["required"].as_array().map_or(vec![], |r| r.iter().map(|x| x.as_str().unwrap()).collect());
+            let sample = |k: &str| if required.contains(&k) { json!("x") } else { Value::Null };
+            // Every property at once, as null (or a sample when required).
+            let all: Map<String, Value> = schema["properties"].as_object().unwrap().keys().map(|k| (k.clone(), sample(k))).collect();
+            assert!(parse(name, Value::Object(all)).is_ok(), "{name}: a property of the schema is refused");
+            // The nested filters: every property of the schema, as null, in `filter`.
+            let filter = &schema["properties"]["filter"];
+            if let Some(props) = filter["properties"].as_object() {
+                let f: Map<String, Value> = props.keys().map(|k| (k.clone(), Value::Null)).collect();
+                let mut args: Map<String, Value> = required.iter().map(|k| (k.to_string(), json!("x"))).collect();
+                args.insert("filter".into(), Value::Object(f));
+                assert!(parse(name, Value::Object(args)).is_ok(), "{name}: a property of filter is refused");
+            }
+            // An unknown property is refused, and its error does not quote it.
+            let mut args: Map<String, Value> = required.iter().map(|k| (k.to_string(), json!("x"))).collect();
+            args.insert("secretNameOfAField".into(), json!(1));
+            let e = parse(name, Value::Object(args)).err().unwrap_or_else(|| panic!("{name}: an unknown property was taken"));
+            assert!(e.contains("an unknown field") && !e.contains("secretNameOfAField"), "{name}: {e}");
+        }
+        assert_eq!(seen, TOOLS);
+        // The span filter in the items of anySpan, too.
+        let span = span_filter();
+        let f: Map<String, Value> = span["properties"].as_object().unwrap().keys().map(|k| (k.clone(), Value::Null)).collect();
+        assert!(parse("find_traces", json!({"anySpan": [Value::Object(f.clone())], "root": Value::Object(f)})).is_ok());
+    }
+
+    #[test]
+    fn the_limits_are_checked() {
+        assert!(parse("search_spans", json!({"limit": MAX_SPAN_ROWS})).is_ok());
+        assert_eq!(parse("search_spans", json!({"limit": MAX_SPAN_ROWS + 1})).err().unwrap(), format!("limit must be at most {MAX_SPAN_ROWS}"));
+        assert!(parse("find_traces", json!({"previewChars": MAX_PREVIEW + 1})).is_err());
+        assert!(parse("get_trace", json!({"traceId": "t", "limit": MAX_TRACE_SPANS + 1})).is_err());
+        assert!(parse("get_span", json!({"traceId": "t", "spanId": "s", "textChars": MAX_SPAN_TEXT + 1})).is_err());
+        assert!(parse("aggregate", json!({"limit": MAX_GROUPS + 1})).is_err());
+        assert!(parse("find_sessions", json!({"limit": MAX_TRACE_ROWS + 1})).is_err());
+        // Left out: the defaults of MCP, not those of the query API.
+        let Ok(Tool::Search(q)) = parse("search_spans", json!({})) else { panic!() };
+        assert_eq!((q.limit, q.preview_chars), (ROWS, Some(PREVIEW)));
+        let Ok(Tool::Sums(q)) = parse("aggregate", json!({"limit": null})) else { panic!() };
+        assert_eq!(q.limit, Some(GROUPS));
+    }
+}
