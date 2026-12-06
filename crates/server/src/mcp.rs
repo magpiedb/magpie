@@ -9,7 +9,7 @@
 //! - modern (2026-07-28): no `initialize`; every request names its version in
 //!   `params._meta["io.modelcontextprotocol/protocolVersion"]`, and the headers `MCP-Protocol-Version`,
 //!   `Mcp-Method` and (for `tools/call`) `Mcp-Name` must match the body (else 400, `-32020`). Results carry
-//!   `resultType`.
+//!   `resultType`; those of `server/discover` and `tools/list` also `ttlMs` and `cacheScope`.
 //!
 //! The tools map to the store calls of the query API (`api.rs`) and run through `Server::query`, so the same engine,
 //! the same tenant and the same auth (`auth::ROUTES`: the `read` right). Nothing here writes.
@@ -60,6 +60,11 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const HEADER_MISMATCH: i64 = -32020;
 const UNSUPPORTED_VERSION: i64 = -32022;
+
+/// How long a client may keep the answer of `server/discover` and `tools/list` (`ttlMs`, 2026-07-28): they change
+/// only with another build of the server. `cacheScope` is `private`: with keys, an answer is for a key that may read,
+/// so a shared cache must not give it to a client with no key.
+const CACHE_MS: u64 = 3_600_000;
 
 const INSTRUCTIONS: &str = "Magpie stores the traces of AI agents. A trace is one run of an agent; its spans are the steps \
 (agent runs, model calls, tool calls), with input, output, error, tokens and cost. Start with find_traces (the newest runs, \
@@ -196,6 +201,11 @@ async fn handle(State(srv): State<Server>, h: HeaderMap, body: Body) -> Response
     if modern {
         result["resultType"] = "complete".into();
         result["_meta"] = json!({ META_SERVER: server_info() });
+        // CacheableResult (schema 2026-07-28, SEP-2549): both fields are required on these two.
+        if matches!(method, "server/discover" | "tools/list") {
+            result["ttlMs"] = CACHE_MS.into();
+            result["cacheScope"] = "private".into();
+        }
     }
     reply(StatusCode::OK, &json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
@@ -420,6 +430,13 @@ async fn call(srv: &Server, h: &HeaderMap, params: &Map<String, Value>) -> Resul
 /// Runs a tool on the request's store, and gives the text of its answer (`fit`).
 async fn run(srv: &Server, h: &HeaderMap, tool: Tool) -> Result<String, String> {
     let tenant = tenant_of(h.get(TENANT_HEADER).map(|v| v.as_bytes())).map_err(|(_, m)| m)?;
+    // What to ask for to get a shorter answer.
+    let lever = match tool {
+        Tool::Search(_) | Tool::Traces(_) => "fewer rows (limit) or fewer characters (previewChars)",
+        Tool::Sessions(_) | Tool::Sums(_) => "fewer rows (limit) or a narrower filter",
+        Tool::Trace { .. } => "fewer spans (limit) or fewer characters (textChars)",
+        Tool::Span { .. } => "fewer characters (textChars), and read on with textOffset",
+    };
     let mut answer = match tool {
         Tool::Search(q) => query(srv, tenant, move |s| s.search_query(&q).map(|l| to_value(&l))).await?,
         Tool::Traces(q) => query(srv, tenant, move |s| s.find_traces(&q).map(|l| to_value(&l))).await?,
@@ -446,22 +463,17 @@ async fn run(srv: &Server, h: &HeaderMap, tool: Tool) -> Result<String, String> 
             v.ok_or("no span with this trace id and span id")?
         }
     };
-    let cut = match fit(&mut answer) {
-        Ok(c) => c,
+    match fit(&mut answer, lever) {
         // A span whose attributes or events alone are too long: its texts still come.
         Err(_) if answer.get("attributes").is_some() => {
             let o = answer.as_object_mut().expect("a span is an object");
             o.remove("attributes");
             o.remove("events");
             answer["note"] = "attributes and events left out: too long for one answer".into();
-            fit(&mut answer)?
+            fit(&mut answer, lever)
         }
-        Err(m) => return Err(m),
-    };
-    if let Some(c) = cut {
-        answer["cut"] = format!("texts longer than {c} characters were cut to keep this answer under {ANSWER_CHARS} characters: ask for fewer rows or fewer characters").into();
+        r => r,
     }
-    Ok(answer.to_string())
 }
 
 fn to_value<T: serde::Serialize>(v: &T) -> Value {
@@ -521,7 +533,7 @@ fn span(sp: &magpiedb::Span, text: usize, offset: usize) -> Value {
         v["error"] = window(e).into();
     }
     for key in ["attributes", "events"] {
-        strings(&mut v[key], &mut |s| {
+        texts(&mut v[key], &mut |s| {
             if let Some(c) = cut(s, text) {
                 *s = c;
             }
@@ -537,19 +549,24 @@ fn span(sp: &magpiedb::Span, text: usize, offset: usize) -> Value {
 /// What ends a text that was cut: `…[cut: N more characters]`.
 const MARK: &str = "…[cut: ";
 const MARK_END: &str = " more characters]";
-/// About the length of a mark.
-const MARK_CHARS: usize = 32;
+
+/// Values that are never cut: an id or a cursor that was cut cannot be used, and the notes say what to do.
+const WHOLE: [&str; 8] = ["traceId", "spanId", "parentSpanId", "sessionId", "userId", "nextCursor", "note", "cut"];
+
+/// `s` as its text and the count of the mark at its end (0: no mark).
+fn unmark(s: &str) -> (&str, usize) {
+    if let Some((text, rest)) = s.rsplit_once(MARK) {
+        if let Some(d) = rest.strip_suffix(MARK_END).and_then(|d| d.parse::<usize>().ok()) {
+            return (text, d);
+        }
+    }
+    (s, 0)
+}
 
 /// `s` cut to its first `n` characters and a mark, or None when it has at most `n`. A text that ends with a mark
 /// already is cut again with the count of both.
 fn cut(s: &str, n: usize) -> Option<String> {
-    let (text, before) = match s.rsplit_once(MARK) {
-        Some((t, rest)) => match rest.strip_suffix(MARK_END).and_then(|d| d.parse::<usize>().ok()) {
-            Some(d) => (t, d),
-            None => (s, 0),
-        },
-        None => (s, 0),
-    };
+    let (text, before) = unmark(s);
     let end = text.char_indices().nth(n).map(|(i, _)| i)?;
     let more = text[end..].chars().count() + before;
     Some(format!("{}{MARK}{more}{MARK_END}", &text[..end]))
@@ -559,56 +576,106 @@ fn cut_to(s: &str, n: usize) -> String {
     cut(s, n).unwrap_or_else(|| s.to_owned())
 }
 
-/// Calls `f` on every string of `v` (not on the keys of objects).
-fn strings(v: &mut Value, f: &mut impl FnMut(&mut String)) {
+/// Calls `f` on every string of `v` that may be cut: not the keys of objects, not the values of `WHOLE`.
+fn texts(v: &mut Value, f: &mut impl FnMut(&mut String)) {
     match v {
         Value::String(s) => f(s),
-        Value::Array(a) => a.iter_mut().for_each(|x| strings(x, f)),
-        Value::Object(m) => m.values_mut().for_each(|x| strings(x, f)),
+        Value::Array(a) => a.iter_mut().for_each(|x| texts(x, f)),
+        Value::Object(m) => m.iter_mut().filter(|(k, _)| !WHOLE.contains(&k.as_str())).for_each(|(_, x)| texts(x, f)),
         _ => {}
     }
 }
 
-/// Makes the JSON text of `answer` at most `ANSWER_CHARS` characters: every string longer than one length is cut
-/// to it (with a mark), the length the largest that fits, so short strings (ids, names) stay whole. Ok(Some(n)):
-/// texts were cut to `n` characters. Err: it does not fit even so (too many rows or keys).
-fn fit(answer: &mut Value) -> Result<Option<usize>, String> {
-    let mut cap = None;
-    for _ in 0..8 {
-        let size = answer.to_string().chars().count();
-        if size <= ANSWER_CHARS {
-            return Ok(cap);
-        }
-        let mut lens = Vec::new();
-        strings(answer, &mut |s| lens.push(s.chars().count()));
-        let text: usize = lens.iter().sum();
-        let over = size - ANSWER_CHARS;
-        let n = largest(&mut lens, text.saturating_sub(over)).saturating_sub(MARK_CHARS);
-        if n == 0 || cap.is_some_and(|c| n >= c) {
-            break;
-        }
-        strings(answer, &mut |s| {
-            if let Some(c) = cut(s, n) {
-                *s = c;
-            }
-        });
-        cap = Some(n);
+/// `texts`, to read.
+fn each_text<'a>(v: &'a Value, f: &mut impl FnMut(&'a str)) {
+    match v {
+        Value::String(s) => f(s),
+        Value::Array(a) => a.iter().for_each(|x| each_text(x, f)),
+        Value::Object(m) => m.iter().filter(|(k, _)| !WHOLE.contains(&k.as_str())).for_each(|(_, x)| each_text(x, f)),
+        _ => {}
     }
-    Err(format!("the answer is longer than {ANSWER_CHARS} characters even with its texts cut: ask for fewer rows"))
 }
 
-/// The largest `n` with the sum of `min(len, n)` at most `total`.
-fn largest(lens: &mut [usize], total: usize) -> usize {
-    lens.sort_unstable();
-    let mut left = total;
-    for (i, &l) in lens.iter().enumerate() {
-        let k = lens.len() - i;
-        if l.saturating_mul(k) > left {
-            return left / k;
-        }
-        left -= l;
+/// The characters of `c` in JSON text, as serde_json writes a string: `"`, `\` and the controls with a short form
+/// (`\n`) take 2, the other controls 6 (`\u001f`), every other character 1.
+fn json_chars(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\u{8}' | '\u{c}' | '\n' | '\r' | '\t' => 2,
+        '\0'..='\u{1f}' => 6,
+        _ => 1,
     }
-    usize::MAX
+}
+
+/// The field `cut` of an answer whose texts were cut to `n` characters (no character that JSON escapes).
+fn cut_note(n: usize, lever: &str) -> String {
+    format!("texts longer than {n} characters were cut to keep this answer at most {ANSWER_CHARS} characters: ask for {lever}")
+}
+
+/// The JSON text of `answer`, at most `ANSWER_CHARS` characters. When it is longer, every text (`texts`) longer than
+/// one length `n` is cut to `n` characters and a mark, and the field `cut` says so and names the `lever` (what to ask
+/// for to get less). `n` is found by halving: the answer fits at `n` and not at `n + 1`. The sizes are counted as JSON
+/// text: a quote or a new line is written as two characters. Err: it does not fit even with every text cut to its
+/// mark (too many rows or keys).
+fn fit(answer: &mut Value, lever: &str) -> Result<String, String> {
+    let text = answer.to_string();
+    let full = text.chars().count();
+    if full <= ANSWER_CHARS {
+        return Ok(text);
+    }
+    let note = |n: usize| cut_note(n, lever);
+    let too_long = || format!("the answer is longer than {ANSWER_CHARS} characters even with its texts cut: ask for {lever}");
+    let n = {
+        // Each text: its characters in JSON, its characters before a mark, the count of the mark.
+        let mut items = Vec::new();
+        each_text(answer, &mut |s| {
+            let (text, before) = unmark(s);
+            items.push((s.chars().map(json_chars).sum::<usize>(), text, text.chars().count(), before));
+        });
+        let base = full - items.iter().map(|t| t.0).sum::<usize>();
+        let marks = MARK.chars().count() + MARK_END.chars().count();
+        // The size of the answer with its texts cut to `n`, and the note (`,"cut":"..."`); at most a bit over the limit.
+        let size = |n: usize| {
+            let mut total = base + 9 + note(n).chars().count();
+            for &(whole, text, chars, before) in &items {
+                total += if chars <= n {
+                    whole
+                } else {
+                    let more = chars - n + before;
+                    text.chars().take(n).map(json_chars).sum::<usize>() + marks + more.checked_ilog10().map_or(1, |d| d as usize + 1)
+                };
+                if total > ANSWER_CHARS {
+                    break;
+                }
+            }
+            total
+        };
+        if size(0) > ANSWER_CHARS {
+            return Err(too_long());
+        }
+        // It fits at `lo` and not at `hi`: at the longest text, nothing is cut and the answer is `full`.
+        let (mut lo, mut hi) = (0, items.iter().map(|t| t.2).max().unwrap_or(0));
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if size(mid) <= ANSWER_CHARS {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
+    texts(answer, &mut |s| {
+        if let Some(c) = cut(s, n) {
+            *s = c;
+        }
+    });
+    answer["cut"] = note(n).into();
+    let text = answer.to_string();
+    // The count above is that of serde_json (unit test `the_size_of_a_cut_answer_is_counted_as_json`).
+    if text.chars().count() > ANSWER_CHARS {
+        return Err(too_long());
+    }
+    Ok(text)
 }
 
 // ---- the list of tools ----
@@ -807,19 +874,57 @@ mod tests {
     }
 
     #[test]
-    fn a_long_answer_fits_and_keeps_its_short_strings() {
-        let row = |i: usize| json!({"traceId": format!("{i:032x}"), "input": "x".repeat(5000), "output": "y".repeat(3000)});
-        let mut v = json!({"traces": (0..20).map(row).collect::<Vec<_>>()});
-        let n = fit(&mut v).unwrap().unwrap();
-        assert!(v.to_string().chars().count() <= ANSWER_CHARS);
-        assert!(n > 500, "{n}");
+    fn a_long_answer_fits_and_keeps_its_ids() {
+        let row = |i: usize| json!({"traceId": format!("{i:032x}"), "spanId": "s".repeat(100), "input": "x".repeat(5000), "output": "y".repeat(3000)});
+        let mut v = json!({"traces": (0..20).map(row).collect::<Vec<_>>(), "nextCursor": "c".repeat(300)});
+        let text = fit(&mut v, "less").unwrap();
+        assert_eq!(text, v.to_string());
+        assert!(text.chars().count() <= ANSWER_CHARS);
         for (i, r) in v["traces"].as_array().unwrap().iter().enumerate() {
-            assert_eq!(r["traceId"], format!("{i:032x}"), "an id was cut");
+            assert_eq!((&r["traceId"], &r["spanId"]), (&json!(format!("{i:032x}")), &json!("s".repeat(100))), "an id was cut");
             assert!(r["input"].as_str().unwrap().ends_with("more characters]"));
         }
-        // A short answer is not touched.
+        assert_eq!(v["nextCursor"], "c".repeat(300));
+        assert!(v["cut"].as_str().unwrap().ends_with("ask for less"), "{}", v["cut"]);
+        // A short answer is not touched. One that does not fit with every text cut: refused.
         let mut small = json!({"a": "b"});
-        assert_eq!(fit(&mut small), Ok(None));
+        assert_eq!(fit(&mut small, "less").as_deref(), Ok("{\"a\":\"b\"}"));
+        let mut rows = json!({"rows": (0..5000).map(|i| json!({"key": i})).collect::<Vec<_>>()});
+        assert_eq!(fit(&mut rows, "less"), Err(format!("the answer is longer than {ANSWER_CHARS} characters even with its texts cut: ask for less")));
+    }
+
+    #[test]
+    fn json_chars_counts_as_serde_json_writes() {
+        for c in (0u32..0x80).filter_map(char::from_u32).chain(['é', '…', '世', '😀', '\u{7f}', '\u{2028}', '\u{feff}']) {
+            assert_eq!(json_chars(c), serde_json::to_string(&c.to_string()).unwrap().chars().count() - 2, "{:?}", c);
+        }
+    }
+
+    /// The size that `fit` counts is the size of the JSON text: the answer fits at the length it picks and not at
+    /// the next one, with texts of quotes, new lines, other controls, letters of many bytes and marks of an earlier cut.
+    #[test]
+    fn the_size_of_a_cut_answer_is_counted_as_json() {
+        let pieces = ["{\"role\": \"user\"}\n", "tab\there\r\n", "\u{1}\u{1f}", "ééé", "世界", "😀", "plain words ", "back\\slash"];
+        let text = |i: usize, len: usize| pieces.iter().cycle().skip(i).flat_map(|p| p.chars()).take(len).collect::<String>();
+        for (rows, len) in [(10, 9000), (40, 3000), (100, 1000), (7, 30_000)] {
+            let mut v = json!({"spans": (0..rows).map(|i| json!({"traceId": format!("t{i}"), "input": text(i, len + i * 37), "output": cut_to(&text(i + 3, len), len / 2)})).collect::<Vec<_>>()});
+            let original = v.clone();
+            let out = fit(&mut v, "less").unwrap();
+            let n: usize = v["cut"].as_str().unwrap().split(' ').nth(3).unwrap().parse().unwrap();
+            let at = |n: usize| {
+                let mut w = original.clone();
+                texts(&mut w, &mut |s| {
+                    if let Some(c) = cut(s, n) {
+                        *s = c;
+                    }
+                });
+                w["cut"] = cut_note(n, "less").into();
+                w.to_string()
+            };
+            assert_eq!(out, at(n));
+            let (fits, next) = (at(n).chars().count(), at(n + 1).chars().count());
+            assert!(fits <= ANSWER_CHARS && next > ANSWER_CHARS, "{rows} rows of {len}: {fits} at {n}, {next} at {}", n + 1);
+        }
     }
 
     /// Every property of every input schema is a field that the tool reads (a renamed field of the query types

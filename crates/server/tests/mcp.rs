@@ -20,9 +20,8 @@ use magpie_server::Server;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-/// The most characters of a tool answer (`mcp::ANSWER_CHARS`), and room for the note that says what was cut.
+/// The most characters of a tool answer (`mcp::ANSWER_CHARS`), with the note that says what was cut.
 const ANSWER_CHARS: usize = 40_000;
-const NOTE: usize = 300;
 
 fn opts() -> Options {
     Options { durability: Durability::None, commit_interval: None, ..Options::default() }
@@ -295,6 +294,11 @@ async fn the_2026_protocol_needs_its_metadata_and_headers() {
     assert_eq!((&res["capabilities"]["tools"], &res["_meta"]["io.modelcontextprotocol/serverInfo"]["name"]), (&json!({"listChanged": false}), &json!("magpie-server")));
     let r = send(app, "POST", &modern("tools/list", None), body("tools/list", json!({"_meta": meta()}))).await;
     assert_eq!((&r.body["result"]["resultType"], r.body["result"]["tools"].as_array().unwrap().len()), (&json!("complete"), 6));
+    // Both are CacheableResult (schema 2026-07-28): ttlMs and cacheScope are required. Private: the answer is for the
+    // key that asked.
+    for result in [res, &r.body["result"]] {
+        assert_eq!((&result["ttlMs"], &result["cacheScope"]), (&json!(3_600_000), &json!("private")), "{result}");
+    }
 
     // tools/call, with Mcp-Name plain and in base64 ("search_spans").
     let call = body("tools/call", json!({"_meta": meta(), "name": "search_spans", "arguments": {"filter": {"text": {"phrase": "refund policy"}}}}));
@@ -327,10 +331,13 @@ async fn the_2026_protocol_needs_its_metadata_and_headers() {
     // A method this server does not have: 404, -32601.
     let r = send(app, "POST", &modern("resources/list", None), body("resources/list", json!({"_meta": meta()}))).await;
     assert_eq!((r.status, &r.body["error"]["code"]), (StatusCode::NOT_FOUND, &json!(-32601)));
-    // No GET stream and no session to delete.
+    // No GET stream and no session to delete. No CORS: the preflight of a page (the Inspector's web UI) is refused.
     for method in ["GET", "DELETE"] {
         assert_eq!(send(app, method, &[], Body::empty()).await.status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
     }
+    let preflight = [("origin", "http://localhost:6274".to_string()), ("sec-fetch-site", "same-site".into()), ("access-control-request-method", "POST".into())];
+    let r = send(app, "OPTIONS", &preflight, Body::empty()).await;
+    assert_eq!((r.status, r.headers.get("access-control-allow-origin")), (StatusCode::METHOD_NOT_ALLOWED, None));
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -414,7 +421,7 @@ async fn requests_and_answers_have_limits() {
     // An answer is at most about 40,000 characters: every row comes, their ids whole, the long texts cut.
     let r = rpc(app, None, "tools/call", json!({"name": "search_spans", "arguments": {"filter": {"text": {"words": "alpha"}}, "limit": 100, "previewChars": 1000}})).await;
     let text = r.body["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(text.chars().count() <= ANSWER_CHARS + NOTE, "{} characters", text.chars().count());
+    assert!(text.chars().count() <= ANSWER_CHARS, "{} characters", text.chars().count());
     let v: Value = serde_json::from_str(text).unwrap();
     assert_eq!(v["spans"].as_array().unwrap().len(), 100);
     assert_eq!(v["spans"][0]["traceId"], "t099");
@@ -462,6 +469,62 @@ async fn requests_and_answers_have_limits() {
         let r = send(app, "POST", &h, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string()).await;
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{k}");
     }
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// About `chars` characters of chat messages written as JSON: quotes and new lines, so the text of an answer is about a
+/// quarter longer than the characters (each `"` and new line is written as two).
+fn json_text(chars: usize) -> String {
+    "{\"role\": \"user\", \"content\": \"alpha \\\"beta\\\" gamma\"}\n".repeat(chars / 40 + 1).chars().take(chars).collect()
+}
+
+/// The text of a tool's answer (not a tool error).
+async fn answer_text(app: &Router, name: &str, args: Value) -> (String, Value) {
+    let r = rpc(app, None, "tools/call", json!({"name": name, "arguments": args})).await;
+    assert_eq!(r.body["result"]["isError"], json!(false), "{name}: {}", r.body);
+    let text = r.body["result"]["content"][0]["text"].as_str().unwrap().to_owned();
+    let v = serde_json::from_str(&text).unwrap();
+    (text, v)
+}
+
+#[tokio::test]
+async fn texts_with_quotes_and_new_lines_fit_at_the_largest_limits() {
+    let dir = temp("escaped");
+    let t = json_text(1000);
+    let ratio = serde_json::to_string(&t).unwrap().chars().count() as f64 / t.chars().count() as f64;
+    assert!(ratio > 1.2, "{ratio}");
+    // 100 traces of one span (3,000 characters in and out), a trace of 30 spans (6,000), a span of 50,000.
+    let mut spans: Vec<Value> = (0..100).map(|i| json!({"traceId": format!("j{i:03}"), "spanId": "s", "kind": "agent_run", "startedAt": 2000 + i, "input": json_text(3000), "output": json_text(3000)})).collect();
+    spans.extend((0..30).map(|i| json!({"traceId": "long", "spanId": format!("s{i:02}"), "kind": "model_generation", "startedAt": 1000 + i, "input": json_text(6000), "output": json_text(6000)})));
+    spans.push(json!({"traceId": "huge", "spanId": "s", "kind": "model_generation", "startedAt": 500, "input": json_text(50_000), "output": json_text(50_000)}));
+    write_store(&dir.join("store"), serde_json::from_value(Value::Array(spans)).unwrap(), false);
+    let store = Arc::new(Store::open(dir.join("store"), opts()).unwrap());
+    let app = &Server::new(store.clone(), 16 << 20).with_mcp().http();
+
+    // Each answer is at most 40,000 characters and not much less (the texts are not cut more than they must be), with
+    // every row and its ids whole. The note on what was cut names the setting that makes the answer shorter.
+    let size = |what: &str, text: &str| {
+        let n = text.chars().count();
+        assert!((36_000..=ANSWER_CHARS).contains(&n), "{what}: {n} characters");
+    };
+    let (text, v) = answer_text(app, "get_trace", json!({"traceId": "long", "limit": 25, "textChars": 5000})).await;
+    size("get_trace", &text);
+    assert_eq!(ids(&v["spans"], &["spanId"]), (0..25).map(|i| format!("s{i:02}")).collect::<Vec<_>>());
+    assert!(v["cut"].as_str().unwrap().contains("fewer characters (textChars)"), "{}", v["cut"]);
+    for (limit, rows) in [(100, 100), (50, 50)] {
+        let (text, v) = answer_text(app, "search_spans", json!({"filter": {"text": {"words": "alpha"}}, "limit": limit, "previewChars": 1000})).await;
+        size("search_spans", &text);
+        assert_eq!(ids(&v["spans"], &["traceId"]), (0..100).rev().take(rows).map(|i| format!("j{i:03}")).collect::<Vec<_>>());
+        assert!(v["cut"].as_str().unwrap().contains("fewer characters (previewChars)"), "{}", v["cut"]);
+    }
+    let (text, v) = answer_text(app, "find_traces", json!({"limit": 50, "previewChars": 1000})).await;
+    size("find_traces", &text);
+    assert_eq!(ids(&v["traces"], &["traceId"]), (50..100).rev().map(|i| format!("j{i:03}")).collect::<Vec<_>>());
+    let (text, v) = answer_text(app, "get_span", json!({"traceId": "huge", "spanId": "s", "textChars": 40_000})).await;
+    size("get_span", &text);
+    assert_eq!((&v["traceId"], &v["spanId"], &v["textLengths"]["input"]), (&json!("huge"), &json!("s"), &json!(50_000)));
+    assert!(v["cut"].as_str().unwrap().contains("textOffset"), "{}", v["cut"]);
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
