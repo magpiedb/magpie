@@ -472,7 +472,7 @@ fn direct_fix(e: &str, url: &str) -> String {
         "the server's TLS certificate is not trusted here: give --ca <the PEM file of the CA that signed it>".into()
     } else if https && (e.contains("invalidcontenttype") || e.contains("corrupt message") || e.contains("wrong version")) {
         "the server has no TLS: use http:// in --url".into()
-    } else if !https && (e.contains("closed") || e.contains("invalid http version") || e.contains("parse")) {
+    } else if !https && (e.contains("closed") || e.contains("invalid http version") || e.contains("parse") || e.contains("unexpected message")) {
         "the answer is not HTTP/1.1: give the OTLP/HTTP port (default 4318; 4317 is gRPC), or, if the server uses TLS (--tls-cert), https:// (and --ca for a private CA)".into()
     } else if e.contains("timed out") || e.contains("timeout") {
         format!("no answer in {} s: check the address, and that no firewall is in the way", REQUEST_TIMEOUT.as_secs())
@@ -707,6 +707,18 @@ mod tests {
             assert_eq!(words[..6], ["-sS", "--noproxy", "*", "--cacert", "my ca.pem", "http://[::1]:4318/v1/traces/delete"], "{shell}");
             assert!(words.contains(&"x-magpie-tenant: acme") && words.last() == Some(&r#"{"traceIds":["0af7651916cd43dd8448eb211c80319c"]}"#), "{shell}: {words:?}");
         }
+    }
+
+    /// `--url` with the gRPC port by mistake: the gRPC server speaks first (HTTP/2 SETTINGS), and the HTTP/1.1 client
+    /// gets bytes it did not ask for. On Linux that error says "received unexpected message from connection" (the
+    /// first CI run on GitHub's Linux runners, 2026-12-06); on macOS it said "closed". Both give the gRPC hint.
+    #[test]
+    fn the_grpc_port_by_mistake_gets_the_grpc_hint_on_linux_too() {
+        let linux = "error sending request for url (http://127.0.0.1:37805/healthz): client error (SendRequest): received unexpected message from connection";
+        let fix = no_answer_fix(linux, "http://127.0.0.1:4317", &[]);
+        assert!(fix.contains("default 4318; 4317 is gRPC"), "{fix}");
+        // Over TLS the same words are not a gRPC port: the hint stays the general one.
+        assert!(!no_answer_fix(linux, "https://127.0.0.1:4317", &[]).contains("4317 is gRPC"));
     }
 
     #[test]
