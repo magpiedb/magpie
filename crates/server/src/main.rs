@@ -8,7 +8,7 @@ use magpiedb::{Durability, Options, Store};
 use magpie_server::auth::{self, Keys, DEFAULT_TENANT};
 use magpie_server::tenants::Tenants;
 use magpie_server::tls::{self, TlsListener};
-use magpie_server::{genai, import, serve, Server};
+use magpie_server::{doctor, genai, import, serve, setup, Server};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -105,7 +105,46 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
    or: magpie-server --version   the build and the store format it reads
    or: magpie-server mask-test --mask <json file>
                                  reads a text on the standard input and prints it masked (stdout) and the count of
-                                 matches per rule (stderr, JSON). Stores nothing";
+                                 matches per rule (stderr, JSON). Stores nothing
+   or: magpie-server doctor [--url http://127.0.0.1:4318] [--json]
+                                 checks a running server: it answers, the API key, the version, and ONE test span
+                                 sent over OTLP/HTTP and found again. `magpie-server doctor --help`: every flag
+   or: magpie-server setup [--dir .] [--json]
+                                 prints how the app in a folder sends its traces (by its language and agent
+                                 framework); writes no file. `magpie-server setup --help`: every flag";
+
+const DOCTOR_USAGE: &str = "usage: magpie-server doctor [--url http://127.0.0.1:4318] [--json]
+Checks a running server in five steps: server (it answers, and its store does not refuse writes), auth (does it
+need an API key, and does it take this one), version (the same build as this one), send (ONE test span over
+OTLP/HTTP with protobuf) and query (the span is found by a word of its input). It changes nothing but that one test
+span; the output says how to delete it.
+  [--url <address>]         the OTLP/HTTP address of the server (default http://127.0.0.1:4318; a path /v1/traces
+                            is taken off)
+  [--key-file <file>]       a file with the API key (rights read,write). Or the variable MAGPIE_KEY. There is no
+                            --key: a key on the command line is seen in `ps` and kept in the shell's history
+  [--read-key-file <file>]  a key with the read right for the steps that read, when the key above has only write.
+                            Or MAGPIE_READ_KEY
+  [--tenant <id>]           sends x-magpie-tenant: for a server with --tenants-dir --auth trusted-header
+  [--ca <pem file>]         TLS: trust only this CA, the one that signed the server's certificate (as
+                            OTEL_EXPORTER_OTLP_CERTIFICATE). Default: the system's roots
+  [--wait 10s]              how long the query looks for the test span (ms, s or m)
+  [--json]                  one JSON object on stdout: {ok, url, doctorVersion, server, checks: [{name, status,
+                            message, fix}], testSpan: {traceId, spanId, word, service, delete} or null}. The checks
+                            are always the five above, in that order; status is pass, fail or skip
+Exit code: 0 every check passed; 1 a check failed (each failed check has a fix); 2 wrong flags.";
+
+const SETUP_USAGE: &str = "usage: magpie-server setup [--dir .] [--json]
+Prints how an app sends its traces to Magpie. It reads package.json, pyproject.toml, requirements.txt and Cargo.toml
+in the folder, finds the language and the agent framework (OpenAI Agents SDK, LangChain and LangGraph, Vercel AI SDK,
+Mastra), and prints the install line, the environment variables and the code from the docs, and whether that setup
+was tested. Another project: the plain OpenTelemetry setup. It writes no file and connects to nothing.
+  [--dir <folder>]    the folder of the app (default: the current folder); its sub-folders are not read
+  [--url <address>]   the OTLP/HTTP address of the server, put into the setup (default http://127.0.0.1:4318)
+  [--auth keys]       the server has API keys (--auth keys): the setup sends a key (OTEL_EXPORTER_OTLP_HEADERS)
+  [--json]            one JSON object on stdout: {dir, url, files: [{file, language, problem}], frameworks:
+                      [{framework, package, versionSpec, file}], setups: [{id, title, language, tested, testedNote,
+                      install, env: [{name, value}], code, codeLanguage, notes, source, docs}], notes, check}
+Exit code: 0 printed; 2 wrong flags, or --dir is not a folder.";
 
 /// How often the key file is read again.
 const KEYS_RELOAD: Duration = Duration::from_secs(2);
@@ -188,11 +227,16 @@ fn span(s: &str) -> Result<Duration, String> {
 /// `(flag, value)` pairs, from `--flag value` or `--flag=value`. `-h`/`--help` prints the usage and exits;
 /// `-V`/`--version` the version.
 fn flags(args: impl Iterator<Item = String>) -> Result<Vec<(String, String)>, String> {
+    flags_of(args, &SWITCHES, USAGE)
+}
+
+/// As `flags`, with the flags that take no value and the usage of a subcommand.
+fn flags_of(args: impl Iterator<Item = String>, switches: &[&str], usage: &str) -> Result<Vec<(String, String)>, String> {
     let mut it = args;
     let mut out = Vec::new();
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
-            println!("{USAGE}");
+            println!("{usage}");
             std::process::exit(0);
         }
         if arg == "-V" || arg == "--version" {
@@ -201,7 +245,7 @@ fn flags(args: impl Iterator<Item = String>) -> Result<Vec<(String, String)>, St
         }
         out.push(match arg.split_once('=') {
             Some((f, v)) => (f.to_owned(), v.to_owned()),
-            None if SWITCHES.contains(&arg.as_str()) => (arg, "true".to_owned()),
+            None if switches.contains(&arg.as_str()) => (arg, "true".to_owned()),
             None => {
                 let v = it.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 (arg, v)
@@ -342,6 +386,75 @@ fn mask_test(args: impl Iterator<Item = String>) -> Result<(), String> {
     print!("{}", mask.text(&text));
     eprintln!("{}", serde_json::to_string(&mask.counts()).expect("counts"));
     Ok(())
+}
+
+/// `magpie-server doctor`: the options, and `--json`.
+fn doctor_args(args: impl Iterator<Item = String>) -> Result<(doctor::Options, bool), String> {
+    let mut o = doctor::Options { url: doctor::DEFAULT_URL.into(), key: None, read_key: None, tenant: None, ca: None, wait: Duration::from_secs(10) };
+    let (mut json, mut key_file, mut read_key_file) = (false, None, None);
+    for (flag, value) in flags_of(args, &["--json"], DOCTOR_USAGE)? {
+        let bad = |e: &dyn std::fmt::Display| format!("doctor: {flag} {value:?}: {e}");
+        match flag.as_str() {
+            "--url" => o.url = doctor::url(&value).map_err(|e| format!("doctor: {e}"))?,
+            "--key-file" => key_file = Some(PathBuf::from(&value)),
+            "--read-key-file" => read_key_file = Some(PathBuf::from(&value)),
+            "--tenant" => {
+                magpie_server::tenants::check_id(&value).map_err(|e| bad(&e))?;
+                o.tenant = Some(value);
+            }
+            "--ca" => o.ca = Some(PathBuf::from(&value)),
+            "--wait" => o.wait = span(&value).map_err(|e| bad(&e))?,
+            "--json" => json = value == "true",
+            "--key" | "--read-key" => {
+                return Err(format!(
+                    "doctor: there is no {flag}: a key on the command line is seen in `ps` and kept in the shell's history. Set MAGPIE_KEY (MAGPIE_READ_KEY), or give --key-file <file> (--read-key-file)"
+                ))
+            }
+            _ => return Err(format!("doctor: unknown flag {flag}")),
+        }
+    }
+    o.key = doctor::key(key_file.as_deref(), "MAGPIE_KEY").map_err(|e| format!("doctor: --key-file {e}"))?;
+    o.read_key = doctor::key(read_key_file.as_deref(), "MAGPIE_READ_KEY").map_err(|e| format!("doctor: --read-key-file {e}"))?;
+    Ok((o, json))
+}
+
+/// `magpie-server doctor`: the report on stdout. Exit 0: every check passed; 1: one failed; 2: wrong flags.
+async fn doctor_cmd(o: doctor::Options, json: bool) -> ExitCode {
+    match doctor::run(&o).await {
+        Ok(r) => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r).expect("report"));
+            } else {
+                print!("{}", doctor::human(&r));
+            }
+            if r.ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => {
+            eprintln!("magpie-server: doctor: {e}\nRun `magpie-server doctor --help` for every flag.");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `magpie-server setup`: the options, and `--json`.
+fn setup_args(args: impl Iterator<Item = String>) -> Result<(setup::Options, bool), String> {
+    let mut o = setup::Options { dir: PathBuf::from("."), url: doctor::DEFAULT_URL.into(), keys: false };
+    let mut json = false;
+    for (flag, value) in flags_of(args, &["--json"], SETUP_USAGE)? {
+        match flag.as_str() {
+            "--dir" => o.dir = PathBuf::from(&value),
+            "--url" => o.url = doctor::url(&value).map_err(|e| format!("setup: {e}"))?,
+            "--auth" if value == "keys" => o.keys = true,
+            "--auth" => return Err(format!("setup: --auth {value:?}: must be keys (a server with --auth keys)")),
+            "--json" => json = value == "true",
+            _ => return Err(format!("setup: unknown flag {flag}")),
+        }
+    }
+    Ok((o, json))
 }
 
 /// 1234567 -> "1,234,567".
@@ -649,6 +762,33 @@ async fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("magpie-server: {e}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    if std::env::args().nth(1).as_deref() == Some("doctor") {
+        return match doctor_args(std::env::args().skip(2)) {
+            Ok((o, json)) => doctor_cmd(o, json).await,
+            Err(e) => {
+                eprintln!("magpie-server: {e}\nRun `magpie-server doctor --help` for every flag.");
+                ExitCode::from(2)
+            }
+        };
+    }
+    if std::env::args().nth(1).as_deref() == Some("setup") {
+        // Nothing is written and nothing is sent: the report only.
+        let report = setup_args(std::env::args().skip(2)).and_then(|(o, json)| Ok((setup::run(&o).map_err(|e| format!("setup: {e}"))?, json)));
+        return match report {
+            Ok((r, json)) => {
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&r).expect("report"));
+                } else {
+                    print!("{}", setup::human(&r));
+                }
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("magpie-server: {e}\nRun `magpie-server setup --help` for every flag.");
                 ExitCode::from(2)
             }
         };

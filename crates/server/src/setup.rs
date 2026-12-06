@@ -1,0 +1,545 @@
+//! `magpie-server setup`: looks at the files of a project folder (`package.json`, `pyproject.toml`,
+//! `requirements.txt`, `Cargo.toml`), finds the language and the agent framework, and PRINTS how the app sends its
+//! traces to Magpie: the install line, the environment variables and the code. It never writes a file and never
+//! connects to anything.
+//!
+//! Every setup is copied from the docs, with what the docs say about its test: `crates/server/README.md`, "From an
+//! agent framework", and `docs/guide/opentelemetry.md`, "Point your app at Magpie". `every_setup_is_in_the_docs`
+//! checks that each is still there word for word: change a setup in the docs first (after a run of it), then here.
+
+use std::path::Path;
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::doctor::DEFAULT_URL;
+
+const README: &str = "crates/server/README.md, \"From an agent framework\"";
+const GUIDE: &str = "docs/guide/opentelemetry.md, \"Point your app at Magpie\"";
+
+/// One setup of the docs.
+struct Recipe {
+    id: &'static str,
+    title: &'static str,
+    language: &'static str,
+    tested: bool,
+    /// What the docs say about its test, word for word.
+    tested_note: &'static str,
+    install: Option<&'static str>,
+    /// On one `export` line, as in the docs.
+    env: &'static [(&'static str, &'static str)],
+    /// The language of the code block, and the code.
+    code: Option<(&'static str, &'static str)>,
+    notes: &'static [&'static str],
+    source: &'static str,
+    /// The project's own page about it.
+    docs: Option<&'static str>,
+}
+
+const OPENAI_AGENTS: Recipe = Recipe {
+    id: "openai-agents",
+    title: "OpenAI Agents SDK (Python)",
+    language: "python",
+    tested: false,
+    tested_note: "Not tested.",
+    install: Some("pip install openai-agents openinference-instrumentation-openai-agents opentelemetry-sdk opentelemetry-exporter-otlp"),
+    env: &[],
+    code: Some((
+        "python",
+        r#"from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from openinference.instrumentation.openai_agents import OpenAIAgentsInstrumentor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter("http://127.0.0.1:4318/v1/traces")))
+OpenAIAgentsInstrumentor().instrument(tracer_provider=provider)
+# ... then run your agents as usual"#,
+    )),
+    notes: &["It writes OpenInference attributes (`openinference.span.kind`, `input.value`, `output.value`, `llm.model_name`)."],
+    source: README,
+    docs: Some("https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai-agents"),
+};
+
+const VERCEL_AI: Recipe = Recipe {
+    id: "vercel-ai-sdk",
+    title: "Vercel AI SDK",
+    language: "javascript",
+    tested: true,
+    tested_note: "Tested with this code as it is and the SDK's `MockLanguageModelV4` (`ai` 7.0.188, `@ai-sdk/otel` 1.0.188, `@opentelemetry/sdk-node` 0.302.0): a `generateText` run is found by a word of its prompt.",
+    install: Some("npm install ai @ai-sdk/otel @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto"),
+    env: &[("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")],
+    code: Some((
+        "js",
+        r#"import { NodeSDK } from '@opentelemetry/sdk-node'
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
+import { registerTelemetry } from 'ai'
+import { OpenTelemetry } from '@ai-sdk/otel'
+
+new NodeSDK({ traceExporter: new OTLPTraceExporter() }).start()   // reads OTEL_EXPORTER_OTLP_ENDPOINT
+registerTelemetry(new OpenTelemetry())
+// ... then generateText / streamText as usual"#,
+    )),
+    notes: &[
+        "Call `await sdk.shutdown()` before a short script ends, or its spans are not sent.",
+        "With AI SDK 5 (the version of `ai` in package.json): no `registerTelemetry`; it used `experimental_telemetry: { isEnabled: true }` on each call instead (https://ai-sdk.dev/v5/docs/ai-sdk-core/telemetry). Magpie reads its `ai.*` names too.",
+        "Next.js: the AI SDK docs name `@vercel/otel` in `instrumentation.ts` in place of the Node SDK (not tested here).",
+    ],
+    source: README,
+    docs: Some("https://ai-sdk.dev/docs/ai-sdk-core/telemetry"),
+};
+
+const LANGCHAIN: Recipe = Recipe {
+    id: "langchain",
+    title: "LangChain and LangGraph (Python)",
+    language: "python",
+    tested: true,
+    tested_note: "Tested with the LangSmith way, this code as it is and LangChain's `FakeListChatModel` in a prompt-and-model chain (`langsmith` 0.14.17, `langchain` 1.4.10, `langchain-core` 1.7.7): the run is found by a word of its prompt, with the chain's input and output as text.",
+    install: Some(r#"pip install "langsmith[otel]" langchain"#),
+    env: &[("LANGSMITH_OTEL_ENABLED", "true"), ("LANGSMITH_TRACING", "true"), ("LANGSMITH_OTEL_ONLY", "true")],
+    code: Some((
+        "python",
+        r#"from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint="http://127.0.0.1:4318/v1/traces")))
+trace.set_tracer_provider(provider)
+# ... then run your chains and graphs as usual"#,
+    )),
+    notes: &["`LANGSMITH_OTEL_ONLY=true` sends to your endpoint only, not to LangSmith.", "Call `provider.force_flush()` before a short script ends."],
+    source: README,
+    docs: Some("https://docs.langchain.com/langsmith/trace-with-opentelemetry"),
+};
+
+const MASTRA: Recipe = Recipe {
+    id: "mastra",
+    title: "Mastra",
+    language: "javascript",
+    tested: false,
+    tested_note: "Not tested.",
+    install: Some("npm install @mastra/observability @mastra/otel-exporter @opentelemetry/exporter-trace-otlp-proto"),
+    env: &[],
+    code: Some((
+        "ts",
+        r#"import { Mastra } from '@mastra/core'
+import { Observability } from '@mastra/observability'
+import { OtelExporter } from '@mastra/otel-exporter'
+
+export const mastra = new Mastra({
+  // ... your agents
+  observability: new Observability({
+    configs: { default: { serviceName: 'my-agent', exporters: [
+      new OtelExporter({ provider: { custom: { endpoint: 'http://127.0.0.1:4318/v1/traces', protocol: 'http/protobuf' } } }),
+    ] } },
+  }),
+})"#,
+    )),
+    notes: &[],
+    source: README,
+    docs: Some("https://mastra.ai/docs/observability/tracing/exporters/otel"),
+};
+
+/// Any app with an OpenTelemetry SDK: only the environment.
+const PLAIN: Recipe = Recipe {
+    id: "opentelemetry",
+    title: "OpenTelemetry SDK",
+    language: "any",
+    tested: true,
+    // Not the words of the docs: two facts of the guide, which `every_setup_is_in_the_docs` checks there.
+    tested_note: "Run: the Python app of docs/guide/opentelemetry.md (\"An example: an app in Python\") sends with OTEL_EXPORTER_OTLP_ENDPOINT, and the OpenTelemetry JS exporters (protobuf, JSON and gRPC) are tested with the key and CA variables (crates/server/e2e/).",
+    install: None,
+    env: &[("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318"), ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")],
+    code: None,
+    notes: &["Most OpenTelemetry SDKs read these environment variables. No code change is needed. The app needs an OpenTelemetry SDK with an OTLP exporter, or a library that sends OpenTelemetry spans."],
+    source: GUIDE,
+    docs: Some("https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/"),
+};
+
+/// Every setup, in the order of the README.
+const RECIPES: [&Recipe; 5] = [&OPENAI_AGENTS, &VERCEL_AI, &LANGCHAIN, &MASTRA, &PLAIN];
+
+/// With `--auth keys`: the key in a header. With an https address: the CA of the server's certificate.
+const KEY_ENV: (&str, &str) = ("OTEL_EXPORTER_OTLP_HEADERS", "authorization=Bearer%20mgp_...");
+const CA_ENV: (&str, &str) = ("OTEL_EXPORTER_OTLP_CERTIFICATE", "ca.pem");
+const KEY_NOTE: &str = "With API keys, add the header to each exporter (`authorization: Bearer mgp_...`), or set `OTEL_EXPORTER_OTLP_HEADERS=\"authorization=Bearer%20mgp_...\"`. mgp_...: a key with the write right (make one where the server runs: magpie-server keygen --rights write >> keys.jsonl). The check line runs the doctor, which also reads its test span back: its MAGPIE_KEY needs read,write (keygen --rights read,write), or give a key with read in MAGPIE_READ_KEY.";
+const CA_NOTE: &str = "OTEL_EXPORTER_OTLP_CERTIFICATE: the CA that signed the server's certificate; not needed for a certificate of a public CA.";
+
+pub struct Options {
+    pub dir: std::path::PathBuf,
+    /// The OTLP/HTTP address of the server, as `doctor::url` makes it.
+    pub url: String,
+    /// The server has `--auth keys`.
+    pub keys: bool,
+}
+
+/// A file of the folder that names a language.
+#[derive(Debug, Serialize)]
+pub struct FileFound {
+    pub file: &'static str,
+    pub language: &'static str,
+    /// The file could not be read as it should: why. The setup goes on without its packages.
+    pub problem: Option<String>,
+}
+
+/// A package of the project that names a framework.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FrameworkFound {
+    pub framework: &'static str,
+    pub package: String,
+    /// What the file asks for (`^7.0.0`, `>=1.0`), as written. Empty: no version.
+    pub version_spec: String,
+    pub file: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Env {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Setup {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub language: &'static str,
+    pub tested: bool,
+    pub tested_note: &'static str,
+    pub install: Option<String>,
+    pub env: Vec<Env>,
+    pub code: Option<String>,
+    pub code_language: Option<&'static str>,
+    pub notes: Vec<String>,
+    pub source: &'static str,
+    pub docs: Option<&'static str>,
+}
+
+/// The answer of the command; `--json` prints it as it is.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    pub dir: String,
+    pub url: String,
+    pub files: Vec<FileFound>,
+    pub frameworks: Vec<FrameworkFound>,
+    pub setups: Vec<Setup>,
+    pub notes: Vec<String>,
+    /// The command that checks the server after the setup.
+    pub check: String,
+}
+
+/// A package name as PEP 503 compares them: lower case, and each run of `-`, `_` and `.` is one `-`.
+fn normalize(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if matches!(c, '-' | '_' | '.') {
+            if !out.ends_with('-') {
+                out.push('-');
+            }
+        } else {
+            out.push(c.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+/// The package name at the start of a requirement (`langchain[openai]>=1.0` -> `langchain`, `[openai]>=1.0`).
+fn requirement(s: &str) -> Option<(String, String)> {
+    let s = s.trim();
+    let end = s.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))).unwrap_or(s.len());
+    let name = &s[..end];
+    name.starts_with(|c: char| c.is_ascii_alphanumeric()).then(|| (normalize(name), s[end..].trim().to_owned()))
+}
+
+/// `requirements.txt`: the name at the start of each line (no comments, no option lines such as `-r`).
+fn requirements_txt(text: &str) -> Vec<(String, String)> {
+    text.lines().filter_map(|l| requirement(l.split('#').next().unwrap_or(""))).collect()
+}
+
+/// `pyproject.toml`, without a TOML reader: each quoted string (`"langchain>=1.0"` in `[project] dependencies`) and
+/// each key of a `key = value` line (`langchain = "^1.0"` in `[tool.poetry.dependencies]`) as a requirement. Only
+/// the names of known frameworks are looked at, so the other strings do no harm; the line `name = ...` is the
+/// project's own name and is left out.
+fn pyproject_toml(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('#') || line.starts_with('[') && !line.contains('"') && !line.contains('\'') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            let key = key.trim().trim_matches(['"', '\'']);
+            if key == "name" {
+                continue;
+            }
+            if key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) && !key.is_empty() {
+                out.push((normalize(key), value.trim().to_owned()));
+            }
+        }
+        for (i, part) in line.split(['"', '\'']).enumerate() {
+            if i % 2 == 1 {
+                out.extend(requirement(part));
+            }
+        }
+    }
+    out
+}
+
+/// The framework of a Python package.
+fn python_framework(name: &str) -> Option<&'static Recipe> {
+    match name {
+        "openai-agents" => Some(&OPENAI_AGENTS),
+        "langchain" | "langgraph" | "langsmith" => Some(&LANGCHAIN),
+        n if n.starts_with("langchain-") || n.starts_with("langgraph-") => Some(&LANGCHAIN),
+        _ => None,
+    }
+}
+
+/// The framework of an npm package.
+fn node_framework(name: &str) -> Option<&'static Recipe> {
+    match name {
+        "ai" => Some(&VERCEL_AI),
+        n if n.starts_with("@mastra/") => Some(&MASTRA),
+        _ => None,
+    }
+}
+
+/// `package.json`: the names in `dependencies`, `devDependencies`, `peerDependencies` and `optionalDependencies`.
+fn package_json(text: &str) -> Result<Vec<(String, String)>, String> {
+    let v = magpiedb::internals::plain_json(text).map_err(|e| format!("not valid JSON: {e}"))?;
+    let mut out = Vec::new();
+    for field in ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] {
+        if let Some(deps) = v.get(field).and_then(Value::as_object) {
+            out.extend(deps.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_owned())));
+        }
+    }
+    Ok(out)
+}
+
+/// A file of the folder, if it is there. Err: it is there and cannot be read.
+fn read(dir: &Path, name: &str) -> Option<Result<String, String>> {
+    let path = dir.join(name);
+    path.is_file().then(|| std::fs::read_to_string(&path).map_err(|e| e.to_string()))
+}
+
+/// Looks at the folder and makes the report. Err: the folder cannot be read.
+pub fn run(o: &Options) -> Result<Report, String> {
+    if !o.dir.is_dir() {
+        return Err(format!("--dir {}: not a folder", o.dir.display()));
+    }
+    let dir = std::fs::canonicalize(&o.dir).map_err(|e| format!("--dir {}: {e}", o.dir.display()))?;
+    let mut files = Vec::new();
+    let mut frameworks: Vec<FrameworkFound> = Vec::new();
+    let mut found = |file: &'static str, packages: Vec<(String, String)>, framework: fn(&str) -> Option<&'static Recipe>| {
+        for (name, spec) in packages {
+            if let Some(r) = framework(&name) {
+                if !frameworks.iter().any(|f| f.framework == r.id && f.package == name) {
+                    frameworks.push(FrameworkFound { framework: r.id, package: name, version_spec: spec, file });
+                }
+            }
+        }
+    };
+    let mut languages = Vec::new();
+    let mut look = |file: &'static str, language: &'static str, parse: fn(&str) -> Result<Vec<(String, String)>, String>, framework: fn(&str) -> Option<&'static Recipe>| {
+        let Some(text) = read(&dir, file) else { return };
+        if !languages.contains(&language) {
+            languages.push(language);
+        }
+        match text.and_then(|t| parse(&t)) {
+            Ok(packages) => {
+                found(file, packages, framework);
+                files.push(FileFound { file, language, problem: None });
+            }
+            Err(e) => files.push(FileFound { file, language, problem: Some(e) }),
+        }
+    };
+    look("package.json", "javascript", package_json, node_framework);
+    look("pyproject.toml", "python", |t| Ok(pyproject_toml(t)), python_framework);
+    look("requirements.txt", "python", |t| Ok(requirements_txt(t)), python_framework);
+    look("Cargo.toml", "rust", |_| Ok(Vec::new()), |_| None);
+
+    let mut setups = Vec::new();
+    for r in RECIPES {
+        if frameworks.iter().any(|f| f.framework == r.id) {
+            setups.push(setup(r, r.language, o));
+        }
+    }
+    // A language with no known framework: the plain OpenTelemetry setup, once.
+    let plain: Vec<&str> = languages.iter().copied().filter(|l| !setups.iter().any(|s| s.language == *l)).collect();
+    if languages.is_empty() || !plain.is_empty() {
+        let language = if plain.len() == 1 { plain[0] } else { "any" };
+        let mut s = setup(&PLAIN, language, o);
+        if plain.contains(&"python") {
+            s.notes.push("A whole app in Python that sends to Magpie this way, run with every answer checked: docs/guide/opentelemetry.md, \"An example: an app in Python\".".into());
+        }
+        if plain.contains(&"javascript") {
+            s.notes.push("The tested JavaScript code: crates/server/e2e/run.mjs (the OpenTelemetry JS SDK, with the protobuf, JSON and gRPC exporters).".into());
+        }
+        if plain.contains(&"rust") {
+            s.notes.push("Rust: no setup of the OpenTelemetry SDK for Rust is tested with Magpie. Or use the library magpiedb in your app, with no server: docs/guide/quick-start.md, \"5. Or: the library in your app\".".into());
+        }
+        setups.push(s);
+    }
+    let mut notes = Vec::new();
+    if files.is_empty() {
+        notes.push(format!("No package.json, pyproject.toml, requirements.txt or Cargo.toml in {}: the plain OpenTelemetry setup. Only this folder is read, not its sub-folders: give --dir the folder of the app.", dir.display()));
+    }
+    if setups.iter().filter(|s| s.id != PLAIN.id).count() > 1 {
+        notes.push("More than one framework was found: use the setup of the one that runs your agents.".into());
+    }
+    if o.keys {
+        notes.push(KEY_NOTE.into());
+    }
+    if o.url.starts_with("https://") {
+        notes.push(CA_NOTE.into());
+    }
+    let check = if o.keys { format!("MAGPIE_KEY=mgp_... magpie-server doctor --url {}", o.url) } else { format!("magpie-server doctor --url {}", o.url) };
+    let check = if o.url.starts_with("https://") { format!("{check} --ca ca.pem") } else { check };
+    Ok(Report { dir: dir.display().to_string(), url: o.url.clone(), files, frameworks, setups, notes, check })
+}
+
+/// A recipe for the address of `o`, with the key and CA variables it needs.
+fn setup(r: &Recipe, language: &'static str, o: &Options) -> Setup {
+    let at = |s: &str| s.replace(DEFAULT_URL, &o.url);
+    let mut env: Vec<Env> = r.env.iter().map(|(n, v)| Env { name: (*n).into(), value: at(v) }).collect();
+    if o.keys {
+        env.push(Env { name: KEY_ENV.0.into(), value: KEY_ENV.1.into() });
+    }
+    if o.url.starts_with("https://") {
+        env.push(Env { name: CA_ENV.0.into(), value: CA_ENV.1.into() });
+    }
+    Setup {
+        id: r.id,
+        title: r.title,
+        language,
+        tested: r.tested,
+        tested_note: r.tested_note,
+        install: r.install.map(str::to_owned),
+        env,
+        code: r.code.map(|(_, c)| at(c)),
+        code_language: r.code.map(|(l, _)| l),
+        notes: r.notes.iter().map(|n| (*n).to_owned()).collect(),
+        source: r.source,
+        docs: r.docs,
+    }
+}
+
+/// `NAME=value` for a shell: the value in double quotes when it has more than letters, digits and `_./:-`.
+fn assign(name: &str, value: &str) -> String {
+    if value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | ':' | '-')) {
+        format!("{name}={value}")
+    } else {
+        format!("{name}=\"{value}\"")
+    }
+}
+
+fn language_name(l: &str) -> &str {
+    match l {
+        "javascript" => "JavaScript or TypeScript",
+        "python" => "Python",
+        "rust" => "Rust",
+        _ => "any language",
+    }
+}
+
+/// The report in short lines, for a person.
+pub fn human(r: &Report) -> String {
+    let mut out = format!("magpie-server setup: {} (this command only prints; it changes no file)\n", r.dir);
+    if r.files.is_empty() {
+        out.push_str("Found: no project file.\n");
+    }
+    for f in &r.files {
+        let problem = f.problem.as_ref().map_or(String::new(), |p| format!(" (cannot read it: {p})"));
+        let named: Vec<String> = r.frameworks.iter().filter(|x| x.file == f.file).map(|x| format!("{} {}", x.package, x.version_spec).trim_end().to_owned()).collect();
+        let named = if named.is_empty() { String::new() } else { format!(": {}", named.join(", ")) };
+        out.push_str(&format!("Found: {} ({}){named}{problem}\n", f.file, language_name(f.language)));
+    }
+    for s in &r.setups {
+        let tested = if s.tested { "tested" } else { "NOT tested" };
+        out.push_str(&format!("\n== {} ({}; {tested}) ==\n", s.title, language_name(s.language)));
+        out.push_str(&format!("{}\n", s.tested_note));
+        if let Some(i) = &s.install {
+            out.push_str(&format!("Install:\n  {i}\n"));
+        }
+        // The variables of the docs on one line, as there; the ones for keys and TLS each on a line of its own.
+        let (own, extra): (Vec<&Env>, Vec<&Env>) = s.env.iter().partition(|e| e.name != KEY_ENV.0 && e.name != CA_ENV.0);
+        if !s.env.is_empty() {
+            out.push_str("Environment:\n");
+            if !own.is_empty() {
+                out.push_str(&format!("  export {}\n", own.iter().map(|e| assign(&e.name, &e.value)).collect::<Vec<_>>().join(" ")));
+            }
+            for e in extra {
+                out.push_str(&format!("  export {}\n", assign(&e.name, &e.value)));
+            }
+        }
+        if let (Some(code), Some(l)) = (&s.code, s.code_language) {
+            out.push_str(&format!("Code ({l}):\n{code}\n"));
+        }
+        for n in &s.notes {
+            out.push_str(&format!("Note: {n}\n"));
+        }
+        out.push_str(&format!("From: {}{}\n", s.source, s.docs.map_or(String::new(), |d| format!("; {d}"))));
+    }
+    out.push('\n');
+    for n in &r.notes {
+        out.push_str(&format!("Note: {n}\n"));
+    }
+    out.push_str(&format!("Then check the server: {}\n", r.check));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each setup is in its doc word for word: the install line, the variables as one line, the code, the words
+    /// about its test and the link. A setup that is changed in the docs (after a run) must be changed here too.
+    #[test]
+    fn every_setup_is_in_the_docs() {
+        let readme = include_str!("../README.md");
+        let guide = include_str!("../../../docs/guide/opentelemetry.md");
+        // The two facts of the plain setup's note.
+        assert!(guide.contains("OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 .otel/bin/python agent.py"));
+        assert!(guide.contains("The OpenTelemetry JS exporters (protobuf, JSON and gRPC) are tested this way, with a key and TLS (`crates/server/e2e/`)."));
+        for r in RECIPES {
+            let doc = if r.source == README { readme } else { guide };
+            let mut parts: Vec<String> = if r.source == README { vec![r.tested_note.to_owned()] } else { Vec::new() };
+            parts.extend(r.install.map(str::to_owned));
+            parts.extend(r.code.map(|(_, c)| c.to_owned()));
+            if !r.env.is_empty() {
+                parts.push(r.env.iter().map(|(n, v)| assign(n, v)).collect::<Vec<_>>().join(" "));
+            }
+            if let Some(d) = r.docs.filter(|_| r.source == README) {
+                parts.push(d.to_owned());
+            }
+            for p in parts {
+                assert!(doc.contains(&p), "{}: not in {}: {p}", r.id, r.source);
+            }
+        }
+        for (n, v) in [KEY_ENV, CA_ENV] {
+            assert!(guide.contains(&assign(n, v)), "{n}");
+        }
+        assert!(readme.contains(KEY_NOTE.split(" mgp_...: ").next().unwrap()), "the key note");
+    }
+
+    #[test]
+    fn python_requirements_are_found_by_name() {
+        let req = "# tools\nlangchain-openai>=0.3  # the model\n-r other.txt\nOpenAI_Agents==0.4\n\nrequests\n";
+        let names: Vec<String> = requirements_txt(req).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["langchain-openai", "openai-agents", "requests"]);
+        let pyproject = "[project]\nname = \"langchain-demo\"\ndependencies = [\n  \"langgraph>=1.0\",\n  'httpx',\n]\n[tool.poetry.dependencies]\nopenai-agents = \"^0.4\"\n";
+        let names: Vec<String> = pyproject_toml(pyproject).into_iter().map(|(n, _)| n).collect();
+        assert!(names.contains(&"langgraph".into()) && names.contains(&"openai-agents".into()) && names.contains(&"httpx".into()), "{names:?}");
+        assert!(!names.contains(&"langchain-demo".into()), "the project's own name: {names:?}");
+    }
+
+    #[test]
+    fn shell_values_are_quoted_as_in_the_docs() {
+        assert_eq!(assign("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318"), "OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318");
+        assert_eq!(assign(KEY_ENV.0, KEY_ENV.1), "OTEL_EXPORTER_OTLP_HEADERS=\"authorization=Bearer%20mgp_...\"");
+    }
+}

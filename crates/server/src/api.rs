@@ -46,6 +46,7 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/purge", post(purge_deleted))
         .route("/v1/storage", get(storage))
         .route("/v1/mask", get(mask_counts))
+        .route("/v1/version", get(version))
 }
 
 pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) String);
@@ -309,6 +310,12 @@ async fn mask_counts(State(srv): State<Server>, h: HeaderMap) -> Reply<Value> {
     let mut out = serde_json::to_value(counts.clone().unwrap_or_default()).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     out["enabled"] = counts.is_some().into();
     Ok(Json(out))
+}
+
+/// `GET /v1/version`: the build of the server, as `--version` prints it. `magpie-server doctor` compares it with its
+/// own. No store is opened: a tenant is not needed.
+async fn version() -> Json<Value> {
+    Json(crate::version_json())
 }
 
 /// Scores are writes: they take a place before their body is read, as OTLP exports do (D263).

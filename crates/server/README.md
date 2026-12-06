@@ -6,7 +6,7 @@ Why: a store has one writer. When many app instances send traces, this server is
 
 ## Use it in 5 minutes
 
-Build, start, send a trace and ask questions: [`docs/guide/quick-start.md`](../../docs/guide/quick-start.md). How to send from an app or a framework: [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md) and the section "From an agent framework" below. A whole demo on sample data in one command: `scripts/demo.sh` (`docs/DEMO.md`). In a container: section "Docker". This file is the reference of every flag and route.
+Build, start, send a trace and ask questions: [`docs/guide/quick-start.md`](../../docs/guide/quick-start.md). How to send from an app or a framework: [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md) and the section "From an agent framework" below. A whole demo on sample data in one command: `scripts/demo.sh` (`docs/DEMO.md`). In a container: section "Docker". From the terminal, `magpie-server setup` prints the setup for the app in a folder and `magpie-server doctor` checks a running server (section "Check and set up from the terminal"). This file is the reference of every flag and route.
 
 ## Run it
 
@@ -177,6 +177,71 @@ OTLP behavior:
 - With API keys: no key or an unknown one: `401` (gRPC `UNAUTHENTICATED`); a key without the `write` right, or an `x-magpie-tenant` that is not the key's tenant: `403` (gRPC `PERMISSION_DENIED`). OTLP clients do not retry these.
 - Spans are written with `upsert`: a batch that arrives twice (a retry) is stored once.
 
+## Check and set up from the terminal
+
+Two commands, for a person or a coding agent: `doctor` checks a running server, `setup` prints how an app sends its traces. Both print short lines, or one JSON object with `--json`, on stdout. Each has its own `--help`. A wrong flag: the reason on stderr and exit code 2. They follow the guidelines of [clig.dev](https://clig.dev/): results on stdout, an exit code that is not 0 on a failure, `--json` for programs, no secret in a flag.
+
+### `magpie-server doctor`
+
+```sh
+magpie-server doctor                                    # the server at http://127.0.0.1:4318
+MAGPIE_KEY=mgp_... magpie-server doctor --url https://magpie-host:4318 --ca ca.pem --json
+```
+
+```text
+magpie-server doctor 0.1.0: http://127.0.0.1:4318
+PASS  server   it answers, and its store does not refuse writes (GET /healthz: ok)
+PASS  auth     the server takes requests with no API key
+PASS  version  0.1.0, the same as this doctor (store format 14, GenAI mapping v2)
+PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace b564193805658d50496957d2c43bc3f0
+PASS  query    the test span is found by its word, 0.6 s after it was sent
+All 5 checks passed.
+The test span stays in the store (trace b564193805658d50496957d2c43bc3f0, service magpie-doctor). To delete it:
+  curl -s 'http://127.0.0.1:4318/v1/traces/delete' -H 'content-type: application/json' -d '{"traceIds":["b564193805658d50496957d2c43bc3f0"]}'
+```
+
+| check | passes when |
+|---|---|
+| `server` | `GET /healthz` answers `ok`: the server answers, and its store does not refuse writes (a nearly full disk: `503`). A read-only server on a bucket says `ok` too; its `send` fails with `405` |
+| `auth` | the server needs no API key, or it takes the key given (`GET /v1/version` without and with the key) |
+| `version` | `GET /v1/version` names the same version as the doctor |
+| `send` | the server takes ONE test span over OTLP/HTTP with protobuf (the default of the SDKs), and refuses none |
+| `query` | `POST /v1/search` finds the test span by a new random word of its input, within `--wait` (default `10s`) |
+
+- **It changes nothing but the test span**: one span of a new trace, service `magpie-doctor`, input `magpie-server doctor test span magpiedoctor<12 random letters>`. The output gives the request that deletes it (`POST /v1/traces/delete` with its trace id), also as a curl command.
+- A failed check has a `fix` line: what to do. A check that cannot run after a failed one is `skip`: with no answer, all the others; with no read right, `version` and `query`.
+- The key and the test span go only to magpie-server: when `GET /v1/version` is missing (`404`) or does not answer as magpie-server does, `send` and `query` are `skip`. A server that refuses the key (`401`, `403`) still gets the test span, so that `send` says what the key may do.
+- Exit code: `0` every check passed, `1` a check failed, `2` wrong flags (or a `--ca` file that cannot be read).
+- The key: the variable `MAGPIE_KEY`, or `--key-file <file>` (a file with the key, not the server's `--keys-file`). For an app key with only `write`, give a key with `read` in `MAGPIE_READ_KEY` or `--read-key-file`. There is no `--key`: a key on the command line is seen in `ps` and kept in the shell's history. The output never shows a key; the delete command names `$MAGPIE_KEY` or `$(cat '<file>')`.
+- `--tenant <id>` sends `x-magpie-tenant` (a server with `--tenants-dir --auth trusted-header`). With API keys, leave it out: the tenant comes from the key, and another tenant is refused (`403`). `--ca <pem>`: for TLS with a private CA; then only that CA is trusted, as with `OTEL_EXPORTER_OTLP_CERTIFICATE`. Without it, the system's roots.
+- `--url` takes the value of `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` too (`/v1/traces` is taken off). The doctor speaks OTLP/HTTP only: give the HTTP port (`4318`), not the gRPC port.
+- Proxies: a server on this machine (`localhost`, `127.0.0.0/8`, `::1`) gets the requests with no proxy. For another host the doctor uses `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`; when one is set and there is no answer, the `fix` line names it (never its value).
+- `--json` prints `{"ok", "url", "doctorVersion", "server", "checks", "testSpan"}`: `server` is the answer of `GET /v1/version` (or `null`), `checks` is always the five checks above in that order, each `{"name", "status", "message", "fix"}` with `status` `pass`, `fail` or `skip` and `fix` `null` unless it failed, and `testSpan` is `{"traceId", "spanId", "word", "service", "delete": {"method", "path", "body", "curl"}}` once the server took the span, else `null`.
+- Tested in `tests/doctor.rs` with the real binary: a server with no keys (the span is the only change, and the delete of the report deletes it), API keys (no key, a wrong key, a key with `write` only, the right key, a key from a file), tenants, TLS with and without `--ca`, a server that is down, and fake servers (another version; one that never finds the span; another program). Not tested: a read-only server on a bucket (`send` fails with `405` and says so) and a full disk (`server` and `send` fail with the server's reason).
+
+### `magpie-server setup`
+
+```sh
+magpie-server setup --dir ./my-app                      # the folder of the app (default: the current folder)
+magpie-server setup --dir ./my-app --url https://magpie-host:4318 --auth keys --json
+```
+
+It reads four files of the folder (not its sub-folders) and finds the language and the agent framework by the packages the project names:
+
+| file | framework, by its package |
+|---|---|
+| `package.json` (`dependencies`, `devDependencies`, `peerDependencies`, `optionalDependencies`) | Vercel AI SDK: `ai`. Mastra: `@mastra/...` |
+| `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...` |
+| `Cargo.toml` | none (the plain setup) |
+
+For each framework it finds, it prints the setup of "From an agent framework" above: the install line, the environment variables, the code, whether it was tested (the OpenAI Agents SDK and Mastra setups were not), and the link to the project's docs. A project with none of them (or no project file) gets the plain OpenTelemetry variables of [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md), with a pointer to the tested code of its language. It never writes a file and never connects to anything; exit code `0`, or `2` for wrong flags or a `--dir` that is not a folder.
+
+- `--url` goes into the variables and the code. `--auth keys` (the server has API keys) adds `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."`; an `https://` address adds `OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem`.
+- The end of the output is the doctor command that checks the server.
+- `--json` prints `{"dir", "url", "files": [{"file", "language", "problem"}], "frameworks": [{"framework", "package", "versionSpec", "file"}], "setups": [{"id", "title", "language", "tested", "testedNote", "install", "env": [{"name", "value"}], "code", "codeLanguage", "notes", "source", "docs"}], "notes", "check"}`. `id` is `openai-agents`, `vercel-ai-sdk`, `langchain`, `mastra` or `opentelemetry` (the plain setup).
+- The setups are copied from this README, word for word, and `src/setup.rs` `every_setup_is_in_the_docs` fails when the two differ. To change a setup: run the new one against Magpie, change it here, then in `src/setup.rs`.
+- Tested in `tests/setup.rs`: a folder for each framework, a plain Python, Rust, empty and broken project, `--url` and `--auth keys`; the folder is checked to be the same, byte for byte, after each run.
+
 ## Import old traces
 
 `magpie-server import` loads traces from files into a store (ANU-32, `src/import.rs`). It is for a company that moves to Magpie and wants its old traces too.
@@ -308,6 +373,7 @@ The routes that write (`POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/pu
 | `POST /v1/purge` | | `{"segmentsRewritten", "docsRewritten", "docsRemoved", "segmentsWithDeleted", "bytesBefore", "bytesAfter"}`. Takes the bytes of deleted data off the disk; see below |
 | `GET /v1/storage` | | Where the store is and how big: `{"mode": "local", "spans": n, "traces": n, "diskBytes": n}`, or with `--s3` the uploader's or the reader's state too (section "S3"). With tenants: the request's tenant's store |
 | `GET /v1/mask` | | `{"enabled", "rules": [{"name", "masked"}], "droppedAttributes"}`: what the mask policy replaced since the store opened. Counts only (section "Masking") |
+| `GET /v1/version` | | `{"name": "magpie-server", "version": "0.1.0", "storeFormat": 14, "genaiMapping": 2}`: the build, as `--version` prints it. With keys it needs the `read` right. `magpie-server doctor` reads it (section "Check and set up from the terminal") |
 | `GET /healthz` | | `200` `ok` while the server takes writes. `503` with one line of text while it refuses them: `writes are refused: the disk is nearly full` or `writes are refused: the store cannot write` (section "A full disk"). Queries can still answer then. A server that is read-only by its flags says `ok`. |
 
 - `filter` (all set fields must hold, on one span): `text`, `traceId`, `kind`, `model`, `userId`, `sessionId`, `name`, `service`, `environment`, `tag`, `hasError`, `from`, `to` (ms, `from <= startedAt < to`), `rootOnly`, `attributes`, and the tree fields `and`, `or`, `not`.

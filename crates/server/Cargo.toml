@@ -39,6 +39,9 @@ tokio-stream = { version = "0.1", default-features = false }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 # API keys: SHA-256 of a key, and random bytes for new keys. Already built for rustls.
 ring = "0.17"
+# `magpie-server doctor`: the HTTP client (src/doctor.rs). Already built with this feature for magpie-s3
+# (object_store "aws"), so it adds no crate and no feature to the build.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 # The tests write OTLP/JSON bodies with the serde code of the crate (and compare the server's reader with it).
@@ -50,6 +53,8 @@ tower = { version = "0.5", features = ["util"] }
 serde_json = { workspace = true, features = ["raw_value"] }
 # The fault proxy of the S3 tests (tests/s3.rs): a 503, a delay, an answer that is lost after the write happened.
 magpie-s3-fault = { path = "../s3-fault" }
+# A test folder with a random name, removed when the test ends (docs/agents/lessons.md). In Cargo.lock for tantivy.
+tempfile = "3"
 
 # The S3 tests start a MinIO and servers as processes, one test after another, and say SKIPPED when there is no
 # MinIO binary: they have their own `main`.
