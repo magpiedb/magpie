@@ -28,7 +28,10 @@ Or build it from this repo (stable Rust), then send a sample agent run from a se
 ```sh
 cargo build --release -p magpie-server
 target/release/magpie-server --dir ./traces
-scripts/send-trace.sh                 # in a second terminal
+```
+
+```sh
+scripts/send-trace.sh     # in a second terminal
 open http://127.0.0.1:4318/
 ```
 
