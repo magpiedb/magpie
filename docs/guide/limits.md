@@ -88,5 +88,5 @@ All on one laptop (Apple M5, 10 cores, 24 GB), with every answer checked against
 | Load of real text, one writer thread | 341,370 coding-agent spans in 9.8 s; 454,445 chat spans in 12.8 s | F19 |
 
 - One machine, one run per number unless the source says more. Runs from two sessions on this laptop differ by 10 to 20% (F21).
-- No race against another engine on the same data and settings has been run yet. So this guide makes no claim that Magpie is faster or smaller than another product. Measured comparisons, with their limits, are in `docs/FINDINGS.md` (for example F71 and F82 against Quickwit).
-- Known weak spots of the engine are listed in F21. With pieces on (off by default), a text search reads every span with a pointer and is slow until the fast search is built.
+- One race against 13 other engines has been run: the same data, the same 8 queries, one AWS machine, every answer checked (F105; the README section "Against 13 other engines"). Magpie wins some rows and loses others there: its bulk load is 3.5 to 4.6x slower than the fastest. This guide makes no other claim that Magpie is faster or smaller than another product.
+- Known weak spots of the engine are listed in F21 and, at 1 billion spans, in F106 (the load slows as the store grows; the top users by cost take 19 s). With pieces on (off by default), Q8 and Q4 are slower in the race (F105); every other result stays.
