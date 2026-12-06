@@ -472,7 +472,7 @@ fn direct_fix(e: &str, url: &str) -> String {
         "the server's TLS certificate is not trusted here: give --ca <the PEM file of the CA that signed it>".into()
     } else if https && (e.contains("invalidcontenttype") || e.contains("corrupt message") || e.contains("wrong version")) {
         "the server has no TLS: use http:// in --url".into()
-    } else if !https && (e.contains("closed") || e.contains("invalid http version") || e.contains("parse") || e.contains("unexpected message")) {
+    } else if !https && (e.contains("closed") || e.contains("invalid http version") || e.contains("parse") || e.contains("unexpected message") || e.contains("connection was not ready")) {
         "the answer is not HTTP/1.1: give the OTLP/HTTP port (default 4318; 4317 is gRPC), or, if the server uses TLS (--tls-cert), https:// (and --ca for a private CA)".into()
     } else if e.contains("timed out") || e.contains("timeout") {
         format!("no answer in {} s: check the address, and that no firewall is in the way", REQUEST_TIMEOUT.as_secs())
@@ -715,10 +715,15 @@ mod tests {
     #[test]
     fn the_grpc_port_by_mistake_gets_the_grpc_hint_on_linux_too() {
         let linux = "error sending request for url (http://127.0.0.1:37805/healthz): client error (SendRequest): received unexpected message from connection";
-        let fix = no_answer_fix(linux, "http://127.0.0.1:4317", &[]);
-        assert!(fix.contains("default 4318; 4317 is gRPC"), "{fix}");
-        // Over TLS the same words are not a gRPC port: the hint stays the general one.
-        assert!(!no_answer_fix(linux, "https://127.0.0.1:4317", &[]).contains("4317 is gRPC"));
+        // The same mistake, when the server's first HTTP/2 frame ends the connection before the request is sent
+        // (CI on Linux, run 47640463259 of 0bc96c5b): a race, so either error can come.
+        let not_ready = "error sending request for url (http://127.0.0.1:38705/healthz): client error (Canceled): operation was canceled: connection was not ready";
+        for error in [linux, not_ready] {
+            let fix = no_answer_fix(error, "http://127.0.0.1:4317", &[]);
+            assert!(fix.contains("default 4318; 4317 is gRPC"), "{error}: {fix}");
+            // Over TLS the same words are not a gRPC port: the hint stays the general one.
+            assert!(!no_answer_fix(error, "https://127.0.0.1:4317", &[]).contains("4317 is gRPC"));
+        }
     }
 
     #[test]
