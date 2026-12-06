@@ -551,7 +551,7 @@ const MARK: &str = "…[cut: ";
 const MARK_END: &str = " more characters]";
 
 /// Values that are never cut: an id or a cursor that was cut cannot be used, and the notes say what to do.
-const WHOLE: [&str; 8] = ["traceId", "spanId", "parentSpanId", "sessionId", "userId", "nextCursor", "note", "cut"];
+const WHOLE: [&str; 11] = ["traceId", "spanId", "parentSpanId", "rootSpanId", "sessionId", "userId", "authorId", "evalId", "nextCursor", "note", "cut"];
 
 /// `s` as its text and the count of the mark at its end (0: no mark).
 fn unmark(s: &str) -> (&str, usize) {
@@ -570,6 +570,17 @@ fn cut(s: &str, n: usize) -> Option<String> {
     let end = text.char_indices().nth(n).map(|(i, _)| i)?;
     let more = text[end..].chars().count() + before;
     Some(format!("{}{MARK}{more}{MARK_END}", &text[..end]))
+}
+
+/// The characters of `s` in JSON text, without its quotes.
+fn json_len(s: &str) -> usize {
+    s.chars().map(json_chars).sum()
+}
+
+/// `cut(s, n)` when that makes `s` shorter in JSON text, else None: a text only a little longer than `n` stays whole,
+/// because its mark would make it longer. So an answer never grows when `n` gets smaller.
+fn shorten(s: &str, n: usize) -> Option<String> {
+    cut(s, n).filter(|c| json_len(c) < json_len(s))
 }
 
 fn cut_to(s: &str, n: usize) -> String {
@@ -608,11 +619,11 @@ fn json_chars(c: char) -> usize {
 
 /// The field `cut` of an answer whose texts were cut to `n` characters (no character that JSON escapes).
 fn cut_note(n: usize, lever: &str) -> String {
-    format!("texts longer than {n} characters were cut to keep this answer at most {ANSWER_CHARS} characters: ask for {lever}")
+    format!("long texts were cut to {n} characters to keep this answer at most {ANSWER_CHARS} characters: ask for {lever}")
 }
 
-/// The JSON text of `answer`, at most `ANSWER_CHARS` characters. When it is longer, every text (`texts`) longer than
-/// one length `n` is cut to `n` characters and a mark, and the field `cut` says so and names the `lever` (what to ask
+/// The JSON text of `answer`, at most `ANSWER_CHARS` characters. When it is longer, every text (`texts`) that gets
+/// shorter when cut to one length `n` is cut to `n` characters and a mark (`shorten`), and the field `cut` says so and names the `lever` (what to ask
 /// for to get less). `n` is found by halving: the answer fits at `n` and not at `n + 1`. The sizes are counted as JSON
 /// text: a quote or a new line is written as two characters. Err: it does not fit even with every text cut to its
 /// mark (too many rows or keys).
@@ -629,11 +640,13 @@ fn fit(answer: &mut Value, lever: &str) -> Result<String, String> {
         let mut items = Vec::new();
         each_text(answer, &mut |s| {
             let (text, before) = unmark(s);
-            items.push((s.chars().map(json_chars).sum::<usize>(), text, text.chars().count(), before));
+            items.push((json_len(s), text, text.chars().count(), before));
         });
         let base = full - items.iter().map(|t| t.0).sum::<usize>();
         let marks = MARK.chars().count() + MARK_END.chars().count();
-        // The size of the answer with its texts cut to `n`, and the note (`,"cut":"..."`); at most a bit over the limit.
+        // The size of the answer with its texts cut to `n` (`shorten`: a cut that is not shorter is not made), and the
+        // note (`,"cut":"..."`); at most a bit over the limit. It does not grow when `n` gets smaller, so halving
+        // finds the largest `n` that fits.
         let size = |n: usize| {
             let mut total = base + 9 + note(n).chars().count();
             for &(whole, text, chars, before) in &items {
@@ -641,7 +654,8 @@ fn fit(answer: &mut Value, lever: &str) -> Result<String, String> {
                     whole
                 } else {
                     let more = chars - n + before;
-                    text.chars().take(n).map(json_chars).sum::<usize>() + marks + more.checked_ilog10().map_or(1, |d| d as usize + 1)
+                    let cut = text.chars().take(n).map(json_chars).sum::<usize>() + marks + more.checked_ilog10().map_or(1, |d| d as usize + 1);
+                    cut.min(whole)
                 };
                 if total > ANSWER_CHARS {
                     break;
@@ -665,7 +679,7 @@ fn fit(answer: &mut Value, lever: &str) -> Result<String, String> {
         lo
     };
     texts(answer, &mut |s| {
-        if let Some(c) = cut(s, n) {
+        if let Some(c) = shorten(s, n) {
             *s = c;
         }
     });
@@ -893,6 +907,42 @@ mod tests {
         assert_eq!(fit(&mut rows, "less"), Err(format!("the answer is longer than {ANSWER_CHARS} characters even with its texts cut: ask for less")));
     }
 
+    /// The ids of a trace summary and of a score stay whole when the texts are cut shorter than they are
+    /// (re-check of 081a8c7, note 1): a 36-character UUID as `authorId`, `evalId` or `rootSpanId`.
+    #[test]
+    fn the_ids_of_summaries_and_scores_are_never_cut() {
+        let uuid = "123e4567-e89b-12d3-a456-426614174000";
+        let row = |_| json!({"rootSpanId": uuid, "authorId": uuid, "evalId": uuid, "comment": "x".repeat(1000)});
+        let mut v = json!({"rows": (0..190).map(row).collect::<Vec<_>>()});
+        fit(&mut v, "less").unwrap();
+        let note = v["cut"].as_str().unwrap();
+        let n: usize = note.split(' ').find_map(|w| w.parse().ok()).unwrap();
+        assert!(n < uuid.len(), "{note}");
+        for r in v["rows"].as_array().unwrap() {
+            assert_eq!((&r["rootSpanId"], &r["authorId"], &r["evalId"]), (&json!(uuid), &json!(uuid), &json!(uuid)), "an id was cut");
+            assert!(r["comment"].as_str().unwrap().ends_with("more characters]"));
+        }
+    }
+
+    /// A text only a little longer than the length is not cut: its mark would make it longer (re-check of 081a8c7,
+    /// note 2). Before, 1,250 texts of 20 characters each grew to 26 at length 0, and the answer was refused although
+    /// cutting the one long text was enough.
+    #[test]
+    fn a_text_is_cut_only_when_that_makes_it_shorter() {
+        let short = "s".repeat(20);
+        let row = |_| json!({"a": short, "b": short, "c": short, "d": short, "e": short});
+        let mut v = json!({"rows": (0..250).map(row).collect::<Vec<_>>(), "long": "y".repeat(6000)});
+        let text = fit(&mut v, "less").unwrap();
+        assert!(text.chars().count() <= ANSWER_CHARS);
+        assert!(v["long"].as_str().unwrap().ends_with("more characters]"), "the long text was not cut");
+        for r in v["rows"].as_array().unwrap() {
+            assert!(r.as_object().unwrap().values().all(|x| x == &json!(short)), "a short text was cut");
+        }
+        // The size does not grow when the length gets smaller: the length found is the largest that fits.
+        assert_eq!(shorten("abcdef", 2), None);
+        assert_eq!(shorten(&"a".repeat(100), 2).as_deref(), Some("aa…[cut: 98 more characters]"));
+    }
+
     #[test]
     fn json_chars_counts_as_serde_json_writes() {
         for c in (0u32..0x80).filter_map(char::from_u32).chain(['é', '…', '世', '😀', '\u{7f}', '\u{2028}', '\u{feff}']) {
@@ -910,11 +960,11 @@ mod tests {
             let mut v = json!({"spans": (0..rows).map(|i| json!({"traceId": format!("t{i}"), "input": text(i, len + i * 37), "output": cut_to(&text(i + 3, len), len / 2)})).collect::<Vec<_>>()});
             let original = v.clone();
             let out = fit(&mut v, "less").unwrap();
-            let n: usize = v["cut"].as_str().unwrap().split(' ').nth(3).unwrap().parse().unwrap();
+            let n: usize = v["cut"].as_str().unwrap().split(' ').find_map(|w| w.parse().ok()).unwrap();
             let at = |n: usize| {
                 let mut w = original.clone();
                 texts(&mut w, &mut |s| {
-                    if let Some(c) = cut(s, n) {
+                    if let Some(c) = shorten(s, n) {
                         *s = c;
                     }
                 });
