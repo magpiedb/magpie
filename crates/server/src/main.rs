@@ -29,6 +29,8 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
                                  now stops the start; one that ends within 30 days (or a third of its time), or
                                  another certificate of the file that is not valid, gets a warning
   [--no-ui]                      do not serve the read-only web viewer at / (default: served on the HTTP port)
+  [--no-mcp]                     do not serve MCP at POST /mcp: read-only tools for AI agents, with the keys and
+                                 tenants of the query API (default: served on the HTTP port; README: MCP)
   [--max-open-tenants 100]       tenants: stores open at once; the one used longest ago closes first
   [--tenant-idle-secs 300]       tenants: a store not used this long closes
   [--http-addr 127.0.0.1:4318]   OTLP/HTTP (POST /v1/traces) and the JSON query API
@@ -165,13 +167,15 @@ struct Args {
     refresh: Duration,
     /// Serve the web viewer at `/` (`--no-ui`: no).
     ui: bool,
+    /// Serve MCP at `POST /mcp` (`--no-mcp`: no).
+    mcp: bool,
 }
 
 /// What `--http-addr` and `--grpc-addr` take (a host name is not looked up).
 const ADDR: &str = "must be an IP address and a port, such as 127.0.0.1:4318 or 0.0.0.0:4318 (not a host name)";
 
 /// Flags that take no value.
-const SWITCHES: [&str; 4] = ["--read-only", "--s3-take-over", "--pieces", "--no-ui"];
+const SWITCHES: [&str; 5] = ["--read-only", "--s3-take-over", "--pieces", "--no-ui", "--no-mcp"];
 
 /// The time span of an S3 flag: as `--retention`, and also milliseconds (`500ms`).
 fn span(s: &str) -> Result<Duration, String> {
@@ -487,6 +491,7 @@ fn parse_args() -> Result<Args, String> {
         cache: magpie_s3::ReaderOptions::default(),
         refresh: Duration::from_secs(5),
         ui: true,
+        mcp: true,
     };
     let (mut cert, mut key) = (None, None);
     for (flag, value) in flags(std::env::args().skip(1))? {
@@ -541,6 +546,7 @@ fn parse_args() -> Result<Args, String> {
             "--cache-block-kb" => a.cache.block_bytes = value.parse::<u64>().ok().filter(|k| *k > 0).ok_or_else(|| bad(&"a whole number above 0"))? << 10,
             "--s3-refresh" => a.refresh = span(&value).map_err(|e| bad(&e))?,
             "--no-ui" => a.ui = value != "true",
+            "--no-mcp" => a.mcp = value != "true",
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
@@ -809,6 +815,7 @@ async fn main() -> ExitCode {
         None => srv,
     };
     let srv = if a.ui { srv.with_ui() } else { srv };
+    let srv = if a.mcp { srv.with_mcp() } else { srv };
     // DNS rebinding (D266, D274): with no keys, on a loopback address or with --allowed-host, only localhost, IP
     // addresses and the names of --allowed-host. With keys, no check: a rebound page has no key.
     let checked = |addr: SocketAddr| keys.is_none() && (addr.ip().is_loopback() || !a.allowed_hosts.is_empty());

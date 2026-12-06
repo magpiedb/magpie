@@ -47,6 +47,7 @@ target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir 
 | `--keys-file` | | The key file, with `--auth keys`. |
 | `--tls-cert`, `--tls-key` | (none) | TLS on both ports: the certificate chain (PEM, the server's certificate first) and its private key (PEM). When the server's own certificate (the first) is not valid now, the server does not start; when it ends soon, or another certificate of the file is not valid, a warning. See "TLS". |
 | `--no-ui` | (the viewer is on) | Do not serve the read-only web viewer at `/` and `/ui/*`. See "Viewer". |
+| `--no-mcp` | (MCP is on) | Do not serve MCP at `POST /mcp` (read-only tools for AI agents). See "MCP". |
 | `--s3` | (local disk only) | `s3://<bucket>/<prefix>`: the store is kept in a bucket. With `--dir`: this server is the writer. With `--read-only`: it answers queries from the bucket. Not with `--tenants-dir`. See "S3". |
 | `--s3-endpoint` | `AWS_ENDPOINT_URL`, or AWS | Another S3 service, for example a MinIO: `http://127.0.0.1:9000`. |
 | `--s3-upload-interval` | `10s` | Writer: at most one upload per this time (`ms`, `s`, `m`, `h` or `d`). At most half of `--s3-lease`. |
@@ -387,6 +388,67 @@ Security:
 
 Limits: one span page of the tree is 2,000 spans; a session page draws its first 500 traces; the summary strip reads the newest 100,000 matching traces (it says so when there are more). A client that takes neither Brotli nor gzip gets the 463 KB script as it is. Tested in Chromium, Firefox and WebKit (Playwright 1.65, headless, on macOS; `e2e/viewer.mjs`). On macOS, Playwright's WebKit build delivers mouse clicks at wrong coordinates on any page, so there the test clicks with DOM events: the pointer hit-testing of WebKit is checked only where CI runs it (Linux). Not tested in Safari itself or on a phone.
 
+## MCP
+
+`POST /mcp` on the HTTP port (also with TLS): an MCP server (the Model Context Protocol), so that an AI agent (Claude Code, Cursor, Codex) can search and read the traces of the store. Six read-only tools over the query API: the same engine, the same API keys and tenants. Nothing it does writes. `--no-mcp` turns it off. Code: `src/mcp.rs`; tests: `tests/mcp.rs`.
+
+Connect (the default address; with TLS, `https://`):
+
+```sh
+claude mcp add --transport http magpie http://127.0.0.1:4318/mcp                                            # Claude Code, no keys
+claude mcp add --transport http magpie http://127.0.0.1:4318/mcp --header "Authorization: Bearer $MAGPIE_KEY"   # with --auth keys: a key with the read right
+```
+
+Cursor, in `.cursor/mcp.json` (or `~/.cursor/mcp.json`; the same file in Grok Build, its new name):
+
+```json
+{"mcpServers": {"magpie": {"url": "http://127.0.0.1:4318/mcp", "headers": {"Authorization": "Bearer ${env:MAGPIE_KEY}"}}}}
+```
+
+Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.magpie]
+url = "http://127.0.0.1:4318/mcp"
+bearer_token_env_var = "MAGPIE_KEY"
+```
+
+With tenants and `--auth trusted-header`, the client sends `x-magpie-tenant` the same way (another header).
+
+| tool | arguments | answer |
+|---|---|---|
+| `find_traces` | the body of `POST /v1/traces/find`: `filter`, `root`, `anySpan`, `anyScore`, `sort`, `limit`, `cursor`, `previewChars`. None: the newest traces | its answer: `count`, `traces` (totals, previews), `nextCursor` |
+| `search_spans` | the body of `POST /v1/search`: `filter` (`text`: `words`, `phrase`, `contains`, `prefix`), `sort`, `limit`, `cursor`, `previewChars` | its answer: `spans` (`traceId`, `spanId`, `startedAt`, previews), `nextCursor` |
+| `get_trace` | `traceId`, `limit`, `cursor`, `textChars` | `count` (all spans), `spans` in start order (the `lightSpan` of `GET /v1/traces/:id/spans` with `status` and the first `textChars` characters of `input`, `output`, `error`), `nextCursor`; on the first page `scores` (at most 50) and `scoreCount` |
+| `get_span` | `traceId`, `spanId`, `textChars`, `textOffset` | the `span` of `GET /v1/traces/:id/spans/:spanId`, with `textChars` characters of `input`, `output` and `error` from character `textOffset`, and `textLengths` (their full lengths) |
+| `find_sessions` | the body of `POST /v1/sessions/find`: `filter` (`userId`, `from`, `to`), `sort`, `limit`, `cursor` | its answer |
+| `aggregate` | the body of `POST /v1/aggregate`: `filter`, `groupBy`, `thenBy`, `metrics`, `percentiles`, `sort`, `limit` | `rows` |
+
+Each tool has a JSON Schema of its arguments and a description written for the agent (`tools/list`), and the hint `readOnlyHint`. The arguments are read as the query API reads its bodies: an unknown field is refused, `null` is not set. Tokens and cost per model: `aggregate` with `{"groupBy": {"field": "model"}, "metrics": ["inputTokens", "outputTokens", "costNanos"]}`.
+
+Limits, for the small context of an agent:
+
+- Rows: default 20; at most 100 spans, 50 traces or sessions, 50 spans of a trace per call, 200 groups (`aggregate`: default 50; with `thenBy`, `limit` counts series and at most 200 rows come, with a `note`). Previews: default 200, at most 1,000 characters. `get_trace` texts: default 500, at most 5,000. `get_span` texts: default 10,000, at most 40,000, from `textOffset`, so a text of any length can be read in parts.
+- An answer is at most about 40,000 characters of JSON. Claude Code takes at most 50,000 characters of a tool's text and puts a longer one in a file, and warns above 10,000 tokens ([docs](https://code.claude.com/docs/en/mcp), "MCP output limits and warnings", read on 2026-12-06). When it would be longer, every string longer than one length is cut to that length (the largest that fits) and ends with `…[cut: N more characters]`, and the answer gets `cut`, which names the length. So ids and names stay whole and every row comes. A span whose attributes and events alone do not fit comes without them, with a `note`.
+- A value over a limit, a bad argument, a query the engine refuses, a trace or span that is not there: a tool error (`isError: true`) whose text says why, so the agent can ask again. The text never quotes the arguments (D262: `bad arguments: an unknown field ...`). An unknown tool: the JSON-RPC error `-32602`.
+- A request body is at most 1 MiB (`413`; the query API takes `--max-body-bytes`), within `--body-timeout`, and a list in it at most `--max-list-items` items (`413`). One JSON-RPC message per POST: a batch (a JSON array) is `400`.
+- The work of a tool is that of its query route: no budget of time or memory, no rate limit (section "Limits").
+
+The protocol:
+
+- Streamable HTTP with no session. Every POST is one JSON-RPC message; a request gets one `application/json` answer, never an SSE stream; a notification gets `202`. `GET` and `DELETE` are `405`. `Content-Type: application/json` is required (`415`).
+- Both eras of the protocol on the one endpoint. A 2025 client (2025-03-26, 2025-06-18, 2025-11-25) sends `initialize` first and gets the version it asked for (else 2025-11-25); no `Mcp-Session-Id` is made. A 2026-07-28 client has no `initialize`: each request names its version and capabilities in `params._meta`, and sends the headers `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `Mcp-Name` (plain or `=?base64?...?=`). A header that is missing or that is not the value of the body: `400`, `-32020`. Another version: `400`, `-32022`, with the versions served. A method this server does not have: `404`, `-32601`. Results have `resultType` and `serverInfo` in `_meta`; `server/discover` gives the version, the capabilities and the instructions. The methods: `initialize`, `server/discover`, `ping`, `tools/list`, `tools/call`.
+- Auth: with `--auth keys`, `/mcp` needs a key with the `read` right, as the query routes do: `401` with `WWW-Authenticate: Bearer` with no key or an unknown one, `403` for a key with only `write` or a header that names another tenant. With tenants, the tools read the key's tenant (with `--auth trusted-header`: `x-magpie-tenant`, required). The OAuth flow of the spec (protected resource metadata) is not built: the spec makes authorization optional, and these clients send a fixed key in a header.
+- The host check and the cross-site rule of the server hold for `/mcp` (sections "Host names" and "Query API"): a request of a page of another site (`Origin` or `Sec-Fetch-Site`) is `403`, as the spec asks.
+- On by default: `/mcp` gives a key only what the query API on the same port gives it, behind the same rules, so it adds no data and no way around a key. Turn it off with `--no-mcp` where agents must not read traces.
+
+Why it is made this way (2026-12-06):
+
+- The spec: [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) (sessions, the GET stream and `initialize` removed; headers that mirror the body; "dual-era" servers in [Versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)) and [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports). Streamable HTTP replaced the HTTP+SSE transport of 2024-11-05, which is deprecated. Input errors are tool errors (`isError`), not protocol errors (SEP-1303).
+- Written by hand, not with the official Rust SDK ([`rmcp`](https://crates.io/crates/rmcp) 3.12.1, 2026-12-02, which does serve 2026-07-28 and fits axum 0.8 as a tower service). Its body reader answers a bad body with serde's message, which can quote the request (D262); it reads client JSON with the reader of `serde_json::Value`, which in this server's build takes a reserved key in its own way ("JSON" in `AGENTS.md`), and with no stack rule for deep text (F65); and its features `server` and `transport-streamable-http-server` bring 15 crates that `Cargo.lock` does not have (`cargo tree` of rmcp 3.12.1: schemars, jiff, sha2 0.11, sse-stream, ...). Five methods with no session need none of it.
+- Other trace stores: the [LangSmith MCP server](https://github.com/langchain-ai/langsmith-mcp-server) (0.1.1: `fetch_runs`, `get_thread_history`, `list_projects`, prompts, datasets, experiments; pages of 25,000 characters), [Langfuse's](https://langfuse.com/docs/api-and-data-platform/features/mcp-server) (`listObservations`, `getObservation`, `listScores`, `queryMetrics`, prompts, datasets; 100 rows a page), [Arize Phoenix's](https://www.npmjs.com/package/@arizeai/phoenix-mcp) (4.3.20: `list-traces`, `get-trace`, `get-spans`, `list-sessions`, `get-session`, `get-span-annotations`, prompts, datasets; stdio only). The six tools cover what they give for traces: runs, steps, one run, one step, sessions, sums, and the scores of a run. Magpie has no prompts, datasets or experiments.
+- Not tested: a real Claude Code, Cursor or Codex session against the server.
+
 ## Docker
 
 From release 0.1.0 on, every release has an image for amd64 and arm64: `ghcr.io/intojhanurag/magpie-server:<version>`, and `latest` for the newest release. Release 0.1.0 is not out yet. The `Dockerfile` in the repo root builds the same image from the sources:
@@ -592,7 +654,7 @@ To see what a query costs: read the route before and after it. `results/s3-cold-
 `--auth keys --keys-file keys.jsonl` (ANU-52, `src/auth.rs`). Every request needs a key, except `GET /healthz`.
 
 - Send it as `Authorization: Bearer <key>` (HTTP), or as the gRPC metadata `authorization: Bearer <key>`. The OpenTelemetry SDKs send it from `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20<key>"`.
-- A key belongs to one tenant and has the right `read` (queries: search, count, find, aggregate, get a trace, its span list, one span, get scores, sums of scores, the two exports), `write` (OTLP exports, `POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/purge`), or both. An app that only sends traces needs `write`; a dashboard needs `read`.
+- A key belongs to one tenant and has the right `read` (queries: search, count, find, aggregate, get a trace, its span list, one span, get scores, sums of scores, the two exports, MCP at `/mcp`), `write` (OTLP exports, `POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/purge`), or both. An app that only sends traces needs `write`; a dashboard needs `read`.
 - No key, a key that is not in the file, or not `Bearer <key>`: `401` with `WWW-Authenticate: Bearer`. A key without the right: `403`. An `x-magpie-tenant` header that is not the key's tenant: `403`, and nothing is read or written. A key never decides more than its own tenant's store.
 - A server with one store (`--dir`) takes keys of tenant `default` only (or lines with no `tenant`), so nobody thinks their data is apart. Keys are optional there.
 - A wrong method on a path of the API is `405` with `Allow`, as without keys, before the key is looked at (D-ur-4).
@@ -791,7 +853,7 @@ A client that sends slowly, or opens a connection and sends nothing, holds a con
 ## Tests
 
 ```sh
-cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), the viewer's files and headers and `--no-ui` (tests/ui.rs), `scripts/send-trace.sh` and `scripts/demo.sh` when a run is not accepted (tests/scripts.rs; needs bash and curl), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
+cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), the viewer's files and headers and `--no-ui` (tests/ui.rs), MCP on `/mcp` and `--no-mcp` (tests/mcp.rs), `scripts/send-trace.sh` and `scripts/demo.sh` when a run is not accepted (tests/scripts.rs; needs bash and curl), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
 cargo build --release -p magpie-server && node bench/gen.mjs dev && cd crates/server/e2e && npm ci && npx playwright install chromium firefox webkit && npm test   # the e2e run (run.mjs), then the viewer in Chromium, Firefox and WebKit on the demo data (viewer.mjs); needs the openssl command and Node 24
 pnpm --dir web/viewer install && pnpm --dir web/viewer test   # the viewer alone (Vitest): text only, the search syntax, the marks, the tree, the timeline
 ```

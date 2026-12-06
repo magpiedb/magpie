@@ -4,6 +4,7 @@
 
 mod api;
 pub mod auth;
+mod mcp;
 pub mod budget;
 mod redact;
 pub mod serve;
@@ -126,6 +127,8 @@ pub struct Server {
     storage: Storage,
     /// Serve the web viewer at `/` and `/ui/*` (`ui.rs`).
     ui: bool,
+    /// Serve MCP at `POST /mcp` (`mcp.rs`).
+    mcp: bool,
 }
 
 /// The places of writes (D263): at most `INGEST_SLOTS` run, at most `INGEST_QUEUE` more wait, and the rest get 429
@@ -260,19 +263,19 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false }
     }
 
     /// One store on local disk that the server can open again: a writer that failed (a full disk) is closed and
     /// opened by `Local::look`, and `/healthz` says when it takes no writes (`local.rs`).
     pub fn local(store: Arc<local::Local>, max_body: usize) -> Server {
-        Server { stores: Stores::Local(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::Local(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false }
     }
 
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false }
+        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false }
     }
 
     /// At most `max_spans` spans in one OTLP request, and at most `max_mapped_bytes` bytes copied by its mapping
@@ -326,10 +329,16 @@ impl Server {
     /// The body of a request: at most the body limit (else 413, and the rest is read and dropped: `Drain`), within the
     /// body timeout (else 408; D264).
     pub(crate) async fn body(&self, headers: &HeaderMap, body: axum::body::Body) -> Result<Bytes, Failure> {
+        self.body_at_most(headers, body, self.max_body).await
+    }
+
+    /// `body` with a smaller limit than the body limit (`max`, at most `--max-body-bytes`): MCP (`mcp.rs`).
+    pub(crate) async fn body_at_most(&self, headers: &HeaderMap, body: axum::body::Body, max: usize) -> Result<Bytes, Failure> {
+        let max = max.min(self.max_body);
         let t = self.body_timeout;
         let late = || (StatusCode::REQUEST_TIMEOUT, format!("BODY_TIMEOUT: the body did not arrive within {t:?} (--body-timeout)"));
         let drain = Drain { bytes: DRAIN_BYTES.max(self.max_body as u64), time: t };
-        tokio::time::timeout(t, read_body(headers, body, self.max_body, Some(drain))).await.unwrap_or_else(|_| Err(late()))
+        tokio::time::timeout(t, read_body(headers, body, max, Some(drain))).await.unwrap_or_else(|_| Err(late()))
     }
 
     /// The body of a write refused before its body was read (`429 BUSY`, D263): read and dropped after the answer, in
@@ -368,6 +377,13 @@ impl Server {
         self
     }
 
+    /// Serve MCP (the Model Context Protocol) at `POST /mcp` (`mcp.rs`): read-only tools over the query API for AI
+    /// agents. Behind the same API keys (the `read` right) and tenant rules as the query API.
+    pub fn with_mcp(mut self) -> Server {
+        self.mcp = true;
+        self
+    }
+
     /// Serve the web viewer at `/` and `/ui/*` (`ui.rs`). Its files are public, as `/healthz` is; the API it calls
     /// keeps its auth.
     pub fn with_ui(mut self) -> Server {
@@ -401,6 +417,8 @@ impl Server {
     /// OTLP/HTTP on `POST /v1/traces` and the JSON query API.
     pub fn http(&self) -> Router {
         let routes = Router::new().route("/v1/traces", post(otlp_http)).merge(api::routes());
+        // Before the auth layer: `/mcp` needs a key with the `read` right, as the query API does (`auth::ROUTES`).
+        let routes = if self.mcp { routes.merge(mcp::routes()) } else { routes };
         let routes = match self.keys {
             Some(_) => routes.route_layer(axum::middleware::from_fn_with_state(self.clone(), auth::http)),
             None => routes,
