@@ -8009,7 +8009,7 @@ Rerun: `bench/ec2/README.md` "The scale run" (it costs money and needs Anurag's 
 
 **Limits.** One laptop, one session (F21: compare only back-to-back runs, which these are). Pieces on was not part of this check (gate 6's own window measures it). The race numbers themselves were not run again on AWS.
 
-## F (number at merge). The launch proof on one laptop: 34 of 35 rows PASS with every answer checked; L1 finds a limit of the server (some requests over 64 clients get no answer, no accepted span lost); the cost table per company tier; gate 6 not run
+## F108. The launch proof on one laptop: 34 of 35 rows PASS with every answer checked; L1 finds a limit of the server (some requests over 64 clients get no answer, no accepted span lost); the cost table per company tier; gate 6 not run
 
 **Status: MEASURED, 2026-12-05 and 2026-12-06, on the laptop (Apple M5, 10 cores, 24 GB, AC power).** Branch `t3/launch-proof-campaign`. The plan, every row, the per-row table with sources and the cost table: `docs/launch-proof.md`, section "Results". Result files: `results/launch-proof/2026-12-05/`, `results/launch-proof/2026-12-06/` (the FAIL rows in `failed/`, the stopped B3 in `stopped/`).
 
