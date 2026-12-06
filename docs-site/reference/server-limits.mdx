@@ -67,7 +67,7 @@ How much of the default budget a JSON body takes, as a factor of its bytes (`res
 | spans with 40 small attributes | 20.5 | 25 MiB |
 | spans with an array of 100 ints | 38.4 | 13 MiB |
 
-The count is an estimate of the decoder's memory, not a measure. `tests/budget_alloc.rs` checks that no real decode of the tested bodies is above its count; the real decode takes 1.1 to 2.6 times the bytes.
+The count is an estimate of the decoder's memory, not a measure. `tests/budget_alloc.rs` checks that no real decode of the tested bodies is above its count. For the JSON bodies of the table above, the real decode takes 1.0 to 2.6 times their bytes.
 
 <Accordion title="How a body is counted">
 
@@ -86,7 +86,7 @@ Each object costs what it becomes:
 | a score | 1 KiB |
 | the body's bytes | twice |
 
-The spans of an OTLP/JSON body are counted before the decode, as for protobuf. An array directly in an array is a `400` before the decode: serde reads a struct also from an array of its fields, which no OTLP encoder writes. Before that rule, a 2 MB body with 30 nested `arrayValue`s was counted at 4 MB and decoded to about 1 GB.
+The spans of an OTLP/JSON body are counted before the decode, as for protobuf. An array directly in an array is a `400` before the decode: serde reads a struct also from an array of its fields, which no OTLP encoder writes. Before that rule, a 2 MB body with 30 nested `arrayValue`s in that form was counted at 68 MB and decoded to about 1 GB (F78).
 
 </Accordion>
 

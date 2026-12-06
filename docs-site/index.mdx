@@ -14,24 +14,18 @@ Magpie stores the traces of AI agents: every prompt, reply and tool call. It fin
 
 ## Try it in one minute
 
-Start the server with Docker, or build it from the repo with stable Rust:
+Start the server with Docker. To run it with no Docker, download it for macOS or Linux: [Quick start](/quickstart).
 
-<CodeGroup>
-```sh Docker
+```sh
 docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0
 ```
 
-```sh Build from source
-cargo build --release -p magpie-server
-target/release/magpie-server --dir ./traces
-```
-</CodeGroup>
-
-In another terminal, from the repo, send a sample agent run and open the viewer:
+In another terminal, send a made-up agent run and open the viewer:
 
 ```sh
-scripts/send-trace.sh
-open http://127.0.0.1:4318/
+curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh
+./send-trace.sh
+open http://127.0.0.1:4318/      # Linux: xdg-open
 ```
 
 Point any OpenTelemetry SDK at the server:

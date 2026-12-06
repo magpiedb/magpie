@@ -6,13 +6,13 @@ Read the pages in this order:
 
 | page | what it tells you |
 |---|---|
-| [quick-start.md](quick-start.md) | Build it, start the server, send a trace, ask questions. Or use the library in Rust, Node or Python. 5 minutes. |
+| [quick-start.md](quick-start.md) | Get the server (a download, the Docker image or a build), start it, send a trace, ask questions. Or use the library in Rust, Node or Python. 5 minutes. |
 | [opentelemetry.md](opentelemetry.md) | Send traces from any app or framework over OTLP (HTTP and gRPC). What Magpie keeps of a span. |
 | [queries.md](queries.md) | Every kind of question, each with a real answer: text, filters with AND/OR/NOT, whole traces, sums, time series, percentiles, sessions, scores, pages, export. |
 | [operations.md](operations.md) | Run it for a company: API keys, TLS, tenants, retention, deletes, masking, import, backup, S3, durability, upgrades, errors, memory. |
 | [limits.md](limits.md) | What it does not do yet, each with its source. |
 
-How these pages were checked: every command and every answer on them was run on 2026-12-04 on one Mac (macOS, Apple silicon), from the code of `main`. The S3 part ran against a local MinIO, not Amazon S3. A page says where a part was not run.
+How these pages were checked: every command and every answer on them was run on 2026-12-04 on one Mac (macOS, Apple silicon), from the code of `main`. The download, the image and the package installs of quick-start.md were run on 2026-12-06 against the published release 0.1.0. The S3 part ran against a local MinIO, not Amazon S3. A page says where a part was not run.
 
 More:
 

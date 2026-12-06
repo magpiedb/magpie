@@ -179,7 +179,7 @@ println!("{:?}", store.mask_counts());
 | `dropAttributes` | Removes attribute values whole, by path. A dot is a path step; a path names everything below it. |
 | Two rules match | All rules look at the text as it was sent. The match that starts first wins, then the longer one, then the first rule. |
 | Errors | A wrong rule makes `open` fail. It never makes a write fail. A new policy changes new writes only. |
-| Limits | Text that holds JSON is masked as text: a value with a JSON escape inside it (`bob@example.com`) is not found. What no rule matches is stored. |
+| Limits | Text that holds JSON is masked as text: a value with a JSON escape inside it (`bob\u0040example.com`) is not found. What no rule matches is stored. |
 | Counts | `maskCounts()` (Python and Rust: `mask_counts()`) counts the matches per rule since the store opened. It never gives a value. With no policy: `null`, `None`. |
 
 The same policy is the file of `magpie-server --mask`. What each built-in rule does not find: [masking reference](/reference/mapping-cost-masking).

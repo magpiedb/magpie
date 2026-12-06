@@ -40,4 +40,4 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 
 ## Versions
 
-Magpie is not released yet. Until the first release, fixes go to `main` only.
+The first release, 0.1.0, came out on 2026-12-06. Fixes go to `main`. Every release, with its notes: [github.com/magpiedb/magpie/releases](https://github.com/magpiedb/magpie/releases).

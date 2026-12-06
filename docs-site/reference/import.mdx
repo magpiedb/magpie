@@ -132,7 +132,7 @@ Progress goes to stderr, one line per second: lines, bytes and spans read (pass 
 
 Measured with `--memory-mb 256` on 809,982 spans, 1.23 GB of lines (`bench/import/run.sh small 256`; peak `phys_footprint`; two runs, `results/import-small.json` and `results/import-small-run2.json`):
 
-| import | peak memory, MB |
+| import | peak memory, MiB |
 |---|---|
 | the reading pass alone | 159 and 160 |
 | into an empty store | 256 and 232 |
@@ -141,7 +141,7 @@ Measured with `--memory-mb 256` on 809,982 spans, 1.23 GB of lines (`bench/impor
 | the same file a second time (every span replaces a stored span) | 1,851 and 1,488 |
 | for comparison: a plain load with `write` and the default buffers (`bench/magpie`) | 432 and 436 |
 
-An import of traces that the store does not have stays near the limit; it is not a hard bound (one run was 0.3 MB above it). The limit does not hold when the import replaces spans or adds spans to stored traces. Each such `upsert` is a delete in the index, and the index keeps every delete in memory while one of its merges runs. Before a span of a new trace needed no delete, the import into an empty store took 613 MB (`results/import-small-before-the-upsert-fix.json`).
+An import of traces that the store does not have stays near the limit; it is not a hard bound (one run was 0.3 MiB above it). The limit does not hold when the import replaces spans or adds spans to stored traces. Each such `upsert` is a delete in the index, and the index keeps every delete in memory while one of its merges runs. Before a span of a new trace needed no delete, the import into an empty store took 613 MiB (`results/import-small-before-the-upsert-fix.json`).
 
 ## Disk
 

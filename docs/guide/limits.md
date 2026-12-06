@@ -2,7 +2,7 @@
 
 What Magpie does not do today, and where it is weak. Each line names its source: a file in this repo, a test or a measurement. "Not measured" means nobody measured it yet.
 
-Magpie is not released yet (the root `README.md`, "Status"). These limits are of the code of `main` on 2026-12-04.
+These limits are of release 0.1.0 (2026-12-06), the first release: the server as a download or the image `ghcr.io/magpiedb/magpie-server:0.1.0`, the library with `cargo add magpiedb`, `npm install magpiedb` or `pip install magpiedb` ([quick-start.md](quick-start.md)).
 
 ## The store
 
@@ -36,12 +36,12 @@ From the rules of the engine; each has a case in [`testdata/query-examples.json`
 - **Signs and spaces are not in the index.** So `contains` is not a byte-for-byte `LIKE`: `a-b`, `a b` and `a,b` are the same.
 - **`text` does not look in error messages**, and `errorText` looks only there. **Attribute values have no text search**: an attribute filter is an exact match of a whole value.
 - **Languages with no spaces** (Thai, Lao, Khmer, Burmese, Korean) are found by pairs of characters, so a word of one character is found by `contains` only. Chinese and Japanese are found too. 16 languages have a test sentence (`docs/FINDINGS.md` F30).
-- **No ranking by relevance.** Lists come by time (newest or oldest first), not by a score of how well a text matches. (Schema 12 keeps no field norms: D210 in `docs/PLAN.md`.)
+- **No ranking by relevance.** Lists come by time (newest or oldest first), not by a score of how well a text matches. (The store keeps no field norms, since format 12: D210 in `docs/PLAN.md`.)
 - **No search by meaning** (embeddings, vectors). Text search is by words.
 
 ## Server
 
-- **Not published.** No binary, no image, no crate on crates.io: build from the repo. The Docker, Compose and Kubernetes files are not run. ([`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).)
+- **Not every release build is run here.** The archives and the image were run on macOS arm64, macOS x64 (with Rosetta 2), Linux arm64 and the arm64 image. Linux x64 and the amd64 image are built only by the release workflow. The Compose file was run on 2026-12-06 with the image 0.1.0; the Kubernetes lines are not run. ([`docs/RELEASE.md`](../RELEASE.md), "What was checked for `magpie-server`"; [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).)
 - **Speed of the server is not measured.** The numbers in the root `README.md` are of the engine (`bench/`), not of the HTTP or gRPC path. ([`crates/server/README.md`, "Limits"](../../crates/server/README.md#limits).)
 - **No rate limit.** API keys have no expiry date and no limits per key. ([`crates/server/README.md`, "Limits"](../../crates/server/README.md#limits).)
 - **No client certificates (mTLS)**, and a new TLS certificate needs a restart. ([`crates/server/README.md`, "TLS"](../../crates/server/README.md#tls).)
@@ -72,7 +72,7 @@ From the rules of the engine; each has a case in [`testdata/query-examples.json`
 
 ## Libraries (Rust, Node, Python)
 
-- **Not published** on crates.io, npm or PyPI yet: build from the repo. (The root `README.md`, "Status".)
+- **Prebuilt for four platforms:** macOS arm64 and x64, Linux x64 and arm64 (glibc 2.17 or newer). Node: Windows and Linux with musl (Alpine) have no prebuilt binary; build from the repo. Python: on another system pip builds the package from its source package, which needs Rust (stable). ([`bindings/node/README.md`](../../bindings/node/README.md), [`bindings/python/README.md`](../../bindings/python/README.md).)
 - **Platforms.** CI runs on Linux (Ubuntu) for pushes to `main` and for pull requests, and on macOS only when it is started by hand (`.github/workflows/ci.yml`); every change is tested on a Mac before it is merged (`AGENTS.md`). Windows is not tested.
 - **Python:** no asyncio API (use `asyncio.to_thread`), and no wheel for the free-threaded Python build. ([`bindings/python/README.md`](../../bindings/python/README.md), "Rules and limits".)
 - **Mastra:** no store adapter for Mastra is published. Use OpenTelemetry from Mastra ([opentelemetry.md](opentelemetry.md)).
@@ -83,10 +83,10 @@ All on one laptop (Apple M5, 10 cores, 24 GB), with every answer checked against
 
 | what | measured | source |
 |---|---|---|
-| Disk: 809,982 synthetic spans, 1,228,119,427 bytes of JSON lines (`small`) | a store of 513,268,817 bytes (schema 13, pieces off) | `docs/FINDINGS.md` F80, `results/schema13/`; the input size: `results/import-small.json` |
-| Disk: 454,445 real chat spans, 0.90 GB (`real-wildchat`) | a store of 582,684,955 bytes (schema 13, pieces off) | F80, `results/schema13/`; the input: F19 |
+| Disk: 809,982 synthetic spans, 1,132,541,551 bytes of JSON lines (`small`) | a store of 451,769,281 bytes (format 14, pieces off) | `docs/FINDINGS.md` F107, `results/ab-launch-2026-12-06/` (the input size: `raw_bytes` in the same files) |
+| Disk: 454,445 real chat spans, 899,301,207 bytes of JSON lines (`real-wildchat`) | a store of 523,526,988 bytes (format 14, pieces off) | F107, the same files |
 | Load and queries at 98 GB and 93 GB | see the table of F21 in [`docs/FINDINGS.md`](../FINDINGS.md) | F21 |
-| Load of real text, one writer thread | 341,370 coding-agent spans in 9.8 s; 454,445 chat spans in 12.8 s | F19 |
+| Load of real text, one writer thread | 454,445 chat spans (`real-wildchat`) in 13.7 s. Coding-agent spans (`real-swe-smith`): not measured on format 14. | F107, the same files |
 
 - One machine, one run per number unless the source says more. Runs from two sessions on this laptop differ by 10 to 20% (F21).
 - One race against 13 other engines has been run: the same data, the same 8 queries, one AWS machine, every answer checked (F105; the README section "Against 13 other engines"). Magpie wins some rows and loses others there: its bulk load is 3.5 to 4.6x slower than the fastest. This guide makes no other claim that Magpie is faster or smaller than another product.

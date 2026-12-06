@@ -37,7 +37,7 @@ New data is searchable after the next commit. The store commits 0.5 s after the 
 
 | Part | What it is | Main fields |
 |---|---|---|
-| Span | One step of a run: a model call, a tool call, an agent step. the ids, `kind`, `name`, `model`, `input`, `output`, `error`, tokens, cost, times, user, session, `attributes`, `events` |
+| Span | One step of a run: a model call, a tool call, an agent step. | the ids, `kind`, `name`, `model`, `input`, `output`, `error`, tokens, cost, times, user, session, `attributes`, `events` |
 | Trace | One run of an agent: the spans with one `traceId`, a tree by `parentSpanId`. | the root span, the span count, the error count, the sums of tokens and cost |
 | Session | A conversation: the traces with one `sessionId`. | its traces, sums, the first input and the last output |
 | Score | A number, a yes/no or a label on a trace, a span or a session. It can come long after the trace: from a person, an LLM judge or a test. | `name`, `value`, `label`, `source`, `comment`, `at` |

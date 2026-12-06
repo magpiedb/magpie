@@ -2,7 +2,7 @@
 
 **A trace store for AI agents.** Full-text search over prompts and replies, whole-trace queries and token/cost sums, in one Rust engine built on [Tantivy](https://github.com/quickwit-oss/tantivy).
 
-[Guide](docs/guide/README.md) · [Quick start](docs/guide/quick-start.md) · [OpenTelemetry](docs/guide/opentelemetry.md) · [Queries](docs/guide/queries.md) · [Limits](docs/guide/limits.md)
+**[Docs](https://docs.magpiedb.com)** · [Quick start](https://docs.magpiedb.com/quickstart) · [OpenTelemetry](https://docs.magpiedb.com/guides/opentelemetry) · [Queries](https://docs.magpiedb.com/queries/overview) · [Limits](https://docs.magpiedb.com/limits) · [Website](https://magpiedb.com)
 
 > **Status:** release 0.1.0 (2026-12-06), the first release. Read the [limits](docs/guide/limits.md) before you use it in production.
 
@@ -76,7 +76,7 @@ All the tables, every engine and every limit: [results/TABLES.md](results/TABLES
 
 - OpenObserve gives only an estimate of its live size: ~1,589.4 MB on `heavy` and ~398.8 MB on `real-wildchat`, under Magpie's. On `real-wildchat` the bytes its disk really allocated (470.3 MB) are also under Magpie's (523.8 MB): a loss.
 - On `heavy`, ClickHouse has no result with its best settings (it ran out of memory); its older text index variant needs 1,841.1 MB there (Magpie 12% smaller).
-- Stores with no text index can be smaller: DuckDB as a plain table (450.1 MB on `small`, 885.8 MB on `heavy`) and ClickHouse with Mastra's table (460.6 MB on `real-wildchat`). They take 0.57 to 89 seconds to find a word.
+- Stores with no text index can be smaller: DuckDB as a plain table (`duckdb/scan`: 450.4 MB on `small`, 885.8 MB on `heavy`) and ClickHouse with Mastra's table (460.6 MB on `real-wildchat`). They take 0.57 to 16.4 seconds to find a word.
 
 **Load** (seconds for the whole file; lower is better). This is Magpie's clear loss.
 
@@ -86,7 +86,7 @@ All the tables, every engine and every limit: [results/TABLES.md](results/TABLES
 | `real-wildchat` | 40.1 | 41.4 | DuckDB 11.5 | **3.5x slower** |
 | `heavy` | 158.7 | 166.8 | Tantivy 34.3 | **4.6x slower** |
 
-Magpie loaded with 1 indexing thread (its default), Tantivy with 8, DuckDB with one per core; whether more threads close the gap is not measured. Stores with no text index load faster than Magpie too (DuckDB as a plain table: 6.4 s on `small`, 1.9 s on `real-wildchat`, 38.3 s on `heavy`).
+Magpie loaded with 1 indexing thread (its default), Tantivy with 8, DuckDB with one per core; whether more threads close the gap is not measured. Stores with no text index load faster than Magpie too (DuckDB as a plain table, `duckdb/scan`: 6.4 s on `small`, 1.9 s on `real-wildchat`, 38.3 s on `heavy`).
 
 **Queries** (ms, median of 7 warm runs, one query at a time; Magpie against the fastest other engine of that query).
 

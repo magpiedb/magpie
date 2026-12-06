@@ -353,7 +353,7 @@ magpie-server import --dir ./traces --format magpie --strict --temp-dir /mnt/scr
 
 Measured with `--memory-mb 256` on 809,982 spans, 1.23 GB of lines (`bench/import/run.sh small 256`; the peak `phys_footprint` of each process; two runs, `results/import-small.json` and `results/import-small-run2.json`):
 
-| import | peak memory, MB |
+| import | peak memory, MiB |
 |---|---|
 | the reading pass alone | 159 and 160 |
 | into an empty store | 256 and 232 |
@@ -362,7 +362,7 @@ Measured with `--memory-mb 256` on 809,982 spans, 1.23 GB of lines (`bench/impor
 | the same file a second time (every span replaces a stored span) | 1,851 and 1,488 |
 | for comparison: a plain load of the same data with `write` and the store's default buffers (`bench/magpie`) | 432 and 436 |
 
-So an import of traces that the store does not have stays near the limit; it is not a hard bound (one of the two runs was 0.3 MB above it). The limit does not hold when the import replaces spans or adds spans to stored traces: each such `upsert` is a delete in the index, and the index keeps every delete in memory while one of its merges runs. A span of a new trace needs no delete (`store.rs`, `apply`); before that rule was in the store, the import into an empty store took 613 MB (`results/import-small-before-the-upsert-fix.json`, from the code before that rule).
+So an import of traces that the store does not have stays near the limit; it is not a hard bound (one of the two runs was 0.3 MiB above it). The limit does not hold when the import replaces spans or adds spans to stored traces: each such `upsert` is a delete in the index, and the index keeps every delete in memory while one of its merges runs. A span of a new trace needs no delete (`store.rs`, `apply`); before that rule was in the store, the import into an empty store took 613 MiB (`results/import-small-before-the-upsert-fix.json`, from the code before that rule).
 
 **Disk.** The temporary folder holds every span once as JSON: about the size of the input (for `otlp` and `langsmith`: of the spans after the mapping). With more than 64 temporary files, 64 of them are first merged into one, and the folder holds that one twice for a moment. The folder is removed at the end, also after an error or Ctrl-C. After a kill it stays; the next import of the same store removes it. The import never removes a folder that holds anything but its own files.
 

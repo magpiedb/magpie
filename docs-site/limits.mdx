@@ -3,7 +3,7 @@ title: "Limits"
 description: "What Magpie does not do today, and where it is weak. Each line names its source."
 ---
 
-These limits are of the code of `main` on 2026-12-04. Each row names its source: a file in this repo, a test or a measurement. "Not measured" means nobody measured it yet.
+These limits are of release 0.1.0 (2026-12-06). Each row names its source: a file in this repo, a test or a measurement. "Not measured" means nobody measured it yet.
 
 ## The store
 
@@ -54,14 +54,14 @@ These limits come from the rules of the engine. Each has a case in [`testdata/qu
 | **`text` does not look in error messages** | `errorText` looks only there. | The test file |
 | **Attribute values have no text search** | An attribute filter is an exact match of a whole value. | The test file |
 | **Languages with no spaces** | Thai, Lao, Khmer, Burmese and Korean are found by pairs of characters, so a word of one character is found by `contains` only. Chinese and Japanese are found too. 16 languages have a test sentence. | `docs/FINDINGS.md` F30 |
-| **No ranking by relevance** | Lists come by time (newest or oldest first), not by a score of how well a text matches. Schema 12 keeps no field norms. | D210 in `docs/PLAN.md` |
+| **No ranking by relevance** | Lists come by time (newest or oldest first), not by a score of how well a text matches. The store keeps no field norms (since format 12). | D210 in `docs/PLAN.md` |
 | **No search by meaning** | No embeddings, no vectors. Text search is by words. | The test file |
 
 ## Server
 
 | Limit | What to know | Source |
 |---|---|---|
-| **Not every release build is run here** | The archives and the image were run on macOS arm64, macOS x64 (with Rosetta 2), Linux arm64 and the arm64 image. Linux x64 and the amd64 image are built only by the release workflow. The Compose and Kubernetes files are not run. | [`docs/RELEASE.md`](https://github.com/magpiedb/magpie/blob/main/docs/RELEASE.md), "What was checked for `magpie-server`"; [`crates/server/README.md`, "Docker"](/reference/server#docker) |
+| **Not every release build is run here** | The archives and the image were run on macOS arm64, macOS x64 (with Rosetta 2), Linux arm64 and the arm64 image. Linux x64 and the amd64 image are built only by the release workflow. The Compose file was run on 2026-12-06 with the image 0.1.0; the Kubernetes lines are not run. | [`docs/RELEASE.md`](https://github.com/magpiedb/magpie/blob/main/docs/RELEASE.md), "What was checked for `magpie-server`"; [`crates/server/README.md`, "Docker"](/reference/server#docker) |
 | **Speed of the server is not measured** | The numbers in the root `README.md` are of the engine (`bench/`), not of the HTTP or gRPC path. | [`crates/server/README.md`, "Limits"](/reference/server#limits) |
 | **No rate limit** | API keys have no expiry date and no limits per key. | [`crates/server/README.md`, "Limits"](/reference/server#limits) |
 | **No client certificates (mTLS)** | A new TLS certificate needs a restart. | [`crates/server/README.md`, "TLS"](/reference/tenants-and-keys#tls) |
@@ -139,10 +139,10 @@ All on one laptop (Apple M5, 10 cores, 24 GB), with every answer checked against
 
 | what | measured | source |
 |---|---|---|
-| Disk: 809,982 synthetic spans, 1,228,119,427 bytes of JSON lines (`small`) | a store of 513,268,817 bytes (schema 13, pieces off) | `docs/FINDINGS.md` F80, `results/schema13/`; the input size: `results/import-small.json` |
-| Disk: 454,445 real chat spans, 0.90 GB (`real-wildchat`) | a store of 582,684,955 bytes (schema 13, pieces off) | F80, `results/schema13/`; the input: F19 |
+| Disk: 809,982 synthetic spans, 1,132,541,551 bytes of JSON lines (`small`) | a store of 451,769,281 bytes (format 14, pieces off) | `docs/FINDINGS.md` F107, `results/ab-launch-2026-12-06/` (the input size: `raw_bytes` in the same files) |
+| Disk: 454,445 real chat spans, 899,301,207 bytes of JSON lines (`real-wildchat`) | a store of 523,526,988 bytes (format 14, pieces off) | F107, the same files |
 | Load and queries at 98 GB and 93 GB | see the table of F21 in [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) | F21 |
-| Load of real text, one writer thread | 341,370 coding-agent spans in 9.8 s; 454,445 chat spans in 12.8 s | F19 |
+| Load of real text, one writer thread | 454,445 chat spans (`real-wildchat`) in 13.7 s. Coding-agent spans (`real-swe-smith`): not measured on format 14. | F107, the same files |
 
 - One machine, one run per number unless the source says more. Runs from two sessions on this laptop differ by 10 to 20% (F21).
 - One race against 13 other engines has been run: the same data, the same 8 queries, one AWS machine, every answer checked (F105; the README section "Against 13 other engines"; [Benchmarks](/benchmarks)). Magpie wins some rows and loses others there: its bulk load is 3.5 to 4.6x slower than the fastest. This guide makes no other claim that Magpie is faster or smaller than another product.

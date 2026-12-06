@@ -30,6 +30,8 @@ docker run -p 4318:4318 -p 4317:4317 -v magpie-data:/data -v "$PWD/magpie-config
 
 Checked on 2026-12-06 with the image 0.1.0 (Docker Desktop on macOS): `curl --cacert ca.pem https://localhost:4318/v1/count` with the key answers `{"count":0}`, and `401` with no key. The same command, `doctor` included, works for every subcommand: `docker run --rm --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 doctor --url ...`.
 
+For tenants (`--tenants-dir`) or an S3 reader, which need other flags than `--dir /data`, replace the image's flags and give them all: `docker run ... --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 --tenants-dir /data --auth trusted-header --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317 --allowed-host localhost`. Checked with the image 0.1.0 on 2026-12-06.
+
 ## Give the service name
 
 With no keys, the image's host check is on: `localhost` and IP addresses pass, and a service name must be given with `--allowed-host`. With keys there is no host check ([Host names](/reference/server#host-names)).

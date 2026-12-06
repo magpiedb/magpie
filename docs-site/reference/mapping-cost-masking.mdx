@@ -160,7 +160,7 @@ All rules look at the text as it was sent, not at text another rule changed. Whe
 
 <Accordion title="Limits of masking">
 
-- Text that holds JSON is masked as text: it is not parsed. A value with a JSON escape inside it is not found: `bob@example.com` stays. An escape before a value (`\n` before an address) is fine, and stays as it is.
+- Text that holds JSON is masked as text: it is not parsed. A value with a JSON escape inside it is not found: `bob\u0040example.com` stays. An escape before a value (`\n` before an address) is fine, and stays as it is.
 - A match is replaced whole. Two equal values give the same replacement, and two different values too: the masked text does not say which values were equal.
 - Queries are not masked. A search for an address, or a delete by a filter with one, is in the server's memory. A delete by filter is in the write log until its commit, a moment later.
 - What a rule does not match is stored. Test your policy with real shapes of your data before you rely on it.
