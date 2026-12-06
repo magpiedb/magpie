@@ -1,0 +1,67 @@
+---
+title: "Storage, mask counts and health"
+description: "GET /v1/storage, GET /v1/mask and GET /healthz: the size of the store, what the mask policy replaced, and whether the server takes writes."
+---
+
+Three small routes for operators and dashboards.
+
+<RequestExample>
+
+```sh Request
+curl -s localhost:4318/v1/storage
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200
+{"diskBytes":74402,"mode":"local","spans":7,"traces":3}
+```
+
+</ResponseExample>
+
+## Get the store size
+
+`GET /v1/storage` tells where the store is and how big it is. Right: `read`. With tenants: the store of the request's tenant.
+
+<ResponseField name="mode" type="string">
+  `"local"` for a store on the disk. With `--s3`, the answer also has the state of the uploader or of the reader: see [the server and S3](/reference/server-s3).
+</ResponseField>
+<ResponseField name="spans" type="integer" />
+<ResponseField name="traces" type="integer" />
+<ResponseField name="diskBytes" type="integer" />
+
+## Get the mask counts
+
+`GET /v1/mask` tells what the mask policy (`--mask`) replaced since the store opened. It gives counts only: no value. Right: `read`.
+
+<ResponseField name="enabled" type="boolean">
+  `false`: the server has no mask policy.
+</ResponseField>
+<ResponseField name="rules" type="object[]">
+  One row per rule, in the order of the policy: `{"name", "masked"}`, where `masked` is the number of matches replaced.
+</ResponseField>
+<ResponseField name="droppedAttributes" type="integer">
+  Attribute values that `dropAttributes` removed.
+</ResponseField>
+
+With tenants, the counts are of the tenant's store. A store that closed (idle, or `--max-open-tenants`) starts at 0 again. How to write a policy: [Masking](/reference/mapping-cost-masking#masking).
+
+## Check health
+
+`GET /healthz` needs no key.
+
+| Answer | When |
+|---|---|
+| `200` `ok` | The server takes writes. A server that is read-only by its flags also says `ok`. |
+| `503` and one line of text | The server refuses writes: `writes are refused: the disk is nearly full` or `writes are refused: the store cannot write` ([A full disk](/operations/disk-full)). Queries can still answer. |
+
+<Columns cols={2}>
+  <Card title="Run in production" icon="server" href="/operations/overview">
+    Health checks, keys, backups and upgrades.
+  </Card>
+  <Card title="HTTP API" icon="list" href="/reference/http-api">
+    Every route and the right it needs.
+  </Card>
+</Columns>

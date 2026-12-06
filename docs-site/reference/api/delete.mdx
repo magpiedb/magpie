@@ -1,0 +1,90 @@
+---
+title: "Delete and purge"
+description: "POST /v1/traces/delete removes whole traces for privacy; POST /v1/purge takes the bytes of deleted data off the disk."
+---
+
+Deletes are for privacy: they remove whole traces, with every span, the summary and the scores. Both routes need the `write` right and `Content-Type: application/json`, also with no body.
+
+<RequestExample>
+
+```sh Request
+curl -s localhost:4318/v1/traces/delete -H 'content-type: application/json' -d '{"traceIds": ["t2"]}'
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200
+{"tracesDeleted":1,"spansDeleted":2,"scoresDeleted":4,"segmentsTouched":1,"segmentsWithDeleted":2}
+```
+
+</ResponseExample>
+
+## Delete traces
+
+`POST /v1/traces/delete` takes exactly one of these fields.
+
+<ParamField body="userId" type="string">
+  Every trace that has a span of this user. A trace with spans of two users goes whole.
+</ParamField>
+
+<ParamField body="sessionId" type="string">
+  Every trace that has a span of this session, and every score on the session.
+</ParamField>
+
+<ParamField body="traceIds" type="string[]">
+  These traces. The scores of a listed trace go also when the trace has no span.
+</ParamField>
+
+<ParamField body="filter" type="object">
+  Every trace that [`/v1/traces/find`](/reference/api/traces-find) gives for this [trace filter](/reference/api/filters#trace-filter). A filter with no condition gets `400`: it matches every trace.
+</ParamField>
+
+<ResponseField name="tracesDeleted" type="integer" />
+<ResponseField name="spansDeleted" type="integer" />
+<ResponseField name="scoresDeleted" type="integer" />
+<ResponseField name="segmentsTouched" type="integer">
+  Span segments that held a deleted span.
+</ResponseField>
+<ResponseField name="segmentsWithDeleted" type="integer">
+  Segments (files) of the store that still hold the bytes of deleted data, from this delete or earlier ones. `0`: no file holds them.
+</ResponseField>
+
+- The answer comes after the commit. From then on no route gives the data. A crash leaves the store before the delete or after it.
+- A span that arrives after the delete stays, also a span of the same user.
+- With tenants, a delete works in the store of the request's tenant only. A tenant with no store gets `404`.
+- A filter whose text is over the word limit of `contains` and `prefix` gets `400`. The server checks this at the call and again when the delete runs. Nothing is deleted, the store takes requests as before, and no later start of the server runs that delete.
+
+## Purge deleted data
+
+The bytes of deleted spans stay in the files of the store until the server writes those files again. `POST /v1/purge` writes them again now, and answers when it is done. On a large store that takes minutes: give the client a long timeout. It takes no body.
+
+```sh
+curl -s -X POST localhost:4318/v1/purge -H 'content-type: application/json'
+```
+
+<ResponseField name="segmentsRewritten" type="integer">
+  Segments written again without their deleted data.
+</ResponseField>
+<ResponseField name="docsRewritten" type="integer">
+  Live documents written again: the cost.
+</ResponseField>
+<ResponseField name="docsRemoved" type="integer">
+  Deleted documents that left the files.
+</ResponseField>
+<ResponseField name="segmentsWithDeleted" type="integer">
+  `0`: no file of the store holds data that was deleted before the call.
+</ResponseField>
+<ResponseField name="bytesBefore" type="integer">
+  Bytes of all files of the store before the purge. `bytesAfter`: after it.
+</ResponseField>
+
+<Columns cols={2}>
+  <Card title="Data lifecycle" icon="trash-can" href="/operations/data-lifecycle">
+    Retention, deletes and purges in production.
+  </Card>
+  <Card title="Filters" icon="filter" href="/reference/api/filters#trace-filter">
+    Every field of a trace filter.
+  </Card>
+</Columns>

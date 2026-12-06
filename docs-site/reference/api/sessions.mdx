@@ -1,0 +1,117 @@
+---
+title: "Sessions"
+description: "POST /v1/sessions/find and GET /v1/sessions/:id: conversations (the traces of one session id) with their sums, first input and last output."
+---
+
+A session is a conversation: the traces with one `sessionId`. The session of a trace is the `sessionId` of its root span, or else of its earliest span that has one. Right: `read`.
+
+<RequestExample>
+
+```sh Request
+curl -s localhost:4318/v1/sessions/find -d '{}'
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200
+{"count":1,"sessions":[{"sessionId":"s1","userId":"u1","startedAt":1000,"endedAt":5000,"traceCount":1,"spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"firstTraceId":"t1","lastTraceId":"t1","firstInput":"please refund my order","lastOutput":"refund policy applies"}],"nextCursor":null}
+```
+
+</ResponseExample>
+
+## Find sessions
+
+`POST /v1/sessions/find` returns sessions in pages, newest first.
+
+<ParamField body="filter" type="object" default="{}">
+  <Expandable title="properties">
+    <ParamField body="userId" type="string">
+      The user of the session: the user of its earliest trace that has one.
+    </ParamField>
+    <ParamField body="from" type="integer">
+      The session started at or after this time (ms).
+    </ParamField>
+    <ParamField body="to" type="integer">
+      The session started before this time (ms).
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="sort" type="string" default="newest">
+  `"newest"` or `"oldest"`, by the start of the session. Ties: the session id.
+</ParamField>
+
+<ParamField body="limit" type="integer" default="50">
+  At most 10,000. `0` returns only the count.
+</ParamField>
+
+<ParamField body="cursor" type="string">
+  The `nextCursor` of the page before ([Lists and cursors](/reference/api/pagination)).
+</ParamField>
+
+<ResponseField name="count" type="integer">
+  Every matching session, not only the ones of this page.
+</ResponseField>
+
+<ResponseField name="sessions" type="object[]">
+  <Expandable title="session">
+    <ResponseField name="sessionId" type="string" />
+    <ResponseField name="userId" type="string | null">
+      The user of the earliest trace that has one.
+    </ResponseField>
+    <ResponseField name="startedAt" type="integer">
+      The start of the first trace, Unix ms.
+    </ResponseField>
+    <ResponseField name="endedAt" type="integer | null">
+      The latest end of a trace. `null` while no span has ended.
+    </ResponseField>
+    <ResponseField name="traceCount" type="integer" />
+    <ResponseField name="spanCount" type="integer">
+      Sum over the traces of the session, as are `errorCount`, `inputTokens`, `outputTokens` and `costNanos`.
+    </ResponseField>
+    <ResponseField name="cacheReadTokens" type="integer">
+      Summed over the traces, as are `cacheWriteTokens`, `reasoningTokens`, `inputCostNanos` and `outputCostNanos`. Left out when 0.
+    </ResponseField>
+    <ResponseField name="firstTraceId" type="string">
+      The first trace: the earliest start, ties by trace id.
+    </ResponseField>
+    <ResponseField name="lastTraceId" type="string">
+      The last trace: the latest start, ties by trace id (the smaller one).
+    </ResponseField>
+    <ResponseField name="firstInput" type="string">
+      The first 200 characters of the input of the first trace.
+    </ResponseField>
+    <ResponseField name="lastOutput" type="string">
+      The first 200 characters of the output of the last trace.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="nextCursor" type="string | null">
+  The `cursor` of the next page. `null` on the last page.
+</ResponseField>
+
+`firstInput` and `lastOutput` follow the preview rule of [trace lists](/reference/api/traces-find): the text of the root span, or else of another span of the trace.
+
+## Get one session
+
+`GET /v1/sessions/:id` returns `{"session": session, "traces": [trace]}`: the session row, and every trace of the session, oldest first (by start, then trace id). No trace has this session id: `404`.
+
+<ParamField path="id" type="string" required>
+  The session id.
+</ParamField>
+
+The traces have the fields of a [trace](/reference/api/traces-find#answer). For a very large session, page [`/v1/traces/find`](/reference/api/traces-find) with `filter.sessionId` instead.
+
+The scores on a session itself: [`GET /v1/sessions/:id/scores`](/reference/api/scores#get-the-scores-on-a-session).
+
+<Columns cols={2}>
+  <Card title="Sessions and scores" icon="comments" href="/queries/sessions-scores">
+    A guide with real sessions and scores.
+  </Card>
+  <Card title="Scores" icon="star" href="/reference/api/scores">
+    Write and read scores on a session.
+  </Card>
+</Columns>

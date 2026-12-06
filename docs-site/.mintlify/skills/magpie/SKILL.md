@@ -2,7 +2,7 @@
 name: magpie
 description: Add Magpie tracing to a project, and query a running magpie-server to find why an AI agent run failed. Use when the user mentions Magpie, magpiedb or magpie-server; wants to store, search or view the traces of an AI agent or LLM app; wants to send OpenTelemetry traces to Magpie; or asks why an agent run, a tool call or a model call failed, or how many tokens or how much money the runs used.
 license: Apache-2.0
-compatibility: Needs curl and a running magpie-server (default http://127.0.0.1:4318). The setup also needs git and stable Rust, because Magpie is not on crates.io, npm or PyPI yet.
+compatibility: Needs curl and a running magpie-server (default http://127.0.0.1:4318). The server comes from the GitHub Releases download or the Docker image ghcr.io/intojhanurag/magpie-server; building it from source needs git and stable Rust.
 ---
 
 # Magpie
@@ -20,9 +20,9 @@ Magpie is a trace store for AI agents. `magpie-server` takes OpenTelemetry trace
 
 Fetch https://docs.magpiedb.com/agent-setup.md and follow its steps in order. It has the rules for the user's consent, the tested OpenTelemetry setup for each framework, and the checks. In short:
 
-1. Check `cargo`, `git` and `curl`. Magpie is not published yet: do not run `cargo add magpiedb`, `npm install magpiedb` or `pip install magpiedb`.
-2. Build: `git clone https://github.com/intojhanurag/magpie ~/src/magpie`, then `cd ~/src/magpie && cargo build --release -p magpie-server`.
-3. Start: `~/src/magpie/target/release/magpie-server --dir ~/magpie-traces`. Then `curl -s localhost:4318/healthz` answers `ok`.
+1. Get the server: the download for the user's system from https://github.com/intojhanurag/magpie/releases (the quick start at https://docs.magpiedb.com/quickstart.md has the commands and the checksum check), or Docker (in the background): `docker run -d --rm --name magpie -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/intojhanurag/magpie-server:0.1.0`. Without either: `git clone https://github.com/intojhanurag/magpie ~/src/magpie && cd ~/src/magpie && cargo build --release -p magpie-server`.
+2. Start it (not needed with Docker): `magpie-server --dir ~/magpie-traces`.
+3. Check: `curl -s localhost:4318/healthz` answers `ok`.
 4. Add the setup for the app's framework, or set `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` for an app with an OpenTelemetry SDK.
 5. Send the test trace of the page, check that it arrived, and tell the user to open `http://127.0.0.1:4318/`.
 

@@ -1,0 +1,129 @@
+---
+title: "Find traces"
+description: "POST /v1/traces/find: whole traces that match conditions on the trace, its root, its spans and its scores, with totals and previews."
+---
+
+`POST /v1/traces/find` returns traces, each with its totals, in pages. Right: `read`.
+
+<RequestExample>
+
+```sh Request
+curl -s localhost:4318/v1/traces/find -d '{"anySpan": [{"kind": "tool_call", "hasError": true}, {"kind": "model_generation", "model": "gpt-x"}], "limit": 10}'
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200
+{"count":1,"traces":[{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000}],"nextCursor":null}
+```
+
+</ResponseExample>
+
+## Body
+
+All set conditions must hold.
+
+<ParamField body="filter" type="object" default="{}">
+  A [trace filter](/reference/api/filters#trace-filter): fields of the whole trace, ranges of its totals, and `and`, `or`, `not`.
+</ParamField>
+
+<ParamField body="root" type="object">
+  A [span filter](/reference/api/filters#span-filter) that the root span meets.
+</ParamField>
+
+<ParamField body="anySpan" type="object[]">
+  [Span filters](/reference/api/filters#span-filter). For each entry, some span of the trace meets it. Different spans may meet different entries.
+</ParamField>
+
+<ParamField body="anyScore" type="object[]">
+  [Score filters](/reference/api/filters#score-filter). For each entry, some score of the trace meets it.
+</ParamField>
+
+<ParamField body="sort" type="string" default="newest">
+  `"newest"` or `"oldest"`, by the start of the trace. Ties: `traceId`.
+</ParamField>
+
+<ParamField body="limit" type="integer" default="50">
+  At most 10,000. `0` returns only the count.
+</ParamField>
+
+<ParamField body="cursor" type="string">
+  The `nextCursor` of the page before ([Lists and cursors](/reference/api/pagination)).
+</ParamField>
+
+<ParamField body="previewChars" type="integer">
+  Adds `inputPreview` and `outputPreview` to each trace: the first `previewChars` characters of the input and output of the root span.
+
+  <Expandable title="where the preview comes from">
+    - A root with no input gives the input of the earliest span that has one (by start, then span id).
+    - A root with no output gives the output of the span that ended last among those that have one (ties: earlier start, then smaller span id).
+    - The summary of a trace keeps the first 200 characters of both texts. Up to 200, the list reads no stored span. Above 200, it reads the stored span of each text that is longer.
+  </Expandable>
+</ParamField>
+
+`root`, `anySpan` and `anyScore` mean the same as the fields of the trace filter with these names. Use them here for a query with no `or` and no `not`.
+
+## Answer
+
+<ResponseField name="count" type="integer">
+  Every matching trace, not only the ones of this page.
+</ResponseField>
+
+<ResponseField name="traces" type="object[]">
+  The traces of this page.
+
+  <Expandable title="trace">
+    <ResponseField name="traceId" type="string" />
+    <ResponseField name="rootSpanId" type="string">
+      The earliest span with no parent, or the earliest span when every span has a parent.
+    </ResponseField>
+    <ResponseField name="startedAt" type="integer">
+      Start of the earliest span, Unix ms.
+    </ResponseField>
+    <ResponseField name="endedAt" type="integer | null">
+      End of the latest span. `null` while no span has ended.
+    </ResponseField>
+    <ResponseField name="name" type="string | null">
+      The name of the root span.
+    </ResponseField>
+    <ResponseField name="userId" type="string | null">
+      The user of the root span, or else of the earliest span that has one.
+    </ResponseField>
+    <ResponseField name="sessionId" type="string | null">
+      The session of the root span, or else of the earliest span that has one.
+    </ResponseField>
+    <ResponseField name="spanCount" type="integer" />
+    <ResponseField name="errorCount" type="integer">
+      Failed spans.
+    </ResponseField>
+    <ResponseField name="inputTokens" type="integer" />
+    <ResponseField name="outputTokens" type="integer" />
+    <ResponseField name="costNanos" type="integer">
+      Cost in nano-dollars.
+    </ResponseField>
+    <ResponseField name="cacheReadTokens" type="integer">
+      Summed over the spans, as are `cacheWriteTokens`, `reasoningTokens`, `inputCostNanos` and `outputCostNanos`. Each is a part of `inputTokens`, `outputTokens` or `costNanos`. Left out when 0.
+    </ResponseField>
+    <ResponseField name="timeToFirstTokenMs" type="integer">
+      Ms from the start of the trace to the earliest first token of any of its spans. Left out when no span has one.
+    </ResponseField>
+    <ResponseField name="inputPreview" type="string">
+      Only with `previewChars`. So is `outputPreview`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="nextCursor" type="string | null">
+  The `cursor` of the next page. `null` on the last page.
+</ResponseField>
+
+<Columns cols={2}>
+  <Card title="Questions about whole traces" icon="diagram-project" href="/queries/traces">
+    A guide with real trace queries and answers.
+  </Card>
+  <Card title="Read a trace" icon="book-open" href="/reference/api/read-trace">
+    Every span of one trace.
+  </Card>
+</Columns>

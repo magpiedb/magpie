@@ -1,19 +1,23 @@
 ---
 title: "Durability and upgrades"
-description: "What an accepted write survives with --durability, and how the store version works."
+description: "What an accepted write survives with --durability, and how to move a store to a new Magpie version."
 ---
 
-## Durability
+```sh
+magpie-server --dir ./traces --durability disk    # the default
+```
 
 `--durability` says what an accepted write survives. The server answers `200` only after that.
 
+## Durability
+
 | value | an accepted write survives | use it for |
 |---|---|---|
-| `disk` (default) | a crash of the machine. The write is in the write log on disk before the answer. | live traffic |
+| `disk` (default) | a crash of the machine: the write is in the write log on disk before the answer | live traffic |
 | `os` | a crash of the server process, not of the machine | faster writes, if a machine crash may lose the last moment |
-| `none` | nothing after the last commit (the commit is about every 0.5 s) | imports and loads that you can run again |
+| `none` | nothing after the last commit (about every 0.5 s) | imports and loads that you can run again |
 
-A restart replays the write log. The crash tests (`kill -9` in the middle of writes, with checked answers) are in [`docs/FINDINGS.md` F17](https://github.com/intojhanurag/magpie/blob/main/docs/FINDINGS.md). A live demo of one: [`docs/DEMO.md`](https://github.com/intojhanurag/magpie/blob/main/docs/DEMO.md), step 7.
+A restart replays the write log. The crash tests (`kill -9` in the middle of writes, with checked answers) are in [`docs/FINDINGS.md` F17](https://github.com/intojhanurag/magpie/blob/main/docs/FINDINGS.md). A live demo: [`docs/DEMO.md`](https://github.com/intojhanurag/magpie/blob/main/docs/DEMO.md), step 7.
 
 <Note>
 On macOS, `disk` flushes with `F_FULLFSYNC`. It is slow, and it slows every other writer on the machine.
@@ -21,7 +25,7 @@ On macOS, `disk` flushes with `F_FULLFSYNC`. It is slow, and it slows every othe
 
 ## Upgrades and the store version
 
-A store has a format version. The file `store.json` in the folder holds it, and so does each commit. Every build checks it before it changes a byte (the "door"). A build opens only a store of its own version. It refuses an older or a newer one, and says what to do:
+A store has a format version, in `store.json` and in each commit. Every build checks it before it changes a byte. A build opens only a store of its own version, refuses an older or a newer one, and says what to do:
 
 ```sh
 mkdir -p other-version && printf '{"format":"magpie-store","compat":12}' > other-version/store.json
@@ -32,12 +36,21 @@ magpie-server import --dir ./other-version --format magpie /dev/null 2>&1 | head
 magpie-server import: cannot open store ./other-version: io: ./other-version/store.json: format version 12, and this build of magpiedb reads format version 14 only. An earlier build of Magpie wrote it, and this build does not read that format (there is no upgrade from a build before release 1). Export the store with the build that wrote it (`Store::export` and `Store::export_scores`, or POST /v1/export and /v1/export/scores of its server), and load the export into a new store with `magpie-server import`. Nothing was changed.. (A server on the same store must be stopped for an import.)
 ```
 
-The last sentence is a general note of the import; here no server runs. A server, the Node package and the Python package refuse the store with the same message.
+The last sentence is a general note of the import; here no server runs. A server, the Node package and the Python package refuse the store with the same message. `magpie-server --version` prints the format a build reads.
 
-So, today:
+| case | what to do |
+|---|---|
+| a store of an older build | Before release 1 there is no upgrade in place. Export with the old build, import with the new one ([Backup and import](/operations/backup-import)). |
+| a store of a newer build | Refused, and nothing is changed. Go back to the newer build. |
+| a folder with files and no `store.json` | Refused. A new store needs an empty folder. |
 
-- **Before release 1 there is no upgrade in place.** A store of an older build is moved with export and import: export with the old build, import with the new one ([Import](/operations/backup-import#import), [Backup](/operations/backup-import#backup)).
-- A newer store in an older build is refused too, and nothing is changed: go back to the newer build.
-- A folder with files and no `store.json` is refused. A new store needs an empty folder.
-- The plan for upgrades in place after release 1: [`docs/DESIGN-UPGRADE.md`](https://github.com/intojhanurag/magpie/blob/main/docs/DESIGN-UPGRADE.md) (not built).
+The plan for upgrades in place after release 1: [`docs/DESIGN-UPGRADE.md`](https://github.com/intojhanurag/magpie/blob/main/docs/DESIGN-UPGRADE.md) (not built).
 
+<Columns cols={2}>
+  <Card title="Backup and import" icon="box-archive" href="/operations/backup-import">
+    Export, import, copy a stopped folder.
+  </Card>
+  <Card title="When the disk is full" icon="hard-drive" href="/operations/disk-full">
+    What the server keeps doing, and how to make room.
+  </Card>
+</Columns>

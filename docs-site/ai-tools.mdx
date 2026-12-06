@@ -4,26 +4,14 @@ description: "Give Claude, ChatGPT, Cursor or any coding agent the Magpie docs: 
 icon: "robot"
 ---
 
-Your AI coding tool can read these docs directly, so it gives answers about Magpie that are current and correct. This site has four ways in.
+Your AI coding tool can read these docs directly, so its answers about Magpie are current. To let an agent set up Magpie for you, use [agent setup](/agent-setup).
 
-<Card title="Let an agent set up Magpie" icon="terminal" href="/agent-setup">
-  One prompt to copy into your coding agent. It builds `magpie-server`, adds the OpenTelemetry setup to your app and checks that a trace arrives.
-</Card>
-
-<Columns cols={2}>
-  <Card title="MCP server" icon="plug">
-    `https://docs.magpiedb.com/mcp`: lets an AI tool search and read these docs while it works.
-  </Card>
-  <Card title="llms.txt" icon="list">
-    `/llms.txt` lists every page with a short description. `/llms-full.txt` has all pages in one file.
-  </Card>
-  <Card title="skill.md" icon="wand-magic-sparkles">
-    `/skill.md` tells an agent what it can do with Magpie, what it needs, and the limits.
-  </Card>
-  <Card title="Markdown pages" icon="file-lines">
-    Add `.md` to the address of any page to get it as plain Markdown.
-  </Card>
-</Columns>
+| Way in | Address | What it gives |
+|---|---|---|
+| MCP server | `https://docs.magpiedb.com/mcp` | An AI tool searches and reads these docs while it works. |
+| llms.txt | `/llms.txt`, `/llms-full.txt` | Every page with a short description; all pages in one file. |
+| Skill | `/skill.md` | What an agent can do with Magpie, what it needs, and the limits. |
+| Markdown pages | add `.md` to the address of a page | The page as plain Markdown. |
 
 ## Connect the docs MCP server
 
@@ -47,24 +35,33 @@ Your AI coding tool can read these docs directly, so it gives answers about Magp
 
 ## Add the Magpie skill to your agent
 
-The Magpie skill tells an agent how to add Magpie tracing to a project, and how to query a running `magpie-server` to find why an agent run failed: a trace by its text, failed tool calls, one whole trace, token and cost sums.
+The skill tells an agent how to add Magpie tracing to a project. It also tells it how to query a running `magpie-server` to find why an agent run failed: a trace by its text, failed tool calls, one whole trace, token and cost sums.
 
-Add it from these docs:
-
-```bash
+<CodeGroup>
+```bash From these docs
 npx skills add https://docs.magpiedb.com
 ```
 
-Or from the GitHub repo. Both give the same skill, `skills/magpie` in the repo.
-
-```bash
+```bash From GitHub
 npx skills add intojhanurag/magpie
 ```
+</CodeGroup>
+
+Both give the same skill, `skills/magpie` in the repo.
 
 ## Ask about one page
 
-Every page has a menu at the top. It copies the page as Markdown, or opens it in ChatGPT or Claude with the page as context.
+The menu at the top of every page copies the page as Markdown, or opens it in ChatGPT or Claude with the page as context.
 
 <Note>
-These docs are the source for your AI tool. If an answer of a tool and a page of these docs do not agree, the page is right. Tell us on [GitHub](https://github.com/intojhanurag/magpie/issues) when a page is wrong.
+If an answer of a tool and a page of these docs do not agree, the page is right. Tell us on [GitHub](https://github.com/intojhanurag/magpie/issues) when a page is wrong.
 </Note>
+
+<Columns cols={2}>
+  <Card title="Let an agent set up Magpie" icon="terminal" href="/agent-setup">
+    One prompt for your coding agent: it builds the server, adds the OpenTelemetry setup and checks a trace.
+  </Card>
+  <Card title="Quick start" icon="rocket" href="/quickstart">
+    Do it yourself in 5 minutes.
+  </Card>
+</Columns>

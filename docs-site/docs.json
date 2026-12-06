@@ -21,7 +21,10 @@
   "favicon": "/favicon.svg",
   "navbar": {
     "links": [
-      { "type": "github", "href": "https://github.com/intojhanurag/magpie" }
+      {
+        "type": "github",
+        "href": "https://github.com/intojhanurag/magpie"
+      }
     ],
     "primary": {
       "type": "button",
@@ -36,74 +39,151 @@
     }
   },
   "contextual": {
-    "options": ["copy", "view", "chatgpt", "claude", "perplexity", "mcp", "cursor", "vscode"]
+    "options": [
+      "copy",
+      "view",
+      "chatgpt",
+      "claude",
+      "perplexity",
+      "mcp",
+      "cursor",
+      "vscode"
+    ]
   },
   "markdown": {
     "instructions": [
       "Magpie is a trace store for AI agents, used as a library (crate `magpiedb`, npm `magpiedb`, PyPI `magpiedb`) or as `magpie-server`, which takes OpenTelemetry (OTLP over HTTP on 127.0.0.1:4318 and gRPC on 127.0.0.1:4317 by default).",
       "Use only the commands, flags, routes and JSON shapes that these pages show. Do not guess a flag or a query field: if a page does not show it, say that the docs do not show it.",
-      "Packages and server binaries are not published yet: build from source, as the quick start shows. Check the status note on the introduction page before you suggest `cargo add`, `npm install` or `pip install`.",
+      "Install the library with `cargo add magpiedb`, `npm install magpiedb` or `pip install magpiedb`. Get the server from the GitHub Releases download or the Docker image `ghcr.io/intojhanurag/magpie-server`, as the quick start shows.",
       "Only one process may write to a store folder at a time. For many apps, send traces to one `magpie-server`."
     ]
   },
   "navigation": {
-    "groups": [
+    "tabs": [
       {
-        "group": "Get started",
-        "pages": ["index", "quickstart", "agent-setup", "library-or-server", "ai-tools"]
-      },
-      {
-        "group": "Send traces",
-        "pages": ["guides/opentelemetry"]
-      },
-      {
-        "group": "Libraries",
-        "pages": ["libraries/rust", "libraries/node", "libraries/python"]
-      },
-      {
-        "group": "Queries",
-        "pages": [
-          "queries/overview",
-          "queries/text-search",
-          "queries/filters",
-          "queries/traces",
-          "queries/sums",
-          "queries/sessions-scores",
-          "queries/read-export",
-          "queries/library"
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get started",
+            "pages": [
+              "index",
+              "quickstart",
+              "agent-setup",
+              "library-or-server",
+              "ai-tools"
+            ]
+          },
+          {
+            "group": "Concepts",
+            "pages": [
+              "concepts/how-it-works"
+            ]
+          },
+          {
+            "group": "Send traces",
+            "pages": [
+              "guides/opentelemetry"
+            ]
+          },
+          {
+            "group": "Query traces",
+            "pages": [
+              "queries/overview",
+              "queries/text-search",
+              "queries/filters",
+              "queries/traces",
+              "queries/sums",
+              "queries/sessions-scores",
+              "queries/read-export",
+              "queries/library"
+            ]
+          },
+          {
+            "group": "Libraries",
+            "pages": [
+              "libraries/overview",
+              "libraries/write-spans",
+              "libraries/query",
+              "libraries/sessions-scores",
+              "libraries/read-export",
+              "libraries/delete-maintenance",
+              "libraries/errors"
+            ]
+          },
+          {
+            "group": "Run in production",
+            "pages": [
+              "operations/overview",
+              "operations/docker",
+              "operations/keys-tls",
+              "operations/tenants",
+              "operations/data-lifecycle",
+              "operations/deletes",
+              "operations/masking",
+              "operations/backup-import",
+              "operations/s3",
+              "operations/s3-aws",
+              "operations/durability-upgrades",
+              "operations/disk-full",
+              "operations/errors-memory"
+            ]
+          },
+          {
+            "group": "About Magpie",
+            "pages": [
+              "benchmarks",
+              "limits",
+              "security"
+            ]
+          }
         ]
       },
       {
-        "group": "Run in production",
-        "pages": [
-          "operations/overview",
-          "operations/keys-tls",
-          "operations/tenants",
-          "operations/data-lifecycle",
-          "operations/masking",
-          "operations/backup-import",
-          "operations/s3",
-          "operations/durability-upgrades",
-          "operations/errors-memory",
-          "security",
-          "limits"
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "Server",
+            "pages": [
+              "reference/server",
+              "reference/server-limits",
+              "reference/tenants-and-keys",
+              "reference/server-s3",
+              "reference/viewer",
+              "reference/import",
+              "reference/mapping-cost-masking"
+            ]
+          },
+          {
+            "group": "HTTP API",
+            "pages": [
+              "reference/http-api",
+              "reference/api/errors",
+              "reference/api/pagination",
+              "reference/api/filters",
+              "reference/api/otlp",
+              "reference/api/search",
+              "reference/api/count",
+              "reference/api/traces-find",
+              "reference/api/traces-stats",
+              "reference/api/aggregate",
+              "reference/api/read-trace",
+              "reference/api/sessions",
+              "reference/api/scores",
+              "reference/api/scores-aggregate",
+              "reference/api/export",
+              "reference/api/delete",
+              "reference/api/storage-health"
+            ]
+          },
+          {
+            "group": "Library reference",
+            "pages": [
+              "libraries/rust",
+              "libraries/node",
+              "libraries/python"
+            ]
+          }
         ]
-      },
-      {
-        "group": "Server reference",
-        "pages": [
-          "reference/server",
-          "reference/http-api",
-          "reference/tenants-and-keys",
-          "reference/server-s3",
-          "reference/viewer",
-          "reference/import",
-          "reference/mapping-cost-masking"
-        ]
-      },
-      {
-        "group": "Benchmarks",
-        "pages": ["benchmarks"]
       }
     ]
   }

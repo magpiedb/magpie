@@ -1,0 +1,105 @@
+---
+title: "Trace stats"
+description: "POST /v1/traces/stats: the numbers of the viewer's summary strip for the traces of a trace query: failures, durations, tokens, cost and a time chart."
+---
+
+`POST /v1/traces/stats` gives the numbers of the viewer's summary strip for the traces that match a trace query. It reads at most the newest 100,000 matching traces. Right: `read`.
+
+<RequestExample>
+
+```sh Request
+curl -s localhost:4318/v1/traces/stats -d '{"query": {"filter": {"userId": "u1"}}, "bars": 4}'
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200
+{"count":2,"scanned":2,"complete":true,"failed":1,"ended":2,"durationP50Ms":200,"durationP95Ms":4000,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"bucketMs":1000,"from":1000,"to":3001,"buckets":[{"at":1000,"count":1,"failed":1},{"at":2000,"count":0,"failed":0},{"at":3000,"count":1,"failed":0}]}
+```
+
+</ResponseExample>
+
+## Body
+
+<ParamField body="query" type="object" default="{}">
+  The conditions of [`/v1/traces/find`](/reference/api/traces-find): `filter`, `root`, `anySpan`, `anyScore`. Its `limit`, `cursor`, `sort` and `previewChars` are not used.
+</ParamField>
+
+<ParamField body="bars" type="integer" default="48">
+  The most buckets of the time chart, from 2 to 200 (else `400`).
+</ParamField>
+
+## Answer
+
+<ResponseField name="count" type="integer | null">
+  The number of matching traces when `complete` is `true`. Else `null`: counting the rest would be the work that the cap avoids.
+</ResponseField>
+
+<ResponseField name="scanned" type="integer">
+  The traces that the numbers below come from: the newest matching traces, at most 100,000.
+</ResponseField>
+
+<ResponseField name="complete" type="boolean">
+  `true` when the server read every matching trace.
+</ResponseField>
+
+<ResponseField name="failed" type="integer">
+  Read traces with a failed span.
+</ResponseField>
+
+<ResponseField name="ended" type="integer">
+  Read traces that have an end.
+</ResponseField>
+
+<ResponseField name="durationP50Ms" type="integer | null">
+  The median duration (end minus start of the trace), nearest rank over the ended traces. `durationP95Ms` is the 95th percentile. `null` when no trace has ended.
+</ResponseField>
+
+<ResponseField name="inputTokens" type="integer">
+  Sum over the read traces. So are `outputTokens` and `costNanos`.
+</ResponseField>
+
+<ResponseField name="bucketMs" type="integer | null">
+  The width of a bucket: the smallest of 1 s, 5 s, 15 s, 30 s, 1, 2, 5, 10, 15, 30 min, 1, 2, 3, 6, 12 h, 1, 2, 7, 14, 30, 90 days, or whole years, that gives at most `bars` buckets. Buckets are aligned to the Unix epoch.
+</ResponseField>
+
+<ResponseField name="from" type="integer | null">
+  The start of the window: `filter.from` of the query, else the oldest read trace.
+</ResponseField>
+
+<ResponseField name="to" type="integer | null">
+  The end of the window: `filter.to` of the query. With a `from` and no `to`, it is now (the server's clock). With neither, it is just after the newest read trace.
+</ResponseField>
+
+<ResponseField name="buckets" type="object[]">
+  Trace starts per bucket: every bucket from the one of `from` to the one of `to - 1`, the empty ones too, oldest first. No window (no trace and no `from`): no buckets.
+
+  <Expandable title="bucket">
+    <ResponseField name="at" type="integer">
+      The start of the bucket, ms.
+    </ResponseField>
+    <ResponseField name="count" type="integer">
+      Traces that start in the bucket.
+    </ResponseField>
+    <ResponseField name="failed" type="integer">
+      Of those, traces with a failed span.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<Accordion title="How the server keeps the work small">
+The server reads the traces newest first, in time windows that double, from one minute back from the newest trace of the store (or from the query's `to` when that is earlier). In each window, it gives every span condition the window's start as its lowest start: no answer changes. The engine's joins and counts cover only the windows read.
+
+With more matches than the cap, the server reads the time from the newest trace back to at most twice the time that holds the newest 100,000 matches, whatever the server's clock. Older matches cost nothing.
+</Accordion>
+
+<Columns cols={2}>
+  <Card title="Find traces" icon="diagram-project" href="/reference/api/traces-find">
+    The query that this route sums.
+  </Card>
+  <Card title="Viewer" icon="window-maximize" href="/reference/viewer">
+    The web viewer that shows these numbers.
+  </Card>
+</Columns>

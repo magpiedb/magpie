@@ -1,31 +1,22 @@
 ---
-title: "API keys and TLS"
-description: "Turn on API keys and TLS for magpie-server, and run it behind a proxy."
+title: "Secure the server with API keys and TLS"
+sidebarTitle: "API keys and TLS"
+description: "Turn on API keys and TLS for magpie-server, open it to other machines, or run it behind a proxy."
 ---
-
-## API keys
-
-<Warning>
-Without keys, the server has no authentication. It then listens on `127.0.0.1` only. Before you open it to other machines, turn on keys and TLS.
-</Warning>
-
-Make a key. The line for the key file goes to stdout; the key goes to stderr, and only this once. The file holds a SHA-256 of the key, not the key.
 
 ```sh
 magpie-server keygen --tenant default --rights read,write >> keys.jsonl 2> key.txt
 KEY=$(tail -n 1 key.txt)
-echo "${KEY:0:4}... is ${#KEY} characters"
-```
-
-```text
-mgp_... is 68 characters
-```
-
-Start the server with the key file:
-
-```sh
 magpie-server --dir ./traces --auth keys --keys-file keys.jsonl
 ```
+
+`keygen` writes the line for the key file to stdout and the key to stderr, only this once. The file holds a SHA-256 of the key, not the key. The key is `mgp_` and 64 hex characters.
+
+<Warning>
+Without keys, the server has no authentication, so it listens on `127.0.0.1` only. Turn on keys and TLS before you open it to other machines.
+</Warning>
+
+## Check the key
 
 A request with no key gets `401`. With the key it works:
 
@@ -39,15 +30,21 @@ curl -s localhost:4318/v1/count -H "authorization: Bearer $KEY" -d '{}'
 {"count":0}
 ```
 
-- A key has the right `read` (queries and exports), `write` (OTLP, scores, deletes, purge), or both. An app that sends traces needs `write`; a dashboard needs `read`.
-- A key with no right for a route gets `403`.
-- The server reads the key file every 2 s. A new line works, and a removed line stops working, within about 2 s, with no restart. To revoke a key, delete its line.
-- With one store (`--dir`), keys belong to the tenant `default`.
-- OpenTelemetry SDKs send the key with `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."` ([OpenTelemetry guide](/guides/opentelemetry)).
+An OpenTelemetry SDK sends the key with `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."` ([OpenTelemetry guide](/guides/opentelemetry)).
 
-## TLS
+| key fact | value |
+|---|---|
+| rights | `read` (queries and exports), `write` (OTLP, scores, deletes, purge), or both. An app that sends traces needs `write`; a dashboard needs `read`. |
+| a key with no right for the route | `403` |
+| add or revoke a key | Add or delete its line. The server reads the file every 2 s: no restart. |
+| tenant | With one store (`--dir`), keys belong to the tenant `default`. With tenants, see [Tenants](/operations/tenants). |
+| expiry, limits per key | None |
 
-`--tls-cert` and `--tls-key` turn on TLS on both ports. Give the certificate chain (PEM, the server's certificate first) and its private key (PEM). For a test, make a CA and a certificate for `localhost` with `openssl`. The server certificate must not be a CA (`basicConstraints=CA:FALSE`), or TLS clients refuse it:
+The key file format and every rule: [API keys](/reference/tenants-and-keys#api-keys).
+
+## Turn on TLS
+
+Give the certificate chain (PEM, the server's certificate first) and its private key (PEM). For a test, make a CA and a certificate for `localhost`. The server certificate must not be a CA (`basicConstraints=CA:FALSE`), or TLS clients refuse it:
 
 ```sh
 printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\n' > ext.cnf
@@ -56,13 +53,8 @@ openssl req -newkey rsa:2048 -nodes -keyout key.pem -out server.csr -subj /CN=lo
 openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -set_serial 1 -days 30 -extfile ext.cnf -out cert.pem 2> /dev/null
 ```
 
-Start the server with keys and TLS:
-
 ```sh
 magpie-server --dir ./traces --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem
-```
-
-```sh
 curl -s --cacert ca.pem https://localhost:4318/v1/count -H "authorization: Bearer $KEY" -d '{}'
 ```
 
@@ -70,9 +62,34 @@ curl -s --cacert ca.pem https://localhost:4318/v1/count -H "authorization: Beare
 {"count":0}
 ```
 
-- TLS 1.2 and 1.3 (rustls). The HTTP port then speaks HTTPS only.
-- A new certificate needs a restart. At start the server prints the end date of the certificate. When the server's own certificate (the first of the file) is not valid now, the server does not start (exit code 1); another certificate of the file that is not valid now only gets a warning with its place in the file. One that ends within 30 days gets a warning at start and once a day (for a certificate of under 90 days: within a third of its time). After the end, an error line every hour.
-- A failed TLS handshake is logged: the first at once, then at most one line a minute with a count and the reason (for example `received fatal alert: CertificateExpired`). If your clients cannot connect, look there.
-- No client certificates (mTLS).
-- A proxy that ends TLS (nginx, Caddy, a cloud load balancer) works too: run the server without `--tls-*` on a private address behind it, and pass the `authorization` header on. For gRPC, the proxy must speak HTTP/2 to the server.
-- To accept connections from other machines: `--http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317`.
+TLS covers both ports: TLS 1.2 and 1.3 (rustls). The HTTP port then speaks HTTPS only. There are no client certificates (mTLS).
+
+| certificate event | what the server does |
+|---|---|
+| start | Prints the end date of its own certificate (the first of the file). |
+| its own certificate not valid now | Does not start (exit code 1). |
+| another certificate of the file not valid now | A warning with its place in the file. |
+| it ends within 30 days (for a certificate of under 90 days: within a third of its time) | A warning at start and once a day. |
+| after the end | An error line every hour. |
+| a new certificate | Needs a restart. |
+| a failed TLS handshake | Logged: the first at once, then at most one line a minute with a count and the reason (for example `received fatal alert: CertificateExpired`). If clients cannot connect, look there. |
+
+## Open it to other machines
+
+```sh
+magpie-server --dir ./traces --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317
+```
+
+A proxy can end TLS instead (nginx, Caddy, a cloud load balancer). Then run the server without `--tls-*` on a private address, and pass the `authorization` header on. For gRPC, the proxy must speak HTTP/2 to the server.
+
+<Columns cols={2}>
+  <Card title="Tenants" icon="users" href="/operations/tenants">
+    One store per customer, from the API key.
+  </Card>
+  <Card title="Tenants, keys and TLS reference" icon="book" href="/reference/tenants-and-keys">
+    The key file, every rule, the TLS details.
+  </Card>
+  <Card title="Security" icon="shield" href="/security">
+    What the server does and does not protect.
+  </Card>
+</Columns>

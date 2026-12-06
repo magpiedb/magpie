@@ -476,7 +476,7 @@ For a company that keeps the traces of many customers (ANU-34). With `--tenants-
 
 `--s3 s3://<bucket>/<prefix>` (ANU-67; the design and what stays open: `docs/S3.md`). One store only: not with `--tenants-dir`.
 
-**Tested only against MinIO on localhost.** That shows that the rules below hold in the code. It says nothing about real S3: its speed, its cost, its errors. No times were measured.
+**Tested with MinIO, and once on Amazon S3 from one EC2 machine** with an instance role (2026-12-05, `docs/FINDINGS.md` F95: the S3 test list without its fault tests, a deployment of 20 minutes). The faults of a real service are made on purpose by a test proxy, on MinIO only. Not run: a renewal of a role's keys, ECS and EKS roles, KMS, a versioned bucket, the real error answers of AWS, a load of days. No times were measured.
 
 Keys and region come from the usual AWS variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, also `AWS_SESSION_TOKEN` and the other ways the `object_store` crate knows). Another S3 service: `--s3-endpoint http://127.0.0.1:9000`, or `AWS_ENDPOINT_URL` (then also `AWS_ALLOW_HTTP=true` for `http`).
 
@@ -523,7 +523,7 @@ The prefix: any text up to 800 bytes whose parts (between slashes) are not empty
 
 Only one server may write to a prefix. Two things make sure:
 
-- **The manifest number.** A manifest is made with `If-None-Match: *`: the bucket refuses a number that exists. So a writer is stopped at the point where a new manifest would become visible to readers. (That the service refuses the second create was checked on MinIO only, not on real S3.) A writer that starts takes the store by making the next number, with the same content and the next *writer epoch*. The writer that was there before then fails at its next upload: it is **fenced**.
+- **The manifest number.** A manifest is made with `If-None-Match: *`: the bucket refuses a number that exists. So a writer is stopped at the point where a new manifest would become visible to readers. (That the service refuses the second create was checked on MinIO, and on Amazon S3 by every writer start of the EC2 run, F95.) A writer that starts takes the store by making the next number, with the same content and the next *writer epoch*. The writer that was there before then fails at its next upload: it is **fenced**.
 - **The lease.** A writer on an empty folder does not start while the newest manifest is younger than its writer's lease (`--s3-lease`, default 60 s): that writer may be alive. Wait for the lease to end, or start with `--s3-take-over`.
 
 A fenced server:

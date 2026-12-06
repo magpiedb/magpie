@@ -1,19 +1,23 @@
 ---
 title: "Queries"
-description: "Every kind of question you can ask Magpie, with a real answer for each."
+description: "Ask Magpie questions in JSON: find text, filter spans, find whole traces, add up tokens and cost, and read sessions, scores and exports. Load the sample data first."
 ---
 
-This section shows every kind of question you can ask Magpie, with a real answer for each.
+Every query is JSON. The server, the Node package and the Python package take the same JSON. These pages use the server and `curl`; the [library calls](/queries/library) have their own page.
 
-- Every query is JSON. There is no query language as text: a saved view or an alert keeps the JSON.
-- The server, the Node package and the Python package take the same JSON. The examples here use the server and `curl`. The [library calls](/queries/library) have their own page.
-- The examples come from [`testdata/query-examples.json`](https://github.com/intojhanurag/magpie/blob/main/testdata/query-examples.json). The server, Node and Python tests run every example in that file and check each answer. The answers in these pages were made again on 2026-12-04 by the commands on the pages.
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"text": {"words": "refund"}}}'
+```
+
+```json
+{"count":5}
+```
 
 ## The sample data
 
-The sample has 3 traces with 7 spans, and 15 scores. Times are small numbers (milliseconds after 1970), so the answers are easy to read.
+Every answer on these pages comes from a small sample: 3 traces with 7 spans, and 15 scores. Times are small numbers (milliseconds after 1970), so the answers are easy to read.
 
-| trace | spans | what is in it |
+| Trace | Spans | What is in it |
 |---|---|---|
 | `t1` | `r1` agent run, `m1` model call (`gpt-x`, 150 tokens, $0.0015), `tl1` tool call that failed (`timeout`) | user `u1`, session `s1`, tag `beta`, service `api`, environment `prod`; `tl1` has the attributes `{"user": {"plan": "pro"}, "retries": 2}` |
 | `t2` | `r2` agent run, `m2` model call (`gpt-y`, 15 tokens, $0.0001) | user `u2` |
@@ -21,62 +25,33 @@ The sample has 3 traces with 7 spans, and 15 scores. Times are small numbers (mi
 
 The texts: `r1` "please refund my order" / "refund policy applies"; `m1` "what is the refund policy" / "the refund policy is thirty days"; `m2` "policy refund"; `r3` "refund"; `tl3` "refund lookup"; `r2` "hello world"; `tl1` "lookup order" and a JSON text with Thai in it.
 
-Load it into a new store and start a server on it. You need `jq` here, and `magpie-server` on your `PATH` (see the [quickstart](/quickstart)):
+Load it into a new store and start a server on it. You need `jq`, and `magpie-server` on your `PATH` ([quick start](/quickstart)):
 
 ```sh
-jq -c '.spans[], .scores[]' "$REPO/testdata/query-examples.json" > sample.ndjson
+curl -fsSLo query-examples.json https://raw.githubusercontent.com/intojhanurag/magpie/main/testdata/query-examples.json
+jq -c '.spans[], .scores[]' query-examples.json > sample.ndjson
 magpie-server import --dir ./sample --format magpie sample.ndjson > /dev/null 2>&1
 magpie-server --dir ./sample
 ```
 
-Keep the server open. Run the queries in the pages of this section in a second terminal.
+Keep the server open, and run the queries in a second terminal. The sample is [`testdata/query-examples.json`](https://github.com/intojhanurag/magpie/blob/main/testdata/query-examples.json): the server, Node and Python tests run every example in it and check each answer. The answers on these pages were checked again on 2026-12-06.
 
-## Routes
+## What do you want to find?
 
-| route | body | answer |
-|---|---|---|
-| `POST /v1/search` | `{filter, sort, limit, cursor, previewChars}` | spans: `{"spans": [...], "nextCursor": c}` |
-| `POST /v1/count` | `{filter}` | `{"count": n}` |
-| `POST /v1/traces/find` | `{filter, root, anySpan, anyScore, sort, limit, cursor, previewChars}` | traces: `{"count": n, "traces": [...], "nextCursor": c}` |
-| `POST /v1/aggregate` | `{filter, groupBy, thenBy, metrics, percentiles, sort, limit}` | `{"rows": [...]}` |
-| `GET /v1/traces/:id` | | every span of a trace, with its text |
-| `GET /v1/traces/:id/spans?limit=&cursor=` | | the spans of a trace without their text, in pages |
-| `GET /v1/traces/:id/spans/:spanId` | | one span |
-| `POST /v1/sessions/find`, `GET /v1/sessions/:id` | | sessions |
-| `POST /v1/scores`, `GET /v1/traces/:id/scores`, `POST /v1/scores/aggregate` | | scores |
-| `POST /v1/export`, `POST /v1/export/scores` | `{filter}`, `{from, to}` | JSON Lines |
+| Question | Page |
+|---|---|
+| Which spans say "refund"? Which failed with "timeout"? | [Find text](/queries/text-search) |
+| Which tool calls failed last hour, for this user or tag? | [Filter spans](/queries/filters) |
+| Which traces had a failed tool call and a call to `gpt-x`? Which cost more than $1? | [Questions about whole traces](/queries/traces) |
+| What did each model cost per hour? What is the p95 latency? | [Add up numbers](/queries/sums) |
+| What did one conversation look like? What do the evals say? | [Sessions and scores](/queries/sessions-scores) |
+| What is in this trace? How do I get all spans out? | [Read and export](/queries/read-export) |
 
-The full reference of every route and field: [the server reference, "Query API"](/reference/http-api#query-api).
+Every route and field: [HTTP API reference](/reference/http-api).
 
-## Where to go next
+## What if a query is wrong?
 
-<Columns cols={2}>
-  <Card title="Find text" icon="magnifying-glass" href="/queries/text-search">
-    Words, phrases, pieces of words, prefixes and error text.
-  </Card>
-  <Card title="Filter spans" icon="filter" href="/queries/filters">
-    Fields, attributes, time ranges, and AND, OR, NOT.
-  </Card>
-  <Card title="Whole traces and pages" icon="diagram-project" href="/queries/traces">
-    Questions about whole traces, previews, and cursors.
-  </Card>
-  <Card title="Add up numbers" icon="chart-line" href="/queries/sums">
-    Exact sums, top N, time series and percentiles.
-  </Card>
-  <Card title="Sessions and scores" icon="comments" href="/queries/sessions-scores">
-    Conversations, evals and feedback.
-  </Card>
-  <Card title="Read and export" icon="file-export" href="/queries/read-export">
-    Read one trace, one span, or export spans as JSON Lines.
-  </Card>
-  <Card title="The same queries in the library" icon="code" href="/queries/library">
-    The Node and Python calls for each route.
-  </Card>
-</Columns>
-
-## When a query is wrong
-
-A query with an unknown field, or a value of the wrong type, gets `400`. It is never read as "match everything". The message gives the place and what was expected. It never quotes the request (a prompt can be private), so the server cuts the value out and gives a short hash and a length:
+A query with an unknown field, or a value of the wrong type, gets `400`. The server never reads it as "match everything".
 
 ```sh
 curl -s -w ' %{http_code}\n' localhost:4318/v1/count -d '{"filter": {"text": "refund"}}'
@@ -86,4 +61,16 @@ curl -s -w ' %{http_code}\n' localhost:4318/v1/count -d '{"filter": {"text": "re
 {"error":"bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 28 (detail sha256=..., 101 bytes)"} 400
 ```
 
-The library (Rust, Node, Python) gives the full message, with the value: there the caller has the data.
+The message gives the place and what the server expected. It never quotes the request, because a prompt can be private: it gives a short hash and a length instead. The library (Rust, Node, Python) gives the full message. More: [Errors and limits](/reference/api/errors).
+
+<Columns cols={2}>
+  <Card title="Find text" icon="magnifying-glass" href="/queries/text-search">
+    Words, phrases, pieces of words and error text.
+  </Card>
+  <Card title="Filter spans" icon="filter" href="/queries/filters">
+    Fields, attributes, time, and AND, OR, NOT.
+  </Card>
+  <Card title="HTTP API reference" icon="book" href="/reference/http-api">
+    Every route, field and default.
+  </Card>
+</Columns>

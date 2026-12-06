@@ -1,0 +1,130 @@
+---
+title: "Read a trace"
+description: "GET /v1/traces/:id, /v1/traces/:id/spans and /v1/traces/:id/spans/:spanId: every span of a trace, the spans without text in pages, or one span."
+---
+
+Three routes read one trace. Right: `read`. A trace of 100,000 spans is hundreds of MB with its text: for such a trace, list its spans in pages without text, then get the text of one span.
+
+<RequestExample>
+
+```sh Request
+curl -s 'localhost:4318/v1/traces/t1/spans?limit=2'
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200
+{"count":3,"spans":[{"spanId":"r1","parentSpanId":null,"name":"chat","kind":"agent_run","model":null,"startedAt":1000,"endedAt":5000,"hasError":false,"inputTokens":0,"outputTokens":0,"cost":null},{"spanId":"m1","parentSpanId":"r1","name":"","kind":"model_generation","model":"gpt-x","startedAt":1100,"endedAt":1600,"hasError":false,"inputTokens":100,"outputTokens":50,"cost":0.0015}],"nextCursor":"eyJsaXN0IjoidHJhY2Ugc3BhbnMiLCJzb3J0Ijoib2xkZXN0IiwidGltZSI6MTEwMCwiaWQiOiJtMSIsImlkMiI6IiIsIm4iOjF9"}
+```
+
+</ResponseExample>
+
+## Get every span of a trace
+
+`GET /v1/traces/:id` returns `{"spans": [span]}`: every span with its text, by `startedAt`, then `spanId`. A trace with no spans: `404`.
+
+<ParamField path="id" type="string" required>
+  The trace id.
+</ParamField>
+
+<ResponseField name="spans" type="object[]">
+  <Expandable title="span">
+    <ResponseField name="traceId" type="string" />
+    <ResponseField name="spanId" type="string" />
+    <ResponseField name="parentSpanId" type="string | null">
+      `null`: the root span of the trace.
+    </ResponseField>
+    <ResponseField name="name" type="string" />
+    <ResponseField name="kind" type="string">
+      `agent_run`, `model_generation`, `tool_call`, ... Free text.
+    </ResponseField>
+    <ResponseField name="model" type="string | null" />
+    <ResponseField name="userId" type="string | null" />
+    <ResponseField name="sessionId" type="string | null" />
+    <ResponseField name="service" type="string | null" />
+    <ResponseField name="environment" type="string | null" />
+    <ResponseField name="tags" type="string[]" />
+    <ResponseField name="startedAt" type="integer">
+      Unix ms.
+    </ResponseField>
+    <ResponseField name="endedAt" type="integer | null">
+      `null`: the span is still running.
+    </ResponseField>
+    <ResponseField name="inputTokens" type="integer" />
+    <ResponseField name="outputTokens" type="integer" />
+    <ResponseField name="cost" type="number | null">
+      US dollars. Stored as whole nano-dollars, so values round to 9 decimals.
+    </ResponseField>
+    <ResponseField name="status" type="string">
+      `"unset"`, `"ok"` or `"error"`.
+    </ResponseField>
+    <ResponseField name="error" type="string | null">
+      The error message. A span failed when `status` is `"error"` or `error` is set.
+    </ResponseField>
+    <ResponseField name="input" type="string" />
+    <ResponseField name="output" type="string" />
+    <ResponseField name="attributes" type="object | null">
+      A JSON object. You can filter each leaf value by exact match.
+    </ResponseField>
+    <ResponseField name="events" type="array | null">
+      Span events (exceptions, logs). Stored, not indexed.
+    </ResponseField>
+    <ResponseField name="cacheReadTokens" type="integer">
+      Input tokens read from the provider's cache: a part of `inputTokens`. Left out when 0, as are `cacheWriteTokens` and `reasoningTokens` (a part of `outputTokens`).
+    </ResponseField>
+    <ResponseField name="timeToFirstTokenMs" type="integer">
+      Ms from `startedAt` to the first piece of the answer. Left out when not known.
+    </ResponseField>
+    <ResponseField name="inputCost" type="number">
+      The part of `cost` for input tokens, US dollars. `outputCost` is the part for output tokens. Left out when not set.
+    </ResponseField>
+    <ResponseField name="costComputed" type="boolean">
+      `true`: the server computed the cost from a price table. Left out when `false`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+## List the spans of a trace in pages
+
+`GET /v1/traces/:id/spans?limit=n&cursor=c` returns `{"count", "spans", "nextCursor"}`: the spans of the trace without their text, oldest first. `count` is every span of the trace. A trace that is not there gives an empty list with `count` 0.
+
+<ParamField path="id" type="string" required>
+  The trace id.
+</ParamField>
+
+<ParamField query="limit" type="integer" default="50">
+  At most 10,000. `0` returns only the count. Another query parameter than `limit` or `cursor` gets `400`.
+</ParamField>
+
+<ParamField query="cursor" type="string">
+  The `nextCursor` of the page before, as it is: it needs no escaping.
+</ParamField>
+
+<ResponseField name="spans" type="object[]">
+  <Expandable title="light span">
+    `spanId`, `parentSpanId`, `name`, `kind`, `model`, `startedAt`, `endedAt`, `inputTokens`, `outputTokens`, `cost`, and `hasError` (`status` is `error`, or `error` is set). `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens`, `timeToFirstTokenMs`, `inputCost` and `outputCost` come when set. The names and values are the same as in the span. There is no `input`, `output`, `attributes` or `events`.
+  </Expandable>
+</ResponseField>
+
+Each page reads the time of every span of the trace once, as every list by cursor does: for a whole trace, use a large `limit`. All fields come from columns except `parentSpanId`, which the server reads from the stored span of each row that has a parent.
+
+## Get one span
+
+`GET /v1/traces/:id/spans/:spanId` returns one [span](#get-every-span-of-a-trace) with every field. No such span: `404`.
+
+<ParamField path="spanId" type="string" required>
+  The span id.
+</ParamField>
+
+A client that does not use `upsert` (OTLP always does) can write a span twice with the same ids. This route then returns the copy that started last.
+
+<Columns cols={2}>
+  <Card title="Read and export" icon="file-export" href="/queries/read-export">
+    A guide with real answers.
+  </Card>
+  <Card title="Scores of a trace" icon="star" href="/reference/api/scores#get-the-scores-of-a-trace">
+    The evals and feedback on a trace.
+  </Card>
+</Columns>

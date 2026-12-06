@@ -1,11 +1,17 @@
 ---
 title: "Mapping, cost and masking"
-description: "How magpie-server maps OpenTelemetry GenAI spans to Magpie spans, how it computes cost from a price file, and how it masks private data before it is stored."
+description: "How magpie-server maps OpenTelemetry GenAI spans to Magpie spans, how it computes cost from a price file, and how it masks private data before it stores it."
 ---
+
+Three things happen to every span between the OTLP request and the store: the mapping, the cost, and the mask. `magpie-server import` does the same: its `otlp` lines go through the same mapping, and it takes `--prices` and `--mask`.
 
 ## Mapping from an OpenTelemetry span to a Magpie span
 
-`src/genai.rs`, `MAPPING_VERSION = 2` (2: usage and cost; spans stored with mapping 1 have no cached or reasoning tokens, no time to first token and no cost). It follows the OpenTelemetry GenAI semantic conventions, `open-telemetry/semantic-conventions-genai` release v0.1.0 (2026-11-21). These are still marked "Development", so the mapping has its own version, and every stored span has `magpie.mapping: 2` in its attributes. It also reads older GenAI names and a few clear names of the Vercel AI SDK and OpenInference. The first name found wins.
+| item | value |
+|---|---|
+| code | `src/genai.rs`, `MAPPING_VERSION = 2` (2: usage and cost; spans stored with mapping 1 have no cached or reasoning tokens, no time to first token and no cost) |
+| conventions | The OpenTelemetry GenAI semantic conventions, `open-telemetry/semantic-conventions-genai` release v0.1.0 (2026-11-21), still marked "Development". So the mapping has its own version, and every stored span has `magpie.mapping: 2` in its attributes. |
+| other names | Older GenAI names, and a few clear names of the Vercel AI SDK and OpenInference. The first name found wins. |
 
 | Magpie field | taken from |
 |---|---|
@@ -31,22 +37,44 @@ description: "How magpie-server maps OpenTelemetry GenAI spans to Magpie spans, 
 | `attributes` | every span attribute not used above, with its OTel key; resource attributes not used above under `resource`; `otel.scope.name`, `otel.scope.version`; `magpie.mapping`. `gen_ai.operation.name` and `gen_ai.request.model` (when the response model is used) stay. |
 | `events` | every span event: `{"name", "time" (ms), "attributes"}` |
 
-`input` and `output` are readable text, not JSON. A message becomes `role: text`, one line each; other objects become `key: value` lines. Why: it is easier to read, and real line breaks keep every word a word. (The core also indexes a word after a JSON escape like `\nRefund` as `refund`, so JSON text is found too.)
+`input` and `output` are readable text, not JSON: a message becomes `role: text`, one line each, and other objects become `key: value` lines. Real line breaks keep every word a word. The core also indexes a word after a JSON escape like `\nRefund` as `refund`, so JSON text is found too.
 
-Why tokens come from model calls only: an `invoke_agent` span reports the sum of the model calls under it (the conventions say so). Counting both would count the same tokens twice in trace totals and sums. The agent's own numbers stay in its attributes. The same holds for cached and reasoning tokens, the cost and the time to first token.
+### Tokens
 
-Cached and reasoning tokens are parts, not extra tokens. In Magpie, `inputTokens` is every input token (the cached ones too) and `outputTokens` is every output token (the reasoning ones too), so `totalTokens = inputTokens + outputTokens` counts each token once. The GenAI conventions say the same: `gen_ai.usage.input_tokens` "SHOULD include cached tokens", and the cache and reasoning counts "SHOULD be included in" the two totals. The providers differ: OpenAI's `input_tokens` has the cached tokens in it, Anthropic's `input_tokens` does not (the total is `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`), and Google's `candidatesTokenCount` is next to its `thoughtsTokenCount`, not around it. An instrumentation that follows the conventions adds them up before it sends. For one that does not, the server has one rule: a part that is larger than its whole shows that the parts were left out, so they are added to the count, and the count as it came stays in the attributes (`magpie.usage.input_tokens_reported`, `magpie.usage.output_tokens_reported`). When the parts are smaller than the count, the server cannot know, and takes the numbers as they are.
+Tokens, cost and time to first token come from model calls only (`model_generation` and `embeddings`). An `invoke_agent` span reports the sum of the model calls under it, as the conventions say, so counting both would count the same tokens twice. The agent's own numbers stay in its attributes.
+
+Cached and reasoning tokens are parts, not extra tokens. `inputTokens` is every input token (the cached ones too), and `outputTokens` every output token (the reasoning ones too), so `totalTokens = inputTokens + outputTokens` counts each token once. The GenAI conventions say the same.
+
+| provider | its count |
+|---|---|
+| OpenAI | `input_tokens` holds the cached tokens |
+| Anthropic | `input_tokens` does not: the total is `input_tokens + cache_read_input_tokens + cache_creation_input_tokens` |
+| Google | `candidatesTokenCount` is next to `thoughtsTokenCount`, not around it |
+
+An instrumentation that follows the conventions adds the parts before it sends. For one that does not, the server has one rule: a part larger than its whole shows that the parts were left out, so they are added. The count as it came stays in the attributes (`magpie.usage.input_tokens_reported`, `magpie.usage.output_tokens_reported`). When the parts are smaller, the server takes the numbers as they are.
+
+### What the mapping does not keep
+
+| not kept | why |
+|---|---|
+| span links, `traceState`, flags, dropped counts, scope attributes, schema URLs | not stored |
+| `tags` | never set from OTLP: OpenTelemetry has no standard name for them |
+| usage by kind of content (`gen_ai.usage.text.*`, `image.*`, `audio.*`) | not mapped; it stays in the attributes |
+
+When the GenAI conventions change, the mapping changes and `MAPPING_VERSION` goes up. Spans already stored keep the old mapping.
 
 ## Cost
 
-A span has `cost` (the total, US dollars), and its two parts `inputCost` and `outputCost`. The store keeps them as whole nano-dollars; sums are `costNanos`, `inputCostNanos`, `outputCostNanos`.
+A span has `cost` (the total, US dollars) and its two parts `inputCost` and `outputCost`. The store keeps them as whole nano-dollars; sums are `costNanos`, `inputCostNanos`, `outputCostNanos`.
 
-- A cost that comes with the span is kept (see the mapping table). When only parts come, `cost` is their sum.
-- With `--prices <file>`, a model call that comes with tokens and no cost gets a cost computed from the file: `inputCost`, `outputCost`, `cost`, and `costComputed: true`.
-- A model that is not in the file gets no cost. The server never guesses a price. A span with no tokens gets no cost either.
-- The cost is computed once, when the span is written, and stored with it. A new price file (the server reads it when it starts) changes the cost of new spans only: old spans keep the cost of their day.
+| case | cost |
+|---|---|
+| a cost comes with the span | Kept (see the mapping table). When only parts come, `cost` is their sum. |
+| `--prices <file>`, a model call with tokens and no cost | Computed from the file: `inputCost`, `outputCost`, `cost`, and `costComputed: true`. |
+| a model not in the file, or no tokens | No cost. The server never guesses a price. |
+| a new price file | The server reads it at the start. It changes new spans only: old spans keep the cost of their day. |
 
-The file: US dollars per one million tokens, as the price pages of the providers give them, by the exact `model` of the spans (the response model, when the span has one). At most 6 decimals. `cacheRead` and `cacheWrite` are the prices of input tokens read from and written to the provider's cache; left out, each is the `input` price. These numbers are made up:
+The file gives US dollars per one million tokens, as the providers' price pages do, by the exact `model` of the spans (the response model, when the span has one). At most 6 decimals. `cacheRead` and `cacheWrite` are the prices of input tokens read from and written to the provider's cache; left out, each is the `input` price. These numbers are made up:
 
 ```json
 {"perMillionTokens": {
@@ -55,13 +83,18 @@ The file: US dollars per one million tokens, as the price pages of the providers
 }}
 ```
 
-`inputCost` = (input tokens - cache read - cache write) x `input` + cache read x `cacheRead` + cache write x `cacheWrite`. `outputCost` = output tokens x `output` (reasoning tokens are output tokens). The math is in whole numbers (pico-dollars per token); each part is rounded to whole nano-dollars, half up. Example with `made-up-large`: 1,000 input tokens of which 600 from the cache and 100 written to it, 200 output tokens: `inputCost` = (300 x 3 + 600 x 0.3 + 100 x 3.75) / 1,000,000 = 0.001455 dollars, `outputCost` = 200 x 15 / 1,000,000 = 0.003, `cost` = 0.004455.
+| part | formula |
+|---|---|
+| `inputCost` | (input tokens - cache read - cache write) x `input` + cache read x `cacheRead` + cache write x `cacheWrite` |
+| `outputCost` | output tokens x `output` (reasoning tokens are output tokens) |
 
-No price list comes with Magpie: prices change, and they differ by contract and by region. Take them from the price page of each provider (for example https://platform.claude.com/docs/en/about-claude/pricing, https://developers.openai.com/api/docs/pricing, https://aistudio.google.com/docs/pricing), under the model names your spans have. One price per model: a model with price steps (a higher price above a prompt size, batch prices, a 1-hour cache) needs the price you pay most, or a cost sent with the span.
+The math is in whole numbers (pico-dollars per token), and each part is rounded to whole nano-dollars, half up. Example with `made-up-large`: 1,000 input tokens of which 600 from the cache and 100 written to it, 200 output tokens. `inputCost` = (300 x 3 + 600 x 0.3 + 100 x 3.75) / 1,000,000 = 0.001455 dollars, `outputCost` = 200 x 15 / 1,000,000 = 0.003, `cost` = 0.004455.
+
+No price list comes with Magpie: prices change, and they differ by contract and by region. Take them from each provider's price page (for example https://platform.claude.com/docs/en/about-claude/pricing, https://developers.openai.com/api/docs/pricing, https://aistudio.google.com/docs/pricing), under the model names your spans have. A model with price steps (a higher price above a prompt size, batch prices, a 1-hour cache) needs the price you pay most, or a cost sent with the span.
 
 ## Masking
 
-With `--mask <file>` the server replaces private data in every span and every score BEFORE it is stored. The write log, the index, the trace summaries, the previews and the exports then hold the masked text only: no search finds the original and no read returns it. It is off by default: without the flag nothing is masked and a write does no extra work.
+With `--mask <file>` the server replaces private data in every span and every score **before** it stores them. The write log, the index, the trace summaries, the previews and the exports then hold the masked text only: no search finds the original and no read returns it. Off by default: without the flag a write does no extra work. The task: [Mask private data](/operations/masking).
 
 ```json
 {
@@ -75,13 +108,24 @@ With `--mask <file>` the server replaces private data in every span and every sc
 }
 ```
 
-- **A rule** is `builtin` or `pattern` (a regex in the syntax of the Rust `regex` crate: no look-around, no back-references). `name` is its name in the counts; a rule with a pattern needs one, a built-in rule has the name of the built-in by default. No two rules have one name. `replace` is the text that goes in the place of each match, as it is (no `$1`), and it must not be empty. The default is the name in upper case in square brackets: `[EMAIL]`, `[ORDER]`.
-- **`dropAttributes`** removes attribute values whole, whatever they hold. A dot is a path step, as in an attribute filter: `customer.address` takes the flat key `customer.address`, the nested `{"customer": {"address": ..}}`, and every key below it (`customer.address.street`).
-- **A wrong policy stops the start**: a rule with no such built-in, a regex that does not compile, a pattern that matches the empty text, an unknown field. The server (also with `--tenants-dir`), `import` and `mask-test` then end with an error that names the rule. A write never fails because of the policy.
-- **One policy for all tenants** in this version. A policy per tenant is planned, not built.
-- **New writes only.** The server reads the file when it starts. A new policy does not change what is stored: for old data use the deletes (`POST /v1/traces/delete`, `POST /v1/purge`).
+| field | meaning |
+|---|---|
+| `rules[].builtin` | A built-in rule (table below). Its name is the name of the built-in by default. |
+| `rules[].pattern` | A regex in the syntax of the Rust `regex` crate: no look-around, no back-references. Needs a `name`. |
+| `rules[].name` | The name in the counts. No two rules share one. |
+| `rules[].replace` | The text that replaces each match, as it is (no `$1`), not empty. Default: the name in upper case in square brackets, `[EMAIL]`, `[ORDER]`. |
+| `dropAttributes` | Attribute values removed whole, whatever they hold. A dot is a path step: `customer.address` takes the flat key `customer.address`, the nested `{"customer": {"address": ..}}`, and every key below it (`customer.address.street`). |
 
-**The built-in rules.** None is on until the policy names it. They are narrow on purpose: a rule that masks too much makes traces useless. They do NOT find names of people: a regex cannot do that.
+| rule | value |
+|---|---|
+| a wrong policy | Stops the start: a rule with no such built-in, a regex that does not compile, a pattern that matches the empty text, an unknown field. The server (also with `--tenants-dir`), `import` and `mask-test` end with an error that names the rule. |
+| a write | Never fails because of the policy. |
+| tenants | One policy for all tenants. A policy per tenant is planned, not built. |
+| a new policy | The server reads the file at the start. A new policy changes new writes only: for old data, use the deletes (`POST /v1/traces/delete`, `POST /v1/purge`). |
+
+### The built-in rules
+
+None is on until the policy names it. They are narrow on purpose: a rule that masks too much makes traces useless. They do **not** find names of people: a regex cannot.
 
 | `builtin` | what it finds | what it does not find |
 |---|---|---|
@@ -91,28 +135,39 @@ With `--mask <file>` the server replaces private data in every span and every sc
 | `phone` | `+` and 8 to 15 digits, with at most two of space, dot, dash and brackets between two digits: `+1 (415) 555-2671` | A number with no `+`. This rule is narrow: national formats differ too much for one regex. Add a pattern for the formats of your users. |
 | `secret` | Keys that say what they are: `sk-...` (OpenAI and others; 20 characters or more with a digit), Stripe `sk_live_` and `rk_live_`, AWS access key ids (`AKIA`, `ASIA`), GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`), Slack tokens (`xox?-`), Google API keys (`AIza`), JWTs, `Bearer <token>` (16 characters or more with a digit; the word `Bearer` goes too), PEM private key blocks | A secret with no such shape: a password, an AWS secret access key, a key of a provider that is not in the list. Add a pattern for those. |
 
-**What is masked:** `input`, `output`, `error`, every string value in `attributes` and in `events` (at every depth, also in lists), and the `label` and the `comment` of a score. With OTLP: the prompt and the answer, tool arguments and results, the exception message, and every attribute value that is text.
+### What is masked
 
-**What is NOT masked:** the ids (trace, span, parent span, session, user), the span `name`, `kind`, `model`, `service`, `environment`, `tags`, attribute keys, numbers and booleans, and of a score its `name`, `source`, `authorId` and `evalId`. Do not put private data there: a user id should be an id, not an email address. (To remove a whole attribute, name it in `dropAttributes`.)
+| masked | not masked |
+|---|---|
+| `input`, `output`, `error`; every string value in `attributes` and `events` (at every depth, also in lists); the `label` and `comment` of a score. With OTLP: the prompt and the answer, tool arguments and results, the exception message, every attribute value that is text. | The ids (trace, span, parent span, session, user), the span `name`, `kind`, `model`, `service`, `environment`, `tags`, attribute keys, numbers and booleans; of a score its `name`, `source`, `authorId` and `evalId`. |
 
-**How overlaps are settled.** All rules look at the text as it was sent. They do not look at text another rule has changed. Where two matches overlap: the one that starts first wins; then the longer one; then the rule that is first in the file.
+Do not put private data in the right column: a user id should be an id, not an email address. To remove a whole attribute, name it in `dropAttributes`.
 
-**Limits.**
-- Text that holds JSON is masked as text: it is not parsed. A value that is written with a JSON escape inside it is not found: `bob\u0040example.com` stays. An escape before a value (`\n` before an address) is fine, and stays as it is.
+All rules look at the text as it was sent, not at text another rule changed. Where two matches overlap, the one that starts first wins; then the longer one; then the rule that is first in the file.
+
+<Accordion title="Limits of masking">
+
+- Text that holds JSON is masked as text: it is not parsed. A value with a JSON escape inside it is not found: `bob@example.com` stays. An escape before a value (`\n` before an address) is fine, and stays as it is.
 - A match is replaced whole. Two equal values give the same replacement, and two different values too: the masked text does not say which values were equal.
-- Queries are not masked: a search for an address, or a delete by a filter with one, is in the server's memory (and a delete by filter is in the write log until its commit, a moment later).
+- Queries are not masked. A search for an address, or a delete by a filter with one, is in the server's memory. A delete by filter is in the write log until its commit, a moment later.
 - What a rule does not match is stored. Test your policy with real shapes of your data before you rely on it.
-- The cost in time: not measured yet.
+- The cost in time on the server is not measured.
 
-**Counts.** `GET /v1/mask` (read right) says how many matches each rule replaced since the store opened, and how many attribute values were dropped. It never holds a value. Nothing that was masked is logged or kept.
+</Accordion>
+
+### Counts
+
+`GET /v1/mask` (`read` right) says how many matches each rule replaced since the store opened, and how many attribute values were dropped. It never holds a value. Nothing that was masked is logged or kept.
 
 ```json
 {"droppedAttributes": 1, "enabled": true, "rules": [{"name": "email", "masked": 4}, {"name": "secret", "masked": 3}]}
 ```
 
-With tenants the counts are of the tenant's store, and a store that was closed (idle, or `--max-open-tenants`) starts at 0 again. A server with no policy answers `{"droppedAttributes": 0, "enabled": false, "rules": []}`.
+With tenants, the counts are of the tenant's store, and a store that was closed (idle, or `--max-open-tenants`) starts at 0 again. A server with no policy answers `{"droppedAttributes": 0, "enabled": false, "rules": []}`.
 
-**Try a policy first.** `mask-test` reads a text from the standard input, prints it masked, and prints the counts on stderr. It stores nothing.
+### Try a policy
+
+`mask-test` reads a text from stdin, prints it masked, and prints the counts on stderr. It stores nothing.
 
 ```sh
 printf 'Card 4111 1111 1111 1111, mail bob@example.com\n' | magpie-server mask-test --mask mask.json
@@ -120,4 +175,13 @@ printf 'Card 4111 1111 1111 1111, mail bob@example.com\n' | magpie-server mask-t
 # stderr: {"rules":[{"name":"email","masked":1},{"name":"secret","masked":0},{"name":"credit_card","masked":1},{"name":"order","masked":0}],"droppedAttributes":0}
 ```
 
-Tested in `tests/mask.rs` (the real server binary: OTLP in, then every search and every read; `import --mask`; `mask-test`; wrong policies) and in the core (`crates/core/src/mask.rs`, `crates/core/tests/mask.rs`: no file of the store folder holds a masked value, also before the first commit and after a stop before the commit).
+Tested in `tests/mask.rs`: the real server binary (OTLP in, then every search and read), `import --mask`, `mask-test`, wrong policies. The core tests (`crates/core/src/mask.rs`, `crates/core/tests/mask.rs`) check that no file of the store folder holds a masked value, also before the first commit and after a stop before the commit.
+
+<Columns cols={2}>
+  <Card title="Send traces with OpenTelemetry" icon="paper-plane" href="/guides/opentelemetry">
+    Point an SDK or a Collector at the server.
+  </Card>
+  <Card title="Mask private data" icon="eye-slash" href="/operations/masking">
+    Write a policy, test it, turn it on.
+  </Card>
+</Columns>

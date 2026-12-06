@@ -1,100 +1,81 @@
 ---
-title: "Quickstart"
-description: "Build Magpie, start the server, send a trace and ask questions. Or use the library in Rust, Node or Python."
-sidebarTitle: "Quickstart"
+title: "Quick start"
+description: "Start magpie-server, send it a trace and ask your first questions in 5 minutes. Or use the library in Rust, Node.js or Python."
+sidebarTitle: "Quick start"
+icon: "rocket"
 ---
 
-Magpie stores the traces of AI agents. You can use it in two ways:
-
-- **The server** (`magpie-server`). Your apps send OpenTelemetry traces to it. You ask questions over a JSON API.
-- **The library** (`magpiedb`). It runs inside your app, like SQLite. There is no server. Rust, Node and Python.
-
-Both use the same engine and the same store: one folder of files. Not sure which one to pick? Read [library or server](/library-or-server).
-
-<Warning>
-Magpie is not on crates.io, npm or PyPI yet, and release 0.1.0 is not out. Until it is, you build it from the repo. You need Rust (stable) and `curl`. For Node you also need Node 24; for Python you also need [`uv`](https://docs.astral.sh/uv/).
-</Warning>
-
-<Note>
-Every command and every answer in this quickstart was run on 2026-12-04 (macOS, Apple silicon, the code of `main`), except the download commands: they work only after the release (see below).
-</Note>
-
-## Run the server
+Run `magpie-server`, send it one trace, and ask questions with `curl`. To keep the store inside one app with no server, use [the library](#or-use-the-library-in-your-app) instead. Not sure which one? Read [library or server](/library-or-server).
 
 <Steps>
 <Step title="Get the server">
-  **Download**
+  <Tabs>
+  <Tab title="Download">
+    Pick `P` for your system:
 
-  From release 0.1.0 on, every release has `magpie-server` ready to run, and a Docker image. **Release 0.1.0 is not out yet: until it is, these links answer 404, so build it (next part).** The same archives and image, built from the repo the way the release builds them, were run on 2026-12-04 and 2026-12-05: macOS arm64, macOS x64 (with Rosetta 2), Linux arm64 (in CentOS 7) and the arm64 image ([`docs/RELEASE.md`](https://github.com/intojhanurag/magpie/blob/main/docs/RELEASE.md), "What was checked for `magpie-server`"). Linux x64 and the amd64 image are built only by the release workflow.
+    | your system | `P` |
+    |---|---|
+    | macOS, Apple silicon (M1 and newer) | `macos-arm64` |
+    | macOS, Intel | `macos-x64` |
+    | Linux, x64 (glibc 2.17 or newer: most systems since 2014; not Alpine) | `linux-x64` |
+    | Linux, arm64 (glibc 2.17 or newer) | `linux-arm64` |
 
-  | your system | `P` |
-  |---|---|
-  | macOS, Apple silicon (M1 and newer) | `macos-arm64` |
-  | macOS, Intel | `macos-x64` |
-  | Linux, x64 (glibc 2.17 or newer: most systems since 2014; not Alpine) | `linux-x64` |
-  | Linux, arm64 (glibc 2.17 or newer) | `linux-arm64` |
+    ```sh
+    mkdir -p ~/magpie-try && cd ~/magpie-try    # any empty folder
+    V=0.1.0 P=macos-arm64                       # the release, and your system from the table
+    curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/magpie-server-$V-$P.tar.gz"
+    curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/SHA256SUMS"
+    grep " magpie-server-$V-$P.tar.gz\$" SHA256SUMS | shasum -a 256 -c    # Linux without shasum: sha256sum -c
+    tar -xzf "magpie-server-$V-$P.tar.gz"
+    export PATH="$PWD/magpie-server-$V-$P:$PATH"
+    ```
 
-  ```sh
-  mkdir -p ~/magpie-try && cd ~/magpie-try    # any empty folder
-  V=0.1.0 P=macos-arm64                       # the release, and your system from the table
-  curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/magpie-server-$V-$P.tar.gz"
-  curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/SHA256SUMS"
-  grep " magpie-server-$V-$P.tar.gz\$" SHA256SUMS | shasum -a 256 -c    # Linux without shasum: sha256sum -c
-  tar -xzf "magpie-server-$V-$P.tar.gz"
-  export PATH="$PWD/magpie-server-$V-$P:$PATH"
-  ```
+    The check must print `magpie-server-0.1.0-macos-arm64.tar.gz: OK`.
+  </Tab>
+  <Tab title="Docker">
+    For amd64 and arm64. This command also starts the server, so skip step 2:
 
-  The check must print `magpie-server-0.1.0-macos-arm64.tar.gz: OK`. The folder holds `magpie-server`, `LICENSE` and a short `README.md`. Then go to step 2.
+    ```sh
+    docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/intojhanurag/magpie-server:0.1.0
+    ```
 
-  - macOS: the program is not signed with an Apple Developer ID. A download with `curl` starts as it is. A download with a browser gets a mark, and macOS refuses to start the program: remove the mark with `xattr -dr com.apple.quarantine magpie-server-$V-$P`.
-  - Every release, with its notes: [github.com/intojhanurag/magpie/releases](https://github.com/intojhanurag/magpie/releases).
+    The store is in the volume `magpie-data`.
+  </Tab>
+  <Tab title="Build from source">
+    You need stable Rust. Set `REPO` to the folder of the repo, then build the server and put it on your `PATH`. The first build takes some minutes.
 
-  **With Docker** (amd64 and arm64). This command takes the place of step 2:
-
-  ```sh
-  docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/intojhanurag/magpie-server:0.1.0
-  ```
-
-  The store is in the volume `magpie-data`; the container runs as a user without rights, and has a health check. The tag `latest` is the newest release. Keys, TLS, Compose and Kubernetes: [the server reference, "Docker"](/reference/server#docker).
-
-  **Or build it**
-
-  Set `REPO` to the folder of the repo. Then build the server and put it on your `PATH`:
-
-  ```sh
-  export REPO=~/src/magpie                    # the folder of this repo
-  (cd "$REPO" && cargo build --release -p magpie-server)
-  export PATH="$REPO/target/release:$PATH"
-  mkdir -p ~/magpie-try && cd ~/magpie-try    # any empty folder
-  ```
-
-  The first build takes some minutes.
+    ```sh
+    export REPO=~/src/magpie                    # the folder of this repo
+    (cd "$REPO" && cargo build --release -p magpie-server)
+    export PATH="$REPO/target/release:$PATH"
+    mkdir -p ~/magpie-try && cd ~/magpie-try    # any empty folder
+    ```
+  </Tab>
+  </Tabs>
 </Step>
 <Step title="Start the server">
   ```sh
   magpie-server --dir ./traces
   ```
 
-  It prints one line and waits. Keep it open, and use a second terminal for the next steps.
+  Keep it open. Use a second terminal for the next steps.
 
   ```text
   magpie-server: store ./traces, 0 spans; no API keys; no price table; no mask policy. OTLP/HTTP and query API on http://127.0.0.1:4318, OTLP/gRPC on 127.0.0.1:4317. GenAI mapping v2 (semantic-conventions-genai v0.1.0). Viewer: http://127.0.0.1:4318/
   ```
 
-  - `./traces` is the store: one folder that holds all the data. The server makes it.
-  - Port 4318 takes OTLP over HTTP and the query API. Port 4317 takes OTLP over gRPC.
-  - By default the server listens on `127.0.0.1` only, and has no API keys. Before you open it to other machines, read [operations](/operations/overview).
-  - The server also serves a read-only viewer at `http://127.0.0.1:4318/` ([the viewer](#the-viewer), below).
-  - Ctrl-C stops the server. It closes the store. The data stays in `./traces`.
+  - `./traces` is the store: one folder for all the data. The server makes it.
+  - It listens on `127.0.0.1` only, with no API keys. Read [operations](/operations/overview) before you open it to other machines.
+  - Ctrl-C stops it and closes the store. The data stays in `./traces`.
 </Step>
 <Step title="Send a trace">
-  An app with an OpenTelemetry SDK needs no code change. Set two environment variables (more in [OpenTelemetry](/guides/opentelemetry)):
+  An app with an OpenTelemetry SDK needs only two environment variables ([OpenTelemetry](/guides/opentelemetry)):
 
   ```sh
   export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
   ```
 
-  To try it without an app, send OTLP as JSON with `curl`. This trace has two steps: a model call, and a tool call that failed.
+  Or send this test trace: a model call, and a tool call that failed.
 
   ```sh
   cat > trace.json <<'EOF'
@@ -127,7 +108,7 @@ Every command and every answer in this quickstart was run on 2026-12-04 (macOS, 
   {}
   ```
 
-  `{}` means that every span is stored. A span can be found after the next commit (the `sleep 2`). The server commits every 0.5 s, and a commit takes some time too (in all, 1.1 to 1.2 s on the test machine while other builds ran).
+  `{}` means that every span is stored. Spans are searchable after the next commit. The server commits every 0.5 s, plus the commit itself: 1.1 to 1.2 s on the test machine.
 </Step>
 <Step title="Ask questions">
   **Find text.** How many steps have the phrase "refund policy"?
@@ -140,7 +121,7 @@ Every command and every answer in this quickstart was run on 2026-12-04 (macOS, 
   {"count":1}
   ```
 
-  **Ask about whole traces.** Which traces have a tool call that failed?
+  **Ask about whole traces.** Which traces have a failed tool call?
 
   ```sh
   curl -s localhost:4318/v1/traces/find -d '{"anySpan": [{"kind": "tool_call", "hasError": true}], "limit": 10}'
@@ -150,7 +131,7 @@ Every command and every answer in this quickstart was run on 2026-12-04 (macOS, 
   {"count":1,"traces":[{"traceId":"5b8efff798038103d269b633813fc60c","rootSpanId":"eee19b7ec3c1b174","startedAt":1764500000000,"endedAt":1764500002000,"name":"chat gpt-4o","userId":"user-7","sessionId":null,"spanCount":2,"errorCount":1,"inputTokens":120,"outputTokens":40,"costNanos":0}],"nextCursor":null}
   ```
 
-  **Add up numbers.** Tokens per model:
+  **Add up numbers.** Tokens per model. The row with `"key": null` is the tool call: it has no model.
 
   ```sh
   curl -s localhost:4318/v1/aggregate -d '{"groupBy": {"field": "model"}, "metrics": ["inputTokens", "outputTokens"]}'
@@ -160,9 +141,7 @@ Every command and every answer in this quickstart was run on 2026-12-04 (macOS, 
   {"rows":[{"count":1,"key":null,"sums":[0,0]},{"count":1,"key":"gpt-4o","sums":[120,40]}]}
   ```
 
-  The row with `"key": null` is the tool call: it has no model.
-
-  **Search the errors.** How many steps failed with the word "timeout" in the error?
+  **Search the errors.** Count the steps with "timeout" in the error:
 
   ```sh
   curl -s localhost:4318/v1/count -d '{"filter": {"errorText": {"words": "timeout"}}}'
@@ -172,7 +151,7 @@ Every command and every answer in this quickstart was run on 2026-12-04 (macOS, 
   {"count":1}
   ```
 
-  **Read the trace.** Every step, with its text:
+  **Read the trace** with the text of every step:
 
   ```sh
   curl -s localhost:4318/v1/traces/5b8efff798038103d269b633813fc60c | head -c 300; echo
@@ -181,34 +160,46 @@ Every command and every answer in this quickstart was run on 2026-12-04 (macOS, 
   ```text
   {"spans":[{"traceId":"5b8efff798038103d269b633813fc60c","spanId":"eee19b7ec3c1b174",...
   ```
+</Step>
+<Step title="Open the viewer">
+  Open `http://127.0.0.1:4318/` in a browser. The list shows `chat gpt-4o` with a red dot: one of its steps failed. Type `"refund policy"` in the search box and press Enter. Click the trace to see its steps as a tree on a time axis.
 
-  Every query type, with examples: [queries](/queries/overview).
+  <Frame caption="A trace in the viewer: its steps on a time axis, a failed tool call in red, and the search hits in yellow.">
+    <img src="/images/viewer-trace.webp" alt="The Magpie viewer with one trace open: a tree of three steps on a time axis, a failed tool call in red, and the selected model call with the word refund marked in yellow." />
+  </Frame>
 </Step>
 </Steps>
 
-## The viewer
+<AccordionGroup>
+  <Accordion title="More about the viewer">
+    - Above the trace list: the numbers of the traces in the list (failed, typical time, the slow 1 in 20, tokens, cost) and bars of the traces in time.
+    - The search box also takes `refu*` (a word that starts so), `*fund*` (a piece of a word), `model:gpt-4o`, `user:user-7` and `is:error`. `+ Filter` adds the same as chips; the chip on the left picks a time range.
+    - A selected step shows its input and answer (tab Messages), the step as JSON (Raw), and every field and attribute (Attributes). The box "Find in this span" marks every hit; Enter goes to the next one.
+    - "Sessions" at the top lists the conversations. The top right shows the size of the store; the round switch there picks light or dark (default: as your system).
+    - The viewer only reads: it calls the query API, and no route that writes. With `--auth keys` it asks for a key with the `read` right and keeps it in that browser tab only. `--no-ui` turns it off.
 
-Open `http://127.0.0.1:4318/` in a browser (the server of step 2). With the trace of step 3:
+    More: [the server reference, "Viewer"](/reference/viewer).
+  </Accordion>
+  <Accordion title="The download and the image">
+    - The folder of the download holds `magpie-server`, `LICENSE` and a short `README.md`.
+    - macOS: the program is not signed with an Apple Developer ID. A download with `curl` starts as it is. A download with a browser gets a mark, and macOS refuses to start the program: remove the mark with `xattr -dr com.apple.quarantine magpie-server-$V-$P`.
+    - The image runs the server as a user without rights, and has a health check. The tag `latest` is the newest release. Keys, TLS, Compose and Kubernetes: [the server reference, "Docker"](/reference/server#docker).
+    - Every release, with its notes: [github.com/intojhanurag/magpie/releases](https://github.com/intojhanurag/magpie/releases).
+  </Accordion>
+  <Accordion title="How this page was checked">
+    Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`). The release archives and the image, built from the repo the way the release builds them, were run on 2026-12-04 and 2026-12-05: macOS arm64, macOS x64 (with Rosetta 2), Linux arm64 (in CentOS 7) and the arm64 image ([`docs/RELEASE.md`](https://github.com/intojhanurag/magpie/blob/main/docs/RELEASE.md), "What was checked for `magpie-server`"). Linux x64 and the amd64 image are built only by the release workflow.
+  </Accordion>
+</AccordionGroup>
 
-- The list shows 1 trace, `chat gpt-4o`, with a red dot: one of its steps failed. Above the table, the numbers of the traces in the list: failed, typical time, the slow 1 in 20, tokens, cost, and bars of the traces in time.
-- Type `"refund policy"` in the search box and press Enter: "1 match your search", and the phrase is marked yellow. The box also takes `refu*` (a word that starts so), `*fund*` (a piece of a word), `model:gpt-4o`, `user:user-7` and `is:error`. `+ Filter` adds the same as chips; the chip on the left picks a time range.
-- Click the trace: its steps as a tree on a time axis (the failed tool call is red), and the selected step: its input and answer (tab Messages), the step as JSON (Raw), every field and attribute (Attributes). The box "Find in this span" marks every hit; Enter goes to the next one.
-- "Sessions" at the top lists the conversations. The top right shows the size of the store; the round switch there picks light or dark (default: as your system).
+## Or: use the library in your app
 
-The viewer only reads: it calls the query API. It calls no route that writes. With `--auth keys` it asks for a key with the `read` right and keeps it in that browser tab only. `--no-ui` turns it off. More: [the server reference, "Viewer"](/reference/viewer).
-
-## Or: the library in your app
-
-No server here. The store is a folder that your app opens. One process at a time may write to a folder.
+No server here: your app opens the store folder, like SQLite. One process at a time may write to a folder.
 
 <Tabs>
 <Tab title="Node">
-  Build the package from the repo, then install it into your app:
-
   ```sh
-  (cd "$REPO/bindings/node" && npm ci && npm run build) > /dev/null
   mkdir -p my-node-app && cd my-node-app
-  npm init -y > /dev/null && npm install "$REPO/bindings/node" > /dev/null
+  npm init -y > /dev/null && npm install magpiedb > /dev/null
   cat > app.mjs <<'EOF'
   import { Store } from 'magpiedb'
 
@@ -230,14 +221,12 @@ No server here. The store is a folder that your app opens. One process at a time
   1 t1 2
   ```
 
-  The API of the package: [Node library](/libraries/node).
+  The API: [Node library](/libraries/node).
 </Tab>
 <Tab title="Python">
-  Build the package into a virtual environment, then run your app with it:
-
   ```sh
-  (cd "$REPO/bindings/python" && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv) > /dev/null 2>&1
   mkdir -p my-python-app && cd my-python-app
+  pip install magpiedb
   cat > app.py <<'EOF'
   import time
   from magpiedb import Store
@@ -252,7 +241,7 @@ No server here. The store is a folder that your app opens. One process at a time
       found = store.find_traces({"anySpan": [{"text": {"words": "refund"}}], "limit": 10})
       print(found["count"], found["traces"][0]["traceId"], found["traces"][0]["spanCount"])
   EOF
-  "$REPO/bindings/python/.venv/bin/python" app.py
+  python app.py
   cd ..
   ```
 
@@ -265,7 +254,7 @@ No server here. The store is a folder that your app opens. One process at a time
 <Tab title="Rust">
   ```sh
   cargo new --quiet my-rust-app && cd my-rust-app
-  cargo add --quiet magpiedb --path "$REPO/crates/core"
+  cargo add --quiet magpiedb
   cat > src/main.rs <<'EOF'
   use magpiedb::{Filter, Options, Span, Store, Text, TraceQuery};
 
@@ -296,16 +285,39 @@ No server here. The store is a folder that your app opens. One process at a time
   1 span with the phrase; failed tool calls in 1 trace: trace-1
   ```
 
-  The first build of the app compiles the engine (some minutes). The docs of the Rust API: `cargo doc -p magpiedb --open` in the repo. More: [Rust library](/libraries/rust).
+  The first build of the app compiles the engine (some minutes). More: [Rust library](/libraries/rust).
 </Tab>
 </Tabs>
 
-## Next
+<Accordion title="Build the library from source">
+  You need stable Rust and the repo in `$REPO` (as in step 1, "Build from source"). For Node you also need Node 24; for Python, [`uv`](https://docs.astral.sh/uv/).
 
-| You want to | Read |
-|---|---|
-| Send traces from your app or framework | [OpenTelemetry](/guides/opentelemetry) |
-| Ask every kind of question | [Queries](/queries/overview) |
-| Run it for a company: keys, TLS, tenants, retention, deletes, backup, S3 | [Operations](/operations/overview) |
-| Know what it cannot do yet | [Limits](/limits) |
-| Show it to someone in 10 minutes | [`docs/DEMO.md`](https://github.com/intojhanurag/magpie/blob/main/docs/DEMO.md) |
+  ```sh
+  # Node: build the package, then install it into your app instead of `npm install magpiedb`
+  (cd "$REPO/bindings/node" && npm ci && npm run build) > /dev/null
+  npm install "$REPO/bindings/node" > /dev/null
+
+  # Python: build the package into a virtual environment, then run your app with its Python
+  (cd "$REPO/bindings/python" && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv) > /dev/null 2>&1
+  "$REPO/bindings/python/.venv/bin/python" app.py
+
+  # Rust: take the crate from the repo instead of `cargo add magpiedb`
+  cargo add --quiet magpiedb --path "$REPO/crates/core"
+  ```
+
+  The docs of the Rust API: `cargo doc -p magpiedb --open` in the repo.
+</Accordion>
+
+What Magpie cannot do yet: [Limits](/limits). To show it to someone in 10 minutes: [`docs/DEMO.md`](https://github.com/intojhanurag/magpie/blob/main/docs/DEMO.md).
+
+<Columns cols={2}>
+  <Card title="Send traces from your app" icon="tower-broadcast" href="/guides/opentelemetry">
+    The OpenTelemetry setup for your framework.
+  </Card>
+  <Card title="Ask every kind of question" icon="magnifying-glass" href="/queries/overview">
+    Text, filters, whole traces, sums, sessions, scores, export.
+  </Card>
+  <Card title="Run it in production" icon="server" href="/operations/overview">
+    Keys, TLS, tenants, retention, deletes, backup, S3.
+  </Card>
+</Columns>

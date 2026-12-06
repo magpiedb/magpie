@@ -1,0 +1,103 @@
+---
+title: "Aggregate scores"
+description: "POST /v1/scores/aggregate: the count, average, percentiles and label counts of the scores with one name, per time bucket, trace field or root attribute."
+---
+
+`POST /v1/scores/aggregate` sums the scores with one name, per group. Right: `read`.
+
+<RequestExample>
+
+```sh Request
+curl -s localhost:4318/v1/scores/aggregate -d '{"score": {"name": "tone"}, "groupBy": {"traceField": "model"}}'
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200
+{"rows":[{"avg":null,"count":2,"key":null,"labels":{"polite":1,"rude":1}},{"avg":null,"count":1,"key":"gpt-y","labels":{"polite":1}}]}
+```
+
+</ResponseExample>
+
+## Body
+
+<ParamField body="score" type="object" required>
+  A [score filter](/reference/api/filters#score-filter). `name` is required. `from` and `to` are on the score's own time `at`.
+</ParamField>
+
+<ParamField body="traces" type="object">
+  A [trace filter](/reference/api/filters#trace-filter). Only the scores of the traces that meet it count (scores on such a trace and on its spans). A score with no trace in the store does not count then.
+</ParamField>
+
+<ParamField body="groupBy" type="string | object" default="all">
+  <Expandable title="values">
+    | Value | One group per |
+    |---|---|
+    | `"all"` | nothing: one group |
+    | `{"time": {"bucketMs": 86400000}}` | bucket of the score's own time `at` |
+    | `{"traceField": f}` | value of a field of the trace: `model`, `userId`, `sessionId`, `name`, `tag`, `environment` or `service` |
+    | `{"rootAttribute": "prompt.version"}` | value of an attribute of the root span of the trace |
+  </Expandable>
+</ParamField>
+
+<ParamField body="thenBy" type="object">
+  A second key (a trace field or a root attribute), for a series per value. `groupBy` must be a time bucket: else an error. `key` is the bucket, `key2` the value.
+</ParamField>
+
+<ParamField body="percentiles" type="number[]" default="[]">
+  Percentiles of the value, for example `[50, 95]`. Each from 0 to 100, at most 4 decimals. Exact, by the nearest-rank rule.
+</ParamField>
+
+<ParamField body="sort" type="object">
+  `{"by": "count" | "avg", "order": "desc" | "asc"}`. `order` defaults to `"desc"`. Ties by key; rows with no average last. Left out: rows by key.
+</ParamField>
+
+<ParamField body="limit" type="integer">
+  Keep this many rows, after the sort. Left out: every row.
+</ParamField>
+
+With `thenBy`, `sort` and `limit` choose whole series, as in [`/v1/aggregate`](/reference/api/aggregate).
+
+## Answer
+
+<ResponseField name="rows" type="object[]">
+  <Expandable title="row">
+    <ResponseField name="key" type="string | number | boolean | null">
+      The value of the group, or the bucket start (ms). `null` for `"all"`, or for scores with no value for the key.
+    </ResponseField>
+    <ResponseField name="key2" type="string | number | boolean | null">
+      The value of `thenBy`. Only with `thenBy`.
+    </ResponseField>
+    <ResponseField name="count" type="integer">
+      Every score of the group, of every type.
+    </ResponseField>
+    <ResponseField name="avg" type="number | null">
+      The average of the numbers and booleans. Of a boolean: the share of true. `null` for a group with only categories.
+    </ResponseField>
+    <ResponseField name="percentiles" type="(number | null)[]">
+      One value per percentile, of the same scores as `avg`. Only when the query asks for percentiles.
+    </ResponseField>
+    <ResponseField name="labels" type="object">
+      The count of scores per label.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+## How the trace side works
+
+- The server joins the trace when the query runs. It copies nothing onto a score when the score is written. So a group comes from the trace as it is now.
+- A trace with two models is in both groups.
+- A score with no trace in the store (on a session, or before its trace came) has the key `null`, and does not count with `traces`.
+- The query reads the columns of the matching scores, one trace summary per trace of those scores, and for `rootAttribute` one span per trace.
+- To compare two groups (two experiments), run the same query twice: with `"traces": {"root": {"attributes": {"experiment": "A"}}}`, then with `"B"`.
+
+<Columns cols={2}>
+  <Card title="Scores" icon="star" href="/reference/api/scores">
+    Write and read scores.
+  </Card>
+  <Card title="Sessions and scores" icon="comments" href="/queries/sessions-scores">
+    A guide with real sums of scores.
+  </Card>
+</Columns>

@@ -10,8 +10,40 @@ Read https://docs.magpiedb.com/agent-setup.md and follow it to add Magpie tracin
 </Prompt>
 
 <Visibility for="humans">
-The rest of this page is written for the coding agent. Read it to see each step that the agent runs.
+
+## What the agent does
+
+1. Checks that `cargo`, `git` and `curl` are there, and if a Magpie server runs already.
+2. Gets the Magpie source into `~/src/magpie` and builds `magpie-server`.
+3. Starts the server on the store `~/magpie-traces`, then sends a test trace and finds it.
+4. Finds the language and the framework of your app, and tells you the setup, its packages and the files it changes.
+5. Adds the setup, runs your app once, finds its trace, and gives you a short report.
+
+The agent asks you before it installs a tool, changes a file or runs your app (a run can call a paid model). It does not print or store a secret. If a step fails, it stops and tells you.
+
+| Your app uses | Setup | Tested with Magpie |
+|---|---|---|
+| Vercel AI SDK (`ai`) | OpenTelemetry Node SDK | yes, with `ai` 7.0.188 |
+| LangChain or LangGraph, Python | LangSmith in OpenTelemetry mode | yes |
+| OpenAI Agents SDK, Python | OpenInference instrumentation | **not tested** |
+| Mastra | `@mastra/otel-exporter` | **not tested** |
+| An OpenTelemetry SDK, any language | environment variables only | yes for the JavaScript and Python exporters |
+| Python, no framework | spans by hand | yes |
+
+Read [the full text that the agent follows](https://docs.magpiedb.com/agent-setup.md).
+
+<Columns cols={2}>
+  <Card title="Do it yourself" icon="rocket" href="/quickstart">
+    The quick start: the server, a trace and your first questions in 5 minutes.
+  </Card>
+  <Card title="Send traces with OpenTelemetry" icon="tower-broadcast" href="/guides/opentelemetry">
+    The setup for each framework, by hand.
+  </Card>
+</Columns>
+
 </Visibility>
+
+<Visibility for="agents">
 
 You are a coding agent. The user asked you to add Magpie tracing to this project. Magpie is a trace store for AI agents. `magpie-server` takes OpenTelemetry traces (OTLP) and answers JSON queries over HTTP. It also serves a read-only web viewer. Do the steps below in order.
 
@@ -22,7 +54,7 @@ You are a coding agent. The user asked you to add Magpie tracing to this project
 - Do not print, copy or store a secret: API keys, tokens, passwords, the values in `.env` files, Magpie keys (`mgp_...`). Do not write a secret into a file or a command line.
 - If a step fails, stop. Tell the user the step, the command and the error text. Do not try a way that this page does not show.
 - Use only the commands, flags, routes and JSON shapes on this page and on [docs.magpiedb.com](https://docs.magpiedb.com). If a page does not show a flag or a field, it does not exist.
-- Magpie is not on crates.io, npm or PyPI yet, and there is no release to download yet. Do not run `cargo add magpiedb`, `npm install magpiedb` or `pip install magpiedb`. Build the server from source (step 3).
+- This page sets up `magpie-server` with OpenTelemetry. Do not add the `magpiedb` library to the project (`cargo add magpiedb`, `npm install magpiedb`, `pip install magpiedb`). Build the server from source as step 3 shows.
 
 ## The places
 
@@ -353,3 +385,5 @@ Also tell the user:
 - To let an agent query these traces later (for example, to find why a run failed), install the Magpie skill: `npx skills add intojhanurag/magpie` ([AI tools](/ai-tools)).
 
 {/* TODO(after MCP and CLI merge): add the step that connects the agent to the Magpie MCP server here, before the report. Use only the command and the tool names that the merged MCP server shows. */}
+
+</Visibility>

@@ -1,0 +1,117 @@
+---
+title: "Scores"
+description: "POST /v1/scores, GET /v1/traces/:id/scores and GET /v1/sessions/:id/scores: write and read eval results and feedback on a trace, a span or a session."
+---
+
+A score is a number, a yes or no, or a label on one trace, one span or one session. It can come long after the trace: from a person, an LLM judge or a test.
+
+<RequestExample>
+
+```sh Request
+curl -s localhost:4318/v1/scores -H 'content-type: application/json' -d '{"scores": [{"traceId": "t3", "name": "quality", "value": 0.9, "source": "llm-judge", "at": 4000}]}'
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200
+{"written":1}
+```
+
+</ResponseExample>
+
+## Write scores
+
+`POST /v1/scores` writes a list of scores. Right: `write`. It needs `Content-Type: application/json`.
+
+<ParamField body="scores" type="object[]" required>
+  The scores, each a [score object](#the-score-object). Here `at` may be left out: it is then the time the server receives the score.
+</ParamField>
+
+<ResponseField name="written" type="integer">
+  The number of scores written.
+</ResponseField>
+
+- A score replaces the score with the same target, name, source, author and eval id.
+- A score that breaks a rule gets `400`, and the server writes nothing of its request.
+- A busy server answers `429` with `Retry-After: 1`.
+
+## Get the scores of a trace
+
+`GET /v1/traces/:id/scores` returns `{"scores": [score]}`: the scores on the trace and on its spans, by time, then name. Right: `read`.
+
+<ParamField path="id" type="string" required>
+  The trace id.
+</ParamField>
+
+## Get the scores on a session
+
+`GET /v1/sessions/:id/scores` returns `{"scores": [score]}`: the scores on the session itself, by time, then name. With none, the list is empty. Right: `read`.
+
+<ParamField path="id" type="string" required>
+  The session id.
+</ParamField>
+
+Scores on a session are not in `GET /v1/traces/:id/scores`, and not in `anyScore`. They go with a delete of the session. They also go when a delete or the retention removes the last trace of their session.
+
+## The score object
+
+<ResponseField name="traceId" type="string">
+  The trace of the score. Left out for a score on a session.
+</ResponseField>
+
+<ResponseField name="spanId" type="string | null">
+  With `traceId`: the score is on this span. `null`: on the whole trace.
+</ResponseField>
+
+<ResponseField name="sessionId" type="string">
+  The score is on this session, with no `traceId`.
+</ResponseField>
+
+<ResponseField name="name" type="string" required>
+  `helpfulness`, `hallucination`, ...
+</ResponseField>
+
+<ResponseField name="value" type="number | null">
+  A finite number. A category may have none.
+</ResponseField>
+
+<ResponseField name="type" type="string" default="number">
+  `"number"`, `"boolean"` (the value is 0 or 1) or `"category"` (it has a `label`). A score with a label and no value is a category.
+</ResponseField>
+
+<ResponseField name="label" type="string | null">
+  The result of a category: `pass`, `fail`, ...
+</ResponseField>
+
+<ResponseField name="source" type="string | null">
+  The kind of giver: `human`, `llm-judge`, `code`, ... Free text.
+</ResponseField>
+
+<ResponseField name="authorId" type="string">
+  Who gave it: a user id, or the name of a judge.
+</ResponseField>
+
+<ResponseField name="evalId" type="string">
+  The eval that made it: an evaluator and its version, a config, or one run of an experiment. Two runs with different ids keep one score each on the same target.
+</ResponseField>
+
+<ResponseField name="comment" type="string | null">
+  A comment, or the reason of a judge.
+</ResponseField>
+
+<ResponseField name="at" type="integer" required>
+  The time of the score, Unix ms.
+</ResponseField>
+
+A score has one target: a trace (`traceId`), a span (`traceId` and `spanId`), or a session (`sessionId`, and no `traceId`). `type`, `authorId` and `evalId` are left out of an answer when they are not set.
+
+<Columns cols={2}>
+  <Card title="Sums of scores" icon="chart-column" href="/reference/api/scores-aggregate">
+    Averages, percentiles and label counts per group.
+  </Card>
+  <Card title="Sessions and scores" icon="comments" href="/queries/sessions-scores">
+    A guide with real scores.
+  </Card>
+</Columns>

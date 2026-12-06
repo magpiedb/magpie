@@ -1,55 +1,14 @@
 ---
-title: "Rust library"
-description: "The magpiedb crate: an embedded store for AI-agent traces that runs inside your process, like SQLite."
-sidebarTitle: "Rust"
+title: "Rust reference"
+sidebarTitle: "Rust reference"
+description: "Every method of the magpiedb crate for Rust: arguments, returns, the main types, and the status of the crate."
 ---
 
-`magpiedb` is the engine of Magpie: an embedded store for AI-agent traces. One engine does three jobs:
-
-1. Full-text search over the input and output of spans (prompts and replies).
-2. Whole-trace queries: "runs where a tool failed AND the agent was asked about refunds".
-3. Sums: tokens, cost and counts per model, user or day.
-
-It runs inside your process, like SQLite. A store is one folder of files that do not change after they are written. One process writes a store; other processes can open it read-only.
-
-The same engine is in the [Node package](/libraries/node) (`npm install magpiedb`), the [Python package](/libraries/python) (`pip install magpiedb`) and in `magpie-server`, which takes OpenTelemetry traces over OTLP and serves a JSON query API: [github.com/intojhanurag/magpie](https://github.com/intojhanurag/magpie).
-
-<Warning>
-Magpie is not on crates.io yet, and release 0.1.0 is not out. Until it is, you build it from the repo (see the [quickstart](/quickstart)). You need Rust (stable).
-</Warning>
-
-## Example
-
-```rust
-use magpiedb::{Filter, Options, Span, Store, Text, TraceQuery};
-
-fn main() -> Result<(), magpiedb::Error> {
-    let store = Store::open("traces", Options::default())?;
-
-    let mut span = Span::new("trace-1", "span-1", "tool_call", 1_700_000_000_000);
-    span.input = "look up the refund policy".into();
-    store.upsert(vec![span])?;          // write again when the span ends: it replaces this version
-    store.commit()?;                     // or wait: the store commits on a timer
-
-    let hits = store.count(&Filter { text: Some(Text::phrase("refund policy")), ..Default::default() })?;
-    let failed = store.find_traces(&TraceQuery {
-        any_span: vec![Filter { kind: Some("tool_call".into()), has_error: Some(true), ..Default::default() }],
-        limit: 50,
-        ..Default::default()
-    })?;
-    println!("{hits} spans with the phrase, {} traces with a failed tool call", failed.count);
-    Ok(())
-}
+```sh
+cargo add magpiedb
 ```
 
-## Add it to your app
-
-From the quickstart: make an app and add the crate by path. `REPO` is the folder of the repo. This app was run on 2026-12-04 (see the [quickstart](/quickstart)).
-
-```sh
-cargo new --quiet my-rust-app && cd my-rust-app
-cargo add --quiet magpiedb --path "$REPO/crates/core"
-cat > src/main.rs <<'EOF'
+```rust
 use magpiedb::{Filter, Options, Span, Store, Text, TraceQuery};
 
 fn main() -> Result<(), magpiedb::Error> {
@@ -70,23 +29,100 @@ fn main() -> Result<(), magpiedb::Error> {
     println!("{hits} span with the phrase; failed tool calls in {} trace: {}", failed.count, failed.traces[0].trace_id);
     store.close()
 }
-EOF
-cargo run --quiet --release
-cd ..
 ```
 
 ```text
 1 span with the phrase; failed tool calls in 1 trace: trace-1
 ```
 
-The first build of the app compiles the engine (some minutes). The docs of the Rust API: `cargo doc -p magpiedb --open` in the repo.
+The crate is the engine of Magpie: the Node.js package, the Python package and `magpie-server` run it too. The first build of your app compiles it (some minutes). How to build from source, and how each task looks in Node.js, Python and Rust: [overview](/libraries/overview). The docs of every type: `cargo doc -p magpiedb --open` in the repo.
 
-{/* TODO: the sources have no list of the Rust API calls (like the tables of the Node and Python pages). Add a link to the docs.rs page or a table after the crate is published. */}
+Every method takes `&self`, except `close`. `Result<T>` is `Result<T, magpiedb::Error>`.
+
+<Warning>
+`..Default::default()` gives `limit: 0` in `SearchQuery`, `TraceQuery` and `SessionQuery`: no rows. Set `limit`, for example to `magpiedb::DEFAULT_LIMIT` (50).
+</Warning>
+
+## Open and close
+
+| Method | Arguments | Returns | What it does |
+|---|---|---|---|
+| `Store::open(path, opts)` | `impl AsRef<Path>`, `Options` | `Result<Store>` | Opens the store in `path`, or makes a new one. [Options](/libraries/overview#set-options). |
+| `close(self)` | | `Result<()>` | Commits, waits for merges and frees the folder for another writer. |
+| `refresh()` | | `Result<()>` | A read-only store moves to the newest commit. A read-only store on a path also does so on its own, within about 0.5 s. |
+| `Store::open_on(spans, traces)` | two `impl Directory` | `Result<Store>` | Opens a store read-only on two folders: its span index and its traces index. For a store on S3. |
+| `on_commit(f)` | `impl Fn(&CommitPoint) + Send + Sync + 'static` | `Result<()>` | Calls `f` with the current commit point, then with each new one. For an uploader. Writer stores only. |
+
+## Write
+
+| Method | Arguments | Returns | What it does |
+|---|---|---|---|
+| `write(spans)` | `impl IntoIterator<Item = Span>` | `Result<usize>` | Adds spans, with no check for an older version. |
+| `upsert(spans)` | `impl IntoIterator<Item = Span>` | `Result<usize>` | Adds spans, each replacing the stored span with the same `trace_id` and `span_id`. |
+| `write_scores(scores)` | `impl IntoIterator<Item = Score>` | `Result<usize>` | Adds scores. A score replaces the one with the same target, name, source, author and eval id. |
+| `commit()` | | `Result<u64>`: operation stamp | Makes everything written so far durable and searchable. |
+
+`Span::new(trace_id, span_id, kind, started_at)`, `Score::new(trace_id, name, value, at)` and `Score::on_session(session_id, name, value, at)` make the values; set the other fields after. Fields: [span fields](/libraries/write-spans#span-fields), [score fields](/libraries/sessions-scores#score-fields).
+
+## Query
+
+| Method | Arguments | Returns | What it does |
+|---|---|---|---|
+| `search(filter, sort, limit)` | `&Filter`, `Sort`, `usize` | `Result<Vec<SpanRef>>` | Matching spans, by time. |
+| `search_query(q)` | `&SearchQuery` | `Result<SpanList>` | One page of matching spans and `next_cursor`. |
+| `count(filter)` | `&Filter` | `Result<u64>` | The number of matching spans. |
+| `find_traces(q)` | `&TraceQuery` | `Result<TraceList>` | Matching traces, with their summaries. |
+| `aggregate(filter, group_by, metrics)` | `&Filter`, `GroupBy`, `&[Metric]` | `Result<Vec<GroupRow>>` | Count and exact integer sums per group. |
+| `aggregate_query(q)` | `&AggregateQuery` | `Result<Vec<GroupRow>>` | The same, with `then_by`, percentiles, sort and limit. |
+| `find_sessions(q)` | `&SessionQuery` | `Result<SessionList>` | One page of sessions, newest first by default. |
+| `get_session(session_id)` | `&str` | `Result<Option<SessionTraces>>` | One session and its traces, oldest first. |
+| `get_scores(trace_id)` | `&str` | `Result<Vec<Score>>` | The scores of one trace and of its spans, by time, then name. |
+| `get_session_scores(session_id)` | `&str` | `Result<Vec<Score>>` | The scores on one session itself. |
+| `aggregate_scores(q)` | `&ScoreAggregateQuery` | `Result<Vec<ScoreRow>>` | Sums of the scores with one name. |
+
+`Text::words`, `Text::phrase`, `Text::contains` and `Text::prefix` make the text of a filter. How to use them: [query from your app](/libraries/query), [sessions and scores](/libraries/sessions-scores).
+
+## Read and export
+
+| Method | Arguments | Returns | What it does |
+|---|---|---|---|
+| `get_trace(trace_id)` | `&str` | `Result<Vec<Span>>` | Every span of one trace, by `started_at`, then `span_id`. |
+| `trace_spans(q)` | `&TraceSpansQuery` | `Result<TraceSpanList>` | One page of the spans of a trace, without their text. |
+| `get_span(trace_id, span_id)` | `&str`, `&str` | `Result<Option<Span>>` | One span with every field. |
+| `export(q)` | `&ExportQuery` | `Result<Export>` | Every matching span as JSON Lines, oldest first. `Export` is an iterator of `Result<String>`. |
+| `export_scores(q)` | `&ScoreExportQuery` | `Result<Export>` | Every score as JSON Lines, in no promised order. |
+
+How to use them: [read and export](/libraries/read-export).
+
+## Delete and maintain
+
+| Method | Arguments | Returns | What it does |
+|---|---|---|---|
+| `delete_traces(what)` | `&DeleteTraces`: `UserId`, `SessionId`, `TraceIds` or `Filter` | `Result<DeleteReport>` | Deletes whole traces for privacy, and commits. |
+| `delete_user(user_id)` | `&str` | `Result<DeleteReport>` | `delete_traces` with `DeleteTraces::UserId`. |
+| `delete_session(session_id)` | `&str` | `Result<DeleteReport>` | `delete_traces` with `DeleteTraces::SessionId`. The scores on the session go too. |
+| `purge_deleted()` | | `Result<PurgeReport>` | Takes the bytes of deleted data off the disk. |
+| `delete_trace(trace_id)` | `&str` | `Result<()>` | Removes one trace at the next commit. |
+| `drop_before(cutoff_ms)` | `i64` | `Result<DropReport>` | Removes every span that started before the cutoff, and commits. |
+| `mask_counts()` | | `Option<MaskCounts>` | What the mask policy replaced since the store opened. |
+| `span_count()`, `trace_count()` | | `u64` | Counts of the store. |
+| `segment_count()` | | `usize` | Segments. |
+| `segments()` | | `Result<Vec<SegmentInfo>>` | Each segment of both indexes: its size and the time range of its documents. |
+| `disk_bytes()` | | `Result<u64>` | Bytes of all files of the store. |
+| `health()` | | `Health` | Can the store take writes: `Ok`, `LowSpace { free, min }`, `Failed(reason)`, `ReadOnly`. |
+| `refused_writes()` | | `u64` | Writes refused for lack of disk space since the store opened. |
+
+How to use them: [delete and maintain](/libraries/delete-maintenance). Errors and `Error::disk_full()`: [errors and input rules](/libraries/errors).
 
 ## Status
 
-Version 0.1: the first release. The file format of a store has a compatibility number; a build refuses a store of another number before it changes a byte. Limits and measurements: [`docs/FINDINGS.md`](https://github.com/intojhanurag/magpie/blob/main/docs/FINDINGS.md) in the repository. More limits: [limits](/limits).
+Version 0.1, the first release. The file format of a store has a compatibility number: a build refuses a store of another number before it changes a byte. Limits: [limits](/limits); measurements: [`docs/FINDINGS.md`](https://github.com/intojhanurag/magpie/blob/main/docs/FINDINGS.md). License: Apache-2.0.
 
-## License
-
-Apache-2.0.
+<Columns cols={2}>
+  <Card title="Write spans" icon="pen" href="/libraries/write-spans">
+    Write, replace and commit spans.
+  </Card>
+  <Card title="Query from your app" icon="magnifying-glass" href="/libraries/query">
+    Search text, find traces, add up tokens and cost.
+  </Card>
+</Columns>

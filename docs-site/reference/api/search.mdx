@@ -1,0 +1,79 @@
+---
+title: "Find spans"
+description: "POST /v1/search: the spans that match a filter, newest first, in pages, with optional previews of their input and output."
+---
+
+`POST /v1/search` returns the ids of the spans that match a filter, in pages. Right: `read`.
+
+<RequestExample>
+
+```sh Request
+curl -s localhost:4318/v1/search -d '{"filter": {"text": {"words": "refund"}}, "limit": 3}'
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200
+{"spans":[{"traceId":"t3","spanId":"tl3","startedAt":3100},{"traceId":"t3","spanId":"r3","startedAt":3000},{"traceId":"t2","spanId":"m2","startedAt":2100}],"nextCursor":"eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"}
+```
+
+</ResponseExample>
+
+## Body
+
+<ParamField body="filter" type="object" default="{}">
+  A [span filter](/reference/api/filters#span-filter). Left out: every span.
+</ParamField>
+
+<ParamField body="sort" type="string" default="newest">
+  `"newest"` or `"oldest"`, by `startedAt`. Ties: `spanId`, then `traceId`.
+</ParamField>
+
+<ParamField body="limit" type="integer" default="50">
+  At most 10,000.
+</ParamField>
+
+<ParamField body="cursor" type="string">
+  The `nextCursor` of the page before ([Lists and cursors](/reference/api/pagination)).
+</ParamField>
+
+<ParamField body="previewChars" type="integer">
+  Adds `inputPreview` and `outputPreview` to each row: the first `previewChars` characters of the span's `input` and `output`. The server reads the stored span of each row for this. Left out: rows have no such fields.
+</ParamField>
+
+## Answer
+
+<ResponseField name="spans" type="object[]">
+  The matching spans of this page.
+
+  <Expandable title="properties">
+    <ResponseField name="traceId" type="string" />
+    <ResponseField name="spanId" type="string" />
+    <ResponseField name="startedAt" type="integer">
+      Start time, Unix ms.
+    </ResponseField>
+    <ResponseField name="inputPreview" type="string">
+      Only with `previewChars`.
+    </ResponseField>
+    <ResponseField name="outputPreview" type="string">
+      Only with `previewChars`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="nextCursor" type="string | null">
+  The `cursor` of the next page. `null` on the last page.
+</ResponseField>
+
+To read a whole span, use [`GET /v1/traces/:id/spans/:spanId`](/reference/api/read-trace#get-one-span).
+
+<Columns cols={2}>
+  <Card title="Count spans" icon="hashtag" href="/reference/api/count">
+    Only the number of matches.
+  </Card>
+  <Card title="Find text" icon="magnifying-glass" href="/queries/text-search">
+    A guide to words, phrases and pieces of words.
+  </Card>
+</Columns>

@@ -1,0 +1,67 @@
+---
+title: "Export"
+description: "POST /v1/export and POST /v1/export/scores: every span of a filter, or every score of a time range, as JSON Lines that load back into a store."
+---
+
+The two export routes send JSON Lines (`application/x-ndjson`): one JSON object per line. Right: `read`. The server sends the body in chunks while it makes it, so an export of any size fits in a few MB of server memory.
+
+<RequestExample>
+
+```sh Request
+curl -sN localhost:4318/v1/export -d '{"filter": {"traceId": "t2"}}'
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200
+{"traceId":"t2","spanId":"r2","parentSpanId":null,"name":"","kind":"agent_run","model":null,"userId":"u2","sessionId":null,"service":null,"environment":null,"tags":[],"startedAt":2000,"endedAt":3000,"inputTokens":0,"outputTokens":0,"cost":null,"status":"unset","error":null,"input":"hello world","output":"","attributes":null,"events":null}
+{"traceId":"t2","spanId":"m2","parentSpanId":"r2","name":"","kind":"model_generation","model":"gpt-y","userId":"u2","sessionId":null,"service":null,"environment":null,"tags":[],"startedAt":2100,"endedAt":2600,"inputTokens":10,"outputTokens":5,"cost":0.0001,"status":"unset","error":null,"input":"policy refund","output":"","attributes":null,"events":null}
+```
+
+</ResponseExample>
+
+## Export spans
+
+`POST /v1/export` sends every span that matches the filter, one per line, oldest first. Spans with the same `startedAt` come in no promised order.
+
+<ParamField body="filter" type="object" default="{}">
+  A [span filter](/reference/api/filters#span-filter). `{}` or no body: every span. A time range: `{"filter": {"from": a, "to": b}}`.
+</ParamField>
+
+Each line is a [span](/reference/api/read-trace#get-every-span-of-a-trace) with every field. That is the shape that the library's `write` takes, so the lines load back into a store (`magpie-server import --format magpie`).
+
+```sh
+curl -sN localhost:4318/v1/export -d '{"filter": {"from": 1764000000000, "to": 1764086400000}}' > spans.ndjson
+```
+
+## Export scores
+
+`POST /v1/export/scores` sends every score, one per line, in no promised order.
+
+<ParamField body="from" type="integer">
+  Only scores with `from <= at` (ms). `at` is the time of the score, not of its trace.
+</ParamField>
+
+<ParamField body="to" type="integer">
+  Only scores with `at < to` (ms).
+</ParamField>
+
+Scores are a second file because a score can come long after its trace. A span filter does not pick scores. For the scores of one trace, use [`GET /v1/traces/:id/scores`](/reference/api/scores#get-the-scores-of-a-trace).
+
+## How an export behaves
+
+- **One span per line.** A line has no line break inside. JSON escapes the control characters, and the server also writes U+0085, U+2028 and U+2029 as `\u` escapes. So tools that end a line at them (Node's `readline`, Python's `str.splitlines`) still see one span per line.
+- **Chunks.** The body comes in chunks of whole lines, at most a few MB each (more if one span is bigger). The server makes the next chunk only when the one before is on its way, so it holds about three chunks. A client that goes away stops the export.
+- **One commit.** The export reads the commit that the store shows when the request comes, from start to end: later writes and deletes are not in it. It keeps the files of that commit open until it ends, so a merge during a long export cannot free their disk space before.
+- **Errors.** A request that cannot run (an unknown field, a bad filter) gets `400` before any line. If the export fails after its first chunk, the status is already sent: the connection ends without the end of the body. A body read to its end with no error has every line.
+
+<Columns cols={2}>
+  <Card title="Read and export" icon="file-export" href="/queries/read-export">
+    A guide with real exports.
+  </Card>
+  <Card title="Backup and import" icon="box-archive" href="/operations/backup-import">
+    Load an export into another store.
+  </Card>
+</Columns>

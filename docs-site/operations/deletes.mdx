@@ -1,0 +1,58 @@
+---
+title: "Delete a user's data"
+sidebarTitle: "Deletes and purge"
+description: "Delete every trace of one user for a privacy request, then purge the bytes from the disk."
+---
+
+```sh
+curl -s localhost:4318/v1/traces/delete -H 'content-type: application/json' -d '{"userId": "user-42"}'
+curl -s -X POST localhost:4318/v1/purge -H 'content-type: application/json'
+```
+
+A person asks you to delete their data (a GDPR request). The delete removes every trace of that user from all answers. The purge then takes the bytes off the disk.
+
+## Try it
+
+```sh
+magpie-server --dir ./traces
+```
+
+```sh
+"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --user user-42 > /dev/null
+"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --user user-7 > /dev/null
+curl -s localhost:4318/v1/traces/delete -H 'content-type: application/json' -d '{"userId": "user-42"}'; echo
+curl -s -X POST localhost:4318/v1/purge -H 'content-type: application/json' | jq -c '{segmentsWithDeleted}'
+curl -s localhost:4318/v1/traces/find -d '{"filter": {"userId": "user-42"}, "limit": 0}'
+```
+
+```text
+{"tracesDeleted":1,"spansDeleted":3,"scoresDeleted":0,"segmentsTouched":...,"segmentsWithDeleted":...}
+{"segmentsWithDeleted":0}
+{"count":0,"traces":[],"nextCursor":null}
+```
+
+`segmentsTouched` and `segmentsWithDeleted` count files of the store, so they depend on the commits before.
+
+## How the two routes work
+
+| | `POST /v1/traces/delete` | `POST /v1/purge` |
+|---|---|---|
+| takes | one of `{"userId": ...}`, `{"sessionId": ...}`, `{"traceIds": [...]}`, `{"filter": traceFilter}` (the filters of the [query guide](/queries/overview)) | nothing |
+| does | Deletes whole traces: every span, the summary and the scores. A trace with spans of two users goes whole. | Writes again the files that still hold deleted bytes. With `"segmentsWithDeleted": 0`, no file of the store holds data deleted before the call. |
+| answers | After the commit: from then on no query returns the data. A crash leaves the store before the delete or after it. | It can take minutes on a large store: give the client a long timeout. |
+| needs | the `write` right, and `Content-Type: application/json` (`curl -d` alone sends another type: `415`) | the same |
+
+Delete all the users of one request first, then purge once. A span that arrives after the delete is kept, also of the same user.
+
+<Warning>
+A delete and a purge do not touch copies outside the store folder: backups, exports, S3. Delete those by your own rule.
+</Warning>
+
+<Columns cols={2}>
+  <Card title="Retention" icon="clock" href="/operations/data-lifecycle">
+    Drop old spans by themselves.
+  </Card>
+  <Card title="Masking" icon="eye-slash" href="/operations/masking">
+    Keep private data out of the store.
+  </Card>
+</Columns>

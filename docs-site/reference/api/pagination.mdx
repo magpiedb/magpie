@@ -1,0 +1,58 @@
+---
+title: "Lists and cursors"
+description: "sort, limit and cursor: how magpie-server returns long lists of spans, traces and sessions in pages."
+---
+
+Four routes return lists in pages: [`/v1/search`](/reference/api/search), [`/v1/traces/find`](/reference/api/traces-find), [`/v1/sessions/find`](/reference/api/sessions#find-sessions) and [`GET /v1/traces/:id/spans`](/reference/api/read-trace#list-the-spans-of-a-trace-in-pages). Give the `nextCursor` of one page as the `cursor` of the next.
+
+<RequestExample>
+
+```sh Request
+curl -s localhost:4318/v1/traces/find -d '{"limit": 2}'
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200
+{"count":3,"traces":[{"traceId":"t3","rootSpanId":"r3","startedAt":3000,"endedAt":3200,"name":null,"userId":"u1","sessionId":null,"spanCount":2,"errorCount":0,"inputTokens":0,"outputTokens":0,"costNanos":0},{"traceId":"t2","rootSpanId":"r2","startedAt":2000,"endedAt":3000,"name":null,"userId":"u2","sessionId":null,"spanCount":2,"errorCount":0,"inputTokens":10,"outputTokens":5,"costNanos":100000}],"nextCursor":"eyJsaXN0IjoidHJhY2VzIiwic29ydCI6Im5ld2VzdCIsInRpbWUiOjIwMDAsImlkIjoidDIiLCJpZDIiOiIiLCJuIjoxfQ"}
+```
+
+</ResponseExample>
+
+## Fields
+
+<ParamField body="sort" type="string" default="newest">
+  `"newest"` or `"oldest"`, by start time. Ties: `spanId`, then `traceId` (spans); `traceId` (traces); the session id (sessions). The span list of one trace is always oldest first.
+</ParamField>
+
+<ParamField body="limit" type="integer" default="50">
+  The most rows of one page, at most 10,000 (more: `400`). `0` returns only the count, on the routes that have a `count`.
+</ParamField>
+
+<ParamField body="cursor" type="string">
+  The `nextCursor` of the page before. Leave it out for the first page.
+</ParamField>
+
+<ResponseField name="nextCursor" type="string | null">
+  Give it back as `cursor` for the next page. `null` on the last page.
+</ResponseField>
+
+## What a cursor promises
+
+- A cursor is a position in the sort order (the key of the last row), not a saved result. The server reads each page as of its own call.
+- Each page costs about as much as page 1. There is no offset.
+- A row whose sort key does not change comes back once, in order, also while writes go on.
+- A new row that sorts before the position is not returned, and does not shift later pages. With `"newest"`, that is a row newer than page 1. A new row that sorts after the position comes on a later page.
+- A trace whose start moves during the walk (an earlier span arrives) can come twice or not at all.
+- A cursor given with another `sort`, or to another list, is an error. So is a string that is not a cursor.
+
+<Columns cols={2}>
+  <Card title="Find traces" icon="diagram-project" href="/reference/api/traces-find">
+    The trace list, with its count and previews.
+  </Card>
+  <Card title="Read pages of a trace" icon="book-open" href="/queries/traces#read-the-next-page">
+    A guide with page 1 and page 2.
+  </Card>
+</Columns>

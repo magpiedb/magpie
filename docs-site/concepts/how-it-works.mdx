@@ -1,0 +1,81 @@
+---
+title: "How Magpie works"
+description: "The path of a trace from your app to the store, and the parts of the data: span, trace, session and score."
+sidebarTitle: "How it works"
+icon: "diagram-project"
+---
+
+## From your app to the store
+
+<Frame>
+  <img className="block dark:hidden" src="/images/data-flow-light.png" alt="An agent app sends traces with OpenTelemetry (HTTP port 4318 or gRPC port 4317) to magpie-server, the one writer, which stores them in one folder. The web viewer and the query API read them." />
+  <img className="hidden dark:block" src="/images/data-flow-dark.png" alt="An agent app sends traces with OpenTelemetry (HTTP port 4318 or gRPC port 4317) to magpie-server, the one writer, which stores them in one folder. The web viewer and the query API read them." />
+</Frame>
+
+With the server, a trace goes this way:
+
+1. Your app or its framework makes spans with an OpenTelemetry SDK.
+2. The app sends the spans over OTLP: HTTP on port 4318, gRPC on port 4317.
+3. `magpie-server` maps each span to a Magpie span. With a mask policy (`--mask`, off by default), it replaces private data before it stores anything.
+4. The server writes the spans to the store: one folder of files.
+5. You ask questions in JSON over the query API, on port 4318. The read-only web viewer at `/` uses the same API.
+
+With the library (`magpiedb` in Rust, Node.js or Python), there is no network part. Your app opens the store folder itself, then writes and queries it. Both ways use the same engine and write the same kind of store.
+
+<Warning>
+**One writer per store.** Only one process may write to a store folder at a time. A second writer is refused; read-only opens are fine. For many apps, send traces to one `magpie-server`.
+</Warning>
+
+New data is searchable after the next commit. The store commits 0.5 s after the first write that waits.
+
+## The parts of the data
+
+<Frame>
+  <img className="block dark:hidden" src="/images/trace-anatomy-light.png" alt="A trace is one agent run. Each row is a span: the agent run, two model calls and a failed tool call. Magpie can ask about the whole run, search the text of prompts and replies, and add up tokens and cost per model, user or time range." />
+  <img className="hidden dark:block" src="/images/trace-anatomy-dark.png" alt="A trace is one agent run. Each row is a span: the agent run, two model calls and a failed tool call. Magpie can ask about the whole run, search the text of prompts and replies, and add up tokens and cost per model, user or time range." />
+</Frame>
+
+| Part | What it is | Main fields |
+|---|---|---|
+| Span | One step of a run: a model call, a tool call, an agent step. the ids, `kind`, `name`, `model`, `input`, `output`, `error`, tokens, cost, times, user, session, `attributes`, `events` |
+| Trace | One run of an agent: the spans with one `traceId`, a tree by `parentSpanId`. | the root span, the span count, the error count, the sums of tokens and cost |
+| Session | A conversation: the traces with one `sessionId`. | its traces, sums, the first input and the last output |
+| Score | A number, a yes/no or a label on a trace, a span or a session. It can come long after the trace: from a person, an LLM judge or a test. | `name`, `value`, `label`, `source`, `comment`, `at` |
+
+A span with the same trace id and span id replaces the one before. So a retry makes no copy, and you can write a span again when it ends.
+
+## Span kinds
+
+`kind` tells what a step did. From OpenTelemetry, Magpie takes it from `gen_ai.operation.name`. With the library, you set it yourself.
+
+| `kind` | The step | `gen_ai.operation.name` |
+|---|---|---|
+| `model_generation` | a model call | `chat`, `generate_content`, `text_completion`, `realtime_inference` |
+| `tool_call` | a tool call | `execute_tool` |
+| `agent_run` | an agent step | `invoke_agent` |
+| the name as it is | other operations, for example `embeddings`, `retrieval`, `invoke_workflow` | the same name |
+
+## What you can search and sum
+
+| You want to | Fields |
+|---|---|
+| Find text by word, phrase, prefix or part of a word | `input` and `output` (`text`); the error message (`errorText`) |
+| Match an exact value | `traceId`, `kind`, `model`, `userId`, `sessionId`, `name`, `service`, `environment`, `tag`, attribute values |
+| Add up numbers, or get percentiles | tokens (input, output, cached, reasoning), cost, duration, errors, time to first token |
+| Group the sums | model, kind, user, session, trace, name, tag, an attribute, or a time bucket |
+
+Tokens and cost come from model calls and embeddings only. An agent span reports the sum of the model calls under it, so Magpie does not count those tokens twice.
+
+Attribute values have no text search: an attribute filter matches a whole value.
+
+<Columns cols={2}>
+  <Card title="Quick start" icon="rocket" href="/quickstart">
+    Start the server, send a trace and ask questions.
+  </Card>
+  <Card title="Queries" icon="magnifying-glass" href="/queries/overview">
+    Every query type, with examples.
+  </Card>
+  <Card title="Send traces with OpenTelemetry" icon="tower-broadcast" href="/guides/opentelemetry">
+    The setup for your framework, and how Magpie maps a span.
+  </Card>
+</Columns>

@@ -1,23 +1,34 @@
 ---
 title: "The same queries in the library"
-description: "The Node and Python calls that take the same JSON as the server routes."
+description: "The Node.js, Python and Rust calls that take the same JSON as each route of the server."
 ---
 
-The Node and Python packages take the same JSON as the server.
+The library takes the same queries as the server: the JSON of each route is the argument of a call.
 
-| server | Node | Python |
-|---|---|---|
-| `POST /v1/search` | `store.search(q)` (rows), `store.searchPage(q)` (with `nextCursor`) | `store.search(q)`, `store.search_page(q)` |
-| `POST /v1/count` | `store.count(filter)` | `store.count(filter)` |
-| `POST /v1/traces/find` | `store.findTraces(q)` | `store.find_traces(q)` |
-| `POST /v1/aggregate` | `store.aggregate(q)` (the rows) | `store.aggregate(q)` |
-| `GET /v1/traces/:id` | `store.getTrace(id)` (the spans) | `store.get_trace(id)` |
-| `GET /v1/traces/:id/spans` | `store.traceSpans({traceId, limit, cursor})` | `store.trace_spans({...})` |
-| `GET /v1/traces/:id/spans/:spanId` | `store.getSpan({traceId, spanId})` | `store.get_span({...})` |
-| `POST /v1/sessions/find`, `GET /v1/sessions/:id` | `store.findSessions(q)`, `store.getSession(id)` | `store.find_sessions(q)`, `store.get_session(id)` |
-| `POST /v1/scores` | `store.writeScores(scores)` | `store.write_scores(scores)` |
-| `GET /v1/traces/:id/scores` | `store.getScores(id)` | `store.get_scores(id)` |
-| `POST /v1/scores/aggregate` | `store.aggregateScores(q)` | `store.aggregate_scores(q)` |
-| `POST /v1/export` | `store.export({filter})` | `store.export({"filter": ...})` |
+| Server route | Node.js | Python | Rust |
+|---|---|---|---|
+| `POST /v1/search` | `search(q)` (rows), `searchPage(q)` (with `nextCursor`) | `search(q)`, `search_page(q)` | `search(&filter, sort, limit)`, `search_query(&q)` |
+| `POST /v1/count` | `count(filter)` | `count(filter)` | `count(&filter)` |
+| `POST /v1/traces/find` | `findTraces(q)` | `find_traces(q)` | `find_traces(&q)` |
+| `POST /v1/aggregate` | `aggregate(q)` (the rows) | `aggregate(q)` | `aggregate_query(&q)` |
+| `GET /v1/traces/:id` | `getTrace(id)` (the spans) | `get_trace(id)` | `get_trace(id)` |
+| `GET /v1/traces/:id/spans` | `traceSpans({ traceId, limit, cursor })` | `trace_spans({...})` | `trace_spans(&q)` |
+| `GET /v1/traces/:id/spans/:spanId` | `getSpan({ traceId, spanId })` | `get_span({...})` | `get_span(trace_id, span_id)` |
+| `POST /v1/sessions/find` | `findSessions(q)` | `find_sessions(q)` | `find_sessions(&q)` |
+| `GET /v1/sessions/:id` | `getSession(id)` | `get_session(id)` | `get_session(id)` |
+| `POST /v1/scores` | `writeScores(scores)` | `write_scores(scores)` | `write_scores(scores)` |
+| `GET /v1/traces/:id/scores` | `getScores(id)` | `get_scores(id)` | `get_scores(id)` |
+| `POST /v1/scores/aggregate` | `aggregateScores(q)` | `aggregate_scores(q)` | `aggregate_scores(&q)` |
+| `POST /v1/export` | `export({ filter })` | `export({"filter": ...})` | `export(&q)` |
 
-In Python, `true` is `True` and `null` is `None`. In Rust, the same queries are typed structs (`Filter`, `TraceQuery`, `AggregateQuery`, ...) with the same field names in snake_case; their JSON shape is the one in these pages. The full API of each package: [Node](/libraries/node) and [Python](/libraries/python) (Rust: [/libraries/rust](/libraries/rust)).
+- Python: `true` is `True` and `null` is `None`. Method names are snake_case; the keys of the dicts stay camelCase.
+- Rust: the queries are typed structs (`Filter`, `TraceQuery`, `AggregateQuery`, ...) with the same field names in snake_case. Their JSON shape is the one on these pages.
+
+<Columns cols={2}>
+  <Card title="Query from your app" icon="magnifying-glass" href="/libraries/query">
+    The calls in Node.js, Python and Rust, side by side.
+  </Card>
+  <Card title="Use Magpie as a library" icon="code" href="/libraries/overview">
+    Install, open a store, options.
+  </Card>
+</Columns>

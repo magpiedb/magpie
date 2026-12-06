@@ -5,54 +5,29 @@ sidebarTitle: "Introduction"
 icon: "feather"
 ---
 
-Magpie stores the traces of AI agents: every prompt, reply and tool call. It finds a word or a phrase in them, answers questions about whole runs, and adds up tokens and cost. It is one Rust engine, built on [Tantivy](https://github.com/quickwit-oss/tantivy). A store is one folder of files.
+Magpie stores the traces of AI agents: every prompt, reply and tool call. It finds a word or a phrase in them, answers questions about whole runs, and adds up tokens and cost. It is one Rust engine, built on [Tantivy](https://github.com/quickwit-oss/tantivy), and a store is one folder of files.
 
-<Note>
-**Status:** in development. Packages and server binaries are not published yet: build from source. From release 0.1.0 on, `magpie-server` is also a download for macOS and Linux, and a Docker image. Release 0.1.0 is not out yet.
-</Note>
-
-## What it does
-
-- **Search** prompts and replies by word, phrase, prefix or part of a word.
-- **Whole-trace queries**: conditions on different steps of the same run, for example "a tool failed and model X answered in a later step".
-- **Sums** of tokens, cost and scores per model, user or time range.
-- **OpenTelemetry in**: OTLP over HTTP (protobuf or JSON) and gRPC, with the GenAI semantic conventions mapped to spans.
-- **Private data masked before it is stored**: no file of the store holds the original text (`--mask`, off by default).
-- **Embedded or server**: use the `magpiedb` library in Rust, Node.js or Python, or run `magpie-server`.
-
-## Start here
-
-<Columns cols={2}>
-  <Card title="Quick start" icon="rocket" href="/quickstart">
-    Start the server, send a trace, ask questions. Or use the library. 5 minutes.
-  </Card>
-  <Card title="Library or server?" icon="signs-post" href="/library-or-server">
-    Which of the two ways to use Magpie fits your app.
-  </Card>
-  <Card title="Send traces with OpenTelemetry" icon="tower-broadcast" href="/guides/opentelemetry">
-    From any app or framework, over HTTP or gRPC.
-  </Card>
-  <Card title="Queries" icon="magnifying-glass" href="/queries/overview">
-    Text, filters, whole traces, sums, sessions, scores, export.
-  </Card>
-  <Card title="Run it in production" icon="server" href="/operations/overview">
-    API keys, TLS, tenants, retention, masking, backups, S3.
-  </Card>
-  <Card title="Benchmarks" icon="chart-simple" href="/benchmarks">
-    Against 13 other engines, every answer checked. Losses too.
-  </Card>
-</Columns>
+<Frame>
+  <img className="block dark:hidden" src="/images/data-flow-light.png" alt="An agent app sends traces with OpenTelemetry (HTTP port 4318 or gRPC port 4317) to magpie-server, the one writer, which stores them in one folder. The web viewer and the query API read them." />
+  <img className="hidden dark:block" src="/images/data-flow-dark.png" alt="An agent app sends traces with OpenTelemetry (HTTP port 4318 or gRPC port 4317) to magpie-server, the one writer, which stores them in one folder. The web viewer and the query API read them." />
+</Frame>
 
 ## Try it in one minute
 
-Requires stable Rust.
+Start the server with Docker, or build it from the repo with stable Rust:
 
-```sh
+<CodeGroup>
+```sh Docker
+docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/intojhanurag/magpie-server:0.1.0
+```
+
+```sh Build from source
 cargo build --release -p magpie-server
 target/release/magpie-server --dir ./traces
 ```
+</CodeGroup>
 
-In another terminal, send a sample agent run and open the viewer:
+In another terminal, from the repo, send a sample agent run and open the viewer:
 
 ```sh
 scripts/send-trace.sh
@@ -66,8 +41,49 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 ```
 
+## What it does
+
+<Columns cols={2}>
+  <Card title="Full-text search" icon="magnifying-glass" href="/queries/text-search">
+    Find prompts and replies by word, phrase, prefix or part of a word.
+  </Card>
+  <Card title="Whole-trace queries" icon="diagram-project" href="/queries/traces">
+    Conditions on different steps of one run: "a tool failed and model X answered in a later step".
+  </Card>
+  <Card title="Sums" icon="calculator" href="/queries/sums">
+    Tokens, cost and scores per model, user or time range.
+  </Card>
+  <Card title="OpenTelemetry in" icon="tower-broadcast" href="/guides/opentelemetry">
+    OTLP over HTTP (protobuf or JSON) and gRPC, with the GenAI semantic conventions mapped to spans.
+  </Card>
+  <Card title="Private data masked first" icon="mask" href="/operations/masking">
+    With `--mask` (off by default), no file of the store holds the original text.
+  </Card>
+  <Card title="Sessions and scores" icon="comments" href="/queries/sessions-scores">
+    Conversations, and evals and feedback on traces, spans and sessions.
+  </Card>
+  <Card title="Library or server" icon="signs-post" href="/library-or-server">
+    The `magpiedb` library in Rust, Node.js or Python, or `magpie-server`.
+  </Card>
+  <Card title="Run it in production" icon="server" href="/operations/overview">
+    API keys, TLS, tenants, retention, backups, S3.
+  </Card>
+</Columns>
+
 ## How these pages are checked
 
-Every number on these pages has a source file and an answer checked against a known count. Losses are published next to wins. The full record of every measurement is [the findings record](https://github.com/intojhanurag/magpie/blob/main/docs/FINDINGS.md). What Magpie does not do yet: [Limits](/limits).
+Every number on these pages has a source file and an answer checked against a known count. Losses are published next to wins: see [the findings record](https://github.com/intojhanurag/magpie/blob/main/docs/FINDINGS.md). What Magpie does not do yet: [Limits](/limits).
 
 Magpie is open source under the [Apache-2.0 license](https://github.com/intojhanurag/magpie/blob/main/LICENSE).
+
+<Columns cols={2}>
+  <Card title="Quick start" icon="rocket" href="/quickstart">
+    Start the server, send a trace, ask questions. 5 minutes.
+  </Card>
+  <Card title="How it works" icon="diagram-project" href="/concepts/how-it-works">
+    From your app to the store, and the parts of a trace.
+  </Card>
+  <Card title="Benchmarks" icon="chart-simple" href="/benchmarks">
+    Against 13 other engines, every answer checked. Losses too.
+  </Card>
+</Columns>

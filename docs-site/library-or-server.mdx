@@ -4,7 +4,12 @@ description: "Magpie runs inside your app as a library (Rust, Node.js, Python) o
 icon: "signs-post"
 ---
 
-Magpie is one engine with two ways to use it. You pick one of them. They do not run together.
+Magpie is one engine with two ways to use it. You pick one of them: they do not run together.
+
+<Frame>
+  <img className="block dark:hidden" src="/images/library-or-server-light.png" alt="Library: one app opens the store folder with the magpiedb library in Rust, Node.js or Python. Server: many apps send traces to magpie-server, the one writer of the store folder." />
+  <img className="hidden dark:block" src="/images/library-or-server-dark.png" alt="Library: one app opens the store folder with the magpiedb library in Rust, Node.js or Python. Server: many apps send traces to magpie-server, the one writer of the store folder." />
+</Frame>
 
 | | Library (`magpiedb`) | Server (`magpie-server`) |
 |---|---|---|
@@ -12,25 +17,29 @@ Magpie is one engine with two ways to use it. You pick one of them. They do not 
 | Languages | Rust, Node.js, Python | Any app with an OpenTelemetry SDK, over HTTP or gRPC |
 | Writers | One process writes to a store | Many apps send to one server; the server is the one writer |
 | Extras | None: no process to start or watch | The web viewer, API keys, TLS, tenants, retention, S3 |
-
-## Use the library when one program owns the data
-
-For example: one agent app, a script, a test, a notebook. You add `magpiedb` to your code and there is nothing else to run.
-
-<Warning>
-**One writer per store.** Only one process may write to a store folder at a time. A second writer is refused; read-only opens are fine.
-</Warning>
-
-Start here: [Rust](/libraries/rust) · [Node.js](/libraries/node) · [Python](/libraries/python).
-
-## Use the server when many programs share the data
-
-For example: several agent services, in different languages or on different machines, that all send their traces to one place. They send them with OpenTelemetry, which most agent frameworks already speak. With many app instances, send to one `magpie-server`: it is the one writer.
-
-Start here: [Quick start](/quickstart) · [Send traces with OpenTelemetry](/guides/opentelemetry) · [Run it in production](/operations/overview).
+| Use it for | One agent app, a script, a test, a notebook | Several agent services, in different languages or on different machines |
 
 ## A simple rule
 
 If it runs only on your laptop or inside one app, use the library. If it runs for a team or a company, use the server.
 
-The two ways write the same kind of store. More about the one-writer rule and what else Magpie does not do yet: [Limits](/limits).
+<Warning>
+**One writer per store.** Only one process may write to a store folder at a time. A second writer is refused; read-only opens are fine. With many app instances, send to one `magpie-server`: it is the one writer.
+</Warning>
+
+Both ways write the same kind of store. Most agent frameworks already send OpenTelemetry, so the server needs no Magpie package in your apps.
+
+- Library: [Rust](/libraries/rust) · [Node.js](/libraries/node) · [Python](/libraries/python)
+- Server: [Quick start](/quickstart) · [Send traces with OpenTelemetry](/guides/opentelemetry) · [Run it in production](/operations/overview)
+
+<Columns cols={2}>
+  <Card title="Quick start" icon="rocket" href="/quickstart">
+    Start the server, or add the library to your app.
+  </Card>
+  <Card title="How it works" icon="diagram-project" href="/concepts/how-it-works">
+    The data flow and the parts of a trace.
+  </Card>
+  <Card title="Limits" icon="triangle-exclamation" href="/limits">
+    The one-writer rule, and what Magpie does not do yet.
+  </Card>
+</Columns>

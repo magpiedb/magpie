@@ -1,11 +1,13 @@
 ---
 title: "Read and export"
-description: "Read one trace or one span, read a big trace in pages, and export spans as JSON Lines."
+description: "Read one trace or one span, read a big trace in pages, and export spans and scores as JSON Lines."
 ---
+
+The examples use the [sample data](/queries/overview#the-sample-data). Every field: [Read a trace](/reference/api/read-trace) and [Export](/reference/api/export).
 
 ## Read one trace
 
-Every span with its text:
+Every span, with its text:
 
 ```sh
 curl -s localhost:4318/v1/traces/t2
@@ -15,7 +17,9 @@ curl -s localhost:4318/v1/traces/t2
 {"spans":[{"traceId":"t2","spanId":"r2","parentSpanId":null,"name":"","kind":"agent_run","model":null,"userId":"u2","sessionId":null,"service":null,"environment":null,"tags":[],"startedAt":2000,"endedAt":3000,"inputTokens":0,"outputTokens":0,"cost":null,"status":"unset","error":null,"input":"hello world","output":"","attributes":null,"events":null},{"traceId":"t2","spanId":"m2","parentSpanId":"r2","name":"","kind":"model_generation","model":"gpt-y","userId":"u2","sessionId":null,"service":null,"environment":null,"tags":[],"startedAt":2100,"endedAt":2600,"inputTokens":10,"outputTokens":5,"cost":0.0001,"status":"unset","error":null,"input":"policy refund","output":"","attributes":null,"events":null}]}
 ```
 
-A trace with very many spans (an agent that ran for hours) can be hundreds of MB. Read its tree in pages without the text, then the text of one span:
+## Read a big trace in pages
+
+A trace with very many spans (an agent that ran for hours) can be hundreds of MB. Read its tree in pages, without the text:
 
 ```sh
 curl -s 'localhost:4318/v1/traces/t1/spans?limit=2'
@@ -25,6 +29,10 @@ curl -s 'localhost:4318/v1/traces/t1/spans?limit=2'
 {"count":3,"spans":[{"spanId":"r1","parentSpanId":null,"name":"chat","kind":"agent_run","model":null,"startedAt":1000,"endedAt":5000,"hasError":false,"inputTokens":0,"outputTokens":0,"cost":null},{"spanId":"m1","parentSpanId":"r1","name":"","kind":"model_generation","model":"gpt-x","startedAt":1100,"endedAt":1600,"hasError":false,"inputTokens":100,"outputTokens":50,"cost":0.0015}],"nextCursor":"eyJsaXN0IjoidHJhY2Ugc3BhbnMiLCJzb3J0Ijoib2xkZXN0IiwidGltZSI6MTEwMCwiaWQiOiJtMSIsImlkMiI6IiIsIm4iOjF9"}
 ```
 
+## Read one span
+
+Then get the text of one span:
+
 ```sh
 curl -s localhost:4318/v1/traces/t1/spans/m1
 ```
@@ -33,7 +41,7 @@ curl -s localhost:4318/v1/traces/t1/spans/m1
 {"traceId":"t1","spanId":"m1","parentSpanId":"r1","name":"","kind":"model_generation","model":"gpt-x","userId":"u1","sessionId":"s1","service":null,"environment":null,"tags":[],"startedAt":1100,"endedAt":1600,"inputTokens":100,"outputTokens":50,"cost":0.0015,"status":"unset","error":null,"input":"what is the refund policy","output":"the refund policy is thirty days","attributes":null,"events":null}
 ```
 
-## Export
+## Export spans
 
 `POST /v1/export` sends every span that matches a span filter, one JSON object per line, oldest first. The lines have the shape that a write takes, so they load back into a store (`magpie-server import --format magpie`). It streams: the server holds only a few MB, for a store of any size.
 
@@ -46,4 +54,27 @@ curl -sN localhost:4318/v1/export -d '{"filter": {"traceId": "t2"}}' | jq -c '{t
 {"traceId":"t2","spanId":"m2","kind":"model_generation","input":"policy refund"}
 ```
 
-`POST /v1/export/scores` does the same for scores (`{"from": a, "to": b}` on the time of the score).
+## Export scores
+
+`POST /v1/export/scores` does the same for scores. `from` and `to` are on the time of the score:
+
+```sh
+curl -sN localhost:4318/v1/export/scores -d '{"from": 0, "to": 5}'
+```
+
+```json
+{"traceId":"t1","spanId":"m1","name":"hallucination","value":1.0,"label":null,"source":null,"comment":null,"at":2}
+{"traceId":"t1","spanId":null,"name":"quality","value":0.4,"label":null,"source":null,"comment":null,"at":3}
+{"traceId":"t2","spanId":null,"name":"quality","value":0.2,"label":"fail","source":"human","comment":"wrong","at":1}
+```
+
+The scores come in no promised order.
+
+<Columns cols={2}>
+  <Card title="Export (reference)" icon="book" href="/reference/api/export">
+    Chunks, line breaks, and what an export reads.
+  </Card>
+  <Card title="The same queries in the library" icon="code" href="/queries/library">
+    The Node and Python calls for each route.
+  </Card>
+</Columns>

@@ -1,13 +1,18 @@
 ---
-title: "Retention and deletes"
-description: "Drop old spans with --retention. Delete a person's data and purge it from the disk."
+title: "Keep data for a set time"
+sidebarTitle: "Retention"
+description: "Drop old spans by themselves with --retention, for example after 30 days."
 ---
 
-## Retention
+```sh
+magpie-server --dir ./traces --retention 30d
+```
 
-`--retention 30d` keeps spans for 30 days (also `h`, `m`, `s`). The server drops older spans by itself: when a store opens, and then every 10 minutes. With tenants, it opens each tenant's store once an hour to do it.
+`--retention 30d` keeps spans for 30 days; `h`, `m` and `s` work too. Every store drops older spans by itself, when it opens and then every 10 minutes. There is no route for it.
 
-The sample data of the [query guide](/queries/overview) has times in 1970. So with any retention, it all goes when the server opens the store:
+## See it work
+
+The sample data of the [query guide](/queries/overview) has times in 1970, so with any retention it all goes when the store opens:
 
 ```sh
 jq -c '.spans[], .scores[]' "$REPO/testdata/query-examples.json" > sample.ndjson
@@ -26,43 +31,32 @@ curl -s localhost:4318/v1/traces/find -d '{"limit": 0}'
 {"count":0,"traces":[],"nextCursor":null}
 ```
 
-- The drop at the start runs in the background. For a moment after the start (about 1 s with this small store), queries can still find the old spans.
-- The cutoff is `now - retention`, rounded down to a whole hour. A span is gone at most 1 hour and 10 minutes after it got too old (about 2 hours and 10 minutes for a tenant with no requests), plus the time of the drop.
-- A trace with no span left goes with its summary and its scores. A trace with spans on both sides of the cutoff keeps the newer spans.
+For a moment after the start (about 1 s with this small store), queries can still find the old spans.
+
+## What goes, and when
+
+| rule | value |
+|---|---|
+| what goes | Every span that started before the cutoff. A trace with no span left goes with its summary and its scores. A trace with spans on both sides keeps the newer spans, and its summary is made again from them. Session rows and sums stay exact. |
+| the cutoff | `now - retention` by the server's clock, rounded down to a whole hour |
+| at the latest | 1 hour and 10 minutes after a span got too old, plus the time of the drop |
+| tenants | A closed store drops nothing, so the server opens every tenant's store once an hour. For a tenant with no requests: about 2 hours and 10 minutes. |
+| imported spans | The same rule: spans older than the limit go when the server opens the store. |
+| without the flag | Nothing is dropped. A server started again without it keeps what is there. |
+
+One value holds for all stores. How long the hourly round takes with many thousands of tenants is not measured.
 
 <Warning>
-Old data goes as whole files. The one file that crosses the cutoff keeps its old spans on disk (not in any answer) until all of it is old. So there is no fixed time by which the bytes of a dropped span leave the disk. For a privacy request, use a delete and a purge (below).
+Old data goes as whole files, with no rewrite. The one file that crosses the cutoff keeps its old spans on disk (not in any answer) until all of it is old. If that is more than 7 days away, the file is written again without them when a third of it is old.
+
+So no fixed time tells when the bytes of a dropped span leave the disk. For a privacy request, use a [delete and a purge](/operations/deletes).
 </Warning>
 
-## Deletes for privacy, and purge
-
-A person asks you to delete their data (a GDPR request). Delete every trace of that user, then take the bytes off the disk.
-
-```sh
-magpie-server --dir ./traces
-```
-
-```sh
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --user user-42 > /dev/null
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --user user-7 > /dev/null
-curl -s localhost:4318/v1/traces/delete -H 'content-type: application/json' -d '{"userId": "user-42"}'; echo
-curl -s -X POST localhost:4318/v1/purge -H 'content-type: application/json' | jq -c '{segmentsWithDeleted}'
-curl -s localhost:4318/v1/traces/find -d '{"filter": {"userId": "user-42"}, "limit": 0}'
-```
-
-```text
-{"tracesDeleted":1,"spansDeleted":3,"scoresDeleted":0,"segmentsTouched":...,"segmentsWithDeleted":...}
-{"segmentsWithDeleted":0}
-{"count":0,"traces":[],"nextCursor":null}
-```
-
-- `segmentsTouched` and `segmentsWithDeleted` count files of the store; they depend on the commits before.
-- `POST /v1/traces/delete` takes one of `{"userId": ...}`, `{"sessionId": ...}`, `{"traceIds": [...]}` or `{"filter": traceFilter}` (the filters of the [query guide](/queries/overview)). It deletes whole traces: every span, the summary and the scores. A trace with spans of two users goes whole.
-- The answer comes after the commit: from then on no query returns the data, and a crash leaves the store before the delete or after it.
-- The bytes stay in the store's files until those files are written again (`segmentsWithDeleted` counts them). `POST /v1/purge` writes them again now. With `"segmentsWithDeleted": 0`, no file of the store holds data that was deleted before the call. A purge can take minutes on a large store: give the client a long timeout. Delete all the users of one request first, then purge once.
-- A span that arrives after the delete is kept, also of the same user.
-- Both routes need the `write` right, and `Content-Type: application/json` (`curl -d` alone sends another type: `415`).
-
-<Warning>
-Copies outside the store folder (backups, exports, S3) are not touched by a delete or a purge.
-</Warning>
+<Columns cols={2}>
+  <Card title="Delete a user's data" icon="trash" href="/operations/deletes">
+    Delete every trace of one user, then purge.
+  </Card>
+  <Card title="When the disk is full" icon="hard-drive" href="/operations/disk-full">
+    Retention is the cheap way to make room.
+  </Card>
+</Columns>

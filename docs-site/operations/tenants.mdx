@@ -1,34 +1,26 @@
 ---
-title: "Tenants: one store per customer"
+title: "Give each customer its own store"
 sidebarTitle: "Tenants"
-description: "Give each customer its own store with --tenants-dir and per-tenant API keys."
+description: "Keep each customer's traces in its own store with --tenants-dir and per-tenant API keys."
 ---
-
-With `--tenants-dir`, each tenant has its own store in its own folder. No query sees the spans of another tenant. To delete a tenant, stop the server and delete its folder.
-
-The tenant of a request comes from its API key. Make keys for two tenants:
 
 ```sh
 magpie-server keygen --tenant acme --rights write >> tenant-keys.jsonl 2> acme-app.txt
 magpie-server keygen --tenant acme --rights read >> tenant-keys.jsonl 2> acme-dashboard.txt
 magpie-server keygen --tenant globex --rights read,write >> tenant-keys.jsonl 2> globex.txt
 ACME_APP=$(tail -n 1 acme-app.txt) ACME_DASHBOARD=$(tail -n 1 acme-dashboard.txt) GLOBEX=$(tail -n 1 globex.txt)
-```
-
-```sh
 magpie-server --tenants-dir ./tenants --auth keys --keys-file tenant-keys.jsonl
 ```
 
-The app of `acme` sends one agent run. `scripts/send-trace.sh` makes a run with three spans:
+With `--tenants-dir`, each tenant has its own store in its own folder, and no query sees the spans of another tenant. The tenant of a request comes from its API key. To delete a tenant, stop the server and delete its folder.
+
+## Check that tenants stay apart
+
+The app of `acme` sends one agent run of three spans:
 
 ```sh
 "$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --key "$ACME_APP" > /dev/null
 sleep 2   # the next commit makes it searchable
-```
-
-`acme`'s dashboard sees it. `globex` has no store yet (`404`). The app key cannot read (`403`):
-
-```sh
 curl -s localhost:4318/v1/count -H "authorization: Bearer $ACME_DASHBOARD" -d '{}'; echo
 curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -H "authorization: Bearer $GLOBEX" -d '{}'
 curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -H "authorization: Bearer $ACME_APP" -d '{}'
@@ -40,12 +32,28 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -H "authorizati
 403
 ```
 
-- A tenant id is 1 to 64 characters of `a-z`, `0-9`, `_` and `-`. Lower case only.
-- A tenant's store is made at its first write, opens at its first request, and closes after `--tenant-idle-secs` (300) with no request. At most `--max-open-tenants` (100) stores are open at once ([Memory and threads](/operations/errors-memory#memory-and-threads)).
-- `--auth trusted-header` is the other way: the server trusts the header `x-magpie-tenant`. Use it only behind a proxy or a Collector that checks the caller and sets the header.
-- One mask policy, one price table and one retention for all tenants in this version.
-- Not with `--s3` ([Limits](/limits#server)).
+`acme`'s dashboard sees the run. `globex` has no store yet (`404`). The app key cannot read (`403`).
+
+## Settings that matter
+
+| flag | default | meaning |
+|---|---|---|
+| `--tenants-dir` | none | One store per tenant, in `<dir>/<tenant id>`. A store is made at the tenant's first write. |
+| `--auth` | required with tenants | `keys`: the key decides the tenant. `trusted-header`: the server trusts the header `x-magpie-tenant`. |
+| `--max-open-tenants` | `100` | Stores open at once ([Memory and threads](/operations/errors-memory#memory-and-threads)). |
+| `--tenant-idle-secs` | `300` | A store with no request for this long closes. It opens again at the next request. |
+
+A tenant id is 1 to 64 characters of `a-z`, `0-9`, `_` and `-`, lower case only. One mask policy, one price table and one retention hold for all tenants. Tenants do not work with `--s3` ([Limits](/limits#server)).
 
 <Warning>
-`--auth trusted-header` trusts the `x-magpie-tenant` header. Use it only behind a proxy that authenticates the caller.
+`--auth trusted-header` trusts the `x-magpie-tenant` header. Use it only behind a proxy or a Collector that authenticates the caller and sets the header.
 </Warning>
+
+<Columns cols={2}>
+  <Card title="Tenants reference" icon="book" href="/reference/tenants-and-keys#tenants">
+    Every rule of tenants and keys.
+  </Card>
+  <Card title="Memory and threads" icon="gauge" href="/operations/errors-memory#memory-and-threads">
+    How many tenant stores fit on a machine.
+  </Card>
+</Columns>

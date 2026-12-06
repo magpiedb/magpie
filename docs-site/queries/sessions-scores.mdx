@@ -1,11 +1,13 @@
 ---
 title: "Sessions and scores"
-description: "Find sessions (conversations) and write, read and add up scores for evals and feedback."
+description: "Find sessions (conversations), and write, read and add up scores for evals and feedback."
 ---
 
-## Sessions
+A session is a conversation: the traces with one `sessionId`. A score is a number, a yes or no, or a label on a trace, a span or a session. The examples use the [sample data](/queries/overview#the-sample-data).
 
-A session is a conversation: the traces with one `sessionId`. Newest first, with sums and the first input and last output:
+## List sessions
+
+Newest first, with sums, the first input and the last output:
 
 ```sh
 curl -s localhost:4318/v1/sessions/find -d '{}'
@@ -15,7 +17,11 @@ curl -s localhost:4318/v1/sessions/find -d '{}'
 {"count":1,"sessions":[{"sessionId":"s1","userId":"u1","startedAt":1000,"endedAt":5000,"traceCount":1,"spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"firstTraceId":"t1","lastTraceId":"t1","firstInput":"please refund my order","lastOutput":"refund policy applies"}],"nextCursor":null}
 ```
 
-The filter of `/v1/sessions/find` takes `userId`, `from` and `to` (the start of the session). One session with its traces, oldest first:
+The filter takes `userId`, `from` and `to` (the start of the session). Every field: [Sessions](/reference/api/sessions).
+
+## Read one session
+
+The session with its traces, oldest first:
 
 ```sh
 curl -s localhost:4318/v1/sessions/s1
@@ -25,11 +31,9 @@ curl -s localhost:4318/v1/sessions/s1
 {"session":{"sessionId":"s1","userId":"u1","startedAt":1000,"endedAt":5000,"traceCount":1,"spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"firstTraceId":"t1","lastTraceId":"t1","firstInput":"please refund my order","lastOutput":"refund policy applies"},"traces":[{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000}]}
 ```
 
-## Scores (evals and feedback)
+## Write a score
 
-A score is a number, a yes/no or a label on a trace, a span or a session. It can come long after the trace: from a person, an LLM judge or a test.
-
-Write one (`at`, the time of the score, is the time the server gets it when you leave it out):
+A score can come long after the trace: from a person, an LLM judge or a test. `at` is the time of the score. Leave it out, and it is the time the server gets the score.
 
 ```sh
 curl -s localhost:4318/v1/scores -H 'content-type: application/json' -d '{"scores": [{"traceId": "t3", "name": "quality", "value": 0.9, "source": "llm-judge", "at": 4000}]}'
@@ -39,17 +43,23 @@ curl -s localhost:4318/v1/scores -H 'content-type: application/json' -d '{"score
 {"written":1}
 ```
 
-The scores of a trace, by time:
+Every field of a score: [Scores](/reference/api/scores#the-score-object).
+
+## Read the scores of a trace
+
+By time, then name:
 
 ```sh
 curl -s localhost:4318/v1/traces/t1/scores
 ```
 
 ```json
-{"scores":[{"traceId":"t1","spanId":"m1","name":"hallucination","value":1.0,"label":null,"source":null,"comment":null,"at":2},{"traceId":"t1","spanId":null,"name":"quality","value":0.4,"label":null,"source":null,"comment":null,"at":3}]}
+{"scores":[{"at":2,"comment":null,"label":null,"name":"hallucination","source":null,"spanId":"m1","traceId":"t1","value":1.0},{"at":3,"comment":null,"label":null,"name":"quality","source":null,"spanId":null,"traceId":"t1","value":0.4}]}
 ```
 
-Traces by their scores (`anyScore` takes `name`, `min`, `max`, `label`, `source`):
+## Find traces by their scores
+
+`anyScore` takes score filters (`name`, `min`, `max`, `label`, `source`, ...):
 
 ```sh
 curl -s localhost:4318/v1/traces/find -d '{"anyScore": [{"name": "quality", "label": "fail", "source": "human"}]}'
@@ -59,7 +69,9 @@ curl -s localhost:4318/v1/traces/find -d '{"anyScore": [{"name": "quality", "lab
 {"count":1,"traces":[{"traceId":"t2","rootSpanId":"r2","startedAt":2000,"endedAt":3000,"name":null,"userId":"u2","sessionId":null,"spanCount":2,"errorCount":0,"inputTokens":10,"outputTokens":5,"costNanos":100000}],"nextCursor":null}
 ```
 
-**Sums of scores.** The average and the count per label of the scores with one name, per group. Per model of the trace:
+## Add up scores per group
+
+`POST /v1/scores/aggregate` gives the average and the count per label of the scores with one name. Per model of the trace:
 
 ```sh
 curl -s localhost:4318/v1/scores/aggregate -d '{"score": {"name": "tone"}, "groupBy": {"traceField": "model"}}'
@@ -69,24 +81,35 @@ curl -s localhost:4318/v1/scores/aggregate -d '{"score": {"name": "tone"}, "grou
 {"rows":[{"avg":null,"count":2,"key":null,"labels":{"polite":1,"rude":1}},{"avg":null,"count":1,"key":"gpt-y","labels":{"polite":1}}]}
 ```
 
-The average of a yes/no score is the share of yes (here 3 of 5):
+The average of a yes or no score is the share of yes (here 3 of 5):
 
 ```sh
 curl -s localhost:4318/v1/scores/aggregate -d '{"score": {"name": "helpful"}}'
 ```
 
 ```json
-{"rows":[{"key":null,"count":5,"avg":0.6,"labels":{}}]}
+{"rows":[{"avg":0.6,"count":5,"key":null,"labels":{}}]}
 ```
 
-The average per day (of the score's own time):
+The average per day, by the score's own time:
 
 ```sh
 curl -s localhost:4318/v1/scores/aggregate -d '{"score": {"name": "depth"}, "groupBy": {"time": {"bucketMs": 86400000}}}'
 ```
 
 ```json
-{"rows":[{"key":0,"count":1,"avg":0.5,"labels":{}},{"key":86400000,"count":2,"avg":0.5,"labels":{}}]}
+{"rows":[{"avg":0.5,"count":1,"key":0,"labels":{}},{"avg":0.5,"count":2,"key":86400000,"labels":{}}]}
 ```
 
-To compare two experiments, run the same query twice with a `traces` filter, for example `"traces": {"root": {"attributes": {"experiment": "A"}}}` and then `"B"`. All fields: [the server reference, "Query API"](/reference/http-api#query-api) (the item "Scores for evals").
+## Compare two experiments
+
+Run the same query twice with a `traces` filter: first `"traces": {"root": {"attributes": {"experiment": "A"}}}`, then `"B"`. Every field: [Aggregate scores](/reference/api/scores-aggregate).
+
+<Columns cols={2}>
+  <Card title="Read and export" icon="file-export" href="/queries/read-export">
+    Read one trace, one span, or export spans.
+  </Card>
+  <Card title="Scores (reference)" icon="book" href="/reference/api/scores">
+    Every field of a score, and the rules.
+  </Card>
+</Columns>
