@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { narrows, parse, textFilter, traceQuery } from './search';
+import { narrows, parse, settled, textFilter, traceQuery } from './search';
 
 const NOW = 1_800_000_000_000;
 
@@ -12,7 +12,7 @@ describe('the syntax of the search box', () => {
     });
   });
   it('takes an unknown key as words', () => {
-    expect(parse('http://x.y foo:bar').texts).toEqual([{ words: 'http://x.y foo:bar' }]);
+    expect(parse('http://x.y foo:bar ab').texts).toEqual([{ words: 'http://x.y foo:bar ab' }]);
   });
   it('makes the body of /v1/traces/find: text parts in one span, fields as conditions', () => {
     expect(traceQuery({ q: '"refund policy" model:gpt-5', range: '24h', service: 'checkout', errors: true }, NOW)).toEqual({
@@ -40,5 +40,29 @@ describe('the syntax of the search box', () => {
   it('gives the span condition of the text parts alone', () => {
     expect(textFilter('model:x')).toBeNull();
     expect(textFilter('refund model:x')).toEqual({ text: { words: 'refund' } });
+  });
+
+  it('reads the last plain word of 3 letters or more as the start of a word (D-ui-10)', () => {
+    expect(parse('kett').texts).toEqual([{ prefix: 'kett' }]);
+    expect(parse('refund polic').texts).toEqual([{ words: 'refund' }, { prefix: 'polic' }]);
+    expect(parse('refund AND polic').texts).toEqual([{ words: 'refund' }, { prefix: 'polic' }]);
+    expect(parse('kettle.').texts).toEqual([{ prefix: 'kettle.' }]);
+    // The floor counts the last run of letters: `gpt-4` would be the 1-letter prefix `4*` after `gpt`.
+    expect(parse('a gpt-4').texts).toEqual([{ words: 'a gpt-4' }]);
+    expect(parse('gpt-4o').texts).toEqual([{ words: 'gpt-4o' }]);
+    expect(parse('foo:bar').texts).toEqual([{ prefix: 'foo:bar' }]);
+    // Too short, quoted, a field, a star of its own or no letters: as before.
+    expect(parse('ke').texts).toEqual([{ words: 'ke' }]);
+    expect(parse('"kett"').texts).toEqual([{ phrase: 'kett' }]);
+    expect(parse('kettle model:x').texts).toEqual([{ words: 'kettle' }]);
+    expect(parse('kettle *fund').texts).toEqual([{ words: 'kettle' }, { contains: 'fund' }]);
+    expect(parse('kettle --').texts).toEqual([{ words: 'kettle --' }]);
+    expect(traceQuery({ q: 'refund polic' }, NOW).anySpan).toEqual([{ and: [{ text: { words: 'refund' } }, { text: { prefix: 'polic' } }] }]);
+    expect(textFilter('kett')).toEqual({ text: { prefix: 'kett' } });
+  });
+  it('knows when a text that is still being typed is worth a search (D-ui-10)', () => {
+    for (const q of ['', '  ', 'ket', 'refund pol', 'model:x', 'is:error', '"refund policy"', 'refu*', 'kettle --']) expect(settled(q), q).toBe(true);
+    for (const q of ['k', 'ke', 'refund p', 'refund po', '"refund pol', 'model:', 'refund user:']) expect(settled(q), q).toBe(false);
+    expect(settled('gpt-4'), 'gpt-4: words, searched as typed').toBe(true);
   });
 });

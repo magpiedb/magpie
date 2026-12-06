@@ -208,10 +208,16 @@ async function demoChecks(base, scheme) {
   await click(page.getByRole('button', { name: /^Load \d+ more$/ }));
   await waitFor('100 rows', async () => (await page.getByTestId('trace-row').count()) === 100);
 
-  // A search: the count of the API, and the word marked in yellow.
-  await page.getByTestId('search').fill('refund');
+  // A search as you type (D-ui-10): no Enter; after a pause the list follows, the last word as the start of a word.
+  await page.getByTestId('search').pressSequentially('refun', { delay: 30 });
+  const typed = await api(base, '/v1/traces/find', { anySpan: [{ text: { prefix: 'refun' } }], limit: 0 });
+  check(typed.count > 0, 'the demo runs have a word that starts with refun');
+  await waitFor('the search as you type', async () => (await text(page, 'list-subtitle'))?.startsWith(`${typed.count} match your search`));
+  check((await page.getByTestId('search').inputValue()) === 'refun', 'the box keeps what was typed');
+  // Enter searches at once; a quoted word is a whole word. The count of the API, and the word marked in yellow.
+  await page.getByTestId('search').fill('"refund"');
   await page.getByTestId('search').press('Enter');
-  const found = await api(base, '/v1/traces/find', { anySpan: [{ text: { words: 'refund' } }], limit: 0 });
+  const found = await api(base, '/v1/traces/find', { anySpan: [{ text: { phrase: 'refund' } }], limit: 0 });
   check(found.count > 0, 'the demo runs have the word refund');
   await waitFor('the search', async () => (await text(page, 'list-subtitle'))?.startsWith(`${found.count} match your search`));
   check((await text(page, 'search-time')).startsWith(`${found.count} trace`), `search time: ${await text(page, 'search-time')}`);

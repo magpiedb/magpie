@@ -5,7 +5,11 @@ const marked = (text: string, q: string) => ranges(text, matcherOf(q)).map(([s, 
 
 describe('the places of a search in a text', () => {
   it('marks whole words, without case', () => {
-    expect(marked('Refund policy: the refund is refunded. REFUND!', 'refund')).toEqual(['Refund', 'refund', 'REFUND']);
+    expect(marked('Refund policy: the refund is refunded. REFUND!', '"refund"')).toEqual(['Refund', 'refund', 'REFUND']);
+    expect(marked('Refund policy: the refund is refunded. REFUND!', 'refund ab')).toEqual(['Refund', 'refund', 'REFUND']);
+  });
+  it('marks the last word also at the start of a longer word (D-ui-10)', () => {
+    expect(marked('Refund policy: the refund is refunded. REFUND!', 'refund')).toEqual(['Refund', 'refund', 'refund', 'REFUND']);
   });
   it('marks every word of a words search, each where it is', () => {
     expect(marked('the policy of refund', 'refund policy')).toEqual(['policy', 'refund']);
@@ -29,7 +33,8 @@ describe('the places of a search in a text', () => {
     expect(matcher([{ words: '(((' }])).toBeNull();
   });
   it('knows letters of other scripts', () => {
-    expect(marked('Привет мир, приветствие', 'привет')).toEqual(['Привет']);
+    expect(marked('Привет мир, приветствие', '"привет"')).toEqual(['Привет']);
+    expect(marked('Привет мир, приветствие', 'привет')).toEqual(['Привет', 'привет']);
     expect(marked('数据库 内存不足', '内存不足')).toEqual(['内存不足']);
   });
   it('counts and cuts', () => {

@@ -22,14 +22,17 @@ Open `http://127.0.0.1:4318/`, the HTTP port (also with TLS). The viewer is read
 
 Next to the count: the time from the request to the answer, measured in the browser (with the network). While a new search runs, the previous rows stay dimmed under "Searching…".
 
+The list follows the search box as you type: after a pause of 0.3 s, with no Enter. Enter searches at once. A run of typing is one step of Back.
+
 `/` puts the cursor in the search box. Light or dark follows the system, or the switch in the top bar (kept in this browser).
 
 ## Search syntax
 
 | you type | finds |
 |---|---|
-| `refund policy` | every word, in one span |
+| `refund policy` | every word, in one span; the last word also as the start of a word (`polic` finds `policy`) |
 | `"refund policy"` | the phrase |
+| `"refund"` | the whole word only |
 | `refu*` | a prefix |
 | `*fund*` | a piece of a word, as `LIKE '%fund%'` |
 | `model:gpt-4o` | a field; also `kind`, `service`, `env`, `user`, `session`, `name`, `tag`, `trace`. A value with spaces goes in quotes. |

@@ -10,6 +10,9 @@
 //   is:error             traces with a failed span
 //   AND                  allowed and skipped: every part must hold
 // All text parts must be in the SAME span (as the viewer before); a field part is a condition of its own.
+// The LAST part, when it is a plain word that ends in a run of at least PREFIX_LAST_MIN letters or digits, is the start of a word
+// (D-ui-10, as the "prefix last" of Algolia and Meilisearch): `kett` finds `kettle` while you type. Quotes keep a
+// whole word: `"kett"`.
 
 import type { SpanFilter, Text, TraceFilter, TraceQuery } from './types';
 
@@ -47,10 +50,19 @@ function parts(q: string): string[] {
 
 const unquote = (s: string) => s.replace(/^"/, '').replace(/"$/, '');
 
+/** The least letters and digits of the last run of a last word that is read as the start of a word (D-ui-10): the
+ * engine expands that run, and a run of 1 or 2 (the `4` of `gpt-4`) matches a large part of the term dictionary. */
+export const PREFIX_LAST_MIN = 3;
+
+const letters = (s: string) => (s.match(/[\p{L}\p{N}]/gu) ?? []).length;
+const lastRun = (s: string) => (s.match(/[\p{L}\p{N}]+/gu) ?? []).at(-1)?.length ?? 0;
+
 export function parse(q: string): Parsed {
   const out: Parsed = { texts: [], fields: {}, errors: false };
   const words: string[] = [];
-  for (const p of parts(q.trim())) {
+  const all = parts(q.trim()).filter((p) => p !== 'AND');
+  const last = all.length - 1;
+  for (const [i, p] of all.entries()) {
     if (p === 'AND') continue;
     const kv = /^([A-Za-z]+):(.+)$/.exec(p);
     if (kv) {
@@ -79,10 +91,29 @@ export function parse(q: string): Parsed {
       out.texts.push({ prefix: p.replace(/\*/g, '') });
       continue;
     }
+    if (i === last && !p.includes('*') && lastRun(p) >= PREFIX_LAST_MIN) {
+      out.texts.push({ prefix: p });
+      continue;
+    }
     words.push(p);
   }
   if (words.length) out.texts.unshift({ words: words.join(' ') });
   return out;
+}
+
+/** True when a text that is still being typed is worth a search: it is empty (the whole list), or it has no open
+ * quote, its last part is not a key with no value yet (`model:`), and not a plain word of 1 or 2 letters (`k`,
+ * `ke`). A longer word whose last run is short (`gpt-4`) is searched as a whole word (D-ui-10). */
+export function settled(q: string): boolean {
+  const t = q.trim();
+  if (!t) return true;
+  if ((t.match(/"/g) ?? []).length % 2 === 1) return false;
+  const all = parts(t).filter((p) => p !== 'AND');
+  const p = all[all.length - 1];
+  if (!p) return true;
+  if (/^[A-Za-z]+:$/.test(p)) return false;
+  const plain = !p.includes('"') && !p.includes('*') && !/^[A-Za-z]+:./.test(p);
+  return !plain || letters(p) >= PREFIX_LAST_MIN || letters(p) === 0;
 }
 
 /** The time ranges of the range chip. */

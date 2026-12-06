@@ -8,7 +8,7 @@ import { AnimatePresence, m } from 'motion/react';
 import { api } from '../lib/api';
 import { int } from '../lib/format';
 import { matcherOf } from '../lib/highlight';
-import { FIELD_LABELS, FIELDS, RANGE_LABELS, narrows, timeRange, traceQuery, type Field, type ListSearch, type Range } from '../lib/search';
+import { FIELD_LABELS, FIELDS, RANGE_LABELS, narrows, settled, timeRange, traceQuery, type Field, type ListSearch, type Range } from '../lib/search';
 import type { GroupRow, TraceList, TraceStats } from '../lib/types';
 import { Summary } from '../components/Summary';
 import { TraceHead, TraceRow } from '../components/TraceTable';
@@ -58,7 +58,7 @@ export function TracesPage() {
   useEffect(() => {
     lastListSearch = search;
   }, [search]);
-  const set = (next: Partial<ListSearch>) => navigate({ search: (s: ListSearch) => clean({ ...s, ...next }) });
+  const set = (next: Partial<ListSearch>, replace = false) => navigate({ search: (s: ListSearch) => clean({ ...s, ...next }), replace });
   const refetchInterval = live && search.range !== 'custom' ? LIVE_MS : false;
 
   const list = useInfiniteQuery({
@@ -151,7 +151,7 @@ export function TracesPage() {
         </div>
         <LiveSwitch live={live} onChange={setLive} disabled={search.range === 'custom'} />
       </div>
-      <SearchBox value={search.q ?? ''} onSubmit={(q) => set({ q: q || undefined })} count={old ? undefined : count} ms={old ? undefined : first?.ms} />
+      <SearchBox value={search.q ?? ''} onSubmit={(q, replace) => set({ q: q || undefined }, replace)} count={old ? undefined : count} ms={old ? undefined : first?.ms} />
       <Chips search={search} set={set} />
       {stats.isError ? (
         <div className="pt-6">
@@ -258,11 +258,45 @@ function colored(q: string): ReactNode[] {
   return out;
 }
 
-function SearchBox({ value, onSubmit, count, ms }: { value: string; onSubmit: (q: string) => void; count?: number; ms?: number }) {
+/** The pause after the last key before the list follows the box (D-ui-10). Enter searches at once. */
+export const TYPE_PAUSE_MS = 300;
+
+function SearchBox({ value, onSubmit, count, ms }: { value: string; onSubmit: (q: string, replace: boolean) => void; count?: number; ms?: number }) {
   const [draft, setDraft] = useState(value);
   const input = useRef<HTMLInputElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
-  useEffect(() => setDraft(value), [value]);
+  // The text this box last sent. The URL coming back with it must not overwrite the box: the user may have typed on
+  // (a space, the next word) while it was on its way. Any other value (a chip, Back, a link) is shown.
+  const sent = useRef(value);
+  // True while a run of typing has put a search in the history: the next ones replace it, so Back skips `k`, `ke`.
+  const typing = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    if (value === sent.current) return;
+    // Another search (Back, a chip, a link): a search still waiting for the pause would undo it.
+    clearTimeout(timer.current);
+    sent.current = value;
+    typing.current = false;
+    setDraft(value);
+  }, [value]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  /** Sends the text, unless it is the search already shown; true when it sent. */
+  const send = (q: string) => {
+    const t = q.trim();
+    if (t === sent.current.trim()) return false;
+    sent.current = t;
+    onSubmit(t, typing.current);
+    return true;
+  };
+  const type = (q: string) => {
+    setDraft(q);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      // Only a search that was sent makes the next ones of the run replace it: a pause that sent nothing (a space
+      // after the shown search) must not let the next search take the place of the shown one in the history.
+      if (settled(q) && send(q)) typing.current = true;
+    }, TYPE_PAUSE_MS);
+  };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
@@ -277,7 +311,9 @@ function SearchBox({ value, onSubmit, count, ms }: { value: string; onSubmit: (q
   }, []);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    onSubmit(draft.trim());
+    clearTimeout(timer.current);
+    send(draft);
+    typing.current = false;
   };
   return (
     <form role="search" onSubmit={submit} className="flex h-[52px] shrink-0 items-center gap-3.5 rounded-[10px] border-[1.5px] border-edge px-[18px]">
@@ -290,7 +326,7 @@ function SearchBox({ value, onSubmit, count, ms }: { value: string; onSubmit: (q
           ref={input}
           type="search"
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => type(e.target.value)}
           onScroll={(e) => {
             if (mirror.current) mirror.current.scrollLeft = e.currentTarget.scrollLeft;
           }}
