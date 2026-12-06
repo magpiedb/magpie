@@ -1,6 +1,6 @@
 # Release
 
-The steps to publish a version of Magpie, in order, with what to check after each. Only Anurag runs them: nothing in this repo publishes by itself, and no agent publishes. The dry runs of 2026-12-04 are in "What was checked", at the end.
+The steps to publish a version of Magpie, in order, with what to check after each. Nothing in this repo publishes by itself. A publish starts only on Anurag's words "go, publish"; with them, an agent may run these steps (0.1.0, 2026-12-06). The approvals that need his two-factor code stay his. The dry runs of 2026-12-04 are in "What was checked", at the end.
 
 What is published, and where:
 
@@ -122,7 +122,8 @@ REPO=$PWD
 node "$REPO/bindings/node/scripts/publish.mjs" /tmp/magpiedb-npm --dry-run
 ```
 
-Then the real publish:
+Then the real publish, in one of two ways. **Staged (0.1.0):** with an npm granular token "Read and write (stage only)" (all packages, 7 days; it cannot publish by itself), `npm stage publish <tarball>` for the four platform packages, then for `magpiedb`. Then npmjs.com > Staged Packages: approve all five at once, with 2FA. No staged version can be installed before its approval, so nobody gets the main package without its binary. **Direct:** `publish.mjs` (below) uploads with a one-time password at each upload.
+
 
 ```sh
 cd /tmp/magpiedb-npm

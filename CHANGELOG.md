@@ -2,9 +2,9 @@
 
 One version line for every package of a release: the Rust crate `magpiedb`, the npm package `magpiedb` (and its `magpiedb-<platform>` packages), the PyPI package `magpiedb`, and `magpie-server`. How to make a release: [docs/RELEASE.md](docs/RELEASE.md).
 
-## 0.1.0 (not released yet)
+## 0.1.0 (2026-12-06)
 
-The first release. Written from `main` at `40a6e05` (2026-12-04); before the tag, add what merged after it and set the date.
+The first release.
 
 ### The engine (`magpiedb`, Rust crate)
 
@@ -18,6 +18,8 @@ The first release. Written from `main` at `40a6e05` (2026-12-04); before the tag
 - Retention (`drop_before`, and the option `retention` for a drop every 10 minutes), deletes for privacy (by user, session, trace ids or filter) and `purge_deleted`.
 - Masking of private data before the write log (built-in and own rules), and cost from a price table at write time.
 - A write log with three durability levels (`none`, `os`, `disk`).
+- A full disk: the store refuses new data before the disk is full, says so, and writes again by itself when there is room (F98). A delete whose query is refused leaves the store working, and the store opens again (F97).
+- The option `pieces` (off by default; `--pieces` on the server and on `import`): a repeated piece of a long text is kept once, as a pointer. A store opens with either value.
 - Store format 14. The word lists and word places (`.idx`, `.pos`) are packed in blocks of 16 KiB (zstd level 1, a checksum for each block): a store is about 9% smaller, with the same answers; a damaged block is an error, never another answer. On macOS a new segment file gives back the disk blocks that the file system kept past its end (about 35 MB less allocated disk on a store of 500 MB). Every open reads the compatibility number of the store (`store.json` and the commit payloads) and refuses another number before it changes a byte.
 
 - Tenants and threads (ANU-88): an open store holds 14 to 21 threads (13 and one for each CPU up to 8), and the system limits them (macOS 6,144 per process; the pids limit of a container). The server reads the limit, warns at its start when `--max-open-tenants` does not fit, keeps a reserve, and answers `503` `THREADS` with `Retry-After: 1` before the threads run out (no folder is made for a new tenant). A store whose commit got no thread is opened again at the next request for its tenant, also under steady load, and a stop with such a store exits 0. Every `503` over HTTP has `Retry-After: 1`.
@@ -40,7 +42,12 @@ The first release. Written from `main` at `40a6e05` (2026-12-04); before the tag
 - `magpie-server doctor`: checks a running server (it answers, the API key, the version, one test span sent and found again) and prints the fix for each check that fails; `--json` for agents. `magpie-server setup`: finds the framework of a project and prints the install line, the environment variables and the code; it writes no file. `GET /v1/version` (read right).
 - Tenants (one store each), API keys with read and write rights, TLS, a read-only web viewer, masking, price tables, retention, and `import` of old traces (Magpie JSON, OTLP, LangSmith).
 - Request limits that take an OpenTelemetry SDK's full batch (ANU-87): the largest request is 64 MiB by default, the default that the OTLP spec recommends (it was 16 MiB). So 512 model calls of 50 KB in one export (about 26 MB) are stored over HTTP and gRPC, where before every such batch got `413` and the SDK dropped it. `--max-mapped-bytes` is 2 times the body limit by default (it was 4 times): with your own `--max-body-bytes`, set it if you need more. Over HTTP, a body over the limit (by at most 64 MiB) is read to its end, so the client gets the `413` and not a broken connection.
-- S3 mode (a writer uploads its commits; read-only servers read through a local cache). Tested on a local MinIO only, not on real Amazon S3; the faults of a real service (an answer that is lost after the write, `503`, a slow bucket) are made on purpose in the tests. The status says how far the bucket is behind the local store and counts every request to the service; an error of the service shows its kind, status and code, never a URL or a key id. What to set up on AWS: `docs/S3.md`, section 7.
+- A busy server's `429` (`BUSY`) reaches its client over HTTP: the refused body is read and dropped (at most `--max-body-bytes`, within `--body-timeout`), so the client gets the `429` and not a broken connection.
+- S3 mode (a writer uploads its commits; read-only servers read through a local cache). Tested on MinIO and on real Amazon S3: the S3 tests on a real bucket, and one EC2 machine run as a company runs it (`docs/FINDINGS.md`, F94 and F95). The faults of a real service (an answer that is lost after the write, `503`, a slow bucket) are also made on purpose in the tests. The status says how far the bucket is behind the local store and counts every request to the service; an error of the service shows its kind, status and code, never a URL or a key id. What to set up on AWS: `docs/S3.md`, section 7.
+
+### Docs
+
+- <https://docs.magpiedb.com>: the quick start, guides for OpenTelemetry, queries and MCP, the reference, and a page that sets up tracing with a coding agent. An agent skill to query traces: `npx skills add https://docs.magpiedb.com`.
 
 ### Limits
 
