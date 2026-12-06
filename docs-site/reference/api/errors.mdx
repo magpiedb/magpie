@@ -3,7 +3,7 @@ title: "Errors and limits"
 description: "The error body and status codes of the magpie-server query API, the limits of a request, the depth rule and the cross-site rule."
 ---
 
-Every error of the query API is JSON with one field: `{"error": "message"}`. OTLP errors have their own shape: see [Ingest traces (OTLP)](/reference/api/otlp#what-the-server-answers).
+Every error of the query API is JSON with one field: `{"error": "message"}`, except two with no body: a `405` (wrong method; its `Allow` header names the method) and a `404` for a path that is not a route (check the path: [every route](/reference/http-api#routes)). OTLP errors have their own shape: see [Ingest traces (OTLP)](/reference/api/otlp#what-the-server-answers).
 
 <RequestExample>
 

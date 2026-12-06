@@ -4,7 +4,7 @@
 
 [Guide](docs/guide/README.md) · [Quick start](docs/guide/quick-start.md) · [OpenTelemetry](docs/guide/opentelemetry.md) · [Queries](docs/guide/queries.md) · [Limits](docs/guide/limits.md)
 
-> **Status:** in development. Packages and server binaries are not published yet; build from source.
+> **Status:** release 0.1.0 (2026-12-06), the first release. Read the [limits](docs/guide/limits.md) before you use it in production.
 
 ## Features
 
@@ -17,17 +17,18 @@
 
 ## Quick start
 
-Requires stable Rust. From release 0.1.0 on, `magpie-server` is also a download for macOS and Linux, and a Docker image ([quick start, "Download"](docs/guide/quick-start.md#download)); release 0.1.0 is not out yet.
+Get `magpie-server` for macOS or Linux from the [release](https://github.com/magpiedb/magpie/releases/latest) (the commands: [quick start, "Download"](docs/guide/quick-start.md#download)), or run the Docker image (amd64 and arm64):
+
+```sh
+docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0
+```
+
+Or build it from this repo (stable Rust), then send a sample agent run from a second terminal and open the viewer:
 
 ```sh
 cargo build --release -p magpie-server
 target/release/magpie-server --dir ./traces
-```
-
-In another terminal, send a sample agent run and open the viewer:
-
-```sh
-scripts/send-trace.sh
+scripts/send-trace.sh                 # in a second terminal
 open http://127.0.0.1:4318/
 ```
 
@@ -38,7 +39,9 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 ```
 
-Next: [queries](docs/guide/queries.md), the [Rust, Node.js and Python libraries](docs/guide/quick-start.md), and [operations](docs/guide/operations.md) (keys, TLS, tenants, retention, masking, backups) before you expose the server to other machines.
+The library, with no server (it runs in your app, like SQLite): `cargo add magpiedb`, `npm install magpiedb` or `pip install magpiedb` ([quick start, part 5](docs/guide/quick-start.md#5-or-the-library-in-your-app)).
+
+Next: [queries](docs/guide/queries.md) and [operations](docs/guide/operations.md) (keys, TLS, tenants, retention, masking, backups) before you expose the server to other machines.
 
 ## Where to start
 

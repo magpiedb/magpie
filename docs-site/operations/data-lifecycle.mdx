@@ -15,7 +15,8 @@ magpie-server --dir ./traces --retention 30d
 The sample data of the [query guide](/queries/overview) has times in 1970, so with any retention it all goes when the store opens:
 
 ```sh
-jq -c '.spans[], .scores[]' "$REPO/testdata/query-examples.json" > sample.ndjson
+curl -fsSLo query-examples.json https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/testdata/query-examples.json
+jq -c '.spans[], .scores[]' query-examples.json > sample.ndjson
 magpie-server import --dir ./old --format magpie sample.ndjson > /dev/null 2>&1
 magpie-server --dir ./old --retention 30d
 ```

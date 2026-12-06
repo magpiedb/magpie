@@ -43,7 +43,7 @@ A failed check has a `fix` line that says what to do. A check that cannot run af
 
 | Flag or variable | Default | What it does |
 |---|---|---|
-| `--url <address>` | `http://127.0.0.1:4318` | The server's HTTP address. Also takes the value of `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. Give the HTTP port, not the gRPC port. |
+| `--url <address>` | `http://127.0.0.1:4318` | The server's HTTP address. A value of `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` works too: the doctor takes `/v1/traces` off its end. The doctor does not read that variable by itself: pass it, `--url "$OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"`. Give the HTTP port, not the gRPC port. |
 | `MAGPIE_KEY` or `--key-file <file>` | none | The API key. There is no `--key`: a key on the command line is seen in `ps`. |
 | `MAGPIE_READ_KEY` or `--read-key-file <file>` | none | A key with `read`, when `MAGPIE_KEY` has only `write`. |
 | `--tenant <id>` | none | Sends `x-magpie-tenant`, for `--auth trusted-header`. With API keys, leave it out: the tenant comes from the key. |
@@ -87,7 +87,7 @@ It reads four files of the folder, not its sub-folders:
 | File | Framework, by its package |
 |---|---|
 | `package.json` | Vercel AI SDK: `ai`. Mastra: `@mastra/...` |
-| `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...` |
+| `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...`. LlamaIndex: `llama-index`, `llama-index-...` |
 | `Cargo.toml` | none (the plain setup) |
 
 For each framework it prints the install line, the environment variables, the code, whether the setup was tested with Magpie, and a link to the framework's docs. A project with none of them gets the plain [OpenTelemetry](/guides/opentelemetry) variables. The output ends with the `doctor` command that checks the server.
@@ -97,7 +97,7 @@ For each framework it prints the install line, the environment variables, the co
 | `--dir <folder>` | `.` | The folder of the project. |
 | `--url <address>` | `http://127.0.0.1:4318` | Goes into the variables and the code. An `https://` address adds `OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem`. |
 | `--auth keys` | off | The server has API keys: adds `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."`. |
-| `--json` | off | One JSON object. `setups[].id` is `openai-agents`, `vercel-ai-sdk`, `langchain`, `mastra` or `opentelemetry`. |
+| `--json` | off | One JSON object. `setups[].id` is `openai-agents`, `vercel-ai-sdk`, `langchain`, `llamaindex`, `mastra` or `opentelemetry`. |
 
 Exit code `0`, or `2` for wrong flags or a `--dir` that is not a folder.
 

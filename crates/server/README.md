@@ -122,7 +122,7 @@ OpenAIAgentsInstrumentor().instrument(tracer_provider=provider)
 # ... then run your agents as usual
 ```
 
-**Vercel AI SDK** ([ai-sdk.dev/docs/ai-sdk-core/telemetry](https://ai-sdk.dev/docs/ai-sdk-core/telemetry)). The current SDK sends its spans to the global OpenTelemetry tracer when you call `registerTelemetry(new OpenTelemetry())` (`@ai-sdk/otel`); it writes the GenAI names (`gen_ai.input.messages`, `gen_ai.usage.input_tokens`, ...). AI SDK 5 used `experimental_telemetry: { isEnabled: true }` on each call instead ([v5 docs](https://ai-sdk.dev/v5/docs/ai-sdk-core/telemetry)) and the `ai.*` names, which Magpie reads too. The AI SDK docs show no exporter; the Node SDK below is the standard OpenTelemetry one (in Next.js: `@vercel/otel` in `instrumentation.ts`). Tested with this code as it is and the SDK's `MockLanguageModelV4` (`ai` 7.0.188, `@ai-sdk/otel` 1.0.188, `@opentelemetry/sdk-node` 0.302.0): a `generateText` run is found by a word of its prompt. It has three spans: `invoke_agent` (kind `agent_run`), `chat` (kind `model_generation`, with the model, the tokens, counted once, and the prompt and answer as text) and `step 1`. Call `await sdk.shutdown()` before a short script ends, or its spans are not sent.
+**Vercel AI SDK** ([ai-sdk.dev/docs/ai-sdk-core/telemetry](https://ai-sdk.dev/docs/ai-sdk-core/telemetry)). The current SDK sends its spans to the global OpenTelemetry tracer when you call `registerTelemetry(new OpenTelemetry())` (`@ai-sdk/otel`); it writes the GenAI names (`gen_ai.input.messages`, `gen_ai.usage.input_tokens`, ...). AI SDK 5 used `experimental_telemetry: { isEnabled: true }` on each call instead ([v5 docs](https://ai-sdk.dev/v5/docs/ai-sdk-core/telemetry)) and the `ai.*` names, which Magpie reads too. The AI SDK docs show no exporter; the Node SDK below is the standard OpenTelemetry one (in Next.js: `@vercel/otel` in `instrumentation.ts`). Tested with this code as it is and the SDK's `MockLanguageModelV4` (`ai` 7.0.188, `@ai-sdk/otel` 1.0.188, `@opentelemetry/sdk-node` 0.302.0): a `generateText` run is found by a word of its prompt. It has three spans: `invoke_agent` (kind `agent_run`), `chat` (kind `model_generation`, with the model, the tokens, counted once, and the prompt and answer as text) and `step 1`. Keep `await sdk.shutdown()` at the end of a short script, or its spans are not sent. With AI SDK 5 or 6 (`ai` before 7 has no `registerTelemetry`): leave out `@ai-sdk/otel` and the `registerTelemetry` line, and pass `experimental_telemetry: { isEnabled: true }` to each `generateText` or `streamText` call. Tested with `ai` 6.0.343 and its `MockLanguageModelV3`: a search for a word of the prompt finds the run, with its tokens.
 
 ```js
 // npm install ai @ai-sdk/otel @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
@@ -132,9 +132,11 @@ import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
 import { registerTelemetry } from 'ai'
 import { OpenTelemetry } from '@ai-sdk/otel'
 
-new NodeSDK({ traceExporter: new OTLPTraceExporter() }).start()   // reads OTEL_EXPORTER_OTLP_ENDPOINT
+const sdk = new NodeSDK({ traceExporter: new OTLPTraceExporter() })   // reads OTEL_EXPORTER_OTLP_ENDPOINT
+sdk.start()
 registerTelemetry(new OpenTelemetry())
 // ... then generateText / streamText as usual
+await sdk.shutdown()   // before a short script ends: it sends the last spans
 ```
 
 **LangChain and LangGraph (Python)**, through LangSmith's OpenTelemetry mode ([docs.langchain.com/langsmith/trace-with-opentelemetry](https://docs.langchain.com/langsmith/trace-with-opentelemetry), section "Configure alternate OTLP endpoints"). `LANGSMITH_OTEL_ONLY=true` sends to your endpoint only, not to LangSmith. Another way is the OpenInference instrumentation `openinference-instrumentation-langchain` ([README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-langchain)), set up like the OpenAI Agents one above. Tested with the LangSmith way, this code as it is and LangChain's `FakeListChatModel` in a prompt-and-model chain inside a one-node LangGraph graph (`langsmith` 0.16.8, `langchain` 1.5.2, `langchain-core` 1.9.1, `langgraph` 1.2.25): the run is found by a word of its prompt, with its 5 spans and their input and output as text, in 3 of 3 runs. Limits seen: the prompt-template step is stored with the kind `model_generation` (no tokens), the input of the model call is LangChain's serialized message list as lines of text, and the fake model has no model name (a real one sends `ls_model_name`; not checked).
@@ -270,7 +272,7 @@ The test span stays in the store (trace b564193805658d50496957d2c43bc3f0, servic
 - Exit code: `0` every check passed, `1` a check failed, `2` wrong flags (or a `--ca` file that cannot be read).
 - The key: the variable `MAGPIE_KEY`, or `--key-file <file>` (a file with the key, not the server's `--keys-file`). For an app key with only `write`, give a key with `read` in `MAGPIE_READ_KEY` or `--read-key-file`. There is no `--key`: a key on the command line is seen in `ps` and kept in the shell's history. The output never shows a key; the delete command names `$MAGPIE_KEY` or `$(cat '<file>')`.
 - `--tenant <id>` sends `x-magpie-tenant` (a server with `--tenants-dir --auth trusted-header`). With API keys, leave it out: the tenant comes from the key, and another tenant is refused (`403`). `--ca <pem>`: for TLS with a private CA; then only that CA is trusted, as with `OTEL_EXPORTER_OTLP_CERTIFICATE`. Without it, the system's roots.
-- `--url` takes the value of `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` too (`/v1/traces` is taken off). The doctor speaks OTLP/HTTP only: give the HTTP port (`4318`), not the gRPC port.
+- `--url` takes a value of `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` too (`/v1/traces` is taken off). It does not read that variable by itself: pass it, `--url "$OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"`. The doctor speaks OTLP/HTTP only: give the HTTP port (`4318`), not the gRPC port.
 - Proxies: a server on this machine (`localhost`, `127.0.0.0/8`, `::1`) gets the requests with no proxy. For another host the doctor uses `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`; when one is set and there is no answer, the `fix` line names it (never its value).
 - `--json` prints `{"ok", "url", "doctorVersion", "server", "checks", "testSpan"}`: `server` is the answer of `GET /v1/version` (or `null`), `checks` is always the five checks above in that order, each `{"name", "status", "message", "fix"}` with `status` `pass`, `fail` or `skip` and `fix` `null` unless it failed, and `testSpan` is `{"traceId", "spanId", "word", "service", "delete": {"method", "path", "body", "curl"}}` once the server took the span, else `null`.
 - Tested in `tests/doctor.rs` with the real binary: a server with no keys (the span is the only change, and the delete of the report deletes it), API keys (no key, a wrong key, a key with `write` only, the right key, a key from a file), tenants, TLS with and without `--ca`, a server that is down, and fake servers (another version; one that never finds the span; another program). Not tested: a read-only server on a bucket (`send` fails with `405` and says so) and a full disk (`server` and `send` fail with the server's reason).
@@ -575,7 +577,7 @@ Why it is made this way (2026-12-06):
 
 ## Docker
 
-From release 0.1.0 on, every release has an image for amd64 and arm64: `ghcr.io/magpiedb/magpie-server:<version>`, and `latest` for the newest release. Release 0.1.0 is not out yet. The `Dockerfile` in the repo root builds the same image from the sources:
+From release 0.1.0 on, every release has an image for amd64 and arm64: `ghcr.io/magpiedb/magpie-server:<version>`, and `latest` for the newest release. The `Dockerfile` in the repo root builds the same image from the sources:
 
 ```sh
 docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0

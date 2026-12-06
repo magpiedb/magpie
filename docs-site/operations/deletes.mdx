@@ -18,8 +18,9 @@ magpie-server --dir ./traces
 ```
 
 ```sh
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --user user-42 > /dev/null
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --user user-7 > /dev/null
+curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh   # once: a script that sends made-up agent runs
+./send-trace.sh --url http://127.0.0.1:4318 --user user-42 > /dev/null
+./send-trace.sh --url http://127.0.0.1:4318 --user user-7 > /dev/null
 curl -s localhost:4318/v1/traces/delete -H 'content-type: application/json' -d '{"userId": "user-42"}'; echo
 curl -s -X POST localhost:4318/v1/purge -H 'content-type: application/json' | jq -c '{segmentsWithDeleted}'
 curl -s localhost:4318/v1/traces/find -d '{"filter": {"userId": "user-42"}, "limit": 0}'

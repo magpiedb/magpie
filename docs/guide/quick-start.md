@@ -7,15 +7,15 @@ Magpie stores the traces of AI agents. You can use it in two ways:
 
 Both use the same engine and the same store: one folder of files.
 
-Magpie is not on crates.io, npm or PyPI yet, and release 0.1.0 is not out. Until it is, you build it from this repo. You need Rust (stable) and `curl`. For Node you also need Node 24; for Python you also need [`uv`](https://docs.astral.sh/uv/).
+Release 0.1.0 is out (2026-12-06): the server is a download and a Docker image, and the library is on crates.io, npm and PyPI (`magpiedb`). You can also build both from this repo: you need Rust (stable).
 
-Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`; the part "Check the server, and set up your app" on 2026-12-06), except the download commands: they work only after the release (see below).
+Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`; the part "Check the server, and set up your app" on 2026-12-06). The download commands, the image and the package installs were run on 2026-12-06 against the published release 0.1.0.
 
 ## 1. Get the server
 
 ### Download
 
-From release 0.1.0 on, every release has `magpie-server` ready to run, and a Docker image. **Release 0.1.0 is not out yet: until it is, these links answer 404, so build it (next part).** The same archives and image, built from this repo the way the release builds them, were run on 2026-12-04 and 2026-12-05: macOS arm64, macOS x64 (with Rosetta 2), Linux arm64 (in CentOS 7) and the arm64 image ([`docs/RELEASE.md`](../RELEASE.md), "What was checked for `magpie-server`"). Linux x64 and the amd64 image are built only by the release workflow.
+Every release has `magpie-server` ready to run for macOS and Linux, and a Docker image.
 
 | your system | `P` |
 |---|---|
@@ -222,17 +222,14 @@ No server here. The store is a folder that your app opens. One process at a time
 
 ### Node
 
-Build the package from this repo, then install it into your app:
-
 ```sh
-(cd "$REPO/bindings/node" && npm ci && npm run build) > /dev/null
 mkdir -p my-node-app && cd my-node-app
-npm init -y > /dev/null && npm install "$REPO/bindings/node" > /dev/null
+npm init -y > /dev/null && npm install magpiedb > /dev/null
 cat > app.mjs <<'EOF'
 import { Store } from 'magpiedb'
 
 const store = await Store.open('./traces')
-await store.write([
+await store.upsert([
   { traceId: 't1', spanId: 's1', kind: 'agent_run', startedAt: Date.now(), input: 'please refund my order' },
   { traceId: 't1', spanId: 's2', parentSpanId: 's1', kind: 'tool_call', startedAt: Date.now(), error: 'timeout' },
 ])
@@ -253,18 +250,18 @@ The API of the package: [`bindings/node/README.md`](../../bindings/node/README.m
 
 ### Python
 
-Build the package into a virtual environment, then run your app with it:
+In a virtual environment (Homebrew's Python and many Linux systems refuse `pip install` outside one):
 
 ```sh
-(cd "$REPO/bindings/python" && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv) > /dev/null 2>&1
 mkdir -p my-python-app && cd my-python-app
+python3 -m venv .venv && .venv/bin/pip install -q magpiedb
 cat > app.py <<'EOF'
 import time
 from magpiedb import Store
 
 now = int(time.time() * 1000)  # times are Unix milliseconds
 with Store.open("./traces") as store:
-    store.write([
+    store.upsert([
         {"traceId": "t1", "spanId": "s1", "kind": "agent_run", "startedAt": now, "input": "please refund my order"},
         {"traceId": "t1", "spanId": "s2", "parentSpanId": "s1", "kind": "tool_call", "startedAt": now, "error": "timeout"},
     ])
@@ -272,7 +269,7 @@ with Store.open("./traces") as store:
     found = store.find_traces({"anySpan": [{"text": {"words": "refund"}}], "limit": 10})
     print(found["count"], found["traces"][0]["traceId"], found["traces"][0]["spanCount"])
 EOF
-"$REPO/bindings/python/.venv/bin/python" app.py
+.venv/bin/python app.py
 cd ..
 ```
 
@@ -286,7 +283,7 @@ Method names are in snake_case (`find_traces`); the keys of the dicts are in cam
 
 ```sh
 cargo new --quiet my-rust-app && cd my-rust-app
-cargo add --quiet magpiedb --path "$REPO/crates/core"
+cargo add --quiet magpiedb
 cat > src/main.rs <<'EOF'
 use magpiedb::{Filter, Options, Span, Store, Text, TraceQuery};
 
@@ -317,7 +314,24 @@ cd ..
 1 span with the phrase; failed tool calls in 1 trace: trace-1
 ```
 
-The first build of the app compiles the engine (some minutes). The docs of the Rust API: `cargo doc -p magpiedb --open` in this repo.
+The first build of the app compiles the engine (some minutes). The docs of the Rust API: <https://docs.rs/magpiedb>.
+
+### From this repo instead
+
+To use the code of this repo instead of the published packages (you need stable Rust; for Node also Node 24, for Python also [`uv`](https://docs.astral.sh/uv/)):
+
+```sh
+# Node: build the package, then install it into your app instead of `npm install magpiedb`
+(cd "$REPO/bindings/node" && npm ci && npm run build) > /dev/null
+npm install "$REPO/bindings/node" > /dev/null
+
+# Python: build the package into a virtual environment, then run your app with its Python
+(cd "$REPO/bindings/python" && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv) > /dev/null 2>&1
+"$REPO/bindings/python/.venv/bin/python" app.py
+
+# Rust: take the crate from the repo instead of `cargo add magpiedb`
+cargo add --quiet magpiedb --path "$REPO/crates/core"
+```
 
 ## Next
 

@@ -28,7 +28,7 @@ The texts: `r1` "please refund my order" / "refund policy applies"; `m1` "what i
 Load it into a new store and start a server on it. You need `jq`, and `magpie-server` on your `PATH` ([quick start](/quickstart)):
 
 ```sh
-curl -fsSLo query-examples.json https://raw.githubusercontent.com/magpiedb/magpie/main/testdata/query-examples.json
+curl -fsSLo query-examples.json https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/testdata/query-examples.json
 jq -c '.spans[], .scores[]' query-examples.json > sample.ndjson
 magpie-server import --dir ./sample --format magpie sample.ndjson > /dev/null 2>&1
 magpie-server --dir ./sample

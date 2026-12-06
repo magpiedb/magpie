@@ -23,7 +23,8 @@ magpie-server --dir ./live
 ```
 
 ```sh
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --count 3 > /dev/null
+curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh   # once: a script that sends made-up agent runs
+./send-trace.sh --url http://127.0.0.1:4318 --count 3 > /dev/null
 sleep 2
 curl -sN localhost:4318/v1/export -d '{}' > backup-spans.ndjson
 curl -sN localhost:4318/v1/export/scores -d '{}' > backup-scores.ndjson

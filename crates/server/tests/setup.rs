@@ -186,3 +186,18 @@ fn setup_help_and_wrong_flags() {
         assert!(err.starts_with("magpie-server: setup: ") && err.trim_end().ends_with("Run `magpie-server setup --help` for every flag."), "{args:?}: {err}");
     }
 }
+
+/// The Vercel AI SDK code keeps its Node SDK in a variable and shuts it down at the end: without it a short script
+/// stores nothing (customer test of 0.1.0, 2026-12-06: 0 spans in 2 of 2 runs). AI SDK 5 and 6 (no
+/// `registerTelemetry` in `ai`) get their own way in a note, which names no version as the project's.
+#[test]
+fn the_vercel_ai_sdk_code_sends_its_last_spans() {
+    let r = setup(&[("package.json", r#"{"dependencies": {"ai": "^6.0.0"}}"#)], &[]);
+    let s = &r["setups"][0];
+    let code = s["code"].as_str().unwrap();
+    assert!(code.contains("const sdk = new NodeSDK(") && code.contains("\nsdk.start()"), "{code}");
+    assert!(code.trim_end().ends_with("await sdk.shutdown()   // before a short script ends: it sends the last spans"), "{code}");
+    let notes = s["notes"].to_string();
+    assert!(notes.contains("AI SDK 5 or 6") && notes.contains("experimental_telemetry: { isEnabled: true }"), "{notes}");
+    assert!(!notes.contains("the version of `ai` in package.json"), "{notes}");
+}

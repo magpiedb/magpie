@@ -35,6 +35,8 @@ curl -s localhost:4318/v1/count -d '{"filter": {"hasError": true}}'
 | `POST` | `/v1/purge` | `write` | [Remove deleted data from the disk](/reference/api/delete#purge-deleted-data) |
 | `GET` | `/v1/storage` | `read` | [Where the store is, and its size](/reference/api/storage-health#get-the-store-size) |
 | `GET` | `/v1/mask` | `read` | [What the mask policy replaced](/reference/api/storage-health#get-the-mask-counts) |
+| `GET` | `/v1/version` | `read` | The server's name and version, its store format and GenAI mapping: `{"genaiMapping":3,"name":"magpie-server","storeFormat":14,"version":"0.1.0"}`. `magpie-server doctor` uses it. |
+| `POST` | `/mcp` | `read` | [Read-only tools for AI agents (MCP)](/guides/mcp). `--no-mcp` turns it off. |
 | `GET` | `/healthz` | none | [Health check](/reference/api/storage-health#check-health) |
 
 The rights apply only with API keys (`--auth keys`).

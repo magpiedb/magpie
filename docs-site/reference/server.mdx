@@ -25,6 +25,8 @@ A flag takes `--flag value` or `--flag=value`. A time is a whole number and a un
 | `magpie-server --dir <dir>` | Run the server. Instead of `--dir`: `--tenants-dir <dir>`, or `--s3 <url> --read-only --cache-dir <dir>`. |
 | `magpie-server keygen [--tenant default] --rights read\|write\|read,write` | Make an API key. The line for the key file goes to stdout, the key to stderr, only this once. See [API keys](/reference/tenants-and-keys#api-keys). |
 | `magpie-server import ...` | Load old traces from files into a store. Flags: [Import](/reference/import). |
+| `magpie-server doctor [--url http://127.0.0.1:4318] [--json]` | Check a running server: it answers, the API key, the version, and one test span sent and found again. Flags: [doctor](/reference/doctor-setup). |
+| `magpie-server setup [--dir .] [--json]` | Print how the app in a folder sends its traces, by its language and agent framework. Writes no file. See [setup](/reference/doctor-setup). |
 | `magpie-server mask-test --mask <file>` | Read a text on stdin. Print it masked (stdout) and the matches per rule (stderr, JSON). Stores nothing. |
 | `magpie-server --version` (`-V`) | Print the build, the store format and the GenAI mapping: `magpie-server 0.1.0 (store format 14, GenAI mapping v3)`. |
 | `magpie-server --help` (`-h`) | Print every flag. |
@@ -138,6 +140,7 @@ A refused request gets `403 HOST_NOT_ALLOWED` (gRPC `PERMISSION_DENIED`), on eve
 | flag | default | meaning |
 |---|---|---|
 | `--no-ui` | the viewer is on | Do not serve the read-only web viewer at `/` and `/ui/*`. See [Viewer](/reference/viewer). |
+| `--no-mcp` | MCP is on | Do not serve MCP at `POST /mcp` (read-only tools for AI agents, with the keys and tenants of the query API). See [MCP](/guides/mcp). |
 
 ## S3
 

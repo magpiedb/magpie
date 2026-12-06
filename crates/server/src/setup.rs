@@ -76,13 +76,15 @@ import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
 import { registerTelemetry } from 'ai'
 import { OpenTelemetry } from '@ai-sdk/otel'
 
-new NodeSDK({ traceExporter: new OTLPTraceExporter() }).start()   // reads OTEL_EXPORTER_OTLP_ENDPOINT
+const sdk = new NodeSDK({ traceExporter: new OTLPTraceExporter() })   // reads OTEL_EXPORTER_OTLP_ENDPOINT
+sdk.start()
 registerTelemetry(new OpenTelemetry())
-// ... then generateText / streamText as usual"#,
+// ... then generateText / streamText as usual
+await sdk.shutdown()   // before a short script ends: it sends the last spans"#,
     )),
     notes: &[
-        "Call `await sdk.shutdown()` before a short script ends, or its spans are not sent.",
-        "With AI SDK 5 (the version of `ai` in package.json): no `registerTelemetry`; it used `experimental_telemetry: { isEnabled: true }` on each call instead (https://ai-sdk.dev/v5/docs/ai-sdk-core/telemetry). Magpie reads its `ai.*` names too.",
+        "The code is for AI SDK 7. Keep `await sdk.shutdown()` at the end of a short script, or its spans are not sent.",
+        "With AI SDK 5 or 6 (`ai` before 7 has no `registerTelemetry`): leave out `@ai-sdk/otel` and the `registerTelemetry` line, and pass `experimental_telemetry: { isEnabled: true }` to each `generateText` or `streamText` call (tested with `ai` 6.0.343). Magpie reads its `ai.*` names too.",
         "Next.js: the AI SDK docs name `@vercel/otel` in `instrumentation.ts` in place of the Node SDK (not tested here).",
     ],
     source: README,

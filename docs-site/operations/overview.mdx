@@ -14,7 +14,11 @@ This section is for the person who runs `magpie-server` for a team or for custom
 
 Every flag: [Server flags](/reference/server).
 
-You need `magpie-server` on your `PATH` ([Quickstart](/quickstart)), `curl` and `jq`. The commands run in an empty folder. Some use scripts of the repo: set `REPO` to the folder of your clone, as in the quickstart.
+You need `magpie-server` on your `PATH` ([Quickstart](/quickstart)), `curl` and `jq`. The commands run in an empty folder. Some send made-up agent runs with `send-trace.sh` (it needs `bash` and `curl`). Get it once into that folder:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh
+```
 
 ## Know the basics
 

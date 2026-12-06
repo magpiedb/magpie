@@ -14,7 +14,8 @@ The writer keeps the store on its local disk, as without S3, and uploads its com
 ## Check the writer
 
 ```sh
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 > /dev/null
+curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh   # once: a script that sends made-up agent runs
+./send-trace.sh --url http://127.0.0.1:4318 > /dev/null
 sleep 12
 curl -s localhost:4318/v1/storage | jq -c '{mode, spans, uploads: (.uploads > 0), fenced, lastError}'
 ```

@@ -2,6 +2,12 @@
 
 One version line for every package of a release: the Rust crate `magpiedb`, the npm package `magpiedb` (and its `magpiedb-<platform>` packages), the PyPI package `magpiedb`, and `magpie-server`. How to make a release: [docs/RELEASE.md](docs/RELEASE.md).
 
+## Unreleased
+
+### `magpie-server`
+
+- `magpie-server setup`, Vercel AI SDK: the code keeps the Node SDK in a variable and ends with `await sdk.shutdown()`. Before, a short script stored nothing (2 of 2 runs, customer test of 0.1.0). The note for AI SDK 5 and 6 (no `registerTelemetry` in `ai`) names `experimental_telemetry: { isEnabled: true }` and no longer reads as if the project had AI SDK 5.
+
 ## 0.1.0 (2026-12-06)
 
 The first release.

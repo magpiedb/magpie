@@ -97,7 +97,9 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
   Call `provider.shutdown()` (or `force_flush()`) before a short script ends. Else the last batch is not sent.
 </Tab>
 <Tab title="Vercel AI SDK">
-  From [ai-sdk.dev/docs/ai-sdk-core/telemetry](https://ai-sdk.dev/docs/ai-sdk-core/telemetry), with the standard OpenTelemetry Node SDK as the exporter. Tested; call `await sdk.shutdown()` before a short script ends, or its spans are not sent.
+  From [ai-sdk.dev/docs/ai-sdk-core/telemetry](https://ai-sdk.dev/docs/ai-sdk-core/telemetry), with the standard OpenTelemetry Node SDK as the exporter. This is AI SDK 7. Tested; keep `await sdk.shutdown()` at the end of a short script, or its spans are not sent.
+
+  With AI SDK 5 or 6 (`ai` before 7 has no `registerTelemetry`): leave out `@ai-sdk/otel` and the `registerTelemetry` line, and pass `experimental_telemetry: { isEnabled: true }` to each `generateText` or `streamText` call. Tested with `ai` 6.0.343 and its `MockLanguageModelV3`: a search for a word of the prompt finds the run, with its tokens.
 
   ```js
   // npm install ai @ai-sdk/otel @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
@@ -107,9 +109,11 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
   import { registerTelemetry } from 'ai'
   import { OpenTelemetry } from '@ai-sdk/otel'
 
-  new NodeSDK({ traceExporter: new OTLPTraceExporter() }).start()   // reads OTEL_EXPORTER_OTLP_ENDPOINT
+  const sdk = new NodeSDK({ traceExporter: new OTLPTraceExporter() })   // reads OTEL_EXPORTER_OTLP_ENDPOINT
+  sdk.start()
   registerTelemetry(new OpenTelemetry())
   // ... then generateText / streamText as usual
+  await sdk.shutdown()   // before a short script ends: it sends the last spans
   ```
 </Tab>
 <Tab title="LangChain and LangGraph">

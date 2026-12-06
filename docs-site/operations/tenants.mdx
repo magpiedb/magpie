@@ -19,7 +19,8 @@ With `--tenants-dir`, each tenant has its own store in its own folder, and no qu
 The app of `acme` sends one agent run of three spans:
 
 ```sh
-"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --key "$ACME_APP" > /dev/null
+curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh   # once: a script that sends made-up agent runs
+./send-trace.sh --url http://127.0.0.1:4318 --key "$ACME_APP" > /dev/null
 sleep 2   # the next commit makes it searchable
 curl -s localhost:4318/v1/count -H "authorization: Bearer $ACME_DASHBOARD" -d '{}'; echo
 curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -H "authorization: Bearer $GLOBEX" -d '{}'

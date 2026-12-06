@@ -7,7 +7,7 @@ description: "What each HTTP and gRPC error of magpie-server means, and how much
 {"error": "message"}
 ```
 
-Every error of the API has this shape. The message never quotes the request, so a prompt or an email in a filter does not come back, also not in logs. It names the place and the kind of problem, and a short hash of what it cut out.
+Every error of the query API has this shape. The OTLP routes (`/v1/traces`, `/v1/metrics`, `/v1/logs`) answer with the OTLP status that OpenTelemetry SDKs read instead: `{"code":3,"message":"..."}` in JSON. A `405` (wrong method; its `Allow` header names the method) and a `404` for a path that is not a route have no body. The message never quotes the request, so a prompt or an email in a filter does not come back, also not in logs. It names the place and the kind of problem, and a short hash of what it cut out.
 
 ## What an error means
 

@@ -11,7 +11,7 @@ You need `magpie-server` on your `PATH` ([quick-start.md](quick-start.md)), and 
 - **A write is searchable after the next commit.** The server commits every 0.5 s, and a commit takes some time too: 1.1 to 1.2 s in all on the test machine while other builds ran. The commands below wait 2 s after a send.
 - **Stop it with SIGINT or SIGTERM** (Ctrl-C, `kill`, `docker stop`). The server waits for the requests in progress and closes the store. With the default `--durability disk`, a `kill -9` loses no accepted write either ([Durability](#durability)).
 - **Health check:** `GET /healthz` answers `ok`. It needs no key.
-- **Containers:** from release 0.1.0 on, the image is `ghcr.io/magpiedb/magpie-server` (amd64 and arm64; not published yet); the `Dockerfile` in the repo root builds it from the sources. The image runs as a user without rights and has a health check (`GET /healthz`). The Compose and Kubernetes files were not run here: [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).
+- **Containers:** from release 0.1.0 on, the image is `ghcr.io/magpiedb/magpie-server` (amd64 and arm64); the `Dockerfile` in the repo root builds it from the sources. The image runs as a user without rights and has a health check (`GET /healthz`). The Compose and Kubernetes files were not run here: [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).
 
 ## API keys
 
@@ -457,10 +457,10 @@ magpie-server import --dir ./other-version --format magpie /dev/null 2>&1 | head
 ```
 
 ```text
-magpie-server import: cannot open store ./other-version: io: ./other-version/store.json: format version 12, and this build of magpiedb reads format version 14 only. An earlier build of Magpie wrote it, and this build does not read that format (there is no upgrade from a build before release 1). Export the store with the build that wrote it (`Store::export` and `Store::export_scores`, or POST /v1/export and /v1/export/scores of its server), and load the export into a new store with `magpie-server import`. Nothing was changed.. (A server on the same store must be stopped for an import.)
+magpie-server import: cannot open store ./other-version: io: ./other-version/store.json: format version 12, and this build of magpiedb reads format version 14 only. An earlier build of Magpie wrote it, and this build does not read that format (there is no upgrade from a build before release 1). Export the store with the build that wrote it (`Store::export` and `Store::export_scores`, or POST /v1/export and /v1/export/scores of its server), and load the export into a new store with `magpie-server import`. Nothing was changed.
 ```
 
-(The last sentence is a general note of the import; here no server runs.) A server, the Node package and the Python package refuse the store with the same message.
+A server, the Node package and the Python package refuse the store with the same message.
 
 So, today:
 
