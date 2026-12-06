@@ -501,6 +501,18 @@ const finishWith = ({ planned, records, results = {}, manifestExtra = {}, opts =
   expect(busy?.summary?.publishable === false && codesF1(busy).includes('BUSY_AT_START'), `[red on 926e036] F1: a timed step that started at a load of 11.9 is not publishable (BUSY_AT_START) (got ${JSON.stringify(busy?.summary?.codes)})`);
   const blind = quiet({}, [{ ...ok, gate: undefined }]);
   expect(blind?.summary?.publishable === false && codesF1(blind).includes('NO_GATE_RECORD'), `[red on 926e036] F1: a timed step with no gate reading is not publishable (NO_GATE_RECORD) (got ${JSON.stringify(blind?.summary?.codes)})`);
+  // PZ: a pieces run's Magpie result is <variant>-pieces with variant <variant>+pieces and pieces true; a flag that differs
+  // from the plan is PIECES_MISMATCH.
+  const mrec = { step: 'magpie:v', run_id: 'R', exit: 0, code: 'OK', gate: { load: 1.1, free: 70, max_load: 2 } };
+  const mres = extra => ({ ...valid('magpie'), ...extra });
+  const pzm = (pieces, files) => finishWith({ planned: ['magpie:v'], records: [mrec, ...checksOf(['magpie:v'])], results: files, manifestExtra: { ...noInput, pieces } });
+  const pzGood = pzm(true, { 'magpie-v-pieces-p.json': mres({ variant: 'v+pieces', pieces: true }) });
+  expect(pzGood?.summary?.publishable === true, `[red on 8cb2a92] PZ: a pieces run with Magpie's -pieces result is publishable (got ${JSON.stringify(pzGood?.summary?.codes ?? pzGood)})`);
+  const pzOff = pzm(true, { 'magpie-v-pieces-p.json': mres({ variant: 'v+pieces', pieces: false }) });
+  expect(pzOff?.steps?.[0]?.codes?.includes('PIECES_MISMATCH'), '[new API] PZ: a pieces plan with a store that has no pieces: PIECES_MISMATCH');
+  const pzSneak = pzm(false, { 'magpie-v-p.json': mres({ pieces: true }) });
+  expect(pzSneak?.steps?.[0]?.codes?.includes('PIECES_MISMATCH'), '[new API] PZ: a plan without pieces and a store with pieces: PIECES_MISMATCH');
+  expect(pzm(false, { 'magpie-v-p.json': mres({}) })?.summary?.publishable === true, 'CONTROL PZ: a normal Magpie run is publishable');
   const untimedBusy = quiet({ untimed: true }, [{ ...ok, gate: { load: 11.9, free: 70, max_load: 12 } }]);
   expect(!codesF1(untimedBusy).includes('BUSY_AT_START') && codesF1(untimedBusy).includes('UNTIMED'), 'CONTROL F1: an untimed run is judged by UNTIMED alone (no per-step load code)');
 }
@@ -922,8 +934,10 @@ const runRoots = (bench, h) => (fs.existsSync(path.join(bench, h, '.data')) ? fs
   // again after the list. The runner reads it: 1 its "Load now" line, 2 the gate before the slot, 3 the step's start
   // line, 4 the gate inside the slot, then again for the next step.
   // results: (sandbox tree) => the RESULTS to give, or null to give none (default: a fresh temp folder).
-  const runFair = ({ loads = [1], part = 'nodocker', only = 'sqlite:fts5-os', stubs: extra = {}, env = {}, results } = {}) => {
+  // harness: { name, body }: the sandbox's bench/<name>/run.sh replaced by a stub (it may write $RESULTS/seen.txt).
+  const runFair = ({ loads = [1], part = 'nodocker', only = 'sqlite:fts5-os', stubs: extra = {}, env = {}, results, harness } = {}) => {
     const sb = sandbox();
+    if (harness) fs.writeFileSync(path.join(sb.bench, harness.name, 'run.sh'), `#!/bin/sh\n${harness.body}\n`);
     // The runner asks for the installed packages (node_modules/@duckdb/node-api); the SQLite harness needs none of them,
     // so the sandbox gets an empty stand-in, and the test also runs before `pnpm install`.
     const nm = path.join(path.dirname(sb.bench), 'node_modules');
@@ -962,13 +976,14 @@ else exec /usr/sbin/sysctl "$@"; fi`,
     const calls = n => (fs.existsSync(path.join(stubs, `${n}.calls`)) ? fs.readFileSync(path.join(stubs, `${n}.calls`), 'utf8') : '');
     const mf = path.join(res, `manifest-dev-${part}.json`);
     const manifestAfter = fs.existsSync(mf) ? JSON.parse(fs.readFileSync(mf, 'utf8')) : null;
+    const seen = fs.existsSync(path.join(res, 'seen.txt')) ? fs.readFileSync(path.join(res, 'seen.txt'), 'utf8').trim() : null;
     const dockerCalls = calls('docker');
     const wrapped = calls('wrap');
     const shadowNode = calls('shadow-node');
     sb.done('QG');
     fs.rmSync(stubs, { recursive: true, force: true });
     fs.rmSync(res, { recursive: true, force: true });
-    return { status: r.status, stderr: r.stderr, log, ran, inResults, dockerCalls, wrapped, shadowNode, manifest: manifestAfter, start: log.indexOf(`=== ${only} | start`), waits: log.split('\n').filter(l => l.includes(`waiting before ${only}`)).length };
+    return { status: r.status, stderr: r.stderr, log, ran, inResults, seen, dockerCalls, wrapped, shadowNode, manifest: manifestAfter, start: log.indexOf(`=== ${only} | start`), waits: log.split('\n').filter(l => l.includes(`waiting before ${only}`)).length };
   };
   const ctl = runFair({ env: { FAIR_HEAVY_WRAP: 'stub' } });
   expect(ctl.ran && ctl.start >= 0, `CONTROL QG: a quiet machine: the step runs (exit ${ctl.status})`);
@@ -1006,6 +1021,26 @@ else exec /usr/sbin/sysctl "$@"; fi`,
     `[new API] UT: FAIR_UNTIMED=1 with Docker on: the step runs, and the manifest says untimed and NOT publishable (codes ${JSON.stringify(untimed.manifest?.summary?.codes ?? null)})`);
   expect(ctl.manifest?.untimed === false && !('UNTIMED' in (ctl.manifest?.summary?.codes ?? {})), 'CONTROL UT: a run without the flag is not marked untimed');
 
+  // LX (2026-12-05): on Linux Docker is a service that holds nothing while no container runs. The in-process part runs
+  // with it on when no container runs, and refuses a running container or a `docker ps` that fails (a stub uname says Linux).
+  const dockerUpPs = ps => `case "$1" in info|version) echo up ;; ps) ${ps === 'fail' ? 'exit 1' : `printf '%s' '${ps}'`} ;; *) exit 1 ;; esac`;
+  const linIdle = runFair({ stubs: { uname: 'echo Linux', docker: dockerUpPs('') } });
+  expect(linIdle.ran && /Docker runs natively \(Linux\) with no container/.test(linIdle.log), `[new API] LX: Linux, Docker on with no container: the in-process part runs (exit ${linIdle.status})`);
+  const linBusy = runFair({ stubs: { uname: 'echo Linux', docker: dockerUpPs('abc123def456') } });
+  expect(linBusy.status === 2 && !linBusy.ran && /container\(s\) run: the in-process engines need the machine/.test(linBusy.stderr), `LX: Linux, a container runs: the in-process part is refused (exit ${linBusy.status})`);
+  const linBlind = runFair({ stubs: { uname: 'echo Linux', docker: dockerUpPs('fail') } });
+  expect(linBlind.status === 2 && !linBlind.ran, `LX: Linux, docker ps fails: refused (fail closed) (exit ${linBlind.status})`);
+
+  // PZ (2026-12-05): FAIR_PIECES=1 reaches the Magpie steps only (pieces on, not the default); PIECES of the starting shell
+  // reaches no step. A stub Magpie harness writes what it sees.
+  const stubMagpie = { name: 'magpie', body: 'echo "FAIR_PIECES=[${FAIR_PIECES:-}] PIECES=[${PIECES:-}]" > "$RESULTS/seen.txt"; exit 1' };
+  const pzOn = runFair({ only: 'magpie:zstd9-b1048576', harness: stubMagpie, env: { FAIR_PIECES: '1' } });
+  expect(pzOn.seen === 'FAIR_PIECES=[1] PIECES=[]' && pzOn.manifest?.pieces === true, `[red on 8cb2a92] PZ: FAIR_PIECES=1 reaches the Magpie step, and the manifest says pieces (saw ${pzOn.seen}, manifest pieces ${pzOn.manifest?.pieces})`);
+  const pzShell = runFair({ only: 'magpie:zstd9-b1048576', harness: stubMagpie, env: { PIECES: '1' } });
+  expect(pzShell.seen === 'FAIR_PIECES=[0] PIECES=[]' && pzShell.manifest?.pieces === false, `CONTROL PZ: PIECES of the starting shell reaches no step; the plan is pieces off (saw ${pzShell.seen})`);
+  const pzOther = runFair({ only: 'sqlite:fts5-os', harness: { name: 'sqlite', body: stubMagpie.body }, env: { FAIR_PIECES: '1' } });
+  expect(pzOther.seen === 'FAIR_PIECES=[0] PIECES=[]', `[new API] PZ: no other harness gets FAIR_PIECES=1 (sqlite saw ${pzOther.seen})`);
+
   // F3 (review of 926e036): an untimed run never writes into results/: there its files would replace timed ones of the
   // same name, and bench/report.mjs reads no manifest. FAIR_UNTIMED=1 without RESULTS, or with RESULTS under results/
   // (also through ..), is refused before any step; a RESULTS outside results/ runs (CONTROL: UT above).
@@ -1040,6 +1075,72 @@ esac`;
     `[red on bd2685c] IMG: an image of the plan that is not on Docker stops the run before the first step, nothing pulled or run (exit ${noImg.status}, step started ${noImg.start >= 0})`);
   const img = runFair({ part: 'docker', only: 'clickhouse:textindex-pos', stubs: { docker: fakeDockerUp(0) } });
   expect(img.start >= 0 && /^image inspect clickhouse\/clickhouse-server:/m.test(img.dockerCalls), `CONTROL IMG: with the image there, the step starts (step started ${img.start >= 0})`);
+}
+
+// LX (2026-12-05): the race runs on Linux too (one EC2 machine). bench/fair-host.mjs reads the machine on both systems,
+// fail closed; the result notes say what is true where the run was (no macOS storage path on Linux).
+{
+  const H = await import('./fair-host.mjs');
+  expect(JSON.stringify(H.parseLoads('{ 40.36 22.38 19.76 }\n')) === '[40.36,22.38,19.76]' && JSON.stringify(H.parseLoads('0.52 0.40 0.31 2/345 6789\n')) === '[0.52,0.4,0.31]'
+    && H.parseLoads('') === null, '[new API] LX: the loads of macOS sysctl and of Linux /proc/loadavg');
+  expect(H.parseMeminfo('MemTotal:       65000000 kB\nMemFree:  1000 kB\nMemAvailable:   48750000 kB\n') === 75 && H.parseMeminfo('MemTotal: 10 kB\n') === null,
+    '[new API] LX: the free memory of Linux /proc/meminfo is MemAvailable / MemTotal; without MemAvailable it is not read');
+  const fake = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-lx-'));
+  const sys = path.join(fake, 'sys'), proc = path.join(fake, 'proc');
+  fs.mkdirSync(path.join(sys, 'class', 'power_supply'), { recursive: true });
+  fs.mkdirSync(proc);
+  fs.writeFileSync(path.join(proc, 'loadavg'), '1.50 1.20 0.90 3/400 1234\n');
+  fs.writeFileSync(path.join(proc, 'meminfo'), 'MemTotal: 1000 kB\nMemAvailable: 600 kB\n');
+  const lin = { platform: 'linux', sys, proc };
+  expect(H.power(lin).ok === true, `[new API] LX: a Linux machine with no power supply (a server, a cloud machine) passes the power check (${H.power(lin).why})`);
+  fs.mkdirSync(path.join(sys, 'class', 'power_supply', 'AC'));
+  fs.writeFileSync(path.join(sys, 'class', 'power_supply', 'AC', 'type'), 'Mains\n');
+  expect(H.power(lin).ok === true, 'CONTROL LX: a mains supply alone is no battery');
+  fs.mkdirSync(path.join(sys, 'class', 'power_supply', 'BAT0'));
+  fs.writeFileSync(path.join(sys, 'class', 'power_supply', 'BAT0', 'type'), 'Battery\n');
+  expect(H.power(lin).ok === false, '[new API] LX: a Linux machine with a battery (a laptop) is refused');
+  expect(H.power({ platform: 'linux', sys: path.join(fake, 'nosys'), proc }).ok === false, '[new API] LX: no /sys/class/power_supply to read: refused (fail closed)');
+  expect(H.power({ platform: 'win32' }).ok === false, '[new API] LX: an unknown platform is refused');
+  const quiet = await import('./fair-quiet.mjs');
+  const r = quiet.read(lin);
+  expect(r.load === 1.5 && r.free === 60, `[new API] LX: the gate reads Linux /proc (load ${r.load}, free ${r.free})`);
+  expect(quiet.read({ platform: 'linux', sys, proc: path.join(fake, 'noproc') }).load === null, 'LX: no /proc/loadavg: no reading, so the gate says busy (fail closed)');
+  fs.rmSync(fake, { recursive: true, force: true });
+  const mac = fair.dockerSyncNote('darwin'), lnx = fair.dockerSyncNote('linux');
+  expect(/Docker Desktop/.test(mac) && /F_FULLFSYNC/.test(mac) && !/macOS|Docker Desktop|virtiofs/.test(lnx) && /natively/.test(lnx) && fair.hostWord('linux') === 'the Linux host',
+    '[new API] LX: the storage note of a Docker engine says what is true on each system');
+  // No harness note names the macOS storage path by itself any more: they all take it from bench/fair.mjs.
+  const hard = ['elasticsearch/run.mjs', 'greptimedb/run.mjs', 'postgres/run.mjs', 'paradedb/run.mjs', 'doris/run.mjs', 'openobserve/run.mjs', 'quickwit/query.mjs', 'clickhouse/bench.mjs']
+    .filter(f => /Docker Desktop|on the macOS host|reaches the Mac disk/.test(fs.readFileSync(path.join(import.meta.dirname, f), 'utf8')));
+  expect(hard.length === 0, `[red on bca6344] LX: no server harness writes the macOS storage path into its notes by itself (still: ${hard.join(', ') || 'none'})`);
+}
+
+// SUM (2026-12-05): bench/fair-summary.mjs, the tables of a race. p99 of 7 warm runs is the slowest (nearest rank); a rival
+// counts only with every check of its manifest step passed; L only where it is exact; a query that is not ok shows its status.
+{
+  const S = await import('./fair-summary.mjs');
+  expect(S.p99([1, 2, 3, 4, 5, 6, 70]) === 70 && S.median([5, 1, 3]) === 3 && S.median([1, 2, 3, 4]) === 2.5, '[new API] SUM: p50 is the median, p99 of 7 runs the slowest');
+  const rows = [{ eng: 'magpie', name: 'magpie/x', codes: 'OK', v: 5 }, { eng: 'a', name: 'a/x', codes: 'OK', v: 7 },
+    { eng: 'b', name: 'b/x', codes: 'UNCLEAN_SHUTDOWN', v: 1 }, { eng: 'c', name: 'c/x', codes: 'OK', v: 3, inexact: true }];
+  const best = S.bestRival(rows, r => r.v);
+  expect(best?.[0] === 'c/x' && S.bestRival(rows, r => r.v, r => !r.inexact)?.[0] === 'a/x' && S.bestRival([rows[0], rows[2]], r => r.v) === null,
+    `[new API] SUM: the best rival skips Magpie and a step that failed a check, and a filter (an inexact L) (got ${JSON.stringify(best)})`);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fair-sum-'));
+  const d = path.join(root, 'fair', 'M');
+  fs.mkdirSync(d, { recursive: true });
+  const res = (eng, v, load, q2warm, q3status = 'ok') => ({ engine: eng, variant: v, profile: 'dev', ingest_seconds: load,
+    disk_inventory: { snapshots: [{ folder_file_bytes: { bytes: 2e6 }, folder_allocated_bytes: { bytes: 3e6 }, published_file_bytes: { bytes: 1e6, exact: true } }] },
+    queries: Object.fromEntries(['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8'].map(id => [id, id === 'Q3' && q3status !== 'ok' ? { status: q3status, ok: false }
+      : { status: 'ok', ok: true, cold_ms: 9, warm_ms: id === 'Q2' ? q2warm : [1, 1, 1, 1, 1, 1, 1] }])) });
+  fs.writeFileSync(path.join(d, 'magpie-zstd9-b1048576-dev.json'), JSON.stringify(res('magpie', 'zstd9-b1048576', 10, [1, 1, 1, 2, 2, 2, 9])));
+  fs.writeFileSync(path.join(d, 'sqlite-fts5-disk-dev.json'), JSON.stringify(res('sqlite', 'fts5-disk', 4, [3, 3, 3, 3, 3, 3, 3], 'fail')));
+  fs.writeFileSync(path.join(d, 'manifest-dev-nodocker.json'), JSON.stringify({ profile: 'dev', lane: 'pinned', planned: ['magpie:zstd9-b1048576', 'sqlite:fts5-disk'],
+    steps: [{ step: 'magpie:zstd9-b1048576', codes: [] }, { step: 'sqlite:fts5-disk', codes: ['QUERY_Q3_FAIL'] }] }));
+  const t = S.summary(root, 'M');
+  expect(/\| magpie\/zstd9-b1048576 \| OK \| 10\.0 \| 2\.0 \| 3\.0 \| 1\.0 \|/.test(t) && /\| 2\.0 \/ 9\.0 \|/.test(t) && /\| sqlite\/fts5-disk \| QUERY_Q3_FAIL \|.*\| FAIL \|/.test(t),
+    '[new API] SUM: the table row: load, W, A, L in MB, Q2 p50 / p99, the manifest code, a failed query as FAIL');
+  expect(/- load: -/.test(t), '[new API] SUM: a rival whose step failed a check is no best rival (load: no rival left)');
+  fs.rmSync(root, { recursive: true, force: true });
 }
 
 // F2 (review of 926e036): the Quickwit wait after each start (bench/quickwit/wait.mjs) must see an empty searcher pool. A

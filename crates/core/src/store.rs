@@ -474,10 +474,18 @@ fn places_of(slots: &[Option<SpanFact>], hasher: &RandomState) -> HashTable<usiz
 /// Phase D of a load (gate 3d, D281): its facts as the cache holds them, with the summary of the last commit
 /// (`Facts::last`, as the commit makes it for a trace that is not in the cache), its tables, and the bytes charged
 /// to `uncommitted_bytes` for them: what both hold, by capacity (D249).
-fn publish(l: crate::load::Loaded, big_from: usize) -> (Facts, Tables, usize) {
+fn publish(mut l: crate::load::Loaded, big_from: usize) -> (Facts, Tables, usize) {
+    // Gate 6 (D-g6l-3, D349): the summary is made inside the lease of the load (with the tables, which are W's
+    // own already, at least `Loaded::publish`). Then the lease goes back: the facts are the cache's from here on,
+    // outside W like every cached fact (`trace_cache_spans` bounds them), and the tables pay for themselves in W.
+    let lease = l.lease.take();
+    let _in = crate::piece_memory::enter(crate::piece_memory::Phase::Load);
+    let _marks = crate::load::probe::publishing(l.gen, lease.as_ref().map_or(0, crate::piece_memory::Lease::bytes));
     let facts = Facts::of_loaded(l.slots, l.sum, big_from);
     let bytes = facts.bytes() + l.tables.bytes();
     debug_assert!(bytes <= l.peak, "a load holds {bytes} bytes, over the {} its admission counted", l.peak);
+    drop(_marks);
+    drop(lease);
     (facts, l.tables, bytes)
 }
 
@@ -938,26 +946,24 @@ pub mod testing {
     pub fn scan_search(store: &super::Store, on: bool) -> bool {
         store.scan.on.swap(on, std::sync::atomic::Ordering::Relaxed)
     }
+    /// The byte lease of the streaming scan of one store: its limit, what it holds, its counts.
+    pub fn scan_workspace(store: &super::Store) -> std::sync::Arc<crate::scan_stream::Workspace> {
+        store.scan.stream.clone()
+    }
     /// What the scan search of one store read since the store was opened: [stored spans, the bytes of their
     /// texts, the sum of `text_sum` of these texts]. Counts, not times. One scan is one part of a text condition
     /// on one field in one segment: a query with two words reads each span with two cut texts four times.
     pub fn scan_read(store: &super::Store) -> [u64; 3] {
         std::array::from_fn(|i| store.scan.read[i].load(std::sync::atomic::Ordering::Relaxed))
     }
-    /// The small indexes (batches) that the scan search of one store made since the last call of this, in the
-    /// order it searched them: [the bytes of the texts of the batch, how many texts]. The list is empty after
-    /// the call. A batch has at most 4 MB of text, or one text (`scan::BATCH_BYTES`). The FIRST call starts the list
-    /// (and gives nothing): a store keeps none until a test asks.
-    pub fn scan_batches(store: &super::Store) -> Vec<[u64; 2]> {
-        store.scan.batches.lock().unwrap().replace(Vec::new()).unwrap_or_default()
-    }
-    /// The most text bytes of one batch of the scan search of one store (`scan::BATCH_BYTES` when 0). Returns what
-    /// it was.
+    /// The text bytes after which a run of the scan search of one store ends and lets the scan lock go (0:
+    /// `scan_stream::RUN_BYTES`, 4 MiB; a run reads one text at least, and a text is never cut). Returns what it
+    /// was. (For the reference scan of the tests, scan_reference.rs: the most text bytes of one small index.)
     pub fn scan_batch_bytes(store: &super::Store, bytes: usize) -> usize {
         store.scan.batch_bytes.swap(bytes, std::sync::atomic::Ordering::Relaxed)
     }
-    /// The scan lock of one store (one batch in work at a time, 6.7): [the most batches in work at one time, turns
-    /// that had to wait for another batch, turns], since the store opened.
+    /// The scan lock of one store (one run of texts in work at a time, 6.7): [the most runs in work at one time,
+    /// turns that had to wait for another run, turns], since the store opened.
     pub fn scan_turns(store: &super::Store) -> [u64; 3] {
         std::array::from_fn(|i| store.scan.turns[i].load(std::sync::atomic::Ordering::Relaxed))
     }
@@ -1351,6 +1357,15 @@ pub mod testing {
         "recipe numbers visited by loads",
         "own pieces learned by loads",
     ];
+    /// Gate 6: W and its reload sublimit of a writer store: [W now, W at the most, reload now, reload at the most]
+    /// (bytes reserved; W's include the sublimit's).
+    pub fn reload_accounts(store: &super::Store) -> [usize; 4] {
+        store.accounts.as_ref().map_or([0; 4], |b| [b.w().reserved(), b.w().high(), b.reload().reserved(), b.reload().high()])
+    }
+    /// Gate 6: the counts of the budget of a writer store (`plan::budget::COUNT_NAMES`: what it did for room).
+    pub fn budget_counts(store: &super::Store) -> [u64; 10] {
+        store.accounts.as_ref().map_or([0; 10], |b| std::array::from_fn(|i| b.w().notes()[i]))
+    }
     pub fn piece_counts(store: &super::Store) -> [u64; 31] {
         std::array::from_fn(|i| store.planned[i].load(std::sync::atomic::Ordering::Relaxed))
     }
@@ -1389,6 +1404,13 @@ pub mod testing {
     /// refusal. Returns what was left of the last count.
     pub fn fail_deletes(store: &super::Store, n: u64) -> u64 {
         store.front.as_ref().map_or(0, |f| f.shared.fail_deletes.swap(n, std::sync::atomic::Ordering::Relaxed))
+    }
+    /// The next `n` commits of this store fail as a commit fails when the system gives Tantivy no new thread (its
+    /// indexing worker is started again in every `prepare_commit`; `EAGAIN`: the thread limit of the process, or
+    /// `pids.max` of a container): `at` 0 at the commit of the traces index, 1 at the commit of the span index (the
+    /// traces index is then one commit ahead). Returns what was left of the last count. (ANU-88)
+    pub fn fail_commits(store: &super::Store, n: u64, at: usize) -> u64 {
+        store.front.as_ref().map_or(0, |f| f.shared.fail_commits[at].swap(n, std::sync::atomic::Ordering::Relaxed))
     }
     /// The free space that this store sees on its volume, for its reserve (`Options::min_free_bytes`, space.rs):
     /// `Some(bytes)`, or `None` for the real volume again.
@@ -1493,6 +1515,9 @@ pub mod testing {
         /// The writer thread of a store that this thread opens gets an error (not a panic) in its first batch of
         /// spans, after it gave the first span of the batch to the index.
         pub static FAIL_APPLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The next opens for writing on this thread, this many, get no thread for the writer of the store: the
+        /// open fails with the error of the system (`EAGAIN`), after it made the files of a new store. (ANU-88)
+        pub static NO_THREAD_AT_OPEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
         /// Where a thread waits on a `Hold`, once. Place 1: the writer thread of the next store that this thread
         /// opens, at the start of its next commit that a caller asked for or the timer started. Place 2: this
         /// thread, in its next write, after its first look at the failed state of the store and before it takes
@@ -1569,6 +1594,8 @@ struct Shared {
     refuse_deletes: std::sync::atomic::AtomicU64,
     /// `testing::fail_deletes`: for this many of the next deletes of traces, the search for the traces fails.
     fail_deletes: std::sync::atomic::AtomicU64,
+    /// `testing::fail_commits`: this many of the next commits fail, at the traces index, at the span index.
+    fail_commits: [std::sync::atomic::AtomicU64; 2],
     /// Bytes of spans and scores that the writer thread has handed to the index and that no commit holds yet
     /// (`Writer::uncommitted_bytes`, written here after each message): for the reserve (`pending`).
     indexed: std::sync::atomic::AtomicU64,
@@ -1674,6 +1701,8 @@ struct Writer {
     hold: Option<Arc<testing::Hold>>,
     /// `testing::FAIL_APPLY`.
     fail_apply: bool,
+    /// For `testing::fail_commits`.
+    shared: Arc<Shared>,
     /// `testing::DIRTY`, shared with the store (`testing::dirty`), and the generator of its seed: (the seed it
     /// started from, its state).
     force: Arc<std::sync::atomic::AtomicU64>,
@@ -1782,7 +1811,7 @@ impl Writer {
                 // The batch in work: the cut texts of its spans stay in memory until it is done (3.3).
                 self.batch += 1;
                 self.batch_texts.clear();
-                self.batch_words = Default::default();
+                self.batch_words.empty();
                 for (k, item) in items.into_iter().enumerate() {
                     let Item { trace_id, mut fact, text, doc, mut cuts, kept, at_least } = item;
                     self.batch_texts.push([None, None]); // the cut texts of item `k`, once it is planned
@@ -1819,7 +1848,7 @@ impl Writer {
                     let load = {
                         let p = self.pending.get_mut(&trace_id).expect("numbered above");
                         if !std::mem::replace(&mut p.decided, true) && self.pieces {
-                            p.tables = if p.new || p.reset { Some(Tables::new(self.table_limit)) } else { self.cache.traces.get_mut(&trace_id).and_then(|c| c.facts.tables.take()) };
+                            p.tables = if p.new || p.reset { Some(Tables::new(self.table_limit, self.batch_words.budget().w())) } else { self.cache.traces.get_mut(&trace_id).and_then(|c| c.facts.tables.take()) };
                             // Gate 3d (D246): a trace with no table, not new, not deleted in this commit and not
                             // marked by `repair`, loads from the last commit: then it shares. Not in a replay.
                             p.tables.is_none() && !p.new && !p.reset && !p.stale && on && self.next_piece > 0 && !self.replaying
@@ -1961,7 +1990,7 @@ impl Writer {
                         let mut failed = Vec::new();
                         for w in 0..2 {
                             if let (Some((old_hour, o)), Some(c)) = (old[w], cuts[w].as_deref()) {
-                                trials[w] = trial(tables, old_hour, c, &Here { batch: self.batch, item: k as u32, which: w as u8, texts: &self.batch_texts }, o);
+                                trials[w] = trial(tables, old_hour, c, &Here { batch: self.batch, item: k as u32, which: w as u8, texts: &self.batch_texts }, o, &mut self.batch_words);
                                 failed.extend(trials[w].is_none().then_some(w));
                             }
                         }
@@ -2017,7 +2046,7 @@ impl Writer {
                                     let here = Here { batch: self.batch, item: k as u32, which: which as u8, texts: &self.batch_texts };
                                     (counts[20], counts[21]) = (counts[20] + 1, counts[21] + len);
                                     let (t, old_hour) = kept.expect("a trial");
-                                    Some(keep(tables, old_hour, &c, &here, t, &mut self.batch_words))
+                                    Some(keep(tables, old_hour, &c, &here, t))
                                 }
                                 (Some(tables), true) => {
                                     let here = Here { batch: self.batch, item: k as u32, which: which as u8, texts: &self.batch_texts };
@@ -2044,8 +2073,6 @@ impl Writer {
                                 for (i, n) in [(2, c.new), (3, c.pointers), (4, c.copies), (5, c.other_bytes), (6, c.seams), (7, c.stitches), (8, pl.preview.is_some() as u64), (9, c.not_learned)] {
                                     counts[i] += n;
                                 }
-                                // The table: about 40 bytes for each entry, until the commit.
-                                self.uncommitted_bytes += 40 * (c.new + c.copies + c.other_bytes) as usize;
                             }
                             plans[which] = planned;
                             self.batch_texts[k][which] = Some(c.text);
@@ -2055,10 +2082,14 @@ impl Writer {
                             testing::PIECES_DONE[i].fetch_add(*n, Relaxed);
                         }
                         let texts: [Option<(&str, Option<&Planned>)>; 2] = std::array::from_fn(|w| self.batch_texts[k][w].as_deref().map(|t| (t, plans[w].as_ref())));
+                        // The document is made in its own phase (a mark for the tests' allocator, F69): it goes to
+                        // Tantivy's queue, and its bytes are not the pieces'.
+                        let _docs = crate::piece_memory::enter(crate::piece_memory::Phase::Docs);
                         if texts.iter().any(Option::is_some) {
                             doc = self.fields.put_texts(doc, texts);
                         }
                         doc.add_u64(self.fields.trace_num, p.num);
+                        drop(_docs);
                         fact.pieces = Some(Box::new(std::array::from_fn(|w| plans[w].as_ref().map_or((0, 0), |pl| pl.own))));
                     }
                     p.facts.push(fact, self.big_from);
@@ -2073,7 +2104,7 @@ impl Writer {
                     }
                 }
                 self.batch_texts.clear();
-                self.batch_words = Default::default();
+                self.batch_words.empty();
             }
             Prepared::Scores(docs, bytes) => {
                 for (key, doc) in docs {
@@ -2279,24 +2310,49 @@ impl Writer {
     /// and the trace does not share in this commit (whole texts, row 2).
     fn load(&mut self, trace_id: &str) {
         let Some(hasher) = self.hasher.clone() else { return };
+        // Gate 6 (D-g6l-1, D350): the load reserves what it needs, as it needs it, in the reload sublimit of W. No
+        // room there or in W: refused (whole texts, row 2), and the count says it was for room.
+        let budget = self.batch_words.budget().clone();
+        let refused = budget.reload().refusals().iter().sum::<u64>();
         let mut work = crate::load::Work::default();
-        let got = crate::load::load(&self.view.searcher(), &self.fields, &hasher, trace_id, &self.load_limits, &mut work);
+        let got = crate::load::load_in(&self.view.searcher(), &self.fields, &hasher, trace_id, &self.load_limits, budget.reload(), &mut work);
         for (i, n) in [(27, work.docs), (28, work.hashed), (29, work.recipe), (30, work.learned)] {
             self.count_piece(i, n);
         }
         match got {
             Ok(Ok(l)) => {
+                // Published whole (D347): the tables hold their bytes in W since they were made, and the facts
+                // go to the cache. Nothing here asks an account, so nothing here can be refused.
+                let (facts, tables, bytes) = publish(l, self.big_from);
                 self.count_piece(24, 1);
                 let p = self.pending.get_mut(trace_id).expect("numbered before the load");
-                let (facts, tables, bytes) = publish(l, self.big_from);
                 p.tables = Some(tables);
                 let num = p.num;
                 self.cache.put(trace_id.to_string(), facts, num);
                 self.uncommitted_bytes += bytes;
             }
-            Ok(Err(crate::load::Refused::Limit)) => self.count_piece(25, 1),
+            Ok(Err(crate::load::Refused::Limit)) => {
+                if budget.reload().refusals().iter().sum::<u64>() > refused {
+                    budget.count(6, 1);
+                }
+                self.count_piece(25, 1)
+            }
             Ok(Err(crate::load::Refused::Doubt)) | Err(_) => self.count_piece(26, 1),
         }
+    }
+
+    /// Gate 6 (D-g6w-6): the cached traces with tables that no pending write holds, least recently used first, go
+    /// (facts and tables as one unit) until W is down to half (`budget::evict_below`: no list of every trace).
+    fn evict_for_room(&mut self) {
+        let budget = self.batch_words.budget().clone();
+        let (free, before, pending) = (budget.over_half(), budget.w().reserved(), &self.pending);
+        let may = |id: &String, c: &Cached| c.facts.tables.is_some() && !pending.contains_key(id);
+        let below = crate::plan::budget::evict_below(self.cache.traces.iter().filter(|(id, c)| may(id, c)).map(|(_, c)| (c.used, c.facts.tables.as_ref().map_or(0, Tables::charged))), free);
+        let len = self.cache.traces.len();
+        self.cache.traces.retain(|id, c| !(may(id, c) && c.used < below));
+        self.cache.spans = self.cache.traces.values().map(|c| c.weight).sum();
+        budget.count(7, (len - self.cache.traces.len()) as u64);
+        budget.count(8, before.saturating_sub(budget.w().reserved()) as u64);
     }
 
     fn count_piece(&self, i: usize, n: u64) {
@@ -2493,6 +2549,17 @@ impl Writer {
             self.forget();
         }
         res
+    }
+
+    /// `testing::fail_commits`: the error of a `prepare_commit` of Tantivy 0.27 that got no thread for its indexing
+    /// worker (`index_writer.rs`, `add_indexing_worker`: the error of the spawn, as an `IoError`).
+    fn no_thread(&self, at: usize) -> Result<()> {
+        let count = &self.shared.fail_commits[at];
+        let left = count.load(Relaxed);
+        if left > 0 && count.compare_exchange(left, left - 1, Relaxed, Relaxed).is_ok() {
+            return Err(Error::Index(tantivy::TantivyError::IoError(Arc::new(std::io::Error::from(std::io::ErrorKind::WouldBlock)))));
+        }
+        Ok(())
     }
 
     /// The caches may no longer match the index: read from the index again.
@@ -2869,6 +2936,7 @@ impl Writer {
         let seq = self.applied_seq;
         let payload = payload(seq, self.text_bytes, self.spans, self.next_piece);
         let committing = testing::Committing::new();
+        self.no_thread(0)?;
         let mut prepared = self.traces.prepare_commit()?;
         prepared.set_payload(&payload);
         prepared.commit()?;
@@ -2879,7 +2947,8 @@ impl Writer {
         }
         if !traces_only {
             let committing = testing::Committing::new();
-        let mut prepared = self.index.prepare_commit()?;
+            self.no_thread(1)?;
+            let mut prepared = self.index.prepare_commit()?;
             prepared.set_payload(&payload);
             self.last_opstamp = prepared.commit()?;
             drop(committing);
@@ -2996,6 +3065,9 @@ impl Writer {
                 Some(Msg::Op { at, bytes, op }) => {
                     if shared.failed.lock().unwrap().is_none() {
                         if let Err(e) = self.apply(op, at, bytes > self.opts.max_queued_bytes) {
+                            // Gate 6 (F69): the caches of the batch go with the error, not with the store.
+                            self.batch_words.empty();
+                            self.batch_texts.clear();
                             fail(&shared, &e);
                         }
                         self.applied_seq = at.seq;
@@ -3012,7 +3084,16 @@ impl Writer {
                     // the index queues documents by count, not by bytes, and only a commit drains it. While
                     // the commit runs, the queue fills and `write` waits. That is the memory bound.
                     let due = deadline.is_some_and(|d| Instant::now() >= d);
-                    if (due || self.uncommitted_bytes >= self.opts.max_queued_bytes) && shared.failed.lock().unwrap().is_none() {
+                    // Gate 6 (D-g6w-6): W holds three quarters or more: committed tables go first, and when the
+                    // pending ones hold it, a commit (between two operations, never inside one).
+                    let room = self.batch_words.budget().pressed() && {
+                        self.evict_for_room();
+                        self.batch_words.budget().pressed() && self.dirty
+                    };
+                    if room {
+                        self.batch_words.budget().count(9, 1);
+                    }
+                    if (due || room || self.uncommitted_bytes >= self.opts.max_queued_bytes) && shared.failed.lock().unwrap().is_none() {
                         if let Err(e) = self.commit() {
                             fail(&shared, &e);
                         }
@@ -3745,27 +3826,28 @@ pub struct Store {
     pub(crate) owner_counts: crate::owners::Counts,
     /// `testing::piece_counts`: what the pointer writer of the store did.
     planned: Arc<[std::sync::atomic::AtomicU64; 31]>,
+    /// `testing::reload_accounts`, `budget_counts`: the accounts of the writer (W, its word cache and its reload
+    /// sublimit: gate 6); none for a read-only store.
+    accounts: Option<crate::plan::Budget>,
     /// The cache of the unpacked blocks of the packed `.idx` and `.pos` files of both indexes (packed.rs).
     packed: Arc<PackedCache>,
 }
 
-/// The scan search of one store (scan.rs): if its test switch is on (`testing::SCAN_SEARCH`), what it read
-/// (`testing::scan_read`), and its lock: one batch in work at a time for the store (docs/DESIGN-PIECES.md 6.7,
-/// points 5 to 7).
+/// The scan search of one store (scan.rs, scan_stream.rs): if its test switch is on (`testing::SCAN_SEARCH`), its
+/// byte lease (S, gate 6), what it read (`testing::scan_read`), and its lock: one run of texts in work at a time for
+/// the store (docs/DESIGN-PIECES.md 6.7, points 5 to 7).
 #[derive(Default)]
 pub(crate) struct ScanState {
     pub on: AtomicBool,
+    /// The byte lease of the streaming scan of this store (scan_stream.rs; gate 6 step 4, D-g6s-5): 64 MiB.
+    pub stream: Arc<crate::scan_stream::Workspace>,
     pub read: [std::sync::atomic::AtomicU64; 3],
-    /// The small indexes that the scan made and searched: [the bytes of its texts, its texts]
-    /// (`testing::scan_batches`). None (every store of the product): no list is kept; the first call of the test
-    /// hook starts it. A list that only grows has no place in a store that runs for months (the review of 3b-1).
-    pub batches: Mutex<Option<Vec<[u64; 2]>>>,
-    /// The scan lock, first come first served: (the next ticket, the ticket whose batch is in work).
+    /// The scan lock, first come first served: (the next ticket, the ticket whose run is in work).
     turn: Mutex<(u64, u64)>,
     turned: Condvar,
-    /// `testing::scan_batch_bytes`: the most text bytes of a batch (0: `scan::BATCH_BYTES`).
+    /// `testing::scan_batch_bytes`: the text bytes after which a run ends (0: `scan_stream::RUN_BYTES`).
     pub batch_bytes: std::sync::atomic::AtomicUsize,
-    /// `testing::scan_turns`: [the most batches in work at one time, turns that waited for another batch, turns].
+    /// `testing::scan_turns`: [the most runs in work at one time, turns that waited for another run, turns].
     pub turns: [std::sync::atomic::AtomicU64; 3],
     in_work: std::sync::atomic::AtomicU64,
     /// `testing::scan_log`: when Some, the name of the thread of each turn, in the order of the turns.
@@ -3783,9 +3865,9 @@ impl ScanState {
         Arc::new(ScanState { on: AtomicBool::new(testing::SCAN_SEARCH.get()), ..Default::default() })
     }
 
-    /// Takes the scan lock of the store for ONE batch, in the order of the callers (a ticket): a worker that ends a
-    /// batch takes a new ticket for its next one, at the end of the queue. Waits only while another batch is in
-    /// work: the holder of the lock is a batch, which always ends. The lock goes when the `Turn` is dropped.
+    /// Takes the scan lock of the store for ONE run of texts, in the order of the callers (a ticket): a worker that
+    /// ends a run takes a new ticket for its next one, at the end of the queue. Waits only while another run is in
+    /// work: the holder of the lock is a run, which always ends. The lock goes when the `Turn` is dropped.
     pub(crate) fn turn(&self) -> Turn<'_> {
         let mut t = self.turn.lock().unwrap_or_else(|e| e.into_inner());
         let mine = t.0;
@@ -3812,7 +3894,7 @@ impl ScanState {
     }
 }
 
-/// One batch of the scan search in work: it holds the scan lock of its store until it is dropped.
+/// One run of the scan search in work: it holds the scan lock of its store until it is dropped.
 pub(crate) struct Turn<'a>(&'a ScanState);
 
 impl Drop for Turn<'_> {
@@ -3921,9 +4003,14 @@ impl WriterLock {
 }
 
 /// Threads for queries that visit many documents in many segments.
+/// The threads of the search pool of one open store: one for each CPU, at most 8. The server counts them for its
+/// thread limit (`internals::search_threads`, `crates/server/src/threads.rs`): the one copy of the rule.
+pub(crate) fn search_threads() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get()).min(8)
+}
+
 fn search_executor() -> Result<Executor> {
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
-    Ok(Executor::multi_thread(threads, "magpie-search-")?)
+    Ok(Executor::multi_thread(search_threads(), "magpie-search-")?)
 }
 
 impl Store {
@@ -4038,6 +4125,12 @@ impl Store {
         let rebuilt: Arc<[std::sync::atomic::AtomicU64; 11]> = Arc::default();
         let owner_counts = crate::owners::counts();
         let planned: Arc<[std::sync::atomic::AtomicU64; 31]> = Arc::default();
+        // Gate 6: the accounts of the writer, made on the thread that opens the store (the test hooks of
+        // `piece_memory` are of the thread).
+        let accounts = crate::plan::Budget::new(match testing::LOAD_LIMITS.get()[1] {
+            0 => crate::plan::budget::RELOAD_BYTES,
+            n => usize::try_from(n).unwrap_or(usize::MAX),
+        });
         let force = Arc::new(std::sync::atomic::AtomicU64::new(testing::DIRTY.get()));
         let (refs, check);
         let front = {
@@ -4127,6 +4220,7 @@ impl Store {
                     rebuilt: rebuilt.clone(),
                     owner_counts: owner_counts.clone(),
                     planned: planned.clone(),
+                    accounts: None,
                     packed: packed.clone(),
                 },
                 opts: opts.clone(),
@@ -4137,6 +4231,7 @@ impl Store {
                 replaying: true,
                 hold: None,
                 fail_apply: false,
+                shared: shared.clone(),
                 force: force.clone(),
                 force_rng: (0, 0),
                 rebuilt: rebuilt.clone(),
@@ -4144,7 +4239,7 @@ impl Store {
                 pieces: opts.pieces,
                 batch: 0,
                 batch_texts: Vec::new(),
-                batch_words: Default::default(),
+                batch_words: crate::plan::BatchWords::new(accounts.clone()),
                 table_limit: match testing::TABLE_LIMIT.get() {
                     0 => TABLE_LIMIT,
                     n => n,
@@ -4215,6 +4310,11 @@ impl Store {
             let (sender, rx) = mpsc::channel();
             *tx.lock().unwrap() = Some(sender);
             let for_thread = shared.clone();
+            let left = testing::NO_THREAD_AT_OPEN.get();
+            if left > 0 {
+                testing::NO_THREAD_AT_OPEN.set(left - 1);
+                return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock).into());
+            }
             let thread = std::thread::Builder::new().name("magpie-writer".into()).spawn(move || w.run(rx, for_thread))?;
             Some(Front {
                 wal,
@@ -4249,6 +4349,7 @@ impl Store {
             rebuilt,
             owner_counts,
             planned,
+            accounts: Some(accounts),
             packed,
         })
     }
@@ -4322,6 +4423,7 @@ impl Store {
             rebuilt: Arc::default(),
             owner_counts: crate::owners::counts(),
             planned: Arc::default(),
+            accounts: None,
             packed,
         })
     }

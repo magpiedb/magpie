@@ -54,5 +54,9 @@ bench/ec2/aws.sh fetch && bench/ec2/aws.sh down     # ALWAYS down, also after a 
   on demand), the cheapest with a local disk for the 1 B store and the harness's disk rule (1.5 x the raw text +
   25 GiB) that can end the plan in 12 h. The answers of the query are in the result folder of the run.
 - The threads: `scale-run.sh calib` loads 10 M spans with each thread count and checks every answer. On 32
-  Graviton2 cores 8 indexing threads loaded fastest; 16, 24 and 32 were slower (F (number at merge)). Give the plan
+  Graviton2 cores 8 indexing threads loaded fastest; 16, 24 and 32 were slower (F106). Give the plan
   the fastest count.
+
+## The fair race on EC2 (`fair.sh`, 2026-12-05)
+
+`bench/ec2/fair.sh` runs `bench/run-fair.sh` on ONE m7gd.4xlarge with the same safe setup (bench/FAIR-RUN.md "On one EC2 machine"): `BRANCH=<branch> [EXTRA_REFS=<more branches>] bench/ec2/fair.sh up`, `wait-ssm`, `ssm '<shell>'`, `push <name> <file>` (a new bundle or a job script for the machine), `fetch <dir>`, `cost`, and ALWAYS `down` (deletes the instance, profile, role, security group and every object of the run's prefix, also the private data set, and writes `cleanup-proof.txt`). The first boot (`fair-user-data.sh`) sets a 10-hour dead-man switch.

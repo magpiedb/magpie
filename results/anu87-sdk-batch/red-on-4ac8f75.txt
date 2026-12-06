@@ -1,0 +1,27 @@
+    Finished `release` profile [optimized] target(s) in 8.00s
+     Running tests/sdk_batch.rs (target/release/deps/sdk_batch-2425e4c397bf966f)
+
+running 3 tests
+test memory_of_16_exports_at_once ... ignored, by hand: heavy (16 exports of up to 64 MiB at once, about 5 GB in all); macOS /usr/bin/time
+
+thread 'a_body_over_the_limit_gets_its_413_after_it_is_sent_whole' (35151081) panicked at crates/server/tests/sdk_batch.rs:282:9:
+["length: sent Err(Os { code: 54, kind: ConnectionReset, message: \"Connection reset by peer\" }), answer \"HTTP/1.1 413 Payload Too Large\""]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test a_body_over_the_limit_gets_its_413_after_it_is_sent_whole ... FAILED
+one batch of 512 spans: protobuf 26007249 bytes, JSON 26571445 bytes, gRPC message 26007232 bytes
+test a_full_sdk_batch_of_50_kb_spans_is_taken_with_the_default_flags has been running for over 60 seconds
+answers [("OTLP/HTTP protobuf", "413 \"body is larger than 16777216 bytes"), ("OTLP/HTTP JSON", "413 {\"code\":8,\"message\":\"body is larger than 16777216 bytes\"}"), ("OTLP/gRPC", "ResourceExhausted TOO_LARGE: the message is larger than 16777216 bytes (--max-body-bytes), on the wire or after gzip")]; spans stored 0 of 1536; not read back whole (tag, spans) [(1, 512), (2, 512), (3, 512)]; protobuf 26007249 bytes, JSON 26571445 bytes, gRPC message 26007232 bytes
+
+thread 'a_full_sdk_batch_of_50_kb_spans_is_taken_with_the_default_flags' (35151082) panicked at crates/server/tests/sdk_batch.rs:222:5:
+answers [("OTLP/HTTP protobuf", "413 \"body is larger than 16777216 bytes"), ("OTLP/HTTP JSON", "413 {\"code\":8,\"message\":\"body is larger than 16777216 bytes\"}"), ("OTLP/gRPC", "ResourceExhausted TOO_LARGE: the message is larger than 16777216 bytes (--max-body-bytes), on the wire or after gzip")]; spans stored 0 of 1536; not read back whole (tag, spans) [(1, 512), (2, 512), (3, 512)]; protobuf 26007249 bytes, JSON 26571445 bytes, gRPC message 26007232 bytes
+test a_full_sdk_batch_of_50_kb_spans_is_taken_with_the_default_flags ... FAILED
+
+failures:
+
+failures:
+    a_body_over_the_limit_gets_its_413_after_it_is_sent_whole
+    a_full_sdk_batch_of_50_kb_spans_is_taken_with_the_default_flags
+
+test result: FAILED. 0 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 61.44s
+
+error: test failed, to rerun pass `-p magpie-server --test sdk_batch`

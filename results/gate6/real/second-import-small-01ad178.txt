@@ -1,0 +1,14 @@
+    Finished `release` profile [optimized] target(s) in 2.28s
+     Running tests/gate6_load.rs (target/release/deps/gate6_load-119744b738cf5e65)
+
+running 1 test
+test real_data_reopen_and_second_import has been running for over 60 seconds
+pieces true, second import: 90000 loads seen; loaded 90000, refused 0 (limit) 0 (doubt); documents read 623065; rebuilt hours 0; held at most 2159046 bytes, reserved at most 3106623, over 0 (phase publication); W used 87786624 peak 104857006, reload used 0 peak 3106623
+pieces true: 809982 spans exported, 17 word counts
+pieces false, second import: 0 loads seen; loaded 0, refused 0 (limit) 0 (doubt); documents read 0; rebuilt hours 0; held at most 0 bytes, reserved at most 0, over 0 (phase publication); W used 0 peak 0, reload used 0 peak 0
+pieces false: 809982 spans exported, 17 word counts
+test real_data_reopen_and_second_import ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 384.83s
+
+exit 0

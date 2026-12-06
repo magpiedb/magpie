@@ -1,0 +1,33 @@
+    Finished `release` profile [optimized] target(s) in 0.17s
+     Running tests/s3.rs (target/release/deps/s3-957a77f4e28cea43)
+
+running 1 tests (magpie-server --s3 against a local MinIO)
+test gc_and_a_slow_reader ... ok {"answersOfHeldManifest":0,"answersOfNewestManifest":72,"filesOfHeldManifest":12,"gcDeletedFiles":1058,"gcDeletedManifests":125,"heldManifest":2,"manifestsLeft":4,"queries":72,"readerNotFound":1,"readerRetries":1}
+
+requests to the S3 service, each try counted (a killed server: up to the last look at its status): 1659 billed; {"delete":0,"deleteBatches":120,"failed":3,"get":182,"head":0,"list":268,"multipartCalls":0,"multipartParts":0,"other":0,"put":1209}
+
+test result: ok. 1 passed; 0 failed
+
+exit 0
+    Finished `release` profile [optimized] target(s) in 0.11s
+     Running tests/s3.rs (target/release/deps/s3-957a77f4e28cea43)
+
+running 1 tests (magpie-server --s3 against a local MinIO)
+test gc_and_a_slow_reader ... ok {"answersOfHeldManifest":0,"answersOfNewestManifest":72,"filesOfHeldManifest":12,"gcDeletedFiles":1440,"gcDeletedManifests":174,"heldManifest":3,"manifestsLeft":3,"queries":72,"readerNotFound":1,"readerRetries":1}
+
+requests to the S3 service, each try counted (a killed server: up to the last look at its status): 2195 billed; {"delete":0,"deleteBatches":169,"failed":3,"get":229,"head":0,"list":333,"multipartCalls":0,"multipartParts":0,"other":0,"put":1633}
+
+test result: ok. 1 passed; 0 failed
+
+exit 0
+    Finished `release` profile [optimized] target(s) in 0.08s
+     Running tests/s3.rs (target/release/deps/s3-957a77f4e28cea43)
+
+running 1 tests (magpie-server --s3 against a local MinIO)
+test gc_and_a_slow_reader ... ok {"answersOfHeldManifest":0,"answersOfNewestManifest":72,"filesOfHeldManifest":12,"gcDeletedFiles":1002,"gcDeletedManifests":119,"heldManifest":2,"manifestsLeft":3,"queries":72,"readerNotFound":1,"readerRetries":1}
+
+requests to the S3 service, each try counted (a killed server: up to the last look at its status): 1573 billed; {"delete":0,"deleteBatches":114,"failed":3,"get":174,"head":0,"list":259,"multipartCalls":0,"multipartParts":0,"other":0,"put":1140}
+
+test result: ok. 1 passed; 0 failed
+
+exit 0

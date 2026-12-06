@@ -61,7 +61,7 @@ fn written(seen: &Seen, had: &HashSet<String>, index: usize) -> (u64, u64) {
 
 pub fn run(dir: &Path, user: &str) -> Result<Value, String> {
     let e = |e: Error| e.to_string();
-    let opts = || Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+    let opts = || Options { durability: Durability::None, commit_interval: None, pieces: crate::pieces(), ..Options::default() };
     let of_user = Filter { user_id: Some(user.into()), ..Default::default() };
     let mut st = Store::open(dir, opts()).map_err(e)?;
     let before = state(&st, dir)?;

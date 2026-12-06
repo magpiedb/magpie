@@ -1,0 +1,116 @@
+    Finished `release` profile [optimized] target(s) in 1m 01s
+     Running tests/gate6_load.rs (/tmp/g6l-target/release/deps/gate6_load-119744b738cf5e65)
+
+running 8 tests
+another trace's name of     8192 bytes, budget    716800: loaded docs  6 phase 5 | held at most     46282, reserved at most    245921, over       0
+another trace's name of     8192 bytes, budget  33554432: loaded docs  6 phase 5 | held at most     46282, reserved at most    245921, over       0
+another trace's name of    65536 bytes, budget    716800: loaded docs  6 phase 5 | held at most    103627, reserved at most    251038, over       0
+another trace's name of    65536 bytes, budget  33554432: loaded docs  6 phase 5 | held at most    103627, reserved at most    251038, over       0
+another trace's name of  1048576 bytes, budget    716800: limit  docs  0 phase 4 | held at most     90867, reserved at most    245921, over       0
+another trace's name of  1048576 bytes, budget  33554432: loaded docs  6 phase 5 | held at most   1086667, reserved at most   1234078, over       0
+another trace's name of  4194304 bytes, budget    716800: limit  docs  0 phase 4 | held at most     90867, reserved at most    245921, over       0
+another trace's name of  4194304 bytes, budget  33554432: loaded docs  6 phase 5 | held at most   4232396, reserved at most   4379807, over       0
+another trace's span_id of     8192 bytes, budget    716800: loaded docs  6 phase 5 | held at most     46281, reserved at most    245921, over       0
+another trace's span_id of     8192 bytes, budget  33554432: loaded docs  6 phase 5 | held at most     46281, reserved at most    245921, over       0
+another trace's span_id of    65536 bytes, budget    716800: loaded docs  6 phase 5 | held at most    103626, reserved at most    251037, over       0
+another trace's span_id of    65536 bytes, budget  33554432: loaded docs  6 phase 5 | held at most    103626, reserved at most    251037, over       0
+another trace's span_id of  1048576 bytes, budget    716800: limit  docs  0 phase 4 | held at most     90874, reserved at most    245921, over       0
+another trace's span_id of  1048576 bytes, budget  33554432: loaded docs  6 phase 5 | held at most   1086666, reserved at most   1234077, over       0
+another trace's span_id of  4194304 bytes, budget    716800: limit  docs  0 phase 4 | held at most     90874, reserved at most    245921, over       0
+another trace's span_id of  4194304 bytes, budget  33554432: loaded docs  6 phase 5 | held at most   4232395, reserved at most   4379806, over       0
+another trace's tag of     8192 bytes, budget    716800: loaded docs  6 phase 5 | held at most     46262, reserved at most    245841, over       0
+another trace's tag of     8192 bytes, budget  33554432: loaded docs  6 phase 5 | held at most     46262, reserved at most    245841, over       0
+another trace's tag of    65536 bytes, budget    716800: loaded docs  6 phase 5 | held at most    103607, reserved at most    250970, over       0
+another trace's tag of    65536 bytes, budget  33554432: loaded docs  6 phase 5 | held at most    103607, reserved at most    250970, over       0
+another trace's tag of  1048576 bytes, budget    716800: limit  docs  0 phase 4 | held at most     90834, reserved at most    245841, over       0
+another trace's tag of  1048576 bytes, budget  33554432: loaded docs  6 phase 5 | held at most   1086647, reserved at most   1234010, over       0
+another trace's tag of  4194304 bytes, budget    716800: limit  docs  0 phase 4 | held at most     90834, reserved at most    245841, over       0
+another trace's tag of  4194304 bytes, budget  33554432: loaded docs  6 phase 5 | held at most   4232376, reserved at most   4379739, over       0
+test a_long_string_of_another_trace_stays_inside_the_reservation ... ok
+chat of 40 calls    1 segments, budget     16384: limit  docs read   0, held at most     20180, reserved at most      3984, over     16196 (phase open)
+chat of 40 calls    1 segments, budget     65536: limit  docs read   0, held at most     20180, reserved at most      3984, over     16196 (phase open)
+chat of 40 calls    1 segments, budget    262144: limit  docs read   0, held at most     42605, reserved at most    262004, over     16196 (phase open)
+chat of 40 calls    1 segments, budget   1048576: loaded docs read  40, held at most    459297, reserved at most    591038, over     16196 (phase open)
+chat of 40 calls    1 segments, budget   4194304: loaded docs read  40, held at most    459297, reserved at most    591038, over     16196 (phase open)
+chat of 40 calls    1 segments, budget  33554432: loaded docs read  40, held at most    459297, reserved at most    591038, over     16196 (phase open)
+40 texts of 200 KB  1 segments, budget     16384: limit  docs read   0, held at most     19716, reserved at most      3984, over     15732 (phase open)
+40 texts of 200 KB  1 segments, budget     65536: limit  docs read   0, held at most     19716, reserved at most      3984, over     15732 (phase open)
+40 texts of 200 KB  1 segments, budget    262144: limit  docs read   0, held at most     41753, reserved at most    231984, over     15732 (phase open)
+40 texts of 200 KB  1 segments, budget   1048576: limit  docs read   0, held at most     41861, reserved at most    845506, over     15732 (phase open)
+40 texts of 200 KB  1 segments, budget   4194304: loaded docs read  40, held at most   3563563, reserved at most   3701703, over     15732 (phase open)
+40 texts of 200 KB  1 segments, budget  33554432: loaded docs read  40, held at most   3563563, reserved at most   3701703, over     15732 (phase open)
+one big text        1 segments, budget     16384: limit  docs read   0, held at most      3292, reserved at most      3984, over         0 (phase -)
+one big text        1 segments, budget     65536: limit  docs read   0, held at most      3292, reserved at most      3984, over         0 (phase -)
+one big text        1 segments, budget    262144: limit  docs read   0, held at most     29728, reserved at most    256318, over         0 (phase -)
+one big text        1 segments, budget   1048576: loaded docs read   2, held at most    526213, reserved at most    674410, over         0 (phase -)
+one big text        1 segments, budget   4194304: loaded docs read   2, held at most    526213, reserved at most    674410, over         0 (phase -)
+one big text        1 segments, budget  33554432: loaded docs read   2, held at most    526213, reserved at most    674410, over         0 (phase -)
+12 commits          5 segments, budget     16384: limit  docs read   0, held at most     18740, reserved at most      5120, over     13620 (phase open)
+12 commits          5 segments, budget     65536: limit  docs read   0, held at most     33540, reserved at most     19920, over     13620 (phase open)
+12 commits          5 segments, budget    262144: limit  docs read   0, held at most     65101, reserved at most    215604, over     13620 (phase open)
+12 commits          5 segments, budget   1048576: loaded docs read  24, held at most    151442, reserved at most    316857, over     13620 (phase open)
+12 commits          5 segments, budget   4194304: loaded docs read  24, held at most    151442, reserved at most    316857, over     13620 (phase open)
+12 commits          5 segments, budget  33554432: loaded docs read  24, held at most    151442, reserved at most    316857, over     13620 (phase open)
+
+thread 'a_load_never_holds_more_than_it_reserved' (19530942) panicked at crates/core/tests/gate6_load.rs:264:5:
+loads held more than they reserved:
+chat of 40 calls under 16384: held 16196 bytes over its reservation (phase open), reserved 3984
+chat of 40 calls under 65536: held 16196 bytes over its reservation (phase open), reserved 3984
+chat of 40 calls under 262144: held 16196 bytes over its reservation (phase open), reserved 262004
+chat of 40 calls under 1048576: held 16196 bytes over its reservation (phase open), reserved 591038
+chat of 40 calls under 4194304: held 16196 bytes over its reservation (phase open), reserved 591038
+chat of 40 calls under 33554432: held 16196 bytes over its reservation (phase open), reserved 591038
+40 texts of 200 KB under 16384: held 15732 bytes over its reservation (phase open), reserved 3984
+40 texts of 200 KB under 65536: held 15732 bytes over its reservation (phase open), reserved 3984
+40 texts of 200 KB under 262144: held 15732 bytes over its reservation (phase open), reserved 231984
+40 texts of 200 KB under 1048576: held 15732 bytes over its reservation (phase open), reserved 845506
+40 texts of 200 KB under 4194304: held 15732 bytes over its reservation (phase open), reserved 3701703
+40 texts of 200 KB under 33554432: held 15732 bytes over its reservation (phase open), reserved 3701703
+12 commits under 16384: held 13620 bytes over its reservation (phase open), reserved 5120
+12 commits under 65536: held 13620 bytes over its reservation (phase open), reserved 19920
+12 commits under 262144: held 13620 bytes over its reservation (phase open), reserved 215604
+12 commits under 1048576: held 13620 bytes over its reservation (phase open), reserved 316857
+12 commits under 4194304: held 13620 bytes over its reservation (phase open), reserved 316857
+12 commits under 33554432: held 13620 bytes over its reservation (phase open), reserved 316857
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test a_load_never_holds_more_than_it_reserved ... FAILED
+449792 spans of t in 8 segments, budget     65536: limit  visited      0 phase 1 | held at most     59464, reserved at most     31872, over   27592 (phase open) | packed blocks unpacked 2, reads put together 0
+449792 spans of t in 8 segments, budget    262144: limit  visited      0 phase 1 | held at most     63967, reserved at most    187316, over   27592 (phase open) | packed blocks unpacked 2, reads put together 0
+449792 spans of t in 8 segments, budget   1048576: limit  visited   1116 phase 2 | held at most    392681, reserved at most   1048464, over   27592 (phase open) | packed blocks unpacked 8, reads put together 1
+449792 spans of t in 8 segments, budget  33554432: limit  visited  79477 phase 2 | held at most    392682, reserved at most  33554080, over   27592 (phase open) | packed blocks unpacked 8, reads put together 1
+
+thread 'a_packed_read_is_reserved_before_it_is_made' (19535480) panicked at crates/core/tests/gate6_load.rs:652:5:
+loads held more than they reserved:
+under 65536: held 27592 bytes over its reservation (phase open), reserved 31872
+under 262144: held 27592 bytes over its reservation (phase open), reserved 187316
+under 1048576: held 27592 bytes over its reservation (phase open), reserved 1048464
+under 33554432: held 27592 bytes over its reservation (phase open), reserved 33554080
+test a_packed_read_is_reserved_before_it_is_made ... FAILED
+3 loads (loaded 3): W holds 51036 (peak 321586), the reload sublimit 0 (peak 287618)
+test a_published_load_leaves_the_sublimit_for_w ... ok
+a tag of 64 KiB: Report { outcome: "limit", docs: 0, visited: 4, budget: 33554432, reserved_peak: 239705, phase: 2 }; held 0 over its reservation
+test a_string_over_its_limit_refuses_the_load ... ok
+test real_data_reopen_and_second_import ... ignored
+
+thread 'each_budget_is_refused_at_its_step_or_admitted' (19543786) panicked at crates/core/tests/gate6_load.rs:284:13:
+chat of 40 calls under 196608: Report { outcome: "limit", docs: 0, visited: 0, budget: 196608, reserved_peak: 168476, phase: 2 } Seen { loads: 1, peak: 30329, over: 16196, over_phase: 1, reserved: 168476 }
+test each_budget_is_refused_at_its_step_or_admitted ... FAILED
+limit default: 2 loads seen, loaded 2, refused 0 (limit) 0 (doubt); held at most 607690, reserved at most 742610, over 16196 (phase open)
+
+thread 'the_writer_loads_inside_their_reservation' (19544842) panicked at crates/core/tests/gate6_load.rs:375:9:
+limit default: a load held 16196 bytes over its reservation (phase open)
+test the_writer_loads_inside_their_reservation ... FAILED
+
+failures:
+
+failures:
+    a_load_never_holds_more_than_it_reserved
+    a_packed_read_is_reserved_before_it_is_made
+    each_budget_is_refused_at_its_step_or_admitted
+    the_writer_loads_inside_their_reservation
+
+test result: FAILED. 3 passed; 4 failed; 1 ignored; 0 measured; 0 filtered out; finished in 55.31s
+
+error: test failed, to rerun pass `-p magpiedb --test gate6_load`
+error: 1 target failed:
+    `-p magpiedb --test gate6_load`

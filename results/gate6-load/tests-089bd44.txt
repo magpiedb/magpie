@@ -1,0 +1,114 @@
+    Finished `release` profile [optimized] target(s) in 1.06s
+     Running unittests src/lib.rs (/tmp/g6l-target/release/deps/magpiedb-72d4641add180dc1)
+
+running 19 tests
+test load::bytes::tests::a_sub_is_inside_its_parent_and_all_or_nothing ... ok
+test load::preflight::tests::a_walk_gives_the_text_values_tantivy_gives ... ok
+30 columns checked, 4 blockwise
+zstd: 1500 documents, 4 layers
+400,000 spans: 30 columns checked, an optional index of 7 blocks
+test load::preflight::tests::a_column_allocates_no_more_than_its_bound ... ok
+test load::preflight::tests::vints_read_as_tantivy_writes_them ... ok
+test packed::tests::a_file_made_again_with_the_same_name_is_read_again ... ok
+test packed::tests::a_file_of_another_level_is_read_alike ... ok
+test packed::tests::a_logical_length_longer_than_the_blocks_is_an_error ... ok
+test packed::tests::a_merge_keeps_nothing_in_the_cache ... ok
+test packed::tests::a_raw_block_changed_after_a_read_is_an_error ... ok
+test packed::tests::a_short_read_is_an_error_not_a_panic ... ok
+test packed::tests::a_write_after_the_end_fails ... ok
+test packed::tests::every_damage_is_refused ... ok
+test packed::tests::every_range_of_every_size_comes_back ... ok
+test packed::tests::only_postings_and_positions_are_packed ... ok
+test packed::tests::the_cache_keeps_its_budget ... ok
+lz4: 1500 documents, 4 layers
+test load::preflight::tests::the_block_of_a_document_is_the_one_tantivy_unpacks ... ok
+255 spans in 3 hours, 20 tags: held 512915, charged 514919, peak 1465463, counted 2237630, a read 481629
+big: refused after 9 documents, 33982 bytes at its peak
+chat: refused after 1 documents, 33874 bytes at its peak
+test store::tests::a_refused_load_stops_at_its_limit ... ok
+257 spans in 3 hours, 20 tags: held 976792, charged 978844, peak 1473765, counted 2248347, a read 485253
+3000 spans in 5 hours, 20 tags: held 11998005, charged 11999589, peak 17169782, counted 21947236, a read 5237546
+16 spans in 1 hours, 0 tags: held 17506, charged 19366, peak 47493, counted 743910, a read 32434
+15 spans in 2 hours, 7 tags: held 22747, charged 24943, peak 66965, counted 763026, a read 38857
+test store::tests::a_load_holds_no_more_than_it_charges ... ok
+253 spans more, copies of "", limit 18446744073709551615: the load held 129416, its publication 11198 more at its peak, counted 159721 for publication (919270 at most), charged 118100
+253 spans more, copies of "", limit 919270: the load held 129416, its publication 11198 more at its peak, counted 159721 for publication (919270 at most), charged 118100
+254 spans more, copies of "", limit 18446744073709551615: the load held 129813, its publication 16630 more at its peak, counted 160118 for publication (919545 at most), charged 137098
+254 spans more, copies of "", limit 919545: the load held 129813, its publication 16630 more at its peak, counted 160118 for publication (919545 at most), charged 137098
+test store::tests::copies_on_a_pick_stay_inside_the_count ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 105 filtered out; finished in 17.57s
+
+     Running tests/gate6_load.rs (/tmp/g6l-target/release/deps/gate6_load-119744b738cf5e65)
+
+running 7 tests
+another trace's name of     8192 bytes, budget    716800: limit  docs  0 phase 2 | held at most     13125, reserved at most    607874, over       0
+another trace's name of     8192 bytes, budget  33554432: loaded docs  6 phase 5 | held at most     46282, reserved at most    735438, over       0
+another trace's name of    65536 bytes, budget    716800: limit  docs  0 phase 2 | held at most     13125, reserved at most    607874, over       0
+another trace's name of    65536 bytes, budget  33554432: loaded docs  6 phase 5 | held at most    103627, reserved at most    735438, over       0
+another trace's name of  1048576 bytes, budget    716800: limit  docs  0 phase 2 | held at most     13125, reserved at most    607874, over       0
+another trace's name of  1048576 bytes, budget  33554432: loaded docs  6 phase 5 | held at most   1086667, reserved at most   1674444, over       0
+another trace's name of  4194304 bytes, budget    716800: limit  docs  0 phase 2 | held at most     13125, reserved at most    607874, over       0
+another trace's name of  4194304 bytes, budget  33554432: loaded docs  6 phase 5 | held at most   4232396, reserved at most   4820173, over       0
+another trace's span_id of     8192 bytes, budget    716800: limit  docs  0 phase 2 | held at most     13125, reserved at most    607874, over       0
+another trace's span_id of     8192 bytes, budget  33554432: loaded docs  6 phase 5 | held at most     46281, reserved at most    735438, over       0
+another trace's span_id of    65536 bytes, budget    716800: limit  docs  0 phase 2 | held at most     13125, reserved at most    607874, over       0
+another trace's span_id of    65536 bytes, budget  33554432: loaded docs  6 phase 5 | held at most    103626, reserved at most    735438, over       0
+another trace's span_id of  1048576 bytes, budget    716800: limit  docs  0 phase 2 | held at most     13125, reserved at most    607874, over       0
+another trace's span_id of  1048576 bytes, budget  33554432: loaded docs  6 phase 5 | held at most   1086666, reserved at most   1674443, over       0
+another trace's span_id of  4194304 bytes, budget    716800: limit  docs  0 phase 2 | held at most     13125, reserved at most    607874, over       0
+another trace's span_id of  4194304 bytes, budget  33554432: loaded docs  6 phase 5 | held at most   4232395, reserved at most   4820172, over       0
+another trace's tag of     8192 bytes, budget    716800: limit  docs  0 phase 2 | held at most     13093, reserved at most    607794, over       0
+another trace's tag of     8192 bytes, budget  33554432: loaded docs  6 phase 5 | held at most     46262, reserved at most    735358, over       0
+another trace's tag of    65536 bytes, budget    716800: limit  docs  0 phase 2 | held at most     13093, reserved at most    607794, over       0
+another trace's tag of    65536 bytes, budget  33554432: loaded docs  6 phase 5 | held at most    103607, reserved at most    735358, over       0
+another trace's tag of  1048576 bytes, budget    716800: limit  docs  0 phase 2 | held at most     13093, reserved at most    607794, over       0
+another trace's tag of  1048576 bytes, budget  33554432: loaded docs  6 phase 5 | held at most   1086647, reserved at most   1674376, over       0
+another trace's tag of  4194304 bytes, budget    716800: limit  docs  0 phase 2 | held at most     13093, reserved at most    607794, over       0
+another trace's tag of  4194304 bytes, budget  33554432: loaded docs  6 phase 5 | held at most   4232376, reserved at most   4820105, over       0
+test a_long_string_of_another_trace_stays_inside_the_reservation ... ok
+chat of 40 calls    1 segments, budget     16384: limit  docs read   0, held at most         0, reserved at most         0, over         0 (phase -)
+chat of 40 calls    1 segments, budget     65536: limit  docs read   0, held at most         0, reserved at most         0, over         0 (phase -)
+chat of 40 calls    1 segments, budget    262144: limit  docs read   0, held at most         0, reserved at most         0, over         0 (phase -)
+chat of 40 calls    1 segments, budget   1048576: loaded docs read  40, held at most    459297, reserved at most   1031438, over         0 (phase -)
+chat of 40 calls    1 segments, budget   4194304: loaded docs read  40, held at most    459297, reserved at most   1031438, over         0 (phase -)
+chat of 40 calls    1 segments, budget  33554432: loaded docs read  40, held at most    459297, reserved at most   1031438, over         0 (phase -)
+40 texts of 200 KB  1 segments, budget     16384: limit  docs read   0, held at most         0, reserved at most         0, over         0 (phase -)
+40 texts of 200 KB  1 segments, budget     65536: limit  docs read   0, held at most         0, reserved at most         0, over         0 (phase -)
+40 texts of 200 KB  1 segments, budget    262144: limit  docs read   0, held at most         0, reserved at most         0, over         0 (phase -)
+40 texts of 200 KB  1 segments, budget   1048576: limit  docs read   0, held at most     41861, reserved at most   1030787, over         0 (phase -)
+40 texts of 200 KB  1 segments, budget   4194304: loaded docs read  40, held at most   3563563, reserved at most   4142103, over         0 (phase -)
+40 texts of 200 KB  1 segments, budget  33554432: loaded docs read  40, held at most   3563563, reserved at most   4142103, over         0 (phase -)
+one big text        1 segments, budget     16384: limit  docs read   0, held at most         0, reserved at most         0, over         0 (phase -)
+one big text        1 segments, budget     65536: limit  docs read   0, held at most         0, reserved at most         0, over         0 (phase -)
+one big text        1 segments, budget    262144: limit  docs read   0, held at most         0, reserved at most         0, over         0 (phase -)
+one big text        1 segments, budget   1048576: limit  docs read   0, held at most     29728, reserved at most    745831, over         0 (phase -)
+one big text        1 segments, budget   4194304: loaded docs read   2, held at most    526213, reserved at most   1114772, over         0 (phase -)
+one big text        1 segments, budget  33554432: loaded docs read   2, held at most    526213, reserved at most   1114772, over         0 (phase -)
+12 commits          5 segments, budget     16384: limit  docs read   0, held at most         0, reserved at most         0, over         0 (phase -)
+12 commits          5 segments, budget     65536: limit  docs read   0, held at most         0, reserved at most         0, over         0 (phase -)
+12 commits          5 segments, budget    262144: limit  docs read   0, held at most         0, reserved at most         0, over         0 (phase -)
+12 commits          5 segments, budget   1048576: limit  docs read   0, held at most     77223, reserved at most   1047503, over         0 (phase -)
+12 commits          5 segments, budget   4194304: loaded docs read  24, held at most    151442, reserved at most   1084952, over         0 (phase -)
+12 commits          5 segments, budget  33554432: loaded docs read  24, held at most    151442, reserved at most   1084952, over         0 (phase -)
+test a_load_never_holds_more_than_it_reserved ... ok
+449792 spans of t in 8 segments, budget     65536: limit  visited      0 phase 1 | held at most         0, reserved at most         0, over       0 (phase -) | packed blocks unpacked 0, reads put together 0
+449792 spans of t in 8 segments, budget    262144: limit  visited      0 phase 1 | held at most         0, reserved at most         0, over       0 (phase -) | packed blocks unpacked 0, reads put together 0
+449792 spans of t in 8 segments, budget   1048576: limit  visited      0 phase 1 | held at most     63967, reserved at most   1016887, over       0 (phase -) | packed blocks unpacked 2, reads put together 0
+449792 spans of t in 8 segments, budget  33554432: limit  visited  76307 phase 2 | held at most    392682, reserved at most  33554076, over       0 (phase -) | packed blocks unpacked 8, reads put together 1
+test a_packed_read_is_reserved_before_it_is_made ... ok
+3 loads (loaded 3): W holds 51036 (peak 774920), the reload sublimit 0 (peak 740920)
+test a_published_load_leaves_the_sublimit_for_w ... ok
+a tag of 64 KiB: Report { outcome: "limit", docs: 0, visited: 4, budget: 33554432, reserved_peak: 729222, phase: 2 }; held 0 over its reservation
+test a_string_over_its_limit_refuses_the_load ... ok
+chat of 40 calls: refused up to phase 4, admitted at 1031438 bytes
+40 texts of 200 KB: refused up to phase 4, admitted at 4142103 bytes
+one big text: refused up to phase 4, admitted at 1114772 bytes
+12 commits: refused up to phase 2, admitted at 1084952 bytes
+test each_budget_is_refused_at_its_step_or_admitted ... ok
+limit default: 2 loads seen, loaded 2, refused 0 (limit) 0 (doubt); held at most 607690, reserved at most 1182982, over 0 (phase open)
+limit 512 KiB: 2 loads seen, loaded 0, refused 2 (limit) 0 (doubt); held at most 20180, reserved at most 409528, over 0 (phase open)
+test the_writer_loads_inside_their_reservation ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 85.79s
+

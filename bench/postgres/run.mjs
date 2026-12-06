@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { pipeline } from 'node:stream/promises';
-import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, exitOnWrong } from '../fair.mjs';
+import { resultFile, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, exitOnWrong, dockerSyncNote, dockerMountWord } from '../fair.mjs';
 import { diskFields, variantPaths } from '../fair-disk.mjs';
 import { pgPlan, pgAfterQueries } from './disk.mjs';
 
@@ -169,7 +169,7 @@ const file = resultFile(`postgres-${variant}-${profile}.json`);
 fs.writeFileSync(file, JSON.stringify({
   engine: 'postgres', variant, profile, version,
   settings: `Docker ${process.env.IMAGE} image, fresh container per run in the server lane of bench/lane.sh (SERVER_MEM=${process.env.SERVER_MEM}, SERVER_CPUS=${process.env.SERVER_CPUS}, swap off; ` +
-    'the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from a fresh run root bench/postgres/.data/run-XXXXXXXX/store (bench/lane.sh) (Docker Desktop virtiofs). ' +
+    'the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from a fresh run root bench/postgres/.data/run-XXXXXXXX/store (bench/lane.sh) ' + dockerMountWord() + '. ' +
     `Non-default: ${conf.map(x => `${x.name}=${x.v}`).join(', ')} ` +
     '(shared_buffers = 1/4 and effective_cache_size = 3/4 of the lane memory; maintenance_work_mem 1GB: faster GIN/B-tree builds; work_mem 64MB: sorts in RAM; max_wal_size 8GB: no forced checkpoints during COPY). ' +
     `Load: COPY FROM STDIN (text format) via pg-copy-streams, then B-tree spans(traceId), spans(userId, startedAt), spans(spanType, startedAt), ` +
@@ -186,7 +186,7 @@ fs.writeFileSync(file, JSON.stringify({
     durability: 'disk-synced',
     durability_note: `fsync=${dur.fsync}, synchronous_commit=${dur.sc}, full_page_writes=${dur.fpw}, wal_sync_method=${dur.wsm} (defaults): a commit returns after its WAL is flushed with ${dur.wsm} ` +
       '(https://www.postgresql.org/docs/18/runtime-config-wal.html, https://www.postgresql.org/docs/18/wal-reliability.html). The load is one COPY = one commit. ' +
-      'In Docker the fsync is the one of the Linux VM of Docker Desktop on a virtiofs bind mount: whether it reaches the Mac disk as F_FULLFSYNC was not checked.',
+      '' + dockerSyncNote() + '.',
     caches_off: 'PostgreSQL core has no answer or intermediate-result cache (https://www.postgresql.org/docs/18/runtime-config-resource.html: shared_buffers is a page cache). Nothing to turn off; shared_buffers and the OS page cache stay warm.',
     caches_checked,
     disk: diskFields([ing.snap, afterQueries], { bytes: ing.disk,

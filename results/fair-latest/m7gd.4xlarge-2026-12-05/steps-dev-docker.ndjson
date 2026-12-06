@@ -1,0 +1,12 @@
+{"step":"greptimedb:fulltext-sync","harness":"greptimedb","variant":"fulltext-sync","run_id":"fair-dev-docker-20261205T125258-151213-8cc262e5","gate":{"load":1.94,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":6.552,"started_at":"2026-12-05T12:53:29.017Z","left_behind":0}
+{"step":"containers:greptimedb:fulltext-sync","run_id":"fair-dev-docker-20261205T125258-151213-8cc262e5","code":"OK"}
+{"step":"root:greptimedb:fulltext-sync","run_id":"fair-dev-docker-20261205T125258-151213-8cc262e5","code":"OK"}
+{"step":"greptimedb:fulltext","harness":"greptimedb","variant":"fulltext","run_id":"fair-dev-docker-20261205T125258-151213-8cc262e5","gate":{"load":1.87,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":6.364,"started_at":"2026-12-05T12:53:35.764Z","left_behind":0}
+{"step":"containers:greptimedb:fulltext","run_id":"fair-dev-docker-20261205T125258-151213-8cc262e5","code":"OK"}
+{"step":"root:greptimedb:fulltext","run_id":"fair-dev-docker-20261205T125258-151213-8cc262e5","code":"OK"}
+{"step":"postgres:gin","harness":"postgres","variant":"gin","run_id":"fair-dev-docker-20261205T125258-151213-8cc262e5","gate":{"load":1.88,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":6.008,"started_at":"2026-12-05T12:53:42.323Z","left_behind":0}
+{"step":"containers:postgres:gin","run_id":"fair-dev-docker-20261205T125258-151213-8cc262e5","code":"OK"}
+{"step":"root:postgres:gin","run_id":"fair-dev-docker-20261205T125258-151213-8cc262e5","code":"OK"}
+{"step":"postgres:gin-stored","harness":"postgres","variant":"gin-stored","run_id":"fair-dev-docker-20261205T125258-151213-8cc262e5","gate":{"load":1.74,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":5.125,"started_at":"2026-12-05T12:53:48.537Z","left_behind":0}
+{"step":"containers:postgres:gin-stored","run_id":"fair-dev-docker-20261205T125258-151213-8cc262e5","code":"OK"}
+{"step":"root:postgres:gin-stored","run_id":"fair-dev-docker-20261205T125258-151213-8cc262e5","code":"OK"}

@@ -79,7 +79,7 @@ pub fn run(cli: &Cli, follow: Option<&Path>, pid: Option<i32>, load_out: Option<
 
     // The first open after the stop, as the writer: the write log is applied.
     let t = Instant::now();
-    let w = Store::open(&dir, Options::default()).map_err(|e| format!("open as writer after the stop: {e}"))?;
+    let w = Store::open(&dir, Options { pieces: crate::pieces(), ..Options::default() }).map_err(|e| format!("open as writer after the stop: {e}"))?;
     let (k, k_traces) = (w.span_count(), w.trace_count());
     let open_ms = ms(t);
     let t = Instant::now();

@@ -1,0 +1,4 @@
+unchanged: pass
+g16 the word cache keeps a record of a piece that was refused halfway (its words so far) caught by {'writer': ['a_refusal_inside_the_words_of_one_batch']}
+put back: the scratch copy is its commit again
+exit=0

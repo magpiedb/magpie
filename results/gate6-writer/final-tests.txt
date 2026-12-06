@@ -1,0 +1,51 @@
+warning: field `publish` is never read
+  --> crates/core/src/load.rs:95:9
+   |
+83 | pub(crate) struct Loaded {
+   |                   ------ field in this struct
+...
+95 |     pub publish: usize,
+   |         ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (lib) generated 1 warning
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+    Finished `release` profile [optimized] target(s) in 2.47s
+     Running tests/gate6_alloc.rs (/tmp/g6w-target/release/deps/gate6_alloc-6d5ee106c6485cd6)
+
+running 5 tests
+test a_refused_growth_changes_nothing ... ok
+test full_growth_is_charged_before_it_is_made ... growth: high water 10715136 bytes, granted 65, recorder Seen { live: 1615913, peak: 12298297, ph_live: [1615913, 0, 0, 0, 0, 0, 0, 0], ph_peak: [1615913, 0, 0, 0, 0, 0, 0, 10682384], over: [-9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, 0], allocs: [0, 0, 0, 0, 0, 0, 0, 65], biggest: [0, 0, 0, 0, 0, 0, 0, 5373960], th_live: [1615913, 0, 0], th_peak: [12298297, 0, 0] }
+ok
+test racing_admissions_stay_inside_every_limit ... ok
+test the_bytes_of_a_table_are_an_upper_bound ... ok
+test the_final_holder_gives_the_bytes_back ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/gate6_writer.rs (/tmp/g6w-target/release/deps/gate6_writer-e89dae9d37b18786)
+
+running 11 tests
+test a_kept_text_keeps_the_seam_between_two_texts ... a kept seam: texts kept 1, invariants saw [2, 1, 3, 2, 2, 4, 1, 1, 0, 0]
+ok
+test a_refusal_inside_the_words_of_one_batch ... the word cache is asked 81 times in the batch; the counts over all runs: [0, 0, 72, 0, 35, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+ok
+test a_refused_trial_is_a_changed_text ... refused trials: notes [0, 0, 2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], piece counts [6, 0, 0, 0, 0, 10, 14260, 2, 0]
+ok
+test a_tiny_budget_holds_and_answers_the_same ... tiny: W high 227392 of 229376, words high 49120, notes [0, 0, 3, 0, 17, 0, 21, 12, 173120, 0, 0, 0, 0, 0, 0, 0], refusals [0, 0, 2, 0, 0, 21, 0], recorder over -2288 peak 168384
+ok
+test f69_an_error_keeps_no_cache ... after the error the writer thread holds 3.5 MB more than before the write (at its most 14.2 MB)
+ok
+test f69_many_pieces_with_few_words ... ignored, heavy: 2 x 240 MB of text; run with --ignored
+test f69_one_text_of_five_million_words ... ignored, heavy: 2 x 60 MB of text with 5 million words; run with --ignored
+test pressure_at_every_reserve_point ... the workload asks W 2102 times; refusals at 62 places, once and from there on
+the counts of the budget over all runs: [110, 2744, 13, 4, 5, 13, 443, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+ok
+test real_compare ... ignored, GATE6_REAL_COMPARE=<store on>:<store off>:<sample>:<result>
+test real_load ... ignored, a real load: GATE6_REAL=<data>:<on|off>:<store>:<result>
+test seams_everywhere_and_a_long_word_are_charged_first ... seams: invariants saw [4, 2, 53, 48, 48, 62, 1, 1, 0, 45]; W high 1398144 late 0, words high 1361104; over -2288
+ok
+
+test result: ok. 7 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 92.73s
+

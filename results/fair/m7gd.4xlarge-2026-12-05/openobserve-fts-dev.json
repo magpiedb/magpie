@@ -1,0 +1,330 @@
+{
+ "engine": "openobserve",
+ "variant": "fts",
+ "profile": "dev",
+ "version": "v1.2.0",
+ "settings": "Docker public.ecr.aws/zinclabs/openobserve:v1.2.0@sha256:896361d533cac56ef346d940b1ddd6664e04d5f9606bd80b4a2e28069a33020e (OPENOBSERVE_IMAGE overrides; the doc and source links are for the pin v1.2.0), new container per run, server lane SERVER_MEM=6g SERVER_CPUS=8 (bench/lane.sh: --memory = --memory-swap, --cpus; what Docker applied is in runtime.container; before ANU-70: --memory 4g), single node, local disk mode (no object storage), ZO_DATA_DIR bind-mounted from a fresh run root bench/openobserve/.data/run-XXXXXXXX/store (bench/lane.sh). Non-default env: ZO_INGEST_ALLOWED_UPTO=100000 and ZO_INGEST_ALLOWED_IN_FUTURE=100000 (hours; default accepts only the last 5 h / next 24 h, spans are Oct-Nov 2026); ZO_MAX_FILE_RETENTION_TIME=10 (s; default 600 keeps rows in WAL up to 10 min before parquet + index are written, 10 shortens the flush wait; smaller files may mean more file and index overhead until compaction; kept as before ANU-70: the default is a named variant for later). ZO_WAL_FSYNC_DISABLED=false (default true = no fsync); ZO_RESULT_CACHE_ENABLED=false; ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED=false (the v1.2.0 default, set explicitly); ZO_FEATURE_QUERY_STREAMING_AGGS=false (default true). Env names and defaults: src/config/src/config.rs at tag v1.2.0 (https://raw.githubusercontent.com/openobserve/openobserve/v1.2.0/src/config/src/config.rs). Defaults kept: ZO_ENABLE_INVERTED_INDEX=true, ZO_PAYLOAD_LIMIT=200MB, ZO_FEATURE_QUERY_REMOVE_FILTER_WITH_INDEX=true (the index answer of match_all is final, no raw recheck), ZO_INVERTED_INDEX_MIN_TOKEN_LENGTH=2 / MAX=64 (bytes; the code takes max(env, 2), so a one-letter word is never indexed and cannot be made so: no needle here is one letter). Tokenizer (src/config/src/tantivy/tokenizer/o2_tokenizer.rs at v1.2.0): split on every non-ASCII-alphanumeric character, lowercase, no stop words, no stemmer; camelCase words also give their parts at ingest. Stream \"spans\" (logs): full_text_search_keys=[input,output] (tantivy inverted index, .ttv files), index_fields=[traceid,userid,spantype,model,spanid]. _timestamp = startedAt*1000 (us); startedAt kept as a field. Field names are lowercased by the server; null fields (error, model, parentSpanId) are dropped, so error IS NOT NULL works. Ingest: POST /api/default/_json in ~8 MB batches, one writer; ingest_seconds ends when the readiness wait ends: all rows queryable, the WAL dir empty (parquet + .ttv written) and the file count unchanged for 30 s (2 s polls); the whole wait is in the time, the 30 s of quiet that prove it too (before ANU-70 the time stopped at an earlier moment and left those 30 s out). Files: 135 parquet, 135 .ttv index. disk_bytes (legacy) = du of stream/ + wal/ + db/ (excludes the GeoIP db and the caches). The disk inventory after the load waited 0.003 s (outside every timer) for stream stats that count every span (its L is their proxy). Word = match_all('w'): the AND of whole lowercase tokens over input+output in the inverted index (src/search/src/index/condition.rs at v1.2.0); a file where the index matches over 35% of rows is read without it, and then match_all is a case-insensitive substring check: same rows for these needles, which never sit inside another word. Phrase: no phrase operator, so Q3 = match_all(phrase) AND (str_match(input, phrase) OR str_match(output, phrase)): the three words anywhere, then a literal case-sensitive substring of the raw field; the DECOY order does not match. It is exact against the truth, which counts substrings per span too; it is not a token phrase query. Quirk: ORDER BY startedat is wrong unless startedat is also in the SELECT list (sorted by spanid instead), so Q2/Q5/Q7 select it too. Q7: SQL IN-subqueries on traceid. Queries via POST /api/default/_search with start_time/end_time covering all data; run after a container restart; cold_ms: OS file cache may be warm.",
+ "ingest_seconds": 60.968100957000004,
+ "ingest_spans_per_sec": 22,
+ "raw_bytes": 3147583,
+ "durability": "disk-synced",
+ "durability_note": "ZO_WAL_FSYNC_DISABLED=false: the WAL writer calls sync_data after each write (src/wal/src/writer.rs at v1.2.0), and the logs ingest awaits that write before it returns (src/core/src/logs/mod.rs); that the HTTP answer comes after it was read in the code, not tested. Docker runs natively on this Linux host: the fsync of the container is the host kernel's, on a bind mount of a folder of the machine's local disk; Linux has no F_FULLFSYNC (fsync is its strongest sync call).",
+ "caches_off": "ZO_RESULT_CACHE_ENABLED=false (query result cache) and ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED=false (tantivy result cache; turned off by its switch, not by a 0 limit, which the code replaces with 10000: config.rs at v1.2.0). ZO_FEATURE_QUERY_STREAMING_AGGS=false (an aggregation cache, default true; used only for requests with streaming_output, src/search/src/datafusion/optimizer/context.rs, which this harness does not send: off so no request shape can use it). Kept on: OS file cache, index footer and file stat caches (index structures, not answers).",
+ "caches_checked": {
+  "server": {
+   "streaming_aggregation_enabled": null,
+   "build_type": "opensource",
+   "version": "v1.2.0",
+   "commit_hash": "511456cd4a3169fc131b18ff3d8f59206df0ec5a",
+   "why_null": "an open-source build has no such field (enterprise only at v1.2.0): the counters and the container env are the evidence"
+  },
+  "counters_before_queries": {
+   "result_cache_items": 0,
+   "aggregation_cache_items": 0,
+   "inverted_index_result_cache_files": 0
+  },
+  "container_env": {
+   "ZO_RESULT_CACHE_ENABLED": "false",
+   "ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED": "false",
+   "ZO_FEATURE_QUERY_STREAMING_AGGS": "false"
+  },
+  "note": "v1.2.0 has no endpoint that returns ZO_RESULT_CACHE_ENABLED or ZO_INVERTED_INDEX_RESULT_CACHE_ENABLED; container_env is the env Docker gave the container (docker inspect), not a value read from the server. The cache counters of GET /node/status were 0 before the queries and after them.",
+  "counters_after_queries": {
+   "result_cache_items": 0,
+   "aggregation_cache_items": 0,
+   "inverted_index_result_cache_files": 0
+  }
+ },
+ "disk_contract": "fair-disk-4",
+ "disk_inventory": {
+  "contract": "fair-disk-4",
+  "headline_phase": "at-rest",
+  "snapshots": [
+   {
+    "phase": "at-rest",
+    "at": "2026-12-05T12:30:37.278Z",
+    "roots": [
+     "bench/openobserve/.data/run-OxvVwsCy/store"
+    ],
+    "boundary": "one root: the store of this variant = ZO_DATA_DIR /data (wal/, stream/, db/, cache/, tmp/, mmdb/). Outside on purpose: the server logs, which go to stdout (ZO_LOG_FILE_DIR empty, config.rs at v1.2.0), and the image.",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+     "load_process": "exited",
+     "load_pid": 126048,
+     "server": "stopped",
+     "container": "589b1922db5587d4edd35f936eb624a115417259b3ca2d3de02f992df5045246",
+     "shutdown": {
+      "running_before_stop": true,
+      "exit_code": 0,
+      "oom_killed": false,
+      "error": "",
+      "stop_ms": 602,
+      "stop_timeout_s": 300
+     }
+    },
+    "folder_file_bytes": {
+     "bytes": 875420065,
+     "files": 277,
+     "dirs": 355,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 7040576,
+       "files": 3
+      },
+      "other": {
+       "bytes": 59441609,
+       "files": 2
+      },
+      "data": {
+       "bytes": 3631512,
+       "files": 270
+      },
+      "wal": {
+       "bytes": 805306368,
+       "files": 2
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 70791168,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": 3631512,
+     "exact": false,
+     "method": "PROXY: stream stats compressed_size + index_size + mindex_size (GET /api/default/streams/spans/schema, MiB * 1048576): the file_list sizes of the stream, not stat'ed files",
+     "cross_check": {
+      "doc_num": 1331,
+      "file_num": 135,
+      "storage_size_mib": 3.0366153717041016,
+      "compressed_size_mib": 1.4747190475463867,
+      "index_size_mib": 1.988560676574707,
+      "mindex_size_mib": 0
+     }
+    }
+   },
+   {
+    "phase": "after-queries",
+    "at": "2026-12-05T12:30:46.375Z",
+    "roots": [
+     "bench/openobserve/.data/run-OxvVwsCy/store"
+    ],
+    "boundary": "one root: the store of this variant = ZO_DATA_DIR /data (wal/, stream/, db/, cache/, tmp/, mmdb/). Outside on purpose: the server logs, which go to stdout (ZO_LOG_FILE_DIR empty, config.rs at v1.2.0), and the image.",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "folder_file_bytes": {
+     "bytes": 70123525,
+     "files": 276,
+     "dirs": 364,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 7040576,
+       "files": 3
+      },
+      "other": {
+       "bytes": 59441609,
+       "files": 2
+      },
+      "data": {
+       "bytes": 3631512,
+       "files": 270
+      },
+      "wal": {
+       "bytes": 9828,
+       "files": 1
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 70787072,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured after the queries"
+    }
+   }
+  ]
+ },
+ "disk_bytes": 11399168,
+ "disk_bytes_legacy": "LEGACY, not comparable between engines: du -sk (allocated KiB x 1024) on the Linux host of stream/ + wal/ + db/ after the load settled: not the caches, tmp/ or the GeoIP data",
+ "fair_run": {
+  "run_id": "fair-dev-docker-20261205T122516-109168-e195dddd",
+  "config_sha256": "4d15df776b6ab2b38dda4d06c3e3037465366b70f8f96480e302d072e20e4995"
+ },
+ "runtime": {
+  "node": "24.11.0",
+  "host": "linux arm64",
+  "container": {
+   "id": "589b1922db5587d4edd35f936eb624a115417259b3ca2d3de02f992df5045246",
+   "name": "suspicious_mcnulty",
+   "image_ref": "public.ecr.aws/zinclabs/openobserve:v1.2.0@sha256:896361d533cac56ef346d940b1ddd6664e04d5f9606bd80b4a2e28069a33020e",
+   "image_id": "sha256:3cadf9b0b3164660eb912b460dd4879914a31ed9bc0fd0b8c5f91bb66629f551",
+   "repo_digests": [
+    "public.ecr.aws/zinclabs/openobserve@sha256:896361d533cac56ef346d940b1ddd6664e04d5f9606bd80b4a2e28069a33020e"
+   ],
+   "platform": "linux/arm64",
+   "memory_bytes": 6442450944,
+   "memory_swap_bytes": 6442450944,
+   "nano_cpus": 8000000000,
+   "lane": {
+    "server_mem": "6g",
+    "server_cpus": "8",
+    "run": "fair-dev-docker-20261205T122516-109168-e195dddd"
+   },
+   "docker_vm": {
+    "id": "d67927bf-954d-450b-ab9f-1190202b19e2",
+    "host": "unix:///var/run/docker.sock",
+    "ncpu": 16,
+    "mem_total_bytes": 66198306816,
+    "server_version": "25.0.18",
+    "os": "Amazon Linux 2023.12.20261204"
+   }
+  }
+ },
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 30.78,
+   "warm_ms": [
+    20.561,
+    19.677,
+    19.837,
+    19.157,
+    19.747,
+    19.436,
+    18.896
+   ],
+   "note": "count=23"
+  },
+  "Q2": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 58.97,
+   "warm_ms": [
+    48.578,
+    50.479,
+    49.746,
+    51.105,
+    48.691,
+    54.211,
+    51.059
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 89.203,
+   "warm_ms": [
+    29.285,
+    28.624,
+    29.049,
+    28.78,
+    28.782,
+    29.482,
+    28.36
+   ],
+   "note": "count=29; match_all = AND of the 3 whole words (any order), then str_match = literal case-sensitive substring of the raw input/output: exact for this data (truth counts substrings too), not a token phrase query"
+  },
+  "Q4": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 21.573,
+   "warm_ms": [
+    20.89,
+    20.711,
+    21.06,
+    21.107,
+    21.141,
+    21.149,
+    21.076
+   ],
+   "note": "payload_chars=325045"
+  },
+  "Q5": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 21.612,
+   "warm_ms": [
+    20.724,
+    20.935,
+    21.158,
+    21.096,
+    21.117,
+    21.226,
+    21.559
+   ],
+   "note": "rows=1"
+  },
+  "Q6": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 32.814,
+   "warm_ms": [
+    21.944,
+    20.918,
+    21.426,
+    22.704,
+    21.181,
+    23.713,
+    22.2
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 152.869,
+   "warm_ms": [
+    131.747,
+    124.808,
+    133.698,
+    131.332,
+    134.799,
+    130.517,
+    134.189
+   ],
+   "note": "count=1"
+  },
+  "Q8": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 43.795,
+   "warm_ms": [
+    35.609,
+    35.678,
+    35.9,
+    35.003,
+    35.623,
+    36.076,
+    35.242
+   ],
+   "note": "count=41"
+  }
+ }
+}

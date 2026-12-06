@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 pub fn run(dir: &Path, every: u64, rebuild: bool) -> Result<Value, String> {
     let e = |e: Error| e.to_string();
     testing::DIRTY.set(rebuild as u64);
-    let st = Store::open(dir, Options { commit_interval: None, durability: Durability::None, ..Options::default() }).map_err(e)?;
+    let st = Store::open(dir, Options { commit_interval: None, durability: Durability::None, pieces: crate::pieces(), ..Options::default() }).map_err(e)?;
     testing::DIRTY.set(0);
     let before = crate::segments::run(&st)?;
     // One trace in `every`, oldest first.

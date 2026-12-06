@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DISK_CONTRACT, STOP_SECONDS, atRest } from './fair-disk.mjs';
 import { GATE_DEFAULTS } from './fair-quiet.mjs';
+import { machine as hostMachine, power as hostPower } from './fair-host.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 export const QUERY_IDS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8'];
@@ -31,7 +32,7 @@ const INPUTS = ['spans.ndjson', 'truth.json', 'q4-ref.ndjson', 'extra.ndjson', '
 const SKIP = new Set(['.data', 'index', 'target', '.venv', 'node_modules', '__pycache__']);
 const HARNESSES = ['magpie/run.sh', 'magpie/Cargo.toml', 'magpie/src/main.rs', 'sqlite', 'duckdb', 'tantivy', 'lancedb', 'chdb', 'clickhouse', 'quickwit',
   'greptimedb', 'postgres', 'paradedb', 'elasticsearch', 'doris', 'openobserve', 'lanes'];
-const SHARED = ['bench/fair.mjs', 'bench/fair.py', 'bench/fair-disk.mjs', 'bench/fair-step.mjs', 'bench/fair-quiet.mjs', 'bench/fair-manifest.mjs', 'bench/lane.sh',
+const SHARED = ['bench/fair.mjs', 'bench/fair.py', 'bench/fair-disk.mjs', 'bench/fair-step.mjs', 'bench/fair-quiet.mjs', 'bench/fair-host.mjs', 'bench/fair-manifest.mjs', 'bench/lane.sh',
   'bench/run-fair.sh', 'bench/q4-ref.mjs', 'bench/report.mjs', 'package.json', 'pnpm-lock.yaml', 'Cargo.lock'];
 
 const sha256File = f => {
@@ -109,14 +110,16 @@ export const begin = (profile, dir, planned, { dataDir = path.join(ROOT, 'data',
     contract: 'fair-manifest-1', profile, private: isPrivate(profile), run_id: process.env.FAIR_RUN_ID ?? null,
     part: process.env.FAIR_PART ?? null, lane: process.env.LANE ?? 'pinned', started_at: new Date().toISOString(),
     git: { commit: tryRun('git', ['-C', ROOT, 'rev-parse', 'HEAD']), dirty: (tryRun('git', ['-C', ROOT, 'status', '--porcelain']) ?? '') !== '' },
-    host: { os: `${os.type()} ${os.release()}`, arch: os.arch(), cpus: os.cpus().length, cpu_model: os.cpus()[0]?.model ?? null, mem_bytes: os.totalmem(),
-      power: (tryRun('pmset', ['-g', 'batt']) ?? '').split('\n')[0] || null, loadavg_at_start: os.loadavg() },
+    // The machine (bench/fair-host.mjs): its type (an EC2 instance type, a Mac model), the power check of the runner.
+    host: { os: `${os.type()} ${os.release()}`, platform: process.platform, arch: os.arch(), cpus: os.cpus().length, cpu_model: os.cpus()[0]?.model ?? null,
+      mem_bytes: os.totalmem(), machine: hostMachine(), power: hostPower(), loadavg_at_start: os.loadavg() },
     tools: { node: process.versions.node, sqlite_in_node: process.versions.sqlite ?? null, pnpm: tryRun('pnpm', ['-v']), rustc: tryRun('rustc', ['-V']),
       chdb_python: tryRun(path.join(ROOT, 'bench/chdb/.venv/bin/python'), ['-V']), docker: tryRun('docker', ['version', '-f', '{{.Server.Version}}']) },
     server_lane: { SERVER_MEM: process.env.SERVER_MEM ?? '6g', SERVER_CPUS: process.env.SERVER_CPUS ?? '8' }, // the defaults of bench/lane.sh
     versions,
     keep_stores: process.env.KEEP_STORES === '1',
     untimed: process.env.FAIR_UNTIMED === '1', // a check of answers only (bench/run-fair.sh): never publishable
+    pieces: process.env.FAIR_PIECES === '1', // Magpie's stores with Options::pieces (bench/run-fair.sh FAIR_PIECES=1); not the default
     heavy_wrap: process.env.FAIR_HEAVY_WRAP || null, // a command each build and step ran under (bench/run-fair.sh), e.g. a heavy-job slot
     // bench/fair-quiet.mjs: the limits of this run; a timed run with other limits than GATE_DEFAULTS is not publishable
     quiet_gate: { max_load: Number(process.env.FAIR_MAX_LOAD ?? GATE_DEFAULTS.max_load), timed_max_load: Number(process.env.FAIR_TIMED_MAX_LOAD ?? GATE_DEFAULTS.timed_max_load),
@@ -294,7 +297,9 @@ export const finish = (profile, dir, opts = {}) => {
   const steps = m.planned.map(step => {
     const [harness, variant] = step.split(':');
     const rec = byStep.get(step);
-    const file = `${harness}-${variant}-${profile}.json`;
+    // A pieces-on run (FAIR_PIECES=1, Magpie only): bench/magpie/run.sh names the file <variant>-pieces and the variant <variant>+pieces.
+    const pz = m.pieces === true && harness === 'magpie';
+    const file = `${harness}-${variant}${pz ? '-pieces' : ''}-${profile}.json`;
     const out = { step, result_file: file, exit: rec?.exit ?? null, seconds: rec?.seconds ?? null, codes: [] };
     if (!rec) { out.codes.push('NOT_RUN'); return out; }
     if (rec.code === 'SKIPPED') { out.codes.push('SKIPPED'); return out; }
@@ -312,8 +317,10 @@ export const finish = (profile, dir, opts = {}) => {
     try { r = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { out.codes.push('BAD_RESULT_JSON'); return out; }
     out.result_sha256 = sha256File(p).sha256;
     out.statuses = Object.fromEntries(Object.entries(r.queries ?? {}).map(([k, q]) => [k, q.status ?? null]));
-    out.codes.push(...checkResult(r, harness, { profile, variant, needles, run_id: m.run_id, config_sha256: m.config_sha256,
+    out.codes.push(...checkResult(r, harness, { profile, variant: pz ? `${variant}+pieces` : variant, needles, run_id: m.run_id, config_sha256: m.config_sha256,
       raw_bytes: m.inputs?.['spans.ndjson']?.bytes, lane: m.server_lane, versions: m.versions ?? {}, truth: truthJson }));
+    // The store was built as the plan says: pieces on only in a pieces run (Magpie's result says `pieces`).
+    if (harness === 'magpie' && (r.pieces === true) !== pz) out.codes.push('PIECES_MISMATCH');
     return out;
   });
   // The inputs must be the files hashed at the start (a cheap check: size and mtime), and every input the plan needs

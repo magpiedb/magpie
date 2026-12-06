@@ -1,10 +1,10 @@
 # Search and observability engines on object storage
 
-Public sources linked below were read on 2026-11-30. Vendor numbers are claims, not our comparisons. Our runs are in `results/TABLES.md` and `docs/FINDINGS.md`.
+Public sources linked below were read on 2026-11-30. Vendor numbers are claims, not our comparisons. Our runs are in `results/TABLES-old-laptop.md` and `docs/FINDINGS.md`.
 
 ## Summary
 
-Our heavy-data comparison favors Magpie on the tested local queries and load, but Quickwit and OpenObserve use less disk. The measurements are from older Magpie code on one laptop and use synthetic text; F4 explains the network-trip advantage. No engine was compared on a cold S3 query. `docs/FINDINGS.md` F1–F6, F14 and `results/TABLES.md`.
+Our heavy-data comparison favors Magpie on the tested local queries and load, but Quickwit and OpenObserve use less disk. The measurements are from older Magpie code on one laptop and use synthetic text; F4 explains the network-trip advantage. No engine was compared on a cold S3 query. `docs/FINDINGS.md` F1–F6, F14 and `results/TABLES-old-laptop.md`.
 
 Tempo can search a named prompt attribute with a regex, but the documented path scans blocks and no token or phrase index was found. Its distributor default truncates individual attributes at 2,048 bytes. [Search](https://grafana.com/docs/tempo/latest/operations/backend_search/), [configuration](https://grafana.com/docs/tempo/latest/configuration/). LanceDB is already an embedded library with object storage. Both are serious reasons to test the actual customer workload, not only server competitors. [Tempo](https://grafana.com/docs/tempo/latest/traceql/construct-traceql-queries/), [LanceDB](https://github.com/lancedb/lancedb).
 
@@ -183,7 +183,7 @@ Read 2026-11-30. Entry prices are vendor terms, not total deployment costs.
 
 ## Comparison rows from our runs
 
-The 11-column table below fixes the missing separator column. “Win” and “loss” are **only** our heavy-data measurements. Q1–Q3 represent text; Q7 is a cross-span condition; Q6 is a sum. [TABLES.md](../../results/TABLES.md), [FINDINGS F1–F6 and F14](../FINDINGS.md). Servers pay a network trip, Magpie runs in-process; all were on one laptop with synthetic English text and default competitor settings. The Magpie table is older code. The recorded cold queries are not cold S3 queries. Product capability cells are documentation, not benchmark wins.
+The 11-column table below fixes the missing separator column. “Win” and “loss” are **only** our heavy-data measurements. Q1–Q3 represent text; Q7 is a cross-span condition; Q6 is a sum. [TABLES-old-laptop.md](../../results/TABLES-old-laptop.md), [FINDINGS F1–F6 and F14](../FINDINGS.md). Servers pay a network trip, Magpie runs in-process; all were on one laptop with synthetic English text and default competitor settings. The Magpie table is older code. The recorded cold queries are not cold S3 queries. Product capability cells are documentation, not benchmark wins.
 
 | Engine | Text | Whole trace | Sum | Load | Disk | In app | Files on S3 | Servers / replication | SQL | Maturity |
 |---|---|---|---|---|---|---|---|---|---|---|

@@ -1,0 +1,22 @@
+the unchanged code passes the run j-alloc
+the unchanged code passes the run j-alloc-whole
+the unchanged code passes the run j-g6load
+the unchanged code passes the run j-ids
+the unchanged code passes the run j-ids-owned
+the unchanged code passes the run j-scan-ways
+the unchanged code passes the run j-unit
+the unchanged code passes the run j-writer
+bug j1: CAUGHT by j-g6load: the handoff: the tables of a load stay in the reload sublimit (Stage::give does not leave it): load bug 9 and writer bug g14b on the join
+bug j2: CAUGHT by j-unit: the handoff gives the bytes back to W too: the tables of a load are not charged to W (writer bug g14 on the join)
+bug j3: CAUGHT by j-g6load: one owner of the cached facts: the lease of a published load is never given back, so W counts the facts too
+bug j4: CAUGHT by j-writer: the window of a load: it asks for 32 MiB at once, not for what it needs (a store with a small W never loads)
+bug j5: CAUGHT by j-writer: a small table counts as 16 buckets again (W counts more than twice what a small trace holds)
+bug j6: CAUGHT by j-alloc: a table of 8 to 14 entries counts as 8 buckets (W counts less than the table holds)
+bug j7: CAUGHT by j-ids: the decode of a trace id reserves no block and no zstd context (the direct path and the whole answer)
+bug j8: CAUGHT by j-ids: the whole answer MAKES the kept column of trace ids (D190's bound: it makes no kept column)
+bug j9: CAUGHT by j-ids-owned: the kept numeric columns reserve no copy on a folder whose reads allocate
+bug j10: CAUGHT by j-scan-ways: the count of the scan of a store makes a scorer: a list of the matches of the segment (the patch of step 4 as it was)
+bug j11: NOT CAUGHT: the open of the column of trace ids for the whole answer is not reserved by its preflight
+bug j12: NOT CAUGHT: the ids of the whole answer keep the reservation of the block each was decoded from (the lease is not cut to the id)
+join: 12 bugs, 10 caught, 0 did not build; the scratch copy is its commit again
+exit 0

@@ -1,0 +1,387 @@
+{
+ "engine": "paradedb",
+ "variant": "bm25",
+ "profile": "dev",
+ "version": "PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit + pg_search 0.27.1",
+ "settings": "Docker paradedb/paradedb:0.27.1-pg18@sha256:5b4acb9de782433c2c990d2285dcc66db7bf85a1f3b2bc2025ac4660408193e3 image (pg_search 0.27.1), new container per run in the server lane of bench/lane.sh (SERVER_MEM=6g, SERVER_CPUS=8, swap off; the limits Docker applied and the image digest are in runtime.container), --shm-size 1g, data bind-mounted from a fresh run root bench/paradedb/.data/run-XXXXXXXX/store (bench/lane.sh) (native Docker on Linux: a folder of the local disk). Non-default: autovacuum_worker_slots=16, cron.database_name=postgres, DateStyle=ISO, MDY, default_text_search_config=pg_catalog.english, dynamic_shared_memory_type=posix, effective_cache_size=4608MB, lc_messages=en_US.utf8, lc_monetary=en_US.utf8, lc_numeric=en_US.utf8, lc_time=en_US.utf8, listen_addresses=*, log_timezone=Etc/UTC, maintenance_work_mem=1GB, max_connections=100, max_parallel_maintenance_workers=4, max_parallel_workers=40, max_parallel_workers_per_gather=4, max_wal_size=8GB, max_worker_processes=48, min_wal_size=80MB, pg_stat_statements.track=top, shared_buffers=1536MB, shared_preload_libraries=pg_search,pg_cron,pg_stat_statements, TimeZone=Etc/UTC, work_mem=64MB (same Postgres settings as bench/postgres: shared_buffers = 1/4 and effective_cache_size = 3/4 of the lane memory, maintenance_work_mem 1GB, work_mem 64MB, max_wal_size 8GB). pg_search settings (read in the query session): paradedb.add_doc_count_to_aggs=off, paradedb.columnar_exec_column_threshold=3, paradedb.count_parallel_threshold_multiplier=96, paradedb.defer_column_fetch=auto, paradedb.defer_string_decode=auto, paradedb.disjunction_pruning=auto, paradedb.dynamic_filter_batch_size=0, paradedb.enable_aggregate_custom_scan=on, paradedb.enable_bitmap_intersection=on, paradedb.enable_bitmap_postings=on, paradedb.enable_columnar_exec=on, paradedb.enable_custom_scan=on, paradedb.enable_custom_scan_without_operator=off, paradedb.enable_fast_field_exec=on, paradedb.enable_filter_pushdown=on, paradedb.enable_heuristic_selectivity=on, paradedb.enable_join_custom_scan=on, paradedb.enable_range_partitioned_join=on, paradedb.enable_rank_join=on, paradedb.enable_segmented_topk=on, paradedb.enable_segment_pruning=on, paradedb.enable_visibility_map_shortcuts=on, paradedb.expensive_query_cost_factor=25, paradedb.explain_recursive_estimates=off, paradedb.global_enable_background_merging=on, paradedb.global_mutable_segment_rows=-1, paradedb.global_target_segment_count=0, paradedb.hash_join_filter_pushdown=auto, paradedb.hash_join_inlist_max_distinct_values=5000, paradedb.hash_join_inlist_max_size=16777216, paradedb.hash_join_single_partition_threshold=1048576, paradedb.hash_join_single_partition_threshold_rows=131072, paradedb.joinscan_force_topk_as_agg=off, paradedb.limit_fetch_multiplier=1, paradedb.max_scan_levels=3, paradedb.max_term_agg_buckets=65000, paradedb.max_term_set_size=262144, paradedb.max_topk_chunk_size=100000, paradedb.max_window_aggregate_response_bytes=1048576, paradedb.min_rows_per_worker=300000, paradedb.mpp_debug=off, paradedb.mpp_min_rows=500000, paradedb.mpp_queue_size=8MB, paradedb.mpp_trace=off, paradedb.mutable_sweep_interval=1s, paradedb.per_tuple_cost=1e+08, paradedb.planner_warnings=Warning, paradedb.rank_join_min_rows=10000, paradedb.rank_join_unscored_selectivity_threshold=0.08, paradedb.spill_to_disk=off, paradedb.synonyms_max_alternatives=32, paradedb.synonyms_max_rules_per_key=1024, paradedb.term_set_bitset_max_density_multi=0.005, paradedb.term_set_bitset_max_density_unique=0.0005, paradedb.term_set_gallop_enabled=on, paradedb.topk_retry_scale_factor=2, paradedb.vector_adaptive_probing=on, paradedb.vector_clustering_threshold=500, paradedb.vector_cluster_max_probe=100, paradedb.vector_fixed_probe_cost_rows=1.64, paradedb.vector_recall_target=1, paradedb.vector_router_aps=on, paradedb.vector_router_audit=off, paradedb.vector_router_min_beam_fraction=0.5, paradedb.vector_router_recall_target=1, paradedb.vector_router_rerank_factor=2, paradedb.vector_stats=off, paradedb.visibility_map_warning_threshold=10000, paradedb.visibility_threshold=10000. Load: COPY FROM STDIN via pg-copy-streams, then the same B-trees as bench/postgres, then ONE bm25 index: create index spans_bm25 on spans using bm25 ((spanId::pdb.literal), (traceId::pdb.literal), (userId::pdb.literal), (spanType::pdb.literal), (model::pdb.literal), (error::pdb.literal), (input::pdb.simple), (output::pdb.simple), startedAt, inputTokens, outputTokens); then VACUUM ANALYZE, CHECKPOINT. Index columns: ids, spanType, model, userId and error as pdb.literal (exact, columnar by default: https://www.paradedb.com/docs/reference/tokenizers/available-tokenizers/literal); bigint columns columnar by default (https://www.paradedb.com/docs/reference/indexing/columnar); input/output as pdb.simple (split on non-alphanumeric, lowercase, no stemmer or stop words, positions kept; not columnar: https://www.paradedb.com/docs/reference/tokenizers/available-tokenizers/simple). Word = input @@@ pdb.term(w) OR output @@@ pdb.term(w); phrase = pdb.phrase(ARRAY[words]) on input OR output. Equality on literal fields uses === so every query has a ParadeDB operator (needed for filter, Top K, aggregate and join pushdown: https://www.paradedb.com/docs/reference/filtering/indexed); text ORDER BY keys COLLATE \"C\" (Top K needs byte order: https://www.paradedb.com/docs/reference/full-text/top-k). Q6 = sum(inputTokens) + sum(outputTokens) per model (same answer as sum(a + b), plain column sums can be pushed down). Q7 = count and newest 50 roots with two IN subqueries (semi joins). The plan of each query is in `plans` (EXPLAIN after the timed runs). No query-result cache was found in the pg_search 0.27.1 settings (https://www.paradedb.com/docs/reference/configuration); Postgres has none. Queries run after a container restart (new server process); cold_ms: OS file cache may be warm.",
+ "ingest_seconds": 0.27801105000000004,
+ "ingest_spans_per_sec": 4788,
+ "raw_bytes": 3147583,
+ "durability": "disk-synced",
+ "durability_note": "fsync=on, synchronous_commit=on, wal_sync_method=fdatasync, full_page_writes=on (read at run time): the COPY commit is acknowledged after its WAL is flushed (https://www.postgresql.org/docs/18/runtime-config-wal.html); the indexes are built after the COPY and the load ends with CHECKPOINT. Docker runs natively on this Linux host: the fsync of the container is the host kernel's, on a bind mount of a folder of the machine's local disk; Linux has no F_FULLFSYNC (fsync is its strongest sync call).",
+ "caches_off": "No answer or intermediate-result cache exists to turn off: Postgres has none, and no query-result cache was found in the pg_search 0.27.1 settings (https://www.paradedb.com/docs/reference/configuration). Kept on: shared_buffers (page cache) and the OS file cache; pg_search bitmap postings (an index structure, built at index time: https://www.paradedb.com/docs/reference/indexing/bitmap-postings).",
+ "caches_checked": {
+  "statement": "No query-answer or intermediate-result cache to turn off: PostgreSQL core has none (https://www.postgresql.org/docs/18/runtime-config-resource.html), and none was found in the pg_search 0.27.1 settings (https://www.paradedb.com/docs/reference/configuration). Read from pg_settings in the query session before the first timed query:",
+  "pg_settings": {
+   "effective_cache_size": "4608MB",
+   "maintenance_work_mem": "1GB",
+   "max_wal_size": "8GB",
+   "shared_buffers": "1536MB",
+   "work_mem": "64MB"
+  },
+  "paradedb_settings": {
+   "paradedb.add_doc_count_to_aggs": "off",
+   "paradedb.columnar_exec_column_threshold": "3",
+   "paradedb.count_parallel_threshold_multiplier": "96",
+   "paradedb.defer_column_fetch": "auto",
+   "paradedb.defer_string_decode": "auto",
+   "paradedb.disjunction_pruning": "auto",
+   "paradedb.dynamic_filter_batch_size": "0",
+   "paradedb.enable_aggregate_custom_scan": "on",
+   "paradedb.enable_bitmap_intersection": "on",
+   "paradedb.enable_bitmap_postings": "on",
+   "paradedb.enable_columnar_exec": "on",
+   "paradedb.enable_custom_scan": "on",
+   "paradedb.enable_custom_scan_without_operator": "off",
+   "paradedb.enable_fast_field_exec": "on",
+   "paradedb.enable_filter_pushdown": "on",
+   "paradedb.enable_heuristic_selectivity": "on",
+   "paradedb.enable_join_custom_scan": "on",
+   "paradedb.enable_range_partitioned_join": "on",
+   "paradedb.enable_rank_join": "on",
+   "paradedb.enable_segmented_topk": "on",
+   "paradedb.enable_segment_pruning": "on",
+   "paradedb.enable_visibility_map_shortcuts": "on",
+   "paradedb.expensive_query_cost_factor": "25",
+   "paradedb.explain_recursive_estimates": "off",
+   "paradedb.global_enable_background_merging": "on",
+   "paradedb.global_mutable_segment_rows": "-1",
+   "paradedb.global_target_segment_count": "0",
+   "paradedb.hash_join_filter_pushdown": "auto",
+   "paradedb.hash_join_inlist_max_distinct_values": "5000",
+   "paradedb.hash_join_inlist_max_size": "16777216",
+   "paradedb.hash_join_single_partition_threshold": "1048576",
+   "paradedb.hash_join_single_partition_threshold_rows": "131072",
+   "paradedb.joinscan_force_topk_as_agg": "off",
+   "paradedb.limit_fetch_multiplier": "1",
+   "paradedb.max_scan_levels": "3",
+   "paradedb.max_term_agg_buckets": "65000",
+   "paradedb.max_term_set_size": "262144",
+   "paradedb.max_topk_chunk_size": "100000",
+   "paradedb.max_window_aggregate_response_bytes": "1048576",
+   "paradedb.min_rows_per_worker": "300000",
+   "paradedb.mpp_debug": "off",
+   "paradedb.mpp_min_rows": "500000",
+   "paradedb.mpp_queue_size": "8MB",
+   "paradedb.mpp_trace": "off",
+   "paradedb.mutable_sweep_interval": "1s",
+   "paradedb.per_tuple_cost": "1e+08",
+   "paradedb.planner_warnings": "Warning",
+   "paradedb.rank_join_min_rows": "10000",
+   "paradedb.rank_join_unscored_selectivity_threshold": "0.08",
+   "paradedb.spill_to_disk": "off",
+   "paradedb.synonyms_max_alternatives": "32",
+   "paradedb.synonyms_max_rules_per_key": "1024",
+   "paradedb.term_set_bitset_max_density_multi": "0.005",
+   "paradedb.term_set_bitset_max_density_unique": "0.0005",
+   "paradedb.term_set_gallop_enabled": "on",
+   "paradedb.topk_retry_scale_factor": "2",
+   "paradedb.vector_adaptive_probing": "on",
+   "paradedb.vector_clustering_threshold": "500",
+   "paradedb.vector_cluster_max_probe": "100",
+   "paradedb.vector_fixed_probe_cost_rows": "1.64",
+   "paradedb.vector_recall_target": "1",
+   "paradedb.vector_router_aps": "on",
+   "paradedb.vector_router_audit": "off",
+   "paradedb.vector_router_min_beam_fraction": "0.5",
+   "paradedb.vector_router_recall_target": "1",
+   "paradedb.vector_router_rerank_factor": "2",
+   "paradedb.vector_stats": "off",
+   "paradedb.visibility_map_warning_threshold": "10000",
+   "paradedb.visibility_threshold": "10000"
+  }
+ },
+ "disk_contract": "fair-disk-4",
+ "disk_inventory": {
+  "contract": "fair-disk-4",
+  "headline_phase": "at-rest",
+  "snapshots": [
+   {
+    "phase": "at-rest",
+    "at": "2026-12-05T12:26:45.649Z",
+    "roots": [
+     "bench/paradedb/.data/run-lBKpFnQm/store"
+    ],
+    "boundary": "the root is the bind mount of /var/lib/postgresql (PGDATA /var/lib/postgresql/18/docker below it). Server log: logging_collector=off (the log goes to stderr = docker logs, outside the root). Outside the root and holding no data at rest: the socket folder /var/run/postgresql and /dev/shm (--shm-size).",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "lifecycle": {
+     "load_process": "exited",
+     "load_pid": 122208,
+     "server": "stopped",
+     "container": "7112572b9321ad1eb9f082526ec57d8fae96ab3fd1cc06e23828a837147ece46",
+     "shutdown": {
+      "running_before_stop": true,
+      "exit_code": 0,
+      "oom_killed": false,
+      "error": "",
+      "stop_ms": 606,
+      "stop_timeout_s": 300
+     }
+    },
+    "folder_file_bytes": {
+     "bytes": 77916465,
+     "files": 1316,
+     "dirs": 31,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 1341333,
+       "files": 72
+      },
+      "data": {
+       "bytes": 43020700,
+       "files": 1242
+      },
+      "wal": {
+       "bytes": 33554432,
+       "files": 2
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 86609920,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": 7831552,
+     "exact": false,
+     "method": "PROXY (pg_search 0.27.1: that the whole bm25 index is in its relation files is not verified): pg_total_relation_size('spans'): the server stats each file of the table (every fork), its TOAST table and TOAST index and every index (dbsize.c calculate_relation_size at REL_18_7; https://www.postgresql.org/docs/18/functions-admin.html#FUNCTIONS-ADMIN-DBSIZE)",
+     "cross_check": {
+      "pg_table_size": 3072000,
+      "pg_indexes_size": 4759552,
+      "bm25_index_pg_relation_size": 4571136,
+      "note": "parts of L for a check (table + indexes = L), never added to it"
+     }
+    }
+   },
+   {
+    "phase": "after-queries",
+    "at": "2026-12-05T12:26:47.216Z",
+    "roots": [
+     "bench/paradedb/.data/run-lBKpFnQm/store"
+    ],
+    "boundary": "",
+    "host": "Linux 6.18.65-130.183.amzn2023.aarch64 arm64",
+    "filesystem": {
+     "statfs_type": 1481003842,
+     "block_size": 4096
+    },
+    "complete": true,
+    "problems": [],
+    "attempts": 1,
+    "folder_file_bytes": {
+     "bytes": 77428897,
+     "files": 1316,
+     "dirs": 31,
+     "symlinks": 0,
+     "hard_links_counted_once": 0,
+     "special_files": 0,
+     "by_kind": {
+      "metadata": {
+       "bytes": 853765,
+       "files": 72
+      },
+      "data": {
+       "bytes": 43020700,
+       "files": 1242
+      },
+      "wal": {
+       "bytes": 33554432,
+       "files": 2
+      }
+     },
+     "method": "sum of st_size of every regular file under the roots, each (dev, inode) once, symlinks not followed (each target checked to be inside the roots); walked twice around du, both walks equal (path, inode, size, mtime)"
+    },
+    "folder_allocated_bytes": {
+     "bytes": 86364160,
+     "method": "du -sk over all roots in one run (linux du; 1024-byte units; hard links once per run; symlinks not followed)"
+    },
+    "published_file_bytes": {
+     "bytes": null,
+     "exact": null,
+     "method": null,
+     "reason": "not measured after the queries"
+    }
+   }
+  ]
+ },
+ "disk_bytes": 7831552,
+ "disk_bytes_legacy": "LEGACY, not comparable between engines: pg_total_relation_size('spans') after VACUUM ANALYZE and CHECKPOINT: heap, TOAST, 3 B-trees and the bm25 index; the same number as published_file_bytes after the load, no WAL, catalog or other file of the cluster",
+ "fair_run": {
+  "run_id": "fair-dev-docker-20261205T122516-109168-e195dddd",
+  "config_sha256": "4d15df776b6ab2b38dda4d06c3e3037465366b70f8f96480e302d072e20e4995"
+ },
+ "runtime": {
+  "node": "24.11.0",
+  "host": "linux arm64",
+  "container": {
+   "id": "7112572b9321ad1eb9f082526ec57d8fae96ab3fd1cc06e23828a837147ece46",
+   "name": "sleepy_kilby",
+   "image_ref": "paradedb/paradedb:0.27.1-pg18@sha256:5b4acb9de782433c2c990d2285dcc66db7bf85a1f3b2bc2025ac4660408193e3",
+   "image_id": "sha256:43e5bb331c2d15be6b76194b94021a7da377fb069c50fb111b7e0bd69386ac4d",
+   "repo_digests": [
+    "paradedb/paradedb@sha256:5b4acb9de782433c2c990d2285dcc66db7bf85a1f3b2bc2025ac4660408193e3"
+   ],
+   "platform": "linux/arm64",
+   "memory_bytes": 6442450944,
+   "memory_swap_bytes": 6442450944,
+   "nano_cpus": 8000000000,
+   "lane": {
+    "server_mem": "6g",
+    "server_cpus": "8",
+    "run": "fair-dev-docker-20261205T122516-109168-e195dddd"
+   },
+   "docker_vm": {
+    "id": "d67927bf-954d-450b-ab9f-1190202b19e2",
+    "host": "unix:///var/run/docker.sock",
+    "ncpu": 16,
+    "mem_total_bytes": 66198306816,
+    "server_version": "25.0.18",
+    "os": "Amazon Linux 2023.12.20261204"
+   }
+  }
+ },
+ "plans": {
+  "Q1": "Custom Scan (ParadeDB Aggregate Scan) on spans | Applies to Aggregates: COUNT(*) | Aggregate Definition: {\"0\":{\"filter\":\"*\"}}",
+  "Q2": "Limit | ->  Custom Scan (ParadeDB Base Scan) on spans | Exec Method: TopKScanExecState | TopK Order By: startedat desc, spanid asc | TopK Limit: 50",
+  "Q3": "Custom Scan (ParadeDB Aggregate Scan) on spans | Applies to Aggregates: COUNT(*) | Aggregate Definition: {\"0\":{\"filter\":\"*\"}}",
+  "Q4": "Bitmap Heap Scan on spans | ->  Bitmap Index Scan on spans_trace",
+  "Q5": "Limit | ->  Custom Scan (ParadeDB Base Scan) on spans | Exec Method: TopKScanExecState | TopK Order By: startedat desc, traceid asc | TopK Limit: 50",
+  "Q6": "Custom Scan (ParadeDB Aggregate Scan) | Aggregates: SUM(inputtokens), SUM(outputtokens) | : AggregateExec: mode=Final, gby=[model@0 as model], aggr=[sum(spans_0.inputtokens) as agg_0, sum(spans_0.outputtokens) as agg_1] | :     AggregateExec: mode=Partial, gby=[model@0 as model], aggr=[sum(spans_0.inputtokens) as agg_0, sum(spans_0.outputtokens) as agg_1] | :           PgSearchScan: table=spans, segments=1, visibility=eager, query={\"boolean\":{\"must\":[{\"with_index\":{\"query\":{\"term\":{\"field\":\"spantype\",\"value\":\"model_generation\"}}}},{\"range\":{\"field\":\"startedat\",\"lower_bound\":{\"included\":1792886",
+  "Q7n": "Custom Scan (ParadeDB Aggregate Scan) | Aggregates: COUNT(*) | : AggregateExec: mode=Single, gby=[], aggr=[count(1) as agg_0] | :   HashJoinExec: mode=CollectLeft, join_type=RightSemi, on=[(traceid@0, traceid@0)], projection=[] | :       PgSearchScan: table=spans, segments=1, visibility=eager, query={\"boolean\":{\"must\":[{\"with_index\":{\"query\":{\"term\":{\"field\":\"spantype\",\"value\":\"model_generation\"}}}},{\"with_index\":{\"query\":{\"term\":{\"field\":\"model\",\"value\":\"gpt-6-luna\"}}}}]}} | :     HashJoinExec: mode=CollectLeft, join_type=RightSemi, on=[(traceid@0, traceid@0)] | :         PgSearchScan: table=",
+  "Q7": "Custom Scan (ParadeDB Join Scan) | Join Cond: r.traceid = spans.traceid, r.traceid = spans.traceid | Limit: 50 | :   SortExec: TopK(fetch=50), expr=[startedat@2 DESC, traceid@1 ASC NULLS LAST], preserve_partitioning=[false] | :       HashJoinExec: mode=CollectLeft, join_type=RightSemi, on=[(traceid@0, traceid@1)] | :           PgSearchScan: table=spans, segments=1, visibility=eager, query={\"boolean\":{\"must\":[{\"with_index\":{\"query\":{\"term\":{\"field\":\"spantype\",\"value\":\"model_generation\"}}}},{\"with_index\":{\"query\":{\"term\":{\"field\":\"model\",\"value\":\"gpt-6-luna\"}}}}]}} | :         HashJoinExec: mode",
+  "Q8": "Custom Scan (ParadeDB Aggregate Scan) on spans | Applies to Aggregates: COUNT(*) | Aggregate Definition: {\"0\":{\"filter\":\"*\"}}"
+ },
+ "queries": {
+  "Q1": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 5.478,
+   "warm_ms": [
+    1.799,
+    1.75,
+    1.847,
+    1.686,
+    1.57,
+    1.628,
+    1.664
+   ],
+   "note": "count=23"
+  },
+  "Q2": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 3.819,
+   "warm_ms": [
+    2.249,
+    2.202,
+    2.221,
+    2.218,
+    2.228,
+    2.181,
+    2.147
+   ],
+   "note": "rows=50"
+  },
+  "Q3": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 2.425,
+   "warm_ms": [
+    1.916,
+    1.848,
+    1.799,
+    1.818,
+    1.815,
+    1.911,
+    1.867
+   ],
+   "note": "count=29"
+  },
+  "Q4": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 0.731,
+   "warm_ms": [
+    0.552,
+    0.599,
+    0.554,
+    0.535,
+    0.507,
+    0.572,
+    0.49
+   ],
+   "note": "payload_chars=325045"
+  },
+  "Q5": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 2.008,
+   "warm_ms": [
+    1.408,
+    1.353,
+    1.322,
+    1.315,
+    1.355,
+    1.297,
+    1.279
+   ],
+   "note": "rows=1"
+  },
+  "Q6": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 4.89,
+   "warm_ms": [
+    3.534,
+    3.455,
+    3.511,
+    3.494,
+    3.444,
+    3.481,
+    3.557
+   ],
+   "note": "groups=4"
+  },
+  "Q7": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 16.24,
+   "warm_ms": [
+    14.84,
+    14.828,
+    14.998,
+    14.793,
+    14.765,
+    14.906,
+    14.825
+   ],
+   "note": "count=1"
+  },
+  "Q8": {
+   "ok": true,
+   "status": "ok",
+   "cold_ms": 2.576,
+   "warm_ms": [
+    2.082,
+    2.072,
+    1.986,
+    1.982,
+    1.94,
+    2.064,
+    1.983
+   ],
+   "note": "count=41"
+  }
+ }
+}

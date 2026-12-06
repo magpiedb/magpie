@@ -1,0 +1,24 @@
+unchanged: pass
+g7 the stitches are charged for the seams found before the table changed in a plan, not for every pair that can be one NOT CAUGHT
+g9 the analyzer is charged for a fixed base only, not for the words of its largest piece NOT CAUGHT
+g10 an own-text fallback keeps the cache of the text: its records stay under numbers the text did not take NOT CAUGHT
+g12 a trial with no room for its words is kept with no words (W and the stitches of the kept text are lost) caught by {'writer': ['a_refused_trial_is_a_changed_text']}
+g13 an error inside apply keeps the word cache of its batch (F69's limits: the code before) caught by {'writer': ['f69_an_error_keeps_no_cache']}
+g14 the published tables of a load are not charged to W (attach gives the window back first) NOT CAUGHT
+g15 eviction for room takes a trace that a pending write holds (its cached facts go in the middle of a commit) NOT CAUGHT
+g16 the word cache keeps a record of a piece that was refused halfway (its words so far) NOT CAUGHT
+d1 D170 bug 1 again: the words of a piece keep only its first STITCH positions for the stitches caught by {'unit': ['plan::tests::a_full_cache_is_emptied', 'plan::tests::the_plan_is_the_reference']}
+d2 D170 bug 2 again: the last STITCH positions of a piece are one too few caught by {'unit': ['plan::tests::a_full_cache_is_emptied', 'plan::tests::the_plan_is_the_reference']}
+d3 D170 bug 3 again: the own words get no mark (W has the words of the own pieces too) caught by {'unit': ['plan::tests::a_full_cache_is_emptied', 'plan::tests::the_plan_is_the_reference']}
+d4 D170 bug 4 again: the same piece again in one text is taken by its identity alone caught by {'unit': ['plan::tests::the_plan_is_the_reference']}
+d5 D170 bug 5 again: a stitch takes words only from the piece after the seam caught by {'unit': ['plan::tests::a_full_cache_is_emptied', 'plan::tests::the_plan_is_the_reference']}
+d6 D170 bug 6 again: the positions of a piece are the position after it in the text, not its count caught by {'unit': ['plan::tests::a_full_cache_is_emptied', 'plan::tests::the_plan_is_the_reference']}
+d7 D170 bug 7 again: the mark of W is not new (the second pass takes the marks of the first) caught by {'unit': ['plan::tests::the_plan_is_the_reference']}
+d8 D170 bug 8 again: a word met twice in a piece is counted twice in its record (no stamp per piece) NOT CAUGHT
+c1 3c bug 1 again: a text is kept when only its entries agree: no hash of the text caught by {'unit': ['plan::tests::failed_keep_has_no_side_effects']}
+c5a 3c bug 5a again: a kept text gets only its numbers, not its values again caught by {'unit': ['plan::tests::failed_keep_has_no_side_effects']}
+c5b 3c bug 5b again: a kept text gets no W and no stitches caught by {'pointers': ['a_retry_keeps_every_text', 'a_second_import_rebuilds_no_hour', 'the_parent_pattern']}
+c8 3c bug 8 again: the old text in memory is not compared caught by {'pointers': ['a_copy_that_differs_in_one_batch_is_not_kept']}
+c12 the seams of a trial: a pair of pointers is glued whatever the table says (the read-only seams of the trial) NOT CAUGHT
+put back: the scratch copy is its commit again
+exit=0

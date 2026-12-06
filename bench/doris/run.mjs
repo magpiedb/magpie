@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
-import { resultFile as fairResultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong } from '../fair.mjs';
+import { resultFile as fairResultFile, errorNote, runQueries, sameSums, checkQ4Trace, useQ4Ref, fairFields, runtimeFields, checkSettings, exitOnWrong, dockerSyncNote, hostWord, dockerMountWord } from '../fair.mjs';
 import { snapshot, diskFields, variantPaths, restPlan } from '../fair-disk.mjs';
 
 const [mode, profile = 'dev', variant = 'inverted'] = process.argv.slice(2);
@@ -305,7 +305,7 @@ fs.writeFileSync(resultFile, JSON.stringify({
   engine: 'doris', variant, profile, version: Version,
   settings: `Docker ${process.env.IMAGE} (all-in-one: 1 FE + 1 BE in one container), new container per run in the server lane of bench/lane.sh (SERVER_MEM=${process.env.SERVER_MEM}, SERVER_CPUS=${process.env.SERVER_CPUS}, swap off; ` +
     `the limits Docker applied and the image digest are in runtime.container), FE_HEAP=${process.env.FE_HEAP} (1/4 of the lane memory) and BE mem_limit=65% (image default 40% made Stream Load fail with MEM_LIMIT_EXCEEDED at 3g; leaves ~10% for OS/page cache), ` +
-    'BE storage, FE meta and both log folders bind-mounted from a fresh run root bench/doris/.data/run-XXXXXXXX/store (bench/lane.sh) (Docker Desktop virtiofs). vm.max_map_count is already 262144 in the VM and the image sets SKIP_CHECK_ULIMIT, so no host workaround was needed. ' +
+    'BE storage, FE meta and both log folders bind-mounted from a fresh run root bench/doris/.data/run-XXXXXXXX/store (bench/lane.sh) ' + dockerMountWord() + '. ' + (process.platform === 'darwin' ? 'vm.max_map_count is already 262144 in the VM' : `vm.max_map_count is ${fs.readFileSync('/proc/sys/vm/max_map_count', 'utf8').trim()} on this host (bench/ec2/fair-user-data.sh sets 2000000)`) + ' and the image sets SKIP_CHECK_ULIMIT, so no other host workaround was needed. ' +
     'Image defaults that matter: force_olap_table_replication_num=1, disable_balance=true. ' +
     'Table: DUPLICATE KEY (traceId, startedAt), HASH(traceId) 4 buckets, replication_num=1 (one BE). Key = traceId first so Q4 (all spans of a trace) is a prefix-index lookup that also prunes to one bucket; ' +
     'startedAt second keeps a trace time-ordered. Q2/Q5 sort by startedAt but are driven by inverted indexes, so a time-first key was not needed. Key columns are varchar(64) because Doris cuts string keys at 36 bytes of prefix index; input/output are STRING (up to 2 GB). ' +
@@ -322,14 +322,14 @@ fs.writeFileSync(resultFile, JSON.stringify({
       'A Stream Load answers Success after the load transaction is committed and published. With the 4.1.5 defaults a file writer fsyncs on close (sync_file_on_close=true, "sync when closing a file writer"; that the load path asks for it was not traced), but the tablet meta is not fsynced (sync_tablet_meta=false, "sync tablet_meta when modifying meta"). ' +
       'Our reading (not tested): the acknowledged load then depends on OS buffers until the meta is synced, so the tier here is OS-buffered unless all three settings sync. ' +
       'Sources: be/src/common/config.cpp and fe-common Config.java at 4.1.5-release (https://raw.githubusercontent.com/apache/doris/4.1.5-release/be/src/common/config.cpp). No doc was found that says when a Stream Load is fsynced. ' +
-      'The fsync runs in the Linux VM of Docker Desktop on a virtiofs bind mount of a macOS folder; whether the host then does a full flush (F_FULLFSYNC) was not checked.',
+      '' + dockerSyncNote() + '.',
     caches_off: 'Session variables set to false and read back: enable_sql_cache (https://doris.apache.org/docs/4.x/query-acceleration/sql-cache-manual/), enable_query_cache (https://doris.apache.org/docs/4.x/query-acceleration/query-cache/), ' +
       'enable_condition_cache (https://doris.apache.org/docs/4.x/query-acceleration/condition-cache/), enable_inverted_index_query_cache (match bitmaps; SessionVariable.java at 4.1.5-release). ' +
       'Partition cache: removed in 4.1.5, nothing to turn off. Kept on: enable_inverted_index_query (the index itself), page cache, segment cache, inverted index searcher cache (open index readers). ' +
       'Known gap, not verified (bench/FAIR-RUN.md limits): the BE reads the NULL bitmap of an inverted index through the same query cache without checking the session switch (inverted_index_reader.cpp read_null_bitmap at 4.1.5-release); that can matter for "error is not null" in Q7.',
     caches_checked,
     disk: diskFields([ing.snap, afterQueries], { bytes: ing.disk,
-      note: 'du -sk of the BE storage dir after the full compaction: allocated blocks on the macOS host of tablet files, tablet meta, old rowsets not yet removed and trash; no FE metadata, no logs' }),
+      note: 'du -sk of the BE storage dir after the full compaction: allocated blocks on ' + hostWord() + ' of tablet files, tablet meta, old rowsets not yet removed and trash; no FE metadata, no logs' }),
   }),
   ...runtimeFields({ laneFile: process.env.LANE_FILE || lane }),
   queries,

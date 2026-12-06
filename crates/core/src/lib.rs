@@ -46,11 +46,15 @@ mod packed;
 mod plan;
 mod percentile;
 mod pfast;
+#[doc(hidden)] pub mod piece_memory;
 mod prices;
 mod prim;
 mod query;
 mod rollup;
 mod scan;
+#[cfg(any(test, feature = "test-pieces-by-hand"))]
+mod scan_reference; // the scan of whole texts: the reference of the tests of the streaming scan, never in a release
+#[doc(hidden)] pub mod scan_stream; // gate 6: the streaming scan, the scan of the product; `scan_stream::testing` (its test hooks) only with the test feature `test-pieces-by-hand`
 mod score;
 mod score_agg;
 mod session;
@@ -77,6 +81,9 @@ pub use trace::KEPT_PREVIEW_CHARS;
 pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Health, Options, PurgeReport, SegmentInfo, Store};
 #[doc(hidden)]
 pub use store::testing;
+/// Gate 6 step 3: the marks of a load for a test's allocator (`load.rs` `probe`). Not an API.
+#[doc(hidden)]
+pub use load::probe as load_probe;
 
 /// Not an API. The tokenizer, the cutter and the schema of the store, for `magpie-bench pieces` (ANU-72): it
 /// measures a design with the store's own word rules, cut rules and fields, in an index of its own. Nothing here
@@ -155,6 +162,12 @@ pub mod internals {
     /// owner of a store whose open for writing failed for room, before it opens the store read-only.
     pub fn repair(dir: &std::path::Path, opts: &crate::Options) -> crate::Result<()> {
         crate::Store::repair_only(dir, opts)
+    }
+
+    /// The threads of the search pool of one open store (one for each CPU, at most 8): for the server's count of
+    /// the threads of a store.
+    pub fn search_threads() -> usize {
+        crate::store::search_threads()
     }
 
     /// The room of an open for writing of a store folder: (the bytes it has, the bytes it needs), `space::open_room`.

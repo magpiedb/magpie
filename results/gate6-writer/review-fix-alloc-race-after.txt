@@ -1,0 +1,9 @@
+head 8ecb59e
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+    Finished `release` profile [optimized] target(s) in 22.59s
+  Executable tests/gate6_alloc.rs (/tmp/g6w2-alloc-target/release/deps/gate6_alloc-da49e3998d51328f)
+build exit=0
+binary /tmp/g6w2-alloc-target/release/deps/gate6_alloc-da49e3998d51328f: failed runs 0 of 100 (--test-threads=2)
+exit=0

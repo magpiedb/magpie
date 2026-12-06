@@ -229,9 +229,12 @@ json.dump({
     'durability': 'disk-synced' if FSYNC else 'OS-buffered',
     'durability_note': (
         f'fsync_after_insert=1 and fsync_part_directory=1 [{DOC_MT}]: the insert returns after the part files and the part directory are synced '
-        f'(system.events FileSync after the load: {ing["file_syncs"]}). On macOS ClickHouse calls fsync(2), not F_FULLFSYNC '
-        '(src/IO/WriteBufferFromFileDescriptor.cpp at v26.11.1.2942-stable, OS_DARWIN branch): the data reaches the drive, but its write cache is not flushed. '
-        'Magpie uses F_FULLFSYNC, a stronger and slower sync.'
+        f'(system.events FileSync after the load: {ing["file_syncs"]}). '
+        + ('On macOS ClickHouse calls fsync(2), not F_FULLFSYNC '
+           '(src/IO/WriteBufferFromFileDescriptor.cpp at v26.11.1.2942-stable, OS_DARWIN branch): the data reaches the drive, but its write cache is not flushed. '
+           'Magpie uses F_FULLFSYNC, a stronger and slower sync.'
+           if sys.platform == 'darwin' else
+           'On Linux ClickHouse calls fsync(2), the strongest sync call there (F_FULLFSYNC exists only on macOS); Magpie uses fdatasync and fsync there too.')
         if FSYNC else
         f'Defaults fsync_after_insert=0, fsync_part_directory=0 [{DOC_MT}]: the insert returns when the part is written to the OS and renamed into place, '
         'no fsync: an acknowledged insert survives a crash of the process, not of the machine. The -fsync variant syncs.'),

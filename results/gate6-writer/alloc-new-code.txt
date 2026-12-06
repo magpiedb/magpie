@@ -1,0 +1,27 @@
+   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+warning: field `publish` is never read
+  --> crates/core/src/load.rs:95:9
+   |
+83 | pub(crate) struct Loaded {
+   |                   ------ field in this struct
+...
+95 |     pub publish: usize,
+   |         ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 48.03s
+     Running tests/gate6_alloc.rs (/tmp/g6w-target/release/deps/gate6_alloc-6d5ee106c6485cd6)
+
+running 5 tests
+test a_refused_growth_changes_nothing ... ok
+growth: high water 10715136 bytes, granted 65, recorder Seen { live: 1617280, peak: 12299664, ph_live: [1617280, 0, 0, 0, 0, 0, 0, 0], ph_peak: [1617280, 0, 0, 0, 0, 0, 0, 10682384], over: [-9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, -9223372036854775808, 0], allocs: [10, 0, 0, 0, 0, 0, 0, 65], biggest: [608, 0, 0, 0, 0, 0, 0, 5373960], th_live: [1617280, 0, 0], th_peak: [12299664, 0, 0] }
+test full_growth_is_charged_before_it_is_made ... ok
+test racing_admissions_stay_inside_every_limit ... ok
+test the_bytes_of_a_table_are_an_upper_bound ... ok
+test the_final_holder_gives_the_bytes_back ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+
+exit=0

@@ -1,0 +1,3 @@
+{"step":"doris:inverted","harness":"doris","variant":"inverted","run_id":"fair-heavy-docker-20261205T183314-310600-2b6564aa","gate":{"load":1.55,"free":97,"max_load":2},"exit":1,"code":"EXIT_1","seconds":128.852,"started_at":"2026-12-05T18:33:19.182Z","left_behind":0}
+{"step":"containers:doris:inverted","run_id":"fair-heavy-docker-20261205T183314-310600-2b6564aa","code":"OK"}
+{"step":"root:doris:inverted","run_id":"fair-heavy-docker-20261205T183314-310600-2b6564aa","code":"OK"}

@@ -187,7 +187,9 @@ fs.writeFileSync(resultFile(`duckdb-${variant}-${profile}.json`), JSON.stringify
   ...fairFields({
     durability: 'disk-synced',
     durability_note: `fsync_mode=${fsyncMode}: each commit syncs the WAL (WriteAheadLog::Flush -> Sync) and CHECKPOINT syncs the database file; ` +
-      (full ? 'FULL uses fcntl(F_FULLFSYNC) on macOS (falls back to fsync if the file system refuses it).' : 'STANDARD uses fsync()/fdatasync(): on macOS that does not flush the drive cache (FULL does).') +
+      (process.platform === 'darwin'
+        ? (full ? 'FULL uses fcntl(F_FULLFSYNC) on macOS (falls back to fsync if the file system refuses it).' : 'STANDARD uses fsync()/fdatasync(): on macOS that does not flush the drive cache (FULL does).')
+        : (full ? 'FULL is the same call as STANDARD on Linux: fsync() (F_FULLFSYNC exists only on macOS).' : 'STANDARD uses fsync()/fdatasync() (Linux: the strongest sync call there).')) +
       ' The load is acknowledged after its final CHECKPOINT. https://duckdb.org/docs/2.0/configuration/overview; src/common/local_file_system.cpp and src/storage/write_ahead_log.cpp at v2.0.1.',
     caches_off: 'DuckDB 2.0 has no answer or intermediate-result cache (none in https://duckdb.org/docs/2.0/configuration/overview; the external file, Parquet metadata and HTTP caches are for external files, not used here). Buffer pool stays on.',
     caches_checked,

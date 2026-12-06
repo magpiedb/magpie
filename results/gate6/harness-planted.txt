@@ -1,0 +1,67 @@
+caught: rm_owned does not check the token
+caught: rm_owned follows a path out of the work folder
+caught: a busy process is not seen
+caught: a process with much CPU is not busy
+caught: a data tool of bench/ is not busy
+caught: a process list that cannot be read passes
+caught: battery is accepted
+caught: the load is not checked
+caught: what the machine monitor saw is ignored
+caught: the watch does not look while a step runs
+caught: the watch does not look after a step
+caught: a process started during a step is not a problem
+caught: a heavy job below an agent session is not busy
+caught: an idle session and its waiting shells count as a job again
+caught: a slot that exists does not refuse the window
+caught: a slot that appears during the start is not seen
+caught: a slot lost during the window is not seen
+caught: busy processes hide a new process in the record
+caught: the watch does not check the slots
+caught: no slots to hold is an acceptance run
+caught: a slow machine watch is an acceptance run
+caught: measure trusts a saved sentinel decision
+caught: the report shows a saved sentinel decision
+caught: any round of E2 covers every session family
+caught: a missing session family passes the side check
+caught: an aggregate without sums passes
+caught: a failed import loses its timer logs
+caught: a harness change before a side is not seen
+caught: a harness change after the last side is not seen
+caught: verify does not check the inputs
+caught: an input changed during a stage is accepted
+caught: a G rule of a failed data set keeps its verdict
+caught: the preflight command exits 1
+caught: an exit code is lost
+caught: the caller environment leaks
+caught: a left-behind process is not a failure
+caught: the rounds do not alternate
+caught: the on side runs without the option
+caught: a measured load has no logical check (plan)
+caught: concurrent calls are not checked
+caught: a measured load needs no digest
+caught: a reimport pass is not checked
+caught: off and on may differ after a refresh
+caught: a failed pair does not invalidate its data set
+caught: a stale source is accepted
+caught: an attempt number is used again
+caught: a changed attempt record is accepted
+caught: a changed result file is accepted
+caught: a kept load is deleted after its pair
+caught: a changed script is accepted
+caught: a changed case file is accepted
+caught: a result of other cases is accepted
+caught: an input with the same size and time is not hashed
+caught: a changed manifest is accepted
+caught: the report takes a changed manifest as checked
+caught: the report reads the current rules
+caught: an extension file can change
+caught: measure runs without a passed sentinel
+caught: a slow sentinel kind is not a loss
+caught: a reduced protocol is an acceptance run
+caught: a row that is not OPEN can be extended
+caught: a row takes the rounds of another row (prefix match)
+caught: the median decides a straddling row
+caught: a missing required kind is not blocked
+caught: a data set without truth has no blocked row
+65 of 65 planted bugs caught
+exit 0

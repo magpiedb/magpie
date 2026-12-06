@@ -222,6 +222,17 @@ export const runtimeFields = ({ ingest_peak_rss_bytes = null, laneFile = null } 
   };
 };
 
+// What a sync of a store in Docker reaches on the machine of the run, and the name of that machine's file system side,
+// for the result notes: a note must say what is true where it ran (2026-12-05: the race also runs on Linux, on EC2).
+export const dockerSyncNote = (platform = process.platform) => platform === 'darwin'
+  ? 'The fsync runs in the Linux VM of Docker Desktop on a virtiofs bind mount of a macOS folder; whether the host then does a full flush (F_FULLFSYNC) was not checked'
+  : 'Docker runs natively on this Linux host: the fsync of the container is the host kernel\'s, on a bind mount of a folder of the machine\'s local disk; Linux has no F_FULLFSYNC (fsync is its strongest sync call)';
+export const hostWord = (platform = process.platform) => (platform === 'darwin' ? 'the macOS host' : 'the Linux host');
+export const dockerMountWord = (platform = process.platform) => (platform === 'darwin' ? '(Docker Desktop virtiofs)' : '(native Docker on Linux: a folder of the local disk)');
+export const dockerFilesNote = (platform = process.platform) => platform === 'darwin'
+  ? 'In Docker the files are on a virtiofs bind mount of the Linux VM of Docker Desktop.'
+  : 'Docker runs natively on this Linux host: the files are on a bind mount of a folder of the machine\'s local disk.';
+
 // Bytes of every file under a path (file lengths, not allocated blocks): only for the legacy disk_bytes of a harness
 // that counted this way before. A missing path gives 0 here: never use it for the fair sizes (bench/fair-disk.mjs).
 // It walks a RUNNING server's folder: a file or folder the server deletes during the walk (a compaction, a flush) counts

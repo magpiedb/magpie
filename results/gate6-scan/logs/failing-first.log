@@ -1,0 +1,20 @@
+    Finished `release` profile [optimized] target(s) in 0.18s
+     Running tests/gate6_scan.rs (target/release/deps/gate6_scan-8be76bfabd99f293)
+
+running 1 test
+one text of 6 MB (F67: 115 MB with the scan of today): 6000000 text bytes with a pointer, 1 spans found. The streaming scan: 6157565 bytes at the peak of the first count, 6056592 of the second, 6276773 reserved at most. The scan of today: 115448732 bytes. With a workspace of 12 MiB: 6056592 bytes, 6276773 reserved, 0 documents read as a stream.
+
+thread 'the_scan_of_today_holds_the_budget' (27363889) panicked at crates/core/tests/gate6_scan.rs:1103:5:
+one text of 6 MB (F67: 115 MB with the scan of today): the scan of today has 115448732 bytes in use at the peak of one count, over the budget of 67108864; the streaming scan 6157565
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test the_scan_of_today_holds_the_budget ... FAILED
+
+failures:
+
+failures:
+    the_scan_of_today_holds_the_budget
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.76s
+
+error: test failed, to rerun pass `-p magpiedb --test gate6_scan`
+exit=101

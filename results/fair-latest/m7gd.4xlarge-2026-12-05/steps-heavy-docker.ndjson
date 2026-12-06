@@ -1,0 +1,6 @@
+{"step":"greptimedb:fulltext-sync","harness":"greptimedb","variant":"fulltext-sync","run_id":"fair-heavy-docker-20261205T173049-288729-b0504ea1","gate":{"load":1.34,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":163.58,"started_at":"2026-12-05T17:31:53.628Z","left_behind":0}
+{"step":"containers:greptimedb:fulltext-sync","run_id":"fair-heavy-docker-20261205T173049-288729-b0504ea1","code":"OK"}
+{"step":"root:greptimedb:fulltext-sync","run_id":"fair-heavy-docker-20261205T173049-288729-b0504ea1","code":"OK"}
+{"step":"postgres:gin","harness":"postgres","variant":"gin","run_id":"fair-heavy-docker-20261205T173049-288729-b0504ea1","gate":{"load":1.68,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":674.142,"started_at":"2026-12-05T17:35:07.455Z","left_behind":0}
+{"step":"containers:postgres:gin","run_id":"fair-heavy-docker-20261205T173049-288729-b0504ea1","code":"OK"}
+{"step":"root:postgres:gin","run_id":"fair-heavy-docker-20261205T173049-288729-b0504ea1","code":"OK"}

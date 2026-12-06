@@ -21,7 +21,7 @@ pub fn run(dir: &Path) -> Result<Value, String> {
         return Err(format!("no store at {}", dir.display()));
     }
     let t = Instant::now();
-    let w = Store::open(dir, Options::default()).map_err(|e| format!("open as writer: {e}"))?;
+    let w = Store::open(dir, Options { pieces: crate::pieces(), ..Options::default() }).map_err(|e| format!("open as writer: {e}"))?;
     let (w_spans, w_traces) = (w.span_count(), w.trace_count());
     let w_open = ms(t);
     let t = Instant::now();
