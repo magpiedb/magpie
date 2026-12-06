@@ -67,6 +67,7 @@ Run `magpie-server`, send it one trace, and ask questions with `curl`. To keep t
   - `./traces` is the store: one folder for all the data. The server makes it.
   - It listens on `127.0.0.1` only, with no API keys. Read [operations](/operations/overview) before you open it to other machines.
   - Ctrl-C stops it and closes the store. The data stays in `./traces`.
+  - To check it, run `magpie-server doctor` in a second terminal ([doctor](/reference/doctor-setup)).
 </Step>
 <Step title="Send a trace">
   An app with an OpenTelemetry SDK needs only two environment variables ([OpenTelemetry](/guides/opentelemetry)):

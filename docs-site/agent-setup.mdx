@@ -1,7 +1,7 @@
 ---
 title: "Set up Magpie with a coding agent"
 sidebarTitle: "Agent setup"
-description: "Steps that a coding agent follows in your project: build magpie-server, start it, add the OpenTelemetry setup for your app, send a test trace and check that it arrived."
+description: "Steps that a coding agent follows in your project: download magpie-server, start and check it, add the OpenTelemetry setup for your app, send a test trace, and connect the agent to the traces over MCP."
 icon: "terminal"
 ---
 
@@ -13,11 +13,12 @@ Read https://docs.magpiedb.com/agent-setup.md and follow it to add Magpie tracin
 
 ## What the agent does
 
-1. Checks that `cargo`, `git` and `curl` are there, and if a Magpie server runs already.
-2. Gets the Magpie source into `~/src/magpie` and builds `magpie-server`.
-3. Starts the server on the store `~/magpie-traces`, then sends a test trace and finds it.
+1. Checks if a Magpie server runs already.
+2. Downloads `magpie-server` into `~/magpie` and checks its checksum.
+3. Starts the server on the store `~/magpie-traces`, checks it with `magpie-server doctor`, then sends a test trace and finds it.
 4. Finds the language and the framework of your app, and tells you the setup, its packages and the files it changes.
-5. Adds the setup, runs your app once, finds its trace, and gives you a short report.
+5. Adds the setup, runs your app once and finds its trace.
+6. Connects itself to the traces over [MCP](/guides/mcp), if you want, and gives you a short report.
 
 The agent asks you before it installs a tool, changes a file or runs your app (a run can call a paid model). It does not print or store a secret. If a step fails, it stops and tells you.
 
@@ -54,13 +55,13 @@ You are a coding agent. The user asked you to add Magpie tracing to this project
 - Do not print, copy or store a secret: API keys, tokens, passwords, the values in `.env` files, Magpie keys (`mgp_...`). Do not write a secret into a file or a command line.
 - If a step fails, stop. Tell the user the step, the command and the error text. Do not try a way that this page does not show.
 - Use only the commands, flags, routes and JSON shapes on this page and on [docs.magpiedb.com](https://docs.magpiedb.com). If a page does not show a flag or a field, it does not exist.
-- This page sets up `magpie-server` with OpenTelemetry. Do not add the `magpiedb` library to the project (`cargo add magpiedb`, `npm install magpiedb`, `pip install magpiedb`). Build the server from source as step 3 shows.
+- This page sets up `magpie-server` with OpenTelemetry. Do not add the `magpiedb` library to the project (`cargo add magpiedb`, `npm install magpiedb`, `pip install magpiedb`). Get the server as step 3 shows.
 
 ## The places
 
 | what | default |
 |---|---|
-| the Magpie source | `~/src/magpie` |
+| the server program | `~/magpie/magpie-server` |
 | the store: one folder that holds all trace data | `~/magpie-traces` |
 | OTLP/HTTP and the query API | `http://127.0.0.1:4318` |
 | OTLP/gRPC | `127.0.0.1:4317` |
@@ -71,12 +72,12 @@ Ask the user if they want other folders. Your shell can lose variables between t
 ## Step 1: Check the tools
 
 ```sh
-cargo --version
-git --version
 curl --version
+tar --version
+uname -sm
 ```
 
-Each command must print a version. Magpie needs stable Rust. If `cargo` is not found, stop and ask the user to install Rust from [rustup.rs](https://rustup.rs). Do not install it yourself.
+Each of the first two commands must print a version. Keep the output of `uname -sm` for step 3. If a tool is not found, stop and ask the user. Do not install it yourself.
 
 ## Step 2: Check if a Magpie server runs already
 
@@ -88,20 +89,41 @@ curl -s localhost:4318/v1/storage
 - No answer (`curl` exits with code 7): nothing listens on port 4318. Go to step 3.
 - Any other answer, or `401`: another program or a server with API keys has the port. Stop and ask the user.
 
-## Step 3: Get and build magpie-server
+## Step 3: Get magpie-server
 
-Ask the user first. This step puts the source in `~/src/magpie` and builds it. The first build takes some minutes. If `~/src/magpie` exists already, ask the user if you can use it as it is.
+Ask the user first. This step downloads the server into `~/magpie`. Find `P` for the output of `uname -sm` in step 1:
+
+| `uname -sm` | `P` |
+|---|---|
+| `Darwin arm64` | `macos-arm64` |
+| `Darwin x86_64` | `macos-x64` |
+| `Linux x86_64` | `linux-x64` |
+| `Linux aarch64` | `linux-arm64` |
+
+Run these lines as one command, with your `P`. On Linux without `shasum`, use `sha256sum -c` in place of `shasum -a 256 -c`.
 
 ```sh
-git clone https://github.com/intojhanurag/magpie ~/src/magpie
-cd ~/src/magpie && cargo build --release -p magpie-server
-~/src/magpie/target/release/magpie-server --help | head -1
+mkdir -p ~/magpie && cd ~/magpie && V=0.1.0 P=macos-arm64 && \
+curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/magpie-server-$V-$P.tar.gz" && \
+curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/SHA256SUMS" && \
+grep " magpie-server-$V-$P.tar.gz\$" SHA256SUMS | shasum -a 256 -c && \
+tar -xzf "magpie-server-$V-$P.tar.gz" && cp "magpie-server-$V-$P/magpie-server" ~/magpie/magpie-server && \
+~/magpie/magpie-server --version
 ```
 
-The last command must print:
+It must print `magpie-server-0.1.0-<P>.tar.gz: OK`, then:
 
 ```text
-usage: magpie-server --dir <store directory> | --tenants-dir <directory>
+magpie-server 0.1.0 (store format 14, GenAI mapping v2)
+```
+
+If the checksum check fails, stop and tell the user. Do not run the file.
+
+If `uname -sm` printed another system (for example Linux on Alpine, or Windows), ask the user if you can build the server from source. That needs `git` and stable Rust, and the first build takes some minutes:
+
+```sh
+git clone https://github.com/intojhanurag/magpie ~/src/magpie && cd ~/src/magpie && \
+cargo build --release -p magpie-server && mkdir -p ~/magpie && cp target/release/magpie-server ~/magpie/magpie-server
 ```
 
 ## Step 4: Start the server
@@ -109,22 +131,22 @@ usage: magpie-server --dir <store directory> | --tenants-dir <directory>
 The server must keep running after this step. The best way: ask the user to open a new terminal, run this command there, and keep that terminal open.
 
 ```sh
-~/src/magpie/target/release/magpie-server --dir ~/magpie-traces
+~/magpie/magpie-server --dir ~/magpie-traces
 ```
 
 If the user wants you to start it, run it in the background with its output in a log file:
 
 ```sh
-nohup ~/src/magpie/target/release/magpie-server --dir ~/magpie-traces > ~/magpie-traces.log 2>&1 &
+nohup ~/magpie/magpie-server --dir ~/magpie-traces > ~/magpie-traces.log 2>&1 &
 ```
 
 The server makes the store folder. It prints one line that starts with `magpie-server: store` and ends with `Viewer: http://127.0.0.1:4318/`. Then check it:
 
 ```sh
-curl -s localhost:4318/healthz
+~/magpie/magpie-server doctor
 ```
 
-The answer must be `ok`. By default the server listens on `127.0.0.1` only and has no API keys. Ctrl-C stops it; the data stays in the store folder.
+The last lines must be `All 5 checks passed.` and the command that deletes the doctor's test span (one span, service `magpie-doctor`). A failed check prints a `fix` line: show it to the user and stop. By default the server listens on `127.0.0.1` only and has no API keys. Ctrl-C stops it; the data stays in the store folder.
 
 If the server stops at once, read its line:
 
@@ -132,8 +154,6 @@ If the server stops at once, read its line:
 |---|---|---|
 | `cannot listen on 127.0.0.1:4318 / 127.0.0.1:4317: Address already in use` | another program has a port | Stop and ask the user. The flags `--http-addr` and `--grpc-addr` pick other ports; then use those ports in every later step. |
 | `cannot open store ...: another writer has this store open (one store = one writer process)` | a Magpie server runs on this store already | Use that server (go to step 5), or ask the user to stop it. |
-
-{/* TODO(after MCP and CLI merge): add the `magpie-server doctor`-style check here, as the last part of step 4. Use only the command and the output that the merged CLI shows. */}
 
 ## Step 5: Send a test trace
 
@@ -356,24 +376,36 @@ If the app's trace is not there:
 
 If it is still not there, stop and report what you see.
 
-## Step 10: Tell the user
+## Step 10: Connect this agent to the traces (MCP)
+
+The server also serves MCP at `http://127.0.0.1:4318/mcp`: six read-only tools that search and read the traces. Ask the user if they want it. If yes, and you are Claude Code, ask before you run:
+
+```sh
+claude mcp add --transport http magpie http://127.0.0.1:4318/mcp
+```
+
+For Cursor or Codex, show the user the config of [MCP for agents](https://docs.magpiedb.com/guides/mcp.md). The tools come in the next session of the agent.
+
+## Step 11: Tell the user
 
 Give the user this report, with the real values:
 
 ```text
 Magpie setup
 - Server: running, store ~/magpie-traces, viewer http://127.0.0.1:4318/
+- Doctor: all 5 checks passed
 - Test trace: found
 - App setup: <framework>, tested or not tested
 - App trace: found or not found
 - Files changed: <list>
 - Packages added: <list>
+- MCP: connected, or not connected
 ```
 
 Also tell the user:
 
 - Open `http://127.0.0.1:4318/` in a browser to see the traces. Click a trace to see its steps; a failed step is red.
-- To start the server again: `~/src/magpie/target/release/magpie-server --dir ~/magpie-traces`.
+- To start the server again: `~/magpie/magpie-server --dir ~/magpie-traces`.
 - The test trace of step 5 stays in the store. To delete it (ask first):
 
   ```sh
@@ -382,8 +414,6 @@ Also tell the user:
 
 - The store keeps the prompts and answers of the app as text. To replace private data before it is stored, see [masking](/operations/masking).
 - Before other machines send to this server, read [operations](/operations/overview): API keys and TLS.
-- To let an agent query these traces later (for example, to find why a run failed), install the Magpie skill: `npx skills add intojhanurag/magpie` ([AI tools](/ai-tools)).
-
-{/* TODO(after MCP and CLI merge): add the step that connects the agent to the Magpie MCP server here, before the report. Use only the command and the tool names that the merged MCP server shows. */}
+- To let an agent query these traces later (for example, to find why a run failed), connect it over [MCP](/guides/mcp), or install the Magpie skill: `npx skills add intojhanurag/magpie` ([AI tools](/ai-tools)).
 
 </Visibility>

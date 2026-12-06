@@ -8,8 +8,8 @@ icon: "feather"
 Magpie stores the traces of AI agents: every prompt, reply and tool call. It finds a word or a phrase in them, answers questions about whole runs, and adds up tokens and cost. It is one Rust engine, built on [Tantivy](https://github.com/quickwit-oss/tantivy), and a store is one folder of files.
 
 <Frame>
-  <img className="block dark:hidden" src="/images/data-flow-light.png" alt="An agent app sends traces with OpenTelemetry (HTTP port 4318 or gRPC port 4317) to magpie-server, the one writer, which stores them in one folder. The web viewer and the query API read them." />
-  <img className="hidden dark:block" src="/images/data-flow-dark.png" alt="An agent app sends traces with OpenTelemetry (HTTP port 4318 or gRPC port 4317) to magpie-server, the one writer, which stores them in one folder. The web viewer and the query API read them." />
+  <img className="block dark:hidden" src="/images/data-flow-light.png" alt="An agent app sends traces with OpenTelemetry (HTTP port 4318 or gRPC port 4317) to magpie-server, the one writer, which stores them in one folder. The web viewer, the query API and MCP for AI agents read them." />
+  <img className="hidden dark:block" src="/images/data-flow-dark.png" alt="An agent app sends traces with OpenTelemetry (HTTP port 4318 or gRPC port 4317) to magpie-server, the one writer, which stores them in one folder. The web viewer, the query API and MCP for AI agents read them." />
 </Frame>
 
 ## Try it in one minute

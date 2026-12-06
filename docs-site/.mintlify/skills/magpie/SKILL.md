@@ -22,11 +22,13 @@ Fetch https://docs.magpiedb.com/agent-setup.md and follow its steps in order. It
 
 1. Get the server: the download for the user's system from https://github.com/intojhanurag/magpie/releases (the quick start at https://docs.magpiedb.com/quickstart.md has the commands and the checksum check), or Docker (in the background): `docker run -d --rm --name magpie -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/intojhanurag/magpie-server:0.1.0`. Without either: `git clone https://github.com/intojhanurag/magpie ~/src/magpie && cd ~/src/magpie && cargo build --release -p magpie-server`.
 2. Start it (not needed with Docker): `magpie-server --dir ~/magpie-traces`.
-3. Check: `curl -s localhost:4318/healthz` answers `ok`.
+3. Check: `magpie-server doctor` prints `All 5 checks passed.` (with Docker: `curl -s localhost:4318/healthz` answers `ok`). A failed check prints a `fix` line.
 4. Add the setup for the app's framework, or set `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` and `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` for an app with an OpenTelemetry SDK.
 5. Send the test trace of the page, check that it arrived, and tell the user to open `http://127.0.0.1:4318/`.
 
 ## Job 2: find why an agent run failed
+
+If the user connected the Magpie MCP server (tools `find_traces`, `search_spans`, `get_trace`, `get_span`, `find_sessions`, `aggregate`; https://docs.magpiedb.com/guides/mcp.md), use those tools: `find_traces`, `search_spans`, `find_sessions` and `aggregate` take the same JSON bodies as the routes below. Else use `curl` as below.
 
 All queries are `POST` with a JSON body, except the `GET` routes to read a trace. A new span can be found after the next commit (about 1 s).
 
