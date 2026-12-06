@@ -640,6 +640,12 @@ fn write_text(v: &Value, out: &mut String) {
                 if scalar && !BODY.contains(&k.as_str()) {
                     out.push_str(k);
                     out.push_str(": ");
+                    write_text(x, out);
+                    // An empty value (`"new_string": ""`) writes nothing, but its key still ends its own line.
+                    if !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    continue;
                 }
                 write_text(x, out);
             }
@@ -787,6 +793,17 @@ mod tests {
         let text = r#"[{"content":{"$serde_json::private::RawValue":"1"},"role":"user"},{"$serde_json::private::RawValue":"x {","k":2}]"#; // keys in order
         let v = parse_json(text).expect("a JSON list");
         assert_eq!(serde_json::to_string(&v).unwrap(), text);
+    }
+
+    /// A tool argument with an empty value keeps its own line: `new_string: old_string: foo` on one line would read
+    /// as if `new_string` had the value `old_string: foo` (review of 24c5571b).
+    #[test]
+    fn an_empty_argument_keeps_its_own_line() {
+        let args = json!(r#"{"file_path":"a.txt","new_string":"","old_string":"foo"}"#);
+        assert_eq!(to_text(args), "file_path: a.txt\nnew_string: \nold_string: foo");
+        assert_eq!(to_text(json!({"cursor": "", "query": "refund"})), "cursor: \nquery: refund");
+        // An empty text part (a body key) still writes no line of its own.
+        assert_eq!(to_text(json!([{"text": ""}, {"text": "hi"}])), "hi");
     }
 
     fn kv(k: &str, v: Value) -> KeyValue {
