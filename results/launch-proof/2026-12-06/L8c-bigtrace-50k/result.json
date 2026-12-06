@@ -1,0 +1,199 @@
+{
+  "answers_checked": true,
+  "args": {
+    "batch-spans": "200",
+    "label": "answers only, busy machine: its times are not results",
+    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L8c-bigtrace-50k/result.json",
+    "server": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/target/release/magpie-server",
+    "span-bytes": "50000",
+    "spans": "100000",
+    "work": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L8c-bigtrace-50k/work"
+  },
+  "checks": [
+    {
+      "detail": {
+        "answers": {
+          "OK": 500
+        }
+      },
+      "name": "trace 1 (100000 spans): every request accepted",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted": 100000,
+        "storage_spans": 100000
+      },
+      "name": "trace 1 (100000 spans): the store counts every accepted span after the commit",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 100000,
+        "distinct": 100000,
+        "duplicates": 0,
+        "foreign": 0,
+        "pages": 10,
+        "problem": null,
+        "rows": 100000
+      },
+      "name": "trace 1 (100000 spans): the span list walked to its end gives exactly every span once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "count": 100000
+      },
+      "name": "trace 1 (100000 spans): POST /v1/count of the trace = its spans",
+      "ok": true
+    },
+    {
+      "detail": {
+        "is_the_last_span": true,
+        "rows": 1
+      },
+      "name": "trace 1 (100000 spans): the needle of the last span finds that span only",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "trace 1 (100000 spans): GET of the last span gives it byte for byte",
+      "ok": true
+    },
+    {
+      "detail": {},
+      "name": "trace 1 (100000 spans): the server is alive",
+      "ok": true
+    },
+    {
+      "detail": {
+        "acked_spans": 100000,
+        "acked_traces": 1,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 100000,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 6690,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 100000,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "name": "every accepted span of every trace read back whole and once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 120,
+        "signal": null
+      },
+      "name": "the server stops cleanly (exit 0)",
+      "ok": true
+    }
+  ],
+  "command": "bigtrace",
+  "finished_at_ms": 1796519111544,
+  "format": 1,
+  "label": "answers only, busy machine: its times are not results",
+  "load1_at_end": 3.80224609375,
+  "load1_at_start": 4.4716796875,
+  "measured": {
+    "proto": "http",
+    "read_back": {
+      "acked_spans": 100000,
+      "acked_traces": 1,
+      "bad_lines": 0,
+      "changed_fields": {},
+      "changed_spans": 0,
+      "duplicate_spans": 0,
+      "export": 100000,
+      "first_changed": null,
+      "foreign_spans": 0,
+      "ids_outside_the_run": 0,
+      "missing_spans": 0,
+      "missing_traces": 0,
+      "ok": true,
+      "planted_wrong_at": null,
+      "read_ms": 6690,
+      "refused_or_unsent_but_present": 0,
+      "spans_of_this_run_read": 100000,
+      "unknown_present_spans": 0,
+      "unknown_traces_partly_present": 0
+    },
+    "stop": {
+      "clean": true,
+      "code": 0,
+      "how": "SIGTERM",
+      "ms": 120,
+      "signal": null
+    },
+    "store_bytes_after": 2560477620,
+    "traces": [
+      {
+        "answers": {
+          "OK": 500
+        },
+        "batch_spans": 200,
+        "commit_wait_ms": 5839,
+        "read_ms": {
+          "count": 4.884875,
+          "get_last_span": 0.705625,
+          "needle_search": 1.422291,
+          "span_list_page_ms": {
+            "max": 339.121417,
+            "n": 10,
+            "p50": 308.765917,
+            "p90": 312.553792,
+            "p99": 339.121417
+          },
+          "span_list_pages": 10,
+          "span_list_walk": 3144.092375
+        },
+        "request_ms": {
+          "max": 2589.1324999999997,
+          "n": 500,
+          "p50": 13.549792,
+          "p90": 16.711457999999997,
+          "p99": 2317.3625420000003
+        },
+        "requests_not_ok": 0,
+        "requests_ok": 500,
+        "server_cpu_s_total": 106.088822,
+        "server_cpu_s_write": 90.09165841666668,
+        "server_peak_footprint_mb": 11249.88550567627,
+        "server_peak_footprint_since_start_mb": 11280.635528564453,
+        "span_bytes": 50000,
+        "spans": 100000,
+        "tries_again": 0,
+        "whole_trace": {
+          "completed": false,
+          "problem": "no answer (timeout: false)",
+          "server_footprint_before_mb": 854.0494155883789,
+          "server_peak_footprint_mb": 11249.88550567627
+        },
+        "wire_bytes": 5025328462,
+        "write_s": 46.903839875,
+        "write_spans_per_s": 2132.0216056191284
+      }
+    ]
+  },
+  "pass": true,
+  "plant": "none",
+  "server_args": [
+    "--dir",
+    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L8c-bigtrace-50k/work/store"
+  ],
+  "server_version": "magpie-server 0.1.0 (store format 14, GenAI mapping v2)",
+  "tool": "magpie-proof"
+}

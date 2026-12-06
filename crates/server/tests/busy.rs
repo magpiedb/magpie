@@ -245,7 +245,10 @@ fn a_busy_server_reads_a_refused_body_so_its_client_gets_the_429() {
     eprintln!("{report:#?}");
     let all_429 = |o: &[String]| o.iter().all(|o| o == "429");
     assert!(all_429(&seq) && all_429(&at_once) && all_429(&large) && all_429(&sc) && all_429(&no_length), "{report:#?}");
-    assert!(not_read.iter().all(|o| o.starts_with("send failed (BrokenPipe)") || o.starts_with("send failed (ConnectionReset)")), "{report:#?}");
+    // Any failed send but a time-out: macOS can also give EPROTOTYPE on a socket that is closing (no io::ErrorKind of
+    // its own), and a time-out would mean the server kept the connection open and did not close it.
+    let closed = |o: &String| o.starts_with("send failed (") && !o.contains("TimedOut") && !o.contains("WouldBlock");
+    assert!(not_read.iter().all(closed), "{report:#?}");
     assert_eq!(kept.len(), 20, "{report:#?}");
     assert!(all_429(&kept), "{report:#?}");
     assert!(judge(&expect).is_ok(), "{report:#?}");

@@ -1,0 +1,14 @@
+{
+  "row": "SC-30M-1K",
+  "status": "PASS",
+  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736",
+  "files": {
+    "scale.json": "777af08ea8a0d8b490dd4469dddc25f9e9852d9db83492a03e964e6660ccea94",
+    "store-bytes.json": "970086eb1128c969e7bfa36bf54b9660f2bf3a0ad00f7ca7ba151e0e3bd53d0e",
+    "pages.json": "d56d5d3a6d3773362e545a7c4a7805e66f23949d283406848170af27b7f62361",
+    "segments.json": "b2d907b3ff10112af5e147d76afab553562f157d233931dc6ce499c15d7978ac",
+    "scores.json": "b4f691b60ac99e99466d6b054479b990a9d01a243c0b82e2bb41382bd0f93129",
+    "delete.json": "5ef5b65aab1be434850d53555380a3715d775126b891ee7d7debea22bceeee13",
+    "retention.json": "2705dcec5612b51d5b3a9e51b4a49cd1b0996f4306249bb8f6b2eee090ec408f"
+  }
+}

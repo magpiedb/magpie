@@ -1,0 +1,40 @@
+{
+  "row": "L1-ingest-http-1k",
+  "window": "1",
+  "title": "highest sustained ingest, OTLP/HTTP protobuf, 1 KB spans",
+  "mode": "timed",
+  "started": "2026-12-06T04:30:59+05:30",
+  "preflight": {
+    "reading": {
+      "at": "2026-12-06T04:30:59+05:30",
+      "os": "Darwin",
+      "load1": 0.78369140625,
+      "free_gb_run": 173.441097728,
+      "free_gb_repo": 173.441097728,
+      "power": "AC",
+      "slots_held": [],
+      "docker": false,
+      "busy": []
+    },
+    "problems": [],
+    "enforced": true,
+    "waited_min": 0.0
+  },
+  "status": "FAIL",
+  "why": "result.json: checks failed: every refusal is a clear, documented one",
+  "headline": null,
+  "sources": [
+    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L1-ingest-http-1k/result.json"
+  ],
+  "detail": null,
+  "ended": "2026-12-06T04:43:23+05:30",
+  "exits": [
+    {
+      "step": "ingest",
+      "exit": 1,
+      "secs": 742.749
+    }
+  ],
+  "planted": "none",
+  "label": "timed, quiet machine"
+}

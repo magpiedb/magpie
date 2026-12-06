@@ -1,0 +1,227 @@
+{
+ "profile": "small",
+ "memory_mb": 256,
+ "note": "counts, bytes and memory only: the seconds in the import reports are not results",
+ "input_bytes": 1228119427,
+ "direct_load": {
+  "what": "bench/magpie ingest: Store::write in file order, the store default options (256 MB writer heap, 256 MB queue)",
+  "peak_memory_footprint_bytes": 638665952
+ },
+ "import": {
+  "bytes": 1228119427,
+  "commits": 25,
+  "files": 1,
+  "firstProblems": [],
+  "format": "magpie",
+  "from": 1790899266272,
+  "lines": 809982,
+  "refused": 0,
+  "replacedCharacters": 0,
+  "runs": 10,
+  "scores": 0,
+  "seconds": 19.869783042,
+  "skippedLines": 0,
+  "spans": 809982,
+  "spansInStore": 809982,
+  "tempBytes": 1283198203,
+  "to": 1793491199889,
+  "tracesInStore": 90000,
+  "peak_memory_footprint_bytes": 278742192
+ },
+ "import_pass_1_alone_peak_memory_footprint_bytes": 168002184,
+ "checks": {
+  "Q1": true,
+  "Q2": true,
+  "Q3": true,
+  "Q4": true,
+  "Q5": true,
+  "Q6": true,
+  "Q7": true,
+  "Q8": true
+ },
+ "export_sha256": {
+  "direct": "3efb293dc7eca5f52461dd1bbc4b51a4d46d90b295965c1928db234c52638477",
+  "imported": "3efb293dc7eca5f52461dd1bbc4b51a4d46d90b295965c1928db234c52638477",
+  "equal": true,
+  "imported_twice": "3efb293dc7eca5f52461dd1bbc4b51a4d46d90b295965c1928db234c52638477",
+  "equal_after_the_second_import": true
+ },
+ "pieces": false,
+ "hours": {
+  "after_the_import": null,
+  "after_the_second_import": null
+ },
+ "segments": {
+  "direct": {
+   "spans": {
+    "segments": 3,
+    "docs": 809982,
+    "deleted_docs": 0,
+    "depth_mean": 2.999,
+    "depth_max": 3,
+    "widest_share": 1.0
+   },
+   "traces": {
+    "segments": 3,
+    "docs": 94321,
+    "deleted_docs": 7888,
+    "depth_mean": 2.999,
+    "depth_max": 3,
+    "widest_share": 1.0
+   }
+  },
+  "imported": {
+   "spans": {
+    "segments": 4,
+    "docs": 809982,
+    "deleted_docs": 0,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 0.32967058507810537
+   },
+   "traces": {
+    "segments": 4,
+    "docs": 94321,
+    "deleted_docs": 25,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 0.3296736406612095
+   }
+  },
+  "newer-only": {
+   "spans": {
+    "segments": 6,
+    "docs": 404991,
+    "deleted_docs": 0,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 0.6553067539927565
+   },
+   "traces": {
+    "segments": 6,
+    "docs": 47142,
+    "deleted_docs": 42,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 0.6553219191257428
+   }
+  },
+  "newer-then-older": {
+   "spans": {
+    "segments": 12,
+    "docs": 809982,
+    "deleted_docs": 0,
+    "depth_mean": 1.213,
+    "depth_max": 2,
+    "widest_share": 0.8275879651897736
+   },
+   "traces": {
+    "segments": 12,
+    "docs": 94321,
+    "deleted_docs": 87,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 0.32778152747782635
+   }
+  },
+  "half-then-half": {
+   "spans": {
+    "segments": 5,
+    "docs": 809982,
+    "deleted_docs": 0,
+    "depth_mean": 1.18,
+    "depth_max": 2,
+    "widest_share": 0.65637273109221
+   },
+   "traces": {
+    "segments": 8,
+    "docs": 94321,
+    "deleted_docs": 24144,
+    "depth_mean": 1.425,
+    "depth_max": 2,
+    "widest_share": 0.5078161477991883
+   }
+  },
+  "imported-twice": {
+   "spans": {
+    "segments": 11,
+    "docs": 809982,
+    "deleted_docs": 0,
+    "depth_mean": 1.0,
+    "depth_max": 1,
+    "widest_share": 0.6156608033993488
+   },
+   "traces": {
+    "segments": 8,
+    "docs": 94321,
+    "deleted_docs": 24775,
+    "depth_mean": 1.261,
+    "depth_max": 2,
+    "widest_share": 0.38433555061035707
+   }
+  }
+ },
+ "import_older_after_newer": {
+  "bytes": 614398101,
+  "commits": 13,
+  "files": 1,
+  "firstProblems": [],
+  "format": "magpie",
+  "from": 1790899266272,
+  "lines": 404991,
+  "refused": 0,
+  "replacedCharacters": 0,
+  "runs": 5,
+  "scores": 0,
+  "seconds": 9.160325917,
+  "skippedLines": 0,
+  "spans": 404991,
+  "spansInStore": 809982,
+  "tempBytes": 641937489,
+  "to": 1792194740871,
+  "tracesInStore": 90000,
+  "peak_memory_footprint_bytes": 273925416
+ },
+ "import_second_half": {
+  "bytes": 614210310,
+  "commits": 13,
+  "files": 1,
+  "firstProblems": [],
+  "format": "magpie",
+  "from": 1790899266272,
+  "lines": 404991,
+  "refused": 0,
+  "replacedCharacters": 0,
+  "runs": 5,
+  "scores": 0,
+  "seconds": 15.138701417,
+  "skippedLines": 0,
+  "spans": 404991,
+  "spansInStore": 809982,
+  "tempBytes": 641749698,
+  "to": 1793491198760,
+  "tracesInStore": 90000,
+  "peak_memory_footprint_bytes": 885720816
+ },
+ "import_the_same_file_again": {
+  "bytes": 1228119427,
+  "commits": 25,
+  "files": 1,
+  "firstProblems": [],
+  "format": "magpie",
+  "from": 1790899266272,
+  "lines": 809982,
+  "refused": 0,
+  "replacedCharacters": 0,
+  "runs": 10,
+  "scores": 0,
+  "seconds": 28.942607583,
+  "skippedLines": 0,
+  "spans": 809982,
+  "spansInStore": 809982,
+  "tempBytes": 1283198203,
+  "to": 1793491199889,
+  "tracesInStore": 90000,
+  "peak_memory_footprint_bytes": 1293387816
+ }
+}

@@ -333,7 +333,7 @@ impl Server {
     }
 
     /// The body of a write refused before its body was read (`429 BUSY`, D263): read and dropped after the answer, in
-    /// its own task with no place (`Drain`; D (number at merge)). hyper reads no more of a body that nobody reads and
+    /// its own task with no place (`Drain`; D367). hyper reads no more of a body that nobody reads and
     /// closes the connection after the answer, so a client still sending its body got a reset and often lost the 429
     /// (the launch proof, 128 clients: 2,585 answers 429 and 797 exports with no answer). The 429 still comes at once,
     /// and a refused body is never kept, decoded or written; what the server pays is the read of its bytes, bounded:

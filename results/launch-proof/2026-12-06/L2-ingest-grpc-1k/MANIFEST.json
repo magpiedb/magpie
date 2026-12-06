@@ -1,0 +1,8 @@
+{
+  "row": "L2-ingest-grpc-1k",
+  "status": "PASS",
+  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736",
+  "files": {
+    "result.json": "5db31c4453c85a7b9228a74748687a16c54eb3f6e8b618b4ec69dfc443230506"
+  }
+}

@@ -1,0 +1,51 @@
+{
+ "format": 1,
+ "fixture": true,
+ "note": "A FIXTURE for bench/launch-proof/test_cost.py: made-up round numbers, not a measurement. cost.py refuses it without --fixture-ok.",
+ "campaign_run": "fixture-run-0",
+ "measured_on": {"machine": "fixture machine", "os": "fixture os", "source": "testdata/cost/inputs.json"},
+ "disk": [
+  {"data": "fixture-synthetic", "spans": 1000000, "span_bytes": 1000, "live_bytes": 250000000, "allocated_bytes": 270000000, "raw_text_bytes": 1000000000, "peak_disk_bytes": 540000000, "source": "fixture#/disk/0"},
+  {"data": "fixture-synthetic", "spans": 3000000, "span_bytes": 1000, "live_bytes": 690000000, "allocated_bytes": 750000000, "raw_text_bytes": 3000000000, "peak_disk_bytes": null, "source": "fixture#/disk/1"},
+  {"data": "fixture-synthetic", "spans": 1000000, "span_bytes": 25000, "live_bytes": 2400000000, "allocated_bytes": 2500000000, "raw_text_bytes": 25000000000, "peak_disk_bytes": 5500000000, "source": "fixture#/disk/2"},
+  {"data": "fixture-synthetic", "spans": 3000000, "span_bytes": 50000, "live_bytes": 14100000000, "allocated_bytes": 15000000000, "raw_text_bytes": 150000000000, "peak_disk_bytes": null, "source": "fixture#/disk/3"},
+  {"data": "fixture-real", "spans": 3000000, "span_bytes": 50000, "live_bytes": 11000000000, "allocated_bytes": 12000000000, "raw_text_bytes": 150000000000, "peak_disk_bytes": null, "source": "fixture#/disk/4"}
+ ],
+ "ingest": [
+  {"door": "otlp-http", "span_bytes": 1000, "durability": "disk", "best_spans_per_s": 20000, "server_cpu_us_per_span": 40, "server_peak_mb": 300, "source": "fixture#/ingest/0"},
+  {"door": "otlp-grpc", "span_bytes": 1000, "durability": "disk", "best_spans_per_s": 25000, "server_cpu_us_per_span": 30, "server_peak_mb": 280, "source": "fixture#/ingest/1"},
+  {"door": "otlp-http", "span_bytes": 50000, "durability": "disk", "best_spans_per_s": 1500, "server_cpu_us_per_span": 400, "server_peak_mb": 600, "source": "fixture#/ingest/2"}
+ ],
+ "sustained": [
+  {"span_bytes": 50000, "rate": 1000, "durability": "disk", "pass": true, "server_cpu_cores": 0.5, "server_peak_mb": 650, "source": "fixture#/sustained/0"},
+  {"span_bytes": 50000, "rate": 2000, "durability": "disk", "pass": false, "server_cpu_cores": 0.9, "server_peak_mb": 700, "source": "fixture#/sustained/1"},
+  {"span_bytes": 1000, "rate": 10000, "durability": "disk", "pass": true, "server_cpu_cores": 0.4, "server_peak_mb": 320, "source": "fixture#/sustained/2"}
+ ],
+ "memory": [
+  {"spans": 1000000, "span_bytes": 1000, "what": "load peak", "peak_mb": 400, "source": "fixture#/memory/0"},
+  {"spans": 3000000, "span_bytes": 1000, "what": "load peak", "peak_mb": 700, "source": "fixture#/memory/1"},
+  {"spans": 3000000, "span_bytes": 50000, "what": "load peak", "peak_mb": 900, "source": "fixture#/memory/2"},
+  {"spans": 3000000, "span_bytes": 50000, "what": "query peak", "peak_mb": 800, "source": "fixture#/memory/3"}
+ ],
+ "queries": [
+  {"spans": 3000000, "span_bytes": 1000, "query": "Q2", "p50_ms": 5, "p99_ms": 20, "under_ingest_spans_per_s": 0, "source": "fixture#/queries/0"},
+  {"spans": 3000000, "span_bytes": 50000, "query": "Q2", "p50_ms": 8, "p99_ms": 30, "under_ingest_spans_per_s": 0, "source": "fixture#/queries/1"},
+  {"spans": 3000000, "span_bytes": 50000, "query": "Q2", "p50_ms": 12, "p99_ms": 45, "under_ingest_spans_per_s": 100, "source": "fixture#/queries/2"}
+ ],
+ "s3": {
+  "writer": {
+   "secs": 3600, "bucket_bytes": 2000000000, "uploaded_gb": 4.0,
+   "requests": {"put": 1200, "multipartParts": 0, "multipartCalls": 0, "list": 720, "get": 0, "head": 0, "delete": 100, "deleteBatches": 10, "other": 0, "failed": 2},
+   "requests_per_hour": {"put": 1200, "multipartParts": 0, "multipartCalls": 0, "list": 720, "get": 0, "head": 0, "delete": 100, "deleteBatches": 10, "other": 0, "failed": 2},
+   "requests_per_gb_uploaded": {"put": 300, "multipartParts": 0, "multipartCalls": 0, "list": 180, "get": 0, "head": 0, "delete": 25, "deleteBatches": 2.5, "other": 0, "failed": 0.5}
+  },
+  "reader": {
+   "queries": 100,
+   "requests": {"get": 1500, "head": 0, "list": 200, "put": 0, "failed": 0},
+   "requests_per_query": {"get": 15, "head": 0, "list": 2, "put": 0, "failed": 0},
+   "fetched_bytes": 3000000000, "fetched_bytes_per_query": 30000000, "cold_first_query_ms": 850
+  },
+  "source": "fixture#/s3"
+ },
+ "ec2": null
+}

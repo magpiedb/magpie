@@ -1,0 +1,41 @@
+{
+  "answers_checked": true,
+  "args": {
+    "label": "timed, quiet machine",
+    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/SC-1M-1K/store-bytes.json",
+    "store": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/SC-1M-1K/work/store"
+  },
+  "checks": [
+    {
+      "detail": {
+        "why_not": null
+      },
+      "name": "L read from the store's own meta.json files",
+      "ok": true
+    },
+    {
+      "detail": {
+        "L": 708288834,
+        "W": 708345490
+      },
+      "name": "L is not above W",
+      "ok": true
+    }
+  ],
+  "command": "store-bytes",
+  "finished_at_ms": 1796516813460,
+  "format": 1,
+  "label": "timed, quiet machine",
+  "load1_at_end": 6.8837890625,
+  "measured": {
+    "files": 42,
+    "folder_allocated_bytes": 708440064,
+    "folder_file_bytes": 708345490,
+    "method": "W: st_size of every regular file, each inode once; A: st_blocks x 512 of the same files (as du); L: st_size of the segment files that meta.json and traces/meta.json name (CommitPoint::files)",
+    "named_files": 31,
+    "published_file_bytes": 708288834
+  },
+  "pass": true,
+  "store": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/SC-1M-1K/work/store",
+  "tool": "magpie-proof"
+}

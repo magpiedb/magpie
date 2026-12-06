@@ -1,0 +1,495 @@
+{
+  "answers_checked": true,
+  "args": {
+    "filler-mb": "300",
+    "image-mb": "2048",
+    "label": "answers only, busy machine: its times are not results",
+    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/rows/D1-diskfull/result.json",
+    "server": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/target/release/magpie-server",
+    "work": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/rows/D1-diskfull/work"
+  },
+  "checks": [
+    {
+      "detail": {
+        "disk_refusals_held_from_ms": 224184,
+        "ended_by": "disk refusals on every probe for 2 s",
+        "fill_ms": 224269,
+        "first_disk_refusal": {
+          "class": "503 io",
+          "fine_class": "503 io:DISK_FULL",
+          "free_bytes": 486137856,
+          "healthz": "503",
+          "ms_since_phase_start": 100752,
+          "store_bytes": 1309808855
+        }
+      },
+      "name": "the load reached a full disk within --fill-max-secs (disk refusals held for 2 s, or a full image)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "acked_spans": 2727460,
+        "acked_traces": 272746,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 2727460,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 11890,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 2727460,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "name": "every accepted span read back whole and once while the disk is full (live server)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "accepted_spans_in_recovery": 474200,
+        "filler_deleted_here": true,
+        "first_ok_probe_ms_after_free": 0,
+        "free_bytes_after_delete": 422109184,
+        "hold_disk_refusals_in_a_row_at_end": 41,
+        "hold_last_probe": "503 io:DISK_FULL",
+        "recover_secs": 60.0,
+        "restarts_before": 0
+      },
+      "name": "writes are accepted again within --recover-secs after the space is freed, with no restart",
+      "ok": true
+    },
+    {
+      "detail": {
+        "ended_in": [],
+        "restarts": []
+      },
+      "name": "the server never stopped (fill, hold, recovery)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "disk_answers_in_hold": 201,
+        "other_answers": {}
+      },
+      "name": "every refusal is a clear, documented one (fill, hold, recovery)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "acked_spans": 3203890,
+        "acked_traces": 320389,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 3203890,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 13909,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 3203890,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "name": "every accepted span read back whole and once after the space is freed (live server, no restart)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 118,
+        "signal": null
+      },
+      "name": "the server stops cleanly (exit 0)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "after_restart": 3203890,
+        "before_stop": 3203890,
+        "restart": {
+          "spans_after_restart": 3203890,
+          "started": true
+        }
+      },
+      "name": "after a restart the store has the same spans as the live server before the stop",
+      "ok": true
+    },
+    {
+      "detail": {
+        "acked_spans": 3203890,
+        "acked_traces": 320389,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 3203890,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 14244,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 3203890,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "name": "after a restart every accepted span read back whole and once",
+      "ok": true
+    },
+    {
+      "detail": {
+        "refused_or_unsent_but_present": 0
+      },
+      "name": "no span of a refused request is in the store (after the restart)",
+      "ok": true
+    }
+  ],
+  "command": "diskfull",
+  "finished_at_ms": 1796494589533,
+  "format": 1,
+  "image": {
+    "detach": {
+      "detached": true,
+      "device": "/dev/disk6",
+      "force_detach": null,
+      "image_deleted": true,
+      "plain_detach_ok": true
+    },
+    "filler_mb": 300,
+    "free_bytes_after_filler": 1824411648,
+    "free_bytes_empty": 2138984448,
+    "mb": 2048
+  },
+  "label": "answers only, busy machine: its times are not results",
+  "load1_at_end": 3.4716796875,
+  "load1_at_start": 4.1845703125,
+  "measured": {
+    "answers_all_phases": {
+      "503 io": 1245,
+      "OK": 64901
+    },
+    "fill": {
+      "load": {
+        "accepted_spans": 2719400,
+        "accepted_spans_per_s": 12129.405022218889,
+        "accepted_text_mb_per_s": 12.045970433847716,
+        "accepted_wire_mb_per_s": 15.099091125555374,
+        "answers": {
+          "503 io": 708,
+          "OK": 54388
+        },
+        "client_cpu_cores": 0.04083398946653767,
+        "clients": 8,
+        "latency_ms_of_accepted": {
+          "max": 229.047583,
+          "n": 54388,
+          "p50": 17.954791,
+          "p90": 34.790292,
+          "p99": 56.794208999999995
+        },
+        "load1": 3.1201171875,
+        "not_ok_answers": 708,
+        "not_ok_share": 0.012850297662262233,
+        "ok_requests": 54388,
+        "proto": "http",
+        "rate_asked": null,
+        "requests": 55096,
+        "secs_asked": 600.0,
+        "server_cpu_cores": 0.577990734056949,
+        "server_cpu_s": 129.584921875,
+        "server_cpu_us_per_accepted_span": 47.65202687173641,
+        "server_peak_footprint_mb": 543.6730422973633,
+        "spans_per_request": 50,
+        "traces_given_up_refused": 785,
+        "traces_unknown": 0,
+        "tries_again": 551,
+        "wall_s": 224.198960709
+      },
+      "probe": {
+        "disk_refusals_held_from_ms": 224184,
+        "disk_refusals_in_a_row_at_end": 8,
+        "ended_by": "disk refusals on every probe for 2 s",
+        "first_disk_refusal": {
+          "class": "503 io",
+          "fine_class": "503 io:DISK_FULL",
+          "free_bytes": 486137856,
+          "healthz": "503",
+          "ms_since_phase_start": 100752,
+          "store_bytes": 1309808855
+        },
+        "first_ok_probe_ms": 0,
+        "first_refused_probe_ms": 100752,
+        "free_bytes_min": 107515904,
+        "healthz": {
+          "200": 797,
+          "503": 33
+        },
+        "last_probe": "503 io:DISK_FULL",
+        "last_refused_probe_ms": 224184,
+        "probe_answers": {
+          "503 io:DISK_FULL": 24,
+          "OK": 806
+        }
+      },
+      "wall_ms": 224269
+    },
+    "hold": {
+      "load": {
+        "accepted_spans": 0,
+        "accepted_spans_per_s": 0.0,
+        "accepted_text_mb_per_s": 0.0,
+        "accepted_wire_mb_per_s": 0.0,
+        "answers": {
+          "503 io": 160
+        },
+        "client_cpu_cores": 0.0029043912738116614,
+        "clients": 8,
+        "latency_ms_of_accepted": {
+          "max": null,
+          "n": 0,
+          "p50": null,
+          "p90": null,
+          "p99": null
+        },
+        "load1": 2.7939453125,
+        "not_ok_answers": 160,
+        "not_ok_share": 1.0,
+        "ok_requests": 0,
+        "proto": "http",
+        "rate_asked": null,
+        "requests": 160,
+        "secs_asked": 10.0,
+        "server_cpu_cores": 0.009057097640107368,
+        "server_cpu_s": 0.0909454583333229,
+        "server_cpu_us_per_accepted_span": null,
+        "server_peak_footprint_mb": 325.68951416015625,
+        "spans_per_request": 50,
+        "traces_given_up_refused": 400,
+        "traces_unknown": 0,
+        "tries_again": 80,
+        "wall_s": 10.041346792
+      },
+      "probe": {
+        "disk_refusals_held_from_ms": 1766,
+        "disk_refusals_in_a_row_at_end": 41,
+        "ended_by": null,
+        "first_disk_refusal": {
+          "class": "503 io",
+          "fine_class": "503 io:DISK_FULL",
+          "free_bytes": 107536384,
+          "healthz": "503",
+          "ms_since_phase_start": 0,
+          "store_bytes": 1714245423
+        },
+        "first_ok_probe_ms": null,
+        "first_refused_probe_ms": 0,
+        "free_bytes_min": 107536384,
+        "healthz": {
+          "503": 41
+        },
+        "last_probe": "503 io:DISK_FULL",
+        "last_refused_probe_ms": 10110,
+        "probe_answers": {
+          "503 io:DISK_FULL": 41
+        }
+      }
+    },
+    "read_back_full": {
+      "read_back": {
+        "acked_spans": 2727460,
+        "acked_traces": 272746,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 2727460,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 11890,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 2727460,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "wait": {
+        "how": "reached",
+        "min": 2727460,
+        "ms": 2038,
+        "spans": 2727460
+      }
+    },
+    "read_back_recovered": {
+      "read_back": {
+        "acked_spans": 3203890,
+        "acked_traces": 320389,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 3203890,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 13909,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 3203890,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "wait": {
+        "how": "reached",
+        "min": 3203890,
+        "ms": 2287,
+        "spans": 3203890
+      }
+    },
+    "recovery": {
+      "first_ok_probe_ms_after_free": 0,
+      "free_bytes_after_delete": 422109184,
+      "load": {
+        "accepted_spans": 474200,
+        "accepted_spans_per_s": 7828.994211594249,
+        "accepted_text_mb_per_s": 7.775110242633545,
+        "accepted_wire_mb_per_s": 9.745762736944062,
+        "answers": {
+          "503 io": 307,
+          "OK": 9484
+        },
+        "client_cpu_cores": 0.025057486798380216,
+        "clients": 8,
+        "latency_ms_of_accepted": {
+          "max": 66.813875,
+          "n": 9484,
+          "p50": 17.863,
+          "p90": 27.00425,
+          "p99": 40.892625
+        },
+        "load1": 2.525390625,
+        "not_ok_answers": 307,
+        "not_ok_share": 0.03135532632008988,
+        "ok_requests": 9484,
+        "proto": "http",
+        "rate_asked": null,
+        "requests": 9791,
+        "secs_asked": 60.0,
+        "server_cpu_cores": 0.45071952373090246,
+        "server_cpu_s": 27.299956083333342,
+        "server_cpu_us_per_accepted_span": 57.57055268522426,
+        "server_peak_footprint_mb": 313.7210388183594,
+        "spans_per_request": 50,
+        "traces_given_up_refused": 45,
+        "traces_unknown": 0,
+        "tries_again": 298,
+        "wall_s": 60.569721625
+      },
+      "probe": {
+        "disk_refusals_held_from_ms": null,
+        "disk_refusals_in_a_row_at_end": 0,
+        "ended_by": null,
+        "first_disk_refusal": {
+          "class": "503 io",
+          "fine_class": "503 io:DISK_FULL",
+          "free_bytes": 314339328,
+          "healthz": "503",
+          "ms_since_phase_start": 7501,
+          "store_bytes": 1823412485
+        },
+        "first_ok_probe_ms": 0,
+        "first_refused_probe_ms": 7501,
+        "free_bytes_min": 116256768,
+        "healthz": {
+          "200": 219,
+          "503": 9
+        },
+        "last_probe": "OK",
+        "last_refused_probe_ms": 36283,
+        "probe_answers": {
+          "503 io:DISK_FULL": 5,
+          "OK": 223
+        }
+      },
+      "wall_ms": 60834
+    },
+    "refused_spans": 13000,
+    "refused_traces": 1300,
+    "restart": {
+      "read_back": {
+        "acked_spans": 3203890,
+        "acked_traces": 320389,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 3203890,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 14244,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 3203890,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "restart": {
+        "spans_after_restart": 3203890,
+        "started": true
+      },
+      "stop_after": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 60,
+        "signal": null
+      },
+      "stop_before": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 118,
+        "signal": null
+      }
+    },
+    "restarts_after_a_crash": [],
+    "unknown_traces": 0
+  },
+  "pass": true,
+  "plant": "none",
+  "probe": "one trace over OTLP/HTTP protobuf every 250 ms next to the load; its classes are finer for io (DISK_FULL, WRITER_FAILED, ENOSPC, other)",
+  "server_args": [
+    "--dir",
+    "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4/rows/D1-diskfull/work/mnt/store"
+  ],
+  "server_version": "magpie-server 0.1.0 (store format 14, GenAI mapping v2)",
+  "tool": "magpie-proof"
+}

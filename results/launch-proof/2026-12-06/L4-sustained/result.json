@@ -1,0 +1,240 @@
+{
+  "answers_checked": true,
+  "args": {
+    "batch-traces": "1",
+    "clients": "16",
+    "label": "timed, quiet machine",
+    "min-free-gb": "40",
+    "must-sustain": "0.97",
+    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L4-sustained/result.json",
+    "proto": "http",
+    "rates": "1000",
+    "server": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/target/release/magpie-server",
+    "server-args": "--durability disk",
+    "span-bytes": "50000",
+    "spans-per-trace": "10",
+    "step-secs": "600",
+    "work": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L4-sustained/work"
+  },
+  "checks": [
+    {
+      "detail": {
+        "steps_run": 1
+      },
+      "name": "the server never stopped under load",
+      "ok": true
+    },
+    {
+      "detail": {
+        "answers": {
+          "OK": 60000
+        },
+        "requests": 60000
+      },
+      "name": "the lightest step: every request accepted at the first try",
+      "ok": true
+    },
+    {
+      "detail": {
+        "other_answers": {}
+      },
+      "name": "every refusal is a clear, documented one",
+      "ok": true
+    },
+    {
+      "detail": {
+        "short_steps": [],
+        "steps_asked": 1,
+        "steps_run": 1
+      },
+      "kind": "target",
+      "name": "every fixed-rate step accepted at least --must-sustain of the asked rate",
+      "ok": true
+    },
+    {
+      "detail": {
+        "acked_spans": 600000,
+        "acked_traces": 60000,
+        "bad_lines": 0,
+        "changed_fields": {},
+        "changed_spans": 0,
+        "duplicate_spans": 0,
+        "export": 600000,
+        "first_changed": null,
+        "foreign_spans": 0,
+        "ids_outside_the_run": 0,
+        "missing_spans": 0,
+        "missing_traces": 0,
+        "ok": true,
+        "planted_wrong_at": null,
+        "read_ms": 59544,
+        "refused_or_unsent_but_present": 0,
+        "spans_of_this_run_read": 600000,
+        "unknown_present_spans": 0,
+        "unknown_traces_partly_present": 0
+      },
+      "name": "every accepted span read back whole and once (live server)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "exported": 600000,
+        "storage_spans": 600000,
+        "wait_ms": 2541
+      },
+      "name": "the store's span count equals the spans exported",
+      "ok": true
+    },
+    {
+      "detail": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 110,
+        "signal": null
+      },
+      "name": "the server stops cleanly (exit 0)",
+      "ok": true
+    },
+    {
+      "detail": {
+        "after_restart": 600000,
+        "before": 600000
+      },
+      "name": "after a restart the store has the same spans",
+      "ok": true
+    }
+  ],
+  "command": "ingest",
+  "finished_at_ms": 1796514222345,
+  "format": 1,
+  "label": "timed, quiet machine",
+  "load1_at_end": 2.6953125,
+  "load1_at_start": 1.76904296875,
+  "measured": {
+    "best_step": {
+      "accepted_spans": 600000,
+      "accepted_spans_per_s": 999.9966561928477,
+      "accepted_text_mb_per_s": 49.99297020092303,
+      "accepted_wire_mb_per_s": 50.256322101988786,
+      "answers": {
+        "OK": 60000
+      },
+      "client_cpu_cores": 0.017133272709448602,
+      "clients": 16,
+      "latency_ms_of_accepted": {
+        "max": 48.503291,
+        "n": 60000,
+        "p50": 4.429291,
+        "p90": 6.805791,
+        "p99": 14.079082999999999
+      },
+      "load1": 3.46826171875,
+      "not_ok_answers": 0,
+      "not_ok_share": 0.0,
+      "ok_requests": 60000,
+      "proto": "http",
+      "rate_asked": 1000.0,
+      "requests": 60000,
+      "secs_asked": 600.0,
+      "server_cpu_cores": 1.2719315406419958,
+      "server_cpu_s": 763.1614762500001,
+      "server_cpu_us_per_accepted_span": 1271.9357937500001,
+      "server_peak_footprint_mb": 485.2213821411133,
+      "spans_per_request": 10,
+      "stopped_by_the_disk_guard": false,
+      "traces_given_up_refused": 0,
+      "traces_unknown": 0,
+      "tries_again": 0,
+      "wall_s": 600.002006291
+    },
+    "first_step_with_refusals": null,
+    "read_back": {
+      "acked_spans": 600000,
+      "acked_traces": 60000,
+      "bad_lines": 0,
+      "changed_fields": {},
+      "changed_spans": 0,
+      "duplicate_spans": 0,
+      "export": 600000,
+      "first_changed": null,
+      "foreign_spans": 0,
+      "ids_outside_the_run": 0,
+      "missing_spans": 0,
+      "missing_traces": 0,
+      "ok": true,
+      "planted_wrong_at": null,
+      "read_ms": 59544,
+      "refused_or_unsent_but_present": 0,
+      "spans_of_this_run_read": 600000,
+      "unknown_present_spans": 0,
+      "unknown_traces_partly_present": 0
+    },
+    "restart": {
+      "stop_after": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 60,
+        "signal": null
+      },
+      "stop_before": {
+        "clean": true,
+        "code": 0,
+        "how": "SIGTERM",
+        "ms": 110,
+        "signal": null
+      }
+    },
+    "steps": [
+      {
+        "accepted_spans": 600000,
+        "accepted_spans_per_s": 999.9966561928477,
+        "accepted_text_mb_per_s": 49.99297020092303,
+        "accepted_wire_mb_per_s": 50.256322101988786,
+        "answers": {
+          "OK": 60000
+        },
+        "client_cpu_cores": 0.017133272709448602,
+        "clients": 16,
+        "latency_ms_of_accepted": {
+          "max": 48.503291,
+          "n": 60000,
+          "p50": 4.429291,
+          "p90": 6.805791,
+          "p99": 14.079082999999999
+        },
+        "load1": 3.46826171875,
+        "not_ok_answers": 0,
+        "not_ok_share": 0.0,
+        "ok_requests": 60000,
+        "proto": "http",
+        "rate_asked": 1000.0,
+        "requests": 60000,
+        "secs_asked": 600.0,
+        "server_cpu_cores": 1.2719315406419958,
+        "server_cpu_s": 763.1614762500001,
+        "server_cpu_us_per_accepted_span": 1271.9357937500001,
+        "server_peak_footprint_mb": 485.2213821411133,
+        "spans_per_request": 10,
+        "stopped_by_the_disk_guard": false,
+        "traces_given_up_refused": 0,
+        "traces_unknown": 0,
+        "tries_again": 0,
+        "wall_s": 600.002006291
+      }
+    ],
+    "stopped_early": null,
+    "store_bytes_after": 15347367101
+  },
+  "pass": true,
+  "plant": "none",
+  "server_args": [
+    "--dir",
+    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L4-sustained/work/store",
+    "--durability",
+    "disk"
+  ],
+  "server_version": "magpie-server 0.1.0 (store format 14, GenAI mapping v2)",
+  "tool": "magpie-proof"
+}

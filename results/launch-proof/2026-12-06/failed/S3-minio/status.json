@@ -1,0 +1,46 @@
+{
+  "row": "S3-minio",
+  "window": "any",
+  "title": "S3 mode on a local MinIO: writer, read-only reader, requests counted",
+  "mode": "answers",
+  "started": "2026-12-06T06:35:11+05:30",
+  "preflight": {
+    "reading": {
+      "at": "2026-12-06T06:35:11+05:30",
+      "os": "Darwin",
+      "load1": 3.80224609375,
+      "free_gb_run": 173.44667648,
+      "free_gb_repo": 173.44667648,
+      "power": "AC",
+      "slots_held": [],
+      "docker": false,
+      "busy": [
+        {
+          "pid": 837,
+          "cpu": 112.8,
+          "comm": "mediaanalysisd"
+        }
+      ]
+    },
+    "problems": [],
+    "enforced": true,
+    "waited_min": 0.0
+  },
+  "status": "FAIL",
+  "why": "result.json: checks failed: every query answer on the reader is right, the cold reader's first query answer is right",
+  "headline": null,
+  "sources": [
+    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/result.json"
+  ],
+  "detail": null,
+  "ended": "2026-12-06T07:05:49+05:30",
+  "exits": [
+    {
+      "step": "s3",
+      "exit": 1,
+      "secs": 1830.498
+    }
+  ],
+  "planted": "none",
+  "label": "answers only, busy machine: its times are not results"
+}

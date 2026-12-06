@@ -1,0 +1,821 @@
+{
+  "format": 1,
+  "campaign_run": "quiet2-c9ab349b",
+  "fixture": false,
+  "measured_on": {
+    "machine": "Apple M5, 10 cores, 24 GiB",
+    "os": "Darwin 25.5.0 arm64",
+    "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/run.json"
+  },
+  "disk": [
+    {
+      "data": "scale-synthetic",
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "live_bytes": 708288834,
+      "allocated_bytes": 708440064,
+      "raw_text_bytes": 999680057,
+      "peak_disk_bytes": null,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/store-bytes.json#/measured; /Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/raw_bytes"
+    },
+    {
+      "data": "scale-synthetic",
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "live_bytes": 14390590184,
+      "allocated_bytes": 14391189504,
+      "raw_text_bytes": 24946795523,
+      "peak_disk_bytes": null,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/store-bytes.json#/measured; /Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/raw_bytes"
+    },
+    {
+      "data": "scale-synthetic",
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "live_bytes": 29852403602,
+      "allocated_bytes": 29853462528,
+      "raw_text_bytes": 49795610465,
+      "peak_disk_bytes": null,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/store-bytes.json#/measured; /Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/raw_bytes"
+    },
+    {
+      "data": "scale-synthetic",
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "live_bytes": 20800965581,
+      "allocated_bytes": 20801925120,
+      "raw_text_bytes": 30007813143,
+      "peak_disk_bytes": null,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/store-bytes.json#/measured; /Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/raw_bytes"
+    }
+  ],
+  "ingest": [
+    {
+      "door": "otlp-http",
+      "span_bytes": 50000,
+      "durability": "disk",
+      "best_spans_per_s": 2166.4432311939504,
+      "server_cpu_us_per_span": 864.5855147435898,
+      "server_peak_mb": 1129.9247817993164,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/L1b-ingest-http-50k/result.json#/measured/best_step"
+    },
+    {
+      "door": "otlp-grpc",
+      "span_bytes": 1000,
+      "durability": "disk",
+      "best_spans_per_s": 61748.397011696674,
+      "server_cpu_us_per_span": 48.97826685506665,
+      "server_peak_mb": 729.5325546264648,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/L2-ingest-grpc-1k/result.json#/measured/best_step"
+    }
+  ],
+  "sustained": [
+    {
+      "span_bytes": 50000,
+      "rate": 1000.0,
+      "durability": "disk",
+      "pass": true,
+      "server_cpu_cores": 1.2719315406419958,
+      "server_peak_mb": 485.2213821411133,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/L4-sustained/result.json#/measured/steps/0"
+    },
+    {
+      "span_bytes": 50000,
+      "rate": 1200.0,
+      "durability": "disk",
+      "pass": true,
+      "server_cpu_cores": 1.4405175684911804,
+      "server_peak_mb": 205.20447540283203,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/L4b-peaks/result.json#/measured/steps/0"
+    },
+    {
+      "span_bytes": 50000,
+      "rate": 2000.0,
+      "durability": "disk",
+      "pass": true,
+      "server_cpu_cores": 1.953609463460116,
+      "server_peak_mb": 751.1898574829102,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/L4b-peaks/result.json#/measured/steps/1"
+    }
+  ],
+  "memory": [
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "what": "load peak",
+      "peak_mb": 2472,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/peak_rss_mb"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "what": "load peak",
+      "peak_mb": 6995,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/peak_rss_mb"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "what": "load peak",
+      "peak_mb": 4718,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/peak_rss_mb"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "what": "load peak",
+      "peak_mb": 5847,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/peak_rss_mb"
+    }
+  ],
+  "queries": [
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q1",
+      "p50_ms": 0.003,
+      "p99_ms": 0.005,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q1/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q10",
+      "p50_ms": 0.887,
+      "p99_ms": 0.95,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q10/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q11",
+      "p50_ms": 2.924,
+      "p99_ms": 2.934,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q11/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q13",
+      "p50_ms": 1.151,
+      "p99_ms": 1.209,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q13/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q14",
+      "p50_ms": 4.786,
+      "p99_ms": 4.853,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q14/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q18",
+      "p50_ms": 13.523,
+      "p99_ms": 13.577,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q18/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q19",
+      "p50_ms": 4.361,
+      "p99_ms": 4.389,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q19/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q2",
+      "p50_ms": 0.644,
+      "p99_ms": 0.706,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q2/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q20",
+      "p50_ms": 1.073,
+      "p99_ms": 1.169,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q20/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q21a",
+      "p50_ms": 0.496,
+      "p99_ms": 0.536,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q21a/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q3",
+      "p50_ms": 0.009,
+      "p99_ms": 0.011,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q3/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q4",
+      "p50_ms": 1.509,
+      "p99_ms": 1.527,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q4/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q5",
+      "p50_ms": 0.88,
+      "p99_ms": 0.894,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q5/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q6",
+      "p50_ms": 0.212,
+      "p99_ms": 0.231,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q6/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q7",
+      "p50_ms": 0.903,
+      "p99_ms": 0.939,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q7/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q8",
+      "p50_ms": 0.89,
+      "p99_ms": 0.936,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q8/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 1000,
+      "query": "Q9",
+      "p50_ms": 1.404,
+      "p99_ms": 1.423,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-1K/scale.json#/queries/Q9/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q1",
+      "p50_ms": 0.007,
+      "p99_ms": 0.017,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q1/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q10",
+      "p50_ms": 0.495,
+      "p99_ms": 0.503,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q10/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q11",
+      "p50_ms": 0.661,
+      "p99_ms": 0.708,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q11/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q13",
+      "p50_ms": 0.388,
+      "p99_ms": 0.439,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q13/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q14",
+      "p50_ms": 1.517,
+      "p99_ms": 1.555,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q14/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q18",
+      "p50_ms": 6.993,
+      "p99_ms": 7.152,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q18/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q19",
+      "p50_ms": 1.285,
+      "p99_ms": 1.354,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q19/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q2",
+      "p50_ms": 0.431,
+      "p99_ms": 0.455,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q2/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q20",
+      "p50_ms": 0.749,
+      "p99_ms": 0.77,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q20/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q21a",
+      "p50_ms": 0.551,
+      "p99_ms": 0.574,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q21a/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q3",
+      "p50_ms": 0.059,
+      "p99_ms": 0.065,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q3/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q4",
+      "p50_ms": 0.961,
+      "p99_ms": 0.979,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q4/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q5",
+      "p50_ms": 0.841,
+      "p99_ms": 0.875,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q5/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q6",
+      "p50_ms": 0.245,
+      "p99_ms": 0.294,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q6/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q7",
+      "p50_ms": 0.988,
+      "p99_ms": 1.042,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q7/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q8",
+      "p50_ms": 0.235,
+      "p99_ms": 0.287,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q8/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 25000,
+      "query": "Q9",
+      "p50_ms": 1.135,
+      "p99_ms": 1.188,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-25K/scale.json#/queries/Q9/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q1",
+      "p50_ms": 0.014,
+      "p99_ms": 0.038,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q1/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q10",
+      "p50_ms": 0.868,
+      "p99_ms": 0.899,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q10/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q11",
+      "p50_ms": 0.593,
+      "p99_ms": 0.615,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q11/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q13",
+      "p50_ms": 0.787,
+      "p99_ms": 0.793,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q13/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q14",
+      "p50_ms": 1.132,
+      "p99_ms": 1.186,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q14/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q18",
+      "p50_ms": 5.82,
+      "p99_ms": 5.897,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q18/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q19",
+      "p50_ms": 0.862,
+      "p99_ms": 0.9,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q19/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q2",
+      "p50_ms": 0.555,
+      "p99_ms": 0.571,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q2/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q20",
+      "p50_ms": 0.973,
+      "p99_ms": 1.008,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q20/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q21a",
+      "p50_ms": 0.519,
+      "p99_ms": 0.591,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q21a/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q3",
+      "p50_ms": 0.068,
+      "p99_ms": 0.079,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q3/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q4",
+      "p50_ms": 1.164,
+      "p99_ms": 1.194,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q4/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q5",
+      "p50_ms": 0.898,
+      "p99_ms": 1.013,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q5/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q6",
+      "p50_ms": 0.262,
+      "p99_ms": 0.293,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q6/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q7",
+      "p50_ms": 0.891,
+      "p99_ms": 0.974,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q7/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q8",
+      "p50_ms": 0.205,
+      "p99_ms": 0.263,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q8/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 1000000,
+      "span_bytes": 50000,
+      "query": "Q9",
+      "p50_ms": 1.299,
+      "p99_ms": 1.312,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-1M-50K/scale.json#/queries/Q9/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q1",
+      "p50_ms": 0.03,
+      "p99_ms": 0.052,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q1/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q10",
+      "p50_ms": 1.266,
+      "p99_ms": 1.3,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q10/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q11",
+      "p50_ms": 5.317,
+      "p99_ms": 5.486,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q11/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q13",
+      "p50_ms": 2.731,
+      "p99_ms": 2.796,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q13/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q14",
+      "p50_ms": 31.231,
+      "p99_ms": 33.055,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q14/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q18",
+      "p50_ms": 182.21,
+      "p99_ms": 184.204,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q18/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q19",
+      "p50_ms": 24.34,
+      "p99_ms": 27.455,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q19/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q2",
+      "p50_ms": 0.982,
+      "p99_ms": 1.017,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q2/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q20",
+      "p50_ms": 4.984,
+      "p99_ms": 5.181,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q20/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q21a",
+      "p50_ms": 0.554,
+      "p99_ms": 0.573,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q21a/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q3",
+      "p50_ms": 0.208,
+      "p99_ms": 0.246,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q3/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q4",
+      "p50_ms": 0.775,
+      "p99_ms": 0.793,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q4/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q5",
+      "p50_ms": 0.976,
+      "p99_ms": 1.014,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q5/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q6",
+      "p50_ms": 0.356,
+      "p99_ms": 0.38,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q6/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q7",
+      "p50_ms": 1.329,
+      "p99_ms": 1.408,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q7/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q8",
+      "p50_ms": 4.706,
+      "p99_ms": 4.82,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q8/warm_ms (p99: the max of 7 runs)"
+    },
+    {
+      "spans": 30000000,
+      "span_bytes": 1000,
+      "query": "Q9",
+      "p50_ms": 6.24,
+      "p99_ms": 6.373,
+      "under_ingest_spans_per_s": 0,
+      "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/SC-30M-1K/scale.json#/queries/Q9/warm_ms (p99: the max of 7 runs)"
+    }
+  ],
+  "s3": {
+    "source": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b/rows/S3-minio/result.json#/measured/s3",
+    "writer": {
+      "bucket_bytes": 57398742231,
+      "note": "secs: from the writer's start to the moment the bucket had every commit; the requests are of that time (the start-up check, the load, the drain). bucket_bytes: the size of MinIO's data folder for the bucket, and MinIO's on-disk format adds its own metadata (xl.meta per object): not the bytes of the objects alone (those are uploaded_bytes)",
+      "requests": {
+        "delete": 0,
+        "deleteBatches": 1,
+        "failed": 1,
+        "get": 183,
+        "head": 0,
+        "list": 20,
+        "multipartCalls": 1026,
+        "multipartParts": 5384,
+        "other": 0,
+        "put": 10843
+      },
+      "requests_per_gb_uploaded": {
+        "delete": 0.0,
+        "deleteBatches": 0.017428239885980423,
+        "failed": 0.017428239885980423,
+        "get": 3.1893678991344174,
+        "head": 0.0,
+        "list": 0.34856479771960847,
+        "multipartCalls": 17.881374123015913,
+        "multipartParts": 93.8336435461186,
+        "other": 0.0,
+        "put": 188.97440508368572
+      },
+      "requests_per_hour": {
+        "delete": 0.0,
+        "deleteBatches": 1.997154626251013,
+        "failed": 1.997154626251013,
+        "get": 365.4792966039354,
+        "head": 0.0,
+        "list": 39.94309252502026,
+        "multipartCalls": 2049.080646533539,
+        "multipartParts": 10752.680507735453,
+        "other": 0.0,
+        "put": 21655.147612439734
+      },
+      "secs": 1802.564484833,
+      "uploaded_gb": 57.378140681
+    },
+    "reader": {
+      "cold_first_query_ms": 70.269666,
+      "fetched_bytes": 735585158,
+      "fetched_bytes_per_query": 3677925.79,
+      "queries": 200,
+      "requests": {
+        "delete": 0,
+        "deleteBatches": 0,
+        "failed": 0,
+        "get": 2723,
+        "head": 0,
+        "list": 1,
+        "multipartCalls": 0,
+        "multipartParts": 0,
+        "other": 0,
+        "put": 0
+      },
+      "requests_per_query": {
+        "delete": 0.0,
+        "deleteBatches": 0.0,
+        "failed": 0.0,
+        "get": 13.615,
+        "head": 0.0,
+        "list": 0.005,
+        "multipartCalls": 0.0,
+        "multipartParts": 0.0,
+        "other": 0.0,
+        "put": 0.0
+      }
+    }
+  },
+  "ec2": null
+}

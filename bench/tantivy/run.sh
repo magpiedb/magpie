@@ -12,7 +12,8 @@ SDK26=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 [ -f "../../data/$P/q4-ref.ndjson" ] || node ../q4-ref.mjs "$P"   # the reference of the Q4 value check
 # bench/run-fair.sh builds before the first step (FAIR_PREBUILT=1): no build between two timed steps.
 [ "${FAIR_PREBUILT:-0}" = 1 ] || cargo build --release
-BIN=./target/release/tantivy-bench
+# the target folder cargo used (CARGO_TARGET_DIR when set; bench/magpie/run.sh does the same)
+BIN=$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/release/tantivy-bench
 OUTDIR=${RESULTS:-../../results}
 mkdir -p "$OUTDIR"
 . "$HERE/../lane.sh"

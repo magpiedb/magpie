@@ -1,0 +1,9 @@
+{
+  "row": "L10b-mask-server",
+  "status": "PASS",
+  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736",
+  "files": {
+    "result-off.json": "14f77e001f1cf0e1ca4806149cb7c272d2761d535354303d667baed1f24405e7",
+    "result-on.json": "b360741b08388d1f47d18869d77b6da36df879b6b7bc96184be3e3aa159d349b"
+  }
+}

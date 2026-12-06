@@ -1,0 +1,210 @@
+{
+ "format": 1,
+ "about": "The parameters of the launch proof campaign (docs/launch-proof.md). Sizes from the scale research of 2026-12-05 (~/magpie-work-notes/2026-12-05/scale-tiers-research.md): its tiers, peaks and span sizes are ESTIMATES of that report, not measurements. Change a size here, never in run.py.",
+ "tiers": [
+  {
+   "name": "small team",
+   "spans_per_day": 10000,
+   "days": 30,
+   "peak_spans_per_s": 2
+  },
+  {
+   "name": "startup",
+   "spans_per_day": 100000,
+   "days": 30,
+   "peak_spans_per_s": 12
+  },
+  {
+   "name": "scale-up",
+   "spans_per_day": 1000000,
+   "days": 90,
+   "peak_spans_per_s": 120
+  },
+  {
+   "name": "large",
+   "spans_per_day": 10000000,
+   "days": 90,
+   "peak_spans_per_s": 1200
+  }
+ ],
+ "cost_span_bytes": [
+  1000,
+  25000,
+  50000
+ ],
+ "ingest": {
+  "steps": [
+   1,
+   2,
+   4,
+   8,
+   16,
+   32,
+   64,
+   128,
+   256
+  ],
+  "step_secs": 60,
+  "batch_traces": 50,
+  "spans_per_trace": 10,
+  "steps_50k": [
+   1,
+   2,
+   4,
+   8,
+   16,
+   32,
+   64
+  ],
+  "step_secs_50k": 30,
+  "batch_traces_50k": 2,
+  "min_free_gb": 40
+ },
+ "sdk_batch": {
+  "_why": "an OpenTelemetry SDK's default batch is 512 spans (BatchSpanProcessor maxExportBatchSize); with the research's typical 50 KB span one export is ~26 MB: under the 64 MiB default since D341 (ANU-87), refused by the old 16 MiB",
+  "batch_traces": 64,
+  "spans_per_trace": 8,
+  "span_bytes": 50000,
+  "steps": [
+   1,
+   4
+  ],
+  "step_secs": 60
+ },
+ "sustained": {
+  "rate": 1000,
+  "secs": 600,
+  "span_bytes": 50000,
+  "durability": "disk",
+  "clients": 16,
+  "batch_traces": 1,
+  "spans_per_trace": 10,
+  "peaks": [
+   1200,
+   2000
+  ],
+  "peak_secs": 120,
+  "must_sustain": 0.97
+ },
+ "under_load": {
+  "profile": "small",
+  "rates": [
+   0,
+   2,
+   12,
+   120,
+   1200
+  ],
+  "phase_secs": 60,
+  "query_threads": [
+   1,
+   8
+  ],
+  "clients": 8,
+  "span_bytes": 1000
+ },
+ "bigspan": {
+  "sizes": "1M,5M,20M,30M,60M,100M",
+  "must_accept": "30M",
+  "_why": "the default --max-body-bytes is 64 MiB (D341); the last size is over it, so the refusal path (a 413 the client reads) is checked too"
+ },
+ "bigtrace": {
+  "spans": "3000,10000,30000,100000",
+  "span_bytes": 1000,
+  "heavy_spans": "100000",
+  "heavy_span_bytes": 50000,
+  "heavy_batch_spans": 200,
+  "_heavy_batch_why": "200 spans of 50 KB is ~10 MB per request, under the default --max-body-bytes 16 MiB (1,000 of them, the default batch, was 50 MB: 413)"
+ },
+ "tenants": {
+  "steps": "10,100,300,1000,3000",
+  "max_open": 100,
+  "max_open_high": 1000,
+  "steps_high": "100,300,1000,2000",
+  "burst_high": 600,
+  "_burst_why": "L9b: reads of this many tenants at once after the steps, past the thread room of this Mac (~267 stores, F100): every answer OK or a clear refusal with Retry-After; a 503 THREADS is allowed, not required (the macOS server closes the store used longest ago; the 503 is F100's Linux run)"
+ },
+ "mask": {
+  "profiles": [
+   "small",
+   "real-wildchat"
+  ],
+  "policy": "bench/magpie/mask-10-rules.json",
+  "rounds": 2,
+  "server_clients": 16,
+  "server_step_secs": 60
+ },
+ "scale": {
+  "points": [
+   [
+    1000000,
+    1000
+   ],
+   [
+    1000000,
+    25000
+   ],
+   [
+    1000000,
+    50000
+   ],
+   [
+    30000000,
+    1000
+   ]
+  ],
+  "_points_why": "only what the AWS 1 B run (1 KB spans: load rate, bytes per span at 100M, 300M and 1B, checked queries, reopen) does not give: bytes per span and load at 25 KB and 50 KB spans (the cost table needs disk at 1K, 25K and 50K; the AWS 5 KB steps were cancelled), the 1 KB point at the same span count on this machine, and delete, retention, scores and the page walk on a 30M-span store (ops_on)",
+  "laptop_max_spans": 100000000,
+  "min_free_disk_gb": 25,
+  "disk_factor": 1.5,
+  "threads": 8,
+  "ops_on": [
+   30000000,
+   1000
+  ],
+  "ops_scores": 100000
+ },
+ "killsoak": {
+  "durabilities": [
+   "disk",
+   "os"
+  ],
+  "secs": {
+   "disk": 7200,
+   "os": 3600
+  },
+  "kill_min_secs": 30,
+  "kill_max_secs": 120,
+  "clients": 8,
+  "rate": 10000,
+  "_rate_why": "a cap for the disk: with no cap the dry soaks wrote about 615 bytes a span at 16,000 (disk) and 44,000 (os) spans/s, so 2 h and 1 h would write about 70 and 100 GB; 10,000 spans/s keeps them near 44 and 22 GB, with requests in flight at every kill"
+ },
+ "stress": {
+  "crash_kills": 100,
+  "soak_secs": 4800,
+  "_soak_why": "magpie-stress soak writes 405 spans each 0.5 s (810 spans/s, about 1 MB a second on disk, no retention) and stops with a FAIL when its store passes DISK_LIMIT (4,500 MiB, stress/src/main.rs): at 7200 s the run answers-6095dc9 passed it at 5,755 s (4,627.6 MB, 4,661,955 spans, RSS and segments bounded). 4,800 s writes at most 3.89 M spans, about 3,860 MB.",
+  "ingest_max_secs": 20
+ },
+ "diskfull": {
+  "image_mb": 2048,
+  "filler_mb": 300
+ },
+ "s3": {
+  "secs": 1800,
+  "rate": 120,
+  "span_bytes": 50000,
+  "queries": 200,
+  "minio": "~/magpie-work-notes/2026-12-04/minio-bin/minio/2025-10-15T17-29-55Z/bin/minio"
+ },
+ "import": {
+  "profile": "small"
+ },
+ "bindings": {
+  "profile": "small"
+ },
+ "gate6": {
+  "base_commit": "60ff0c8858a3d0032b5e68db0f9453e2ee34ec2f",
+  "default_rounds": 5,
+  "_why": "row K of gate 6 (bench/gate6/README.md): this build against main before gate 6, pieces off on both sides; 5 paired rounds (fewer make the run DIAGNOSTIC)"
+ }
+}

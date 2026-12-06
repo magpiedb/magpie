@@ -123,7 +123,11 @@ import imported shuffled.ndjson import
 MAGPIE_IMPORT_ABORT_AFTER_SPANS=1 /usr/bin/time -l "$BIN/magpie-server" import --dir "$W/pass1" --format magpie --memory-mb "$MEM" $FLAG "$W/shuffled.ndjson" >/dev/null 2>"$W/pass1.log" || true
 rm -rf "$W/pass1" "$W/pass1.import-tmp"
 
-# 3. the 8 checks (the harness reads the load's facts from <store>.ingest.json), and every span
+# 3. the 8 checks (the harness reads the load's facts from <store>.ingest.json), and every span. `magpie-bench query`
+# refuses a state file with no at-rest snapshot (bench/fair-disk.mjs `rest`, since 5feeb1e): the snapshot is taken of
+# the DIRECT store (its load process has exited) and the state copied, so the disk fields of checks.json are the direct
+# store's; this harness reads only the 8 answers from it. (Without this step the query panicked: launch proof S8.)
+node bench/fair-disk.mjs rest "$W/direct.ingest.json" >/dev/null
 cp "$W/direct.ingest.json" "$W/imported.ingest.json"
 case "$W" in /*) CHECKS=$W/checks.json ;; *) CHECKS=$PWD/$W/checks.json ;; esac
 "$BIN/magpie-bench" query "$DATA/$P" "$W/imported" "$V" "$P" "$CHECKS" >/dev/null

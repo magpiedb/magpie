@@ -1,0 +1,8 @@
+{
+  "row": "K3-lib-soak",
+  "status": "PASS",
+  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/answers3-2bd7bd98",
+  "files": {
+    "stress-soak.json": "615bb31b86eff49e8d40db4bc1060caeac4636aa8092e7b841b250d11c385f2b"
+  }
+}

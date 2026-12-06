@@ -1,0 +1,97 @@
+{
+  "pass": true,
+  "pieces": false,
+  "power": "AC Power",
+  "queries": {
+    "all_with_percentiles": {
+      "cold_ms": 5.561083,
+      "ok": true,
+      "rows": 1,
+      "warm_ms": [
+        5.4277500000000005,
+        5.4643749999999995,
+        5.472334
+      ],
+      "what": "every score: count, average, p50, p95, p99 and the counts per label"
+    },
+    "failed_traces": {
+      "cold_ms": 166.11516600000002,
+      "ok": true,
+      "rows": 1,
+      "warm_ms": [
+        170.130458,
+        171.309834,
+        167.509667
+      ],
+      "what": "the scores of the traces that failed: a trace filter"
+    },
+    "per_day": {
+      "cold_ms": 6.917584,
+      "ok": true,
+      "rows": 9,
+      "warm_ms": [
+        6.763291000000001,
+        6.744083,
+        6.790125
+      ],
+      "what": "count and average per day of the score's own time: the columns of the scores, no join"
+    },
+    "per_model": {
+      "cold_ms": 215.485792,
+      "ok": true,
+      "rows": 6,
+      "warm_ms": [
+        223.790459,
+        211.415959,
+        213.352583
+      ],
+      "what": "per model of the trace: a join, the key from the facts of the summaries (a trace with two models is in both groups)"
+    },
+    "root_attribute": {
+      "cold_ms": 500.499584,
+      "ok": true,
+      "rows": 1,
+      "warm_ms": [
+        509.72216699999996,
+        492.788209,
+        502.71258399999994
+      ],
+      "what": "by an attribute of the root span that no span has: the summaries, then one root span per scored trace"
+    },
+    "top_10_users": {
+      "cold_ms": 250.369083,
+      "ok": true,
+      "rows": 10,
+      "warm_ms": [
+        243.159833,
+        251.269833,
+        245.18362499999998
+      ],
+      "what": "the 10 users with the most scores: a join with one summary per scored trace, the key from a column"
+    }
+  },
+  "reads": {
+    "a_join": {
+      "score_documents": 100000,
+      "summaries": 100000,
+      "trace_ids_looked_up_in_each_traces_segment": 100000
+    },
+    "per_day": {
+      "score_documents": 100000
+    },
+    "root_attribute": {
+      "root_spans": 100000,
+      "score_documents": 100000,
+      "summaries": 100000
+    }
+  },
+  "scored_traces": 100000,
+  "scores_written": 100000,
+  "segments": {
+    "spans": 34,
+    "traces": 23
+  },
+  "store": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/SC-30M-1K/work/store",
+  "traces_in_store": 2594685,
+  "write_and_commit_ms": 803.912042
+}

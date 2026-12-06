@@ -13,6 +13,7 @@ bench/scale/        scale test: data generated in process, answers checked
 bench/import/       the proof of `magpie-server import`: shuffle, import, 8 checks, every span equal, files per moment, peak memory; F40
 bench/gate6/        the gate 6 window (README.md there: `PIECES` 0 or 1 only, the `g6-*` timers, the private case files, row K)
 bench/tenants/      what many tenants cost in one process (one store each, or one shared store); F25
+bench/launch-proof/ the launch proof: docs/launch-proof.md; its lessons: docs/agents/lessons.md
 bench/<engine>/     one harness per other engine (needs Docker for the servers)
 bench/report.mjs    results/*.json -> results/TABLES-old-laptop.md (TABLES.md: AWS race)
 bench/fair.mjs      shared rules of the harnesses (ANU-70): $RESULTS, the Q4 value check (bench/q4-ref.mjs), durability / caches read back, exit 1
@@ -22,7 +23,6 @@ bench/fair-host.mjs the machine (macOS, Linux): power, load, memory, type; bench
 bench/fair-quiet.mjs the quiet gate before each step: waits while the 1-minute load is 12+ or free memory 40% or less (the laptop has hung under load)
 bench/lane.sh       every harness: its own mktemp run root, containers removed by cidfile id, the at-rest step; the server lane; bench/lanes/ the latest-stable lane (configured)
 bench/run-fair.sh   the fair re-run of every engine, one at a time (bench/FAIR-RUN.md)
-                    (the old runners run-all.sh, run-round2.sh, run-round3.sh: removed, last in 52c9417)
 bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements.txt)
 ```
 

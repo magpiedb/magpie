@@ -1287,6 +1287,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "magpie-proof"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "libc",
+ "magpiedb",
+ "opentelemetry-proto",
+ "prost",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tonic",
+]
+
+[[package]]
 name = "magpie-python"
 version = "0.1.0"
 dependencies = [
