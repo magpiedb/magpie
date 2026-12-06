@@ -262,7 +262,7 @@ Each milestone ends with something a user can run, and a check that fails if it 
 | T4 clustered layout | Built as an option (`cluster_by_trace`), **off by default**: it made no clear difference in the update test and costs write speed. Trace queries read summaries, so they do not need it. |
 | T5 schema and tokenizer | Done: status, tags, service, environment, events, attribute filters, Chinese and Japanese, long words, format version in the commit. Later (F30): Thai, Lao, Khmer, Burmese, Korean, marks, three case rules. |
 | new scenario | Passed: live interleaved start/end writes with late scores give the same 8 answers. Q4 and Q7 are within 2x of the whole-trace load. |
-| scale | 98 GB (3.9 million spans of 25 KB) and 100 million spans of 1 KB, on one laptop: all answers correct, milliseconds. |
+| scale | 98 GB (3.9 million spans of 25 KB) and 100 million spans of 1 KB, on one laptop: all answers correct, milliseconds. 1 billion spans of 1 KB in one store on one AWS c6gd.8xlarge (synthetic data): all 17 checked answers right, 786 bytes per span, a whole trace in 8 ms, top 10 users by cost 19 s; the load slows from 41,000 to 11,000 spans/s as commits grow (F (number at merge)). |
 
 **Is it still a thin layer?** Less so. What is ours now: the trace summaries and their planner, the update model with the memory of open traces, the "newest N" collector, the tokenizer, the merge sizing. What is still Tantivy's: the index itself, on purpose.
 

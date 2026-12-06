@@ -7322,3 +7322,103 @@ More tests: `a_merge_that_has_ended_gives_its_room_back` (`merge.rs`, the rule a
 - A server with `--s3` as the writer is not opened again by itself. The Node and Python packages have the default reserve and the error `DISK_FULL`; they have no option for the reserve and no `health()` yet.
 - No `statvfs` (Windows), or a volume that reports a size of 0: no reserve.
 - The number of spans that a store takes before a disk is full is not the same in two runs (it depends on when the commits land): no test asserts it.
+
+## F (number at merge). One billion spans of 1 KB in one store on one AWS machine (c6gd.8xlarge, synthetic data): every checked answer right, 786 bytes per span; the load slows from 41,000 to 11,000 spans/s as each commit takes longer
+
+**Status: RUN on AWS, 2026-12-05 and 06, one run.** Branch `t3/scale-1b`. Every number below is in `results/scale-1b-2026-12-05/summary.json` (made by `node bench/ec2/scale-summary.mjs`), with the raw files next to it. **Every number is from one c6gd.8xlarge in us-east-1 and synthetic data (the `magpie-scale` generator: spans of 1 KB, the F21 shape), one run: not a laptop number, not real text.**
+
+**The code.** The engine: a `git archive` of main `4ac8f75` (F97, F98), as it is (`build-4ac8f753dcdd.env`: sha256 of the `crates/core` files `d9385937…`). The harness: `bench/scale` of this branch put over it. The calibration and the 1 B run used `reopen` and `peak_anon_mb` (sha256 of `bench/scale` `a1d40ba5…`). `prefix` was added during the run for a load stopped before its end (`0fb940bd…`, the `bench/scale` of this commit); the 1 B load ended by itself, so `prefix` checked nothing (`scale-1b-1k-prefix-*.json`). **The doc store: zstd level 9 in blocks of 1 MiB**, the default of `Options` at `4ac8f75`. The bytes per span with only another doc store level (for example 3) are NOT measured here.
+
+**The machine** (`bench/ec2/aws.sh` with `KIND=scale`, `scale-user-data.sh`, `scale-run.sh`): c6gd.8xlarge, 32 vCPU Graviton2 (Neoverse-N1), 64 GiB, no swap, one 1,900 GB NVMe instance store (XFS, `noatime`), Amazon Linux 2023, rustc 1.100.1. A security group with no inbound rule; control only through Systems Manager; an instance role that may only read `deploy/<run>/in/*` and write `deploy/<run>/out/*` of the bucket; no access key. A dead-man switch (`shutdown -h`, shutdown behavior `terminate`). **Why this type:** the AWS Price List API (`prices.tsv`, the query in `prices-query.txt`): the cheapest per hour with 32 vCPU and a local disk that holds 1 B spans under the harness's disk rule (1.5 times the raw text + 25 GiB free: 1,527 GB). is4gen.2xlarge is cheaper per hour (1.1526 USD, 8 vCPU, 48 GiB) and was not chosen: that it would not end in 12 hours was an estimate, not measured. i4g.4xlarge (16 vCPU) is 1.2355 USD, m7gd.8xlarge 1.7086. The generator on one core of this machine: 183,062 spans/s alone (`gen-only-*.json`), 202,812 spans/s inside the 1 B run (`generator` in `scale-1b-1k-*.json`): about ten times the load rate, not the limit.
+
+**The settings of the load:** the harness defaults (`--heap-mb 1024`, a commit every 256 MB of raw text, `--durability none`, 1,000,000 users, 12 spans per trace on average, seed 1), and 8 indexing threads (the calibration).
+
+### Calibration: more indexing threads made the load slower (10 M spans of 1 KB each, every answer right)
+
+| indexing threads | load | spans/s | file bytes per span | span segments at the end | 8-thread mix | peak anonymous memory |
+|---|---|---|---|---|---|---|
+| **8** | 253.8 s | **39,405** | **790** | 12 | 2,983 queries/s | 2,078 MB |
+| 16 | 258.6 s | 38,674 | 857 | 14 | 1,999 | 2,669 |
+| 24 | 275.9 s | 36,241 | 871 | 16 | 2,074 | 3,107 |
+| 32 | 365.6 s | 27,353 | 874 | 11 | 2,213 | 3,562 |
+
+Two looks at the threads (`top -H`, `ps -T`; not in `results/`): in the 16-thread calibration at 40 s, Tantivy's 4 merge threads at 41 to 100% each, the store's writer thread at 45%, the doc store compressors at about 30% each, the machine 69% idle; in the 1 B load at 626 M spans, 3 merge threads at 39 to 65%, the compressors at 38%, the machine 68% idle. The merge pool is Tantivy's default of 4 threads (`IndexWriterOptions::num_merge_threads`, tantivy-0.27.0 `src/indexer/index_writer.rs:60-62`); the store makes its writer with `writer_with_num_threads` (`crates/core/src/store.rs:3259`) and does not set it. That the merges are a limit is a reading of two looks, not proven. More indexing threads make more segments per commit, so more merge work.
+
+### The load of 1 B spans
+
+| spans written | time | spans/s from the start | spans/s in this tenth | file bytes per span | span segments | anonymous memory |
+|---|---|---|---|---|---|---|
+| 100 M | 2,431 s | 41,274 | 41,274 | 791 | 121 | 2,633 MB |
+| 200 M | 5,052 s | 39,614 | 38,074 | 788 | 205 | 2,982 MB |
+| 300 M | 8,163 s | 36,777 | 32,172 | 787 | 296 | 3,195 MB |
+| 400 M | 11,714 s | 34,148 | 28,106 | 787 | 380 | 3,328 MB |
+| 500 M | 15,907 s | 31,441 | 23,876 | 787 | 460 | 3,426 MB |
+| 600 M | 20,940 s | 28,659 | 19,867 | 787 | 543 | 3,551 MB |
+| 700 M | 27,034 s | 25,897 | 16,404 | 787 | 607 | 3,614 MB |
+| 800 M | 34,129 s | 23,443 | 14,092 | 787 | 677 | 3,704 MB |
+| 900 M | 42,195 s | 21,330 | 12,390 | 786 | 723 | 3,776 MB |
+| **1,000 M** | **51,212 s** | **19,526** | 11,087 | **787** | 804 | 3,861 MB |
+
+(`on_the_way` and `spans_per_s_by_stage` in `summary.json`, from the samples of the watchdog every 10 s; the file bytes of the store folder at that moment, with merges running. Anonymous memory: `RssAnon` at the sample.) After the last span, the last commit and the close took 25 s: **the load took 51,237 s (14 h 14 min), 19,517 spans/s and 19.5 MB/s of text on average, with 8 indexing threads; 3,708 commits.** The 100 M and 300 M rows are these samples: no separate 100 M or 300 M run was made (below).
+
+**Disk at 1 B** (`du` of the closed store): **785,896,796,593 bytes of files, 786 bytes per span, 0.786 of the raw text** (999,920,694,301 bytes); allocated 785,908,678,656 bytes; 4,816 files; 773 span segments (804 at most during the load). The bytes per span were 786 to 791 from 100 M to 1 B. The folder was at most 732.6 GiB during the load, its size at the end: no merge needed room over the final size.
+
+**Memory:** at most 3,995 MB of anonymous memory during the load (read every second), 6,431 MB with the queries; 13.3 GB counted with the pages of the mapped store files (`getrusage`; `/usr/bin/time` 13,644,568 KB), on 64 GiB.
+
+**Where the time went.** The harness waits for each commit. **The median commit grew from 1,374 ms in the first tenth of the commits to 9,996 ms in the last tenth, and the commits took 20,997 s: 41% of the load** (`commits_by_tenths`). Each commit holds 256 MB of text, so the tenths of the commits are about the tenths of the spans. The writes outside the commits slowed too (derived from the table and the commit sums: the first 100 M had 1,889 s of writing, 53,000 spans/s; the last 100 M had 4,621 s, 21,600 spans/s). Where a commit spends its time on a large store is not measured. A server commits every 0.5 s by default (`commit_interval`); how a commit cost that grows with the store acts there is not measured either.
+
+### The checks at 1 B spans (`scale-1b-1k-4ac8f753dcdd.json`)
+
+**The store holds 1,000,000,000 spans and 86,524,311 traces: equal to the truth of the generator. All 17 checked queries right in all 8 runs; the 8-thread mix: 1,035 queries in 20.7 s, 50.1 per second, 0 wrong.** Query times in ms. The first run is right after the load, in the same process: the OS cache held part of the store (64 GiB of RAM for 732 GiB), so it is not a cold read. "Warm" is runs 2 to 8.
+
+| query | answer at 1 B | 10 M warm median (calibration, 8 threads) | 1 B first run | 1 B warm median | 1 B warm max | 1 B mix p50 / p99 |
+|---|---|---|---|---|---|---|
+| Q1 count of a rare word | 10,243 spans | 0.046 | 1,374 | 46.7 | 46.7 | 48.6 / 54.8 |
+| Q2 newest 50 spans with a word | of 24,504,560 | 1.71 | 332 | 66.6 | 67.6 | 68.0 / 78.4 |
+| Q3 count of a phrase | 34,166 | 0.24 | 501 | 178.5 | 179.2 | 193.4 / 205.2 |
+| Q4 a whole trace | 20 traces | 8.04 | 129 | 7.8 | 7.8 | 8.1 / 13.6 |
+| Q5 newest 50 traces of a user | of 865,885 | 2.28 | 19.8 | 8.0 | 8.1 | 8.8 / 28.9 |
+| Q6 tokens per model, 7 days | 6 models | 0.34 | 1.9 | 2.6 | 2.6 | |
+| Q7 traces with a failed tool or a model | of 1,317,530 | 2.67 | 27.0 | 24.8 | 24.9 | 25.8 / 39.1 |
+| Q8 word + kind + 7 days | 477,685 spans | 4.01 | 1,402 | 696.7 | 707.2 | 739.7 / 759.2 |
+| Q9 traces with a word | of 4,176,574 | 7.54 | 786 | 528.0 | 533.0 | |
+| Q10 newest 50 of all traces | of 86,524,311 | 2.38 | 11.0 | 10.6 | 10.7 | |
+| Q11 tokens per model, 6 days and some hours | 6 models | 19.0 | 299 | 168.0 | 169.7 | |
+| Q13 sessions of 7 days | 5,023,872 | 3.80 | 144 | 119.0 | 119.1 | |
+| Q14 duration percentiles per model | 6 models | 63.0 | 2,566 | 2,507.6 | 2,523.5 | |
+| Q18 top 10 users by cost, 7 days | 10 of 1 M users | 376.6 | 20,051 | 19,361.0 | 19,846.0 | |
+| Q19 per hour, prod model calls | 168 hours | 47.2 | 1,673 | 1,464.1 | 1,464.8 | |
+| Q20 failed or costly traces without a model | 18,161,004 | 5.13 | 353 | 341.4 | 341.7 | |
+| Q21a spans and cost per hour and model | 1,008 rows | 1.44 | 14.0 | 1.8 | 1.8 | |
+
+**Reopen at 1 B** (`reopen-cold-1b-1k-*.json`, `reopen-warm-1b-1k-*.json`; `magpie-scale reopen`, up to its span and trace counts, both right): after the OS cache was emptied, **the writer opened in 1,956 ms** (close 129 ms) and a read-only open took 435 ms; warm, 456 ms and 440 ms. The process held at most 925 MB.
+
+**What this says.**
+1. **One store on one machine holds 1 B spans and gives every checked answer right.** At 786 bytes per span, 1 B spans of 1 KB are 786 GB, on a 1,900 GB disk. The "large production AI workload" tier of the research note of 2026-12-05 (in the owner's notes, not in the repo: 10 M spans a day, 900 M held at 90 days, planning estimates) is about 707 GB at this size. That is synthetic text of 1 KB per span: the bytes per span of real text and of larger spans are not measured here (the run of 5 KB spans was not done).
+2. **The load slows as the store grows, and the measured part is the commit:** 41,000 spans/s for the first 100 M, 11,000 for the last; the median commit 1.4 s at the start and 10.0 s at the end; 41% of the load was waiting for commits. A load of 1 B spans in one go is 14 hours here.
+3. **The cores were not the limit.** 8 indexing threads loaded fastest; 16, 24 and 32 were slower. The machine was about two-thirds idle in both looks.
+4. **Lookups by a key stay in milliseconds at 1 B** (Q4 a whole trace 7.8 ms, Q5 8.0, Q10 10.6, Q6 2.6, Q21a 1.8, Q7 24.8). **Text searches and the big sums grow with the data:** a count of a rare word 46.7 ms (0.046 at 10 M), a phrase count 179 ms, Q9 0.53 s, Q8 0.70 s, Q19 1.5 s, Q14 2.5 s, and **the top 10 users by cost 19.4 s** (ANU-53, slow already at 100 M). The store has 773 span segments of about 1 GiB (D23 caps a segment at twice `final_segment_bytes`): a query that opens every segment pays for each of them; a likely part of the cost of Q1 to Q3, not measured.
+5. **A reopen of 1 B spans takes under 2 s**, also after the OS cache was emptied.
+
+**Plans to win** (each starts with a measurement): (a) a profile of one commit on a store of a few hundred million spans: which part grows with the store; the target is a commit time that does not grow; (b) the segments of a large store: a larger final segment, or a skip of whole segments, for the text counts (Q1 to Q3); (c) the merge pool: Tantivy's `num_merge_threads` from the cores, measured on this machine type; (d) Q18 at 1 B: ANU-53.
+
+**Not done, and limits.**
+- **Queries were checked at 1 B only** (and at 10 M in the calibration). The separate checked runs of 100 M and 300 M spans and the run of 5 KB spans were cancelled during the run for the owner's budget; the 100 M and 300 M rows come from the samples of the 1 B load. In `scale-run-4ac8f753dcdd.jsonl` they show as `skipped: time`: the plan still counted its time left from the first dead-man time.
+- One run, one machine, synthetic text. Not compared with the laptop: another CPU and another doc store level than F21.
+- The stop of the load: during the run its last moment moved (19:00, 20:30, 00:30, then 01:15 UTC on 2026-12-06: a timer that kills the load only if it has not written every span; `stop-load.sh`, and `decide-0040.sh`, which at 00:40 UTC projected 1 B at 01:02 and kept 01:15). No stop fired: every span was written at 01:02 UTC. The dead-man switch (720 minutes from the boot, moved during the run to 02:29 UTC) was not used: `aws.sh down` ran at 01:09:41 UTC and the machine was terminated at 01:10:15 UTC.
+- Next to the timed load: from 13:06 UTC the `prefix` follower used one core for about 30 minutes, and about a tenth of a core after that (it followed the load 20 M spans behind); a build of the harness (15 s, `nice -n 19`, 2 jobs) ran at 13:06. Their effect on the load rate is not measured.
+- The first run of each query is not a cold read (above). Reopen after `drop_caches` is the only cold number.
+
+### Cost
+
+| item | | USD |
+|---|---|---|
+| c6gd.8xlarge on demand, 2026-12-05 10:10:03 to 2026-12-06 01:10:15 UTC | 15.003 h x 1.2288 | 18.436 |
+| root disk, gp3 30 GB | 15.003 h | 0.049 |
+| public IPv4 address | 15.003 h x 0.005 | 0.075 |
+| S3 requests and storage of the code and the results | under 100 requests, under 1 MB | under 0.001 (not counted) |
+| **total** | | **18.56** |
+
+**Cleanup** (`cleanup-proof.txt`, the account id removed): the instance terminated; the security group, the instance profile and the role answer "not found"; `deploy/<run>/` of the bucket has 0 objects, 0 versions, 0 unfinished uploads. Across the account in us-east-1: 0 roles and 0 instance profiles named `magpie-test*`, 0 instances that are not terminated, 0 EBS volumes, 0 Elastic IPs, no security group but `default`, 0 objects under `deploy/`. The bucket stays.
+
+Rerun: `bench/ec2/README.md` "The scale run" (it costs money and needs Anurag's yes).

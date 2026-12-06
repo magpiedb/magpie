@@ -23,6 +23,7 @@ $B run --name braintrust-25k --spans 3925153 --span-bytes 25000 --query-only   #
 $B run --spans 20000 --span-bytes 5000 --verify            # brute-force check of the generator truth (<= 200 MB raw)
 $B pages --name 1m-1k --out /tmp/pages.json                # on a kept store: trace pages 1, 10, 100, 1000 from their cursors; previews
 $B segments --name 1m-1k --out /tmp/segments.json          # on a kept store: how well its segments follow time
+$B reopen --name 1m-1k --out /tmp/reopen.json              # on a kept store: the time to open it as its writer, then read-only
 $B retention --name 1m-1k --keep-share 0.5 --out /tmp/retention.json   # on a kept store: drop the older half; CHANGES the store
 $B delete --name 1m-1k --user user_0 --out /tmp/delete.json            # on a kept store: delete one user's traces, then purge; CHANGES the store
 $B scores --name 1m-1k --scores 100000 --out /tmp/scores.json            # on a kept store: one score on each of the newest traces, then the sums of scores; CHANGES the store
@@ -57,6 +58,13 @@ number of trace ids among the spans against the number of summaries; exit code 1
 runs the merge rule that the store does not use (write the segment that crosses the cutoff again when a third of it is
 dead), to compare the two. The store is changed in place: on APFS, `cp -cR bench/scale/work/NAME bench/scale/work/COPY`
 makes a copy that costs no disk, and `--name COPY` runs on it. It prints JSON and writes only to `--out`.
+
+`reopen` opens a kept store (or `--store DIR`) as its writer with the default options, as a restarted server does,
+and then read-only, each timed up to its span and trace counts; the close of the writer is timed apart. Compare the
+counts with `truth` of the run. For a cold open, empty the OS cache before (Linux, as root: `sync; echo 3 >
+/proc/sys/vm/drop_caches`). The result of `run` also has `peak_anon_mb`: the most memory the process held itself,
+read every second by the watchdog (Linux `RssAnon`, macOS `phys_footprint`), without the pages of the store's
+mapped files that `peak_rss_mb` (`getrusage`) counts on Linux.
 
 `segments` opens a kept store (or `--store DIR`) read-only and reports how well its segments follow time: how many
 segments cover one moment, how much of the data before a cutoff lies in whole segments, and how many segments a time

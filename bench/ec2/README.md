@@ -20,3 +20,39 @@ node bench/ec2/summary.mjs $NOTES/out $NOTES/state.env > summary.json
   `/v1/export` against the data), `mapping.mjs` (what the GenAI mapping makes of a data span).
 - `wire` of a server on EC2 also counts the requests for the role's keys (`crates/s3/AGENTS.md`).
 - A new AWS account can refuse the first launch with `PendingVerification`: `aws.sh launch` tries again.
+
+## The scale run
+
+The 1 B spans run of `bench/scale` on one machine (`docs/FINDINGS.md`, the section of the scale run). **It costs
+money and needs Anurag's yes.** The machine has a local NVMe disk; nothing goes to S3 but the code and the results.
+
+```sh
+export NOTES=~/magpie-work-notes/<date>/scale-1b KIND=scale TYPE=c6gd.8xlarge DEADMAN=720
+bench/ec2/aws.sh up            # as above, without the S3 store policies; uploads origin/main as code-<sha12>; the
+                               # first boot (scale-user-data.sh) builds magpie-scale of it (scale-build.sh)
+bench/ec2/aws.sh wait-ssm
+bench/ec2/aws.sh code <ref>    # later: another commit (the harness of this checkout is put over it)
+bench/ec2/aws.sh build <sha12>
+bench/ec2/aws.sh start calib-<sha12> 'bash /mnt/nvme/tools/bench/ec2/scale-run.sh calib <sha12> 8 16 24 32'
+bench/ec2/aws.sh start plan-<sha12> 'bash /mnt/nvme/tools/bench/ec2/scale-run.sh plan <sha12> <threads>'
+bench/ec2/aws.sh ssm 'tail -n 3 /mnt/nvme/out/scale-run-<sha12>.notes'
+bench/ec2/aws.sh fetch && bench/ec2/aws.sh down     # ALWAYS down, also after a failure
+```
+
+- `scale-run.sh plan`: 100 M, 300 M and 1 B spans of 1 KB, then 5 KB spans as many as the disk allows (at most
+  100 M); each step is `magpie-scale run --keep`, then `du`, a cold and a warm `magpie-scale reopen`, then the store
+  is deleted. It stops at the first step that fails and skips a step that would end too close to the dead-man switch
+  (`MARGIN_S`, 45 min for `fetch` and `down`).
+- A load stopped before its end (for time or money): `scale-prefix.sh`, started as a unit while the load runs. Its
+  `magpie-scale prefix` follows the load's progress lines 20 M spans behind with the same generator; when the load
+  is gone (SIGKILL to the plan's unit, by a `systemd-run --on-calendar` timer) it opens the store as its writer (the
+  write log is applied), makes the truth of exactly the spans in it, and runs the checked queries and the mix of
+  `run`. Then `du` and the two reopens. A killed load writes no result file: `scale-summary.mjs` reads its progress
+  lines (one per 10 s) for the rate, memory and size on the way. Tested on the laptop: a 3 M load killed after 14 s
+  (812,395 spans in the store, every answer right); with `--seed 2` the count check fails.
+- The type: the AWS Price List API (`aws pricing get-products --service-code AmazonEC2`, us-east-1, Linux, shared,
+  on demand), the cheapest with a local disk for the 1 B store and the harness's disk rule (1.5 x the raw text +
+  25 GiB) that can end the plan in 12 h. The answers of the query are in the result folder of the run.
+- The threads: `scale-run.sh calib` loads 10 M spans with each thread count and checks every answer. On 32
+  Graviton2 cores 8 indexing threads loaded fastest; 16, 24 and 32 were slower (F (number at merge)). Give the plan
+  the fastest count.

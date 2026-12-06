@@ -1,0 +1,16 @@
+{
+  "pass": true,
+  "peak_rss_mb": 925,
+  "read_only": {
+    "open_ms": 439.807,
+    "spans": 1000000000,
+    "traces": 86524311
+  },
+  "same_counts": true,
+  "writer": {
+    "close_ms": 126.24,
+    "open_ms": 455.872,
+    "spans": 1000000000,
+    "traces": 86524311
+  }
+}

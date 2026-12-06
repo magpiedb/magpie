@@ -1,0 +1,1 @@
+query of prices.tsv (2026-12-05): aws pricing get-products --region us-east-1 --service-code AmazonEC2 --filters instanceType=<type> location="US East (N. Virginia)" operatingSystem=Linux tenancy=Shared preInstalledSw=NA capacitystatus=Used; columns: type, vCPU, memory, local storage, processor, USD per hour on demand

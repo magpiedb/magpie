@@ -4,7 +4,9 @@
 mod delete;
 mod gen;
 mod pages;
+mod prefix;
 mod queries;
+mod reopen;
 mod retention;
 mod scores;
 mod segments;
@@ -68,6 +70,10 @@ struct Cli {
     /// `touch`: one trace in this many; with rebuilds forced (the test hook).
     every: u64,
     rebuild: bool,
+    /// `prefix`: the log and the process of a running load to follow, and its result file (there when it ended).
+    follow: Option<PathBuf>,
+    pid: Option<i32>,
+    load_out: Option<PathBuf>,
 }
 
 impl Cli {
@@ -78,6 +84,7 @@ impl Cli {
             out: None, interleave: 0, seed: 1, verify: false, disk_factor: 1.5, conc_secs: 20, conc_threads: 8,
             keep_share: 0.5, steps: 1, rewrite_dead: false, user: "user_0".into(), scores: 1_000_000,
             zstd_level: 9, block_bytes: Options::default().docstore_block_bytes, every: 100, rebuild: false,
+            follow: None, pid: None, load_out: None,
         };
         let mut it = args.iter();
         while let Some(a) = it.next() {
@@ -112,6 +119,9 @@ impl Cli {
                 "--block-bytes" => c.block_bytes = val(&mut it)?.replace('_', "").parse().map_err(bad(a))?,
                 "--every" => c.every = val(&mut it)?.parse::<u64>().map_err(bad(a))?.max(1),
                 "--rebuild" => c.rebuild = true,
+                "--follow" => c.follow = Some(val(&mut it)?.into()),
+                "--pid" => c.pid = Some(val(&mut it)?.parse().map_err(bad(a))?),
+                "--load-out" => c.load_out = Some(val(&mut it)?.into()),
                 "--cluster" => c.cluster = true,
                 "--durability" => c.durability = val(&mut it)?,
                 "--keep" => c.keep = true,
@@ -259,7 +269,7 @@ fn watchdog(sh: Arc<Shared>, cli: Cli, t0: Instant) {
                     }
                     eprintln!("store deleted: {}", dir.display());
                 }
-                let v = json!({"aborted": why, "flags": cli.json(), "samples": *sh.samples.lock().unwrap()});
+                let v = json!({"aborted": why, "flags": cli.json(), "peak_anon_mb": sh.peak_rss.load(Relaxed) / MB, "samples": *sh.samples.lock().unwrap()});
                 let _ = std::fs::write(cli.out(), serde_json::to_string_pretty(&v).unwrap());
                 unsafe { libc::_exit(3) };
             }
@@ -524,6 +534,7 @@ fn cmd_run(cli: Cli) -> i32 {
         o.insert("disk_over_raw".into(), (disk as f64 / truth.raw_bytes as f64).into());
         o.insert("segments".into(), segs.into());
         o.insert("peak_rss_mb_ingest".into(), (peak / MB).into());
+        o.insert("peak_anon_mb_ingest".into(), (sh.peak_rss.load(Relaxed) / MB).into());
         o.insert("commits".into(), json!({"n": commits.len(), "all_ms": commits, "p50_ms": pct(&mut cm, 0.5), "p99_ms": pct(&mut cm, 0.99), "max_ms": pct(&mut cm, 1.0)}));
         o.insert("samples".into(), Value::Array(sh.samples.lock().unwrap().clone()));
         (truth, all)
@@ -567,6 +578,7 @@ fn cmd_run(cli: Cli) -> i32 {
     drop(st);
     sh.stop.store(true, Relaxed);
     res["peak_rss_mb"] = (peak_rss() / MB).into();
+    res["peak_anon_mb"] = (sh.peak_rss.load(Relaxed) / MB).into();
     res["ok"] = ok.into();
     res["total_seconds"] = t_main.elapsed().as_secs_f64().into();
     let out = cli.out();
@@ -604,13 +616,15 @@ fn cmd_report(cli: Cli, name: &str, run: fn(&Store) -> Result<serde_json::Value,
 
 /// `retention` on a kept store (retention.rs): drops its oldest part. `delete` on a kept store (delete.rs): deletes
 /// the traces of one user and purges. `scores` on a kept store (scores.rs): writes scores and runs their sums. Each
-/// changes the store. Prints JSON and writes it to `--out`.
+/// changes the store. `reopen` (reopen.rs): the time to open it again, as its writer and read-only. Prints JSON and
+/// writes it to `--out`.
 fn cmd_retention(cli: Cli, what: &str) -> i32 {
     let delete = what == "delete";
     let res = match what {
         "touch" => touch::run(&cli.dir(), cli.every, cli.rebuild),
         "delete" => delete::run(&cli.dir(), &cli.user),
         "scores" => scores::run(&cli.dir(), cli.scores),
+        "reopen" => reopen::run(&cli.dir()),
         _ => retention::run(&cli.dir(), cli.keep_share, cli.steps, cli.rewrite_dead),
     };
     match res {
@@ -626,9 +640,22 @@ fn cmd_retention(cli: Cli, what: &str) -> i32 {
     }
 }
 
+/// `prefix` (prefix.rs): the checks of `run` on a store whose load was stopped before its end. Writes `--out`.
+fn cmd_prefix(cli: Cli) -> i32 {
+    match prefix::run(&cli, cli.follow.as_deref(), cli.pid, cli.load_out.as_deref()) {
+        Ok((v, ok)) => {
+            let out = cli.out();
+            let _ = std::fs::write(&out, serde_json::to_string_pretty(&v).unwrap());
+            eprintln!("result: {}", out.display());
+            if ok { 0 } else { 1 }
+        }
+        Err(e) => fail(&format!("prefix: {e}")),
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let usage = "usage: magpie-scale <run|gen-only|pages|segments|retention|delete|scores|touch> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T]\n  retention: [--keep-share 0.5] [--steps 1] [--rewrite-dead]\n  delete: [--user user_0]\n  scores: [--scores 1000000]\n  touch: [--every 100] [--rebuild]";
+    let usage = "usage: magpie-scale <run|gen-only|pages|segments|retention|delete|scores|touch|reopen|prefix> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T]\n  retention: [--keep-share 0.5] [--steps 1] [--rewrite-dead]\n  delete: [--user user_0]\n  scores: [--scores 1000000]\n  touch: [--every 100] [--rebuild]\n  prefix: the flags of the stopped run, [--follow LOG --pid P] [--load-out FILE]";
     let Some(cmd) = args.first() else {
         eprintln!("{usage}");
         std::process::exit(2);
@@ -645,7 +672,8 @@ fn main() {
         "gen-only" => cmd_gen_only(cli),
         "pages" => cmd_report(cli, "pages", pages::run),
         "segments" => cmd_report(cli, "segments", segments::run),
-        "retention" | "delete" | "scores" | "touch" => cmd_retention(cli, cmd),
+        "retention" | "delete" | "scores" | "touch" | "reopen" => cmd_retention(cli, cmd),
+        "prefix" => cmd_prefix(cli),
         _ => {
             eprintln!("{usage}");
             2

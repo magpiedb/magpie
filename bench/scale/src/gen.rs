@@ -245,8 +245,9 @@ impl Truth {
         }
     }
 
-    /// After the last trace: the percentiles, the top users and the last session.
-    fn finish(&mut self) {
+    /// After the last trace: the percentiles, the top users and the last session. `prefix` calls it after the last
+    /// trace that a stopped load wrote.
+    pub fn finish(&mut self) {
         if self.acc.finished {
             return;
         }
