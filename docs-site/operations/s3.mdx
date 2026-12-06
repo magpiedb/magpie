@@ -65,7 +65,7 @@ The old writer is then **fenced**: it refuses writes with `503`, and its writes 
 | `--s3-refresh` | `5s` | How fresh a read-only server is. At most half of the writer's `--s3-gc-grace` (30 min), or it does not start. |
 | `--cache-mb` | `1024` | The disk a read-only server may use for its cache. |
 
-Every flag, the folder-against-bucket rules and the status fields: [S3 with the server](/reference/server-s3). Only Magpie's own cleanup may delete objects under the prefix. The design and the fault tests: [`docs/S3.md`](https://github.com/intojhanurag/magpie/blob/main/docs/S3.md).
+Every flag, the folder-against-bucket rules and the status fields: [S3 with the server](/reference/server-s3). Only Magpie's own cleanup may delete objects under the prefix. The design and the fault tests: [`docs/S3.md`](https://github.com/magpiedb/magpie/blob/main/docs/S3.md).
 
 <Columns cols={2}>
   <Card title="Set up Amazon S3" icon="aws" href="/operations/s3-aws">

@@ -5,7 +5,7 @@ description: "Run magpie-server with Docker, Docker Compose or Kubernetes, and o
 ---
 
 ```sh
-docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/intojhanurag/magpie-server:0.1.0
+docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0
 ```
 
 The store is in the volume `/data`. In the container the server listens on `0.0.0.0`, so the published ports reach it; `-p 127.0.0.1:...` keeps it on this machine. `docker stop` sends SIGTERM, and the server closes the store.
@@ -17,7 +17,7 @@ To build the same image from the sources (some minutes), run `docker build -t ma
 Add API keys and TLS. Arguments after the image name are added to the server's flags:
 
 ```sh
-docker run -p 4318:4318 -p 4317:4317 -v magpie-data:/data ghcr.io/intojhanurag/magpie-server:0.1.0 \
+docker run -p 4318:4318 -p 4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0 \
   --auth keys --keys-file /data/keys.jsonl --tls-cert /data/cert.pem --tls-key /data/key.pem
 ```
 
@@ -34,7 +34,7 @@ An app in the same file sends to the service name `magpie`:
 ```yaml
 services:
   magpie:
-    image: ghcr.io/intojhanurag/magpie-server:0.1.0   # or: build: . (from this repo)
+    image: ghcr.io/magpiedb/magpie-server:0.1.0   # or: build: . (from this repo)
     command: ["--allowed-host", "magpie"]   # added to the image's own flags
     ports: ["127.0.0.1:4318:4318", "127.0.0.1:4317:4317"]
     volumes: ["magpie-data:/data"]
@@ -51,7 +51,7 @@ A Service `magpie` in the namespace `observability`. The probe sends the pod's I
 ```yaml
 containers:
   - name: magpie
-    image: ghcr.io/intojhanurag/magpie-server:0.1.0
+    image: ghcr.io/magpiedb/magpie-server:0.1.0
     args: ["--allowed-host", "magpie", "--allowed-host", "magpie.observability",
            "--allowed-host", "magpie.observability.svc.cluster.local"]
     ports: [{containerPort: 4318}, {containerPort: 4317}]

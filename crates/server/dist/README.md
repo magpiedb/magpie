@@ -17,11 +17,11 @@ This archive holds `magpie-server` (the program), `LICENSE` (Apache-2.0) and thi
 
 ## Next
 
-- Send a trace and ask questions: <https://github.com/intojhanurag/magpie/blob/v@VERSION@/docs/guide/quick-start.md>
-- Before other machines can reach it (API keys, TLS): <https://github.com/intojhanurag/magpie/blob/v@VERSION@/docs/guide/operations.md>
-- Every flag and route: <https://github.com/intojhanurag/magpie/blob/v@VERSION@/crates/server/README.md>
+- Send a trace and ask questions: <https://github.com/magpiedb/magpie/blob/v@VERSION@/docs/guide/quick-start.md>
+- Before other machines can reach it (API keys, TLS): <https://github.com/magpiedb/magpie/blob/v@VERSION@/docs/guide/operations.md>
+- Every flag and route: <https://github.com/magpiedb/magpie/blob/v@VERSION@/crates/server/README.md>
 
 ## Notes
 
 - macOS: the program is not signed with an Apple Developer ID. When a browser downloads the archive, macOS marks the files, and then refuses to start the program. Check the checksum first (`SHA256SUMS` on the release page), then remove the mark: `xattr -dr com.apple.quarantine magpie-server-@VERSION@-@PLATFORM@`. A download with `curl` gets no mark.
-- Linux: the program needs glibc 2.17 or newer (most distributions since 2014). It does not run on musl (Alpine): use the Docker image `ghcr.io/intojhanurag/magpie-server:@VERSION@`.
+- Linux: the program needs glibc 2.17 or newer (most distributions since 2014). It does not run on musl (Alpine): use the Docker image `ghcr.io/magpiedb/magpie-server:@VERSION@`.

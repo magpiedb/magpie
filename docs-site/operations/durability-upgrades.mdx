@@ -17,7 +17,7 @@ magpie-server --dir ./traces --durability disk    # the default
 | `os` | a crash of the server process, not of the machine | faster writes, if a machine crash may lose the last moment |
 | `none` | nothing after the last commit (about every 0.5 s) | imports and loads that you can run again |
 
-A restart replays the write log. The crash tests (`kill -9` in the middle of writes, with checked answers) are in [`docs/FINDINGS.md` F17](https://github.com/intojhanurag/magpie/blob/main/docs/FINDINGS.md). A live demo: [`docs/DEMO.md`](https://github.com/intojhanurag/magpie/blob/main/docs/DEMO.md), step 7.
+A restart replays the write log. The crash tests (`kill -9` in the middle of writes, with checked answers) are in [`docs/FINDINGS.md` F17](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md). A live demo: [`docs/DEMO.md`](https://github.com/magpiedb/magpie/blob/main/docs/DEMO.md), step 7.
 
 <Note>
 On macOS, `disk` flushes with `F_FULLFSYNC`. It is slow, and it slows every other writer on the machine.
@@ -44,7 +44,7 @@ The last sentence is a general note of the import; here no server runs. A server
 | a store of a newer build | Refused, and nothing is changed. Go back to the newer build. |
 | a folder with files and no `store.json` | Refused. A new store needs an empty folder. |
 
-The plan for upgrades in place after release 1: [`docs/DESIGN-UPGRADE.md`](https://github.com/intojhanurag/magpie/blob/main/docs/DESIGN-UPGRADE.md) (not built).
+The plan for upgrades in place after release 1: [`docs/DESIGN-UPGRADE.md`](https://github.com/magpiedb/magpie/blob/main/docs/DESIGN-UPGRADE.md) (not built).
 
 <Columns cols={2}>
   <Card title="Backup and import" icon="box-archive" href="/operations/backup-import">

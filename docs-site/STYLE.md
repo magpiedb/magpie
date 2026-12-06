@@ -28,7 +28,7 @@ A page over its limit is split. A page that covers two tasks is two pages.
 ## Facts
 
 - Every command, flag, route, field and number must come from the repo (`docs/guide/`, `crates/server/README.md`, the package READMEs) or from the current page. Never invent one. Shorter text keeps the same facts: a warning a normal user needs stays on the page.
-- Write as if release 0.1.0 is published (Anurag, 2026-12-06): the main install is `cargo add magpiedb`, `npm install magpiedb`, `pip install magpiedb`, the server download from GitHub Releases or the image `ghcr.io/intojhanurag/magpie-server:0.1.0`; building from source is the second option. No "not published yet" notes.
+- Write as if release 0.1.0 is published (Anurag, 2026-12-06): the main install is `cargo add magpiedb`, `npm install magpiedb`, `pip install magpiedb`, the server download from GitHub Releases or the image `ghcr.io/magpiedb/magpie-server:0.1.0`; building from source is the second option. No "not published yet" notes.
 
 ## Components
 

@@ -4,7 +4,7 @@ name: server-release
 # artifacts: the 4 archives (macOS arm64 and x64, Linux x64 and arm64) and the 2 Docker images (amd64, arm64).
 # With "publish" set, and only from the release tag v<version> (checked before any build and again on the files), the
 # last job uploads the archives and SHA256SUMS to the DRAFT GitHub Release of that tag and pushes the image to
-# ghcr.io/intojhanurag/magpie-server with the tags <version> and latest. Every step is in .github/server-release.sh,
+# ghcr.io/magpiedb/magpie-server with the tags <version> and latest. Every step is in .github/server-release.sh,
 # so a person can run it the same way.
 on:
   workflow_dispatch:
@@ -156,7 +156,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=$(.github/server-release.sh version)
-          repo=ghcr.io/intojhanurag/magpie-server
+          repo=ghcr.io/magpiedb/magpie-server
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for arch in amd64 arm64; do
             gunzip -c "image/image-$arch.tar.gz" | docker load

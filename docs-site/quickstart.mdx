@@ -23,8 +23,8 @@ Run `magpie-server`, send it one trace, and ask questions with `curl`. To keep t
     ```sh
     mkdir -p ~/magpie-try && cd ~/magpie-try    # any empty folder
     V=0.1.0 P=macos-arm64                       # the release, and your system from the table
-    curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/magpie-server-$V-$P.tar.gz"
-    curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/SHA256SUMS"
+    curl -fLO "https://github.com/magpiedb/magpie/releases/download/v$V/magpie-server-$V-$P.tar.gz"
+    curl -fLO "https://github.com/magpiedb/magpie/releases/download/v$V/SHA256SUMS"
     grep " magpie-server-$V-$P.tar.gz\$" SHA256SUMS | shasum -a 256 -c    # Linux without shasum: sha256sum -c
     tar -xzf "magpie-server-$V-$P.tar.gz"
     export PATH="$PWD/magpie-server-$V-$P:$PATH"
@@ -36,7 +36,7 @@ Run `magpie-server`, send it one trace, and ask questions with `curl`. To keep t
     For amd64 and arm64. This command also starts the server, so skip step 2:
 
     ```sh
-    docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/intojhanurag/magpie-server:0.1.0
+    docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0
     ```
 
     The store is in the volume `magpie-data`.
@@ -185,10 +185,10 @@ Run `magpie-server`, send it one trace, and ask questions with `curl`. To keep t
     - The folder of the download holds `magpie-server`, `LICENSE` and a short `README.md`.
     - macOS: the program is not signed with an Apple Developer ID. A download with `curl` starts as it is. A download with a browser gets a mark, and macOS refuses to start the program: remove the mark with `xattr -dr com.apple.quarantine magpie-server-$V-$P`.
     - The image runs the server as a user without rights, and has a health check. The tag `latest` is the newest release. Keys, TLS, Compose and Kubernetes: [the server reference, "Docker"](/reference/server#docker).
-    - Every release, with its notes: [github.com/intojhanurag/magpie/releases](https://github.com/intojhanurag/magpie/releases).
+    - Every release, with its notes: [github.com/magpiedb/magpie/releases](https://github.com/magpiedb/magpie/releases).
   </Accordion>
   <Accordion title="How this page was checked">
-    Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`). The release archives and the image, built from the repo the way the release builds them, were run on 2026-12-04 and 2026-12-05: macOS arm64, macOS x64 (with Rosetta 2), Linux arm64 (in CentOS 7) and the arm64 image ([`docs/RELEASE.md`](https://github.com/intojhanurag/magpie/blob/main/docs/RELEASE.md), "What was checked for `magpie-server`"). Linux x64 and the amd64 image are built only by the release workflow.
+    Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`). The release archives and the image, built from the repo the way the release builds them, were run on 2026-12-04 and 2026-12-05: macOS arm64, macOS x64 (with Rosetta 2), Linux arm64 (in CentOS 7) and the arm64 image ([`docs/RELEASE.md`](https://github.com/magpiedb/magpie/blob/main/docs/RELEASE.md), "What was checked for `magpie-server`"). Linux x64 and the amd64 image are built only by the release workflow.
   </Accordion>
 </AccordionGroup>
 
@@ -309,7 +309,7 @@ No server here: your app opens the store folder, like SQLite. One process at a t
   The docs of the Rust API: `cargo doc -p magpiedb --open` in the repo.
 </Accordion>
 
-What Magpie cannot do yet: [Limits](/limits). To show it to someone in 10 minutes: [`docs/DEMO.md`](https://github.com/intojhanurag/magpie/blob/main/docs/DEMO.md).
+What Magpie cannot do yet: [Limits](/limits). To show it to someone in 10 minutes: [`docs/DEMO.md`](https://github.com/magpiedb/magpie/blob/main/docs/DEMO.md).
 
 <Columns cols={2}>
   <Card title="Send traces from your app" icon="tower-broadcast" href="/guides/opentelemetry">

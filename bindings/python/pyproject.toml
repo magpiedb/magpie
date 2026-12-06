@@ -27,9 +27,9 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/intojhanurag/magpie"
-Repository = "https://github.com/intojhanurag/magpie"
-Issues = "https://github.com/intojhanurag/magpie/issues"
+Homepage = "https://github.com/magpiedb/magpie"
+Repository = "https://github.com/magpiedb/magpie"
+Issues = "https://github.com/magpiedb/magpie/issues"
 
 [tool.maturin]
 python-source = "python"

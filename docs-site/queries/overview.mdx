@@ -28,13 +28,13 @@ The texts: `r1` "please refund my order" / "refund policy applies"; `m1` "what i
 Load it into a new store and start a server on it. You need `jq`, and `magpie-server` on your `PATH` ([quick start](/quickstart)):
 
 ```sh
-curl -fsSLo query-examples.json https://raw.githubusercontent.com/intojhanurag/magpie/main/testdata/query-examples.json
+curl -fsSLo query-examples.json https://raw.githubusercontent.com/magpiedb/magpie/main/testdata/query-examples.json
 jq -c '.spans[], .scores[]' query-examples.json > sample.ndjson
 magpie-server import --dir ./sample --format magpie sample.ndjson > /dev/null 2>&1
 magpie-server --dir ./sample
 ```
 
-Keep the server open, and run the queries in a second terminal. The sample is [`testdata/query-examples.json`](https://github.com/intojhanurag/magpie/blob/main/testdata/query-examples.json): the server, Node and Python tests run every example in it and check each answer. The answers on these pages were checked again on 2026-12-06.
+Keep the server open, and run the queries in a second terminal. The sample is [`testdata/query-examples.json`](https://github.com/magpiedb/magpie/blob/main/testdata/query-examples.json): the server, Node and Python tests run every example in it and check each answer. The answers on these pages were checked again on 2026-12-06.
 
 ## What do you want to find?
 

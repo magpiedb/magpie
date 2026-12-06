@@ -3,7 +3,7 @@
 #   docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data magpie-server
 # Arguments after the image name are added to the server's.
 #
-# The published image, ghcr.io/intojhanurag/magpie-server, is this file with --build-arg BINARY=release: it takes the
+# The published image, ghcr.io/magpiedb/magpie-server, is this file with --build-arg BINARY=release: it takes the
 # binary of the release archive (dist/docker/linux-<arch>/magpie-server, put there by
 # .github/workflows/server-release.yml), so the image runs the same bytes as the download, and no Rust is compiled
 # under emulation. BuildKit builds only the stage that BINARY names.
@@ -30,7 +30,7 @@ COPY --from=binary /magpie-server /usr/local/bin/magpie-server
 COPY crates/server/dist/healthcheck.sh /usr/local/bin/magpie-healthcheck
 LABEL org.opencontainers.image.title="magpie-server" \
       org.opencontainers.image.description="Magpie, a trace store for AI agents: OpenTelemetry in, JSON queries out" \
-      org.opencontainers.image.source="https://github.com/intojhanurag/magpie" \
+      org.opencontainers.image.source="https://github.com/magpiedb/magpie" \
       org.opencontainers.image.licenses="Apache-2.0"
 # Numbers, not the name: Kubernetes with runAsNonRoot: true refuses an image whose user is a name (it cannot tell that
 # the name is not root). The name magpie stays in /etc/passwd for `id` and `ls -l`.

@@ -31,7 +31,7 @@ Each limit is a flag: [Server flags](/reference/server#limits). In the library (
 
 | | measured | source |
 |---|---|---|
-| threads of one open store | 13, and one more for each CPU up to 8: 21 with 8 or more CPUs, 17 with 4. The same before any write and after a commit, whatever the options. | `crates/server/tests/threads.rs` (it fails when the number changes); [`docs/FINDINGS.md`](https://github.com/intojhanurag/magpie/blob/main/docs/FINDINGS.md) F25, F100 |
+| threads of one open store | 13, and one more for each CPU up to 8: 21 with 8 or more CPUs, 17 with 4. The same before any write and after a commit, whatever the options. | `crates/server/tests/threads.rs` (it fails when the number changes); [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F25, F100 |
 | memory of one open store, no data | about 7 MB | F25, `results/tenants-*.json` |
 | memory of one open store after small writes | 11 to 25 MB | F25, `results/tenants-*.json` |
 | open stores in one process on a Mac | 292 with no reserve (the 293rd failed: macOS stops a process at 6,144 threads). With the server's reserve of 512 threads: about 266 (8 or more CPUs). | F25, F100 |

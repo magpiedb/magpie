@@ -9,9 +9,9 @@ export AWS_REGION=us-east-1     # the region of the bucket: it is never looked u
 magpie-server --dir ./writer --s3 s3://BUCKETNAME/PREFIX
 ```
 
-This setup ran once on AWS, from EC2 with an instance role and the writer policy below. It ran a writer, a restarted writer, a read-only server and a new writer from the bucket ([`docs/FINDINGS.md`](https://github.com/intojhanurag/magpie/blob/main/docs/FINDINGS.md) F95).
+This setup ran once on AWS, from EC2 with an instance role and the writer policy below. It ran a writer, a restarted writer, a read-only server and a new writer from the bucket ([`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F95).
 
-Every other point is read from the AWS docs and the code. The full list, with an AWS link for each point: [Amazon S3: what to set up](https://github.com/intojhanurag/magpie/blob/main/docs/S3.md#7-amazon-s3-what-to-set-up-and-what-is-not-supported) in `docs/S3.md`.
+Every other point is read from the AWS docs and the code. The full list, with an AWS link for each point: [Amazon S3: what to set up](https://github.com/magpiedb/magpie/blob/main/docs/S3.md#7-amazon-s3-what-to-set-up-and-what-is-not-supported) in `docs/S3.md`.
 
 ## Make the bucket
 
@@ -134,7 +134,7 @@ After the tests it deletes every object, old version, delete marker and unfinish
 
 Not covered: `kill -9` of the script, a machine that loses power, a network that is gone at that moment. Then delete by hand what is under the prefix that the script printed at its start.
 
-The run uses one credential for everything, more than a server needs, because the cleanup deletes versions and unfinished uploads. Use a bucket that holds nothing you would miss. `scripts/s3-real-run.sh --help` shows the options; [The run on a real bucket](https://github.com/intojhanurag/magpie/blob/main/docs/S3.md#8-the-run-on-a-real-bucket) in `docs/S3.md` has the details.
+The run uses one credential for everything, more than a server needs, because the cleanup deletes versions and unfinished uploads. Use a bucket that holds nothing you would miss. `scripts/s3-real-run.sh --help` shows the options; [The run on a real bucket](https://github.com/magpiedb/magpie/blob/main/docs/S3.md#8-the-run-on-a-real-bucket) in `docs/S3.md` has the details.
 
 </Accordion>
 

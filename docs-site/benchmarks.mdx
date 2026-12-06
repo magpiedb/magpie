@@ -4,7 +4,7 @@ description: "Magpie against 13 other engines on one AWS machine, every answer c
 icon: "chart-simple"
 ---
 
-Every published number has a source file and an answer checked against a known count. Losses are published next to wins. The full record: [the findings record](https://github.com/intojhanurag/magpie/blob/main/docs/FINDINGS.md).
+Every published number has a source file and an answer checked against a known count. Losses are published next to wins. The full record: [the findings record](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md).
 
 ## Results at a glance
 
@@ -27,7 +27,7 @@ The same data and the same 8 queries for Magpie and 13 other engines, one engine
 | Caps | server engines in a container with 6 GiB and 8 CPUs each; engines that run inside the app (Magpie, SQLite, DuckDB, Tantivy, LanceDB, chDB) had no cap |
 | Data | `small` (809,982 spans, 1.13 GB of made-up text), `real-wildchat` (454,445 spans, 0.90 GB of real chats), `heavy` (126,502 large spans, 4.76 GB of made-up text that repeats inside a trace) |
 
-All the tables, every engine and every limit: [the results tables](https://github.com/intojhanurag/magpie/blob/main/results/TABLES.md). The run: [the findings record](https://github.com/intojhanurag/magpie/blob/main/docs/FINDINGS.md), F105.
+All the tables, every engine and every limit: [the results tables](https://github.com/magpiedb/magpie/blob/main/results/TABLES.md). The run: [the findings record](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md), F105.
 
 ### Disk
 
@@ -97,17 +97,17 @@ ms, median of 7 warm runs, one query at a time; Magpie against the fastest other
 Limits: made-up text, one run, one machine. Big sums are slow at this size: the top 10 users by cost take 19.4 s, and duration percentiles 2.5 s. The load took 14 hours and slowed from 41,000 to 11,000 spans per second as each commit took longer.
 </Warning>
 
-Source: [the findings record](https://github.com/intojhanurag/magpie/blob/main/docs/FINDINGS.md), F106, and the raw files in [results/scale-1b-2026-12-05/](https://github.com/intojhanurag/magpie/tree/main/results/scale-1b-2026-12-05).
+Source: [the findings record](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md), F106, and the raw files in [results/scale-1b-2026-12-05/](https://github.com/magpiedb/magpie/tree/main/results/scale-1b-2026-12-05).
 
 ## Run it yourself
 
-The harness of the race is [bench/run-fair.sh](https://github.com/intojhanurag/magpie/blob/main/bench/run-fair.sh).
+The harness of the race is [bench/run-fair.sh](https://github.com/magpiedb/magpie/blob/main/bench/run-fair.sh).
 
 <Columns cols={2}>
-  <Card title="The fair-run description" icon="scale-balanced" href="https://github.com/intojhanurag/magpie/blob/main/bench/FAIR-RUN.md">
+  <Card title="The fair-run description" icon="scale-balanced" href="https://github.com/magpiedb/magpie/blob/main/bench/FAIR-RUN.md">
     How it runs each engine, the settings of each one with a link to its docs, and how the disk is measured.
   </Card>
-  <Card title="The benchmark spec" icon="list-check" href="https://github.com/intojhanurag/magpie/blob/main/bench/SPEC.md">
+  <Card title="The benchmark spec" icon="list-check" href="https://github.com/magpiedb/magpie/blob/main/bench/SPEC.md">
     The 8 queries.
   </Card>
   <Card title="Limits" icon="triangle-exclamation" href="/limits">

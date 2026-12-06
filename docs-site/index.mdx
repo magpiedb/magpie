@@ -18,7 +18,7 @@ Start the server with Docker, or build it from the repo with stable Rust:
 
 <CodeGroup>
 ```sh Docker
-docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/intojhanurag/magpie-server:0.1.0
+docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0
 ```
 
 ```sh Build from source
@@ -72,9 +72,9 @@ export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 
 ## How these pages are checked
 
-Every number on these pages has a source file and an answer checked against a known count. Losses are published next to wins: see [the findings record](https://github.com/intojhanurag/magpie/blob/main/docs/FINDINGS.md). What Magpie does not do yet: [Limits](/limits).
+Every number on these pages has a source file and an answer checked against a known count. Losses are published next to wins: see [the findings record](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md). What Magpie does not do yet: [Limits](/limits).
 
-Magpie is open source under the [Apache-2.0 license](https://github.com/intojhanurag/magpie/blob/main/LICENSE).
+Magpie is open source under the [Apache-2.0 license](https://github.com/magpiedb/magpie/blob/main/LICENSE).
 
 <Columns cols={2}>
   <Card title="Quick start" icon="rocket" href="/quickstart">

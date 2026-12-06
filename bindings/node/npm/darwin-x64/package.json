@@ -18,18 +18,18 @@
     "full-text-search",
     "trace-store"
   ],
-  "homepage": "https://github.com/intojhanurag/magpie/tree/main/bindings/node#readme",
+  "homepage": "https://github.com/magpiedb/magpie/tree/main/bindings/node#readme",
   "license": "Apache-2.0",
   "engines": {
     "node": ">= 18"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/intojhanurag/magpie.git",
+    "url": "git+https://github.com/magpiedb/magpie.git",
     "directory": "bindings/node"
   },
   "bugs": {
-    "url": "https://github.com/intojhanurag/magpie/issues"
+    "url": "https://github.com/magpiedb/magpie/issues"
   },
   "os": [
     "darwin"

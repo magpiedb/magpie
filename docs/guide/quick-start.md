@@ -28,8 +28,8 @@ From release 0.1.0 on, every release has `magpie-server` ready to run, and a Doc
 ```sh
 mkdir -p ~/magpie-try && cd ~/magpie-try    # any empty folder
 V=0.1.0 P=macos-arm64                       # the release, and your system from the table
-curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/magpie-server-$V-$P.tar.gz"
-curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/SHA256SUMS"
+curl -fLO "https://github.com/magpiedb/magpie/releases/download/v$V/magpie-server-$V-$P.tar.gz"
+curl -fLO "https://github.com/magpiedb/magpie/releases/download/v$V/SHA256SUMS"
 grep " magpie-server-$V-$P.tar.gz\$" SHA256SUMS | shasum -a 256 -c    # Linux without shasum: sha256sum -c
 tar -xzf "magpie-server-$V-$P.tar.gz"
 export PATH="$PWD/magpie-server-$V-$P:$PATH"
@@ -38,13 +38,13 @@ export PATH="$PWD/magpie-server-$V-$P:$PATH"
 The check must print `magpie-server-0.1.0-macos-arm64.tar.gz: OK`. The folder holds `magpie-server`, `LICENSE` and a short `README.md`. Then go to step 2.
 
 - macOS: the program is not signed with an Apple Developer ID. A download with `curl` starts as it is. A download with a browser gets a mark, and macOS refuses to start the program: remove the mark with `xattr -dr com.apple.quarantine magpie-server-$V-$P`.
-- Every release, with its notes: <https://github.com/intojhanurag/magpie/releases>.
+- Every release, with its notes: <https://github.com/magpiedb/magpie/releases>.
 
 **With Docker** (amd64 and arm64). This command takes the place of step 2:
 
 <!-- check: skip -->
 ```sh
-docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/intojhanurag/magpie-server:0.1.0
+docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0
 ```
 
 The store is in the volume `magpie-data`; the container runs as a user without rights, and has a health check. The tag `latest` is the newest release. Keys, TLS, Compose and Kubernetes: [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).

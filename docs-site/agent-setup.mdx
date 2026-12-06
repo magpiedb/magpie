@@ -104,8 +104,8 @@ Run these lines as one command, with your `P`. On Linux without `shasum`, use `s
 
 ```sh
 mkdir -p ~/magpie && cd ~/magpie && V=0.1.0 P=macos-arm64 && \
-curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/magpie-server-$V-$P.tar.gz" && \
-curl -fLO "https://github.com/intojhanurag/magpie/releases/download/v$V/SHA256SUMS" && \
+curl -fLO "https://github.com/magpiedb/magpie/releases/download/v$V/magpie-server-$V-$P.tar.gz" && \
+curl -fLO "https://github.com/magpiedb/magpie/releases/download/v$V/SHA256SUMS" && \
 grep " magpie-server-$V-$P.tar.gz\$" SHA256SUMS | shasum -a 256 -c && \
 tar -xzf "magpie-server-$V-$P.tar.gz" && cp "magpie-server-$V-$P/magpie-server" ~/magpie/magpie-server && \
 ~/magpie/magpie-server --version
@@ -122,7 +122,7 @@ If the checksum check fails, stop and tell the user. Do not run the file.
 If `uname -sm` printed another system (for example Linux on Alpine, or Windows), ask the user if you can build the server from source. That needs `git` and stable Rust, and the first build takes some minutes:
 
 ```sh
-git clone https://github.com/intojhanurag/magpie ~/src/magpie && cd ~/src/magpie && \
+git clone https://github.com/magpiedb/magpie ~/src/magpie && cd ~/src/magpie && \
 cargo build --release -p magpie-server && mkdir -p ~/magpie && cp target/release/magpie-server ~/magpie/magpie-server
 ```
 
@@ -414,6 +414,6 @@ Also tell the user:
 
 - The store keeps the prompts and answers of the app as text. To replace private data before it is stored, see [masking](/operations/masking).
 - Before other machines send to this server, read [operations](/operations/overview): API keys and TLS.
-- To let an agent query these traces later (for example, to find why a run failed), connect it over [MCP](/guides/mcp), or install the Magpie skill: `npx skills add intojhanurag/magpie` ([AI tools](/ai-tools)).
+- To let an agent query these traces later (for example, to find why a run failed), connect it over [MCP](/guides/mcp), or install the Magpie skill: `npx skills add magpiedb/magpie` ([AI tools](/ai-tools)).
 
 </Visibility>

@@ -519,10 +519,10 @@ Why it is made this way (2026-12-06):
 
 ## Docker
 
-From release 0.1.0 on, every release has an image for amd64 and arm64: `ghcr.io/intojhanurag/magpie-server:<version>`, and `latest` for the newest release. Release 0.1.0 is not out yet. The `Dockerfile` in the repo root builds the same image from the sources:
+From release 0.1.0 on, every release has an image for amd64 and arm64: `ghcr.io/magpiedb/magpie-server:<version>`, and `latest` for the newest release. Release 0.1.0 is not out yet. The `Dockerfile` in the repo root builds the same image from the sources:
 
 ```sh
-docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/intojhanurag/magpie-server:0.1.0
+docker run --rm -p 127.0.0.1:4318:4318 -p 127.0.0.1:4317:4317 -v magpie-data:/data ghcr.io/magpiedb/magpie-server:0.1.0
 docker build -t magpie-server .     # or: from the sources of this repo (some minutes), then `docker run ... magpie-server`
 ```
 
@@ -535,7 +535,7 @@ Compose, with no keys (an app in the same file sends to the service name `magpie
 ```yaml
 services:
   magpie:
-    image: ghcr.io/intojhanurag/magpie-server:0.1.0   # or: build: . (from this repo)
+    image: ghcr.io/magpiedb/magpie-server:0.1.0   # or: build: . (from this repo)
     command: ["--allowed-host", "magpie"]   # added to the image's own flags
     ports: ["127.0.0.1:4318:4318", "127.0.0.1:4317:4317"]
     volumes: ["magpie-data:/data"]
@@ -551,7 +551,7 @@ Kubernetes, with no keys (a Service `magpie` in the namespace `observability`; t
 ```yaml
 containers:
   - name: magpie
-    image: ghcr.io/intojhanurag/magpie-server:0.1.0
+    image: ghcr.io/magpiedb/magpie-server:0.1.0
     args: ["--allowed-host", "magpie", "--allowed-host", "magpie.observability",
            "--allowed-host", "magpie.observability.svc.cluster.local"]
     ports: [{containerPort: 4318}, {containerPort: 4317}]

@@ -10,7 +10,7 @@ What is published, and where:
 | `magpiedb` (PyPI, `bindings/python`): 4 wheels and the sdist | PyPI | workflow `python-release`, from the tag only | trusted publishing (no token), only after the approval gate of step 0 |
 | `magpiedb-darwin-arm64`, `magpiedb-darwin-x64`, `magpiedb-linux-x64-gnu`, `magpiedb-linux-arm64-gnu`, then `magpiedb` (npm, `bindings/node`) | npm | the tarballs of workflow `node-release`, from your machine | `npm publish <tarball>` |
 | `magpie-server`: 4 archives `magpie-server-<version>-<platform>.tar.gz` (`macos-arm64`, `macos-x64`, `linux-x64`, `linux-arm64`) and `SHA256SUMS` | GitHub Releases | workflow `server-release`, from the tag only | uploaded to the draft release of the tag; public when you publish the draft |
-| `magpie-server` image, amd64 and arm64, tags `<version>` and `latest` | GitHub Container Registry, `ghcr.io/intojhanurag/magpie-server` | workflow `server-release`, from the tag only | `docker push` with the workflow's own token |
+| `magpie-server` image, amd64 and arm64, tags `<version>` and `latest` | GitHub Container Registry, `ghcr.io/magpiedb/magpie-server` | workflow `server-release`, from the tag only | `docker push` with the workflow's own token |
 
 Not on crates.io: `magpie-server` and `magpie-s3` (`publish = false`): the server is published as the downloads and the image above (step 6).
 
@@ -26,7 +26,7 @@ A version can never be published twice on any of the three registries. GitHub Re
 
 Publishing to PyPI is ON only when PyPI lists this workflow as a trusted publisher of `magpiedb`. Without that, PyPI refuses every upload of the workflow. So the publisher is the switch, and it is added LAST, after the gate below is in place and checked.
 
-1. The repository is public. On the GitHub Free, Pro and Team plans, "required reviewers are only available for public repositories" (<https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments>, read 2026-12-04). On 2026-12-04 the repository was private and had no environment (`gh api repos/intojhanurag/magpie --jq .visibility` gave `private`; `gh api repos/intojhanurag/magpie/environments` gave `{"total_count":0,"environments":[]}`). The launch makes it public. While it is private: no PyPI publisher, no `publish=true`.
+1. The repository is public. On the GitHub Free, Pro and Team plans, "required reviewers are only available for public repositories" (<https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments>, read 2026-12-04). On 2026-12-04 the repository was private and had no environment (`gh api repos/magpiedb/magpie --jq .visibility` gave `private`; `gh api repos/magpiedb/magpie/environments` gave `{"total_count":0,"environments":[]}`). The launch makes it public. While it is private: no PyPI publisher, no `publish=true`.
 2. GitHub, repository Settings > Environments > New environment `pypi`:
    - Required reviewers: you. "Prevent self-review" OFF: you start the run and you approve it, and with it ON nobody could approve your run.
    - Deployment branches and tags: "Selected branches and tags", ONE rule, of type tag, with the pattern `v*`. No branch rule. (The labels of the GitHub page can differ a little: the check below is the proof.)
@@ -34,14 +34,14 @@ Publishing to PyPI is ON only when PyPI lists this workflow as a trusted publish
 3. Check, and stop if one line differs:
 
    ```sh
-   gh api repos/intojhanurag/magpie --jq .visibility    # public
-   gh api repos/intojhanurag/magpie/environments/pypi --jq '{rules: [.protection_rules[] | {type, prevent_self_review, reviewers: [.reviewers[]?.reviewer.login]}], branch_policy: .deployment_branch_policy}'
+   gh api repos/magpiedb/magpie --jq .visibility    # public
+   gh api repos/magpiedb/magpie/environments/pypi --jq '{rules: [.protection_rules[] | {type, prevent_self_review, reviewers: [.reviewers[]?.reviewer.login]}], branch_policy: .deployment_branch_policy}'
    # a rule with reviewers ["intojhanurag"] and prevent_self_review false; branch_policy {"protected_branches":false,"custom_branch_policies":true}. HTTP 404: no environment pypi: stop
-   gh api repos/intojhanurag/magpie/environments/pypi/deployment-branch-policies --jq '[.branch_policies[] | {name, type}]'
+   gh api repos/magpiedb/magpie/environments/pypi/deployment-branch-policies --jq '[.branch_policies[] | {name, type}]'
    # exactly [{"name":"v*","type":"tag"}]
    ```
 
-4. Only now: on PyPI, "Your account" > "Publishing", add a pending publisher: PyPI project `magpiedb`, owner `intojhanurag`, repository `magpie`, workflow `python-release.yml`, environment `pypi`. A pending publisher does not hold the name: publish soon after (the name was free on 2026-12-04).
+4. Only now: on PyPI, "Your account" > "Publishing", add a pending publisher: PyPI project `magpiedb`, owner `magpiedb`, repository `magpie`, workflow `python-release.yml`, environment `pypi`. A pending publisher does not hold the name: publish soon after (the name was free on 2026-12-04).
 
 The workflow has its own check too, whatever the settings: with `publish=true`, the job `release_ref` stops the run before any build unless it is of the tag `refs/tags/v<version>`, `<version>` the one of the package, and the job `publish` checks it again on the files right before the upload (`.github/release-ref.sh`; its cases: `.github/release-ref.sh --self-test`, also in `ci`). A dry run, `publish=false`, may run from any branch.
 
@@ -170,27 +170,27 @@ gh run list --workflow server-release.yml --limit 1
 gh run watch <run id>
 ```
 
-The job `publish` checks again (the tag; the 4 archives of the version and nothing else; `SHA256SUMS`; the layout, CPU, glibc or macOS floor and test-feature mark of each binary), refuses a release that is not a draft, uploads the 4 archives and `SHA256SUMS` to the draft, then pushes the tested images (the same layers as in their test) as `ghcr.io/intojhanurag/magpie-server:0.1.0-amd64` and `-arm64`, and the tags `0.1.0` and `latest` for both CPUs.
+The job `publish` checks again (the tag; the 4 archives of the version and nothing else; `SHA256SUMS`; the layout, CPU, glibc or macOS floor and test-feature mark of each binary), refuses a release that is not a draft, uploads the 4 archives and `SHA256SUMS` to the draft, then pushes the tested images (the same layers as in their test) as `ghcr.io/magpiedb/magpie-server:0.1.0-amd64` and `-arm64`, and the tags `0.1.0` and `latest` for both CPUs.
 
 Check, then make it public:
 
 ```sh
 gh release view v0.1.0 --json assets --jq '[.assets[].name]'    # the 4 archives and SHA256SUMS
-mkdir /tmp/try-server && cd /tmp/try-server && gh release download v0.1.0 -R intojhanurag/magpie
+mkdir /tmp/try-server && cd /tmp/try-server && gh release download v0.1.0 -R magpiedb/magpie
 shasum -a 256 -c SHA256SUMS                                     # 4 lines "OK"
 tar -xzf magpie-server-0.1.0-macos-arm64.tar.gz && "$REPO/.github/server-release.sh" smoke magpie-server-0.1.0-macos-arm64/magpie-server
 ```
 
 It ends with `server-release: smoke of ... passed`. (`$REPO`: the folder of this repo.)
 
-1. The first release only: GitHub makes a new image package private ("When you first publish a package, the default visibility is private", <https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility>, read 2026-12-04). On GitHub: your profile > Packages > `magpie-server` > Package settings > Change visibility > Public. In the same settings, check that the package is connected to the repository `intojhanurag/magpie` (the image has the label `org.opencontainers.image.source`).
+1. The first release only: GitHub makes a new image package private ("When you first publish a package, the default visibility is private", <https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility>, read 2026-12-04). On GitHub: the organization `magpiedb` > Packages > `magpie-server` > Package settings > Change visibility > Public (an organization owner can do it; the organization's Settings > Packages must allow public packages). In the same settings, check that the package is connected to the repository `magpiedb/magpie` (the image has the label `org.opencontainers.image.source`).
 2. Check as a stranger, without your login:
 
    ```sh
    docker logout ghcr.io
-   docker pull ghcr.io/intojhanurag/magpie-server:0.1.0
-   docker buildx imagetools inspect ghcr.io/intojhanurag/magpie-server:0.1.0     # linux/amd64 and linux/arm64
-   "$REPO/.github/server-release.sh" image-test ghcr.io/intojhanurag/magpie-server:0.1.0
+   docker pull ghcr.io/magpiedb/magpie-server:0.1.0
+   docker buildx imagetools inspect ghcr.io/magpiedb/magpie-server:0.1.0     # linux/amd64 and linux/arm64
+   "$REPO/.github/server-release.sh" image-test ghcr.io/magpiedb/magpie-server:0.1.0
    ```
 
    It ends with `server-release: image-test of ... passed`.
@@ -204,7 +204,7 @@ The root `README.md` still says "Nothing is published yet" and builds the packag
 
 ## 8. After the first release (for 0.2.0)
 
-- npm: trusted publishing needs packages that exist. On npmjs.com, for each of the 5 packages: Settings > Trusted Publisher > GitHub Actions, repository `intojhanurag/magpie`, workflow `node-release.yml`. It needs npm 11.5.1 or newer and Node 22.14 or newer in the workflow, `permissions: id-token: write`, and a public repository for provenance. Then a publish job can go into `node-release.yml`, as in `python-release.yml`.
+- npm: trusted publishing needs packages that exist. On npmjs.com, for each of the 5 packages: Settings > Trusted Publisher > GitHub Actions, repository `magpiedb/magpie`, workflow `node-release.yml`. It needs npm 11.5.1 or newer and Node 22.14 or newer in the workflow, `permissions: id-token: write`, and a public repository for provenance. Then a publish job can go into `node-release.yml`, as in `python-release.yml`.
 - crates.io also has trusted publishing; `cargo publish` from your machine works without it.
 
 ## 9. A bad release

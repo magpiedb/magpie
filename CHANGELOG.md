@@ -35,7 +35,7 @@ The first release. Written from `main` at `40a6e05` (2026-12-04); before the tag
 ### `magpie-server` (downloads on GitHub Releases, a Docker image on ghcr.io; not on crates.io)
 
 - Takes OpenTelemetry traces over OTLP (HTTP with protobuf or JSON, and gRPC), maps the GenAI conventions to spans, and serves the JSON query API.
-- Ready-to-run archives for macOS arm64 and x64 (macOS 11 or newer) and Linux x64 and arm64 (glibc 2.17 or newer), with `SHA256SUMS`; the image `ghcr.io/intojhanurag/magpie-server` for amd64 and arm64 (Debian 13 slim, a user without rights, a health check).
+- Ready-to-run archives for macOS arm64 and x64 (macOS 11 or newer) and Linux x64 and arm64 (glibc 2.17 or newer), with `SHA256SUMS`; the image `ghcr.io/magpiedb/magpie-server` for amd64 and arm64 (Debian 13 slim, a user without rights, a health check).
 - MCP at `POST /mcp` (on by default, `--no-mcp`): six read-only tools for AI agents (find traces, search spans, read a trace, read a span, sessions, sums) over the query API, with its API keys and tenants; answers of at most 40,000 characters of JSON text. Both protocol eras: the 2025 `initialize` and 2026-07-28.
 - `magpie-server doctor`: checks a running server (it answers, the API key, the version, one test span sent and found again) and prints the fix for each check that fails; `--json` for agents. `magpie-server setup`: finds the framework of a project and prints the install line, the environment variables and the code; it writes no file. `GET /v1/version` (read right).
 - Tenants (one store each), API keys with read and write rights, TLS, a read-only web viewer, masking, price tables, retention, and `import` of old traces (Magpie JSON, OTLP, LangSmith).

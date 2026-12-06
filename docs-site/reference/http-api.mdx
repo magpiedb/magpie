@@ -63,7 +63,7 @@ Make keys and set up tenants: [Tenants, API keys and TLS](/reference/tenants-and
 - The server refuses an unknown field with `400`, with its line and column. A typo is never a filter that matches everything.
 - The routes that write (`POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/purge`) need `Content-Type: application/json`, also with an empty body. Else: `415`. With curl, add `-H 'content-type: application/json'`: `-d` alone sends a form type.
 
-Examples with their answers: [`testdata/query-examples.json`](https://github.com/intojhanurag/magpie/blob/main/testdata/query-examples.json). The server, Node and Python tests run every example in that file.
+Examples with their answers: [`testdata/query-examples.json`](https://github.com/magpiedb/magpie/blob/main/testdata/query-examples.json). The server, Node and Python tests run every example in that file.
 
 ## Errors
 

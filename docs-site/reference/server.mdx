@@ -14,7 +14,7 @@ magpie-server --dir ./traces --s3 s3://my-bucket/traces                # the wri
 magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir ./cache --http-addr 127.0.0.1:4320 --grpc-addr 127.0.0.1:4319   # queries from the bucket
 ```
 
-Get `magpie-server` from [GitHub Releases](https://github.com/intojhanurag/magpie/releases) ([Quickstart](/quickstart)) or as the [Docker image](#docker). From the sources: `cargo build --release -p magpie-server` makes `target/release/magpie-server`.
+Get `magpie-server` from [GitHub Releases](https://github.com/magpiedb/magpie/releases) ([Quickstart](/quickstart)) or as the [Docker image](#docker). From the sources: `cargo build --release -p magpie-server` makes `target/release/magpie-server`.
 
 A flag takes `--flag value` or `--flag=value`. A time is a whole number and a unit: `--retention` takes `s`, `m`, `h` or `d`; the timeouts and the S3 times also take `ms`. `--tenant-idle-secs` takes whole seconds.
 
@@ -147,7 +147,7 @@ The S3 flags have their own table: [S3 flags](/reference/server-s3#flags). They 
 
 | | the image |
 |---|---|
-| name | `ghcr.io/intojhanurag/magpie-server:<version>` (for example `0.1.0`), and `latest` for the newest release. The `Dockerfile` in the repo root builds the same image from the sources. |
+| name | `ghcr.io/magpiedb/magpie-server:<version>` (for example `0.1.0`), and `latest` for the newest release. The `Dockerfile` in the repo root builds the same image from the sources. |
 | platforms | amd64 and arm64 |
 | contents | Debian 13 slim, the server and `ca-certificates` (for `--s3` on an `https` endpoint) |
 | user | uid and gid 10001 (named `magpie`), given as numbers, so `runAsNonRoot: true` accepts it |

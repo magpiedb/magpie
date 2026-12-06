@@ -23,7 +23,7 @@
     "links": [
       {
         "type": "github",
-        "href": "https://github.com/intojhanurag/magpie"
+        "href": "https://github.com/magpiedb/magpie"
       }
     ],
     "primary": {
@@ -34,7 +34,7 @@
   },
   "footer": {
     "socials": {
-      "github": "https://github.com/intojhanurag/magpie",
+      "github": "https://github.com/magpiedb/magpie",
       "website": "https://magpiedb.com"
     }
   },
@@ -54,7 +54,7 @@
     "instructions": [
       "Magpie is a trace store for AI agents, used as a library (crate `magpiedb`, npm `magpiedb`, PyPI `magpiedb`) or as `magpie-server`, which takes OpenTelemetry (OTLP over HTTP on 127.0.0.1:4318 and gRPC on 127.0.0.1:4317 by default).",
       "Use only the commands, flags, routes and JSON shapes that these pages show. Do not guess a flag or a query field: if a page does not show it, say that the docs do not show it.",
-      "Install the library with `cargo add magpiedb`, `npm install magpiedb` or `pip install magpiedb`. Get the server from the GitHub Releases download or the Docker image `ghcr.io/intojhanurag/magpie-server`, as the quick start shows.",
+      "Install the library with `cargo add magpiedb`, `npm install magpiedb` or `pip install magpiedb`. Get the server from the GitHub Releases download or the Docker image `ghcr.io/magpiedb/magpie-server`, as the quick start shows.",
       "Only one process may write to a store folder at a time. For many apps, send traces to one `magpie-server`.",
       "`magpie-server doctor` checks a running server. An AI agent can query the traces over MCP at `/mcp` on the HTTP port (page guides/mcp)."
     ]
