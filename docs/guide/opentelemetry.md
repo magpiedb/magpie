@@ -99,6 +99,8 @@ Call `provider.shutdown()` (or `force_flush()`) before a short script ends. Else
 
 The setups for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and LangGraph, and Mastra are in [`crates/server/README.md`, "From an agent framework"](../../crates/server/README.md#from-an-agent-framework). They come from each project's docs. The Vercel AI SDK and LangChain setups were run against Magpie with a fake model. The OpenAI Agents SDK and Mastra setups are not tested.
 
+`magpie-server setup --dir <the folder of your app>` reads its `package.json`, `pyproject.toml`, `requirements.txt` or `Cargo.toml`, and prints the setup of its framework from that list (or the variables above), with whether it was tested. It changes no file. Then `magpie-server doctor` checks the server: [`crates/server/README.md`, "Check and set up from the terminal"](../../crates/server/README.md#check-and-set-up-from-the-terminal).
+
 ## From an OpenTelemetry Collector
 
 Add Magpie as one more exporter. Not tested here (no Collector binary was run); it speaks the same protocol as the SDKs above.

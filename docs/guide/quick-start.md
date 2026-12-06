@@ -9,7 +9,7 @@ Both use the same engine and the same store: one folder of files.
 
 Magpie is not on crates.io, npm or PyPI yet, and release 0.1.0 is not out. Until it is, you build it from this repo. You need Rust (stable) and `curl`. For Node you also need Node 24; for Python you also need [`uv`](https://docs.astral.sh/uv/).
 
-Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`), except the download commands: they work only after the release (see below).
+Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`; the part "Check the server, and set up your app" on 2026-12-06), except the download commands: they work only after the release (see below).
 
 ## 1. Get the server
 
@@ -191,6 +191,30 @@ Open `http://127.0.0.1:4318/` in a browser (the server of step 2). With the trac
 - "Sessions" at the top lists the conversations. The top right shows the size of the store; the round switch there picks light or dark (default: as your system).
 
 The viewer only reads: it calls the query API, never a route that writes. With `--auth keys` it asks for a key with the `read` right and keeps it in that browser tab only. `--no-ui` turns it off. More: the server README, ["Viewer"](../../crates/server/README.md#viewer).
+
+## Check the server, and set up your app
+
+`magpie-server doctor` checks a running server in five steps. It sends one test span, so it adds one trace to the answers of step 4: run it after them.
+
+```sh
+magpie-server doctor
+```
+
+```text
+magpie-server doctor 0.1.0: http://127.0.0.1:4318
+PASS  server   it answers, and its store does not refuse writes (GET /healthz: ok)
+PASS  auth     the server takes requests with no API key
+PASS  version  0.1.0, the same as this doctor (store format 14, GenAI mapping v2)
+PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace b564193805658d50496957d2c43bc3f0
+PASS  query    the test span is found by its word, 0.6 s after it was sent
+All 5 checks passed.
+The test span stays in the store (trace b564193805658d50496957d2c43bc3f0, service magpie-doctor). To delete it:
+  curl -s 'http://127.0.0.1:4318/v1/traces/delete' -H 'content-type: application/json' -d '{"traceIds":["b564193805658d50496957d2c43bc3f0"]}'
+```
+
+The trace id and the time are new in each run. A step that fails says how to fix it. The exit code is 0 only when all five pass, and `--json` gives the same report to a program or a coding agent.
+
+In the folder of your app, `magpie-server setup` prints how the app sends its traces: it finds the agent framework (OpenAI Agents SDK, LangChain and LangGraph, Vercel AI SDK, Mastra) in `package.json`, `pyproject.toml` or `requirements.txt`, and prints the install line, the variables and the code from [opentelemetry.md](opentelemetry.md#from-an-agent-framework). It changes no file. Both commands: the server README, ["Check and set up from the terminal"](../../crates/server/README.md#check-and-set-up-from-the-terminal).
 
 ## 5. Or: the library in your app
 

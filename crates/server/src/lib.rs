@@ -5,8 +5,10 @@
 mod api;
 pub mod auth;
 pub mod budget;
+pub mod doctor;
 mod redact;
 pub mod serve;
+pub mod setup;
 pub mod stats;
 pub mod genai;
 pub mod otlp_json;
@@ -74,6 +76,11 @@ pub fn mask(path: &std::path::Path) -> Result<magpiedb::MaskPolicy, String> {
     let policy: magpiedb::MaskPolicy = serde_json::from_str(&text).map_err(|e| format!("mask policy {}: {e}", path.display()))?;
     magpiedb::Mask::new(&policy).map_err(|e| format!("mask policy {}: {e}", path.display()))?;
     Ok(policy)
+}
+
+/// The build: what `GET /v1/version` answers. `--version` prints the same in one line.
+pub fn version_json() -> serde_json::Value {
+    serde_json::json!({"name": "magpie-server", "version": env!("CARGO_PKG_VERSION"), "storeFormat": magpiedb::internals::SCHEMA_VERSION, "genaiMapping": genai::MAPPING_VERSION})
 }
 
 /// The time span of a flag: a whole number above 0 and `s`, `m`, `h` or `d` (`90m`, `12h`, `30d`).
@@ -703,13 +710,13 @@ fn otlp_content_type(json: bool) -> &'static str {
     }
 }
 
-/// `google.rpc.Status`, the body of an OTLP/HTTP error response.
+/// `google.rpc.Status`, the body of an OTLP/HTTP error response (`doctor.rs` reads it).
 #[derive(Clone, PartialEq, prost::Message)]
-struct RpcStatus {
+pub(crate) struct RpcStatus {
     #[prost(int32, tag = "1")]
-    code: i32,
+    pub(crate) code: i32,
     #[prost(string, tag = "2")]
-    message: String,
+    pub(crate) message: String,
 }
 
 fn otlp_error(json: bool, (status, message): Failure) -> Response {
