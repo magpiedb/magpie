@@ -1,6 +1,6 @@
 {
   "what": "ANU-72 counts (/tmp/anu72/cut.mjs). No store, no times. Text under 256 bytes is inline. Rules: a gear hash over 32 bytes, a cut where its top bits are zero, moved to the next border that changes no word, a piece that is not the last has 8 words or more; pieces from target/4 to target*8 bytes. `1k-plain`: only that. The others also (a) keep the end of a text that has no word in it (up to 256 bytes) in the recipe, and (b) start a text piece with a known piece of the same trace and hour when one that the end of an earlier text made fits there. Scopes: a piece is kept once per trace and hour (TH), per trace (T), per hour over all traces (H), per day (D), per store (S). Words: a short copy of the store rules.",
-  "file": "/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/data/real-swe-smith/spans.ndjson",
+  "file": "~/.t3/worktrees/magpie/t3-b4a2b3d5/data/real-swe-smith/spans.ndjson",
   "full_history": true,
   "seconds_not_a_result": 563,
   "spans": 341370,
@@ -418,23 +418,23 @@
     "what": "Rule 1k, scope trace and hour. For each word: spans that have it today (one list entry each); different pieces that have it; pieces whose first/last word it is; traces with such a piece; all spans of those traces; and the sum over those pieces of the spans that use them.",
     "words": [
       {
-        "word": "py",
+        "word": "sha256:6e491c02882ac36e",
         "why": "rank 1 of the first spans"
       },
       {
-        "word": "replace",
+        "word": "sha256:7ab3778776cde4fa",
         "why": "rank 10 of the first spans"
       },
       {
-        "word": "i",
+        "word": "sha256:de7d1b721a1e0632",
         "why": "rank 100 of the first spans"
       },
       {
-        "word": "600",
+        "word": "sha256:284b7e6d788f363f",
         "why": "rank 1000 of the first spans"
       },
       {
-        "word": "cp1125",
+        "word": "sha256:567a48c5a99fa361",
         "why": "rank 10000 of the first spans"
       },
       {

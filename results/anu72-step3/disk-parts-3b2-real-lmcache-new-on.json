@@ -36,7 +36,7 @@
   },
   "raw": {
     "all_other_bytes": 20433297,
-    "file": "/Users/anuragojha/.t3/worktrees/magpie/t3-55d1deb8/data/real-lmcache-new/spans.ndjson",
+    "file": "~/.t3/worktrees/magpie/t3-55d1deb8/data/real-lmcache-new/spans.ndjson",
     "file_bytes": 178414275,
     "input_text_bytes": 95570225,
     "output_text_bytes": 62410753,

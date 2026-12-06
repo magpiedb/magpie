@@ -1,6 +1,6 @@
 {
   "what": "ANU-72 counts (/tmp/anu72/cut.mjs). No store, no times. Text under 256 bytes is inline. Rules: a gear hash over 32 bytes, a cut where its top bits are zero, moved to the next border that changes no word, a piece that is not the last has 8 words or more; pieces from target/4 to target*8 bytes. `1k-plain`: only that. The others also (a) keep the end of a text that has no word in it (up to 256 bytes) in the recipe, and (b) start a text piece with a known piece of the same trace and hour when one that the end of an earlier text made fits there. Scopes: a piece is kept once per trace and hour (TH), per trace (T), per hour over all traces (H), per day (D), per store (S). Words: a short copy of the store rules.",
-  "file": "/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/data/heavy/spans.ndjson",
+  "file": "~/.t3/worktrees/magpie/t3-b4a2b3d5/data/heavy/spans.ndjson",
   "full_history": false,
   "seconds_not_a_result": 536,
   "spans": 126502,

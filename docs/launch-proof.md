@@ -401,7 +401,7 @@ Before it:
 
 ## Claims this campaign checks, and wording found out of date
 
-From a read of the README, `docs/guide/`, the package READMEs, `docs/PRODUCT.md`, `docs/MARKET.md`, `docs/LAUNCH.md`
+From a read of the README, `docs/guide/`, the package READMEs, the product plan, the market notes, the launch list (since the split of 2026-12-06 all three are in the private repo `magpie-internal`)
 and the landing page (`~/magpie-site`, read only) on 2026-12-05:
 
 | claim (where) | row |
@@ -425,13 +425,13 @@ Out of date or in conflict (for the main session; this branch changes none of th
 3. "Safe upgrades" (landing page) against "no upgrade in place before release 1" (guide).
 4. `docs/guide/limits.md`: format "13 today" (it is 14), schema 13 disk numbers, and a link to a README table
    (`#numbers-so-far`) that no longer exists.
-5. `docs/PRODUCT.md`: disk stage 2 "not merged" (it is), "we do not build a web UI" (the viewer exists).
+5. The product plan (now in the private repo `magpie-internal`): disk stage 2 "not merged" (it is), "we do not build a web UI" (the viewer exists).
 6. The package READMEs show `npm install` / `pip install` with no "not published yet" note.
 7. The Bench panel's "13 engines" includes Doris (never publishable today); Postgres and ParadeDB cannot load
    `real-wildchat`; the panel says "HEAVY DATA SET" but heavy runs in window 2.
 8. The landing page says "open source" while the repo is private, and its S3 line has no "MinIO only" note.
 9. "Other stores keep every copy" (landing page) has no source.
-10. `docs/MARKET.md`: the rival table says "faster in all four" (old code, rivals at default settings) while the same
+10. The market notes (now in the private repo `magpie-internal`): the rival table says "faster in all four" (old code, rivals at default settings) while the same
     file says it claims nothing.
 
 ## The dry run (untimed, busy machine: not results)

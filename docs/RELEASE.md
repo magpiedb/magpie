@@ -1,6 +1,6 @@
 # Release
 
-The steps to publish a version of Magpie, in order, with what to check after each. Only Anurag runs them: nothing in this repo publishes by itself, and no agent publishes. Launch item 14 (`docs/LAUNCH.md`) prepared them; the dry runs of 2026-12-04 are in "What was checked", at the end.
+The steps to publish a version of Magpie, in order, with what to check after each. Only Anurag runs them: nothing in this repo publishes by itself, and no agent publishes. The dry runs of 2026-12-04 are in "What was checked", at the end.
 
 What is published, and where:
 
@@ -12,7 +12,7 @@ What is published, and where:
 | `magpie-server`: 4 archives `magpie-server-<version>-<platform>.tar.gz` (`macos-arm64`, `macos-x64`, `linux-x64`, `linux-arm64`) and `SHA256SUMS` | GitHub Releases | workflow `server-release`, from the tag only | uploaded to the draft release of the tag; public when you publish the draft |
 | `magpie-server` image, amd64 and arm64, tags `<version>` and `latest` | GitHub Container Registry, `ghcr.io/intojhanurag/magpie-server` | workflow `server-release`, from the tag only | `docker push` with the workflow's own token |
 
-Not on crates.io: `magpie-server` and `magpie-s3` (`publish = false`): the server is published as the downloads and the image above (step 6). Never published: `magpiedb-mastra` (private).
+Not on crates.io: `magpie-server` and `magpie-s3` (`publish = false`): the server is published as the downloads and the image above (step 6).
 
 A version can never be published twice on any of the three registries. GitHub Releases and the image registry would let you replace a file or move a tag: do not, after the release is public. A bad release is yanked (step 9) and fixed with the next patch version.
 
@@ -26,7 +26,7 @@ A version can never be published twice on any of the three registries. GitHub Re
 
 Publishing to PyPI is ON only when PyPI lists this workflow as a trusted publisher of `magpiedb`. Without that, PyPI refuses every upload of the workflow. So the publisher is the switch, and it is added LAST, after the gate below is in place and checked.
 
-1. The repository is public. On the GitHub Free, Pro and Team plans, "required reviewers are only available for public repositories" (<https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments>, read 2026-12-04). On 2026-12-04 the repository was private and had no environment (`gh api repos/intojhanurag/magpie --jq .visibility` gave `private`; `gh api repos/intojhanurag/magpie/environments` gave `{"total_count":0,"environments":[]}`). The launch makes it public (`docs/LAUNCH.md`, item 16). While it is private: no PyPI publisher, no `publish=true`.
+1. The repository is public. On the GitHub Free, Pro and Team plans, "required reviewers are only available for public repositories" (<https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments>, read 2026-12-04). On 2026-12-04 the repository was private and had no environment (`gh api repos/intojhanurag/magpie --jq .visibility` gave `private`; `gh api repos/intojhanurag/magpie/environments` gave `{"total_count":0,"environments":[]}`). The launch makes it public. While it is private: no PyPI publisher, no `publish=true`.
 2. GitHub, repository Settings > Environments > New environment `pypi`:
    - Required reviewers: you. "Prevent self-review" OFF: you start the run and you approve it, and with it ON nobody could approve your run.
    - Deployment branches and tags: "Selected branches and tags", ONE rule, of type tag, with the pattern `v*`. No branch rule. (The labels of the GitHub page can differ a little: the check below is the proof.)
@@ -200,7 +200,7 @@ If the workflow stops before `publish`: nothing went out; fix, and run it again.
 
 ## 7. Update the docs
 
-The root `README.md` still says "Nothing is published yet" and builds the packages from the repo: change it to `npm install magpiedb`, `pip install magpiedb` and `cargo add magpiedb`. In `docs/guide/quick-start.md` ("Download"), `crates/server/README.md` ("Docker") and `docs/guide/operations.md`, remove "Release 0.1.0 is not out yet". Change `docs/PRODUCT.md`, `docs/LAUNCH.md` (item 16) and the Linear project.
+The root `README.md` still says "Nothing is published yet" and builds the packages from the repo: change it to `npm install magpiedb`, `pip install magpiedb` and `cargo add magpiedb`. In `docs/guide/quick-start.md` ("Download"), `crates/server/README.md` ("Docker") and `docs/guide/operations.md`, remove "Release 0.1.0 is not out yet". Change the product plan and the launch list (item 16), both in the private repo `magpie-internal`, and the Linear project.
 
 ## 8. After the first release (for 0.2.0)
 

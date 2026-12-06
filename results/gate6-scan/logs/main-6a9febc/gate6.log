@@ -1,6 +1,6 @@
    Compiling magpiedb v0.1.0 (/private/tmp/g6s/integ/crates/core)
     Finished `release` profile [optimized] target(s) in 28.89s
-     Running tests/gate6_scan.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/gate6_scan-8be76bfabd99f293)
+     Running tests/gate6_scan.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/gate6_scan-8be76bfabd99f293)
 
 running 11 tests
 test a_lost_owner_is_an_error_of_both_scans ... ok

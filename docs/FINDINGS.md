@@ -272,6 +272,8 @@ Our numbers agree with the shape of their design (text index, traces together, l
 
 ## F12. Real span sizes
 
+> **Public repo note (2026-12-06).** **The numbers of this section are withdrawn:** the span sizes of the nine local Mastra databases (median 0.4 to 1.3 KB, largest 8.1 KB, 7 to 26 spans per trace). Their only proof is `proofs/p1-real-span-sizes.mjs`, run on local data, and neither is in the public repo. This does not say that the numbers are wrong: it says that a reader cannot check them here.
+
 **Status: PROVEN for local test data. OPEN for production.** (`proofs/p1-real-span-sizes.mjs`)
 
 Nine local Mastra trace databases: median span 0.4 to 1.3 KB, largest 8.1 KB, 7 to 26 spans per trace. These are bug-repro rigs with short prompts, not production. We have no production trace data.
@@ -338,6 +340,8 @@ All three are off in the timed runs. Lower-level caches stay on (page cache, ind
 
 ## F15. M1: the first core, measured
 
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/PRODUCT.md`. No number of this section has one of them as its only source.
+
 **Status: PROVEN** (`crates/core`, `results/magpie-*.json`, `results/stress-*.json`, rerun: `bench/magpie/run.sh <profile> <lz4|zstd>`, `cargo test --release -p magpie-core`, `stress/`). Date: 2026-11-28.
 
 What exists: `magpie-core`, about 1,000 lines of Rust on Tantivy 0.27. API: `open`, `write`, `commit`, `rollback`, `close`, `search`, `count`, `get_trace`, `find_traces`, `aggregate` (PRODUCT.md section 8). Each of Q1 to Q8 is one call.
@@ -373,6 +377,8 @@ What exists: `magpie-core`, about 1,000 lines of Rust on Tantivy 0.27. API: `ope
 **What it is not, yet.** An independent review of the code said, and we agree: today this is a thin layer over Tantivy. Every trace question is a join at query time. There is no unique span key, so a retried write doubles a span. A trace with no root span cannot be found. There are no scores, status, events, tags or indexed attributes. The parts that would make it our own engine are not built. PRODUCT.md section 15 has the plan.
 
 ## F16. M1.5: the trace-native core, and the scale test
+
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/PRODUCT.md`. No number of this section has one of them as its only source.
 
 **Status: PROVEN** (`crates/core`, `results/magpie-*.json`, `results/scale-*.json`, `results/stress-*.json`). Date: 2026-11-28. All timed runs on a quiet machine.
 
@@ -960,6 +966,8 @@ A small tenant pays for the whole shared store (6 to 47 times slower than its ow
 
 ## F26. Sessions, cursor pages, previews, and API keys in the server
 
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `bindings/mastra/README.md`. Withdrawn here, because one of those files was their only source: the Mastra adapter's test counts (its 3 tests; Mastra's main suite 72 of 72). Every other number of this section has a file in `results/`, a test or a command.
+
 **Status: PROVEN for correctness** (the tests below, run on the final code after the three changes were put together). **Times: NOT MEASURED** (ANU-50: a quiet machine). Date: 2026-11-29. Tickets ANU-39, ANU-40, ANU-52. Decisions D31 to D34.
 
 Four gaps from F22 and F25, built by three helpers in parallel and then joined.
@@ -1412,7 +1420,7 @@ The trace list is ten times faster on page 1. A deep page now costs more than pa
 2. "Wait until neighbours fill a segment": fewer, fuller old segments (63 at 100 M), but up to 15 small ones wait at the newest end, where most queries look. Slower at 10 M spans (Q8 3.1 against 2.3 ms on main), no faster at 100 M. Dropped.
 3. A flaw found by the segment report in version 2, and present in all: Tantivy does not give a merge rule the segments that a running merge holds, so the segments on both sides of a running merge looked like neighbours, and one merged segment covered 43% of the time range (`results/segments-10m-1k-f29b-trial.json`). The rule now reads all committed segments and treats the missing ones as walls.
 
-**Checks on the final code.** `cargo test --release -p magpiedb`: 14 unit, 14 model, 16 smoke, 1 doc test. Server 30, Node 94, Python 17, the Mastra adapter's 3, the server end-to-end test, `bench/magpie run.sh dev zstd` and `dev zstd live`, the 8 checks through Node and Python: all pass. `magpie-stress crash`: disk 20 kills, 2,078 acknowledged writes, 0 lost; os 20 kills, 8,927 acknowledged writes, 0 lost (`results/stress-crash-f29-*.json`). Planted mistakes: stopping a list on an equal time (`<=`) made 3 model tests fail; skipping a segment that ends at the cursor's time made 5 fail.
+**Checks on the final code.** `cargo test --release -p magpiedb`: 14 unit, 14 model, 16 smoke, 1 doc test. Server 30, Node 94, Python 17, the Mastra adapter's 3 (withdrawn: the adapter and its tests are not in the public repo), the server end-to-end test, `bench/magpie run.sh dev zstd` and `dev zstd live`, the 8 checks through Node and Python: all pass. `magpie-stress crash`: disk 20 kills, 2,078 acknowledged writes, 0 lost; os 20 kills, 8,927 acknowledged writes, 0 lost (`results/stress-crash-f29-*.json`). Planted mistakes: stopping a list on an equal time (`<=`) made 3 model tests fail; skipping a segment that ends at the cursor's time made 5 fail.
 
 **Limits.**
 - One laptop, synthetic text. The time-ordered stores are bulk loads in generation order; a long run of live traffic with late spans was not measured.
@@ -1623,6 +1631,8 @@ Every older request is valid and gives the same rows (`key2` is in a row only wi
 
 ## F35. Very large traces: 30,000 and 100,000 spans in one trace, a 30 MB span, a light list of a trace's spans
 
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/market/4-usage-and-complaints.md`. Withdrawn here, because one of those files was their only source: what users of other products report (traces of 3,000 to 33,000 spans, requests over 20 to 25 MB). Every other number of this section has a file in `results/`, a test or a command.
+
 **Status: PROVEN for answers, counts and memory** (`results/stress-bigtrace.json`, command `cargo run --release -p magpie-stress -- bigtrace`). **Times: NOT MEASURED** (battery; the file holds no times). Date: 2026-11-30. Ticket ANU-57. Decision D44. One machine, made-up text, spans with 2 KB of input.
 
 **Why.** Users of other products report that traces of 3,000 to 33,000 spans crash servers and screens, and that requests over 20 to 25 MB are dropped (`docs/market/4-usage-and-complaints.md`). `get_trace` returns every span with its full text: for a big trace that is hundreds of MB in one answer.
@@ -1678,6 +1688,8 @@ Every line was checked (809,982 and 2,000,000 of them).
 - No Parquet, no export to a bucket on a timer, no import call (the lines load with `write`). Spans with the same start time have no fixed order in the export.
 
 ## F37. Deletes for privacy: all data of a user, a session, a filter or a list of traces
+
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/MARKET.md`. Withdrawn here, because one of those files was their only source: "no product of the 10 has 'delete a user' as one call". Every other number of this section has a file in `results/`, a test or a command.
 
 **Status: BUILT, answers checked, counts measured** (`crates/core/tests/delete.rs`, the model test, `results/stress-crash-anu38-*.json`, `results/delete-10m-user0.json`, `results/delete-10m-user4000.json`). **Times: NOT MEASURED** (battery; the times inside those files are not results). Date: 2026-11-30. Ticket ANU-38. Decisions D46, D47. One machine, made-up data.
 
@@ -1785,6 +1797,8 @@ After every kill the store equals the reference: no trace is half deleted, and t
 **Tests.** The model test's reference does `contains` the plain way on its own words; its generator makes 18 kinds of such queries (pieces from the start, the middle and the end of words, across two words, across a sign, Han, Thai and Korean pieces, near misses) and a test counts that each kind is made often and that both answers (found, not found) are common. `languages.rs` has cases for Thai, Korean, Chinese, German, Hindi, Greek, Turkish, Russian and the JSON prompt. 23 new shared examples. 11 planted bugs each failed a test. Two of them passed the model test at first: the near misses were made too rarely; and after a change of the generator, a bug that had been caught was no longer caught (the earlier catch was luck). Each rule has a kind of its own now.
 
 ## F39. More facts per model call: cached and reasoning tokens, time to first token, cost from a price table, search in errors
+
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/MARKET.md`. Withdrawn here, because one of those files was their only source: "7 of 10 products document cached tokens and 5 have a time to first token". Every other number of this section has a file in `results/`, a test or a command.
 
 **Status: BUILT, answers checked, bytes measured** (`crates/core/tests/usage.rs`, `crates/server/tests/usage.rs`, the model test, `results/stress-crash-anu43-disk.json`, `results/stress-crash-anu43-os.json`, `results/usage-size-small-plain.json`, `results/usage-size-small-usage.json`, `results/planted-bugs-anu43.jsonl`). **Times: NOT MEASURED** (ANU-63). Date: 2026-11-30. Ticket ANU-43. Decisions D49 to D52. One machine, made-up data and prices.
 
@@ -1927,6 +1941,8 @@ gunzip -c runs.jsonl.gz | magpie-server import --dir ./traces --format langsmith
 
 ## F42. Scores for evals: sums of a score over time and per trace field, a score on a session, types
 
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/MARKET.md`. Withdrawn here, because one of those files was their only source: "8 of 10 products chart scores over time". Every other number of this section has a file in `results/`, a test or a command.
+
 **Status: BUILT, answers checked** (`crates/core/tests/scores.rs`, the model test, `testdata/query-examples.json`, `results/stress-crash-anu45-disk.json`, `results/stress-crash-anu45-os.json`, `results/planted-bugs-anu45.jsonl`, `results/planted-bugs-anu45-first-round.jsonl`). **Times: NOT MEASURED** (ANU-63). **The size "1 M scores on 10 M traces" was not run.** Date: 2026-11-30. Ticket ANU-45. Decisions D57 to D60. One machine.
 
 **What was wrong.** A score (a grade for a trace: a thumbs-up, the result of a test) could be written and used as a filter, and that was all. 8 of 10 products chart scores over time (`docs/MARKET.md`): "is the quality of model B better than model A this week?" had no answer in Magpie. The benchmark's Q16b said "not supported".
@@ -1980,6 +1996,8 @@ There was a second, quieter effect of the same gap: the plan of round 2 could mi
 **Limits.** "Fails by chance" can only be shown as counts: 200 clean runs against about 1 failure in 40 before. The purge error keeps its reason text for the next time.
 
 ## F44. S3 as a mode of the server: the rules hold on a localhost MinIO
+
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/MARKET.md`. No number of this section has one of them as its only source.
 
 **Status: BUILT, rules checked on a localhost MinIO** (`crates/server/tests/s3.rs`, `results/s3-crash-minio.json`, `results/s3-cold-queries-minio.json`, `results/planted-bugs-anu67.jsonl`). **NOT RUN on real S3** (ANU-24). **Times: NOT MEASURED.** Date: 2026-11-30. Ticket ANU-67. Decisions D61 to D66. MinIO RELEASE.2025-10-15 on localhost, a busy machine: nothing here says how real S3 behaves.
 
@@ -2054,9 +2072,11 @@ The whole run by `upsert`: 4,999,950,000 â†’ 5,079,700 looked at; 149,850,000 â†
 
 ## F46. Disk space: where the bytes go, what settings give, what they cost, and what repeats would give
 
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/MARKET.md`. No number of this section has one of them as its only source.
+
 **Status: MEASURED** for bytes (`results/disk-parts-*.json`, `results/disk-settings-*.json`, `results/disk-index-options-*.json`, `results/disk-repeats-*.json`) and for times (`results/anu69-timed/`: 5 settings x 4 data sets and the live scenario, two rounds back to back, AC power, a quiet machine, every answer checked). **ESTIMATES**, and marked so, for the sizes "with pieces". Date: 2026-12-01. Ticket ANU-69. Decisions D69, D70. One machine.
 
-**What was wrong.** In our own comparison on the `heavy` data set, Magpie needs 0.722 of the raw size; OpenObserve 0.33, ClickHouse with a text index 0.39, Quickwit 0.41 (`docs/MARKET.md` section 5). Disk is money for a user. The goal is to be the smallest, not to get close.
+**What was wrong.** In our own comparison on the `heavy` data set, Magpie needs 0.722 of the raw size; OpenObserve 0.33, ClickHouse with a text index 0.39, Quickwit 0.41 (`docs/MARKET.md` section 5; public source: `results/TABLES-old-laptop.md`, table `heavy`, column "legacy disk / raw"). Disk is money for a user. The goal is to be the smallest, not to get close.
 
 **1. Where the bytes go** (share of raw, today's settings: zstd level 3, blocks of 16,384 bytes).
 
@@ -2123,6 +2143,8 @@ Estimates of the whole store if each different chunk is stored and indexed once 
 **Limits.** One machine. The rivals were not run again: their numbers are from the old runs (ANU-70), and none was run on the two real data sets. The "with pieces" numbers are estimates. A list with previews of 50 spans from 50 blocks, `export`, and a 10 M run were not timed with the new settings.
 
 ## F47. Real traces as instrumentation records them (LMCache agentic traces)
+
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/market/7-agent-trace-data.md`. No number of this section has one of them as its only source.
 
 **Status: MEASURED** for bytes and counts (`results/disk-repeats-real-lmcache.json`, `results/disk-repeats-real-lmcache-new.json`, `results/disk-parts-real-lmcache*.json`; how to make the data again: `bench/real/README.md`). **No times.** Date: 2026-12-01. Ticket ANU-72. One machine. The rivals were not run on this data.
 
@@ -2239,6 +2261,8 @@ MB to unpack when no block is in the cache:
 
 ## F50. The default packing is now zstd level 9 in 1 MB blocks: 9 to 42% less disk, the same write speed, two reads cost more
 
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/MARKET.md`. No number of this section has one of them as its only source.
+
 **Status: MEASURED and BUILT** (`results/anu71-timed/round{1,2}/{old,new}/*.json`, script and order of the runs: `results/anu71-timed/run.sh`, `run.log`). Date: 2026-12-01. Tickets ANU-71, ANU-69. Decision D74. One machine, AC power, nothing else running, two rounds back to back, every answer checked (0 wrong).
 
 **What was run.** `bench/magpie/run.sh` on four data sets with the code before ANU-71 (`fbd84a2`, "old") and after it (`26e82e4`, "new"), and the new code with three settings of the stored spans: zstd 3 in 16 KB blocks (the default until now), zstd 3 in 256 KB blocks, zstd 9 in 1 MB blocks. Then the live scenario on `small`.
@@ -2270,9 +2294,9 @@ Lists of traces and sessions with previews are the same at every setting, which 
 
 **Live writes** (`small`, upserts per second, round 1 / round 2): old code 20,139 / 20,475; new code with zstd 3 and 16 KB 19,236 / 18,359, with 256 KB 19,608 / 19,930, with zstd 9 and 1 MB 19,707 / 18,115. The packing shows no cost. The new code is 2 to 12% under the old code of the same round in these runs; the two rounds of one setting differ by up to 8%, so this is not settled: OPEN.
 
-**Decision (D74).** The default of `Options` is now `compression: Zstd(9)` and `docstore_block_bytes: 1,048,576`. Disk is the measured loss of Magpie (F46, MARKET.md section 5), and this setting costs no write speed. Its price is a read of stored text: a whole trace takes 0.3 to 0.5 ms (before: 0.005 to 0.14), and a page of 50 search results with previews takes 2.9 to 6.2 ms (before: 0.7 to 0.9). A caller who needs those reads faster sets `docstore_block_bytes` back. The file format does not change (D69): a writer packs new files with the new settings, old files stay as they are until a merge with deletes writes them again.
+**Decision (D74).** The default of `Options` is now `compression: Zstd(9)` and `docstore_block_bytes: 1,048,576`. Disk is the measured loss of Magpie (F46, MARKET.md section 5; public source: `results/TABLES-old-laptop.md`, `heavy`), and this setting costs no write speed. Its price is a read of stored text: a whole trace takes 0.3 to 0.5 ms (before: 0.005 to 0.14), and a page of 50 search results with previews takes 2.9 to 6.2 ms (before: 0.7 to 0.9). A caller who needs those reads faster sets `docstore_block_bytes` back. The file format does not change (D69): a writer packs new files with the new settings, old files stay as they are until a merge with deletes writes them again.
 
-**Where this leaves the disk comparison.** On `heavy`: Magpie 0.418; Quickwit 0.413, ClickHouse 0.39, OpenObserve 0.33 (own runs, MARKET.md section 5). Still behind all three. ANU-69 stays open; the next step is ANU-72 (F51).
+**Where this leaves the disk comparison.** On `heavy`: Magpie 0.418; Quickwit 0.413, ClickHouse 0.39, OpenObserve 0.33 (own runs, MARKET.md section 5; public source: `results/TABLES-old-laptop.md`, `heavy`, and for Quickwit `results/quickwit-default-heavy.json`: 1,964,916,736 of 4,757,883,053 bytes). Still behind all three. ANU-69 stays open; the next step is ANU-72 (F51).
 
 **Limits.** One machine. Two rounds. The bench variant `zstd` keeps zstd 3 and 16 KB blocks, so the files `results/magpie-zstd-*.json` keep their meaning; the default is the variant `zstd9-b1048576`. The scale harness now takes the new default (`--zstd-level 9 --block-bytes 1048576`): no scale run was made with it. Not measured: memory (the peak RSS in these files counts file cache), cold reads, reads from S3 (a 1 MB block is one ranged read where 16 KB blocks were several).
 
@@ -2312,6 +2336,8 @@ In ms, a common word, list of spans, each needle: today 0.52 to 1.5, with pieces
 
 ## F52. Pieces, step 1c: a list of words on the span makes a word search as fast as today; "pieces only for text that repeats" costs bytes; phrases stay slow where text does not repeat
 
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/MARKET.md`. No number of this section has one of them as its only source.
+
 **Status: MEASURED** (bytes, counted steps and checked answers: `results/pieces-1c-*.json`, table `results/pieces-1c-TABLES.md`, planted bugs `results/pieces-planted-bugs-step1c.jsonl`; times: `results/pieces-time-1c-*.json`, table `results/pieces-time-1c-TABLES.md`, script and order of the runs `results/pieces-time-1c-run.sh`, `-run.log`). **Not built in the store.** Date: 2026-12-01. Ticket ANU-72, step 1c. One machine; the times on AC power with nothing else running, one thread.
 
 **What was tried** (bench only, each behind a switch, on the seven data sets of F51).
@@ -2350,7 +2376,7 @@ Every answer of every config equals a scan of the raw texts: 0 wrong, in the cou
 | `real-lmcache` | 0.268 | 0.028 | **0.051** | 0.037 | 0.057 |
 | `real-swe-smith`, full history | 0.247 | 0.033 | **0.057** | 0.041 | 0.062 |
 
-- With W, `heavy` is at 0.304: under the smallest rival of our own runs (OpenObserve 0.33, MARKET.md section 5; its run is older and on other code of ours, so this is not a claim yet). Real agent traces with the whole history are 4 to 5 times smaller than today.
+- With W, `heavy` is at 0.304: under the smallest rival of our own runs (OpenObserve 0.33, MARKET.md section 5, public source `results/TABLES-old-laptop.md`, `heavy`; its run is older and on other code of ours, so this is not a claim yet). Real agent traces with the whole history are 4 to 5 times smaller than today.
 - **W costs what today's span lists cost**: 2.3 to 12.6% of raw, because it holds the same (word, span) pairs a second time next to the lists of the pieces. So on the four data sets with few repeats W is larger than today, by 0.3 to 10.3 points.
 - **R does not work.** A text that repeats is kept and indexed two times (on the span when first seen, then as pieces): 2.7 to 26.7% of the text bytes at share 0.25 (`results/pieces-1c-TABLES.md`, section 4). R alone is larger than today on three data sets, and W + R is larger than today on all four with few repeats. No share is best.
 
@@ -2359,6 +2385,8 @@ Every answer of every config equals a scan of the raw texts: 0 wrong, in the cou
 **Limits.** As F51: the bench's indexes, not a store; warm runs; one thread; one round. The zstd 9 bytes are the stored documents written again, not a second index (checked against step 1b: at most 0.008% of raw apart). `real-lmcache` and `real-lmcache-new` hold the same runs.
 
 ## F53. Private data is masked before the write log: no file of a store holds the original
+
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/market/8-pii-masking.md`. No number of this section has one of them as its only source.
 
 **Status: BUILT and TESTED. Times: not measured here; they are in F55, with a change of the match loop.** Date: 2026-12-01. Ticket ANU-46, decision D77. Research: `docs/market/8-pii-masking.md`. One machine (macOS, arm64).
 
@@ -2417,6 +2445,8 @@ Every answer of every config equals a scan of the raw texts: 0 wrong, in the cou
 
 ## F54. Pieces, step 1d: new text stays in its span and repeats are pointers. Smaller than today on every data set, a word search as fast as today, phrases still 1.5 to 10 times slower where text does not repeat
 
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/MARKET.md`. No number of this section has one of them as its only source.
+
 **Status: MEASURED** (bytes, texts read back, counted steps and checked answers: `results/pieces-1d-*.json`, table `results/pieces-1d-TABLES.md`, planted bugs `results/pieces-planted-bugs-step1d.jsonl`; times: `results/pieces-time-1d-*.json`, table `results/pieces-time-1d-TABLES.md`, script and order of the runs `results/pieces-time-1d-and-mask-run.sh`, `-run.log`). **Not built in the store.** Date: 2026-12-01. Ticket ANU-72, step 1d. One machine; the times on AC power with nothing else running, one thread, one round.
 
 **The shape** (bench only: `magpie-bench pieces ... stay`). There are no piece documents. A span keeps the text of its NEW pieces in `input` / `output`, stored and indexed with positions as today; pieces that are next to each other in the text are continuous in the positions, and between two runs of own pieces there is a gap of 4,096 positions. A piece that an earlier span of the same trace and hour holds is a pointer: the recipe names it, the span has an `r_piece` term for it, and the words of the pointer pieces that the span's own text lacks are in the words fields (W, F52). A word search reads the lists of the own text and of W. A phrase is the plain phrase query on the own text and, next to it, a search of the pointers: the places of the phrase or of its left or right part in the owners' text, with positions, then the spans that point there.
@@ -2435,7 +2465,7 @@ Every answer of every config equals a scan of the raw texts: 0 wrong, in the cou
 | `real-lmcache` | 0.268 | 0.028 | 0.051 | **0.041** | -22.8 |
 | `real-swe-smith`, full history | 0.247 | 0.033 | 0.057 | **0.050** | -19.8 |
 
-Smaller than today on all seven, and smaller than W on all seven. `heavy` at 0.243 is under the three rivals of our own older runs (OpenObserve 0.33, ClickHouse 0.39, Quickwit 0.413: MARKET.md section 5); that is a number of a throw-away index against older runs, not a claim. The new fields (piece tables, `r_piece`, recipes) are 0.22 to 1.06% of raw, W 1.27 to 6.59%.
+Smaller than today on all seven, and smaller than W on all seven. `heavy` at 0.243 is under the three rivals of our own older runs (OpenObserve 0.33, ClickHouse 0.39, Quickwit 0.413: MARKET.md section 5; public source: `results/TABLES-old-laptop.md`, `heavy`, and `results/quickwit-default-heavy.json`); that is a number of a throw-away index against older runs, not a claim. The new fields (piece tables, `r_piece`, recipes) are 0.22 to 1.06% of raw, W 1.27 to 6.59%.
 
 **Times** (time with step 1d / time today; the list of the 50 newest spans, and the count in brackets; `results/pieces-time-1d-TABLES.md` has every kind and the traces).
 
@@ -4541,6 +4571,8 @@ The loads, wall time, in two rounds back to back (`/tmp/prof/dir.sh`; load avera
 
 ## F70. Pieces, build step 3, gate 4: the fast search. Every answer is the answer of the scan and of pieces off; where a call holds its history most phrases are faster, elsewhere most kinds take 1 to 2.5 times as long, but a phrase next to a trace id takes up to 13 times and a long phrase on the full history up to 4.9 (rough clocks): the stop rule of gate 4 is hit (D187)
 
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/PRODUCT.md`. No number of this section has one of them as its only source.
+
 **Status: BUILT, TESTED and COUNTED. Not timed** (rough clocks of a busy machine only, for a direction; the main session times on a quiet machine). Date: 2026-12-03. Base: `main` at `b22bf10`. Design: `docs/DESIGN-PIECES.md` version 7, 6.1 to 6.4, 6.7 points 1 to 4 and 8, "Gate 4". Decisions D180 to D187. One machine (macOS, Apple silicon, AC power), busy with other runs (another builder's loads, and the planted bugs of this gate in three copies).
 
 **In plain words.** With pieces on, a span keeps only the number of a piece that an earlier span of its trace holds. Until now a text search read EVERY such span whole (the scan: about 80 s for one query on `heavy`). The fast search answers from the word lists: a word from the list of the text and the list of the words of the pointer pieces (W); a phrase from the matches in the texts that own pieces (A and B), the stitches at the seams (C), and for a long phrase a test of each remaining span by the places of its words in the owners (D). The scan stays as the reference and as the way out when the reader budget (64 MiB a store) has no room. No answer differed from pieces off or from the scan, on any test or real store.
@@ -6602,6 +6634,8 @@ Nothing below was run. The script is ready for it (`docs/S3.md`, section 8).
 **Limits.** The three names stay visible in the published `Cargo.toml` and on docs.rs: Cargo has no way to leave a feature out of a package. A user who depends on the git repository (`git = ...`) builds `build.rs` too and can turn them on; so can one who passes `--cfg magpiedb_repo` to the compiler by hand: both build our test code on purpose. The check builds against the unpacked package as a path dependency, not through a registry: the files and the manifest are the ones a registry gives. One machine, macOS arm64.
 ## F90. The fixes of the user review: one odd OTLP/JSON value touches only its span; TLS dates and failed handshakes are told; the minors of the command line
 
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/LAUNCH.md`. No number of this section has one of them as its only source.
+
 **Status: BUILT, TESTED.** Date: 2026-12-04. Base: `main` at `bd153b3`. The review: Claude Fable, "review as a user" (item 13 of `docs/LAUNCH.md`), `~/magpie-work-notes/2026-12-04/magpie-review-user.md` (not in the repo). Decisions: D-ur-1 to D-ur-6 (`docs/PLAN.md`). Out of scope here: F2/F3 (a full disk; another builder owns the writer's failure path), the token sum near 2^63 (ANU-81), the viewer.
 
 **In plain words.** Before, one odd value in an OTLP/JSON batch (a text cut inside an emoji, a `"NaN"` number, an id that is not hex, a time above 2^64) made the server refuse the WHOLE batch, and the client threw all of it away. Now the odd text is kept with `ï¿½` in place of the half character, `NaN` is kept, and only a span with a really wrong value is refused; the answer says which span and which field. A server with an expired TLS certificate now refuses to start and says why, warns 30 days before the end, and logs failed handshakes. Small fixes: `405` instead of a `500`, `--version`, short flag errors, true `--help` texts.
@@ -7632,6 +7666,8 @@ A fifth, found by the core suite on the code with the fixes (two test threads; c
 
 ## F102. Pieces, gate 6 integrated: the four parts joined into one design of the memory budgets (W 128 MiB for the writer, S 64 MiB for the scan, R 64 MiB for the reader), and proved on the joined code
 
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/PRODUCT.md`. No number of this section has one of them as its only source.
+
 **Status: BUILT and TESTED on the joined code; NOT TIMED; the default of `pieces` is NOT decided.** Date: 2026-12-05. Base: `main` at `4ac8f75`, then `main` at `1db7755` merged. Branch `t3/gate6`. Decisions D347 to D359 (`docs/PLAN.md`). While the work ran, this section was named F-g6, the section of steps 1 and 2 (now F101) F-g6-writer, and the decisions D-g6-1 to D-g6-13 (in that order: D-g6-1 is D347, D-g6-13 is D359): the result files and the commit messages keep those names. Every number here is a count of bytes or of events on one Mac shared with other agents. No time in this section is a result: the timing window of gate 6 (`docs/gate6/acceptance.md`, `bench/gate6/run.py`) runs later on a quiet machine. Raw files: `results/gate6/` (logs as `.txt`: the root `.gitignore` drops `*.log`). The proof runs of sections 5, 7 and 8 and of the first table of section 6 were made at `01ad178`. The commits after it add tests (for three planted bugs that no test caught, section 7, and one test of the review of step 3), change comments (one of the review; the names of the decisions), merge `main` at `1db7755` (F99, F100: in the engine a test hook of a commit and one helper), and add the docs and the result files. The suites, the server, the crash test and the check of the workspace ran again on the merged tree, `bf27518` (the second table of section 6). Folders of this Mac are written as names in the logs (`<repo>`, `<scratch>`, `<notes>`, `<home>`).
 
 **In plain words.** Gate 6 gives the memory of pieces a limit in bytes. It was built in four parts on four branches: the byte accounts and the writer's budget W (F101), the bounded reload of a trace's table (F91), the streaming scan (`docs/gate6/scan-findings.md`), and the rules and the runner of the timing window (`docs/gate6/acceptance.md`, `docs/gate6/evidence.md`). Each part was tested alone, and they did not fit: the reload was written against a stand-in of the accounts, it kept the facts of a loaded trace inside W while the writer kept facts outside, the writer took a fixed 32 MiB of W before each load, and the store still had the old scan next to the new one. This section is the join: one set of accounts, one owner for each byte, one scan, and the tests of all four parts on the joined code. With pieces on, a real load of `small` (809,982 spans) held at the most 102,055,322 bytes in W (limit 134,217,728) with no late charge and no forced charge, and 24 of 24 queries and the whole export were equal to pieces off.
@@ -7850,6 +7886,8 @@ What the first dry run of row K found: the rule of Q12-Q23 said NOT RUN. The run
 **Limits.** One machine (Linux on Graviton3, local NVMe), not the laptop; 3 rounds; no file-cache purge; pieces on; only the levels of the doc store change; the query speed of the levels is not measured here. The first attempt stopped at its first query because `q4-ref.ndjson` was missing on the machine (an input, not a wrong answer); the whole A/B then ran again from the start.
 
 ## F105 (was F-fair-aws). The fair race on one EC2 machine: Magpie is the smallest on disk on `small` and `heavy`, not on `real-wildchat`; its load is 3.5 to 4.6x slower than the fastest; it has the fastest median on 3 or 4 of 8 queries
+
+> **Public repo note (2026-12-06).** This section names files that are not in the public repo: `docs/MARKET.md`. No number of this section has one of them as its only source.
 
 **Status: MEASURED, timed, every answer checked.** Date: 2026-12-05. Machine: AWS us-east-1, one on-demand m7gd.4xlarge (16 vCPU Graviton3, 64 GiB, local NVMe, XFS), Amazon Linux 2023 (kernel 6.18), nothing else running; each step started only under a 1-minute load of 2 (the reading is in each step record; the manifests check it). Tools as on the laptop: Node 24.11.0 (SQLite 3.50.4), rustc 1.99.1, Python 3.12 (chDB), Docker 25.0.18 native. Server lane: the harness default, `SERVER_MEM=6g SERVER_CPUS=8` per container; the in-process engines run with no cap (two groups, `bench/FAIR-RUN.md`). Data: `dev`, `small`, `heavy` from `bench/gen.mjs` with the macOS word list (sha256 equal to the laptop's) and `real-wildchat`. Trees: `483ef50` (main `4ac8f75`, store format 14) for window 1; `5da80d7` (a harness-only change, `FAIR_PIECES`) for the pieces-on runs and `heavy`. Sources: `results/fair/m7gd.4xlarge-2026-12-05/` (pinned lane), `results/fair-latest/m7gd.4xlarge-2026-12-05/` (Postgres 19.0, GreptimeDB v1.3.2, LanceDB 0.42.1), `results/fair-doris/m7gd.4xlarge-2026-12-05/`; every table: `node bench/fair-summary.mjs results m7gd.4xlarge-2026-12-05` (`SUMMARY.md` there): each engine's fair default variant, load s, W / A / L at rest, p50 and p99 of the 7 warm runs of Q1..Q8 (p99 of 7 runs = the slowest).
 

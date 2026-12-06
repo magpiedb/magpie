@@ -36,7 +36,7 @@
   },
   "raw": {
     "all_other_bytes": 173953354,
-    "file": "/Users/anuragojha/.t3/worktrees/magpie/t3-55d1deb8/data/real-swe-smith/spans.ndjson",
+    "file": "~/.t3/worktrees/magpie/t3-55d1deb8/data/real-swe-smith/spans.ndjson",
     "file_bytes": 1195328057,
     "input_text_bytes": 528411426,
     "output_text_bytes": 492963277,

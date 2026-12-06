@@ -1,4 +1,4 @@
-head 70ea57e; env GATE6_REAL=/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/data/small:on:/tmp/g6w2-real-store:/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/results/gate6-writer/real/small-on-review-fix.json cargo test --release -p magpiedb --test gate6_writer -- --ignored --exact real_load --nocapture
+head 70ea57e; env GATE6_REAL=~/.t3/worktrees/magpie/t3-b4a2b3d5/data/small:on:/tmp/g6w2-real-store:~/.t3/worktrees/magpie/t3-8acfbbee/results/gate6-writer/real/small-on-review-fix.json cargo test --release -p magpiedb --test gate6_writer -- --ignored --exact real_load --nocapture
     Finished `release` profile [optimized] target(s) in 0.50s
      Running tests/gate6_writer.rs (/tmp/g6w2-target/release/deps/gate6_writer-83846994061e97b4)
 

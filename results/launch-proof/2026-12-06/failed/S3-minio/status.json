@@ -30,7 +30,7 @@
   "why": "result.json: checks failed: every query answer on the reader is right, the cold reader's first query answer is right",
   "headline": null,
   "sources": [
-    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/result.json"
+    "~/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/result.json"
   ],
   "detail": null,
   "ended": "2026-12-06T07:05:49+05:30",

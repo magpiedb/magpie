@@ -1,5 +1,5 @@
-s3-real-run: AWS account <account>, region us-east-1, bucket magpie-s3-test-20261205-70dd16ae
-s3-real-run: the prefix of this run: s3://magpie-s3-test-20261205-70dd16ae/magpie-real-20261205T090215Z-c4abce5770ff1842/
+s3-real-run: AWS account <account>, region us-east-1, bucket magpie-s3-test-bucket
+s3-real-run: the prefix of this run: s3://magpie-s3-test-bucket/magpie-real-20261205T090215Z-c4abce5770ff1842/
 s3-real-run: this credential can clean up after the run: checked with one object and one unfinished multipart upload
 s3-real-run: building the tests ...
 s3-real-run: running the S3 tests (crash loop: 20 kills; times x4; at most 400000 requests) ...
@@ -31,7 +31,7 @@ test every_request_is_counted ... NOT RUN (a fault test: the proxy needs a plain
 requests to the S3 service, each try counted (a killed server: up to the last look at its status): 16012 billed; {"delete":0,"deleteBatches":99,"failed":62,"get":4343,"head":0,"list":590,"multipartCalls":14,"multipartParts":16,"other":0,"put":11049}
 test result: ok. 16 passed; 0 failed; 9 not run on this service (fault tests): a_lost_answer_of_the_same_manifest_is_found, a_lost_answer_is_not_an_upload, a_lost_renewal_is_not_an_upload, a_stop_after_a_lost_answer_says_what_is_in_the_bucket, a_lost_answer_of_the_start_check, a_slow_bucket_does_not_pile_up_open_files, a_writer_cut_off_from_the_bucket, an_error_of_the_service_shows_no_url_and_no_k
 s3-real-run: key check: the AWS CLI finds the manifests of the prefix test under exactly s02/team%prod/manifest/
-s3-real-run: cleanup: deleting everything under s3://magpie-s3-test-20261205-70dd16ae/magpie-real-20261205T090215Z-c4abce5770ff1842/ ...
+s3-real-run: cleanup: deleting everything under s3://magpie-s3-test-bucket/magpie-real-20261205T090215Z-c4abce5770ff1842/ ...
 s3-real-run: cleanup: done. 2649 objects and versions deleted; a new list of versions and of unfinished uploads under the prefix is empty.
 s3-real-run: requests on the wire: 11669 PUT/POST/LIST (put 11049, multipart parts 16, multipart start/end 14, list 590, other 0); 4343 GET/HEAD; 99 DELETE (free); 62 of all had no answer or an error status
 s3-real-run: plus 22 calls of the AWS CLI by this script (checks and cleanup; a list or a delete of many objects can be several requests)

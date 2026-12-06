@@ -1,7 +1,7 @@
 {
   "row": "B1-data",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-6095dc9",
+  "run": "~/magpie-work-notes/launch-proof/answers-6095dc9",
   "files": {
     "data.json": "2b46efce5c172bd925f515dcdb6f5c69e390a022494afa1021fd70ff85eb297d"
   }

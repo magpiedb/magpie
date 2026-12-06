@@ -1,6 +1,6 @@
    Compiling magpiedb v0.1.0 (/private/tmp/g6s/integ/crates/core)
     Finished `release` profile [optimized] target(s) in 1m 39s
-     Running unittests src/lib.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/magpiedb-edfa18f1d3d829a8)
+     Running unittests src/lib.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/magpiedb-edfa18f1d3d829a8)
 
 running 121 tests
 test contains::tests::counts ... ignored
@@ -127,63 +127,63 @@ test trace::tests::running_summary_is_the_summary_from_scratch ... ok
 
 test result: ok. 104 passed; 0 failed; 17 ignored; 0 measured; 0 filtered out; finished in 5.01s
 
-     Running tests/admission.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/admission-50904acb689b3e06)
+     Running tests/admission.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/admission-50904acb689b3e06)
 
 running 1 test
 test two_workers_never_pass_the_direct_count ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.87s
 
-     Running tests/alloc.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/alloc-3d75c5db294617d9)
+     Running tests/alloc.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/alloc-3d75c5db294617d9)
 
 running 1 test
 test the_temporaries_are_reserved ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.91s
 
-     Running tests/alloc_cols.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/alloc_cols-51e9119d301cdebf)
+     Running tests/alloc_cols.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/alloc_cols-51e9119d301cdebf)
 
 running 1 test
 test the_preflight_and_the_open_of_a_kept_column ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s
 
-     Running tests/alloc_direct.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/alloc_direct-37ff88aa5b3b7571)
+     Running tests/alloc_direct.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/alloc_direct-37ff88aa5b3b7571)
 
 running 1 test
 test every_buffer_of_the_direct_path_is_reserved_before_it_is_made ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.16s
 
-     Running tests/alloc_gate5.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/alloc_gate5-5fb00279da73e462)
+     Running tests/alloc_gate5.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/alloc_gate5-5fb00279da73e462)
 
 running 1 test
 test the_work_of_gate_5_reserves_what_grows_with_the_data ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.18s
 
-     Running tests/alloc_whole.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/alloc_whole-c2b1cd77eabc64ab)
+     Running tests/alloc_whole.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/alloc_whole-c2b1cd77eabc64ab)
 
 running 1 test
 test the_whole_answer_reserves_its_lists_before_it_makes_them ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.04s
 
-     Running tests/anchors.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/anchors-1aa70ed9bcad8033)
+     Running tests/anchors.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/anchors-1aa70ed9bcad8033)
 
 running 1 test
 test each_field_tests_its_own_anchor ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.28s
 
-     Running tests/bigtrace_work.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/bigtrace_work-2370532427e4039c)
+     Running tests/bigtrace_work.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/bigtrace_work-2370532427e4039c)
 
 running 1 test
 test the_work_of_a_batch_does_not_grow_with_the_trace ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.19s
 
-     Running tests/budget.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/budget-656c5dfb0354e97c)
+     Running tests/budget.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/budget-656c5dfb0354e97c)
 
 running 2 tests
 test the_texts_of_trace_ids_are_reserved ... ok
@@ -191,14 +191,14 @@ test every_buffer_of_the_direct_path_and_the_matcher_is_reserved ... ok
 
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
 
-     Running tests/build_check.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/build_check-20fffe60a9d158d2)
+     Running tests/build_check.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/build_check-20fffe60a9d158d2)
 
 running 1 test
 test a_build_that_reads_json_in_another_way_opens_no_store ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
 
-     Running tests/cold_reads.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/cold_reads-f28c388c19d97a85)
+     Running tests/cold_reads.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/cold_reads-f28c388c19d97a85)
 
 running 2 tests
 test a_cold_recipe_check_reads_nothing_before_its_charge ... ok
@@ -206,7 +206,7 @@ test the_check_of_the_recipes_is_paid_once_for_a_segment ... ok
 
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
 
-     Running tests/compat.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/compat-fa927aa420d7ac6b)
+     Running tests/compat.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/compat-fa927aa420d7ac6b)
 
 running 6 tests
 test a_delete_that_changed_something_is_committed_when_it_returns ... ok
@@ -218,7 +218,7 @@ test a_refused_open_changes_nothing ... ok
 
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.34s
 
-     Running tests/copies.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/copies-f093533abb67dbcf)
+     Running tests/copies.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/copies-f093533abb67dbcf)
 
 running 10 tests
 test a_merge_between_two_reads_changes_no_answer ... ok
@@ -234,7 +234,7 @@ test the_two_previews_take_the_same_copy ... ok
 
 test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 31.52s
 
-     Running tests/delete.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/delete-7efb9c3952b83588)
+     Running tests/delete.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/delete-7efb9c3952b83588)
 
 running 7 tests
 test crash_between_the_two_commits_of_a_delete_child ... ok
@@ -247,7 +247,7 @@ test deletes_and_purges_race_with_writes ... ok
 
 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 47.09s
 
-     Running tests/depth.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/depth-8b1441be53660849)
+     Running tests/depth.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/depth-8b1441be53660849)
 
 running 12 tests
 test a_delete_by_a_very_deep_filter_is_an_error ... ok
@@ -265,7 +265,7 @@ test the_deepest_record_of_each_kind_is_applied_again_after_a_crash ... ok
 
 test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.84s
 
-     Running tests/door.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/door-82b5ecb49616b13d)
+     Running tests/door.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/door-82b5ecb49616b13d)
 
 running 4 tests
 test sixteen_levels_need_little_stack ... ok
@@ -275,7 +275,7 @@ test a_deep_text_is_read_as_the_reader_reads_it_on_a_small_stack ... ok
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
 
-     Running tests/export.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/export-d6388595c22804f6)
+     Running tests/export.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/export-d6388595c22804f6)
 
 running 8 tests
 test export_loads_back_as_the_same_store ... ok
@@ -289,7 +289,7 @@ test one_span_by_its_ids ... ok
 
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.80s
 
-     Running tests/fast.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/fast-6fedb60a16dbc827)
+     Running tests/fast.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/fast-6fedb60a16dbc827)
 
 running 19 tests
 test a_lease_over_a_commit_that_replaces_the_searcher ... ok
@@ -314,7 +314,7 @@ test two_searches_under_one_budget ... ok
 
 test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.43s
 
-     Running tests/fixtures.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/fixtures-64daf24f8c9faff9)
+     Running tests/fixtures.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/fixtures-64daf24f8c9faff9)
 
 running 6 tests
 test damaged_child ... ok
@@ -326,7 +326,7 @@ test fixtures_are_what_their_seed_makes ... ok
 
 test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.35s
 
-     Running tests/fuel.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/fuel-f664a42581bb247e)
+     Running tests/fuel.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/fuel-f664a42581bb247e)
 
 running 3 tests
 test the_dictionary_of_trace_ids_is_charged_its_work ... ok
@@ -335,7 +335,7 @@ test the_setup_of_the_slots_of_a_phrase_is_paid ... ok
 
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s
 
-     Running tests/gate6_scan.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/gate6_scan-1521300d20d15f90)
+     Running tests/gate6_scan.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/gate6_scan-1521300d20d15f90)
 
 running 11 tests
 test a_lost_owner_is_an_error_of_both_scans ... ok
@@ -355,7 +355,7 @@ test the_words_of_a_text_in_parts ... ok
 
 test result: ok. 9 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 286.46s
 
-     Running tests/languages.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/languages-8b375ade592fe946)
+     Running tests/languages.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/languages-8b375ade592fe946)
 
 running 8 tests
 test every_language ... ok
@@ -369,7 +369,7 @@ test no_space_means_together ... ok
 
 test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.62s
 
-     Running tests/limit.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/limit-501e27d2242f62b3)
+     Running tests/limit.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/limit-501e27d2242f62b3)
 
 running 15 tests
 test a_delete_by_filter_gives_the_error_of_the_limit ... ok
@@ -390,7 +390,7 @@ test the_real_writer_keeps_the_limit ... ok
 
 test result: ok. 13 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 13.12s
 
-     Running tests/mask.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/mask-e547d3caf121c2ad)
+     Running tests/mask.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/mask-e547d3caf121c2ad)
 
 running 4 tests
 test a_wrong_policy_fails_the_open ... ok
@@ -400,7 +400,7 @@ test nothing_private_reaches_the_store ... ok
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.50s
 
-     Running tests/model.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/model-5127341c0baf746b)
+     Running tests/model.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/model-5127341c0baf746b)
 
 running 21 tests
 test cursor_walk_many_ties ... ok
@@ -436,7 +436,7 @@ test torn_record_does_not_hide_later_log_files ... ok
 
 test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 805.08s
 
-     Running tests/narrow.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/narrow-d34e948b3a558b06)
+     Running tests/narrow.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/narrow-d34e948b3a558b06)
 
 running 14 tests
 test a_number_with_no_live_owner_is_an_error ... ok
@@ -456,7 +456,7 @@ test two_copies_of_one_span_id_and_a_cursor ... ok
 
 test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.41s
 
-     Running tests/owners.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/owners-e038a9bfefdce897)
+     Running tests/owners.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/owners-e038a9bfefdce897)
 
 running 14 tests
 test a_pointer_text_next_to_a_plain_text ... ok
@@ -476,7 +476,7 @@ test the_hand_writer_lays_out_what_it_is_given ... ok
 
 test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.29s
 
-     Running tests/packed.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/packed-4bf277e66cd853e4)
+     Running tests/packed.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/packed-4bf277e66cd853e4)
 
 running 7 tests
 test a_file_left_one_byte_longer_by_a_crash_is_never_read_and_goes ... ok
@@ -489,7 +489,7 @@ test the_cache_of_a_store_keeps_its_budget ... ok
 
 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.00s
 
-     Running tests/pfast.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/pfast-166ea98c2633ab62)
+     Running tests/pfast.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/pfast-166ea98c2633ab62)
 
 running 4 tests
 test b_needs_the_pieces_in_their_order ... ok
@@ -499,7 +499,7 @@ test the_prefix_fast_search_falls_back_and_keeps_dead_texts_out ... ok
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.17s
 
-     Running tests/pieces.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/pieces-16b06d57980be844)
+     Running tests/pieces.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/pieces-16b06d57980be844)
 
 running 27 tests
 test a_hole_of_63_64_65 ... ok
@@ -532,7 +532,7 @@ test the_scan_search_answers_every_call ... ok
 
 test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.48s
 
-     Running tests/pointers.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/pointers-5629699a75e0981a)
+     Running tests/pointers.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/pointers-5629699a75e0981a)
 
 running 45 tests
 test a_batch_with_a_pointer_another_trace_and_an_owner_update_child ... ok
@@ -583,7 +583,7 @@ test uncached_plain_trace_shares_again_only_when_it_fits ... ok
 
 test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 52.72s
 
-     Running tests/previews.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/previews-5f89dfc19a74dc58)
+     Running tests/previews.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/previews-5f89dfc19a74dc58)
 
 running 12 tests
 test a_page_of_50_rows_reads_no_stored_span ... ok
@@ -601,7 +601,7 @@ test the_writer_reads_a_stored_span_only_when_it_must ... ok
 
 test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 44.88s
 
-     Running tests/purge.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/purge-3a9a60b2f117da45)
+     Running tests/purge.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/purge-3a9a60b2f117da45)
 
 running 3 tests
 test a_purge_next_to_a_slow_meta_save ... ok
@@ -610,14 +610,14 @@ test a_purge_that_loses_a_race_still_removes_every_deleted_document ... ok
 
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.77s
 
-     Running tests/real_reads.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/real_reads-084ea2a16f4ee09d)
+     Running tests/real_reads.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/real_reads-084ea2a16f4ee09d)
 
 running 1 test
 test reads ... ignored
 
 test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running tests/real_search.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/real_search-87b41e40581523be)
+     Running tests/real_search.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/real_search-87b41e40581523be)
 
 running 3 tests
 test cold ... ignored
@@ -626,7 +626,7 @@ test search ... ignored
 
 test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running tests/rebuild.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/rebuild-1960582574e65b45)
+     Running tests/rebuild.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/rebuild-1960582574e65b45)
 
 running 16 tests
 test a_long_preview_takes_the_same_copy_after_a_rebuild ... ok
@@ -648,7 +648,7 @@ test upsert_then_write_in_two_hours ... ok
 
 test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.98s
 
-     Running tests/record_memory.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/record_memory-9a5e5f8caf03eeca)
+     Running tests/record_memory.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/record_memory-9a5e5f8caf03eeca)
 
 running 2 tests
 test the_block_size_is_set_only_in_a_build_with_the_test_feature ... ok
@@ -656,7 +656,7 @@ test a_record_asks_for_blocks_of_one_size_and_not_for_one_buffer ... ok
 
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.28s
 
-     Running tests/references.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/references-bc59bd98447d2821)
+     Running tests/references.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/references-bc59bd98447d2821)
 
 running 28 tests
 test a_delete_filter_nested_too_deep_child ... ok
@@ -690,21 +690,21 @@ test wrong_bytes_then_a_good_read_give_the_span ... ok
 
 test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.42s
 
-     Running tests/scan_memory.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/scan_memory-9b8bccac0837db83)
+     Running tests/scan_memory.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/scan_memory-9b8bccac0837db83)
 
 running 1 test
 test the_bytes_of_one_scan_batch_by_kind_of_text ... ignored
 
 test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running tests/scan_reads.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/scan_reads-7b69131481af8848)
+     Running tests/scan_reads.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/scan_reads-7b69131481af8848)
 
 running 1 test
 test reads ... ignored
 
 test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running tests/scores.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/scores-f9875001c244bd97)
+     Running tests/scores.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/scores-f9875001c244bd97)
 
 running 11 tests
 test a_root_span_stored_twice_counts_once ... ok
@@ -721,14 +721,14 @@ test sums_by_hand ... ok
 
 test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.48s
 
-     Running tests/second_writer.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/second_writer-df658b34f272a221)
+     Running tests/second_writer.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/second_writer-df658b34f272a221)
 
 running 1 test
 test two_writers_on_one_folder ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.42s
 
-     Running tests/smoke.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/smoke-c96f5a01f88a3d9e)
+     Running tests/smoke.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/smoke-c96f5a01f88a3d9e)
 
 running 26 tests
 test a_reopened_store_keeps_its_merge_limit ... ok
@@ -761,7 +761,7 @@ test drops_race_with_writes ... ok
 
 test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 74.48s
 
-     Running tests/usage.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/usage-5588d94c67bfd731)
+     Running tests/usage.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/usage-5588d94c67bfd731)
 
 running 8 tests
 test a_part_above_its_whole_is_refused ... ok
@@ -775,7 +775,7 @@ test the_parts_are_never_added_to_a_total ... ok
 
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.27s
 
-     Running tests/walks.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/walks-2162ee3015425846)
+     Running tests/walks.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/walks-2162ee3015425846)
 
 running 3 tests
 test the_kept_words_answer_as_the_control ... ok

@@ -852,7 +852,7 @@ BLOCKED = [
     {'row': 'F4 a trace that grows over the cache (lost sharing)', 'stage': 'F', 'blocker': 'no option sets the byte limit of the writer cache W: design step 2 adds it'},
     {'row': 'J first query after a merge', 'stage': 'J', 'blocker': 'no public call forces a merge of a store; needs an integration hook (design step 7)'},
     {'row': 'W/R/S allocator ledger (G6-BUDGET)', 'stage': 'all', 'blocker': 'the byte-lease primitive and whole-process allocation recorder of design step 1 do not exist yet'},
-    {'row': 'J S3 cold requests', 'stage': 'J', 'blocker': 'needs the real S3 account (docs/LAUNCH.md); not certified by this runner'},
+    {'row': 'J S3 cold requests', 'stage': 'J', 'blocker': 'needs the real S3 account; not certified by this runner'},
 ]
 NO_BASE = {'row': 'K the default path against the base (G6-DEFAULT)', 'stage': 'K',
            'blocker': 'no base build: prepare with --base-bin-dir and --base-checkout (the binaries of the base commit, built in their own checkout and target folder)'}

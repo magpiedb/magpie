@@ -121,7 +121,7 @@ end Sat Dec  5 13:04:51 IST 2026
    Compiling datasketches v0.5.0
    Compiling census v0.4.2
    Compiling unwrap-infallible v1.0.0
-   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+   Compiling magpiedb v0.1.0 (~/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
    Compiling rustc-hash v2.1.3
    Compiling levenshtein_automata v0.2.1
    Compiling tantivy v0.27.0

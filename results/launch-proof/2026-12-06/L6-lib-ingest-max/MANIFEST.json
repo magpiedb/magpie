@@ -1,7 +1,7 @@
 {
   "row": "L6-lib-ingest-max",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736",
+  "run": "~/magpie-work-notes/launch-proof/quiet-19575736",
   "files": {
     "stress-ingest-max.json": "4429ec8998ee8ad02358751ef1e2a98c439b544a925c112efa1be9f974a8aaa9"
   }

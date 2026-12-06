@@ -1,6 +1,6 @@
 //! magpiedb: an embedded store for AI-agent traces.
 //!
-//! One engine does three jobs (PRODUCT.md section 2): full-text search over span input and output,
+//! One engine does three jobs: full-text search over span input and output,
 //! whole-trace queries, and sums. Data lives in immutable segment files (Tantivy) under one directory.
 //!
 //! The store keeps one summary per trace up to date (trace.rs), so most trace queries read one document per

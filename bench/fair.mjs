@@ -166,7 +166,7 @@ export const exitOnWrong = queries => {
   if (wrong.length) process.exitCode = 1;
 };
 
-// "One rule for all engines" (docs/market/9-rival-settings.md): every result file says
+// "One rule for all engines": every result file says
 //   durability:  the tier at acknowledgment of a write: 'RAM' (in process memory only), 'OS-buffered' (handed to the
 //                OS, no fsync: survives a crash of the process, not of the machine), 'disk-synced' (fsync or
 //                F_FULLFSYNC before the ack). On macOS a plain fsync() leaves the data in the drive's cache;

@@ -9,7 +9,7 @@
 
 **Version 2.1 (2026-12-02):** the tie rule (A2, gate T) is done again with NO format change: schema 11 stays, no column, no stored value, no payload field. Two small changes to the door (the names in `wal/`; the flush order of the S3 restore is built in gate D). The rest is version 2.
 
-Version 2: `git show 3a51e82:docs/DESIGN-UPGRADE.md`. Version 1: `git show ca2bec5:docs/DESIGN-UPGRADE.md`. Input: `docs/market/11-upgrade-and-takeover.md`, Question 1.
+Version 2: `git show 3a51e82:docs/DESIGN-UPGRADE.md`. Version 1: `git show ca2bec5:docs/DESIGN-UPGRADE.md`.
 
 ## The review of version 1, and what version 2 does
 

@@ -13,7 +13,7 @@ aws: [ERROR]: An error occurred (NoSuchEntity) when calling the GetInstanceProfi
 
 aws: [ERROR]: An error occurred (NoSuchEntity) when calling the GetRole operation: The role with name magpie-test-ec2-20261205T1008-4628e8 cannot be found.
 ## everything tagged Project=magpie-test that is not terminated
-## s3://magpie-s3-test-20261205-70dd16ae/deploy/ec2-20261205T1008-4628e8/ objects, versions, delete markers, unfinished uploads
+## s3://magpie-s3-test-bucket/deploy/ec2-20261205T1008-4628e8/ objects, versions, delete markers, unfinished uploads
 0	0
 0
 ## account-wide check 2026-12-06T01:10:57Z (us-east-1)
@@ -23,5 +23,5 @@ instances not terminated (any): 0
 EBS volumes (any): 0
 Elastic IPs (any): 0
 security groups: default
-s3://magpie-s3-test-20261205-70dd16ae/deploy/ (all runs) objects and versions: 0	0
+s3://magpie-s3-test-bucket/deploy/ (all runs) objects and versions: 0	0
 the bucket itself (kept): exists

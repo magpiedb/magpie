@@ -1,6 +1,6 @@
 # A 10-minute demo of Magpie
 
-For a call with a company. What to show, in which order, with the exact commands. Every command here was run on 2026-12-03 (the steps in the viewer again on 2026-12-04 with viewer v2, by `crates/server/e2e/viewer.mjs`) (macOS; `scripts/demo.sh` with `dev` and with `small`), except `node bench/gen.mjs`: the data sets were there from before. The viewer is a read-only tool for this demo and for a first look, not a dashboard product (`docs/MARKET.md`, "Not ours").
+For a call with a company. What to show, in which order, with the exact commands. Every command here was run on 2026-12-03 (the steps in the viewer again on 2026-12-04 with viewer v2, by `crates/server/e2e/viewer.mjs`) (macOS; `scripts/demo.sh` with `dev` and with `small`), except `node bench/gen.mjs`: the data sets were there from before. The viewer is a read-only tool for this demo and for a first look, not a dashboard product.
 
 Rules for the demo:
 - Use the made-up data sets (`dev`, `small`). A real data set (`--real wildchat`) holds real chats of real people: private demos only, and never a screenshot that leaves the room.

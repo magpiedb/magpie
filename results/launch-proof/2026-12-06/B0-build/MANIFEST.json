@@ -1,7 +1,7 @@
 {
   "row": "B0-build",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736",
+  "run": "~/magpie-work-notes/launch-proof/quiet-19575736",
   "files": {
     "binaries.json": "430fb772dcf119099d8f169d9b6eed8e93f0d2d1c40687fd07895cf8cc88a172"
   }

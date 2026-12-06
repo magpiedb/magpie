@@ -177,7 +177,7 @@
  "step2": {
   "exit": "0",
   "setup": {
-   "url": "s3://magpie-s3-test-20261205-70dd16ae/magpie-ec2-20261205T0857-2ce63e/store",
+   "url": "s3://magpie-s3-test-bucket/magpie-ec2-20261205T0857-2ce63e/store",
    "workersPerTransport": 4,
    "inflightPerWorker": 4,
    "spansPerBatch": 512,
@@ -686,7 +686,7 @@
   "w2FirstTry": {
    "exit": 1,
    "refusedForTheLease": true,
-   "reason": "another writer may hold s3://magpie-s3-test-20261205-70dd16ae/magpie-ec2-20261205T0857-2ce63e/store: its newest manifest",
+   "reason": "another writer may hold s3://magpie-s3-test-bucket/magpie-ec2-20261205T0857-2ce63e/store: its newest manifest",
    "step": "w2-first-try"
   },
   "w2ColdStart": {

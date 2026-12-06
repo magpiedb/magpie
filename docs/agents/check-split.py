@@ -53,6 +53,16 @@ ALLOW = {
         "since ANU-72 change 3b-2 each own piece of a planned text takes a number (no test switch), and the numbers run out at `plan::MAX_PIECE`",
     "- The planted bugs of ANU-72 build steps 1 and 2 are in `results/planted-bugs-anu72-step2.jsonl` (38: the script `results/anu72-step2/plant.py`; the file of step 1 is the record of that step). After a change of `cut.rs`, of `field_analyzer`, of the text code of `Store::build`, of the texts in `to_doc`, of `Fields::text` or `text_start`, of `number_pieces`, of the commit payload, or of `Gen::cut_text` and `Gen::cut_needles` in the model test: plant them again.":
         "`number_pieces` is gone since ANU-72 change 3b-2: the list of what makes these bugs be planted again names `plan.rs` and `Fields::put_texts`",
+    "- Plan and status: `docs/PRODUCT.md` (start here), `docs/PLAN.md` (engine decisions D1.., stop conditions).":
+        "the public/private split (2026-12-06): docs/PRODUCT.md moved to the private repo magpie-internal; the line names docs/PLAN.md and says where the product plan is",
+    "- What the market needs: `docs/MARKET.md` (features of 10 products, what the store must do for each, Magpie's status, the must-have list; sources in `docs/market/`). The order of the roadmap comes from it. Update its \"Magpie today\" cell in the same change that ships a feature.":
+        "the public/private split (2026-12-06): docs/MARKET.md and docs/market/ moved to the private repo magpie-internal; the rule is in the README of that repo",
+    "bindings/mastra/    magpiedb-mastra (private, never published): Mastra observability store (spans, traces) on the Node package. README.md: mapping, Mastra test counts, gaps":
+        "the public/private split (2026-12-06): the adapter bindings/mastra moved to the private repo magpie-internal",
+    "(cd bindings/mastra && npm install && npm test && MASTRA_SRC=/tmp/mastra-src npm run test:mastra)   # needs bindings/node built and a Mastra checkout (checked 2026-11-29)":
+        "the public/private split (2026-12-06): the adapter bindings/mastra moved to the private repo magpie-internal; its test command is in the README of that repo",
+    "4. If behaviour or numbers changed: update `docs/FINDINGS.md` (a new F section, never rewrite old results), `docs/PLAN.md` for decisions, `docs/PRODUCT.md` for status.":
+        "the public/private split (2026-12-06): docs/PRODUCT.md moved to the private repo magpie-internal; the step names FINDINGS and PLAN",
 }
 
 old = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE}:AGENTS.md"],

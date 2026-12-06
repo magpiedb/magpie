@@ -1,7 +1,7 @@
 {
   "row": "B1-data",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736",
+  "run": "~/magpie-work-notes/launch-proof/quiet-19575736",
   "files": {
     "data.json": "a2dadf425593eece071a7d754639064b7c822411788f462fbb99e4ef36a56db8"
   }

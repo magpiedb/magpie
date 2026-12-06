@@ -324,17 +324,17 @@
    ]
   },
   "failed_at": [
-   "/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-common-0.27.0/src/file_slice.rs:176:5: assertion failed: end <= orig_range.end",
+   "~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-common-0.27.0/src/file_slice.rs:176:5: assertion failed: end <= orig_range.end",
    "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"f1a2w37 f1a2w38 f1a2w39 f1q3w0 f1q3w1 f1q3w2\")), error_text: None, trace_id: Some(\"f1\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, envi",
    "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"see\\\\nRefund policy\")), error_text: None, trace_id: Some(\"e0\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None,",
    "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Words(\"t2a4w7\")), error_text: None, trace_id: Some(\"t2\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, environment: None, tag: None, has_error: No",
    "crates/core/tests/narrow.rs:88:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"a1a2w37 a1a2w38 a1a2w39 a1q3w0 a1q3w1 a1q3w2\")), error_text: None, trace_id: Some(\"a1\"), kind: None, model: None, user_id: None, session_id: None, name: None, service: None, envi",
    "crates/core/tests/model.rs:3764:9: seed 5000 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 16000000, ind",
-   "/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-common-0.27.0/src/file_slice.rs:176:5: assertion failed: end <= orig_range.end",
+   "~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-common-0.27.0/src/file_slice.rs:176:5: assertion failed: end <= orig_range.end",
    "crates/core/tests/model.rs:3764:9: seed 5005 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 8, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 61000000, indexing",
-   "/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-common-0.27.0/src/file_slice.rs:169:5: assertion failed: start <= orig_range.end",
+   "~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-common-0.27.0/src/file_slice.rs:169:5: assertion failed: start <= orig_range.end",
    "crates/core/tests/model.rs:3764:9: seed 5004 cfg Cfg { big_numbers: false, drop_pct: 0, delete_pct: 0, big_traces: true, cut: true, json: false, rebuild: false } opts Options { durability: None, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
-   "/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-common-0.27.0/src/file_slice.rs:176:5: assertion failed: end <= orig_range.end",
+   "~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-common-0.27.0/src/file_slice.rs:176:5: assertion failed: end <= orig_range.end",
    "crates/core/tests/model.rs:3764:9: seed 5006 cfg Cfg { big_numbers: false, drop_pct: 15, delete_pct: 0, big_traces: false, cut: true, json: false, rebuild: false } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 16000000, indexin",
    "crates/core/tests/model.rs:4816:5: a scoped thread panicked",
    "crates/core/tests/fast.rs:89:5: assertion `left == right` failed: Filter { text: Some(Phrase(\"f2a1w34 f2a1w35 f2a1w36 f2a1w37 f2a1w38 f2a1w39 f2q2w0 f2q2w1 f2q2w2 f2q2w3 f2q2w4 f2q2w5\")), error_text: None, trace_id: Some(\"f2\"), kind: None, model: None, user_id: None, sess"

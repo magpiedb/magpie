@@ -2,7 +2,7 @@
 
 What Magpie does not do today, and where it is weak. Each line names its source: a file in this repo, a test or a measurement. "Not measured" means nobody measured it yet.
 
-Magpie is not released yet (`docs/LAUNCH.md`). These limits are of the code of `main` on 2026-12-04.
+Magpie is not released yet (the root `README.md`, "Status"). These limits are of the code of `main` on 2026-12-04.
 
 ## The store
 
@@ -40,7 +40,7 @@ From the rules of the engine; each has a case in [`testdata/query-examples.json`
 
 ## Server
 
-- **Not published.** No binary, no image, no crate on crates.io: build from the repo. The Docker, Compose and Kubernetes files are not run. (`docs/LAUNCH.md`, items 14 and 16; [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).)
+- **Not published.** No binary, no image, no crate on crates.io: build from the repo. The Docker, Compose and Kubernetes files are not run. ([`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).)
 - **Speed of the server is not measured.** The numbers in the root `README.md` are of the engine (`bench/`), not of the HTTP or gRPC path. ([`crates/server/README.md`, "Limits"](../../crates/server/README.md#limits).)
 - **No rate limit.** API keys have no expiry date and no limits per key. ([`crates/server/README.md`, "Limits"](../../crates/server/README.md#limits).)
 - **No client certificates (mTLS)**, and a new TLS certificate needs a restart. ([`crates/server/README.md`, "TLS"](../../crates/server/README.md#tls).)
@@ -59,7 +59,7 @@ From the rules of the engine; each has a case in [`testdata/query-examples.json`
 
 ## S3
 
-- **Tested with MinIO, and once on Amazon S3 from one EC2 machine** with an instance role (2026-12-05, `docs/FINDINGS.md` F95, the EC2 run: the S3 test list without its fault tests, the writer policy of `docs/S3.md` section 7, a deployment of 20 minutes). Not run: a renewal of a role's keys, ECS and EKS roles, KMS, a versioned bucket, the real error answers of AWS, a load of days. Not measured: requests per day, memory. The faults of a real service are made on purpose by a test proxy, on MinIO only. ([`docs/S3.md`](../S3.md), sections 5 to 8; `docs/FINDINGS.md` F88; `docs/LAUNCH.md`, item 12.)
+- **Tested with MinIO, and once on Amazon S3 from one EC2 machine** with an instance role (2026-12-05, `docs/FINDINGS.md` F95, the EC2 run: the S3 test list without its fault tests, the writer policy of `docs/S3.md` section 7, a deployment of 20 minutes). Not run: a renewal of a role's keys, ECS and EKS roles, KMS, a versioned bucket, the real error answers of AWS, a load of days. Not measured: requests per day, memory. The faults of a real service are made on purpose by a test proxy, on MinIO only. ([`docs/S3.md`](../S3.md), sections 5 to 8; `docs/FINDINGS.md` F88, F94, F95.)
 - **While the bucket cannot be reached, nothing limits how far it falls behind.** The writer goes on taking writes; they are on its disk only. The status shows it (`notUploadedForMs`); no flag refuses writes. ([operations.md](operations.md#s3).)
 - **Not supported on AWS:** directory buckets (S3 Express One Zone), Object Lock with a default retention, access points, a profile or SSO login without exported keys, archive storage classes. A lifecycle rule that expires current objects under the prefix deletes live data. ([`docs/S3.md`](../S3.md), section 7.)
 - **One file of a store in a bucket: at most about 97.6 GiB** (10,000 parts of 10 MiB). ([`docs/S3.md`](../S3.md), section 7.)
@@ -71,10 +71,10 @@ From the rules of the engine; each has a case in [`testdata/query-examples.json`
 
 ## Libraries (Rust, Node, Python)
 
-- **Not published** on crates.io, npm or PyPI yet: build from the repo. (`docs/LAUNCH.md`, item 14.)
+- **Not published** on crates.io, npm or PyPI yet: build from the repo. (The root `README.md`, "Status".)
 - **Platforms.** CI runs on Linux (Ubuntu) for pushes to `main` and for pull requests, and on macOS only when it is started by hand (`.github/workflows/ci.yml`); every change is tested on a Mac before it is merged (`AGENTS.md`). Windows is not tested.
 - **Python:** no asyncio API (use `asyncio.to_thread`), and no wheel for the free-threaded Python build. ([`bindings/python/README.md`](../../bindings/python/README.md), "Rules and limits".)
-- **The Mastra adapter** (`bindings/mastra`) is private and will not be published. Use OpenTelemetry from Mastra instead ([opentelemetry.md](opentelemetry.md)).
+- **Mastra:** no store adapter for Mastra is published. Use OpenTelemetry from Mastra ([opentelemetry.md](opentelemetry.md)).
 
 ## Sizes and speed: what is measured
 
@@ -84,9 +84,9 @@ All on one laptop (Apple M5, 10 cores, 24 GB), with every answer checked against
 |---|---|---|
 | Disk: 809,982 synthetic spans, 1,228,119,427 bytes of JSON lines (`small`) | a store of 513,268,817 bytes (schema 13, pieces off) | `docs/FINDINGS.md` F80, `results/schema13/`; the input size: `results/import-small.json` |
 | Disk: 454,445 real chat spans, 0.90 GB (`real-wildchat`) | a store of 582,684,955 bytes (schema 13, pieces off) | F80, `results/schema13/`; the input: F19 |
-| Load and queries at 98 GB and 93 GB | see the table in the root [`README.md`](../../README.md#numbers-so-far) | F21 |
+| Load and queries at 98 GB and 93 GB | see the table of F21 in [`docs/FINDINGS.md`](../FINDINGS.md) | F21 |
 | Load of real text, one writer thread | 341,370 coding-agent spans in 9.8 s; 454,445 chat spans in 12.8 s | F19 |
 
 - One machine, one run per number unless the source says more. Runs from two sessions on this laptop differ by 10 to 20% (F21).
-- No race against another engine on the same data and settings has been run yet (`docs/LAUNCH.md`, item 10). So this guide makes no claim that Magpie is faster or smaller than another product. Measured comparisons, with their limits, are in `docs/FINDINGS.md` (for example F71 and F82 against Quickwit).
-- Known weak spots of the engine are listed in F21. With pieces on (off by default), a text search reads every span with a pointer and is slow until the fast search is built (`docs/LAUNCH.md`, items 1 to 5).
+- No race against another engine on the same data and settings has been run yet. So this guide makes no claim that Magpie is faster or smaller than another product. Measured comparisons, with their limits, are in `docs/FINDINGS.md` (for example F71 and F82 against Quickwit).
+- Known weak spots of the engine are listed in F21. With pieces on (off by default), a text search reads every span with a pointer and is slow until the fast search is built.

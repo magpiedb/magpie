@@ -1,7 +1,7 @@
 {
   "row": "K1-killsoak-disk",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4",
+  "run": "~/magpie-work-notes/launch-proof/answers-d40cea4",
   "files": {
     "result.json": "f0c93580c502913a63c6aba77600e8082b56e32ff5eab2c0a3a13b449df5b3a2"
   }

@@ -1,6 +1,6 @@
 // Estimates of the store size with pieces, from the counts of cut.mjs and the measured result files. ESTIMATES.
 import fs from 'node:fs';
-const R = '/Users/anuragojha/.t3/worktrees/magpie/t3-55f1018f/results';
+const R = '~/.t3/worktrees/magpie/t3-55f1018f/results';
 const j = f => JSON.parse(fs.readFileSync(f));
 const PIECE_DOC = 20, RUN = 5, RECIPE = 2;
 const rows = [];

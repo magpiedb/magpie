@@ -1,4 +1,4 @@
-{"url":"s3://magpie-s3-test-20261205-70dd16ae/magpie-ec2-20261205T0857-2ce63e/store","workersPerTransport":4,"inflightPerWorker":4,"spansPerBatch":512,"runsPerQuery":101,"nofileOfThisShell":"65535","dataSha256Prefixes":"52685f776eded145 1faf6c103e7785a3 ","step":"setup"}
+{"url":"s3://magpie-s3-test-bucket/magpie-ec2-20261205T0857-2ce63e/store","workersPerTransport":4,"inflightPerWorker":4,"spansPerBatch":512,"runsPerQuery":101,"nofileOfThisShell":"65535","dataSha256Prefixes":"52685f776eded145 1faf6c103e7785a3 ","step":"setup"}
 {"fail":"the writer did not start","step":"fail"}
 {"step":"local-disk-bytes"}
 {"bucketAtTheEnd":[{"folder":"manifest","objects":0,"bytes":0},{"folder":"seg","objects":0,"bytes":0},{"folder":"probe","objects":0,"bytes":0}],"step":"bucket"}

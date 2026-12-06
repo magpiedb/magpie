@@ -161,7 +161,7 @@ head 8ecb59e; cargo test --release -p magpie-server --no-fail-fast -- --test-thr
    Compiling spin v0.10.1
    Compiling same-file v1.0.6
    Compiling base64 v0.22.1
-   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+   Compiling magpiedb v0.1.0 (~/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
    Compiling ryu v1.0.23
    Compiling tantivy v0.27.0
    Compiling serde_urlencoded v0.7.1
@@ -187,9 +187,9 @@ head 8ecb59e; cargo test --release -p magpie-server --no-fail-fast -- --test-thr
    Compiling tonic-prost v0.14.9
    Compiling futures v0.3.34
    Compiling const-hex v1.20.0
-   Compiling magpie-server v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/server)
+   Compiling magpie-server v0.1.0 (~/.t3/worktrees/magpie/t3-8acfbbee/crates/server)
    Compiling opentelemetry-proto v0.33.1
-   Compiling magpie-s3 v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/s3)
+   Compiling magpie-s3 v0.1.0 (~/.t3/worktrees/magpie/t3-8acfbbee/crates/s3)
     Finished `release` profile [optimized] target(s) in 2m 25s
      Running unittests src/lib.rs (/tmp/g6w2-suite-target/release/deps/magpie_server-6ae94b06fae36708)
 

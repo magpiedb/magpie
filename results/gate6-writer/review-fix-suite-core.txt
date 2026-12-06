@@ -2,7 +2,7 @@ head 8ecb59e; cargo test --release -p magpiedb --no-fail-fast -- --test-threads=
     Blocking waiting for file lock on package cache
     Blocking waiting for file lock on package cache
     Blocking waiting for file lock on package cache
-   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+   Compiling magpiedb v0.1.0 (~/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
     Finished `release` profile [optimized] target(s) in 1m 50s
      Running unittests src/lib.rs (/tmp/g6w2-suite-target/release/deps/magpiedb-72d4641add180dc1)
 

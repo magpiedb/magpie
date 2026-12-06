@@ -1,4 +1,4 @@
-//! Queries: search, count, get_trace, find_traces, aggregate. Each maps to benchmark queries (PRODUCT.md section 8).
+//! Queries: search, count, get_trace, find_traces, aggregate. Each maps to benchmark queries (`bench/SPEC.md`).
 
 use std::borrow::Cow;
 use std::cmp::Reverse;

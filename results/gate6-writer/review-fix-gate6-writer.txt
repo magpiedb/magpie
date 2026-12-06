@@ -1,5 +1,5 @@
 head 70ea57e; cargo test --release -p magpiedb --test gate6_writer -- --test-threads=2 --nocapture
-   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+   Compiling magpiedb v0.1.0 (~/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
     Finished `release` profile [optimized] target(s) in 4.79s
      Running tests/gate6_writer.rs (/tmp/g6w2-target/release/deps/gate6_writer-83846994061e97b4)
 

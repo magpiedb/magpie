@@ -37,13 +37,13 @@
   },
   "raw": {
     "all_other_bytes": 425708,
-    "file": "/Users/anuragojha/.t3/worktrees/magpie/t3-a05724c2/data/dev/spans.ndjson",
+    "file": "~/.t3/worktrees/magpie/t3-a05724c2/data/dev/spans.ndjson",
     "file_bytes": 3147583,
     "input_text_bytes": 1885945,
     "output_text_bytes": 835930,
     "spans": 1331
   },
-  "store": "/Users/anuragojha/.t3/worktrees/magpie/t3-a05724c2/bench/magpie/index/dev-zstd9-b1048576",
+  "store": "~/.t3/worktrees/magpie/t3-a05724c2/bench/magpie/index/dev-zstd9-b1048576",
   "stored_before_compression": {
     "spans": {
       "doc_bytes": 3052012,

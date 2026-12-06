@@ -1,7 +1,7 @@
 head 70ea57e; cargo test --release -p magpiedb --test gate6_alloc -- --test-threads=1
     Blocking waiting for file lock on package cache
     Blocking waiting for file lock on package cache
-   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+   Compiling magpiedb v0.1.0 (~/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
     Finished `release` profile [optimized] target(s) in 28.77s
      Running tests/gate6_alloc.rs (/tmp/g6w2-target/release/deps/gate6_alloc-da49e3998d51328f)
 

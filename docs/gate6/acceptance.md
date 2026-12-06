@@ -8,7 +8,7 @@ Words: **on** = the store opened with `Options::pieces = true`; **off** = `false
 
 ## 1. What gate 6 decides
 
-`Options::pieces` becomes the default only when every rule of section 2 is PASS on one frozen candidate, in one quiet window, with every row of section 3 complete and checked. A measured loss keeps the default off AND gets a fix plan (root `AGENTS.md`: "a measured loss gets a plan to win, never 'close'"). An on/off pass is not the launch claim against other engines (`docs/LAUNCH.md`).
+`Options::pieces` becomes the default only when every rule of section 2 is PASS on one frozen candidate, in one quiet window, with every row of section 3 complete and checked. A measured loss keeps the default off AND gets a fix plan (root `AGENTS.md`: "a measured loss gets a plan to win, never 'close'"). An on/off pass is not the launch claim against other engines.
 
 ## 2. Stop rules
 
@@ -83,7 +83,7 @@ Run order (one window): A, then for each data set B, C, D, J, then E, F, G, then
 | K default live | `magpie-bench live` on `small`, rest, digest | 5 | the export digest; live checks + Q1-Q8 once | `ingest_seconds`, upserts/s, commit times, peak |
 | K without a base build | BLOCKED: `prepare` had no `--base-bin-dir` / `--base-checkout` | - | - | - |
 | J first after a merge | BLOCKED: no public call forces a merge of a store (design step 7) | - | - | - |
-| J S3 cold requests | BLOCKED: needs the real S3 account (`docs/LAUNCH.md`) | - | - | - |
+| J S3 cold requests | BLOCKED: needs the real S3 account | - | - | - |
 | Budget ledger | BLOCKED: the lease primitive and process-wide allocator recorder of design step 1 | - | - | - |
 | C Q1-Q8 of a real data set with no truth | BLOCKED until its truth exists (G6-D13). On 2026-12-05 `real-swe-smith-full-history` has `spans.ndjson` only | - | - | - |
 

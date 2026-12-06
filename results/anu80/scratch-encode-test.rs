@@ -7,7 +7,7 @@
         let arg = std::env::var("ENC").unwrap_or_else(|_| "heavy,4000,1000".into());
         let a: Vec<&str> = arg.split(',').collect();
         let (n, batch): (usize, usize) = (a[1].parse().unwrap(), a[2].parse().unwrap());
-        let file = std::io::BufReader::new(File::open(format!("/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/data/{}/spans.ndjson", a[0])).unwrap());
+        let file = std::io::BufReader::new(File::open(format!("~/.t3/worktrees/magpie/t3-b4a2b3d5/data/{}/spans.ndjson", a[0])).unwrap());
         let spans: Vec<Span> = file
             .lines()
             .take(n)

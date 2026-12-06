@@ -242,15 +242,15 @@ These are exact serialized decompressed payload lengths, not measured RSS or phy
 
 ## Source anchors and reproduction
 
-- [Directory hook](/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/crates/core/src/dir.rs:94)
-- [Store read-only injection and tail prefetch](/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/crates/core/src/store.rs:3812)
-- [Benchmark Q1–Q8 implementation](/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/bench/magpie/src/main.rs:630)
-- [Lazy field-reader cache](/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-0.27.0/src/index/segment_reader.rs:229)
-- [Whole FST read](/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-0.27.0/src/termdict/fst_termdict/termdict.rs:92)
-- [TermInfo retained bytes](/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-0.27.0/src/termdict/fst_termdict/term_info_store.rs:123)
-- [Whole column range read](/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-columnar-0.27.0/src/dynamic_column.rs:254)
-- [Postings range read](/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-0.27.0/src/index/inverted_index_reader.rs:205)
-- [Positions range read](/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-0.27.0/src/index/inverted_index_reader.rs:259)
+- [Directory hook](~/.t3/worktrees/magpie/t3-b4a2b3d5/crates/core/src/dir.rs:94)
+- [Store read-only injection and tail prefetch](~/.t3/worktrees/magpie/t3-b4a2b3d5/crates/core/src/store.rs:3812)
+- [Benchmark Q1–Q8 implementation](~/.t3/worktrees/magpie/t3-b4a2b3d5/bench/magpie/src/main.rs:630)
+- [Lazy field-reader cache](~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-0.27.0/src/index/segment_reader.rs:229)
+- [Whole FST read](~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-0.27.0/src/termdict/fst_termdict/termdict.rs:92)
+- [TermInfo retained bytes](~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-0.27.0/src/termdict/fst_termdict/term_info_store.rs:123)
+- [Whole column range read](~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-columnar-0.27.0/src/dynamic_column.rs:254)
+- [Postings range read](~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-0.27.0/src/index/inverted_index_reader.rs:205)
+- [Positions range read](~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-0.27.0/src/index/inverted_index_reader.rs:259)
 
 Primary artifacts under `/tmp/magpie-disk-research/`:
 

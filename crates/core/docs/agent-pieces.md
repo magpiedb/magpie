@@ -249,5 +249,5 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first. The design: `docs/D
 The line of `docs/` from the old layout:
 
 ```
-docs/               guide/ (the user guide: every command on it was run: run them again when a route or an answer changes), PRODUCT.md, PLAN.md, FINDINGS.md, MARKET.md, DESIGN-PIECES.md (the design for "store and index a repeated piece once", ANU-72: its build step 1, the file format of schema 10, is in the store (F56); nothing is cut yet; its sizes are from the bench; the counting programs are in `bench/pieces-estimate/`); market/: the research reports behind MARKET.md (1 to 4: trace products; 5: the databases we compete with); img/: the two system design pictures and the script that draws them
+docs/               guide/ (the user guide: every command on it was run: run them again when a route or an answer changes), PLAN.md, FINDINGS.md, DESIGN-PIECES.md (the design for "store and index a repeated piece once", ANU-72: its build step 1, the file format of schema 10, is in the store (F56); nothing is cut yet; its sizes are from the bench; the counting programs are in `bench/pieces-estimate/`); img/: the two system design pictures and the script that draws them
 ```

@@ -1,10 +1,10 @@
 #!/bin/zsh
 # ANU-71: timed runs, back to back: the code before (fbd84a2, default settings) and the code of main with three
 # doc store settings. Two rounds. AC power and a quiet machine only.
-NEW=/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5
+NEW=~/.t3/worktrees/magpie/t3-b4a2b3d5
 OLD=/tmp/old-fbd
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk CARGO_BUILD_JOBS=8
-export PATH=/Users/anuragojha/.nvm/versions/node/v24.11.0/bin:$PATH
+export PATH=~/.nvm/versions/node/v24.11.0/bin:$PATH
 LOG=/tmp/anu71-timed/run.log
 PROFILES=(heavy small real-swe-smith real-wildchat)
 one() { # root, tag, profile, variant, [live]

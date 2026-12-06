@@ -1,7 +1,7 @@
 {
   "row": "L5-under-load-q8",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736",
+  "run": "~/magpie-work-notes/launch-proof/quiet-19575736",
   "files": {
     "result.json": "2a628407586eb4e8ce731ff31d779390ad2c35483770d872adc046c1bffe8e76"
   }

@@ -116,7 +116,7 @@
    Compiling levenshtein_automata v0.2.1
    Compiling oneshot v0.1.13
    Compiling lz4_flex v0.14.2
-   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-a0651244/crates/core)
+   Compiling magpiedb v0.1.0 (~/.t3/worktrees/magpie/t3-a0651244/crates/core)
    Compiling smallvec v1.16.6
    Compiling htmlescape v0.3.1
    Compiling unwrap-infallible v1.0.0

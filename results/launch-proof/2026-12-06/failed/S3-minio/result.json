@@ -2,14 +2,14 @@
   "answers_checked": false,
   "args": {
     "label": "answers only, busy machine: its times are not results",
-    "minio": "/Users/anuragojha/magpie-work-notes/2026-12-04/minio-bin/minio/2025-10-15T17-29-55Z/bin/minio",
-    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/result.json",
+    "minio": "~/magpie-work-notes/2026-12-04/minio-bin/minio/2025-10-15T17-29-55Z/bin/minio",
+    "out": "~/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/result.json",
     "queries": "200",
     "rate": "120",
     "secs": "1800",
-    "server": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/target/release/magpie-server",
+    "server": "~/magpie-work-notes/launch-proof/quiet-19575736/target/release/magpie-server",
     "span-bytes": "50000",
-    "work": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/work"
+    "work": "~/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/work"
   },
   "checks": [
     {
@@ -233,7 +233,7 @@
     "s3://magpie-proof/proof",
     "--read-only",
     "--cache-dir",
-    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/work/cache",
+    "~/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/work/cache",
     "--s3-endpoint",
     "http://127.0.0.1:52541"
   ],
@@ -581,7 +581,7 @@
   },
   "writer_args": [
     "--dir",
-    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/work/store",
+    "~/magpie-work-notes/launch-proof/quiet-19575736/rows/S3-minio/work/store",
     "--s3",
     "s3://magpie-proof/proof",
     "--s3-endpoint",

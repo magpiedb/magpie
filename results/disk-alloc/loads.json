@@ -7,7 +7,7 @@
       "15",
       "/tmp/magpie-disk-alloc/loader",
       "ingest",
-      "/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/data/small",
+      "~/.t3/worktrees/magpie/t3-b4a2b3d5/data/small",
       "/tmp/magpie-disk-alloc/small",
       "zstd9-b1048576"
     ],
@@ -23,7 +23,7 @@
       "15",
       "/tmp/magpie-disk-alloc/loader",
       "ingest",
-      "/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5/data/real-wildchat",
+      "~/.t3/worktrees/magpie/t3-b4a2b3d5/data/real-wildchat",
       "/tmp/magpie-disk-alloc/real-wildchat",
       "zstd9-b1048576"
     ],

@@ -1,7 +1,7 @@
 {
   "row": "SC-1M-1K",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736",
+  "run": "~/magpie-work-notes/launch-proof/quiet-19575736",
   "files": {
     "scale.json": "7e2a129ad0037aec7cfb41f69a62bc31ae1e802549a417b4121812c66f49d1e5",
     "store-bytes.json": "b302d606f529467ec82d952ecfa9c954af94d3d000708bbd41fef8a32333fbcb"

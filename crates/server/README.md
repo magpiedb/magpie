@@ -165,8 +165,6 @@ export const mastra = new Mastra({
 })
 ```
 
-(`bindings/mastra` is another way for Mastra: a store adapter in the app's own process, no server. It is private and not published.)
-
 OTLP behavior:
 - Bodies: protobuf (`application/x-protobuf`) and JSON (`application/json`), plain or gzip. gRPC accepts gzip.
 - The response has the content type of the request. A span that cannot be stored is refused alone: the response is `200` with `partialSuccess` (`rejectedSpans`, `errorMessage`), and the other spans are stored. That is a span with bad ids (not 16 or 8 bytes, all zero; in JSON also an id that is not hex), no start time, an end before its start, and in OTLP/JSON any value that is wrong for its field (a time that is no whole number from 0 to 2^64-1, an `intValue` that is no 64-bit integer, a `bytesValue` that is not base64, an item of `attributes` that is not an object, ...; D-ur-2, D-ur-3). The message names the span by its number in the request and the field by its path (`span 7: attributes[1].value.intValue is not a whole number of 64 bits ...`), never the value. A wrong value of a resource or a scope refuses the spans of that resource or scope. The whole request is refused (`400`) only when it is not JSON, or when its frame is not OTLP (`resourceSpans`, `scopeSpans` or `spans` that is not a list of objects).
@@ -365,7 +363,7 @@ curl -s localhost:4318/v1/traces/find -d '{"filter": {"hasError": true}, "anySpa
 
 ## Viewer
 
-`http://127.0.0.1:4318/` (the HTTP port, also with TLS): a read-only web viewer for a first look and for demos (D-ui-1; before: ANU-83, D230). It is not a dashboard product: no saved views, no edits (`docs/MARKET.md`, "Not ours"). `--no-ui` turns it off. The screens are those of the Paper file "Magpie" (trace list and trace detail, light and dark).
+`http://127.0.0.1:4318/` (the HTTP port, also with TLS): a read-only web viewer for a first look and for demos (D-ui-1; before: ANU-83, D230). It is not a dashboard product: no saved views, no edits. `--no-ui` turns it off. The screens are those of the Paper file "Magpie" (trace list and trace detail, light and dark).
 
 - **Traces**: the count of the search and of the time range, a live switch (it checks for new traces every 5 s), the search box, the chips (time range: any time, 15 minutes to 30 days, or from ... to; `+ Filter`: model, kind, service, environment, user, session, trace name, tag, trace id, failed only), the summary strip (failed traces, typical time, the slow 1 in 20, tokens, cost, and the bars of traces per time bucket with their failed part, all from `POST /v1/traces/stats`), and the table: newest first, 50 at a time with "Load 50 more", each trace with its start, its name, the first line of its input or output with the first match marked yellow, its models, tokens, cost and duration (the bar is full at the slow 1 in 20). Next to the count in the box: the time from the request to the answer, measured in the browser (it includes the network). While a new search runs, the rows and numbers of the previous one stay dimmed under "Searching…", never under the new words. `/` puts the cursor in the box.
 - **The search box**: `refund policy` (every word, in one span), `"refund policy"` (a phrase), `refu*` (a prefix), `*fund*` (a piece of a word, as `LIKE '%fund%'`), `model:gpt-4o` (also kind, service, env, user, session, name, tag, trace; a value with spaces in quotes), `is:error`; `AND` is allowed and skipped (D-ui-5). Which traces match is the engine's answer; the yellow marks are placed by the browser in the text it shows.

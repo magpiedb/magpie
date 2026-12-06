@@ -1,6 +1,6 @@
 #!/bin/sh
 # The published crate `magpiedb` must refuse its test features (`pieces-default`, `test-record-blocks`,
-# `test-pieces-by-hand`; docs/PLAN.md D309, docs/LAUNCH.md item 14b). This script builds against the package that
+# `test-pieces-by-hand`; docs/PLAN.md D309). This script builds against the package that
 # `cargo publish` would upload, as a user of crates.io would: it makes the package (`cargo package -p magpiedb`),
 # unpacks it in a new folder, and builds a small program that depends on it.
 #   - With no feature, the program must build, run, and see no test switch (`testing::PIECES_DEFAULT`,

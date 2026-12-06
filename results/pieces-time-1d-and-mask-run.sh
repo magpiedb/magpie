@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Timed, on AC power with nothing else running: (1) ANU-72 step 1d against today's index, 7 data sets;
 # (2) ANU-46: the cost of a 10-rule mask policy on loads, back to back with no policy.
-cd /Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5 || exit 2
+cd ~/.t3/worktrees/magpie/t3-b4a2b3d5 || exit 2
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 L=/tmp/f54/run.log; O1=/tmp/f54/pieces; O2=/tmp/f54/mask; mkdir -p $O1 $O2
 ac() { pmset -g batt | grep -q "AC Power" || { echo "$(date +%T) STOP: not on AC power" >> $L; exit 9; } }

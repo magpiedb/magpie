@@ -1,7 +1,7 @@
 {
   "row": "L8b-lib-bigtrace",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-6095dc9",
+  "run": "~/magpie-work-notes/launch-proof/answers-6095dc9",
   "files": {
     "stress-bigtrace.json": "292e3de49d3f78d31ccf77d4e30dd07f9ed97110c8498b47e1edc834154ab13f"
   }

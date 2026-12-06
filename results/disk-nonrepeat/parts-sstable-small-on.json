@@ -36,7 +36,7 @@
   },
   "raw": {
     "all_other_bytes": 259217208,
-    "file": "/Users/anuragojha/.t3/worktrees/magpie/t3-ae0cd488/data/small/spans.ndjson",
+    "file": "~/.t3/worktrees/magpie/t3-ae0cd488/data/small/spans.ndjson",
     "file_bytes": 1132541551,
     "input_text_bytes": 610784634,
     "output_text_bytes": 262539709,

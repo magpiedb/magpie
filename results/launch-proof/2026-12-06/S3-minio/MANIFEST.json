@@ -1,7 +1,7 @@
 {
   "row": "S3-minio",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet2-c9ab349b",
+  "run": "~/magpie-work-notes/launch-proof/quiet2-c9ab349b",
   "files": {
     "result.json": "22f1af81449c320f5e16c8e727b5c0aec2e40cb6025be07bf01a44e5057bafc7"
   }

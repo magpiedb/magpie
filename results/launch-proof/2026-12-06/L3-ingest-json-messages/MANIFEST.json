@@ -1,7 +1,7 @@
 {
   "row": "L3-ingest-json-messages",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736",
+  "run": "~/magpie-work-notes/launch-proof/quiet-19575736",
   "files": {
     "result.json": "68e73a248d628f824b773328c8832f5ba5c5121366ea710eca4459df80c8c069"
   }

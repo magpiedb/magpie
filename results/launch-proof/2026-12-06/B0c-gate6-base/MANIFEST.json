@@ -1,7 +1,7 @@
 {
   "row": "B0c-gate6-base",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736",
+  "run": "~/magpie-work-notes/launch-proof/quiet-19575736",
   "files": {
     "binaries.json": "5ebae6baab6a299cd99f05ca9463597fa88e81c5b9f95fb7f6c21265485be292"
   }

@@ -6,12 +6,11 @@ Rules and verified facts for any AI agent (or person) that works in this repo. R
 
 Magpie is a trace store for AI agents: full-text search over prompts, whole-trace queries, and sums, in one engine. Rust core on Tantivy. It is a product in progress, not a scratch repo.
 
-Magpie is for any company, not for one framework (Anurag, 2026-11-29). The main doors are OpenTelemetry (`magpie-server`) and the library (Rust, Node, later Python). Framework adapters such as `bindings/mastra` are thin and optional. Never publish anything with the Mastra name: `bindings/mastra/package.json` stays `"private": true`, and no release workflow publishes it (Anurag, 2026-11-29). Learn from other products (Langfuse, LangSmith, Datadog, Braintrust, Mastra) through public docs and open code only; never copy private company code or details into this repo.
+Magpie is for any company, not for one framework (Anurag, 2026-11-29). The main doors are OpenTelemetry (`magpie-server`) and the library (Rust, Node, later Python). Framework adapters are thin and optional, and none is in this repo. Never publish anything with the Mastra name: no release workflow publishes such a package (Anurag, 2026-11-29). Learn from other products (Langfuse, LangSmith, Datadog, Braintrust, Mastra) through public docs and open code only; never copy private company code or details into this repo.
 
 - Names (2026-11-29): the product is Magpie. In the package shops the name is `magpiedb`, because `magpie` is taken on crates.io, npm and PyPI: the Rust crate `magpiedb` (`crates/core`; before: `magpie-core`), the npm package `magpiedb` with `magpiedb-<platform>` binaries, the PyPI package `magpiedb` (`import magpiedb`). The server stays `magpie-server`. Old sections of `docs/FINDINGS.md` and files in `results/` keep the old names.
-- Plan and status: `docs/PRODUCT.md` (start here), `docs/PLAN.md` (engine decisions D1.., stop conditions).
+- Plan: `docs/PLAN.md` (engine decisions D1.., stop conditions). The product plan, the launch list and the market notes are in the private repo `magpie-internal`, not here.
 - Release: `docs/RELEASE.md` (only Anurag publishes). One version line: `[workspace.package]` of `Cargo.toml`, `bindings/node/package.json` and `bindings/node/npm/*/package.json`.
-- What the market needs: `docs/MARKET.md` (features of 10 products, what the store must do for each, Magpie's status, the must-have list; sources in `docs/market/`). The order of the roadmap comes from it. Update its "Magpie today" cell in the same change that ships a feature.
 - Every measurement: `docs/FINDINGS.md` (F1..), raw files in `results/`.
 - Work items: Linear, personal workspace "Anurag Ojha", team `ANU`, project "Magpie".
 
@@ -58,7 +57,7 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 | the server | `crates/server/AGENTS.md` |
 | the web viewer (`web/viewer/`, its build in `crates/server/viewer/`) | `crates/server/AGENTS.md`, section "The viewer" |
 | S3 | `crates/s3/AGENTS.md` |
-| Node, Python, Mastra, `testdata/` | `bindings/AGENTS.md` |
+| Node, Python, `testdata/` | `bindings/AGENTS.md` |
 | benchmarks, data sets, results | `bench/AGENTS.md` |
 | stress runs | `stress/AGENTS.md` |
 
@@ -96,7 +95,7 @@ All commands: `docs/agents/commands.md`.
 crates/core/        the engine
 crates/server/      magpie-server (viewer/: the built web viewer, committed)
 crates/s3/          magpie-s3
-bindings/           Node, Python, Mastra
+bindings/           Node, Python
 web/viewer/         the web viewer of magpie-server (React, Vite; pnpm)
 bench/              benchmarks, data sets
 stress/             stress tests
@@ -110,7 +109,7 @@ docs/               plans, findings; agents/: commands, lessons
 1. Pick or create the Linear ticket. First call `whoami` on the Linear tool and check the workspace is "Anurag Ojha". Never write to another workspace.
 2. Make the change. Add or extend a test that fails without it.
 3. Run `cargo test --release -p magpiedb` and `bench/magpie/run.sh dev zstd9-b1048576` (and `... dev zstd9-b1048576 live` if writes changed).
-4. If behaviour or numbers changed: update `docs/FINDINGS.md` (a new F section, never rewrite old results), `docs/PLAN.md` for decisions, `docs/PRODUCT.md` for status.
+4. If behaviour or numbers changed: update `docs/FINDINGS.md` (a new F section, never rewrite old results), `docs/PLAN.md` for decisions.
 5. Commit with a message that says what and why. Push the branch. Merge to `main` by fast-forward when the tests pass. Never force-push. Never commit secrets, `data/`, `target/`, or stores.
 6. Update the Linear ticket. When a part of the product changes status (built, published, planned), also change its box in `docs/img/architecture.py`, run it, and put the new pictures and status in the Linear project description (PNG copies: the command is in the script). Anurag reads the project page to know where the product is, so keep its words simple.
 

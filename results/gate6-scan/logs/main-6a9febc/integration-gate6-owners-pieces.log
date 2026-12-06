@@ -1,6 +1,6 @@
    Compiling magpiedb v0.1.0 (/private/tmp/g6s/integ/crates/core)
     Finished `release` profile [optimized] target(s) in 28.25s
-     Running tests/gate6_scan.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/gate6_scan-8be76bfabd99f293)
+     Running tests/gate6_scan.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/gate6_scan-8be76bfabd99f293)
 
 running 11 tests
 test a_lost_owner_is_an_error_of_both_scans ... ok
@@ -20,7 +20,7 @@ test the_words_of_a_text_in_parts ... ok
 
 test result: ok. 9 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 298.85s
 
-     Running tests/owners.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/owners-66c4b091d35ff76e)
+     Running tests/owners.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/owners-66c4b091d35ff76e)
 
 running 14 tests
 test a_pointer_text_next_to_a_plain_text ... ok
@@ -40,7 +40,7 @@ test the_hand_writer_lays_out_what_it_is_given ... ok
 
 test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.01s
 
-     Running tests/pieces.rs (/Users/anuragojha/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/pieces-b5f8078294e9c6be)
+     Running tests/pieces.rs (~/magpie-work-notes/2026-12-05/gate6-scan/target-integ/release/deps/pieces-b5f8078294e9c6be)
 
 running 27 tests
 test a_hole_of_63_64_65 ... ok

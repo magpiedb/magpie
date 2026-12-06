@@ -192,7 +192,7 @@
    ]
   },
   "failed_at": [
-   "/Users/anuragojha/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-0.27.0/src/query/phrase_query/phrase_query.rs:49:9: A phrase query is required to have strictly more than one term.",
+   "~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tantivy-0.27.0/src/query/phrase_query/phrase_query.rs:49:9: A phrase query is required to have strictly more than one term.",
    "crates/core/tests/model.rs:4816:5: a scoped thread panicked"
   ],
   "code_at": "933709e"

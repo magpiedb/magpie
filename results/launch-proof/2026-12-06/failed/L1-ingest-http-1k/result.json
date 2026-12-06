@@ -4,14 +4,14 @@
     "batch-traces": "50",
     "label": "timed, quiet machine",
     "min-free-gb": "40",
-    "out": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L1-ingest-http-1k/result.json",
+    "out": "~/magpie-work-notes/launch-proof/quiet-19575736/rows/L1-ingest-http-1k/result.json",
     "proto": "http",
-    "server": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/target/release/magpie-server",
+    "server": "~/magpie-work-notes/launch-proof/quiet-19575736/target/release/magpie-server",
     "span-bytes": "1000",
     "spans-per-trace": "10",
     "step-secs": "60",
     "steps": "1,2,4,8,16,32,64,128,256",
-    "work": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L1-ingest-http-1k/work"
+    "work": "~/magpie-work-notes/launch-proof/quiet-19575736/rows/L1-ingest-http-1k/work"
   },
   "checks": [
     {
@@ -104,7 +104,7 @@
   "plant": "none",
   "server_args": [
     "--dir",
-    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L1-ingest-http-1k/work/store"
+    "~/magpie-work-notes/launch-proof/quiet-19575736/rows/L1-ingest-http-1k/work/store"
   ],
   "server_version": "magpie-server 0.1.0 (store format 14, GenAI mapping v2)",
   "tool": "magpie-proof",

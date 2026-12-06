@@ -35,7 +35,7 @@
   },
   "raw": {
     "all_other_bytes": 160165677,
-    "file": "/Users/anuragojha/.t3/worktrees/magpie/t3-ae0cd488/data/real-wildchat/spans.ndjson",
+    "file": "~/.t3/worktrees/magpie/t3-ae0cd488/data/real-wildchat/spans.ndjson",
     "file_bytes": 899301207,
     "input_text_bytes": 252120203,
     "output_text_bytes": 487015327,

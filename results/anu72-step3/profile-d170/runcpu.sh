@@ -1,5 +1,5 @@
 #!/bin/zsh
-cd /Users/anuragojha/.t3/worktrees/magpie/t3-55d1deb8
+cd ~/.t3/worktrees/magpie/t3-55d1deb8
 P=0; [ $2 = on ] && P=1
 L=${3:-$2}
 S=/tmp/prof/index/$1-$L; rm -rf $S; mkdir -p /tmp/prof/index

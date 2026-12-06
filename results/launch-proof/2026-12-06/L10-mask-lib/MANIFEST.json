@@ -1,7 +1,7 @@
 {
   "row": "L10-mask-lib",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736",
+  "run": "~/magpie-work-notes/launch-proof/quiet-19575736",
   "files": {
     "magpie-zstd9-b1048576-small.json": "408b227ca75270145408ffdc5580b0f1afa79bd715035eb6bcbe7b008d4a1c04",
     "magpie-zstd9-b1048576-mask-small.json": "7ca04d44a11e3543f3766cf50086a237e4b60903969144f5090112f16d6677be",

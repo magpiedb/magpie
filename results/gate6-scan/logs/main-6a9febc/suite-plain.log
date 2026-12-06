@@ -1,4 +1,4 @@
-   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-3574d98a/crates/core)
+   Compiling magpiedb v0.1.0 (~/.t3/worktrees/magpie/t3-3574d98a/crates/core)
     Finished `release` profile [optimized] target(s) in 2m 25s
      Running unittests src/lib.rs (target/release/deps/magpiedb-72d4641add180dc1)
 

@@ -44,7 +44,7 @@ release ZZ attributes n=300 stack=64KB: error recursion limit exceeded at line 1
 ## The runner (/tmp/anu72-r4/stack-probe.sh)
 #!/bin/zsh
 # SCRATCH: for each kind of text and each build, the smallest stack (of the list) on which the parse returns.
-cd /Users/anuragojha/.t3/worktrees/magpie/t3-8ef27f3d
+cd ~/.t3/worktrees/magpie/t3-8ef27f3d
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
 for prof in debug release; do
   flag=""; [ $prof = release ] && flag="--release"

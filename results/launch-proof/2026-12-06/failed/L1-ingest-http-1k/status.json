@@ -24,7 +24,7 @@
   "why": "result.json: checks failed: every refusal is a clear, documented one",
   "headline": null,
   "sources": [
-    "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736/rows/L1-ingest-http-1k/result.json"
+    "~/magpie-work-notes/launch-proof/quiet-19575736/rows/L1-ingest-http-1k/result.json"
   ],
   "detail": null,
   "ended": "2026-12-06T04:43:23+05:30",

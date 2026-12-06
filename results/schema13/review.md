@@ -1,6 +1,6 @@
 **MERGE — no blocker or major defect found in the schema-13 production change.** The removed inverted indexes have no remaining reader in the reviewed Magpie paths. There is one new minor error in the developer guidance, and pre-existing tool/test limitations described below. None establishes lost accepted writes, incorrect public query answers, store damage, or a security regression from this branch.
 
-Reviewed `90ba815a768808954e3d70d02ec568c9f1b12c61` against `5feeb1e04a988484ce6503715573cd25fadb9f6b`. Fetch confirmed the requested `origin/main`. Work was read-only in `/Users/anuragojha/magpie`; execution and temporary test edits used detached `/tmp/review-s13`, with `/tmp/review-s13-target`. No commit, push, ticket update, or contact with others. This report's source references are relative to the reviewed commit, unless explicitly marked as the base or Tantivy source.
+Reviewed `90ba815a768808954e3d70d02ec568c9f1b12c61` against `5feeb1e04a988484ce6503715573cd25fadb9f6b`. Fetch confirmed the requested `origin/main`. Work was read-only in `~/magpie`; execution and temporary test edits used detached `/tmp/review-s13`, with `/tmp/review-s13-target`. No commit, push, ticket update, or contact with others. This report's source references are relative to the reviewed commit, unless explicitly marked as the base or Tantivy source.
 
 **Findings and disposition**
 

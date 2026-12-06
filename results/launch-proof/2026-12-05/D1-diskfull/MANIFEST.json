@@ -1,7 +1,7 @@
 {
   "row": "D1-diskfull",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4",
+  "run": "~/magpie-work-notes/launch-proof/answers-d40cea4",
   "files": {
     "result.json": "f37f160d629791804806ab81f736c06ba5fd1cd2eb68f347ac5c27b0502e48c9"
   }

@@ -23,7 +23,3 @@
 - [CONTRIBUTING.md](../CONTRIBUTING.md) and the area rules in [AGENTS.md](../AGENTS.md)
 - [Commands](agents/commands.md) and [lessons](agents/lessons.md)
 - [Releases](RELEASE.md) (maintainer only)
-
-## Project planning (maintainer)
-
-[Product status](PRODUCT.md) · [launch checklist](LAUNCH.md) · [market notes](MARKET.md)

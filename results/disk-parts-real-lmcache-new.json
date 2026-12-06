@@ -24,13 +24,13 @@
   },
   "raw": {
     "all_other_bytes": 20433297,
-    "file": "/Users/anuragojha/.t3/worktrees/magpie/t3-2896e50e/data/real-lmcache-new/spans.ndjson",
+    "file": "~/.t3/worktrees/magpie/t3-2896e50e/data/real-lmcache-new/spans.ndjson",
     "file_bytes": 178414275,
     "input_text_bytes": 95570225,
     "output_text_bytes": 62410753,
     "spans": 48034
   },
-  "store": "/Users/anuragojha/.t3/worktrees/magpie/t3-2896e50e/bench/magpie/index/real-lmcache-new-zstd",
+  "store": "~/.t3/worktrees/magpie/t3-2896e50e/bench/magpie/index/real-lmcache-new-zstd",
   "stored_before_compression": {
     "spans": {
       "doc_bytes": 168319744,

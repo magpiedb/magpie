@@ -47,7 +47,7 @@
   "why": "stress-soak.json: pass is not true",
   "headline": null,
   "sources": [
-    "/Users/anuragojha/magpie-work-notes/launch-proof/answers-6095dc9/rows/K3-lib-soak/stress-soak.json"
+    "~/magpie-work-notes/launch-proof/answers-6095dc9/rows/K3-lib-soak/stress-soak.json"
   ],
   "detail": null,
   "ended": "2026-12-05T21:39:55+05:30",

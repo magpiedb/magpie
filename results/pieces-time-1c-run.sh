@@ -1,6 +1,6 @@
 #!/bin/zsh
 # ANU-72 step 1c: timed searches, every long text as pieces, three modes (1b, W, W with the filter). AC power, quiet machine.
-cd /Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5 || exit 2
+cd ~/.t3/worktrees/magpie/t3-b4a2b3d5 || exit 2
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk RUNS=all RESULTS=/tmp/anu72-1c-time/out
 L=/tmp/anu72-1c-time/run.log; mkdir -p $RESULTS
 echo "$(date) start; code $(git rev-parse --short HEAD)" >> $L

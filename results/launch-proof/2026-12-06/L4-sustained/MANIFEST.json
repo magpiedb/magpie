@@ -1,7 +1,7 @@
 {
   "row": "L4-sustained",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/quiet-19575736",
+  "run": "~/magpie-work-notes/launch-proof/quiet-19575736",
   "files": {
     "result.json": "c5556a907c3964057d2dc25fcae53f58ecf5c1933fbf72bca384c7a5923acde6"
   }

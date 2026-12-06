@@ -1,3 +1,0 @@
-dist/
-# copied from a Mastra checkout by test/copy-suite.mjs
-test/.mastra-suite/

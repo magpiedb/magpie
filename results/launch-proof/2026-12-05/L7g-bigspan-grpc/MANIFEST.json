@@ -1,7 +1,7 @@
 {
   "row": "L7g-bigspan-grpc",
   "status": "PASS",
-  "run": "/Users/anuragojha/magpie-work-notes/launch-proof/answers-d40cea4",
+  "run": "~/magpie-work-notes/launch-proof/answers-d40cea4",
   "files": {
     "result.json": "b4872ef42fd061f0ad66e6244dfa078dbd301276352f2afb4be41ff1ad885f42"
   }

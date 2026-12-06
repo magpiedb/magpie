@@ -1,8 +1,8 @@
 #!/bin/zsh
 # Waits for AC power, then: the timed run of build step 2, then the timed run of bench step 1f. One after the other.
 M=/tmp/f58/master.log
-NEW=/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5
-export PATH=/Users/anuragojha/.nvm/versions/node/v24.11.0/bin:$PATH
+NEW=~/.t3/worktrees/magpie/t3-b4a2b3d5
+export PATH=~/.nvm/versions/node/v24.11.0/bin:$PATH
 echo "$(date) waiting for AC power" >> $M
 until pmset -g batt | grep -q "AC Power"; do sleep 20; done
 echo "$(date) on AC power; 60 s to settle" >> $M

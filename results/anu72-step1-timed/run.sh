@@ -1,10 +1,10 @@
 #!/bin/zsh
 # ANU-72 build step 1 (schema 10, nothing cut): timed back to back with the code before it (010ccec). Two rounds.
 # AC power and a quiet machine only.
-NEW=/Users/anuragojha/.t3/worktrees/magpie/t3-b4a2b3d5
+NEW=~/.t3/worktrees/magpie/t3-b4a2b3d5
 OLD=/tmp/old-010
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk CARGO_BUILD_JOBS=8
-export PATH=/Users/anuragojha/.nvm/versions/node/v24.11.0/bin:$PATH
+export PATH=~/.nvm/versions/node/v24.11.0/bin:$PATH
 LOG=/tmp/f56/run.log
 one() { # root, tag, profile, [live]
   if ! pmset -g batt | grep -q "AC Power"; then echo "$(date +%T) STOP: not on AC power" >> $LOG; exit 9; fi

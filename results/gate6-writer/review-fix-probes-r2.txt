@@ -1,5 +1,5 @@
 head 8ecb59e; the review's probes (--ignored r2b r2c), the file copied into crates/core/tests for the run
-   Compiling magpiedb v0.1.0 (/Users/anuragojha/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
+   Compiling magpiedb v0.1.0 (~/.t3/worktrees/magpie/t3-8acfbbee/crates/core)
     Finished `release` profile [optimized] target(s) in 1.83s
      Running tests/review_g6w_probes.rs (/tmp/g6w2-target/release/deps/review_g6w_probes-0a5dd90c7facaefc)
 
