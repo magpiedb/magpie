@@ -9,6 +9,12 @@
 //! message events), OpenLLMetry's numbered `gen_ai.prompt.N.*`, and clear names of two other instrumentations:
 //! Vercel AI SDK (`ai.*`) and OpenInference (`input.value`, `llm.*`). The table is in the server README.
 //!
+//! And the text that four agent frameworks keep in names of their own (captured from each framework's own exporter,
+//! `tests/samples/otlp-*.json`): Claude Code's traces (`user_prompt`, `tool_input`, `response.model_output`,
+//! `new_context`, the `tool.output` event), Pydantic AI's agent span (`pydantic_ai.all_messages`, `final_result`),
+//! LlamaIndex's events (`LLMChatStartEvent` and the others: `event_text`) and Mastra's own span types
+//! (`mastra.<mastra.span.type>.input` and `.output`).
+//!
 //! Usage (cached and reasoning tokens, time to first token, cost): the names and the rules are at `usage`.
 
 use std::collections::BTreeMap;
@@ -20,8 +26,10 @@ use opentelemetry_proto::tonic::resource::v1::Resource;
 use opentelemetry_proto::tonic::trace::v1::Span as OtelSpan;
 use serde_json::{json, Map, Value};
 
-/// Bump when the same OTLP input would give a different Magpie span.
-pub const MAPPING_VERSION: u32 = 2;
+/// Bump when the same OTLP input would give a different Magpie span. 2: usage and cost. 3: the text of Claude Code,
+/// Pydantic AI agent runs, LlamaIndex events and Mastra's own spans; an empty text or object in a message makes no
+/// line, and `block_type`, `providerOptions` and `providerMetadata` of a message part are left out of its text.
+pub const MAPPING_VERSION: u32 = 3;
 /// The GenAI semantic-convention release this mapping follows.
 pub const SEMCONV: &str = "semantic-conventions-genai v0.1.0";
 
@@ -74,7 +82,7 @@ const OUTPUT_COST: &[&str] = &["llm.cost.completion"];
 const MODEL: &[&str] = &["gen_ai.response.model", "gen_ai.request.model", "llm.model_name", "ai.response.model", "ai.model.id"];
 const USER: &[&str] = &["user.id", "enduser.id", "ai.telemetry.metadata.userId"];
 const SESSION: &[&str] = &["session.id", "gen_ai.conversation.id", "ai.telemetry.metadata.sessionId"];
-/// Input and output of one span, first found wins. `gen_ai.input.messages` and `gen_ai.output.messages` are
+/// Input and output of one span, first found wins. The messages (`MESSAGES`) and `gen_ai.output.messages` are
 /// read before these, and the numbered `gen_ai.prompt.N.*` / span events after them.
 const INPUT: &[&str] = &[
     "gen_ai.tool.call.arguments",
@@ -85,6 +93,9 @@ const INPUT: &[&str] = &[
     "ai.toolCall.args",
     "ai.toolCall.input",
     "input.value",
+    "user_prompt",  // Claude Code: the prompt of an interaction (`<REDACTED>` without OTEL_LOG_USER_PROMPTS)
+    "tool_input",   // Claude Code: the input of a tool, with the detailed tracing
+    "full_command", // Claude Code: the command of a Bash tool, with OTEL_LOG_TOOL_DETAILS
 ];
 const OUTPUT: &[&str] = &[
     "gen_ai.tool.call.result",
@@ -95,7 +106,16 @@ const OUTPUT: &[&str] = &[
     "ai.toolCall.output",
     "ai.response.toolCalls",
     "output.value",
+    "response.model_output", // Claude Code: the answer of a model call, with the detailed tracing
+    "final_result",          // Pydantic AI: the output of an agent run
 ];
+/// The messages of a span, read with `gen_ai.system_instructions` in front: the GenAI conventions' input of a model
+/// call, then every message of a Pydantic AI agent run as Pydantic AI records it (the answer last; the answer is
+/// its output too). Mastra's input of its own spans comes after these (`mastra`).
+const MESSAGES: &[&str] = &["gen_ai.input.messages", "pydantic_ai.all_messages"];
+/// A text of this value is not text: Claude Code sends the prompt so without OTEL_LOG_USER_PROMPTS. It stays in the
+/// attributes.
+const REDACTED: &str = "<REDACTED>";
 
 /// What spans take from their resource (the process that sent them) and instrumentation scope.
 #[derive(Clone, Debug, Default)]
@@ -294,8 +314,8 @@ pub fn map(s: OtelSpan, origin: &Origin) -> Result<Span, String> {
     let model = take_str(&mut a, MODEL);
     let user_id = take_str(&mut a, USER).or_else(|| origin.user_id.clone());
     let session_id = take_str(&mut a, SESSION).or_else(|| origin.session_id.clone());
-    let input = input_text(&mut a, &events);
-    let output = output_text(&mut a, &events);
+    let input = input_text(&mut a, &events, &name);
+    let output = output_text(&mut a, &events, &name);
 
     let (code, message) = status.map_or((0, String::new()), |s| (s.code, s.message));
     let exception = events.iter().find_map(exception_text);
@@ -450,8 +470,8 @@ fn span_kind(a: &Attrs, name: &str, otel_kind: i32) -> String {
     .into()
 }
 
-fn input_text(a: &mut Attrs, events: &[Value]) -> String {
-    let msgs = take_any(a, &["gen_ai.input.messages"]);
+fn input_text(a: &mut Attrs, events: &[Value], name: &str) -> String {
+    let msgs = take_any(a, MESSAGES).or_else(|| mastra(a, "input"));
     let system = take_any(a, &["gen_ai.system_instructions"]);
     if msgs.is_some() || system.is_some() {
         return with_system(system, msgs);
@@ -472,15 +492,28 @@ fn input_text(a: &mut Attrs, events: &[Value]) -> String {
                 let role = &n["gen_ai.".len()..n.len() - ".message".len()];
                 out.push_str(&format!("{role}: {}\n", to_text(at.clone())));
             }
-            _ => {}
+            n => {
+                if let Some(v) = event_text(n, at, false) {
+                    return to_text(v);
+                }
+            }
         }
     }
     out.truncate(out.trim_end().len());
+    if out.is_empty() {
+        if let Some(v) = claude_code_context(a, name, false) {
+            return to_text(v);
+        }
+    }
     out
 }
 
-fn output_text(a: &mut Attrs, events: &[Value]) -> String {
-    if let Some(v) = take_any(a, &["gen_ai.output.messages"]).or_else(|| take_any(a, OUTPUT)).or_else(|| take_numbered(a, "gen_ai.completion.")) {
+fn output_text(a: &mut Attrs, events: &[Value], name: &str) -> String {
+    let found = take_any(a, &["gen_ai.output.messages"])
+        .or_else(|| take_any(a, OUTPUT))
+        .or_else(|| mastra(a, "output"))
+        .or_else(|| take_numbered(a, "gen_ai.completion."));
+    if let Some(v) = found {
         return to_text(v);
     }
     for e in events {
@@ -489,10 +522,59 @@ fn output_text(a: &mut Attrs, events: &[Value]) -> String {
             "gen_ai.client.inference.operation.details" => return to_text(at["gen_ai.output.messages"].clone()),
             "gen_ai.content.completion" => return to_text(at["gen_ai.completion"].clone()),
             "gen_ai.choice" => return to_text(at.clone()),
-            _ => {}
+            n => {
+                if let Some(v) = event_text(n, at, true) {
+                    return to_text(v);
+                }
+            }
         }
     }
-    String::new()
+    claude_code_context(a, name, true).map(to_text).unwrap_or_default()
+}
+
+/// Mastra's exporter (`@mastra/otel-exporter`) keeps the input and output of its own span types (an agent run, a
+/// step, a processor, ...) in `mastra.<mastra.span.type>.input` and `.output`, as text or as JSON text. Its model
+/// call and tool spans have the GenAI names instead.
+fn mastra(a: &mut Attrs, part: &str) -> Option<Value> {
+    let key = format!("mastra.{}.{part}", a.get("mastra.span.type")?.as_str()?.to_ascii_lowercase());
+    take_any(a, &[key.as_str()])
+}
+
+/// The text of an event of LlamaIndex's own OpenTelemetry package (`llama-index-observability-otel`): one span
+/// event per LlamaIndex event, named after its class, with its fields flattened with dots (`response.message.role`)
+/// and a field that is not a plain value as JSON text (`null` for none). Also Claude Code's `tool.output` event
+/// (the output of a tool). The input of a step (`output` false) or its output. The events stay on the span.
+fn event_text(event: &str, at: &Value, output: bool) -> Option<Value> {
+    let field = |keys: &[&str]| keys.iter().find_map(|k| at.get(*k).filter(|v| !matches!(v.as_str(), Some("" | "null")) && !v.is_null()).cloned());
+    match (event, output) {
+        ("LLMChatStartEvent", false) => field(&["messages"]),
+        ("LLMCompletionStartEvent", false) => field(&["prompt"]),
+        ("QueryStartEvent" | "SynthesizeStartEvent", false) => field(&["query", "query.query_str"]),
+        ("RetrievalStartEvent", false) => field(&["str_or_query_bundle", "str_or_query_bundle.query_str"]),
+        // the answer's message, flattened: `response.message.role`, `response.message.blocks`, ...
+        ("LLMChatEndEvent", true) => {
+            let m: Attrs = at
+                .as_object()?
+                .iter()
+                .filter_map(|(k, v)| Some((k.strip_prefix("response.message.")?.to_owned(), v.clone())))
+                .filter(|(_, v)| !matches!(v.as_str(), Some("" | "null")))
+                .collect();
+            (!m.is_empty()).then_some(Value::Object(m))
+        }
+        ("LLMCompletionEndEvent", true) => field(&["response.text"]),
+        ("LLMPredictEndEvent", true) => field(&["output"]),
+        ("QueryEndEvent" | "SynthesizeEndEvent", true) => field(&["response.response"]),
+        // Claude Code, with OTEL_LOG_TOOL_CONTENT: a Bash or MCP output, a file that was read or written, a diff
+        ("tool.output", true) => field(&["output", "content", "diff"]),
+        _ => None,
+    }
+}
+
+/// Claude Code's `new_context` (with the detailed tracing) is what a step adds to the conversation: on a tool span
+/// the tool's result (an output), on the others the prompt or the new messages of a model call (an input). Read
+/// last: `user_prompt` and the `tool.output` event say the same in fewer words.
+fn claude_code_context(a: &mut Attrs, name: &str, output: bool) -> Option<Value> {
+    (name.starts_with("claude_code.") && (name == "claude_code.tool") == output).then(|| take_any(a, &["new_context"]))?
 }
 
 fn with_system(system: Option<Value>, msgs: Option<Value>) -> String {
@@ -512,7 +594,8 @@ fn exception_text(e: &Value) -> Option<String> {
 }
 
 /// Keys of message structure, not content: left out of the text of a message or a message part.
-const SKIP: &[&str] = &["type", "id", "index", "finish_reason", "gen_ai.system", "gen_ai.provider.name"];
+/// (`block_type`: LlamaIndex's `type`; `providerOptions`, `providerMetadata`: the AI SDK's settings of a provider.)
+const SKIP: &[&str] = &["type", "id", "index", "finish_reason", "gen_ai.system", "gen_ai.provider.name", "block_type", "providerOptions", "providerMetadata"];
 /// Keys whose value is the content itself: written without the key in front.
 const BODY: &[&str] = &["content", "parts", "text", "response", "result", "arguments", "value", "message", "messages", "prompt", "output", "input"];
 
@@ -534,6 +617,7 @@ fn write_text(v: &Value, out: &mut String) {
     };
     match v {
         Value::Null => {}
+        Value::String(s) if s.is_empty() => {}
         Value::String(s) => match parse_json(s) {
             Some(j) => write_text(&j, out),
             None => line(out, s),
@@ -541,6 +625,7 @@ fn write_text(v: &Value, out: &mut String) {
         Value::Bool(_) | Value::Number(_) => line(out, &v.to_string()),
         Value::Array(a) => a.iter().for_each(|x| write_text(x, out)),
         Value::Object(m) => {
+            let start = out.len();
             if let Some(role) = m.get("role").and_then(Value::as_str) {
                 out.push_str(role);
                 out.push_str(": ");
@@ -558,7 +643,8 @@ fn write_text(v: &Value, out: &mut String) {
                 }
                 write_text(x, out);
             }
-            if !out.is_empty() && !out.ends_with('\n') {
+            // An object that wrote nothing (`"additional_kwargs": {}`) ends no line.
+            if out.len() > start && !out.ends_with('\n') {
                 out.push('\n');
             }
         }
@@ -648,11 +734,15 @@ fn take_dollars(a: &mut Attrs, keys: &[&str]) -> Option<f64> {
     take_number(a, keys, |c| (0.0..=1.8e10).contains(&c).then_some(c))
 }
 
-/// Removes and returns the first of `keys` that is set (not null, not "").
+/// Removes and returns the first of `keys` that is set (not null, not ""). A `<REDACTED>` is left where it is.
 fn take_any(a: &mut Attrs, keys: &[&str]) -> Option<Value> {
     keys.iter().find_map(|k| match a.remove(*k) {
         Some(Value::Null) | None => None,
         Some(Value::String(s)) if s.is_empty() => None,
+        Some(Value::String(s)) if s == REDACTED => {
+            a.insert(k.to_string(), Value::String(s));
+            None
+        }
         v => v,
     })
 }
@@ -1150,6 +1240,160 @@ mod tests {
         assert!(refuse(&|o| o.end_time_unix_nano = 1).contains("before"));
         let big = span("chat m", &[("gen_ai.usage.input_tokens", json!("18446744073709551615")), ("gen_ai.usage.output_tokens", json!(1))]);
         assert!(map(big, &Origin::default()).unwrap_err().contains("tokens"));
+    }
+
+    /// The spans of a captured sample (`tests/samples/otlp-*.json`: one OTLP/JSON request per line, as a framework's
+    /// own exporter sent it on 2026-12-06, with a fake model and made-up words: `zorblax` in the prompt, `frobnitz` in
+    /// the answer, `quaxle` in the tool result), by trace in the order of the file.
+    fn sample(text: &str) -> Vec<Vec<Span>> {
+        let mut runs: Vec<Vec<Span>> = Vec::new();
+        for line in text.lines() {
+            let r = crate::otlp_json::read(line.as_bytes()).unwrap();
+            assert!(r.refused.is_empty());
+            let (spans, refused) = spans_with(r.req, &r.refused);
+            assert_eq!(refused.count, 0);
+            for s in spans {
+                match runs.iter_mut().find(|run| run[0].trace_id == s.trace_id) {
+                    Some(run) => run.push(s),
+                    None => runs.push(vec![s]),
+                }
+            }
+        }
+        runs
+    }
+
+    fn named<'a>(run: &'a [Span], name: &str) -> Vec<&'a Span> {
+        run.iter().filter(|s| s.name == name).collect()
+    }
+
+    fn one<'a>(run: &'a [Span], name: &str) -> &'a Span {
+        let found = named(run, name);
+        assert_eq!(found.len(), 1, "{name}");
+        found[0]
+    }
+
+    fn text(s: &Span) -> (&str, &str) {
+        (s.input.as_str(), s.output.as_str())
+    }
+
+    /// Claude Code's traces (beta): the CLI 2.1.337 in the Claude Agent SDK 0.2.190 for Python, one prompt, one Bash
+    /// call. Run 1 with `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_TOOL_DETAILS` and `OTEL_LOG_TOOL_CONTENT`; run 2 with these
+    /// and the detailed tracing (`ENABLE_BETA_TRACING_DETAILED`); run 3 with none of the three.
+    #[test]
+    fn claude_code_traces() {
+        let runs = sample(include_str!("../tests/samples/otlp-claude-code.json"));
+        assert_eq!(runs.iter().map(Vec::len).collect::<Vec<_>>(), [6, 6, 6]);
+
+        let run = &runs[0];
+        let agent = one(run, "claude_code.interaction");
+        assert_eq!((agent.kind.as_str(), text(agent)), ("agent_run", ("Where is my zorblax parcel?", "")));
+        let tool = one(run, "claude_code.tool");
+        // the command (`full_command`) in, the output of the `tool.output` event out
+        assert_eq!((tool.kind.as_str(), text(tool)), ("tool_call", ("echo the quaxle tool result", "the quaxle tool result")));
+        for llm in named(run, "claude_code.llm_request") {
+            assert_eq!((llm.kind.as_str(), text(llm), llm.input_tokens, llm.output_tokens), ("model_generation", ("", ""), 30, 12));
+        }
+
+        // The detailed tracing adds `new_context` (on the interaction: the prompt again; on a model call: the new
+        // messages; on a tool: its result), `tool_input` and `response.model_output`.
+        let run = &runs[1];
+        let agent = one(run, "claude_code.interaction");
+        assert_eq!(text(agent), ("Where is my zorblax parcel?", ""));
+        assert_eq!(attr(agent, "new_context"), Some(&json!("[USER PROMPT]\nWhere is my zorblax parcel?")), "the prompt is taken once");
+        let llm = named(run, "claude_code.llm_request");
+        assert_eq!(text(llm[0]), ("[USER]\nWhere is my zorblax parcel?", ""));
+        assert!(llm[1].input.starts_with("[TOOL RESULT: toolu_") && llm[1].input.contains("\nthe quaxle tool result\n"), "{}", llm[1].input);
+        assert_eq!(llm[1].output, "the frobnitz answer");
+        let tool = one(run, "claude_code.tool");
+        assert_eq!(text(tool), ("[TOOL INPUT: Bash]\n{\"command\":\"echo the quaxle tool result\",\"description\":\"Print a word\"}", "the quaxle tool result"));
+        // the better sources won; the others stay where they were
+        assert_eq!(attr(tool, "full_command"), Some(&json!("echo the quaxle tool result")));
+        assert!(attr(tool, "new_context").is_some_and(|v| v.as_str().unwrap().starts_with("[TOOL RESULT: Bash]")));
+
+        // Without OTEL_LOG_USER_PROMPTS the prompt is `<REDACTED>`: not an input.
+        let run = &runs[2];
+        let agent = one(run, "claude_code.interaction");
+        assert_eq!((text(agent), attr(agent, "user_prompt")), (("", ""), Some(&json!("<REDACTED>"))));
+        assert!(run.iter().all(|s| s.input.is_empty() && s.output.is_empty()));
+    }
+
+    /// Pydantic AI 2.79.0, `Agent.instrument_all()` (instrumentation version 5), `TestModel`, one tool. The chat and
+    /// tool spans follow the GenAI conventions; the agent span has the run's messages and its result in names of
+    /// its own.
+    #[test]
+    fn pydantic_ai_agent_run() {
+        let runs = sample(include_str!("../tests/samples/otlp-pydantic-ai.json"));
+        let run = &runs[0];
+        let agent = one(run, "invoke_agent zorblax_agent");
+        assert_eq!(agent.kind, "agent_run");
+        // `pydantic_ai.all_messages`: every message of the run, as Pydantic AI records it (the answer last), after
+        // the system instructions; `final_result`: the output.
+        assert_eq!(
+            text(agent),
+            (
+                "system: Be brief.\nuser: Where is my zorblax parcel?\nassistant: code: a\nname: lookup_part\nuser: name: lookup_part\nthe quaxle tool result\nassistant: the frobnitz answer",
+                "the frobnitz answer"
+            )
+        );
+        assert_eq!((attr(agent, "pydantic_ai.all_messages"), attr(agent, "final_result")), (None, None));
+        assert_eq!((agent.input_tokens, attr(agent, "gen_ai.aggregated_usage.input_tokens")), (0, Some(&json!(114))));
+        let chat = named(run, "chat test");
+        assert_eq!(text(chat[0]), ("system: Be brief.\nuser: Where is my zorblax parcel?", "assistant: code: a\nname: lookup_part"));
+        assert_eq!(chat[1].output, "assistant: the frobnitz answer");
+        assert_eq!(text(one(run, "execute_tool lookup_part")), ("code: a", "the quaxle tool result"));
+        assert_eq!(run.iter().map(|s| s.input_tokens).sum::<u64>(), 114, "tokens of the model calls only");
+    }
+
+    /// LlamaIndex's own OpenTelemetry package (`llama-index-observability-otel` 0.8.0, core 0.14.26): the text is in
+    /// span events named after LlamaIndex's events, with their fields flattened (`response.message.blocks`).
+    #[test]
+    fn llamaindex_events() {
+        let runs = sample(include_str!("../tests/samples/otlp-llamaindex.json"));
+        let all: Vec<Span> = runs.into_iter().flatten().collect();
+        assert_eq!(all.len(), 22);
+        let chat = one(&all, "FixedLLM.chat");
+        assert_eq!(text(chat), ("system: Be brief.\nuser: Where is my zorblax parcel?", "assistant: the frobnitz answer"));
+        assert_eq!(chat.events.as_ref().unwrap().as_array().unwrap().len(), 2, "the events are kept");
+        let complete = named(&all, "FixedLLM.complete");
+        assert_eq!(text(complete[0]), ("system: Be brief.\nuser: Where is my zorblax parcel?\nassistant:", "the frobnitz answer"));
+        assert!(complete[1].input.contains("The quaxle depot ships parts on Mondays.") && complete[1].input.contains("Query: When does the zorblax depot ship?"));
+        assert_eq!(complete[1].output, "the frobnitz answer");
+        let q = "When does the zorblax depot ship?";
+        assert_eq!(text(one(&all, "RetrieverQueryEngine.query")), (q, "the frobnitz answer"));
+        assert_eq!(text(one(&all, "CompactAndRefine.synthesize")), (q, "the frobnitz answer"));
+        assert_eq!(text(one(&all, "VectorIndexRetriever.retrieve")), (q, ""));
+        assert_eq!(text(one(&all, "FixedLLM.predict")), ("", "the frobnitz answer"));
+    }
+
+    /// Mastra's exporter (`@mastra/otel-exporter` 1.6.3, `@mastra/core` 1.87.0, AI SDK 7.1.1 `MockLanguageModelV3`),
+    /// one agent run with one tool: the chat and tool spans follow the GenAI conventions, the other spans have
+    /// `mastra.<mastra.span.type>.input` and `.output`.
+    #[test]
+    fn mastra_spans() {
+        let runs = sample(include_str!("../tests/samples/otlp-mastra.json"));
+        let run = &runs[0];
+        assert_eq!(run.len(), 15);
+        let agent = one(run, "invoke_agent parcel-agent");
+        assert_eq!((agent.kind.as_str(), text(agent)), ("agent_run", ("system: Be brief.\nWhere is my zorblax parcel?", "the frobnitz answer")));
+        let generation = one(run, "model_generation mock-model-id");
+        assert_eq!(
+            text(generation),
+            ("system: Be brief.\nuser: Where is my zorblax parcel?", "the frobnitz answer\ncode: a\ntoolCallId: call-1\ntoolName: lookupPart")
+        );
+        let steps = named(run, "agent_step parcel-agent");
+        assert_eq!(text(steps[0]), ("system: Be brief.\nuser: Where is my zorblax parcel?", "code: a\ntoolCallId: call-1\ntoolName: lookupPart"));
+        assert_eq!(steps[1].output, "the frobnitz answer");
+        assert!(steps[1].input.ends_with("assistant: [tool: lookupPart]\ntool: [tool-result: lookupPart]"), "{}", steps[1].input);
+        let processors = named(run, "processor_run Provider History Compat");
+        assert_eq!(text(processors[0]), ("system: Be brief.\nuser: Where is my zorblax parcel?\nretryCount: 0\nstepNumber: 0", "shortCircuited: false"));
+        assert!(processors[1].input.contains("the quaxle tool result"), "{}", processors[1].input);
+        let chunks: Vec<&str> = named(run, "model_chunk parcel-agent").iter().map(|s| s.output.as_str()).collect();
+        assert_eq!(chunks, ["toolCallId: call-1\ncode: a\ntoolName: lookupPart", "", "the frobnitz answer"]);
+        assert_eq!(text(one(run, "generic parcel-agent")), ("", "toolCount: 1"));
+        // Tokens stay on the two chat spans: the run is counted once.
+        assert_eq!((agent.input_tokens, generation.input_tokens), (0, 0));
+        let tokens: Vec<(&str, u64, u64)> = run.iter().filter(|s| s.input_tokens > 0).map(|s| (s.name.as_str(), s.input_tokens, s.output_tokens)).collect();
+        assert_eq!(tokens, [("chat mock-model-id", 30, 12), ("chat mock-model-id", 30, 12)]);
     }
 
     #[test]

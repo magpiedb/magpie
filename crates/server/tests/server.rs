@@ -693,3 +693,59 @@ async fn a_frame_key_that_comes_twice_refuses_the_request() {
     assert_eq!(e.store.span_count(), 0);
     e.finish();
 }
+
+/// The spans of four agent frameworks as their own OpenTelemetry exporters sent them (captured on 2026-12-06 with a
+/// fake model and made-up words; `tests/samples/otlp-*.json`, one request per line; the shapes are in the tests of
+/// `genai.rs`): a word of the prompt (`zorblax`), of the answer (`frobnitz`) and of a tool result (`quaxle`) finds the
+/// spans that hold it. Before, the agent spans of Pydantic AI and Mastra had only the system prompt, and Claude Code
+/// and LlamaIndex had no text at all.
+#[tokio::test]
+async fn the_text_of_agent_frameworks_is_found() {
+    let e = env("frameworks", 16 << 20);
+    let mut names = std::collections::HashMap::new();
+    for sample in [
+        include_str!("samples/otlp-claude-code.json"),
+        include_str!("samples/otlp-pydantic-ai.json"),
+        include_str!("samples/otlp-llamaindex.json"),
+        include_str!("samples/otlp-mastra.json"),
+    ] {
+        for line in sample.lines() {
+            let (status, _, resp) = e.otlp(line.as_bytes().to_vec(), "application/json", false).await;
+            assert_eq!((status, String::from_utf8_lossy(&resp).as_ref()), (StatusCode::OK, "{}"));
+            let v: Value = serde_json::from_str(line).unwrap();
+            for s in v["resourceSpans"].as_array().unwrap().iter().flat_map(|rs| rs["scopeSpans"].as_array().unwrap()).flat_map(|ss| ss["spans"].as_array().unwrap()) {
+                names.insert(s["spanId"].as_str().unwrap().to_owned(), s["name"].as_str().unwrap().to_owned());
+            }
+        }
+    }
+    e.store.commit().unwrap();
+    assert_eq!(e.store.span_count(), 18 + 4 + 22 + 15);
+    let found = |service: &'static str, word: &'static str| {
+        let (e, names) = (&e, &names);
+        async move {
+            let (status, r) = e.post("/v1/search", json!({"filter": {"text": {"words": word}, "service": service}, "limit": 100})).await;
+            assert_eq!(status, StatusCode::OK, "{r}");
+            let mut got: Vec<&str> = r["spans"].as_array().unwrap().iter().map(|s| names[s["spanId"].as_str().unwrap()].as_str()).collect();
+            got.sort();
+            got
+        }
+    };
+    let (llm, tool, agent) = ("claude_code.llm_request", "claude_code.tool", "claude_code.interaction");
+    assert_eq!(found("claude-code", "zorblax").await, [agent, agent, llm]);
+    assert_eq!(found("claude-code", "frobnitz").await, [llm]);
+    assert_eq!(found("claude-code", "quaxle").await, [llm, tool, tool]);
+    let agent = "invoke_agent zorblax_agent";
+    assert_eq!(found("pyd-demo", "zorblax").await, ["chat test", "chat test", agent]);
+    assert_eq!(found("pyd-demo", "frobnitz").await, ["chat test", agent]);
+    assert_eq!(found("pyd-demo", "quaxle").await, ["chat test", "execute_tool lookup_part", agent]);
+    let (chat, complete, query, synth) = ("FixedLLM.chat", "FixedLLM.complete", "RetrieverQueryEngine.query", "CompactAndRefine.synthesize");
+    assert_eq!(found("llama-demo", "zorblax").await, [synth, chat, complete, complete, query, "VectorIndexRetriever.retrieve"]);
+    assert_eq!(found("llama-demo", "frobnitz").await, [synth, chat, complete, complete, "FixedLLM.predict", query]);
+    assert_eq!(found("llama-demo", "quaxle").await, [complete]);
+    let (step, chat, agent, generation) = ("agent_step parcel-agent", "chat mock-model-id", "invoke_agent parcel-agent", "model_generation mock-model-id");
+    let (compat, files) = ("processor_run Provider History Compat", "processor_run Unsupported File Handler");
+    assert_eq!(found("fw-test2", "zorblax").await, [step, step, chat, chat, agent, generation, compat, compat, files, files]);
+    assert_eq!(found("fw-test2", "frobnitz").await, [step, chat, agent, "model_chunk parcel-agent", generation]);
+    assert_eq!(found("fw-test2", "quaxle").await, ["execute_tool lookupPart", compat, files]);
+    e.finish();
+}
