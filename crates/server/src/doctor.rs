@@ -393,7 +393,12 @@ impl Doctor<'_> {
 /// The request that deletes the test trace, and the same as a curl command.
 fn delete(o: &Options, trace_id: &str) -> Value {
     let body = json!({"traceIds": [trace_id]});
-    let mut curl = "curl -s".to_owned();
+    // `-sS`: quiet, but an error shows. A local server: `--noproxy '*'`, as the doctor itself takes no proxy there;
+    // curl reads `http_proxy` also for a local address, and the delete failed with no word (re-check, F1).
+    let mut curl = "curl -sS".to_owned();
+    if loopback(&o.url) {
+        curl.push_str(" --noproxy '*'");
+    }
     if let Some(ca) = &o.ca {
         curl.push_str(&format!(" --cacert {}", quote(&ca.display().to_string())));
     }
@@ -699,7 +704,7 @@ mod tests {
             let printed = String::from_utf8_lossy(&out.stdout);
             assert!(out.status.success(), "{shell}: {curl}: {}", String::from_utf8_lossy(&out.stderr));
             let words: Vec<&str> = printed.lines().collect();
-            assert_eq!(words[..4], ["-s", "--cacert", "my ca.pem", "http://[::1]:4318/v1/traces/delete"], "{shell}");
+            assert_eq!(words[..6], ["-sS", "--noproxy", "*", "--cacert", "my ca.pem", "http://[::1]:4318/v1/traces/delete"], "{shell}");
             assert!(words.contains(&"x-magpie-tenant: acme") && words.last() == Some(&r#"{"traceIds":["0af7651916cd43dd8448eb211c80319c"]}"#), "{shell}: {words:?}");
         }
     }

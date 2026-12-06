@@ -197,7 +197,7 @@ PASS  send     1 test span taken over OTLP/HTTP (protobuf): trace b564193805658d
 PASS  query    the test span is found by its word, 0.6 s after it was sent
 All 5 checks passed.
 The test span stays in the store (trace b564193805658d50496957d2c43bc3f0, service magpie-doctor). To delete it:
-  curl -s 'http://127.0.0.1:4318/v1/traces/delete' -H 'content-type: application/json' -d '{"traceIds":["b564193805658d50496957d2c43bc3f0"]}'
+  curl -sS --noproxy '*' 'http://127.0.0.1:4318/v1/traces/delete' -H 'content-type: application/json' -d '{"traceIds":["b564193805658d50496957d2c43bc3f0"]}'
 ```
 
 | check | passes when |
