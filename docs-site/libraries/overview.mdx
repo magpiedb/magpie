@@ -23,7 +23,7 @@ cargo add magpiedb
 |---|---|---|---|
 | Prebuilt binary | macOS arm64 and x64; Linux x64 and arm64 with glibc 2.17 or newer | macOS arm64 and x64; Linux x64 and arm64 (manylinux) | Cargo compiles the crate |
 | Other systems | Windows and Linux with musl (Alpine): build from source | pip builds the source package, which needs Rust (stable) | |
-| Runtime | Node 18 or newer | CPython 3.9 or newer (one abi3 wheel); no wheel for the free-threaded build | Rust (stable) |
+| Runtime | Node 18 or newer | CPython 3.9 or newer (one abi3 wheel); no wheel for the free-threaded build | Rust 1.89 or newer |
 
 <Accordion title="Build from source">
   `REPO` is the folder of a clone of [the repo](https://github.com/magpiedb/magpie). You need Rust (stable); for Node.js also Node 24, for Python also [`uv`](https://docs.astral.sh/uv/).
@@ -134,7 +134,7 @@ Node.js takes an options object, Python takes keyword arguments, Rust takes the 
 | `retentionMs` | `retention_ms` (Rust: `retention`) | not set: keep all | Keep spans this long. See [retention](/libraries/delete-maintenance#drop-old-spans). |
 | `prices` | `prices` | not set | A price table: see [cost](/libraries/write-spans#compute-cost-from-a-price-table). |
 | `mask` | `mask` | not set | A mask policy: see [masking](/libraries/write-spans#mask-private-data). |
-| `compression` | `compression` | `{ zstd: 9 }` | `'lz4'` or `{ zstd: level }`, level 1 to 22. For the files this writer writes; old files stay readable. |
+| `compression` | `compression` | `{ zstd: 9 }` | `'lz4'` or `{ zstd: level }`, level 1 to 22 (another number is not refused). For the files this writer writes; old files stay readable. |
 | `docstoreBlockBytes` | `docstore_block_bytes` | 1048576 | Stored spans are compressed in blocks of about this size. A bigger block makes the store smaller; a read of one span decompresses its whole block. |
 | `pieces` | `pieces` | `false` | Keep a repeated piece (about 1 KB) of a long text once, when an earlier span of the same trace and hour has it. A store opens with either value. |
 | `maxQueuedBytes` | `max_queued_bytes` | 256 MiB | `write` waits when this many bytes are accepted but not yet indexed. |
@@ -155,7 +155,7 @@ In Rust, `durability` is `Durability::None`, `Os` or `Disk`, and `compression` i
 | With async code | `await` each call | No asyncio API: use `await asyncio.to_thread(store.search, query)` | |
 | Names | camelCase: `findTraces`, `traceId` | snake_case methods, camelCase keys: `find_traces`, `"traceId"` | snake_case: `find_traces`, `trace_id` |
 | JSON values | `true`, `null` | `True`, `None` | typed structs, `Option` |
-| Types | `index.d.ts` | `magpiedb/__init__.pyi` | `cargo doc -p magpiedb --open` |
+| Types | `index.d.ts` | `magpiedb/__init__.pyi` | [docs.rs/magpiedb](https://docs.rs/magpiedb), or `cargo doc -p magpiedb --open` in your project |
 
 ## What each language has
 

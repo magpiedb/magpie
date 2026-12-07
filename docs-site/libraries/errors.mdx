@@ -21,6 +21,8 @@ except MagpieError as err:
     print(err)  # span 0: unknown field `inputToken`, expected one of ...
 ```
 ```rust Rust
+use magpiedb::Span;
+
 match store.write(vec![Span::new("t1", "s1", "agent_run", 1_764_547_200_000)]) {
     Ok(n) => println!("{n} spans written"),
     Err(e) if e.disk_full() => eprintln!("no room on the disk: {e}"),
@@ -35,7 +37,7 @@ The examples use an open `store` ([open a store](/libraries/overview#open-a-stor
 
 | | Node.js | Python | Rust |
 |---|---|---|---|
-| An error of the engine (bad input, a closed or read-only store, a failed disk write) | The Promise rejects with an `Error` that has the engine's message. | `magpiedb.MagpieError`, a subclass of `Exception`, with the engine's message. | `magpiedb::Error`: `InvalidSpan`, `InvalidQuery`, `InvalidMask`, `ReadOnly`, `Io` or `Index`. |
+| An error of the engine (bad input, a closed or read-only store, a failed disk write) | The Promise rejects with an `Error` that has the engine's message. | `magpiedb.MagpieError`, a subclass of `Exception`, with the engine's message. | `magpiedb::Error`: `InvalidSpan` (also for a bad score), `InvalidQuery`, `InvalidMask`, `ReadOnly`, `Io` or `Index`. |
 | A value that JSON cannot hold | `NaN` becomes `null`, so it means "not set". | Raised before the engine sees the call: `ValueError` for NaN and infinity, `TypeError` for an object such as a `datetime`. | The types of the structs. |
 | A call after `close` | Rejected. | `MagpieError`. | `close` takes the store. |
 | A full disk | The message starts with `io: DISK_FULL:`. | The message starts with `io: DISK_FULL:`. | `err.disk_full()` is `true`. |

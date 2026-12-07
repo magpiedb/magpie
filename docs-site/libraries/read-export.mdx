@@ -50,7 +50,7 @@ with open("spans.ndjson", "w") as f:
 ```
 ```rust Rust
 use std::io::Write;
-use magpiedb::ExportQuery;
+use magpiedb::{ExportQuery, Filter};
 
 let mut file = std::fs::File::create("spans.ndjson")?;
 for chunk in store.export(&ExportQuery { filter: Filter { from: Some(1_764_547_200_000), ..Default::default() } })? {
@@ -69,6 +69,8 @@ for chunk in store.export(&ExportQuery { filter: Filter { from: Some(1_764_547_2
 
 ## Load an export into another store
 
+`target` is a second store, open for writing in another folder.
+
 <CodeGroup>
 ```js Node.js
 for await (const chunk of store.export()) {
@@ -85,6 +87,8 @@ target.commit()
 ```
 ```rust Rust
 // needs serde_json in your Cargo.toml
+use magpiedb::{ExportQuery, Span};
+
 for chunk in store.export(&ExportQuery::default())? {
     let spans: Vec<Span> = chunk?.lines().map(serde_json::from_str).collect::<Result<_, _>>()?;
     target.write(spans)?;
@@ -92,8 +96,6 @@ for chunk in store.export(&ExportQuery::default())? {
 target.commit()?;
 ```
 </CodeGroup>
-
-`target` is a second store, open for writing in another folder.
 
 ## Export scores
 

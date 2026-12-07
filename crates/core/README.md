@@ -6,7 +6,7 @@ The engine of Magpie: an embedded store for AI-agent traces. One engine does thr
 2. Whole-trace queries: "runs where a tool failed AND the agent was asked about refunds".
 3. Sums: tokens, cost and counts per model, user or day.
 
-It runs inside your process, like SQLite. A store is one folder of files that do not change after they are written. One process writes a store; other processes can open it read-only.
+It runs inside your process, like SQLite. It needs Rust 1.89 or newer. A store is one folder of files that do not change after they are written. One process writes a store; other processes can open it read-only.
 
 The same engine is in the Node package (`npm install magpiedb`), the Python package (`pip install magpiedb`) and in `magpie-server`, which takes OpenTelemetry traces over OTLP and serves a JSON query API: <https://github.com/magpiedb/magpie>.
 
@@ -20,6 +20,7 @@ fn main() -> Result<(), magpiedb::Error> {
 
     let mut span = Span::new("trace-1", "span-1", "tool_call", 1_700_000_000_000);
     span.input = "look up the refund policy".into();
+    span.error = Some("timeout".into());
     store.upsert(vec![span])?;          // write again when the span ends: it replaces this version
     store.commit()?;                     // or wait: the store commits on a timer
 
