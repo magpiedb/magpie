@@ -29,7 +29,7 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 | **`--auth trusted-header`** | It trusts the `x-magpie-tenant` header. Use it only behind a proxy that authenticates the caller. |
 | **API keys** | Stored as hashes in the key file. The key itself is shown once, by `keygen`. |
 | **No encryption on disk** | The store is not encrypted on disk. Use an encrypted disk or bucket if you need that. |
-| **Prompts and replies** | Stored as they arrive, unless a mask policy (`--mask`, off by default) replaces private data first ([Server reference, "Masking"](/reference/server)). |
+| **Prompts and replies** | Stored as they arrive, unless a mask policy (`--mask`, off by default) replaces private data first ([Masking](/operations/masking)). |
 | **The store folder** | A store is one folder. Anyone who can read the folder can read all of its data. |
 | **The viewer** | A read-only web viewer at `/` on the HTTP port (`--no-ui` turns it off). Its files are public and hold no data; the API it calls keeps the same keys. More below. |
 
@@ -72,7 +72,7 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 - With TLS, a server certificate that is not valid now stops the start. Another certificate of the file only warns.
 - A certificate that ends within 30 days gets a warning.
 - Failed handshakes are logged: at most one line a minute per port, no client address.
-- So an expired certificate is not a silent loss of every span (D-ur-5).
+- So an expired certificate is not a silent loss of every span.
 </Accordion>
 <Accordion title="What is not bounded yet">
 - Queries, deletes and purges take no place, and queries have no work budget.
@@ -84,7 +84,7 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 
 ## Versions
 
-Fixes go to `main`. Every release, with its notes: [github.com/magpiedb/magpie/releases](https://github.com/magpiedb/magpie/releases).
+The first release, 0.1.0, came out on 2026-12-06. A fix goes to `main` and comes out in the next release. A bad release is yanked on crates.io and PyPI, deprecated on npm, and its release notes say so at the top. Every release, with its notes: [github.com/magpiedb/magpie/releases](https://github.com/magpiedb/magpie/releases).
 
 ## Next steps
 

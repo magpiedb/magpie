@@ -37,7 +37,7 @@ fn main() -> Result<(), magpiedb::Error> {
 
 ## Status
 
-Version 0.1: the first release. The file format of a store has a compatibility number; a build refuses a store of another number before it changes a byte. Limits and measurements: `docs/FINDINGS.md` in the repository.
+Version 0.1: the first release. The file format of a store has a compatibility number; a build refuses a store of another number before it changes a byte. Limits: [docs.magpiedb.com/limits](https://docs.magpiedb.com/limits). Measurements: [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md).
 
 ## License
 

@@ -7,7 +7,7 @@ python3 -m venv .venv && source .venv/bin/activate   # a virtual environment
 pip install magpiedb
 ```
 
-The import name is `magpiedb` too (the name `magpie` is taken on PyPI by another project). There are wheels for macOS arm64 and x64 and for Linux x64 and arm64 (manylinux). On another system pip builds the package from its source package, which needs Rust (stable).
+The import name is `magpiedb` too (the name `magpie` is taken on PyPI by another project). There are wheels for macOS arm64 and x64 and for Linux x64 and arm64 (manylinux). On another system pip builds the package from its source package, which needs Rust (stable): install Rust first. Without it, pip stops with `metadata-generation-failed` (seen on Alpine).
 
 ## Example
 
@@ -43,37 +43,38 @@ uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.
 
 Every call blocks until the engine is done, and releases the GIL while the engine works: other Python threads run, and calls from many threads run at the same time. For asyncio, use `await asyncio.to_thread(store.search, query)`. Types for every call and every key are in `magpiedb/__init__.pyi` of the installed package.
 
-| call | returns | benchmark query (bench/SPEC.md) |
-|---|---|---|
-| `Store.open(path, **options)` (same as `Store(path, **options)`) | `Store` | |
-| `write(spans)` | count written. Does not look for an older version. | |
-| `upsert(spans)` | count. Replaces the span with the same `traceId` + `spanId`. | |
-| | The depth rule, for the spans of `write` and `upsert` and for the filter of every query and delete. A span has at most 64 levels, a filter at most 32. In `attributes` and `events` of a span, a list or an object is one level, and what is in it is one level deeper. In a filter, of a query or of a delete, each `and`, `or`, `not` and each span condition of a trace filter (`root`, `anySpan`) is one level deeper than the filter it is in, and a list or an object in a value of `attributes` counts on from there. A deeper span or filter is refused. | |
-| `write_scores(scores)` | count. Replaces the score with the same target (trace, span or session), name, source, author and eval id. | |
-| `delete_trace(trace_id)` | `None` | |
-| `drop_before(cutoff_ms)` | `{cutoff, spansDropped, tracesDropped, tracesCut, segmentsRemoved}`. Retention: removes every span that started before the cutoff, and commits. See below. | |
-| `delete_traces(what)` | `{tracesDeleted, spansDeleted, scoresDeleted, segmentsTouched, segmentsWithDeleted}`. Deletes whole traces for privacy, and commits. `what` is `{"userId"}`, `{"sessionId"}`, `{"traceIds"}` or `{"filter"}`. See below. | |
-| `delete_user(user_id)`, `delete_session(session_id)` | the same answer: `delete_traces({"userId": ...})`, `delete_traces({"sessionId": ...})` | |
-| `purge_deleted()` | `{segmentsRewritten, docsRewritten, docsRemoved, segmentsWithDeleted, bytesBefore, bytesAfter}`. Takes the bytes of deleted data off the disk. See below. | |
-| `commit()` | operation stamp. Writes become searchable. | |
-| `search({"filter", "sort", "limit", "cursor", "previewChars"})` | `[{traceId, spanId, startedAt}]` | Q2 |
-| `search_page({"filter", "sort", "limit", "cursor", "previewChars"})` | `{spans, nextCursor}` | |
-| `count(filter=None)` | number of spans | Q1, Q3, Q8 |
-| `get_trace(trace_id)` | every span, every key | Q4 |
-| `get_scores(trace_id)` | every score of the trace | |
-| `get_session_scores(session_id)` | every score on the session itself | |
-| `aggregate_scores({"score", "traces", "groupBy", "thenBy", "percentiles", "sort", "limit"})` | `[{key, key2, count, avg, percentiles, labels}]`: sums of the scores with one name | Q16b |
-| `trace_spans({"traceId", "limit", "cursor"})` | `{count, spans: [lightSpan], nextCursor}`: the spans of a trace without their text, oldest first | |
-| `get_span({"traceId", "spanId"})` | one span with every key, or `None` | |
-| `export({"filter"})` | an iterator of `str`: JSON Lines, one span per line, oldest first | |
-| `export_scores({"from", "to"})` | an iterator of `str`: JSON Lines, one score per line | |
-| `find_traces({"filter", "root", "anySpan", "anyScore", "sort", "limit", "cursor", "previewChars"})` | `{count, traces: [summary], nextCursor}` | Q5, Q7, Q17 |
-| `aggregate({"filter", "groupBy", "thenBy", "metrics", "percentiles", "sort", "limit"})` | `[{key, key2, count, sums, percentiles}]` | Q6, Q14, Q18, Q19, Q21 |
-| `find_sessions({"filter", "sort", "limit", "cursor"})` | `{count, sessions: [session], nextCursor}`, newest first | Q13 |
-| `get_session(session_id)` | `{session, traces: [summary]}` (traces oldest first), or `None` | |
-| `span_count()`, `trace_count()`, `segment_count()`, `disk_bytes()` | int | |
-| `refresh()` | Read-only stores: pick up new commits now (they also do it on their own). | |
-| `close()` | Commits, waits for merges, frees the folder for another writer. A `with` block calls it. | |
+| call | returns |
+|---|---|
+| `Store.open(path, **options)` (same as `Store(path, **options)`) | `Store` |
+| `write(spans)` | count written. Does not look for an older version. |
+| `upsert(spans)` | count. Replaces the span with the same `traceId` + `spanId`. |
+| | The depth rule, for the spans of `write` and `upsert` and for the filter of every query and delete. A span has at most 64 levels, a filter at most 32. In `attributes` and `events` of a span, a list or an object is one level, and what is in it is one level deeper. In a filter, of a query or of a delete, each `and`, `or`, `not` and each span condition of a trace filter (`root`, `anySpan`) is one level deeper than the filter it is in, and a list or an object in a value of `attributes` counts on from there. A deeper span or filter is refused. |
+| `write_scores(scores)` | count. Replaces the score with the same target (trace, span or session), name, source, author and eval id. |
+| `delete_trace(trace_id)` | `None` |
+| `drop_before(cutoff_ms)` | `{cutoff, spansDropped, tracesDropped, tracesCut, segmentsRemoved}`. Retention: removes every span that started before the cutoff, and commits. See below. |
+| `delete_traces(what)` | `{tracesDeleted, spansDeleted, scoresDeleted, segmentsTouched, segmentsWithDeleted}`. Deletes whole traces for privacy, and commits. `what` is `{"userId"}`, `{"sessionId"}`, `{"traceIds"}` or `{"filter"}`. See below. |
+| `delete_user(user_id)`, `delete_session(session_id)` | the same answer: `delete_traces({"userId": ...})`, `delete_traces({"sessionId": ...})` |
+| `purge_deleted()` | `{segmentsRewritten, docsRewritten, docsRemoved, segmentsWithDeleted, bytesBefore, bytesAfter}`. Takes the bytes of deleted data off the disk. See below. |
+| `commit()` | operation stamp. Writes become searchable. |
+| `search({"filter", "sort", "limit", "cursor", "previewChars"})` | `[{traceId, spanId, startedAt}]` |
+| `search_page({"filter", "sort", "limit", "cursor", "previewChars"})` | `{spans, nextCursor}` |
+| `count(filter=None)` | number of spans |
+| `get_trace(trace_id)` | every span, every key |
+| `get_scores(trace_id)` | every score of the trace |
+| `get_session_scores(session_id)` | every score on the session itself |
+| `aggregate_scores({"score", "traces", "groupBy", "thenBy", "percentiles", "sort", "limit"})` | `[{key, key2, count, avg, percentiles, labels}]`: sums of the scores with one name |
+| `trace_spans({"traceId", "limit", "cursor"})` | `{count, spans: [lightSpan], nextCursor}`: the spans of a trace without their text, oldest first |
+| `get_span({"traceId", "spanId"})` | one span with every key, or `None` |
+| `export({"filter"})` | an iterator of `str`: JSON Lines, one span per line, oldest first |
+| `export_scores({"from", "to"})` | an iterator of `str`: JSON Lines, one score per line |
+| `find_traces({"filter", "root", "anySpan", "anyScore", "sort", "limit", "cursor", "previewChars"})` | `{count, traces: [summary], nextCursor}` |
+| `aggregate({"filter", "groupBy", "thenBy", "metrics", "percentiles", "sort", "limit"})` | `[{key, key2, count, sums, percentiles}]` |
+| `find_sessions({"filter", "sort", "limit", "cursor"})` | `{count, sessions: [session], nextCursor}`, newest first |
+| `get_session(session_id)` | `{session, traces: [summary]}` (traces oldest first), or `None` |
+| `span_count()`, `trace_count()`, `segment_count()`, `disk_bytes()` | int |
+| `mask_counts()` | `{rules: [{name, masked}], droppedAttributes}`: what the mask policy replaced since the store opened; `None` with no policy |
+| `refresh()` | Read-only stores: pick up new commits now (they also do it on their own). |
+| `close()` | Commits, waits for merges, frees the folder for another writer. A `with` block calls it. |
 
 Method names are snake_case. The dicts (spans, scores, queries, answers) have the camelCase keys of the `magpiedb` JSON shape (`traceId`, `startedAt`, `inputTokens`, `anySpan`, `hasError`): the same as in the Node package and in the `magpie-server` query API. `testdata/query-examples.json` has examples with their answers, and the Node, server and Python tests all run them. Shapes that are not plain values:
 

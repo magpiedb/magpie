@@ -42,10 +42,11 @@ Run `magpie-server`, send it one trace, and ask questions with `curl`. To keep t
     The store is in the volume `magpie-data`.
   </Tab>
   <Tab title="Build from source">
-    You need stable Rust. Set `REPO` to the folder of the repo, then build the server and put it on your `PATH`. The first build takes some minutes.
+    You need `git` and stable Rust. Get the code of release 0.1.0, then build the server and put it on your `PATH`. The first build takes some minutes.
 
     ```sh
-    export REPO=~/src/magpie                    # the folder of this repo
+    git clone --depth 1 --branch v0.1.0 https://github.com/magpiedb/magpie ~/src/magpie
+    export REPO=~/src/magpie                    # the folder of the repo
     (cd "$REPO" && cargo build --release -p magpie-server)
     export PATH="$REPO/target/release:$PATH"
     mkdir -p ~/magpie-try && cd ~/magpie-try    # any empty folder
@@ -132,7 +133,7 @@ Run `magpie-server`, send it one trace, and ask questions with `curl`. To keep t
   {"count":1,"traces":[{"traceId":"5b8efff798038103d269b633813fc60c","rootSpanId":"eee19b7ec3c1b174","startedAt":1764500000000,"endedAt":1764500002000,"name":"chat gpt-4o","userId":"user-7","sessionId":null,"spanCount":2,"errorCount":1,"inputTokens":120,"outputTokens":40,"costNanos":0}],"nextCursor":null}
   ```
 
-  **Add up numbers.** Tokens per model. The row with `"key": null` is the tool call: it has no model.
+  **Add up numbers.** Tokens per model. The row with `"key": null` is the tool call: it has no model. If you ran `doctor`, its test span is in that row too: `"count":2`.
 
   ```sh
   curl -s localhost:4318/v1/aggregate -d '{"groupBy": {"field": "model"}, "metrics": ["inputTokens", "outputTokens"]}'
@@ -188,7 +189,7 @@ Run `magpie-server`, send it one trace, and ask questions with `curl`. To keep t
     - Every release, with its notes: [github.com/magpiedb/magpie/releases](https://github.com/magpiedb/magpie/releases).
   </Accordion>
   <Accordion title="How this page was checked">
-    Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`). The release archives and the image, built from the repo the way the release builds them, were run on 2026-12-04 and 2026-12-05: macOS arm64, macOS x64 (with Rosetta 2), Linux arm64 (in CentOS 7) and the arm64 image ([`docs/RELEASE.md`](https://github.com/magpiedb/magpie/blob/main/docs/RELEASE.md), "What was checked for `magpie-server`"). Linux x64 and the amd64 image are built only by the release workflow.
+    The steps and the library tabs were run with release 0.1.0 on 2026-12-07 (macOS, Apple silicon), and every answer matched. The release workflow tested each archive of 0.1.0 on its own system (Linux also in CentOS 7), and each image on its own CPU: start, a trace stored and found, the viewer, a restart with the data ([the run](https://github.com/magpiedb/magpie/actions/runs/47653823662)). By hand, Linux x64 and the amd64 image were run only under emulation (Docker on a Mac), not on an x64 machine.
   </Accordion>
 </AccordionGroup>
 
@@ -306,7 +307,7 @@ No server here: your app opens the store folder, like SQLite. One process at a t
   cargo add --quiet magpiedb --path "$REPO/crates/core"
   ```
 
-  The docs of the Rust API: `cargo doc -p magpiedb --open` in the repo.
+  The docs of the Rust API: [docs.rs/magpiedb](https://docs.rs/magpiedb), or `cargo doc -p magpiedb --open` in any project that depends on `magpiedb`.
 </Accordion>
 
 What Magpie cannot do yet: [Limits](/limits). To show it to someone in 10 minutes: [`docs/DEMO.md`](https://github.com/magpiedb/magpie/blob/main/docs/DEMO.md).

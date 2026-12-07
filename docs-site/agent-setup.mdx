@@ -123,7 +123,7 @@ If the checksum check fails, stop and tell the user. Do not run the file.
 If `uname -sm` printed another system (for example Linux on Alpine, or Windows), ask the user if you can build the server from source. That needs `git` and stable Rust, and the first build takes some minutes:
 
 ```sh
-git clone https://github.com/magpiedb/magpie ~/src/magpie && cd ~/src/magpie && \
+git clone --depth 1 --branch v0.1.0 https://github.com/magpiedb/magpie ~/src/magpie && cd ~/src/magpie && \
 cargo build --release -p magpie-server && mkdir -p ~/magpie && cp target/release/magpie-server ~/magpie/magpie-server
 ```
 
@@ -227,12 +227,12 @@ Then tell the user: what you found, the setup you want to use, if it is tested, 
 
 - Install the packages with the package manager that the project uses (`npm`, `pnpm`, `yarn`, `uv`, `poetry`, `pip`).
 - Put the setup code where the app starts, before its first model call.
-- A short script must send its spans before it ends: each setup below says how.
+- A short script must send its spans before it ends: each setup below says how. Without it, a Node script sends no span. Python sends them at a normal exit too, but not when the process is killed.
 - The setups are from the docs of each project (links). Copy them as they are.
 
 ### An app with an OpenTelemetry SDK
 
-Most OpenTelemetry SDKs read these environment variables. No code change is needed:
+Most OpenTelemetry SDKs read these environment variables, with no code change:
 
 ```sh
 # OTLP/HTTP with protobuf (the default of most SDKs) or JSON
@@ -241,13 +241,15 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROT
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 OTEL_EXPORTER_OTLP_PROTOCOL=grpc
 ```
 
+The `grpc` line works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). Every setup below makes an HTTP exporter in its code: with it, use the first line and port 4318, or no span is stored.
+
 Set them in the shell that runs the app, or where the project keeps its settings (ask the user which). Magpie reads the GenAI attribute names of OpenTelemetry (`gen_ai.*`), so the spans of the model calls must have them.
 
 Magpie stores traces only. If the app also sends metrics or logs, the server answers them with `200` and stores nothing. That is not an error: do not report it as one.
 
 ### Vercel AI SDK
 
-From [ai-sdk.dev/docs/ai-sdk-core/telemetry](https://ai-sdk.dev/docs/ai-sdk-core/telemetry). Tested with `ai` 7.0.188, `@ai-sdk/otel` 1.0.188 and `@opentelemetry/sdk-node` 0.302.0. Check the version of `ai` in `package.json`. The code below is for AI SDK 7. With AI SDK 5 or 6 (`ai` before 7 has no `registerTelemetry`): leave out `@ai-sdk/otel` and the `registerTelemetry` line, and pass `experimental_telemetry: { isEnabled: true }` to each `generateText` or `streamText` call. Tested with `ai` 6.0.343 and its `MockLanguageModelV3`: a search for a word of the prompt finds the run, with its tokens. In Next.js, the AI SDK docs use `@vercel/otel` in `instrumentation.ts`.
+From [ai-sdk.dev/docs/ai-sdk-core/telemetry](https://ai-sdk.dev/docs/ai-sdk-core/telemetry). Tested with `ai` 7.0.188, `@ai-sdk/otel` 1.0.188 and `@opentelemetry/sdk-node` 0.302.0. Check the version of `ai` in `package.json`. The code below is for AI SDK 7. With AI SDK 5 or 6 (`ai` before 7 has no `registerTelemetry`): leave out the imports of `registerTelemetry` and `OpenTelemetry` (`@ai-sdk/otel`) and the `registerTelemetry(...)` call, and pass `experimental_telemetry: { isEnabled: true }` to each `generateText` or `streamText` call. Tested with `ai` 6.0.343 and its `MockLanguageModelV3`: a search for a word of the prompt finds the run, with its tokens. In Next.js, the AI SDK docs use `@vercel/otel` in `instrumentation.ts`.
 
 ```js
 // npm install ai @ai-sdk/otel @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
@@ -291,6 +293,8 @@ provider.force_flush()
 
 Before a short script ends, call `wait_for_all_tracers()` and then `provider.force_flush()`, in this order. LangSmith makes the spans in a thread of its own after the run: without the wait, `force_flush()` and then `shutdown()` stored no span in 3 of 3 runs. Import `wait_for_all_tracers` from `langchain_core.tracers.langchain`, as above: `from langsmith import wait_for_all_tracers` fails in `langsmith` 0.16.8.
 
+LangSmith marks the prompt template step as `chat` too, so Magpie stores it as a `model_generation` span with no tokens. A count of model spans is then higher than the model calls; the token sums are right.
+
 ### LlamaIndex (Python)
 
 Through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-llama-index)). Tested with `llama-index-core` 0.14.26, `openinference-instrumentation-llama-index` 4.7.12 and `opentelemetry-sdk` 1.46.1. Use this way. LlamaIndex's own `llama-index-observability-otel` works too, but its spans have no kind, model name or token counts. If the app already uses it, keep it.
@@ -310,6 +314,8 @@ LlamaIndexInstrumentor().instrument(tracer_provider=provider)
 
 Call `provider.shutdown()` before a short script ends.
 
+`predict` and the `complete` call inside it are both stored as `model_generation` spans, and only one of them has the tokens. A count of model spans is then higher than the model calls; the token sums are right.
+
 ### OpenAI Agents SDK (Python)
 
 **Not tested.** Tell the user. Through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai-agents)).
@@ -326,6 +332,8 @@ provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter("http://127.0.0.
 OpenAIAgentsInstrumentor().instrument(tracer_provider=provider)
 # ... then run your agents as usual
 ```
+
+Call `provider.shutdown()` before a short script ends.
 
 ### Mastra
 
@@ -381,7 +389,7 @@ with tracer.start_as_current_span("invoke_agent support") as agent:
 provider.shutdown()  # sends the spans that wait in the batch
 ```
 
-Call `provider.shutdown()` (or `force_flush()`) before a short script ends. Else the last batch is not sent.
+Call `provider.shutdown()` (or `force_flush()`) before a short script ends. Python also sends the last batch at a normal exit, but a killed process loses it.
 
 ## Step 9: Run the app once and find its trace
 
@@ -402,7 +410,7 @@ If the app's trace is not there:
 
 - The process of the app did not get `OTEL_EXPORTER_OTLP_ENDPOINT`. Set it in the same shell or settings that start the app.
 - A short script ended before its spans were sent. Add the shutdown or flush call of its setup.
-- The protocol and the port do not agree: `http/protobuf` goes to port 4318, `grpc` to port 4317.
+- The protocol and the port do not agree: `http/protobuf` goes to port 4318, `grpc` to port 4317. An exporter made in the code (every setup of step 8) sends HTTP: it needs port 4318, also when `OTEL_EXPORTER_OTLP_PROTOCOL` is `grpc`.
 
 If it is still not there, stop and report what you see.
 

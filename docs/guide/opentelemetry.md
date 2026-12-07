@@ -17,7 +17,7 @@ Magpie stores traces only. Metrics and logs sent to the same address (`/v1/metri
 
 ## Point your app at Magpie
 
-Most OpenTelemetry SDKs read these environment variables. No code change is needed:
+Most OpenTelemetry SDKs read these environment variables, with no code change:
 
 ```sh
 # OTLP/HTTP with protobuf (the default of most SDKs); JSON is http/json, which the Python SDK does not have
@@ -25,6 +25,8 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROT
 # or OTLP/gRPC
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 OTEL_EXPORTER_OTLP_PROTOCOL=grpc
 ```
+
+The `grpc` line works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). An exporter made in the code is HTTP in every framework setup of the server README: with it, use the `http/protobuf` line and port 4318, or no span is stored.
 
 With API keys and TLS on the server ([operations.md](operations.md)), add the key and the CA that signed the server's certificate (`%20` is a space):
 

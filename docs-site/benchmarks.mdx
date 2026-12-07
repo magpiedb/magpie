@@ -41,7 +41,7 @@ MB = 10^6 bytes, live files of the store at rest; lower is better. Only an exact
 
 - OpenObserve gives only an estimate of its live size: ~1,589.4 MB on `heavy` and ~398.8 MB on `real-wildchat`, under Magpie's. On `real-wildchat` the bytes its disk really allocated (470.3 MB) are also under Magpie's (523.8 MB): a loss.
 - On `heavy`, ClickHouse has no result with its best settings (it ran out of memory); its older text index variant needs 1,841.1 MB there (Magpie 12% smaller).
-- Stores with no text index can be smaller: DuckDB as a plain table (`duckdb/scan`: 450.4 MB on `small`, 885.8 MB on `heavy`) and ClickHouse with Mastra's table (460.6 MB on `real-wildchat`). They take 0.57 to 16.4 seconds to find a word.
+- Stores with no text index can be smaller: DuckDB as a plain table (`duckdb/scan`: 450.4 MB on `small`, 885.8 MB on `heavy`) and ClickHouse with Mastra's table (460.6 MB on `real-wildchat`). These three take 0.57 to 16.4 seconds to find a word (Q1).
 
 ### Load
 

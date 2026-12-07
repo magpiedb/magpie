@@ -6,13 +6,13 @@ These limits are of release 0.1.0 (2026-12-06), the first release: the server as
 
 ## The store
 
-- **One writer per store.** Only one process may write to a store folder at a time. A second writer is refused; read-only opens are fine. With many app instances, send to one `magpie-server`: it is the one writer. (`crates/core/AGENTS.md`; the server README, "Limits".)
+- **One writer per store.** Only one process may write to a store folder at a time. A second writer is refused; read-only opens are fine. With many app instances, send to one `magpie-server`: it is the one writer. (`crates/core/src/store.rs`, the refusal `another writer has this store open`; the server README, "Limits".)
 - **No replication and no failover.** There is no second live copy that takes over. With `--s3`, read-only servers can answer queries from the bucket, but the writer is one process on one disk. If its disk is lost, the writes after its last upload are lost: about 10 s with the defaults. ([`crates/server/README.md`, "What can be lost"](../../crates/server/README.md#what-can-be-lost).)
 - **Not encrypted on disk.** Anyone who can read the folder can read all of its data. Use an encrypted disk or bucket. ([`SECURITY.md`](../../SECURITY.md).)
 - **No upgrade in place before release 1.** A build opens only a store of its own format version (14 today). A store of another version is refused, and nothing is changed. To move it: export with the old build, import with the new one. ([operations.md, "Upgrades"](operations.md#upgrades-and-the-store-version); `crates/core/src/door.rs`; D250, D251 in `docs/PLAN.md`.)
 - **No backup command.** Export and import, or stop the server and copy the folder; both were run for [operations.md, "Backup"](operations.md#backup). A copy of the folder while a writer runs is not tested.
 - **Threads and memory per open store.** 13 threads and one more for each CPU up to 8 (21 on a machine with 8 or more CPUs, 17 with 4) (before any write and after a commit; `crates/server/tests/threads.rs` measures it) and about 7 MB before any write, 11 to 25 MB after small writes. The system limits the threads: macOS stops a process at 6,144 (`sysctl kern.num_taskthreads`), a container at its pids limit. With tenants the server reads the limit, keeps a reserve (an eighth of the limit, 16 to 512 threads) and does not open a store that has no room for its threads: it closes the store used longest ago first, or answers `503` `THREADS` with `Retry-After: 1` while every open store is in use. On a Mac with 8 or more CPUs that is about 266 open stores. A pids limit of a Kubernetes POD (`podPidsLimit`) is not seen: on cgroup v2 a container sees only its own cgroup, and the limit of the pod is in the cgroup above it. The server then writes no warning and makes no check before an open; it still answers `503` `THREADS` when an open gets no thread, and opens a failed store again. With a limit of the pod, set `--max-open-tenants` by hand: threads of one store x stores + the server's own threads (count 40: 12 or 13 when idle, 33 to 38 under the load of F100; up to 512 more while many requests wait for a store) must stay under the limit. A server with one store (`--dir`) needs no setting. ([operations.md, "Memory and threads"](operations.md#memory-and-threads); `docs/FINDINGS.md` F25, F100.)
-- **New data is searchable after the next commit**: the store commits 0.5 s after the first write that waits, and the commit itself takes time, more on a busy machine. On the test machine, with other builds running, a span sent over OTLP was found 1.1 to 1.2 s after its send (two runs while this guide was tested, 2026-12-04; not a benchmark).
+- **New data is searchable after the next commit**: the store commits 0.5 s after the first write that waits, and the commit itself takes time, more on a busy machine. On the test machine, with other builds running, a span sent over OTLP was found 1.1 to 1.2 s after its send (two runs on 2026-12-04; not a benchmark; the timed test: `crates/server/tests/searchable.rs`).
 
 ## Queries
 
@@ -27,21 +27,21 @@ These limits are of release 0.1.0 (2026-12-06), the first release: the server as
 
 ## Text search
 
-From the rules of the engine; each has a case in [`testdata/query-examples.json`](../../testdata/query-examples.json) (the server, Node and Python tests run them).
+From the rules of the engine. Most have a case in [`testdata/query-examples.json`](../../testdata/query-examples.json) (the server, Node and Python tests run them); the others name their source.
 
-- **`contains` and `prefix` cost more with more different words in the store**, not with more text. A piece of one or two letters matches most words, and is slow.
-- **A `contains` or `prefix` text of several pieces is refused** (`400`) when its pieces match more than 16,384 different words in one part of the store. Make the first or the last piece longer.
+- **`contains` and `prefix` cost more with more different words in the store**, not with more text. A piece of one or two letters matches most words, and is slow. (`docs/FINDINGS.md` F38: counts of the words visited; the times are not measured.)
+- **A `contains` or `prefix` text of several pieces is refused** (`400`) when its pieces match more than 16,384 different words in one part of the store. Make the first or the last piece longer. One piece alone is not refused. (`crates/core/tests/limit.rs`; `docs/FINDINGS.md` F38.)
 - **A word of 256 bytes or more** (a long base64 run, for example) is kept in the stored text, but it is not in the index: no text search finds it. Words up to 255 bytes (hashes, ids) are found. A search of only such long words gets `400` (`text has no searchable words`). (`crates/core/src/tokenizer.rs`, `MAX_WORD_BYTES`.)
 - **A phrase of 4,096 positions or more is refused** (a position is a word, or a word too long to index between two words). So is a phrase with 64 or more words too long to index in a row between two of its words.
 - **Signs and spaces are not in the index.** So `contains` is not a byte-for-byte `LIKE`: `a-b`, `a b` and `a,b` are the same.
 - **`text` does not look in error messages**, and `errorText` looks only there. **Attribute values have no text search**: an attribute filter is an exact match of a whole value.
 - **Languages with no spaces** (Thai, Lao, Khmer, Burmese) **and Korean** (it joins endings to words) are found by pairs of characters, so a word of one character is found by `contains` only: `{"words": "반"}` gives 0. Chinese and Japanese are found too. 16 languages have a test sentence (`docs/FINDINGS.md` F30).
 - **No ranking by relevance.** Lists come by time (newest or oldest first), not by a score of how well a text matches. (The store keeps no field norms, since format 12: D210 in `docs/PLAN.md`.)
-- **No search by meaning** (embeddings, vectors). Text search is by words.
+- **No search by meaning** (embeddings, vectors). Text search is by words. (`crates/core/src/query.rs`, the type `Text`: `words`, `phrase`, `contains`, `prefix`.)
 
 ## Server
 
-- **Not every release build is run here.** The archives and the image were run on macOS arm64, macOS x64 (with Rosetta 2), Linux arm64 and the arm64 image. Linux x64 and the amd64 image are built only by the release workflow. The Compose file was run on 2026-12-06 with the image 0.1.0. The Kubernetes file was run on 2026-12-07 on k3s v1.31 (one node, in Docker), not on a cloud cluster; its volume was writable by all, so `fsGroup` was not tested. ([`docs/RELEASE.md`](../RELEASE.md), "What was checked for `magpie-server`"; [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).)
+- **x64 builds are tested on x64 only by the release workflow.** The workflow tested each 0.1.0 archive on its own system (Linux also in CentOS 7), and each image on its own CPU: start, a trace stored and found, the viewer, a restart with the data (`.github/workflows/server-release.yml`; [its run for 0.1.0](https://github.com/magpiedb/magpie/actions/runs/47653823662)). By hand, Linux x64 and the amd64 image were run only under emulation, and macOS x64 only with Rosetta 2. The Compose file was run on 2026-12-06 with the image 0.1.0. The Kubernetes file was run on 2026-12-07 on k3s v1.31 (one node, in Docker), not on a cloud cluster; its volume was writable by all, so `fsGroup` was not tested. ([`docs/RELEASE.md`](../RELEASE.md), "What was checked for `magpie-server`"; [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).)
 - **Speed of the server is not measured.** The numbers in the root `README.md` are of the engine (`bench/`), not of the HTTP or gRPC path. ([`crates/server/README.md`, "Limits"](../../crates/server/README.md#limits).)
 - **No rate limit.** API keys have no expiry date and no limits per key. ([`crates/server/README.md`, "Limits"](../../crates/server/README.md#limits).)
 - **No client certificates (mTLS)**, and a new TLS certificate needs a restart. ([`crates/server/README.md`, "TLS"](../../crates/server/README.md#tls).)
@@ -73,7 +73,7 @@ From the rules of the engine; each has a case in [`testdata/query-examples.json`
 ## Libraries (Rust, Node, Python)
 
 - **Prebuilt for four platforms:** macOS arm64 and x64, Linux x64 and arm64 (glibc 2.17 or newer). Node: Windows and Linux with musl (Alpine) have no prebuilt binary; build from the repo. Python: on another system pip builds the package from its source package, which needs Rust (stable). ([`bindings/node/README.md`](../../bindings/node/README.md), [`bindings/python/README.md`](../../bindings/python/README.md).)
-- **Platforms.** CI runs on Linux (Ubuntu) for pushes to `main` and for pull requests, and on macOS only when it is started by hand (`.github/workflows/ci.yml`); every change is tested on a Mac before it is merged (`AGENTS.md`). Windows is not tested.
+- **Platforms.** CI runs on Linux (Ubuntu) for pushes to `main` and for pull requests, and on macOS only when it is started by hand (`.github/workflows/ci.yml`). Windows is not tested.
 - **Python:** no asyncio API (use `asyncio.to_thread`), and no wheel for the free-threaded Python build. ([`bindings/python/README.md`](../../bindings/python/README.md), "Rules and limits".)
 - **Mastra:** no store adapter for Mastra is published. Use OpenTelemetry from Mastra ([opentelemetry.md](opentelemetry.md)).
 

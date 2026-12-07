@@ -3,19 +3,19 @@ title: "Limits"
 description: "What Magpie does not do today, and where it is weak. Each line names its source."
 ---
 
-These limits are of release 0.1.0 (2026-12-06). Each row names its source: a file in this repo, a test or a measurement. "Not measured" means nobody measured it yet.
+These limits are of release 0.1.0 (2026-12-06). Each row names its source: a file in this repo, a test or a measurement. "Not measured" means nobody measured it yet. A decision (D107) is in [`docs/PLAN.md`](https://github.com/magpiedb/magpie/blob/main/docs/PLAN.md), a measurement (F25) in [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md).
 
 ## The store
 
 | Limit | What to know | Source |
 |---|---|---|
-| **One writer per store** | Only one process may write to a store folder at a time. A second writer is refused; read-only opens are fine. With many app instances, send to one `magpie-server`: it is the one writer. | `crates/core/AGENTS.md`; the server README, "Limits" |
+| **One writer per store** | Only one process may write to a store folder at a time. A second writer is refused; read-only opens are fine. With many app instances, send to one `magpie-server`: it is the one writer. | `crates/core/src/store.rs` (the refusal: `another writer has this store open`); the server README, "Limits" |
 | **No replication and no failover** | No second live copy takes over. With `--s3`, read-only servers can answer queries from the bucket, but the writer is one process on one disk. If its disk is lost, the writes after its last upload are lost: about 10 s with the defaults. | [`crates/server/README.md`, "What can be lost"](/reference/server-s3#what-can-be-lost) |
 | **Not encrypted on disk** | Anyone who can read the folder can read all of its data. Use an encrypted disk or bucket. | [`SECURITY.md`](/security) |
 | **No upgrade in place before release 1** | A build opens only a store of its own format version (14 today). A store of another version is refused, and nothing is changed. To move it: export with the old build, import with the new one. | [Operations, "Upgrades"](/operations/durability-upgrades#upgrades-and-the-store-version); `crates/core/src/door.rs`; D250, D251 in `docs/PLAN.md` |
 | **No backup command** | Export and import, or stop the server and copy the folder; both were run for [Operations, "Backup"](/operations/backup-import#backup). A copy of the folder while a writer runs is not tested. | The same page |
 | **Threads and memory per open store** | 13 threads and one more for each CPU up to 8. About 7 MB before any write, 11 to 25 MB after small writes. Tenants under a pod limit need a setting (below). | [Operations, "Memory and threads"](/operations/errors-memory#memory-and-threads); `docs/FINDINGS.md` F25, F100 |
-| **New data is searchable after the next commit** | The store commits 0.5 s after the first write that waits, and the commit itself takes time, more on a busy machine. A span sent over OTLP was found 1.1 to 1.2 s after its send. | Two runs while this guide was tested, 2026-12-04, on the test machine with other builds running; not a benchmark |
+| **New data is searchable after the next commit** | The store commits 0.5 s after the first write that waits, and the commit itself takes time, more on a busy machine. A span sent over OTLP was found 1.1 to 1.2 s after its send. | Two runs on 2026-12-04, on the test machine with other builds running; not a benchmark. The timed test: `crates/server/tests/searchable.rs` |
 
 <AccordionGroup>
 <Accordion title="Threads per store, and the thread limit of the system">
@@ -42,26 +42,26 @@ These limits are of release 0.1.0 (2026-12-06). Each row names its source: a fil
 
 ## Text search
 
-These limits come from the rules of the engine. Each has a case in [`testdata/query-examples.json`](https://github.com/magpiedb/magpie/blob/main/testdata/query-examples.json) (the server, Node and Python tests run them).
+These limits come from the rules of the engine. "The test file" is [`testdata/query-examples.json`](https://github.com/magpiedb/magpie/blob/main/testdata/query-examples.json): the server, Node and Python tests run its cases. Rules for text: [Find text](/queries/text-search#what-counts-as-a-word).
 
 | Limit | What to know | Source |
 |---|---|---|
-| **`contains` and `prefix` cost more with more different words in the store** | Not with more text. A piece of one or two letters matches most words, and is slow. | The test file |
-| **A `contains` or `prefix` text of several pieces can be refused** | Refused (`400`) when its pieces match more than 16,384 different words in one part of the store. Make the first or the last piece longer. | The test file |
-| **A word of 256 bytes or more is not in the index** | For example, a long base64 run. It is kept in the stored text, but no text search finds it. Words up to 255 bytes (hashes, ids) are found. | `crates/core/src/tokenizer.rs`, `MAX_WORD_BYTES` |
+| **`contains` and `prefix` cost more with more different words in the store** | Not with more text. A piece of one or two letters matches most words, and is slow. | `docs/FINDINGS.md` F38 (counts of the words visited; the times are not measured) |
+| **A `contains` or `prefix` text of several pieces can be refused** | Refused (`400`) when its pieces match more than 16,384 different words in one part of the store. Make the first or the last piece longer. One piece alone is not refused. | `crates/core/tests/limit.rs`; `docs/FINDINGS.md` F38 |
+| **A word of 256 bytes or more is not in the index** | For example, a long base64 run. It is kept in the stored text, but no text search finds it. Words up to 255 bytes (hashes, ids) are found. A search of only such long words gets `400` (`text has no searchable words`). | `crates/core/src/tokenizer.rs`, `MAX_WORD_BYTES`; the test file |
 | **A phrase of 4,096 positions or more is refused** | A position is a word, or a word too long to index between two words. A phrase with 64 or more words too long to index in a row between two of its words is refused too. | The test file |
 | **Signs and spaces are not in the index** | So `contains` is not a byte-for-byte `LIKE`: `a-b`, `a b` and `a,b` are the same. | The test file |
 | **`text` does not look in error messages** | `errorText` looks only there. | The test file |
 | **Attribute values have no text search** | An attribute filter is an exact match of a whole value. | The test file |
-| **Languages with no spaces** | Thai, Lao, Khmer, Burmese and Korean are found by pairs of characters, so a word of one character is found by `contains` only. Chinese and Japanese are found too. 16 languages have a test sentence. | `docs/FINDINGS.md` F30 |
+| **Languages with no spaces, and Korean** | Thai, Lao, Khmer and Burmese have no spaces between words, and Korean joins endings to words. A run of these characters is found by pairs of characters, so a word of one such character is found by `contains` only: `{"words": "반"}` gives 0. Chinese and Japanese are found too. 16 languages have a test sentence. | `docs/FINDINGS.md` F30; the test file |
 | **No ranking by relevance** | Lists come by time (newest or oldest first), not by a score of how well a text matches. The store keeps no field norms (since format 12). | D210 in `docs/PLAN.md` |
-| **No search by meaning** | No embeddings, no vectors. Text search is by words. | The test file |
+| **No search by meaning** | No embeddings, no vectors. Text search is by words. | `crates/core/src/query.rs`, the type `Text`: `words`, `phrase`, `contains`, `prefix` |
 
 ## Server
 
 | Limit | What to know | Source |
 |---|---|---|
-| **Not every release build is run here** | The archives and the image were run on macOS arm64, macOS x64 (with Rosetta 2), Linux arm64 and the arm64 image. Linux x64 and the amd64 image are built only by the release workflow. The Compose file was run on 2026-12-06 with the image 0.1.0; the Kubernetes lines are not run. | [`docs/RELEASE.md`](https://github.com/magpiedb/magpie/blob/main/docs/RELEASE.md), "What was checked for `magpie-server`"; [`crates/server/README.md`, "Docker"](/reference/server#docker) |
+| **x64 builds are tested on x64 only by the release workflow** | The workflow tested each 0.1.0 archive on its own system (Linux also in CentOS 7), and each image on its own CPU: start, a trace stored and found, the viewer, a restart with the data. By hand, Linux x64 and the amd64 image were run only under emulation, and macOS x64 only with Rosetta 2. The Compose file was run on 2026-12-06 with the image 0.1.0, the Kubernetes file on 2026-12-07 on k3s (one node, in Docker). | `.github/workflows/server-release.yml` and [its run for 0.1.0](https://github.com/magpiedb/magpie/actions/runs/47653823662); [`docs/RELEASE.md`](https://github.com/magpiedb/magpie/blob/main/docs/RELEASE.md), "What was checked for `magpie-server`"; [Docker](/operations/docker) |
 | **Speed of the server is not measured** | The numbers in the root `README.md` are of the engine (`bench/`), not of the HTTP or gRPC path. | [`crates/server/README.md`, "Limits"](/reference/server#limits) |
 | **No rate limit** | API keys have no expiry date and no limits per key. | [`crates/server/README.md`, "Limits"](/reference/server#limits) |
 | **No client certificates (mTLS)** | A new TLS certificate needs a restart. | [`crates/server/README.md`, "TLS"](/reference/tenants-and-keys#tls) |
@@ -128,7 +128,7 @@ These limits come from the rules of the engine. Each has a case in [`testdata/qu
 | Limit | What to know | Source |
 |---|---|---|
 | **Prebuilt for four platforms** | macOS arm64 and x64, Linux x64 and arm64 (glibc 2.17 or newer). Node: Windows and Linux with musl (Alpine) have no prebuilt binary; build from the repo. Python: on another system pip builds the package from its source package, which needs Rust (stable). | [`bindings/node/README.md`](https://github.com/magpiedb/magpie/blob/main/bindings/node/README.md), [`bindings/python/README.md`](https://github.com/magpiedb/magpie/blob/main/bindings/python/README.md) |
-| **Platforms** | CI runs on Linux (Ubuntu) for pushes to `main` and for pull requests, and on macOS only when it is started by hand. Every change is tested on a Mac before it is merged. Windows is not tested. | `.github/workflows/ci.yml`; `AGENTS.md` |
+| **Platforms** | CI runs on Linux (Ubuntu) for pushes to `main` and for pull requests, and on macOS only when it is started by hand. Windows is not tested. | `.github/workflows/ci.yml` |
 | **Python: no asyncio API** | Use `asyncio.to_thread`. | [`bindings/python/README.md`](https://github.com/magpiedb/magpie/blob/main/bindings/python/README.md), "Rules and limits" |
 | **Python: no wheel for the free-threaded build** | No wheel for the free-threaded Python build. | The same section |
 | **Mastra: no store adapter** | No store adapter for Mastra is published. Use OpenTelemetry from Mastra ([OpenTelemetry guide](/guides/opentelemetry)). | |

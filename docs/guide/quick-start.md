@@ -51,10 +51,11 @@ The store is in the volume `magpie-data`; the container runs as a user without r
 
 ### Or build it
 
-Set `REPO` to the folder of this repo. Then build the server and put it on your `PATH`:
+You need `git` and stable Rust. Get the code of release 0.1.0, then build the server and put it on your `PATH`:
 
 ```sh
-export REPO=~/src/magpie                    # the folder of this repo
+git clone --depth 1 --branch v0.1.0 https://github.com/magpiedb/magpie ~/src/magpie
+export REPO=~/src/magpie                    # the folder of the repo
 (cd "$REPO" && cargo build --release -p magpie-server)
 export PATH="$REPO/target/release:$PATH"
 mkdir -p ~/magpie-try && cd ~/magpie-try    # any empty folder
