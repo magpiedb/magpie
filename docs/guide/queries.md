@@ -22,11 +22,11 @@ Load it into a new store and start a server on it. You need `jq` here, and `magp
 
 ```sh
 jq -c '.spans[], .scores[]' "$REPO/testdata/query-examples.json" > sample.ndjson
-magpie-server import --dir ./sample --format magpie sample.ndjson > /dev/null 2>&1
+magpie-server import --dir ./sample --format magpie sample.ndjson > /dev/null
 magpie-server --dir ./sample
 ```
 
-Keep the server open. Run the queries below in a second terminal.
+The import prints 3 lines of progress. Keep the server open. Run the queries below in a second terminal. To run the block again, stop the server first: an import needs the store to itself.
 
 ## Routes
 
@@ -122,9 +122,9 @@ curl -s localhost:4318/v1/count -d '{"filter": {"errorText": {"words": "timeout"
 What a word is:
 
 - Letters and digits with no space between them are found together, in their order: `e-mail` is `e` next to `mail`, and `user@example.com` is that address.
-- Thai, Lao, Khmer, Burmese and Korean have no spaces between words. Magpie finds a run of these characters as pairs of characters. Chinese and Japanese are found too.
-- A word of up to 255 bytes (a hash, an id) is found. A word of 256 bytes or more stays in the stored text, but no text search finds it.
-- Limits of `contains` and `prefix` (a short piece is slow; a piece that matches more than 16,384 words in one part of the store is refused): [limits.md](limits.md#text-search).
+- Thai, Lao, Khmer and Burmese have no spaces between words, and Korean joins endings to words. Magpie finds a run of these characters as pairs of characters, so a word of one such character is found by `contains` only: `{"words": "반"}` gives 0. Chinese and Japanese are found too.
+- A word of up to 255 bytes (a hash, an id) is found. A word of 256 bytes or more stays in the stored text, but no text search finds it. A search of only such words gets `400` (`text has no searchable words`).
+- Limits of `contains` and `prefix` (a short piece is slow; a text of several pieces whose pieces match more than 16,384 different words in one part of the store is refused, one piece alone is not): [limits.md](limits.md#text-search).
 
 ## Filter spans
 
@@ -329,7 +329,7 @@ curl -s localhost:4318/v1/traces/find -d '{"limit": 2, "cursor": "eyJsaXN0IjoidH
 
 - A cursor is a place in the sort order, not a saved result. Each page costs about as much as page 1 (there is no offset).
 - While writes go on, a row is never returned twice and never skipped, as long as its sort key does not change. A new row that sorts before the cursor is not returned.
-- A cursor works only with the same list and the same `sort`.
+- A cursor works only with the same list and the same `sort`. A cursor of `GET /v1/traces/:id/spans` does not hold its trace id: give it only with the same trace.
 
 ## Add up numbers
 
@@ -472,6 +472,8 @@ curl -s localhost:4318/v1/scores -H 'content-type: application/json' -d '{"score
 ```json
 {"written":1}
 ```
+
+The score can be read after the next commit, 0.5 s or more later.
 
 The scores of a trace, by time:
 

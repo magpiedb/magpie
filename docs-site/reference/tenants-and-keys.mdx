@@ -21,7 +21,7 @@ With `--tenants-dir`, each tenant has its own store in its own folder. No query 
 | a query of a tenant with no store | `404`, and no folder is made. |
 | open and close | A store opens at its first request and closes after `--tenant-idle-secs` with no request. At `--max-open-tenants`, the store used longest ago closes first. A close commits; with `os` or `disk`, what a failed close did not commit is replayed at the next open. |
 | every store open and in use | `503` with `Retry-After: 1` (OTLP clients retry). Every `503` over HTTP has `Retry-After: 1`. |
-| write buffers | A tenant store gets a 32 MB writer heap and a 32 MB queue (one store alone: 256 MB each), so about 100 to 130 MB at most while it takes writes (`Options::max_queued_bytes`; not measured). |
+| write buffers | A tenant store gets a 32 MB writer heap and a 32 MB queue (one store alone: 256 MB each), so about 100 to 130 MB at most while it takes writes (not measured). |
 | shutdown | Closes every tenant store. A store that could not write is opened once more and closed, so its accepted writes are applied. Exit code 0 when every store closed; a store that did not is named in the log. |
 
 ### Threads
@@ -39,7 +39,7 @@ An open store holds 13 threads and one more for each CPU up to 8: 21 with 8 or m
 
 ## API keys
 
-`--auth keys --keys-file keys.jsonl`. Every request needs a key, except `GET /healthz`.
+`--auth keys --keys-file keys.jsonl`. Every request needs a key, except `GET /healthz` and the files of the viewer (`/`, `/ui/...`), which hold no data.
 
 ```sh
 magpie-server keygen --tenant acme --rights read,write >> keys.jsonl
@@ -57,7 +57,6 @@ The line for the key file goes to stdout, the key to stderr, only this once. The
 | `x-magpie-tenant` not the key's tenant | `403`. A key never reaches more than its own tenant's store. |
 | one store (`--dir`) | Only keys of tenant `default` (or lines with no `tenant`). Keys are optional there. |
 | a wrong method | `405` with `Allow`, before the key is looked at |
-| a new HTTP route | Must be listed with its right in `ROUTES` in `src/auth.rs`. With keys, a route that is not listed gets `500` and does not run. |
 
 ### The key file
 
@@ -82,7 +81,7 @@ JSON, not TOML: the server reads JSON already, and a new key is one line that `>
 
 ## TLS
 
-`--tls-cert cert.pem --tls-key key.pem` turns on TLS on both ports (`src/tls.rs`).
+`--tls-cert cert.pem --tls-key key.pem` turns on TLS on both ports.
 
 | rule | value |
 |---|---|
@@ -106,9 +105,9 @@ JSON, not TOML: the server reads JSON already, and a new key is one line that `>
 | after the end | An error line every hour |
 | a failed handshake | Logged on stderr: the first at once, then at most one line a minute per port with their count and the last reason (`received fatal alert: CertificateExpired`, `UnknownCA`). A connection that closes before its handshake (a TCP health check) is not counted. The client's address is not logged. |
 
-Why TLS in the server and not only a proxy: an API key sent without TLS can be read on the network. One binary with keys and TLS is a complete setup, and rustls, tokio-rustls and ring were in `Cargo.lock` already. A proxy that ends TLS (nginx, Caddy, a cloud load balancer) still works: run the server without `--tls-*` on a private address, and pass the `authorization` header through. For gRPC the proxy must speak HTTP/2 to the server (nginx `grpc_pass grpc://...`).
+Why TLS in the server and not only a proxy: an API key sent without TLS can be read on the network. One binary with keys and TLS is a complete setup. A proxy that ends TLS (nginx, Caddy, a cloud load balancer) still works: run the server without `--tls-*` on a private address, and pass the `authorization` header through. For gRPC the proxy must speak HTTP/2 to the server (nginx `grpc_pass grpc://...`).
 
-Test certificates: `e2e/run.mjs` and `tests/auth.rs` make a test CA and a server certificate for `localhost` and `127.0.0.1` with `openssl`. A rustls client refuses a server certificate that says it is a CA (`CaUsedAsEndEntity`), and `openssl req -x509` makes CA certificates by default. So the tests sign a server certificate with `basicConstraints=CA:FALSE` with their CA.
+A test certificate: `openssl req -x509` makes a CA certificate by default, and a rustls client (`magpie-server doctor` is one) refuses a server certificate that says it is a CA (`CaUsedAsEndEntity`). So make a test CA, and sign with it a server certificate with `basicConstraints=CA:FALSE`, as [Turn on TLS](/operations/keys-tls#turn-on-tls) does.
 
 <Columns cols={2}>
   <Card title="Secure the server" icon="key" href="/operations/keys-tls">

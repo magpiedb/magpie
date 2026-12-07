@@ -28,14 +28,14 @@ curl -s localhost:4318/v1/count -d '{"filter": {"text": "refund"}}'
 | `400` | The request is wrong: an unknown field, a value of the wrong type, a bad filter, a `limit` above 10,000, a filter that is too deep, a score that breaks a rule. |
 | `401` | API keys: no key, an unknown key, or not `Bearer <key>`. The answer has `WWW-Authenticate: Bearer`. |
 | `403` | API keys: the key does not have the right, or `x-magpie-tenant` is not the tenant of the key. Also `CROSS_SITE` (below) and `HOST_NOT_ALLOWED` ([Host names](/reference/server#host-names)). |
-| `404` | No such trace, span or session. A delete for a tenant that has no store. |
+| `404` | No such trace, span or session. A query or a delete for a tenant that has no store yet (`this tenant has no data`). |
 | `405` | The path exists, the method does not. The answer has `Allow`. The server checks this before the key. |
 | `408` | The body did not arrive within `--body-timeout` (60 s). |
 | `413` | Too large: the body (`--max-body-bytes`, 64 MiB), one list (`--max-list-items`, 10,000 items), or the memory of the decode of a write. |
 | `415` | A write without `Content-Type: application/json`. |
 | `429` | `POST /v1/scores` while the server is busy: 16 writes run and 64 wait. The answer has `Retry-After: 1`. |
 | `500` | An error inside the server. |
-| `503` | The store cannot write now (a full disk, a tenant limit, the thread limit). The answer has `Retry-After: 1`. Queries can still answer. |
+| `503` | The store cannot write now (a full disk, a tenant limit, the thread limit). The answer has `Retry-After: 1`. Queries can still answer. In 0.1.0, a score write on a full disk gets `500` instead; this is fixed after 0.1.0. |
 
 What to do for each code, and the gRPC codes: [Errors and memory](/operations/errors-memory).
 
@@ -46,7 +46,7 @@ What to do for each code, and the gRPC codes: [Errors and memory](/operations/er
 | `limit` of a list | default 50, at most 10,000 | `400` |
 | Levels of a filter | 32 | `400` |
 | Levels of a span | 64 | refused |
-| Levels of JSON text | 128 (a `not` is one level, an `and` or an `or` is two) | `400` |
+| Levels of JSON text | 127 (a `not` is one level, an `and` or an `or` is two) | `400` |
 | Request body | 64 MiB (`--max-body-bytes`) | `413` |
 | Items of one JSON array | 10,000 (`--max-list-items`) | `413` |
 | Text search | see [Filters, `text`](/reference/api/filters#text) | `400` |
@@ -58,7 +58,7 @@ All limits of the store and the server: [Limits](/limits).
 
 The text of a client can be private (a prompt, an email). An answer also goes to logs and proxies. So an error never quotes the request: no value, no name, no key of an attribute, no text of a filter, no header.
 
-A `400` gives a fixed reason, the line and column (or the number of the score or span), and what the server expected. For the part it cut out, it gives the first 16 hex characters of its SHA-256 and its length. The hash can confirm a guess of the text. It cannot give the text back.
+A `400` gives a fixed reason, the line and column (or the number of the score or span), and what the server expected. A score that breaks a rule (a boolean of 2) gets the rule only, with no number. For the part it cut out, it gives the first 16 hex characters of its SHA-256 and its length. The hash can confirm a guess of the text. It cannot give the text back.
 
 <Accordion title="Details of the rule">
 - A refused OTLP span is named by its number in the request (`span 0: traceId must be 16 bytes ...`), not by its name.
@@ -76,7 +76,7 @@ A filter has at most 32 levels. A span has at most 64 levels. The server refuses
 - In a filter (of a query or of a delete), each `and`, `or` and `not`, and each span condition of a trace filter (`root`, `anySpan`), is one level deeper than the filter it is in. A list or an object in a value of `attributes` counts on from there.
 - In `attributes` and `events` of a span, a list or an object is one level. What is in it is one level deeper.
 - A too-deep filter gets `400` with the reason. This holds for `/v1/search`, `/v1/count`, `/v1/traces/find`, `/v1/aggregate`, `/v1/scores/aggregate`, `/v1/export` and `/v1/traces/delete`.
-- JSON text deeper than 128 levels gets `400`, with the reason of the JSON reader.
+- JSON text of 128 levels or more gets `400`, with the reason of the JSON reader (`recursion limit exceeded`). 127 levels pass.
 
 ## Why was my request refused as cross-site?
 

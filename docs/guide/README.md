@@ -12,7 +12,7 @@ Read the pages in this order:
 | [operations.md](operations.md) | Run it for a company: API keys, TLS, tenants, retention, deletes, masking, import, backup, S3, durability, upgrades, errors, memory. |
 | [limits.md](limits.md) | What it does not do yet, each with its source. |
 
-How these pages were checked: every command and every answer on them was run on 2026-12-04 on one Mac (macOS, Apple silicon), from the code of `main`. The download, the image and the package installs of quick-start.md were run on 2026-12-06 against the published release 0.1.0. The S3 part ran against a local MinIO, not Amazon S3. A page says where a part was not run.
+How these pages were checked: every command and every answer on them was run on 2026-12-04 on one Mac (macOS, Apple silicon), from the code of `main`. The download, the image and the package installs of quick-start.md were run on 2026-12-06 against the published release 0.1.0. The fixes of the second customer test were checked on 2026-12-07 against the release 0.1.0. The S3 part ran against a local MinIO, not Amazon S3. A page says where a part was not run.
 
 More:
 

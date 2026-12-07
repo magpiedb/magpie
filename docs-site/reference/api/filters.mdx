@@ -3,7 +3,7 @@ title: "Filters"
 description: "Every field of the span filter, the text search, the trace filter and the score filter of the magpie-server query API."
 ---
 
-A filter is JSON. Every field that you set must hold. A filter with no field matches everything. There is no query language as text: a saved view or an alert keeps this JSON.
+A filter is JSON. Every field that you set must hold. A filter with no field matches everything. There is no query language as text: a saved view or an alert keeps this JSON. The answers come from the [sample data](/queries/overview#the-sample-data).
 
 | Filter | Matches | Used by |
 |---|---|---|
@@ -108,7 +108,7 @@ All set fields must hold on one span.
 <AccordionGroup>
   <Accordion title="What text search does not find">
     - It is not a byte-for-byte `LIKE`. Signs and spaces are not in the index, so `a-b`, `a b` and `a,b` are the same.
-    - A word of 256 bytes or more stays in the stored text, but no text search finds it.
+    - A word of 256 bytes or more stays in the stored text, but no text search finds it. A search of only such words gets `400` (`text has no searchable words`).
     - `text` does not search the `error` message: use `errorText`.
   </Accordion>
   <Accordion title="Limits and cost of text search">

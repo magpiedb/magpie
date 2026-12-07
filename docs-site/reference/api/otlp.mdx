@@ -46,6 +46,8 @@ The server writes spans with `upsert`: a batch that arrives twice (a retry) is s
 | `429` | `UNAVAILABLE` | Busy: 16 writes run and 64 wait. With `Retry-After: 1`. | yes |
 | `503` | `UNAVAILABLE` | The store cannot write. On a nearly full disk the text starts with `io: DISK_FULL:`. The export passes when there is room again, with no restart ([A full disk](/operations/disk-full)). | yes |
 
+Over HTTP, an error body (but for `415`) is a `google.rpc.Status`, as `{"code":3,"message":"this API key may not write"}`. Read the HTTP status, not this `code`: in 0.1.0 the `code` is `14` for `429` and `503`, `8` for `413`, and `3` for the other `4xx` codes, also `401` and `403`.
+
 ## Partial success
 
 The server refuses a bad span alone. The answer is `200` with `partialSuccess` (`rejectedSpans`, `errorMessage`), and the other spans are stored.
@@ -86,7 +88,7 @@ Magpie stores traces only. `POST /v1/metrics`, `POST /v1/logs` and the gRPC serv
     The same holds for every JSON the server reads (the query API, `import`), and for the Node and Python packages.
   </Accordion>
   <Accordion title="Very deep values">
-    A span has at most 64 levels ([depth rule](/reference/api/errors#how-deep-can-a-filter-be)). A JSON text deeper than 128 levels gets `400`. An OTLP body cannot bring a span that deep: the OTLP readers stop a deeper value first, also with `400`. Protobuf stops at 100 of its own levels (a list in a list is two). JSON stops at 128 (a list in a list is three). Over gRPC the answer is `INTERNAL`, from the gRPC library, before the server sees the body.
+    A span has at most 64 levels ([depth rule](/reference/api/errors#how-deep-can-a-filter-be)). A JSON text of 128 levels or more gets `400` (`recursion limit exceeded`). An OTLP body cannot bring a span that deep: the OTLP readers stop a deeper value first, also with `400`. Protobuf stops at 100 of its own levels (a list in a list is two). JSON takes at most 127 levels (a list in a list is three). Over gRPC the answer is `INTERNAL`, from the gRPC library, before the server sees the body.
   </Accordion>
 </AccordionGroup>
 

@@ -30,11 +30,11 @@ Load it into a new store and start a server on it. You need `jq`, and `magpie-se
 ```sh
 curl -fsSLo query-examples.json https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/testdata/query-examples.json
 jq -c '.spans[], .scores[]' query-examples.json > sample.ndjson
-magpie-server import --dir ./sample --format magpie sample.ndjson > /dev/null 2>&1
+magpie-server import --dir ./sample --format magpie sample.ndjson > /dev/null
 magpie-server --dir ./sample
 ```
 
-Keep the server open, and run the queries in a second terminal. The sample is [`testdata/query-examples.json`](https://github.com/magpiedb/magpie/blob/main/testdata/query-examples.json): the server, Node and Python tests run every example in it and check each answer. The answers on these pages were checked again on 2026-12-06.
+The import prints 3 lines of progress. Keep the server open, and run the queries in a second terminal. To run the block again, stop the server first: an import needs the store to itself. The sample is [`testdata/query-examples.json`](https://github.com/magpiedb/magpie/blob/main/testdata/query-examples.json): the server, Node and Python tests run every example in it and check each answer. The answers on these pages were checked again on 2026-12-06.
 
 ## What do you want to find?
 

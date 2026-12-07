@@ -132,7 +132,7 @@ Give the trace id and its viewer page (`http://127.0.0.1:4318/#/trace/<traceId>`
 | `400` `{"error": "bad request body: ..."}` | a wrong field or type; the message gives the place and the names it takes |
 | `401` | the server has API keys: send a key (step 0) |
 | `403` | the key has no `read` right |
-| `404` | no trace or span with this id (`{"error":"no spans with this trace id"}` for a trace) |
+| `404` | no trace or span with this id (`{"error":"no spans with this trace id"}` for a trace); or the tenant of the key has no store yet (`{"error":"this tenant has no data"}`) |
 | `curl` exit code 7 | nothing listens at this address |
 
 ## Query reference
@@ -205,7 +205,7 @@ A trace row: `traceId`, `rootSpanId`, `startedAt`, `endedAt`, `name`, `userId`, 
 
 - `sort`: `"newest"` (default) or `"oldest"`.
 - `limit`: default 50, at most 10,000. `"limit": 0` on `/v1/traces/find` gives only the count.
-- `cursor`: the `nextCursor` of the page before, with the same body and the same `sort`. `nextCursor` is `null` on the last page.
+- `cursor`: the `nextCursor` of the page before, with the same body and the same `sort`. `nextCursor` is `null` on the last page. A cursor of `GET /v1/traces/:id/spans` does not hold its trace id: give it only with the same trace.
 
 ### Sums (`/v1/aggregate`)
 

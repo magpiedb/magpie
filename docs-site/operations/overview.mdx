@@ -8,7 +8,7 @@ description: "What to turn on before magpie-server takes traces for a team or fo
 magpie-server --tenants-dir ./tenants --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317
 ```
 
-That is a server for many customers: one store per tenant, API keys, TLS, open to other machines.
+That is a server for many customers: one store per tenant, API keys, TLS, open to other machines. It needs `keys.jsonl`, `cert.pem` and `key.pem` first: [Secure the server](/operations/keys-tls) makes them.
 
 This section is for the person who runs `magpie-server` for a team or for customers. Each page is one task. Its commands were run on 2026-12-04 (macOS, the code of `main`), unless the page says otherwise.
 

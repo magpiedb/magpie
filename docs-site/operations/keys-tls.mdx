@@ -6,21 +6,22 @@ description: "Turn on API keys and TLS for magpie-server, open it to other machi
 
 ```sh
 magpie-server keygen --tenant default --rights read,write >> keys.jsonl 2> key.txt
-KEY=$(tail -n 1 key.txt)
+chmod 600 key.txt   # it holds the key: for you only
 magpie-server --dir ./traces --auth keys --keys-file keys.jsonl
 ```
 
-`keygen` writes the line for the key file to stdout and the key to stderr, only this once. The file holds a SHA-256 of the key, not the key. The key is `mgp_` and 64 hex characters.
+`keygen` writes the line for the key file to stdout and the key to stderr, only this once. The file holds a SHA-256 of the key, not the key. The key is `mgp_` and 64 hex characters. When your app has the key, delete `key.txt`.
 
 <Warning>
-Without keys, the server has no authentication, so it listens on `127.0.0.1` only. Turn on keys and TLS before you open it to other machines.
+Without keys, the server has no authentication, so by default it listens on `127.0.0.1` only. Turn on keys and TLS before you open it to other machines.
 </Warning>
 
 ## Check the key
 
-A request with no key gets `401`. With the key it works:
+Keep the server open. In a second terminal, in the same folder, read the key and send a request without it and with it:
 
 ```sh
+KEY=$(tail -n 1 key.txt)
 curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -d '{}'
 curl -s localhost:4318/v1/count -H "authorization: Bearer $KEY" -d '{}'
 ```
@@ -44,7 +45,7 @@ The key file format and every rule: [API keys](/reference/tenants-and-keys#api-k
 
 ## Turn on TLS
 
-Give the certificate chain (PEM, the server's certificate first) and its private key (PEM). For a test, make a CA and a certificate for `localhost`. The server certificate must not be a CA (`basicConstraints=CA:FALSE`), or TLS clients refuse it:
+Give the certificate chain (PEM, the server's certificate first) and its private key (PEM). For a test, make a CA and a certificate for `localhost`. The server certificate must not be a CA (`basicConstraints=CA:FALSE`): rustls clients, `magpie-server doctor` among them, refuse it (`CaUsedAsEndEntity`):
 
 ```sh
 printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\n' > ext.cnf
@@ -53,8 +54,16 @@ openssl req -newkey rsa:2048 -nodes -keyout key.pem -out server.csr -subj /CN=lo
 openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -set_serial 1 -days 30 -extfile ext.cnf -out cert.pem 2> /dev/null
 ```
 
+Stop the server (Ctrl-C) and start it again with TLS:
+
 ```sh
 magpie-server --dir ./traces --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem
+```
+
+In the second terminal, use `https://` and trust your CA:
+
+```sh
+KEY=$(tail -n 1 key.txt)
 curl -s --cacert ca.pem https://localhost:4318/v1/count -H "authorization: Bearer $KEY" -d '{}'
 ```
 
@@ -62,12 +71,13 @@ curl -s --cacert ca.pem https://localhost:4318/v1/count -H "authorization: Beare
 {"count":0}
 ```
 
-TLS covers both ports: TLS 1.2 and 1.3 (rustls). The HTTP port then speaks HTTPS only. There are no client certificates (mTLS).
+TLS covers both ports: TLS 1.2 and 1.3 (rustls). There are no client certificates (mTLS). The HTTP port then speaks HTTPS only: a plain `http://` request fails (curl: `Received HTTP/0.9 when not allowed`), and the server logs `InvalidContentType`.
 
 | certificate event | what the server does |
 |---|---|
 | start | Prints the end date of its own certificate (the first of the file). |
 | its own certificate not valid now | Does not start (exit code 1). |
+| the key does not match the first certificate (for example, the CA is first in the file) | Does not start: `TLS: keys may not be consistent: KeyMismatch`. |
 | another certificate of the file not valid now | A warning with its place in the file. |
 | it ends within 30 days (for a certificate of under 90 days: within a third of its time) | A warning at start and once a day. |
 | after the end | An error line every hour. |

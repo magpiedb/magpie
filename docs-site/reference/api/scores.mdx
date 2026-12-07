@@ -3,7 +3,7 @@ title: "Scores"
 description: "POST /v1/scores, GET /v1/traces/:id/scores and GET /v1/sessions/:id/scores: write and read eval results and feedback on a trace, a span or a session."
 ---
 
-A score is a number, a yes or no, or a label on one trace, one span or one session. It can come long after the trace: from a person, an LLM judge or a test.
+A score is a number, a yes or no, or a label on one trace, one span or one session. It can come long after the trace: from a person, an LLM judge or a test. The examples use the [sample data](/queries/overview#the-sample-data).
 
 <RequestExample>
 
@@ -35,6 +35,7 @@ curl -s localhost:4318/v1/scores -H 'content-type: application/json' -d '{"score
 
 - A score replaces the score with the same target, name, source, author and eval id.
 - A score that breaks a rule gets `400`, and the server writes nothing of its request.
+- A new score can be read after the next commit, 0.5 s or more after `{"written":1}` ([commits](/reference/server#start-stop-and-commits)).
 - A busy server answers `429` with `Retry-After: 1`.
 
 ## Get the scores of a trace
@@ -73,8 +74,8 @@ Scores on a session are not in `GET /v1/traces/:id/scores`, and not in `anyScore
   `helpfulness`, `hallucination`, ...
 </ResponseField>
 
-<ResponseField name="value" type="number | null">
-  A finite number. A category may have none.
+<ResponseField name="value" type="number">
+  A finite number. A category may have none: it is stored and read back as `0.0`. Use `type` or `label` to tell it apart.
 </ResponseField>
 
 <ResponseField name="type" type="string" default="number">

@@ -14,21 +14,31 @@ To build the same image from the sources (some minutes), run `docker build -t ma
 
 ## Open it to other machines
 
-Add API keys and TLS. Keep the key file and the certificate in a folder of their own, not in `/data`: a new store needs an empty folder. Make the key with the image (`--entrypoint magpie-server`: the image's own flags would go to `keygen` too); the line for the key file goes to the file, the key itself to the terminal:
+Add API keys and TLS. Keep the key file and the certificate in a folder of their own, not in `/data`: a new store needs an empty folder. Make the key with the image (`--entrypoint magpie-server`: the image's own flags would go to `keygen` too); the line for the key file goes to the key file, the key itself to `key.txt`:
 
 ```sh
 mkdir -p magpie-config
-docker run --rm --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 keygen --rights read,write >> magpie-config/keys.jsonl
+docker run --rm --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 keygen --rights read,write >> magpie-config/keys.jsonl 2> key.txt
+chmod 600 key.txt   # it holds the key: for you only
 ```
 
 Put `cert.pem` and `key.pem` in `magpie-config` too ([how to make them](/operations/keys-tls#turn-on-tls)). On Linux, uid 10001 must be able to read the folder: `sudo chown -R 10001:10001 magpie-config`. Then start the server. Arguments after the image name are added to the server's flags:
 
 ```sh
-docker run -p 4318:4318 -p 4317:4317 -v magpie-data:/data -v "$PWD/magpie-config:/config:ro" ghcr.io/magpiedb/magpie-server:0.1.0 \
+docker run --rm --name magpie -p 4318:4318 -p 4317:4317 -v magpie-data:/data -v "$PWD/magpie-config:/config:ro" ghcr.io/magpiedb/magpie-server:0.1.0 \
   --auth keys --keys-file /config/keys.jsonl --tls-cert /config/cert.pem --tls-key /config/key.pem
 ```
 
-Checked on 2026-12-06 with the image 0.1.0 (Docker Desktop on macOS): `curl --cacert ca.pem https://localhost:4318/v1/count` with the key answers `{"count":0}`, and `401` with no key. The same command, `doctor` included, works for every subcommand: `docker run --rm --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 doctor --url ...`.
+Check it from a second terminal, in the folder of `ca.pem` and `key.txt`. `doctor` runs in the network of the container `magpie`: there `localhost` is the server, and the test certificate is for `localhost`:
+
+```sh
+export MAGPIE_KEY=$(tail -n 1 key.txt)
+curl -s --cacert ca.pem https://localhost:4318/v1/count -H "authorization: Bearer $MAGPIE_KEY" -d '{}'; echo
+docker run --rm --network container:magpie -v "$PWD/ca.pem:/w/ca.pem:ro" -w /w -e MAGPIE_KEY --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 \
+  doctor --url https://localhost:4318 --ca ca.pem
+```
+
+It prints `{"count":0}`, then five checks with `PASS`, and the command that deletes the test span of `doctor`. Checked on 2026-12-07 with the image 0.1.0 (Docker Desktop on macOS).
 
 For tenants (`--tenants-dir`) or an S3 reader, which need other flags than `--dir /data`, replace the image's flags and give them all: `docker run ... --entrypoint magpie-server ghcr.io/magpiedb/magpie-server:0.1.0 --tenants-dir /data --auth trusted-header --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317 --allowed-host localhost`. Checked with the image 0.1.0 on 2026-12-06.
 
@@ -54,26 +64,65 @@ services:
 volumes:
   magpie-data:
 ```
+
+`app` is your own app: `docker compose up -d` builds it from the `Dockerfile` of this folder, and stops if there is none. To try Magpie alone: `docker compose up -d magpie`.
   </Tab>
   <Tab title="Kubernetes">
-A Service `magpie` in the namespace `observability`. The probe sends the pod's IP, which passes:
+One pod with a volume on `/data`, and a Service `magpie`, in the namespace `observability`. Save it as `magpie.yaml` and run `kubectl apply -f magpie.yaml`:
 
 ```yaml
-containers:
-  - name: magpie
-    image: ghcr.io/magpiedb/magpie-server:0.1.0
-    args: ["--allowed-host", "magpie", "--allowed-host", "magpie.observability",
-           "--allowed-host", "magpie.observability.svc.cluster.local"]
-    ports: [{containerPort: 4318}, {containerPort: 4317}]
-    readinessProbe:
-      httpGet: {path: /healthz, port: 4318}
+apiVersion: v1
+kind: Namespace
+metadata: {name: observability}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: magpie-data, namespace: observability}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 20Gi}}   # your size
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: magpie, namespace: observability}
+spec:
+  replicas: 1                  # one writer per store
+  strategy: {type: Recreate}   # the old pod closes the store before the new one opens it
+  selector: {matchLabels: {app: magpie}}
+  template:
+    metadata: {labels: {app: magpie}}
+    spec:
+      securityContext: {runAsNonRoot: true, fsGroup: 10001}
+      containers:
+        - name: magpie
+          image: ghcr.io/magpiedb/magpie-server:0.1.0
+          args: ["--allowed-host", "magpie", "--allowed-host", "magpie.observability",
+                 "--allowed-host", "magpie.observability.svc.cluster.local"]
+          ports: [{containerPort: 4318}, {containerPort: 4317}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: 4318}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: magpie-data}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: magpie, namespace: observability}
+spec:
+  selector: {app: magpie}
+  ports:
+    - {name: otlp-http, port: 4318}
+    - {name: otlp-grpc, port: 4317}
 ```
 
-The image gives its user as numbers (uid and gid 10001), so `runAsNonRoot: true` accepts it. Give a new volume `securityContext: {fsGroup: 10001}` in the pod.
+Apps in the cluster send to `http://magpie.observability:4318`. The probe sends the pod's IP, which passes the host check. The image gives its user as numbers (uid and gid 10001), so `runAsNonRoot: true` accepts it, and `fsGroup: 10001` lets it write a new volume.
   </Tab>
 </Tabs>
 
-The Compose file was run on 2026-12-06 with the image 0.1.0 (Docker Desktop on macOS): an app container in the same file reached `magpie` by its service name, and `magpie-server doctor` passed. The Kubernetes lines were not run (no cluster here). The host rule they need is tested on the binary (`tests/hardening.rs`).
+The Compose file was run on 2026-12-06 with the image 0.1.0 (Docker Desktop on macOS): an app container in the same file reached `magpie` by its service name, and `magpie-server doctor` passed.
+
+The Kubernetes file was run on 2026-12-07 on k3s v1.31 (one node, in Docker). `doctor` passed from other pods with each of the three names, and the store stayed after `kubectl rollout restart`. With a rolling update, the new pod stops (`another writer has this store open`): so the file uses `Recreate`. The k3s volumes are writable by all, so this test did not need `fsGroup`.
 
 <Warning>
 On a network that other people reach, use `--auth keys` and TLS, not the host check alone.
@@ -83,10 +132,10 @@ On a network that other people reach, use `--auth keys` and TLS, not the host ch
 
 | setting | why |
 |---|---|
-| a volume on `/data` | The store. A bind mount instead must be writable by uid 10001. |
+| a volume on `/data` | The store. A bind mount instead must be writable by uid 10001; else the start stops with `cannot open store /data: io: Permission denied (os error 13)`. |
 | `--allowed-host <service name>` | With no keys, the service name of the clients. |
 | a pids limit of 4,096 or more | With tenants (100 open stores by default), each open store holds threads. See [Memory and threads](/operations/errors-memory#memory-and-threads). |
-| 1 GB of memory or less | Lower the SDK's batch with `--max-body-bytes` and `--max-mapped-bytes`. See [Memory and threads](/operations/errors-memory#memory-and-threads). |
+| 1 GB of memory or less | Lower the SDK's batch (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, for example 128) together with `--max-body-bytes` and `--max-mapped-bytes`. A body limit below the SDK's batch refuses it with `413`. See [Memory and threads](/operations/errors-memory#memory-and-threads). |
 
 <Columns cols={2}>
   <Card title="Secure the server" icon="key" href="/operations/keys-tls">

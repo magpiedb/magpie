@@ -9,6 +9,8 @@ description: "Every route of magpie-server, the right each route needs, and the 
 curl -s localhost:4318/v1/count -d '{"filter": {"hasError": true}}'
 ```
 
+The answers on the API pages come from the [sample data](/queries/overview#the-sample-data): load it first. The delete, purge and storage answers are those of a fresh sample, before any other write.
+
 ## Routes
 
 | Method | Path | Right | What it does |
@@ -61,7 +63,7 @@ Make keys and set up tenants: [Tenants, API keys and TLS](/reference/tenants-and
 
 ## Request bodies
 
-- Every body is JSON. The field names are the Rust names in camelCase, the same as the Node package (`bindings/node/index.d.ts` has the types).
+- Every body is JSON. The field names are the Rust names in camelCase, the same as the Node package (the types are in `index.d.ts` of the npm package `magpiedb`: [the file of 0.1.0](https://github.com/magpiedb/magpie/blob/v0.1.0/bindings/node/index.d.ts)).
 - `null` is the same as a missing field. An empty body is `{}`.
 - The server refuses an unknown field with `400`, with its line and column. A typo is never a filter that matches everything.
 - The routes that write (`POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/purge`) need `Content-Type: application/json`, also with an empty body. Else: `415`. With curl, add `-H 'content-type: application/json'`: `-d` alone sends a form type.
@@ -70,7 +72,7 @@ Examples with their answers: [`testdata/query-examples.json`](https://github.com
 
 ## Errors
 
-Every error of the query API is `{"error": "message"}`. The message [never quotes the request](/reference/api/errors#why-does-a-message-never-quote-my-request). A page of another site cannot send a `POST` ([cross-site rule](/reference/api/errors#why-was-my-request-refused-as-cross-site)). Status codes and limits: [Errors and limits](/reference/api/errors).
+An error of the query API is `{"error": "message"}`. Two have no body: a `405` (wrong method) and a `404` for a path that is not a route. The message [never quotes the request](/reference/api/errors#why-does-a-message-never-quote-my-request). A page of another site cannot send a `POST` ([cross-site rule](/reference/api/errors#why-was-my-request-refused-as-cross-site)). Status codes and limits: [Errors and limits](/reference/api/errors).
 
 Lists come in pages: [Lists and cursors](/reference/api/pagination#what-a-cursor-promises). An export streams: [How an export behaves](/reference/api/export#how-an-export-behaves).
 

@@ -42,7 +42,7 @@ A wrong flag prints its reason and one line that points to `--help`, with exit c
 | `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`; `/v1/metrics` and `/v1/logs` are answered and not stored), the query API and the viewer. An IP address and a port: the server looks up no host name. |
 | `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. An IP address and a port. |
 | `--durability` | `disk` | What an accepted write survives: `disk` a machine crash, `os` a crash of the server process, `none` nothing after the last commit. See [Durability](/operations/durability-upgrades#durability). |
-| `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that every store keeps on its volume. Under it, new spans and scores get `503`. `0`: no reserve. See [When the disk is full](/operations/disk-full). |
+| `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that every store keeps on its volume. Under it, new spans and scores get `503` (in 0.1.0, scores get `500`; fixed after 0.1.0). `0`: no reserve. See [When the disk is full](/operations/disk-full). |
 | `--pieces` | off | Keep a repeated piece of a long text once (a pointer), in every store. A store opens with either value. |
 
 The default addresses accept local connections only. Before you accept traces from other machines (`--http-addr 0.0.0.0:4318`), turn on API keys and TLS, or use a private network.
@@ -75,7 +75,7 @@ The default addresses accept local connections only. Before you accept traces fr
 
 | flag | default | meaning |
 |---|---|---|
-| `--retention` | keep everything | Keep spans this long, in every store: `30d`, `12h`. The server drops older spans by itself. See [Retention](/operations/data-lifecycle). |
+| `--retention` | keep everything | Keep spans this long, in every store: `30d`, `12h`. The server drops older spans by itself, when a store opens and then every 10 minutes. It prints no line about it: the start line counts the spans before the drop, and `GET /v1/storage` shows what is left. See [Retention](/operations/data-lifecycle). |
 | `--prices` | no cost is computed | A price table (JSON). A model call that comes with tokens and no cost gets a cost from it. See [Cost](/reference/mapping-cost-masking#cost). |
 | `--mask` | nothing is masked | A mask policy (JSON). The server replaces private data in every span and score before it stores them. See [Masking](/operations/masking). |
 

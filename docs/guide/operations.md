@@ -11,16 +11,17 @@ You need `magpie-server` on your `PATH` ([quick-start.md](quick-start.md)), and 
 - **A write is searchable after the next commit.** The server commits every 0.5 s, and a commit takes some time too: 1.1 to 1.2 s in all on the test machine while other builds ran. The commands below wait 2 s after a send.
 - **Stop it with SIGINT or SIGTERM** (Ctrl-C, `kill`, `docker stop`). The server waits for the requests in progress and closes the store. With the default `--durability disk`, a `kill -9` loses no accepted write either ([Durability](#durability)).
 - **Health check:** `GET /healthz` answers `ok`. It needs no key.
-- **Containers:** from release 0.1.0 on, the image is `ghcr.io/magpiedb/magpie-server` (amd64 and arm64); the `Dockerfile` in the repo root builds it from the sources. The image runs as a user without rights and has a health check (`GET /healthz`). The Compose and Kubernetes files were not run here: [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).
+- **Containers:** from release 0.1.0 on, the image is `ghcr.io/magpiedb/magpie-server` (amd64 and arm64); the `Dockerfile` in the repo root builds it from the sources. The image runs as a user without rights and has a health check (`GET /healthz`). The Compose file was run on 2026-12-06 and the Kubernetes file on 2026-12-07 (k3s v1.31, one node), both with the image 0.1.0: [`crates/server/README.md`, "Docker"](../../crates/server/README.md#docker).
 
 ## API keys
 
-Without keys, the server has no authentication. It then listens on `127.0.0.1` only. Before you open it to other machines, turn on keys and TLS.
+Without keys, the server has no authentication. So by default it listens on `127.0.0.1` only. Before you open it to other machines, turn on keys and TLS.
 
 Make a key. The line for the key file goes to stdout; the key goes to stderr, and only this once. The file holds a SHA-256 of the key, not the key.
 
 ```sh
 magpie-server keygen --tenant default --rights read,write >> keys.jsonl 2> key.txt
+chmod 600 key.txt   # it holds the key: for you only
 KEY=$(tail -n 1 key.txt)
 echo "${KEY:0:4}... is ${#KEY} characters"
 ```
@@ -29,15 +30,16 @@ echo "${KEY:0:4}... is ${#KEY} characters"
 mgp_... is 68 characters
 ```
 
-Start the server with the key file:
+When your app has the key, delete `key.txt`. Start the server with the key file:
 
 ```sh
 magpie-server --dir ./traces --auth keys --keys-file keys.jsonl
 ```
 
-A request with no key gets `401`. With the key it works:
+Keep the server open. In a second terminal, in the same folder, read the key and send a request without it (`401`) and with it:
 
 ```sh
+KEY=$(tail -n 1 key.txt)
 curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -d '{}'
 curl -s localhost:4318/v1/count -H "authorization: Bearer $KEY" -d '{}'
 ```
@@ -57,7 +59,7 @@ curl -s localhost:4318/v1/count -H "authorization: Bearer $KEY" -d '{}'
 
 ## TLS
 
-`--tls-cert` and `--tls-key` turn on TLS on both ports. Give the certificate chain (PEM, the server's certificate first) and its private key (PEM). For a test, make a CA and a certificate for `localhost` with `openssl`. The server certificate must not be a CA (`basicConstraints=CA:FALSE`), or TLS clients refuse it:
+`--tls-cert` and `--tls-key` turn on TLS on both ports. Give the certificate chain (PEM, the server's certificate first) and its private key (PEM). For a test, make a CA and a certificate for `localhost` with `openssl`. The server certificate must not be a CA (`basicConstraints=CA:FALSE`): rustls clients, `magpie-server doctor` among them, refuse it (`CaUsedAsEndEntity`):
 
 ```sh
 printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\n' > ext.cnf
@@ -66,13 +68,16 @@ openssl req -newkey rsa:2048 -nodes -keyout key.pem -out server.csr -subj /CN=lo
 openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -set_serial 1 -days 30 -extfile ext.cnf -out cert.pem 2> /dev/null
 ```
 
-Start the server with keys and TLS:
+Stop the server (Ctrl-C) and start it again with keys and TLS:
 
 ```sh
 magpie-server --dir ./traces --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem
 ```
 
+In the second terminal, use `https://` and trust your CA:
+
 ```sh
+KEY=$(tail -n 1 key.txt)
 curl -s --cacert ca.pem https://localhost:4318/v1/count -H "authorization: Bearer $KEY" -d '{}'
 ```
 
@@ -80,8 +85,8 @@ curl -s --cacert ca.pem https://localhost:4318/v1/count -H "authorization: Beare
 {"count":0}
 ```
 
-- TLS 1.2 and 1.3 (rustls). The HTTP port then speaks HTTPS only.
-- A new certificate needs a restart. At start the server prints the end date of the certificate. When the server's own certificate (the first of the file) is not valid now, the server does not start (exit code 1); another certificate of the file that is not valid now only gets a warning with its place in the file. One that ends within 30 days gets a warning at start and once a day (for a certificate of under 90 days: within a third of its time). After the end, an error line every hour.
+- TLS 1.2 and 1.3 (rustls). The HTTP port then speaks HTTPS only: a plain `http://` request fails (curl: `Received HTTP/0.9 when not allowed`), and the server logs `InvalidContentType`.
+- A new certificate needs a restart. At start the server prints the end date of the certificate. When the server's own certificate (the first of the file) is not valid now, the server does not start (exit code 1). When the key does not match the first certificate (for example, the CA is first in the file), the server does not start either: `TLS: keys may not be consistent: KeyMismatch`. Another certificate of the file that is not valid now only gets a warning with its place in the file. One that ends within 30 days gets a warning at start and once a day (for a certificate of under 90 days: within a third of its time). After the end, an error line every hour.
 - A failed TLS handshake is logged: the first at once, then at most one line a minute with a count and the reason (for example `received fatal alert: CertificateExpired`). If your clients cannot connect, look there.
 - No client certificates (mTLS).
 - A proxy that ends TLS (nginx, Caddy, a cloud load balancer) works too: run the server without `--tls-*` on a private address behind it, and pass the `authorization` header on. For gRPC, the proxy must speak HTTP/2 to the server.
@@ -99,16 +104,17 @@ The tenant of a request comes from its API key. Make keys for two tenants:
 magpie-server keygen --tenant acme --rights write >> tenant-keys.jsonl 2> acme-app.txt
 magpie-server keygen --tenant acme --rights read >> tenant-keys.jsonl 2> acme-dashboard.txt
 magpie-server keygen --tenant globex --rights read,write >> tenant-keys.jsonl 2> globex.txt
-ACME_APP=$(tail -n 1 acme-app.txt) ACME_DASHBOARD=$(tail -n 1 acme-dashboard.txt) GLOBEX=$(tail -n 1 globex.txt)
+chmod 600 acme-app.txt acme-dashboard.txt globex.txt   # they hold the keys: for you only
 ```
 
 ```sh
 magpie-server --tenants-dir ./tenants --auth keys --keys-file tenant-keys.jsonl
 ```
 
-The app of `acme` sends one agent run. `scripts/send-trace.sh` makes a run with three spans:
+Keep the server open. In a second terminal, in the same folder, read the keys. Then the app of `acme` sends one agent run. `scripts/send-trace.sh` makes a run with three spans:
 
 ```sh
+ACME_APP=$(tail -n 1 acme-app.txt) ACME_DASHBOARD=$(tail -n 1 acme-dashboard.txt) GLOBEX=$(tail -n 1 globex.txt)
 "$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --key "$ACME_APP" > /dev/null
 sleep 2   # the next commit makes it searchable
 ```
@@ -127,6 +133,8 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -H "authorizati
 403
 ```
 
+When each app has its key, delete the three `.txt` files.
+
 - A tenant id is 1 to 64 characters of `a-z`, `0-9`, `_` and `-`. Lower case only.
 - A tenant's store is made at its first write, opens at its first request, and closes after `--tenant-idle-secs` (300) with no request. At most `--max-open-tenants` (100) stores are open at once ([Memory and threads](#memory-and-threads)).
 - `--auth trusted-header` is the other way: the server trusts the header `x-magpie-tenant`. Use it only behind a proxy or a Collector that checks the caller and sets the header.
@@ -137,13 +145,13 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -H "authorizati
 
 ## Retention
 
-`--retention 30d` keeps spans for 30 days (also `h`, `m`, `s`). The server drops older spans by itself: when a store opens, and then every 10 minutes. With tenants, it opens each tenant's store once an hour to do it.
+`--retention 30d` keeps spans for 30 days (also `h`, `m`, `s`). The server drops older spans by itself: when a store opens, and then every 10 minutes. With tenants, it opens each tenant's store once an hour to do it. It prints no line about it: the start line counts the spans before the drop, and `GET /v1/storage` shows what is left.
 
 The sample data of [queries.md](queries.md) has times in 1970. So with any retention, it all goes when the server opens the store:
 
 ```sh
 jq -c '.spans[], .scores[]' "$REPO/testdata/query-examples.json" > sample.ndjson
-magpie-server import --dir ./old --format magpie sample.ndjson > /dev/null 2>&1
+magpie-server import --dir ./old --format magpie sample.ndjson > /dev/null
 magpie-server --dir ./old --retention 30d
 ```
 
@@ -191,6 +199,7 @@ curl -s localhost:4318/v1/traces/find -d '{"filter": {"userId": "user-42"}, "lim
 - `POST /v1/traces/delete` takes one of `{"userId": ...}`, `{"sessionId": ...}`, `{"traceIds": [...]}` or `{"filter": traceFilter}` (the filters of [queries.md](queries.md)). It deletes whole traces: every span, the summary and the scores. A trace with spans of two users goes whole.
 - The answer comes after the commit: from then on no query returns the data, and a crash leaves the store before the delete or after it.
 - The bytes stay in the store's files until those files are written again (`segmentsWithDeleted` counts them). `POST /v1/purge` writes them again now. With `"segmentsWithDeleted": 0`, no file of the store holds data that was deleted before the call. A purge can take minutes on a large store: give the client a long timeout. Delete all the users of one request first, then purge once.
+- The answer of a purge also has `bytesBefore` and `bytesAfter`, the size of the store. Each part of the store that a purge writes has a fixed part of a few KB, also when it holds very little. So on a very small store, `bytesAfter` can be larger than `bytesBefore`.
 - A span that arrives after the delete is kept, also of the same user.
 - Copies outside the store folder (backups, exports, S3) are not touched.
 - Both routes need the `write` right, and `Content-Type: application/json` (`curl -d` alone sends another type: `415`).
@@ -471,7 +480,7 @@ So, today:
 
 ## What an error means
 
-Every error of the API is `{"error": "message"}`. The message never quotes the request: a prompt or an email in a filter does not come back, also not in logs. It names the place and the kind of problem, and a short hash of what it cut out.
+An error of the query API is `{"error": "message"}`. Two have no body: a `405` (wrong method) and a `404` for a path that is not a route. An OTLP error over HTTP (but for `415`) is a `google.rpc.Status`, as `{"code":3,"message":"..."}`: read the HTTP status, not this `code`, which is 14 for `429` and `503`, 8 for `413`, and 3 for the other `4xx` codes, also `401` and `403`. The message never quotes the request: a prompt or an email in a filter does not come back, also not in logs. It names the place and the kind of problem, and a short hash of what it cut out.
 
 | HTTP | gRPC | meaning | what to do |
 |---|---|---|---|

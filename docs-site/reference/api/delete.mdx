@@ -3,7 +3,7 @@ title: "Delete and purge"
 description: "POST /v1/traces/delete removes whole traces for privacy; POST /v1/purge takes the bytes of deleted data off the disk."
 ---
 
-Deletes are for privacy: they remove whole traces, with every span, the summary and the scores. Both routes need the `write` right and `Content-Type: application/json`, also with no body.
+Deletes are for privacy: they remove whole traces, with every span, the summary and the scores. Both routes need the `write` right and `Content-Type: application/json`, also with no body. The answers are those of a fresh [sample](/queries/overview#the-sample-data): an earlier write changes the counts.
 
 <RequestExample>
 
@@ -79,6 +79,8 @@ curl -s -X POST localhost:4318/v1/purge -H 'content-type: application/json'
 <ResponseField name="bytesBefore" type="integer">
   Bytes of all files of the store before the purge. `bytesAfter`: after it.
 </ResponseField>
+
+Each segment that a purge writes has a fixed part of a few KB. So on a very small store, `bytesAfter` can be larger than `bytesBefore`: on the fresh sample, a delete of `t2` and then a purge gave `"bytesBefore":80182,"bytesAfter":90129`.
 
 <Columns cols={2}>
   <Card title="Data lifecycle" icon="trash-can" href="/operations/data-lifecycle">

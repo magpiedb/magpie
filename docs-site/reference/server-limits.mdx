@@ -101,7 +101,8 @@ One list of a request has at most `--max-list-items` items (D271), counted befor
 | values | of an array or a kvlist, also nested |
 | other | the resources of a request, the scopes of a resource, the ids of an entity |
 | JSON query API | every array (`or`, `anySpan`, `traceIds`), the words of a `words` text, the scores of one write |
- OpenTelemetry SDKs keep 128 attributes of a span by default (`OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`).
+
+OpenTelemetry SDKs keep 128 attributes of a span by default (`OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`).
 
 The spans of a scope are not a list here: `--max-spans-per-request` caps them, because a Collector puts thousands in one scope. In OTLP/JSON, every array but `resourceSpans[].scopeSpans[].spans` counts (D273). A protobuf field that holds one message and comes twice is a `400`. `import` has the same flag.
 

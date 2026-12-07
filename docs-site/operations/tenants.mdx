@@ -8,7 +8,7 @@ description: "Keep each customer's traces in its own store with --tenants-dir an
 magpie-server keygen --tenant acme --rights write >> tenant-keys.jsonl 2> acme-app.txt
 magpie-server keygen --tenant acme --rights read >> tenant-keys.jsonl 2> acme-dashboard.txt
 magpie-server keygen --tenant globex --rights read,write >> tenant-keys.jsonl 2> globex.txt
-ACME_APP=$(tail -n 1 acme-app.txt) ACME_DASHBOARD=$(tail -n 1 acme-dashboard.txt) GLOBEX=$(tail -n 1 globex.txt)
+chmod 600 acme-app.txt acme-dashboard.txt globex.txt   # they hold the keys: for you only
 magpie-server --tenants-dir ./tenants --auth keys --keys-file tenant-keys.jsonl
 ```
 
@@ -16,9 +16,10 @@ With `--tenants-dir`, each tenant has its own store in its own folder, and no qu
 
 ## Check that tenants stay apart
 
-The app of `acme` sends one agent run of three spans:
+Keep the server open. In a second terminal, in the same folder, read the keys. Then the app of `acme` sends one agent run of three spans:
 
 ```sh
+ACME_APP=$(tail -n 1 acme-app.txt) ACME_DASHBOARD=$(tail -n 1 acme-dashboard.txt) GLOBEX=$(tail -n 1 globex.txt)
 curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh   # once: a script that sends made-up agent runs
 ./send-trace.sh --url http://127.0.0.1:4318 --key "$ACME_APP" > /dev/null
 sleep 2   # the next commit makes it searchable
@@ -33,7 +34,7 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -H "authorizati
 403
 ```
 
-`acme`'s dashboard sees the run. `globex` has no store yet (`404`). The app key cannot read (`403`).
+`acme`'s dashboard sees the run. `globex` has no store yet (`404`). The app key cannot read (`403`). When each app has its key, delete the three `.txt` files.
 
 ## Settings that matter
 
