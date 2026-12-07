@@ -147,7 +147,7 @@ The server makes the store folder. It prints one line that starts with `magpie-s
 ~/magpie/magpie-server doctor
 ```
 
-The last lines must be `All 5 checks passed.` and the command that deletes the doctor's test span (one span, service `magpie-doctor`). A failed check prints a `fix` line: show it to the user and stop. By default the server listens on `127.0.0.1` only and has no API keys. Ctrl-C stops it; the data stays in the store folder.
+The last lines must be `All 5 checks passed.` and the command that deletes the doctor's test span (one span, service `magpie-doctor`). A failed check prints a `fix` line: show it to the user and stop. With 0.1.0 on a system with no CA certificates (a slim container), `doctor` ends with `No CA certificates were loaded from the system` and exit code 2: ask the user to install them (`apt-get install ca-certificates`), then run it again. By default the server listens on `127.0.0.1` only and has no API keys. Ctrl-C stops it; the data stays in the store folder.
 
 If the server stops at once, read its line:
 

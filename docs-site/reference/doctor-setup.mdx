@@ -48,7 +48,7 @@ A failed check has a `fix` line that says what to do. A check that cannot run af
 | `MAGPIE_KEY` or `--key-file <file>` | none | The API key. There is no `--key`: a key on the command line is seen in `ps`. |
 | `MAGPIE_READ_KEY` or `--read-key-file <file>` | none | A key with `read`, when `MAGPIE_KEY` has only `write`. |
 | `--tenant <id>` | none | Sends `x-magpie-tenant`, for `--auth trusted-header`. With API keys, leave it out: the tenant comes from the key. |
-| `--ca <pem>` | the system's roots | For TLS with a private CA. |
+| `--ca <pem>` | the system's roots | For TLS with a private CA. Without it, an `https://` URL needs the system's CA certificates (Debian, Ubuntu: the package `ca-certificates`). An `http://` URL needs none. |
 | `--wait <time>` | `10s` | How long `query` looks for the test span. |
 | `--json` | off | One JSON object (below). |
 
@@ -57,6 +57,8 @@ A failed check has a `fix` line that says what to do. A check that cannot run af
 | `0` | Every check passed. |
 | `1` | A check failed. |
 | `2` | Wrong flags, or a `--ca` file that cannot be read. |
+
+In 0.1.0, `doctor` also ends with exit code `2` on a system with no CA certificates, such as a slim container (`debian:bookworm-slim`), for `http://` too: `No CA certificates were loaded from the system`. Install them (`apt-get install ca-certificates`) and run it again. The fix comes with the next release.
 
 <AccordionGroup>
   <Accordion title="The JSON output">

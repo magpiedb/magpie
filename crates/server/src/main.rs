@@ -126,7 +126,8 @@ span; the output says how to delete it.
                             Or MAGPIE_READ_KEY
   [--tenant <id>]           sends x-magpie-tenant: for a server with --tenants-dir --auth trusted-header
   [--ca <pem file>]         TLS: trust only this CA, the one that signed the server's certificate (as
-                            OTEL_EXPORTER_OTLP_CERTIFICATE). Default: the system's roots
+                            OTEL_EXPORTER_OTLP_CERTIFICATE). Default: the system's roots (Debian/Ubuntu: the package
+                            ca-certificates; an http:// URL needs none)
   [--wait 10s]              how long the query looks for the test span (ms, s or m)
   [--json]                  one JSON object on stdout: {ok, url, doctorVersion, server, checks: [{name, status,
                             message, fix}], testSpan: {traceId, spanId, word, service, delete} or null}. The checks

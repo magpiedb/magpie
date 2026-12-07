@@ -54,10 +54,11 @@ fn start(cmd: Command) -> Server {
     Server(common::start(cmd))
 }
 
-/// The variables the doctor reads (the keys) and those its HTTP client reads (the proxies): a test sets its own.
-const VARS: [&str; 11] = ["MAGPIE_KEY", "MAGPIE_READ_KEY", "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD"];
+/// The variables the doctor reads (the keys) and those its HTTP client reads (the proxies; on Linux the CA roots): a
+/// test sets its own.
+const VARS: [&str; 13] = ["MAGPIE_KEY", "MAGPIE_READ_KEY", "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "REQUEST_METHOD", "SSL_CERT_FILE", "SSL_CERT_DIR"];
 
-/// Runs `magpie-server doctor <args>` with only the key and proxy variables of `env`: the exit code, stdout and
+/// Runs `magpie-server doctor <args>` with only the key, proxy and CA variables of `env`: the exit code, stdout and
 /// stderr.
 fn run(args: &[&str], env: &[(&str, &str)]) -> (Option<i32>, String, String) {
     let mut cmd = bin();
@@ -311,6 +312,11 @@ fn a_server_with_tls_needs_its_ca() {
     assert_eq!(code, Some(0), "{r:#}");
     assert_eq!(statuses(&r), ALL_PASS);
     assert!(r["testSpan"]["delete"]["curl"].as_str().unwrap().starts_with("curl -sS --noproxy '*' --cacert '"));
+    // `--ca` needs no CA certificates of the system (the fix of `a_system_with_no_ca_certificates` says to give it).
+    let no_ca = tempfile::tempdir().unwrap();
+    let (code, r, _) = doctor(&["--url", &url, "--ca", d.join("ca.pem").to_str().unwrap()], &[("SSL_CERT_DIR", no_ca.path().to_str().unwrap())]);
+    assert_eq!(code, Some(0), "{r:#}");
+    assert_eq!(statuses(&r), ALL_PASS);
 
     let (code, r, _) = doctor(&["--url", &url], &[]);
     assert_eq!(code, Some(1));
@@ -321,6 +327,43 @@ fn a_server_with_tls_needs_its_ca() {
     let (code, r, _) = doctor(&["--url", &format!("http://127.0.0.1:{}", started.http)], &[]);
     assert_eq!(code, Some(1));
     assert!(check(&r, "server")["fix"].as_str().unwrap().contains("https://"), "{r:#}");
+    stop(started);
+}
+
+/// A system with no CA certificates, as `debian:bookworm-slim` (no `/etc/ssl/certs`). An `http://` URL needs none:
+/// every check passes. An `https://` URL with no `--ca` fails the first check with how to get them, exit code 1 (a
+/// check failed). Before: every run stopped with exit code 2 ("wrong flags") and "No CA certificates were loaded from
+/// the system", for `http://` too (customer test of 0.1.0, 3 of 3 on Linux). On Linux the HTTP client reads the roots
+/// from `SSL_CERT_DIR` alone when it is set (rustls-native-certs 0.8.5 `load_native_certs`): here an empty folder.
+/// macOS gets its roots from its own system and does not read the variable, so there only the `http://` part runs.
+#[test]
+fn a_system_with_no_ca_certificates() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    let no_ca = [("SSL_CERT_DIR", empty.path().to_str().unwrap())];
+    let mut cmd = bin();
+    cmd.args(["--dir", dir.path().join("store").to_str().unwrap(), "--durability", "none"]);
+    let started = start(cmd);
+    let url = format!("http://127.0.0.1:{}", started.http);
+
+    let (code, r, _) = doctor(&["--url", &url], &no_ca);
+    assert_eq!(code, Some(0), "{r:#}");
+    assert_eq!(statuses(&r), ALL_PASS);
+
+    if cfg!(target_os = "linux") {
+        // No root can trust a TLS server: the doctor says what to do, and sends nothing.
+        let https = format!("https://127.0.0.1:{}", started.http);
+        let (code, r, _) = doctor(&["--url", &https], &no_ca);
+        assert_eq!(code, Some(1), "{r:#}");
+        assert_eq!(statuses(&r), ["server: fail", "auth: skip", "version: skip", "send: skip", "query: skip"]);
+        let server = check(&r, "server");
+        assert!(server["message"].as_str().unwrap().starts_with("no CA certificates on this system"), "{server}");
+        let fix = server["fix"].as_str().unwrap();
+        assert!(fix.contains("apt-get install ca-certificates") && fix.contains("--ca <") && fix.contains("SSL_CERT_DIR is set"), "{server}");
+        let (code, out, err) = run(&["--url", &https], &no_ca);
+        assert_eq!(code, Some(1), "{out} {err}");
+        assert!(out.contains("FAIL  server   no CA certificates") && out.contains("1 of 5 checks failed, 4 skipped.") && !err.contains("--help"), "{out} {err}");
+    }
     stop(started);
 }
 

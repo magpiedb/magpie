@@ -46,7 +46,7 @@ pub struct Options {
     /// `x-magpie-tenant`: a server with `--tenants-dir --auth trusted-header`.
     pub tenant: Option<String>,
     /// A PEM file of the CA that signed the server's certificate: then only it is trusted (as
-    /// `OTEL_EXPORTER_OTLP_CERTIFICATE`). None: the system's roots.
+    /// `OTEL_EXPORTER_OTLP_CERTIFICATE`). None: the system's roots (only an `https://` URL needs them).
     pub ca: Option<PathBuf>,
     /// How long the query looks for the test span.
     pub wait: Duration,
@@ -130,6 +130,8 @@ impl Answer {
 struct Doctor<'a> {
     o: &'a Options,
     client: reqwest::Client,
+    /// Why the system has no CA roots for `client`, when it has none (`client`).
+    no_roots: Option<String>,
     /// The proxy variables that are set for this address (`proxies`).
     proxies: Vec<&'static str>,
     checks: Vec<Check>,
@@ -192,6 +194,11 @@ impl Doctor<'_> {
     /// `server`. False: there is nothing to check further (no answer, or not magpie-server).
     async fn server(&mut self) -> bool {
         let url = self.o.url.clone();
+        if let (true, Some(e)) = (url.starts_with("https://"), self.no_roots.clone()) {
+            // No root can trust the server's certificate: nothing is sent.
+            self.fail("server", format!("no CA certificates on this system, so the TLS certificate of {url} cannot be checked ({e})"), no_ca_fix());
+            return false;
+        }
         match self.get("/healthz", None).await {
             Err(e) => {
                 let fix = no_answer_fix(&e, &url, &self.proxies);
@@ -564,27 +571,57 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// The HTTP client. Err: `--ca` cannot be used.
-fn client(o: &Options) -> Result<reqwest::Client, String> {
-    let mut b = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT).timeout(REQUEST_TIMEOUT).user_agent(concat!("magpie-server-doctor/", env!("CARGO_PKG_VERSION")));
+/// The HTTP client, and the error of the system's CA roots when it has none (then the client trusts no TLS server,
+/// and `server` fails an `https://` URL). Err: `--ca` cannot be used.
+fn client(o: &Options) -> Result<(reqwest::Client, Option<String>), String> {
+    let builder = || {
+        let b = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT).timeout(REQUEST_TIMEOUT).user_agent(concat!("magpie-server-doctor/", env!("CARGO_PKG_VERSION")));
+        // A proxy cannot reach this machine's server; with a proxy variable set, a server that runs here failed.
+        if loopback(&o.url) {
+            b.no_proxy()
+        } else {
+            b
+        }
+    };
     if let Some(path) = &o.ca {
         let pem = std::fs::read(path).map_err(|e| format!("--ca {}: {e}", path.display()))?;
         let certs = reqwest::Certificate::from_pem_bundle(&pem).map_err(|e| format!("--ca {}: {}", path.display(), chain(&e)))?;
         if certs.is_empty() {
             return Err(format!("--ca {}: no certificate in the file (PEM is needed)", path.display()));
         }
-        b = b.tls_certs_only(certs);
+        let c = builder().tls_certs_only(certs).build().map_err(|e| format!("the HTTP client: {}", chain(&e)))?;
+        return Ok((c, None));
     }
-    if loopback(&o.url) {
-        // A proxy cannot reach this machine's server; with a proxy variable set, a server that runs here failed.
-        b = b.no_proxy();
+    // reqwest 0.13 (rustls) reads the system's roots when it builds the client, for http:// too (rustls-platform-verifier
+    // 0.7.1 `Verifier::new`). On Linux that is rustls-native-certs 0.8.5: the files of SSL_CERT_FILE and SSL_CERT_DIR
+    // when one is set, else the usual places (openssl-probe), and none at all is an error. A slim container
+    // (debian:bookworm-slim) has none, and every doctor run stopped with exit code 2, "wrong flags" (customer test of
+    // 0.1.0). The client with an empty root list differs only in that, and builds: it serves http://.
+    let e = match builder().build() {
+        Ok(c) => return Ok((c, None)),
+        Err(e) => chain(&e),
+    };
+    let c = builder().tls_certs_only(Vec::<reqwest::Certificate>::new()).build().map_err(|_| format!("the HTTP client: {e}"))?;
+    Ok((c, Some(e)))
+}
+
+/// The fix of an `https://` URL with no `--ca` on a system with no CA certificates.
+fn no_ca_fix() -> String {
+    let fix = "install the system's CA certificates (Debian/Ubuntu: apt-get install ca-certificates), or give --ca <the PEM file of the CA that signed the server's certificate>";
+    // rustls-native-certs reads only these when one is set (SSL_CERT_FILE even when empty; SSL_CERT_DIR is a list of
+    // folders, and an empty one is not set).
+    let set: Vec<&str> = [("SSL_CERT_FILE", true), ("SSL_CERT_DIR", false)].into_iter().filter(|(name, empty)| std::env::var_os(name).is_some_and(|v| *empty || !v.is_empty())).map(|(name, _)| name).collect();
+    match set[..] {
+        [] => fix.into(),
+        [name] => format!("{fix}. {name} is set, and then only it is read: check it, or unset it"),
+        _ => format!("{fix}. {} are set, and then only they are read: check them, or unset them", set.join(" and ")),
     }
-    b.build().map_err(|e| format!("the HTTP client: {}", chain(&e)))
 }
 
 /// Runs the checks. Err: the options cannot be used (`--ca`).
 pub async fn run(o: &Options) -> Result<Report, String> {
-    let mut d = Doctor { o, client: client(o)?, proxies: proxies(&o.url), checks: Vec::new() };
+    let (client, no_roots) = client(o)?;
+    let mut d = Doctor { o, client, no_roots, proxies: proxies(&o.url), checks: Vec::new() };
     let mut server = None;
     let mut test_span = None;
     if d.server().await {
