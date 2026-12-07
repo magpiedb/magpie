@@ -46,7 +46,7 @@ let on_session = store.get_session_scores("chat-1")?;  // on the session itself
 ```
 </CodeGroup>
 
-A score is a number, a yes or no, or a label: from a person, an LLM judge or a test. It can come long after its trace. The examples use an open `store` ([open a store](/libraries/overview#open-a-store)).
+A score is a number, a yes or no, or a label: from a person, an LLM judge or a test. It can come long after its trace. The examples use an open `store` ([open a store](/libraries/overview#open-a-store)). The text names the Node.js calls; in Python and Rust they are snake_case (`findSessions` is `find_sessions`). In Python the keys of the dicts stay camelCase.
 
 ## Score fields
 
@@ -132,7 +132,7 @@ let one = store.get_session("chat-1")?; // Some(SessionTraces), or None
 ```
 </CodeGroup>
 
-A session is a conversation: the traces with one `sessionId`. A trace's session is the `sessionId` of its root span, or else of its earliest span that has one.
+A session is a conversation: the traces with one `sessionId`. A trace's session is the `sessionId` of its root span, or else of its earliest span that has one. Only spans make a session: a score on a session does not. The spans of the earlier examples have no `sessionId`, so on that data `findSessions` gives no rows and `getSession('chat-1')` gives `null`.
 
 - `findSessions` gives the newest first, with sums over the traces: `traceCount`, `spanCount`, `errorCount`, tokens and `costNanos`. It pages by `cursor`, as the other lists do.
 - A row also has `userId` (of the earliest trace that has one), `firstTraceId` and `firstInput`, `lastTraceId` and `lastOutput` (the first 200 characters).

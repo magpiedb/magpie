@@ -14,7 +14,7 @@ npm also installs the one `magpiedb-<platform>` package that holds the prebuilt 
 import { Store } from 'magpiedb'
 
 const store = await Store.open('./traces')
-await store.write([
+await store.upsert([ // upsert: a second run replaces the spans, it does not add copies
   { traceId: 't1', spanId: 's1', kind: 'agent_run', startedAt: Date.now(), input: 'please refund my order' },
   { traceId: 't1', spanId: 's2', parentSpanId: 's1', kind: 'tool_call', startedAt: Date.now(), error: 'timeout' },
 ])
@@ -54,7 +54,7 @@ Every call returns a Promise. The work runs on a worker thread, not on the JavaS
 | `exportScores({ from, to })` | an async iterator of strings: JSON Lines, one score per line | |
 | `findTraces({ filter, root, anySpan, anyScore, sort, limit, cursor, previewChars })` | `{ count, traces: [summary], nextCursor }` | Q5, Q7, Q17 |
 | `aggregate({ filter, groupBy, thenBy, metrics, percentiles, sort, limit })` | `[{ key, key2, count, sums, percentiles }]` | Q6, Q14, Q18, Q19, Q21 |
-| `findSessions({ filter, sort, limit })` | `{ count, sessions: [session] }`, newest first | Q13 |
+| `findSessions({ filter, sort, limit, cursor })` | `{ count, sessions: [session], nextCursor }`, newest first | Q13 |
 | `getSession(sessionId)` | `{ session, traces: [summary] }` (traces oldest first), or `null` | |
 | `spanCount()`, `traceCount()`, `segmentCount()`, `diskBytes()` | number | |
 | `refresh()` | Read-only stores: pick up new commits now (they also do it on their own). | |
@@ -120,5 +120,7 @@ npm run build    # release build: magpiedb.<platform>.node and binding.js
 npm test         # node --test: test/store.test.mjs and the shared examples (test/examples.test.mjs)
 node ../../bench/node/run.mjs dev   # the 8 benchmark checks; first run `node bench/gen.mjs dev` in the repo root
 ```
+
+To use this build in your app, run `npm install <path of the repo>/bindings/node` in the folder of your app.
 
 `.github/workflows/node-release.yml` (manual run) builds the binary for macOS arm64 and x64, and Linux x64 and arm64 (glibc 2.17 or newer), then packs the five npm tarballs with `scripts/pack.mjs` (one per platform in `npm/`, and the main package) and installs them in a new folder as a user does (`scripts/smoke.mjs`). How to publish them: `docs/RELEASE.md` in the repository.

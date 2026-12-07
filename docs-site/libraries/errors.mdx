@@ -9,7 +9,7 @@ description: "What Node.js, Python and Rust raise when a call fails, the rules e
 try {
   await store.write([{ traceId: 't1', spanId: 's1', kind: 'agent_run', startedAt: Date.now(), inputToken: 5 }])
 } catch (err) {
-  console.error(err.message) // span 0: unknown field `inputToken`, expected one of ...
+  console.error(err instanceof Error ? err.message : err) // span 0: unknown field `inputToken`, expected one of ...
 }
 ```
 ```python Python
@@ -29,7 +29,7 @@ match store.write(vec![Span::new("t1", "s1", "agent_run", 1_764_547_200_000)]) {
 ```
 </CodeGroup>
 
-The examples use an open `store` ([open a store](/libraries/overview#open-a-store)).
+The examples use an open `store` ([open a store](/libraries/overview#open-a-store)). In TypeScript, the type `Span` already refuses `inputToken` when you compile; the engine refuses it too, for plain JavaScript and for data that comes from outside.
 
 ## What each language raises
 
@@ -63,7 +63,7 @@ More rules of text search: [text search](/queries/text-search).
 
 The store keeps free space on its volume: 5% of it, at least 16 MiB and at most 1 GiB. In Rust, the option `min_free_bytes` sets it; `Some(0)` turns it off.
 
-When the free space is below the reserve, `write`, `upsert` and `writeScores` fail before the disk is full. Queries, commits, deletes, drops and the purge still work. Writes pass again when there is room.
+A write fails when it would leave less free space than the reserve plus the room the store needs for the commits and merges of what it has accepted: `write`, `upsert` and `writeScores` fail before the disk is full. So a large batch can fail while the free space is still above the reserve. The message says how many bytes are free and how many the store keeps. Queries, commits, deletes, drops and the purge still work. Writes pass again when there is room.
 
 ## When the writer fails
 

@@ -42,7 +42,7 @@ let per_model = store.aggregate(&Filter::default(), GroupBy::Field(StrField::Mod
 ```
 </CodeGroup>
 
-The library takes the same queries as the server. Every field of each query: [text search](/queries/text-search), [filters](/queries/filters), [whole traces](/queries/traces), [sums](/queries/sums). The examples use an open `store` ([open a store](/libraries/overview#open-a-store)).
+The library takes the same queries as the server. Every field of each query: [text search](/queries/text-search), [filters](/queries/filters), [whole traces](/queries/traces), [sums](/queries/sums). The examples use an open `store` ([open a store](/libraries/overview#open-a-store)). The text names the Node.js calls; in Python and Rust they are snake_case (`findTraces` is `find_traces`). In Python the keys of the dicts stay camelCase.
 
 ## Pick the call
 

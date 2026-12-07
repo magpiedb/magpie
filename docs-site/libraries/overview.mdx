@@ -9,7 +9,8 @@ description: "Install magpiedb for Node.js, Python or Rust, open a store in your
 npm install magpiedb
 ```
 ```sh Python
-pip install magpiedb   # in a virtual environment: python3 -m venv .venv
+python3 -m venv .venv && source .venv/bin/activate   # a virtual environment
+pip install magpiedb
 ```
 ```sh Rust
 cargo add magpiedb
@@ -73,6 +74,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 </CodeGroup>
+
+Node.js: the examples are ES modules with top-level `await`. Save them as `app.mjs`, or set `"type": "module"` in `package.json`. In a CommonJS file, use `const { Store } = require('magpiedb')` and call `await` inside an `async` function.
 
 `Store.open` opens the store in the folder, or makes a new one. `close` commits what is left, waits for merges and frees the folder for another writer. In Node.js and Python, a call after `close` fails; in Rust, `close` takes the store. The examples on the next pages use an open `store`.
 

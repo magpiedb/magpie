@@ -3,6 +3,7 @@
 The Python package of Magpie (the Rust crate `magpiedb`): a trace store for AI agents in one folder. Full-text search over span input and output, whole-trace queries, and sums. Built with pyo3 and maturin. One wheel (abi3) for CPython 3.9 and newer.
 
 ```sh
+python3 -m venv .venv && source .venv/bin/activate   # a virtual environment
 pip install magpiedb
 ```
 
@@ -16,7 +17,7 @@ from magpiedb import Store
 
 now = int(time.time() * 1000)  # times are Unix milliseconds
 with Store.open("./traces") as store:
-    store.write([
+    store.upsert([  # upsert: a second run replaces the spans, it does not add copies
         {"traceId": "t1", "spanId": "s1", "kind": "agent_run", "startedAt": now, "input": "please refund my order"},
         {"traceId": "t1", "spanId": "s2", "parentSpanId": "s1", "kind": "tool_call", "startedAt": now, "error": "timeout"},
     ])
@@ -31,7 +32,7 @@ Needs Rust (stable) and `uv` (or any Python 3.9+ with a venv).
 
 ```sh
 cd bindings/python
-uv venv .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2"
+uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2"
 .venv/bin/maturin develop --release --uv          # builds the module and installs it into .venv
 .venv/bin/python -m unittest discover -s tests    # tests/test_store.py and the shared examples (tests/test_examples.py)
 .venv/bin/python ../../bench/python/run.py dev    # the 8 benchmark checks; first run `node bench/gen.mjs dev` in the repo root
@@ -40,7 +41,7 @@ uv venv .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2"
 
 ## API
 
-Every call blocks until the engine is done, and releases the GIL while the engine works: other Python threads run, and calls from many threads run at the same time. For asyncio, use `await asyncio.to_thread(store.search, query)`. Types for every call and every key are in `python/magpiedb/__init__.pyi`.
+Every call blocks until the engine is done, and releases the GIL while the engine works: other Python threads run, and calls from many threads run at the same time. For asyncio, use `await asyncio.to_thread(store.search, query)`. Types for every call and every key are in `magpiedb/__init__.pyi` of the installed package.
 
 | call | returns | benchmark query (bench/SPEC.md) |
 |---|---|---|
@@ -68,7 +69,7 @@ Every call blocks until the engine is done, and releases the GIL while the engin
 | `export_scores({"from", "to"})` | an iterator of `str`: JSON Lines, one score per line | |
 | `find_traces({"filter", "root", "anySpan", "anyScore", "sort", "limit", "cursor", "previewChars"})` | `{count, traces: [summary], nextCursor}` | Q5, Q7, Q17 |
 | `aggregate({"filter", "groupBy", "thenBy", "metrics", "percentiles", "sort", "limit"})` | `[{key, key2, count, sums, percentiles}]` | Q6, Q14, Q18, Q19, Q21 |
-| `find_sessions({"filter", "sort", "limit"})` | `{count, sessions: [session]}`, newest first | Q13 |
+| `find_sessions({"filter", "sort", "limit", "cursor"})` | `{count, sessions: [session], nextCursor}`, newest first | Q13 |
 | `get_session(session_id)` | `{session, traces: [summary]}` (traces oldest first), or `None` | |
 | `span_count()`, `trace_count()`, `segment_count()`, `disk_bytes()` | int | |
 | `refresh()` | Read-only stores: pick up new commits now (they also do it on their own). | |

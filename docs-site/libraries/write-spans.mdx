@@ -38,7 +38,7 @@ store.commit()?; // or wait for the commit timer (500 ms)
 ```
 </CodeGroup>
 
-A span is one step of an agent run: the run itself, a model call, a tool call. Every span needs `traceId`, `spanId`, `kind` and `startedAt`. The example uses an open `store` ([open a store](/libraries/overview#open-a-store)).
+A span is one step of an agent run: the run itself, a model call, a tool call. Every span needs `traceId`, `spanId`, `kind` and `startedAt`. The example uses an open `store` ([open a store](/libraries/overview#open-a-store)). The text names the Node.js calls; in Python and Rust they are snake_case (`writeScores` is `write_scores`). In Python the keys of the dicts stay camelCase.
 
 ## Write a span when it starts and when it ends
 

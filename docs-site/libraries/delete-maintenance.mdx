@@ -27,7 +27,7 @@ println!("{}", purge.segments_with_deleted); // 0: no file holds deleted data
 ```
 </CodeGroup>
 
-A delete removes whole traces: every span, the summary and the scores. The examples use an open `store` ([open a store](/libraries/overview#open-a-store)). The same tasks with the server: [data lifecycle](/operations/data-lifecycle).
+A delete removes whole traces: every span, the summary and the scores. The examples use an open `store` ([open a store](/libraries/overview#open-a-store)). The text names the Node.js calls; in Python and Rust they are snake_case (`deleteTraces` is `delete_traces`). In Python the keys of the dicts stay camelCase. The same tasks with the server: [data lifecycle](/operations/data-lifecycle).
 
 ## Delete traces for privacy
 
@@ -86,7 +86,7 @@ let drop = store.drop_before(now - 30 * 86_400_000)?;
 - A trace with no span left goes with its summary and its scores (`tracesDropped`). A trace with spans on both sides keeps the later ones, and its summary is made again from them, so its start, root and sums can change (`tracesCut`). Session rows and sums are exact after it.
 - The call commits what was written before it, then the drop. It returns when the drop is durable.
 - Old data goes as whole files (`segmentsRemoved`). The one file that crosses the cutoff keeps its old spans on disk, not in any answer, until all of it is old. If that is more than 7 days away, the file is written again when a third of it is old.
-- With the option `retentionMs`, the store drops by itself when it opens and then every 10 minutes. A span is gone at most 1 hour and 10 minutes after it got too old, plus the time of the drop. A store that is not open drops nothing.
+- With the option `retentionMs` (Python: `retention_ms`, Rust: `retention`), the store drops by itself when it opens and then every 10 minutes. A span is gone at most 1 hour and 10 minutes after it got too old, plus the time of the drop. A store that is not open drops nothing.
 
 ## Check the size of a store
 

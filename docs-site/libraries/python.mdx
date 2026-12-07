@@ -5,7 +5,8 @@ description: "Every method of the magpiedb package for Python: arguments, return
 ---
 
 ```sh
-pip install magpiedb   # in a virtual environment: python3 -m venv .venv
+python3 -m venv .venv && source .venv/bin/activate   # a virtual environment
+pip install magpiedb
 ```
 
 ```python
@@ -16,7 +17,7 @@ Systems, wheels and how to build from source: [overview](/libraries/overview). H
 
 Every method blocks until the engine is done, and releases the GIL while the engine works: other Python threads run, and calls from many threads run at the same time. For asyncio, use `await asyncio.to_thread(store.search, query)`. Each call sends its argument to the engine as JSON text, and gets the answer back as JSON text.
 
-Method names are snake_case. The dicts (spans, scores, queries, answers) have the camelCase keys of the JSON shapes of the server query API: `traceId`, `anySpan`. The types of every call and every key are in `python/magpiedb/__init__.pyi`.
+Method names are snake_case. The dicts (spans, scores, queries, answers) have the camelCase keys of the JSON shapes of the server query API: `traceId`, `anySpan`. The types of every call and every key are in `magpiedb/__init__.pyi` of the installed package.
 
 ## Open and close
 
@@ -88,7 +89,7 @@ You need Rust (stable) and [`uv`](https://docs.astral.sh/uv/), or any Python 3.9
 
 ```sh
 cd bindings/python
-uv venv .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2"
+uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2"
 .venv/bin/maturin develop --release --uv          # builds the module and installs it into .venv
 .venv/bin/python -m unittest discover -s tests    # tests/test_store.py and the shared examples (tests/test_examples.py)
 .venv/bin/python ../../bench/python/run.py dev    # the 8 benchmark checks; first run `node bench/gen.mjs dev` in the repo root

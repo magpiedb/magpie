@@ -3,7 +3,10 @@ title: "The same queries in the library"
 description: "The Node.js, Python and Rust calls that take the same JSON as each route of the server."
 ---
 
-The library takes the same queries as the server: the JSON of each route is the argument of a call.
+The library takes the same queries as the server: the JSON body of each route is the argument of a call. Two calls differ:
+
+- `count` takes the filter itself, not `{"filter": ...}`.
+- `writeScores` takes the list of scores, not `{"scores": [...]}`, and each score needs its time `at` (the server puts in the time of the request).
 
 | Server route | Node.js | Python | Rust |
 |---|---|---|---|
