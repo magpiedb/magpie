@@ -40,7 +40,7 @@ A server, the Node package and the Python package refuse the store with the same
 
 | case | what to do |
 |---|---|
-| a store of an older build | Before release 1 there is no upgrade in place. Export with the old build, import with the new one ([Backup and import](/operations/backup-import)). |
+| a store of an older build | Before release 1 there is no upgrade in place. Export with the old build, import with the new one ([Backup and import](/operations/backup-import)). The import keeps one copy of a span that the library's `write` stored twice. |
 | a store of a newer build | Refused, and nothing is changed. Go back to the newer build. |
 | a folder with files and no `store.json` | Refused. A new store needs an empty folder. |
 

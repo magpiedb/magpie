@@ -28,7 +28,7 @@ curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/sen
 sleep 2
 curl -sN localhost:4318/v1/export -d '{}' > backup-spans.ndjson
 curl -sN localhost:4318/v1/export/scores -d '{}' > backup-scores.ndjson
-wc -l < backup-spans.ndjson
+wc -l < backup-spans.ndjson | tr -d ' '
 ```
 
 ```text
@@ -44,6 +44,10 @@ magpie-server import --dir ./restored --format magpie backup-spans.ndjson backup
 ```json
 {"spansInStore":9,"tracesInStore":3}
 ```
+
+The import keeps one span per trace id and span id. A store of `magpie-server` has only one: the server writes with `upsert`.
+
+A store that the library's `write` filled can hold two copies of a span ([`write` and `upsert`](/libraries/write-spans#write-a-span-when-it-starts-and-when-it-ends)). Its export has both, but the restored store keeps one, so it has fewer spans and other sums. A copy of the stopped folder keeps both.
 
 ### Stop the server, copy the folder
 

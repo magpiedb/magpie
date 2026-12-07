@@ -20,7 +20,7 @@ Under it, the server refuses new spans and scores before the disk is full. Every
 
 | where | what you see |
 |---|---|
-| a write of spans or scores | `503` (gRPC `UNAVAILABLE`), with a text that starts with `io: DISK_FULL:`. Nothing of the request is stored, and OTLP clients send it again. |
+| a write of spans or scores | `503` (gRPC `UNAVAILABLE`), with a text that starts with `io: DISK_FULL:`. Nothing of the request is stored, and OTLP clients send it again. In 0.1.0 a write of scores gets `500` with the same text and no `Retry-After` (fixed after 0.1.0). |
 | `GET /healthz` | `503` with `writes are refused: the disk is nearly full`, and `200 ok` again after. A load balancer can send exports elsewhere. |
 | the log | One line when the state changes, not one per request: `the disk is nearly full: ... New spans and scores are refused (503)`, then `there is room on the disk again: writes are taken again.` |
 
@@ -65,7 +65,7 @@ A store that does not open for another reason (another server on it, a damaged s
 The reserve is free space, not a file: another program on the same volume can take it. Give the store its own volume. A server with `--s3` as the writer is not opened again by itself after its writer failed: restart it.
 </Warning>
 
-Free space is read with `statvfs`. On a system without it, and on a volume that reports no size (some network and FUSE file systems), there is no reserve. Tested on macOS with APFS disk images (`tests/disk_full.rs`), not on Linux.
+Free space is read with `statvfs`. On a system without it, and on a volume that reports no size (some network and FUSE file systems), there is no reserve. Tested on macOS with APFS disk images (`crates/server/tests/disk_full.rs`), not on Linux.
 
 <Columns cols={2}>
   <Card title="Retention" icon="clock" href="/operations/data-lifecycle">

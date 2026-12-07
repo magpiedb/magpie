@@ -6,7 +6,7 @@ description: "Every S3 flag of magpie-server, the folder-against-bucket rules, t
 
 `--s3 s3://<bucket>/<prefix>` keeps one store in a bucket. How to set it up: [Store on S3](/operations/s3) and [Set up Amazon S3](/operations/s3-aws).
 
-Tested with MinIO, and once on Amazon S3 from one EC2 machine with an instance role (2026-12-05, [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F95). The faults of a real service are made on purpose by a test proxy, on MinIO only (F88).
+Tested with MinIO, and once on Amazon S3 from one EC2 machine with an instance role (2026-12-05, [`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/v0.1.0/docs/FINDINGS.md) F95). The faults of a real service are made on purpose by a test proxy, on MinIO only (F88).
 
 ## Flags
 
@@ -47,9 +47,11 @@ Tested with MinIO, and once on Amazon S3 from one EC2 machine with an instance r
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | Keys. Read once and not renewed. They win over every role. Other ways: [credentials](/operations/s3-aws#give-it-credentials). |
 | `AWS_REGION` | The region of the bucket. Wins over `AWS_DEFAULT_REGION`. Never looked up; without it, `us-east-1`. |
 | `AWS_ENDPOINT_URL` | Another S3 service. With `http`, also `AWS_ALLOW_HTTP=true`. |
-| `AWS_ENDPOINT_URL_S3` | Wins over `--s3-endpoint` and `AWS_ENDPOINT_URL`. Unset it when it is for another tool. |
+| `AWS_ENDPOINT_URL_S3` | Wins over `--s3-endpoint` and `AWS_ENDPOINT_URL`. With `http`, also `AWS_ALLOW_HTTP=true`. Unset it when it is for another tool. |
 | `AWS_VIRTUAL_HOSTED_STYLE_REQUEST=true` | Virtual-hosted requests. The default is path style: `https://s3.<region>.amazonaws.com/<bucket>/...`. |
 | `AWS_SERVER_SIDE_ENCRYPTION=aws:kms`, `AWS_SSE_KMS_KEY_ID`, `AWS_SSE_BUCKET_KEY_ENABLED=true` | Send the KMS headers on each PUT, only when a bucket policy demands them. |
+
+An `http` endpoint from these variables without `AWS_ALLOW_HTTP=true` stops the start with `S3 request failed (LIST manifest): no answer`. `--s3-endpoint` takes `http` with no variable.
 
 The server does not read `~/.aws/credentials`, `~/.aws/config`, `AWS_PROFILE`, the SSO cache or `credential_process`. It refuses `AWS_S3_EXPRESS`.
 
@@ -94,11 +96,13 @@ When a writer starts, it compares its `--dir` with the bucket. The folder rememb
 | a store | no store | The folder's store is uploaded, before the server takes requests. |
 | empty, or not there | a store | **The store is downloaded** from the newest manifest. The server goes on as the writer. |
 | a store that made the newest manifest | the same store | The server goes on and uploads newer commits (after a crash, for example). No lease to wait for. |
-| a store that made the newest manifest, with an older last commit | newer | **Refused.** The disk was put back to an older state. |
+| a store that made the newest manifest, with an older last commit | newer | **Refused.** The disk was put back to an older state, from the same run of the writer. |
 | a store that this bucket never saw | a store | **Refused.** |
 | a store of this bucket | another writer wrote since | **Refused.** The folder and the bucket hold different writes. |
 | a store of another format version | any | **Refused** before anything is written. |
 | any | a newest manifest of another format version | **Refused** before anything is written. A read-only server keeps the manifest it shows and says why in `GET /v1/storage` (`refused`). |
+
+Each start of a writer is a new writer (a new epoch). So a copy of a stopped folder, put back after the writer started again and uploaded, gets `another writer (epoch N) wrote to ... after this folder's last upload`.
 
 The server never picks a loser by itself, and a refusal says what to do. To go on from the bucket, move the old folder away and give an empty `--dir`. A server without `--s3` can still read and export the old folder.
 
@@ -111,7 +115,7 @@ A second process on the same folder is refused (`s3-writer.lock`). A download th
 | guard | how it works |
 |---|---|
 | the manifest number | A manifest is made with `If-None-Match: *`, so the bucket refuses a number that exists. A new writer takes the store by making the next number with the next writer epoch. The writer before it fails at its next upload: it is **fenced**. |
-| the lease | A writer on an empty folder does not start while the newest manifest is younger than its writer's lease (60 s). Wait for the lease to end, or give `--s3-take-over`. |
+| the lease | A writer on an empty folder does not start while the newest manifest is younger than its writer's lease (60 s). Wait for the lease to end, or give `--s3-take-over`. A clean stop does not end the lease: after the old writer printed `the last commit is in the bucket`, `--s3-take-over` loses nothing. |
 
 A fenced server:
 
@@ -136,6 +140,7 @@ Why 60 s: an idle writer renews every 30 s, so one failed renewal does not lose 
 | cursors | A list goes on from its cursor after a move to a newer manifest. |
 | a deleted file | A query that meets a file the writer deleted loads the newest manifest and runs once more. An export that meets one after its first chunk ends early. |
 | a failed refresh | It answers from the manifest it has. `lastRefreshAgeMs` and `lastRefreshError` say since when and why. |
+| the bucket cannot be reached | Queries answer from the cache. A query that needs a block that is not in the cache fails: `500` with `S3 request failed (GET seg): could not connect, after 10 retries`, or an export that ends early. It works again when the bucket is back, with no restart. |
 | writes | `405` and `this server is read-only: ...` (gRPC `FAILED_PRECONDITION`). |
 
 ## Cleanup

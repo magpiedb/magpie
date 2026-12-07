@@ -158,17 +158,22 @@ magpie-server --dir ./old --retention 30d
 ```sh
 sleep 2   # the drop runs in the background after the start
 curl -s localhost:4318/v1/count -d '{}'; echo
-curl -s localhost:4318/v1/traces/find -d '{"limit": 0}'
+curl -s localhost:4318/v1/traces/find -d '{"limit": 0}'; echo
+curl -s localhost:4318/v1/storage | jq -c '{spans, traces}'
+curl -sN localhost:4318/v1/export/scores -d '{}' | jq -c '{traceId, name}'
 ```
 
 ```text
 {"count":0}
 {"count":0,"traces":[],"nextCursor":null}
+{"spans":0,"traces":0}
+{"traceId":"t9","name":"helpful"}
 ```
 
 - The drop at the start runs in the background. For a moment after the start (about 1 s with this small store), queries can still find the old spans.
+- The score on `t9` stays: the sample has no span of `t9`. A score on a trace id that has no span, or on a session that never had a trace, is never dropped: nothing says how old it is. Delete it with `{"traceIds": [...]}` or `{"sessionId": ...}` (below).
 - The cutoff is `now - retention`, rounded down to a whole hour. A span is gone at most 1 hour and 10 minutes after it got too old (about 2 hours and 10 minutes for a tenant with no requests), plus the time of the drop.
-- A trace with no span left goes with its summary and its scores. A trace with spans on both sides of the cutoff keeps the newer spans.
+- A trace with no span left goes with its summary and its scores. A session with no trace left loses its scores. A trace with spans on both sides of the cutoff keeps the newer spans.
 - Old data goes as whole files. The one file that crosses the cutoff keeps its old spans on disk (not in any answer) until all of it is old. So there is no fixed time by which the bytes of a dropped span leave the disk. For a privacy request, use a delete and a purge (below).
 
 <!-- check: stop -->
@@ -196,7 +201,7 @@ curl -s localhost:4318/v1/traces/find -d '{"filter": {"userId": "user-42"}, "lim
 ```
 
 - `segmentsTouched` and `segmentsWithDeleted` count files of the store; they depend on the commits before.
-- `POST /v1/traces/delete` takes one of `{"userId": ...}`, `{"sessionId": ...}`, `{"traceIds": [...]}` or `{"filter": traceFilter}` (the filters of [queries.md](queries.md)). It deletes whole traces: every span, the summary and the scores. A trace with spans of two users goes whole.
+- `POST /v1/traces/delete` takes one of `{"userId": ...}`, `{"sessionId": ...}`, `{"traceIds": [...]}` or `{"filter": traceFilter}` (the filters of [queries.md](queries.md)). It deletes whole traces: every span, the summary and the scores. A trace with spans of two users goes whole. With none of the four (`{}`) or with two, the answer is `400` with `bad request body: expected value at line 1 column ...`: the message does not name the four.
 - The answer comes after the commit: from then on no query returns the data, and a crash leaves the store before the delete or after it.
 - The bytes stay in the store's files until those files are written again (`segmentsWithDeleted` counts them). `POST /v1/purge` writes them again now. With `"segmentsWithDeleted": 0`, no file of the store holds data that was deleted before the call. A purge can take minutes on a large store: give the client a long timeout. Delete all the users of one request first, then purge once.
 - The answer of a purge also has `bytesBefore` and `bytesAfter`, the size of the store. Each part of the store that a purge writes has a fixed part of a few KB, also when it holds very little. So on a very small store, `bytesAfter` can be larger than `bytesBefore`.
@@ -299,7 +304,7 @@ magpie-server --dir ./live
 sleep 2
 curl -sN localhost:4318/v1/export -d '{}' > backup-spans.ndjson
 curl -sN localhost:4318/v1/export/scores -d '{}' > backup-scores.ndjson
-wc -l < backup-spans.ndjson
+wc -l < backup-spans.ndjson | tr -d ' '
 ```
 
 ```text
@@ -317,6 +322,8 @@ magpie-server import --dir ./restored --format magpie backup-spans.ndjson backup
 ```json
 {"spansInStore":9,"tracesInStore":3}
 ```
+
+The import keeps one span per trace id and span id. A store of `magpie-server` has only one: the server writes with `upsert`. A store that the library's `write` filled can hold two copies of a span. Its export has both, but the restored store keeps one, so it has fewer spans and other sums. A copy of the stopped folder keeps both.
 
 **2. Stop the server, copy the folder.** A store folder that no process has open is a whole store. Copy it, and a server opens the copy:
 
@@ -387,10 +394,10 @@ curl -s localhost:4320/v1/count -d '{}'
 <!-- check: stop -->
 
 - For a service that is not AWS (MinIO, others): `--s3-endpoint http://host:9000`.
-- **One writer per prefix.** A second writer is refused while the first one's lease (60 s) is fresh. `--s3-take-over` starts it anyway; the old writer then refuses writes (`503`, "fenced").
+- **One writer per prefix.** A second writer is refused while the first one's lease (60 s) is fresh. `--s3-take-over` starts it anyway; the old writer then refuses writes (`503`, "fenced"). A clean stop does not end the lease: to move the writer, wait up to 60 s, or give `--s3-take-over` after the old one printed `the last commit is in the bucket` (nothing is lost then).
 - **What can be lost:** if the writer's disk is lost, the writes after its last upload are lost (about 10 s with the defaults, **while the bucket can be reached**). If only the process dies, nothing is lost: start it again on the same folder.
 - **While the bucket cannot be reached, the writer goes on taking writes**, and the bucket falls behind for as long as that lasts. `GET /v1/storage` says how far: `walSeq` is the last write in the bucket, `localWalSeq` the last one on the disk, `notUploadedForMs` how long the oldest commit that is not in the bucket has waited (`null`: nothing waits), `lastError` why. Watch `notUploadedForMs`. After the lease (60 s) another writer may start from the bucket; the first one is then fenced, and its writes since its last upload are in its folder only.
-- A read-only server is behind the writer by up to the upload interval plus 5 s. When its look at the bucket fails, it goes on answering from what it has: `lastRefreshAgeMs` and `lastRefreshError` in its `GET /v1/storage` say since when and why.
+- A read-only server is behind the writer by up to the upload interval plus 5 s. When its look at the bucket fails, it goes on answering from what it has: `lastRefreshAgeMs` and `lastRefreshError` in its `GET /v1/storage` say since when and why. A query that needs a part that is not in its cache fails until the bucket is back: `500` with `S3 request failed (GET seg): could not connect`, or an export that ends early. No restart is needed.
 - **`--s3-refresh` of a read-only server must be at most half of the writer's `--s3-gc-grace`** (5 s against 30 min with the defaults). With more, it does not start: the writer's cleanup could delete a file under it.
 - An empty `--dir` with a store in the bucket: the writer downloads the store and goes on.
 - The server checks at start that the bucket refuses a second create of one object (`If-None-Match`). Without that it does not start.
@@ -440,7 +447,7 @@ With SSE-KMS as the bucket's default encryption: also `kms:GenerateDataKey` and 
 
 **Limits:** one file of the store can be at most about 97.6 GiB (10,000 parts of 10 MiB). A prefix can be any text up to 800 bytes with no empty part, no part `.` or `..` and no control character; the keys in the bucket are exactly `<prefix>/manifest/...`, `<prefix>/seg/...` and `<prefix>/probe/...`.
 
-**The first day:** `wire` in `GET /v1/storage` counts every request to the service (each try, by the kinds of the price list). Read it before you guess the bill. One whole test run against your own bucket, with a cleanup: `scripts/s3-real-run.sh --help`.
+**The first day:** `wire` in `GET /v1/storage` counts every request to the service (each try, by the kinds of the price list). Read it before you guess the bill. One whole test run against your own bucket, with a cleanup: `scripts/s3-real-run.sh --help`. Run it in a clone of the repo at the tag of your server; it builds the S3 tests, so it needs `cargo` too.
 
 ## Durability
 
@@ -473,14 +480,14 @@ A server, the Node package and the Python package refuse the store with the same
 
 So, today:
 
-- **Before release 1 there is no upgrade in place.** A store of an older build is moved with export and import: export with the old build, import with the new one ([Import](#import), [Backup](#backup)).
+- **Before release 1 there is no upgrade in place.** A store of an older build is moved with export and import: export with the old build, import with the new one ([Import](#import), [Backup](#backup)). The import keeps one copy of a span that the library's `write` stored twice.
 - A newer store in an older build is refused too, and nothing is changed: go back to the newer build.
 - A folder with files and no `store.json` is refused. A new store needs an empty folder.
 - The plan for upgrades in place after release 1: [`docs/DESIGN-UPGRADE.md`](../DESIGN-UPGRADE.md) (not built).
 
 ## What an error means
 
-An error of the query API is `{"error": "message"}`. Two have no body: a `405` (wrong method) and a `404` for a path that is not a route. An OTLP error over HTTP (but for `415`) is a `google.rpc.Status`, as `{"code":3,"message":"..."}`: read the HTTP status, not this `code`, which is 14 for `429` and `503`, 8 for `413`, and 3 for the other `4xx` codes, also `401` and `403`. The message never quotes the request: a prompt or an email in a filter does not come back, also not in logs. It names the place and the kind of problem, and a short hash of what it cut out.
+An error of the query API is `{"error": "message"}`. Two have no body: a `405` (wrong method) and a `404` for a path that is not a route. An OTLP error over HTTP (but for `415`, which answers in plain text) is a `google.rpc.Status`, as `{"code":3,"message":"..."}`: read the HTTP status, not this `code`, which is 14 for `429` and `503`, 8 for `413`, and 3 for the other `4xx` codes, also `401` and `403`. The message never quotes the request: a prompt or an email in a filter does not come back, also not in logs. It names the place and the kind of problem, and a short hash of what it cut out.
 
 | HTTP | gRPC | meaning | what to do |
 |---|---|---|---|
@@ -493,7 +500,7 @@ An error of the query API is `{"error": "message"}`. Two have no body: a `405` (
 | `413` | `RESOURCE_EXHAUSTED` | too large: the body (64 MiB), the spans of one request (100,000), one list (10,000 items), or the memory of the decode | send smaller batches |
 | `415` | | a write without `Content-Type: application/json`, or an unknown OTLP content type | set the header |
 | `429` | `UNAVAILABLE` | 16 writes run and 64 wait: the server is busy (`Retry-After: 1`). Over HTTP the server still reads the refused body to its end (at most `--max-body-bytes`, within `--body-timeout`) and drops it, so a client that sends its whole body before it reads gets the `429`, not a broken connection | retry later (OTLP SDKs do) |
-| `500` | | a bug | report it ([`SECURITY.md`](../../SECURITY.md) if it is a security problem) |
+| `500` | | a bug. In 0.1.0 also a write of scores on a full disk (fixed after 0.1.0: `503`) | report it ([`SECURITY.md`](../../SECURITY.md) if it is a security problem) |
 | `503` | `UNAVAILABLE` | the store cannot write now (disk full, a tenant limit, the thread limit: `THREADS`), a slow OTLP body, or an S3 writer that was fenced. Over HTTP with `Retry-After: 1` | retry later (OTLP SDKs do) |
 
 Each limit is a flag: [`crates/server/README.md`, "Run it"](../../crates/server/README.md#run-it) and "Limits". In the library (Rust, Node, Python) an error is an exception with the full message.
@@ -511,7 +518,7 @@ Each limit is a flag: [`crates/server/README.md`, "Run it"](../../crates/server/
 
 - The write path of one store: a writer heap of 256 MB and a write queue of 256 MB. The store keeps its write memory to about 2 to 3 times the queue plus the heap. That is a rule of the code, not a measured peak.
 - A tenant store gets 32 MB + 32 MB, so about 100 to 130 MB at most while it takes writes (by the same rule; not measured). Keep `--max-open-tenants` under the thread limit of your system (next lines).
-- **Threads, with tenants.** One open store holds 13 threads and one more for each CPU up to 8 (21 on a machine with 8 or more CPUs, 17 with 4). Count `--max-open-tenants` x that number, plus the server's own (about 40 when idle; up to 512 more while many requests wait for a store), plus the reserve. The limit is `kern.num_taskthreads` on macOS (6,144, per process) and on Linux the pids limit of the container (`pids.max` of its own cgroup: Docker `--pids-limit`; it counts the threads of every process in the container), `ulimit -u` and `/proc/sys/kernel/threads-max`. For the default of 100 open stores set the pids limit to 4,096 or more (100 x 21 + 512 + 512 = 3,124), or leave it unlimited. A pids limit of a Kubernetes POD (`podPidsLimit`) is not seen: on cgroup v2 a container sees only its own cgroup, and the limit of the pod is in the cgroup above it. The server then writes no warning and makes no check before an open; it still answers `503` `THREADS` when an open gets no thread, and opens a failed store again. With a limit of the pod, set `--max-open-tenants` by hand: threads of one store x stores + the server's own threads (about 40, and up to 512 more under load) must stay under the limit.
+- **Threads, with tenants.** One open store holds 13 threads and one more for each CPU up to 8 (21 on a machine with 8 or more CPUs, 17 with 4). Count `--max-open-tenants` x that number, plus the server's own (12 or 13 when idle and 33 to 38 under the load of F100 in [`docs/FINDINGS.md`](../FINDINGS.md), so count 40; up to 512 more while many requests wait for a store), plus the reserve. The idle number was measured with 0.1.0 on a Mac with 10 CPUs (`ps -M`, two runs), with no store open; one open tenant store added 21 threads. The limit is `kern.num_taskthreads` on macOS (6,144, per process) and on Linux the pids limit of the container (`pids.max` of its own cgroup: Docker `--pids-limit`; it counts the threads of every process in the container), `ulimit -u` and `/proc/sys/kernel/threads-max`. For the default of 100 open stores set the pids limit to 4,096 or more (100 x 21 + 40 + 512 + 512 = 3,164), or leave it unlimited. A pids limit of a Kubernetes POD (`podPidsLimit`) is not seen: on cgroup v2 a container sees only its own cgroup, and the limit of the pod is in the cgroup above it. The server then writes no warning and makes no check before an open; it still answers `503` `THREADS` when an open gets no thread, and opens a failed store again. With a limit of the pod, set `--max-open-tenants` by hand: threads of one store x stores + the server's own threads (count 40, and up to 512 more under load) must stay under the limit.
 - **What the server does at the limit.** At its start it writes a `WARNING` line when `--max-open-tenants` does not fit the limit it reads, with the number of stores that fit. Before it opens a tenant's store it reads the limit again: with no room for the threads of one store and the reserve (an eighth of the limit, 16 to 512), it closes the store used longest ago first; while every open store is in use the request gets `503` with a text that starts with `THREADS:` and `Retry-After: 1`, and no folder is made for a new tenant. The reserve is there so that the commits of the open stores keep their threads.
 - **If a commit gets no thread all the same** (another process of the container took them): that store stops taking writes (`503`), and the next request for its tenant opens it again, as a restart does. A query waits up to 1 s for the other requests of the tenant to end; a write never waits (it gets `503` at once while another request holds the store). The writes that were answered OK before are in the write log and are shown after that open. Until then, queries of that tenant answer from its last commit. A stop of the server opens such a store once more and closes it: the exit code is 0 when that works; when not, a log line names the tenant, and the next start applies its write log.
 - Merges in the background use memory that these limits do not cover.

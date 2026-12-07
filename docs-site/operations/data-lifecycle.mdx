@@ -10,6 +10,8 @@ magpie-server --dir ./traces --retention 30d
 
 `--retention 30d` keeps spans for 30 days; `h`, `m` and `s` work too. Every store drops older spans by itself, when it opens and then every 10 minutes. There is no route for it.
 
+The server prints no line about a drop. Its start line counts the spans before the drop, and `GET /v1/storage` shows what is left.
+
 ## See it work
 
 The sample data of the [query guide](/queries/overview) has times in 1970, so with any retention it all goes when the store opens:
@@ -24,26 +26,31 @@ magpie-server --dir ./old --retention 30d
 ```sh
 sleep 2   # the drop runs in the background after the start
 curl -s localhost:4318/v1/count -d '{}'; echo
-curl -s localhost:4318/v1/traces/find -d '{"limit": 0}'
+curl -s localhost:4318/v1/traces/find -d '{"limit": 0}'; echo
+curl -s localhost:4318/v1/storage | jq -c '{spans, traces}'
+curl -sN localhost:4318/v1/export/scores -d '{}' | jq -c '{traceId, name}'
 ```
 
 ```text
 {"count":0}
 {"count":0,"traces":[],"nextCursor":null}
+{"spans":0,"traces":0}
+{"traceId":"t9","name":"helpful"}
 ```
 
-For a moment after the start (about 1 s with this small store), queries can still find the old spans.
+For a moment after the start (about 1 s with this small store), queries can still find the old spans. The score on `t9` stays: the sample has no span of `t9` (see the table).
 
 ## What goes, and when
 
 | rule | value |
 |---|---|
-| what goes | Every span that started before the cutoff. A trace with no span left goes with its summary and its scores. A trace with spans on both sides keeps the newer spans, and its summary is made again from them. Session rows and sums stay exact. |
+| what goes | Every span that started before the cutoff. A trace with no span left goes with its summary and its scores. A session with no trace left loses its scores. A trace with spans on both sides keeps the newer spans, and its summary is made again from them. Session rows and sums stay exact. |
 | the cutoff | `now - retention` by the server's clock, rounded down to a whole hour |
 | at the latest | 1 hour and 10 minutes after a span got too old, plus the time of the drop |
 | tenants | A closed store drops nothing, so the server opens every tenant's store once an hour. For a tenant with no requests: about 2 hours and 10 minutes. |
 | imported spans | The same rule: spans older than the limit go when the server opens the store. |
 | without the flag | Nothing is dropped. A server started again without it keeps what is there. |
+| scores with no span | A score on a trace id that has no span, or on a session that never had a trace, is never dropped: nothing says how old it is. Delete it with `{"traceIds": [...]}` or `{"sessionId": ...}` ([deletes](/operations/deletes)). |
 
 One value holds for all stores. How long the hourly round takes with many thousands of tenants is not measured.
 

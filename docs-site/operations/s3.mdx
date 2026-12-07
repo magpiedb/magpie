@@ -39,7 +39,9 @@ curl -s localhost:4320/v1/count -d '{}'
 {"count":3}
 ```
 
-A read-only server is behind the writer by up to the upload interval plus 5 s. Each answer is from one commit of the writer. When it cannot reach the bucket, it goes on answering from what it has.
+A read-only server is behind the writer by up to the upload interval plus 5 s. Each answer is from one commit of the writer.
+
+When it cannot reach the bucket, it answers from its cache. A query that needs a part that is not in the cache fails until the bucket is back: `500` with `S3 request failed (GET seg): could not connect`, or an export that ends early. No restart is needed.
 
 ## Know what can be lost
 
@@ -57,6 +59,8 @@ Only one writer may write to a prefix. A second writer is refused while the firs
 
 The old writer is then **fenced**: it refuses writes with `503`, and its writes since its last upload stay in its folder only. So put the writers behind one address that points at the live one.
 
+A clean stop does not end the lease. To move the writer, wait up to 60 s, or start the new one with `--s3-take-over` after the old one printed `the last commit is in the bucket`. Nothing is lost then.
+
 ## Settings that matter
 
 | flag | default | why change it |
@@ -66,7 +70,7 @@ The old writer is then **fenced**: it refuses writes with `503`, and its writes 
 | `--s3-refresh` | `5s` | How fresh a read-only server is. At most half of the writer's `--s3-gc-grace` (30 min), or it does not start. |
 | `--cache-mb` | `1024` | The disk a read-only server may use for its cache. |
 
-Every flag, the folder-against-bucket rules and the status fields: [S3 with the server](/reference/server-s3). Only Magpie's own cleanup may delete objects under the prefix. The design and the fault tests: [`docs/S3.md`](https://github.com/magpiedb/magpie/blob/main/docs/S3.md).
+Every flag, the folder-against-bucket rules and the status fields: [S3 with the server](/reference/server-s3). Only Magpie's own cleanup may delete objects under the prefix. The design and the fault tests: [`docs/S3.md`](https://github.com/magpiedb/magpie/blob/v0.1.0/docs/S3.md).
 
 <Columns cols={2}>
   <Card title="Set up Amazon S3" icon="aws" href="/operations/s3-aws">

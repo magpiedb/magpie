@@ -9,9 +9,9 @@ export AWS_REGION=us-east-1     # the region of the bucket: it is never looked u
 magpie-server --dir ./writer --s3 s3://BUCKETNAME/PREFIX
 ```
 
-This setup ran once on AWS, from EC2 with an instance role and the writer policy below. It ran a writer, a restarted writer, a read-only server and a new writer from the bucket ([`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md) F95).
+This setup ran once on AWS, from EC2 with an instance role and the writer policy below. It ran a writer, a restarted writer, a read-only server and a new writer from the bucket ([`docs/FINDINGS.md`](https://github.com/magpiedb/magpie/blob/v0.1.0/docs/FINDINGS.md) F95).
 
-Every other point is read from the AWS docs and the code. The full list, with an AWS link for each point: [Amazon S3: what to set up](https://github.com/magpiedb/magpie/blob/main/docs/S3.md#7-amazon-s3-what-to-set-up-and-what-is-not-supported) in `docs/S3.md`.
+Every other point is read from the AWS docs and the code. The full list, with an AWS link for each point: [Amazon S3: what to set up](https://github.com/magpiedb/magpie/blob/v0.1.0/docs/S3.md#7-amazon-s3-what-to-set-up-and-what-is-not-supported) in `docs/S3.md`.
 
 ## Make the bucket
 
@@ -118,13 +118,14 @@ A file uploaded again after a failed try adds a version too. After you turn vers
 
 ## Test your bucket
 
-`scripts/s3-real-run.sh` runs the whole S3 test list against a bucket that exists, under one new prefix, and deletes everything it made:
+`scripts/s3-real-run.sh` runs the whole S3 test list against a bucket that exists, under one new prefix, and deletes everything it made. Run it in a clone of the repo at the tag of your server:
 
 ```sh
+git clone --depth 1 --branch v0.1.0 https://github.com/magpiedb/magpie && cd magpie
 S3_BUCKET=<bucket> AWS_REGION=<region> AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... scripts/s3-real-run.sh --out results/s3-real-<date>.json
 ```
 
-It needs a bucket, a region, credentials in the environment, the AWS CLI and `jq`. A profile alone is refused, with the command that exports its keys.
+It builds the S3 tests of the server and runs them, so it needs Rust (`cargo`) too. It also needs a bucket, a region, credentials in the environment, the AWS CLI and `jq`. A profile alone is refused, with the command that exports its keys.
 
 Before any test it proves that the credential can clean up: a missing permission stops the run with exit 2 and its name. The fault tests need a proxy on plain HTTP, so against AWS they show as NOT RUN.
 
@@ -134,7 +135,7 @@ After the tests it deletes every object, old version, delete marker and unfinish
 
 Not covered: `kill -9` of the script, a machine that loses power, a network that is gone at that moment. Then delete by hand what is under the prefix that the script printed at its start.
 
-The run uses one credential for everything, more than a server needs, because the cleanup deletes versions and unfinished uploads. Use a bucket that holds nothing you would miss. `scripts/s3-real-run.sh --help` shows the options; [The run on a real bucket](https://github.com/magpiedb/magpie/blob/main/docs/S3.md#8-the-run-on-a-real-bucket) in `docs/S3.md` has the details.
+The run uses one credential for everything, more than a server needs, because the cleanup deletes versions and unfinished uploads. Use a bucket that holds nothing you would miss. `scripts/s3-real-run.sh --help` shows the options; [The run on a real bucket](https://github.com/magpiedb/magpie/blob/v0.1.0/docs/S3.md#8-the-run-on-a-real-bucket) in `docs/S3.md` has the details.
 
 </Accordion>
 
