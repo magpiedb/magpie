@@ -20,7 +20,7 @@ Magpie stores traces only. Metrics and logs sent to the same address (`/v1/metri
 Most OpenTelemetry SDKs read these environment variables. No code change is needed:
 
 ```sh
-# OTLP/HTTP with protobuf (the default of most SDKs) or JSON
+# OTLP/HTTP with protobuf (the default of most SDKs); JSON is http/json, which the Python SDK does not have
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
 # or OTLP/gRPC
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 OTEL_EXPORTER_OTLP_PROTOCOL=grpc
@@ -44,7 +44,7 @@ The OpenTelemetry JS exporters (protobuf, JSON and gRPC) are tested this way, wi
 This app makes one agent run by hand: an agent span with a model call inside. A real app gets such spans from its framework or from an instrumentation library.
 
 ```sh
-uv venv --quiet .otel && uv pip install --quiet --python .otel/bin/python opentelemetry-sdk opentelemetry-exporter-otlp-proto-http opentelemetry-exporter-otlp-proto-grpc
+uv venv --quiet --allow-existing .otel && uv pip install --quiet --python .otel/bin/python opentelemetry-sdk opentelemetry-exporter-otlp-proto-http opentelemetry-exporter-otlp-proto-grpc
 cat > agent.py <<'EOF'
 import json, sys
 from opentelemetry import trace
@@ -95,35 +95,39 @@ curl -s localhost:4318/v1/traces/find -d '{"anySpan": [{"text": {"words": "parce
 {"name":"invoke_agent support","userId":"user-7","sessionId":"chat-42","spanCount":2,"inputTokens":120,"outputTokens":40,"inputPreview":"user: Where is my parcel?","outputPreview":"assistant: It arrives on Monday."}
 ```
 
-Call `provider.shutdown()` (or `force_flush()`) before a short script ends. Else the last batch is not sent.
+The Python SDK also sends the last batch when Python exits normally: without the `provider.shutdown()` line, every run was stored. In a process that does not exit normally, such as a worker that never ends, call `provider.force_flush()` after each run.
 
 ## From an agent framework
 
-The setups for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and LangGraph, LlamaIndex, Mastra, and Claude Code with the Claude Agent SDK are in [`crates/server/README.md`, "From an agent framework"](../../crates/server/README.md#from-an-agent-framework). They come from each project's docs. The Vercel AI SDK, LangChain and LangGraph, and LlamaIndex setups were run against Magpie with a fake model. The OpenAI Agents SDK, Mastra and Claude Code setups are not tested.
+The setups for the OpenAI Agents SDK, the Vercel AI SDK, LangChain and LangGraph, LlamaIndex, Mastra, and Claude Code with the Claude Agent SDK are in [`crates/server/README.md`, "From an agent framework"](../../crates/server/README.md#from-an-agent-framework). They come from each project's docs. The Vercel AI SDK, LangChain and LangGraph, and LlamaIndex setups were run against Magpie with a fake model. On 2026-12-07 the OpenAI Agents SDK (against a local mock of the OpenAI API) and the Claude Agent SDK were run too. The Mastra setup is not tested. The README also shows how each framework gives a trace its `userId` and `sessionId`: LangChain's `metadata` does not.
 
 - **LangChain and LangGraph**: before a short script ends, call `wait_for_all_tracers()` (from `langchain_core.tracers.langchain`) and then `provider.force_flush()`. LangSmith makes the spans in a thread of its own after the run. Without the wait, `force_flush()` and then `shutdown()` stored no span in 3 of 3 runs.
 - **LlamaIndex**: two ways are tested. The OpenInference instrumentation (`openinference-instrumentation-llama-index`) gives the text, the kind of each span, the model and the tokens. LlamaIndex's own `llama-index-observability-otel` gives the text only.
-- **Claude Code and the Claude Agent SDK**: set `OTEL_LOG_USER_PROMPTS=1`. Without it, Claude Code sends the prompt as `<REDACTED>`, and a search does not find it.
+- **Claude Code and the Claude Agent SDK**: set `OTEL_LOG_USER_PROMPTS=1`. Without it, Claude Code sends the prompt as `<REDACTED>`, and a search does not find it. The `userId` of these spans is an id of the Claude Code install: for your own user id, set `OTEL_RESOURCE_ATTRIBUTES=enduser.id=alice` and find the runs with `{"root": {"attributes": {"enduser.id": "alice"}}}`.
 
-`magpie-server setup --dir <the folder of your app>` reads its `package.json`, `pyproject.toml`, `requirements.txt` or `Cargo.toml`, and prints the setup of its framework from that list (or the variables above), with whether it was tested. It changes no file. Then `magpie-server doctor` checks the server: [`crates/server/README.md`, "Check and set up from the terminal"](../../crates/server/README.md#check-and-set-up-from-the-terminal).
+`magpie-server setup --dir <the folder of your app>` reads its `package.json`, `pyproject.toml`, `requirements.txt` or `Cargo.toml`, and prints the setup of its framework from that list (or the variables above), with whether it was tested. It changes no file. In 0.1.0 it prints an older code for the Vercel AI SDK, with no `sdk` to shut down: use the code of the README. Then `magpie-server doctor` checks the server: [`crates/server/README.md`, "Check and set up from the terminal"](../../crates/server/README.md#check-and-set-up-from-the-terminal).
 
 ## From an OpenTelemetry Collector
 
-Add Magpie as one more exporter. Not tested here (no Collector binary was run); it speaks the same protocol as the SDKs above.
+Add Magpie as one more exporter. Tested on 2026-12-07 with `otelcol` 0.166.0, over HTTP and gRPC, with and without a key and TLS.
 
 ```yaml
+receivers:
+  otlp:
+    protocols: { grpc: {}, http: {} }
 exporters:
-  otlphttp/magpie:
+  otlp_http/magpie:
     endpoint: https://magpie-host:4318    # the exporter adds /v1/traces
     headers: { authorization: "Bearer ${env:MAGPIE_KEY}" }
     tls: { ca_file: ca.pem }              # not needed for a certificate of a public CA
 service:
   pipelines:
     traces:
-      exporters: [otlphttp/magpie]
+      receivers: [otlp]
+      exporters: [otlp_http/magpie]       # add it to the list of your other exporters
 ```
 
-For gRPC, use the exporter `otlp` with `endpoint: magpie-host:4317`.
+For gRPC, use the exporter `otlp_grpc` with `endpoint: magpie-host:4317`. To a server with no TLS, add `tls: { insecure: true }`: else the Collector tries TLS, logs `tls: first record does not look like a TLS handshake`, and drops the spans. An `http://` in the endpoint does not turn TLS off. The old names `otlphttp` and `otlp` work too, with a warning that they are deprecated.
 
 ## What Magpie keeps
 
@@ -138,7 +142,7 @@ Each OpenTelemetry span becomes one Magpie span. Magpie reads the [GenAI semanti
 | `model` | `gen_ai.response.model`, else `gen_ai.request.model` |
 | `inputTokens`, `outputTokens` | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, on model calls and embeddings only |
 | `input`, `output` | `gen_ai.input.messages` (with `gen_ai.system_instructions`) and `gen_ai.output.messages`; else tool arguments and results, `gen_ai.prompt`, `gen_ai.completion`, OpenInference `input.value` and `output.value`, the names where some agent frameworks keep their text (Claude Code, Pydantic AI, LlamaIndex's own package; since mapping 3), and span events |
-| `userId`, `sessionId` | `user.id`, `session.id` (also `gen_ai.conversation.id`), on the span or on the resource |
+| `userId`, `sessionId` | `user.id`, `session.id` (also `gen_ai.conversation.id`), on the span or on the resource. The README shows how each framework sets them ("From an agent framework"). |
 | `service`, `environment` | resource `service.name`, `deployment.environment.name` |
 | `status`, `error` | status ERROR with its message; else the first exception event |
 | `attributes` | every other span attribute; the other resource attributes under `resource` |

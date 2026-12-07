@@ -214,7 +214,7 @@ The test span stays in the store (trace b564193805658d50496957d2c43bc3f0, servic
 
 The trace id and the time are new in each run. A step that fails says how to fix it. The exit code is 0 only when all five pass, and `--json` gives the same report to a program or a coding agent.
 
-In the folder of your app, `magpie-server setup` prints how the app sends its traces: it finds the agent framework (OpenAI Agents SDK, LangChain and LangGraph, LlamaIndex, Vercel AI SDK, Mastra) in `package.json`, `pyproject.toml` or `requirements.txt`, and prints the install line, the variables and the code from [opentelemetry.md](opentelemetry.md#from-an-agent-framework). It changes no file. Both commands: the server README, ["Check and set up from the terminal"](../../crates/server/README.md#check-and-set-up-from-the-terminal).
+In the folder of your app, `magpie-server setup` prints how the app sends its traces: it finds the agent framework (OpenAI Agents SDK, LangChain and LangGraph, LlamaIndex, Vercel AI SDK, Mastra) in `package.json`, `pyproject.toml` or `requirements.txt`, and prints the install line, the variables and the code from [opentelemetry.md](opentelemetry.md#from-an-agent-framework). It changes no file. In 0.1.0 it prints an older code for the Vercel AI SDK, with no `sdk` to shut down: use the code of the server README. Both commands: the server README, ["Check and set up from the terminal"](../../crates/server/README.md#check-and-set-up-from-the-terminal).
 
 ## 5. Or: the library in your app
 

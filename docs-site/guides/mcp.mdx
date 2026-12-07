@@ -9,6 +9,13 @@ icon: "plug"
 
 ## Connect your agent
 
+With API keys on the server, give the agent a key with only the `read` right ([API keys](/operations/keys-tls)). The server reads the key file again every 2 s:
+
+```sh
+magpie-server keygen --rights read >> keys.jsonl 2> key.txt   # keys.jsonl: the server's --keys-file
+export MAGPIE_KEY=$(tail -n 1 key.txt)
+```
+
 <Tabs>
   <Tab title="Claude Code">
     ```sh
@@ -39,7 +46,13 @@ icon: "plug"
   </Tab>
 </Tabs>
 
-With TLS, use `https://`. With tenants and `--auth trusted-header`, the client also sends the header `x-magpie-tenant`.
+With TLS, use `https://`. With tenants and `--auth trusted-header`, the client sends the header `x-magpie-tenant` (without it, each tool answers `x-magpie-tenant is required`):
+
+| Client | Add |
+|---|---|
+| Claude Code | `--header "x-magpie-tenant: acme"` to `claude mcp add` |
+| Cursor | `"x-magpie-tenant": "acme"` in `headers` |
+| Codex | `http_headers = { "x-magpie-tenant" = "acme" }` under `[mcp_servers.magpie]` |
 
 Then ask the agent a question, for example: "Find the runs of the last hour with a failed tool call, and tell me why the tool failed."
 

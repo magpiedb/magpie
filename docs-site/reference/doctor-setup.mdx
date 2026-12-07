@@ -12,7 +12,8 @@ Checks a running server. It changes nothing but one test span.
 
 ```sh
 magpie-server doctor                                    # the server at http://127.0.0.1:4318
-MAGPIE_KEY=mgp_... magpie-server doctor --url https://magpie-host:4318 --ca ca.pem --json
+export MAGPIE_KEY=mgp_...                               # the printed delete command reads it too
+magpie-server doctor --url https://magpie-host:4318 --ca ca.pem --json
 ```
 
 ```text
@@ -67,7 +68,7 @@ A failed check has a `fix` line that says what to do. A check that cannot run af
   </Accordion>
   <Accordion title="Where the key and the test span go">
     - The key and the test span go only to `magpie-server`. When `GET /v1/version` is missing or does not answer as `magpie-server` does, `send` and `query` are `skip`.
-    - The test span is one span of a new trace, service `magpie-doctor`. The output gives the command that deletes it.
+    - The test span is one span of a new trace, service `magpie-doctor`. The output gives the command that deletes it. With API keys, that command reads `$MAGPIE_KEY` from your shell, and the key needs the `write` right. With the key set only for the doctor (`MAGPIE_KEY=... magpie-server doctor`), it answers `{"error":"Authorization must be: Bearer <key>"}`, and curl still ends with exit code 0.
     - The output never shows a key.
     - A server on this machine (`localhost`, `127.0.0.0/8`, `::1`) gets the requests with no proxy. For another host the doctor uses `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`.
   </Accordion>
@@ -91,6 +92,12 @@ It reads four files of the folder, not its sub-folders:
 | `Cargo.toml` | none (the plain setup) |
 
 For each framework it prints the install line, the environment variables, the code, whether the setup was tested with Magpie, and a link to the framework's docs. A project with none of them gets the plain [OpenTelemetry](/guides/opentelemetry) variables. The output ends with the `doctor` command that checks the server.
+
+<Note>
+In 0.1.0, `setup` prints an older code for the Vercel AI SDK: it has no `sdk` to shut down, and it gives the AI SDK 7 code to AI SDK 6 projects too. Use the code of the [OpenTelemetry page](/guides/opentelemetry#set-up-your-framework). The fix comes with the next release.
+</Note>
+
+In 0.1.0, the `From:` line of `setup` and some `fix` lines of `doctor` name a file of the source repo (`crates/server/README.md`, `docs/guide/...`). The same text is on this site: [OpenTelemetry](/guides/opentelemetry), [the quick start](/quickstart), [a full disk](/operations/disk-full). `setup --help` does not name LlamaIndex, but `setup` finds it.
 
 | Flag | Default | What it does |
 |---|---|---|

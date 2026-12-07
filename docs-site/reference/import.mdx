@@ -43,7 +43,7 @@ The server must not run on the same store: the import is a writer, and with a se
 | `--format` | reads |
 |---|---|
 | `magpie` | The lines of `POST /v1/export` and `POST /v1/export/scores` (F36): one span or one score per line, in the JSON shape of `span` and `score`. Span and score lines can share a file. Every field comes back as it was exported, also `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens`, `timeToFirstTokenMs`, `inputCost`, `outputCost`, and a computed cost (`costComputed` stays `true`; no price table needed). |
-| `otlp` | OTLP/JSON, one `ExportTraceServiceRequest` (`{"resourceSpans": [...]}`) per line: what the Collector's `file` exporter writes by default (`format: json`, no compression). Ids as hex text (upper or lower case), 64-bit numbers as text, enums as numbers, unknown fields ignored. Each line goes through the code of `POST /v1/traces`, so a span from a file equals the span of live ingest. A request printed over many lines must be one line first: `jq -c . trace.json`. |
+| `otlp` | OTLP/JSON, one `ExportTraceServiceRequest` (`{"resourceSpans": [...]}`) per line: what the Collector's `file` exporter writes by default (`format: json`, no compression). Ids as hex text (upper or lower case), 64-bit numbers as text, enums as numbers, unknown fields ignored. Each line goes through the code of `POST /v1/traces`, so a span from a file equals the span of live ingest. A request printed over many lines must be one line first: `jq -c . trace.json`. Else every line is skipped, and the import ends with exit 1 and `nothing was imported: ... Is --format otlp right?`: the format is right, the lines are not. |
 | `langsmith` | LangSmith runs, one per line, with the field names of LangSmith's "Run (span) data format" (docs.langchain.com/langsmith/run-data-format). The runs API returns them; the bulk export writes the same fields as Parquet (make JSON lines from it first; not tested). |
 
 The `otlp` format was tested with the example file of the OpenTelemetry project (`tests/samples/otlp-trace.json`). The exporter's file format is taken from its README; a Collector binary was not run. For the same computed costs as live ingest, give the import the server's `--prices` file.
@@ -102,11 +102,11 @@ As before, a store with no pieces and a span of 124 to 126 levels in its write l
 
 ## Output
 
-Progress goes to stderr, one line per second: lines, bytes and spans read (pass 1), then spans written and the time up to which every span is written (pass 2). At the end, one line of JSON goes to stdout (`results/import-small.json`):
+Progress goes to stderr, one line per second: lines, bytes and spans read (pass 1), then spans written and the time up to which every span is written (pass 2). At the end, one line of JSON goes to stdout, its keys in alphabetical order (the numbers: `results/import-small.json`, a run made before the key `replacedCharacters`, which is always 0 for `magpie` lines):
 
 ```json
-{"format": "magpie", "files": 1, "lines": 809982, "bytes": 1228119427, "spans": 809982, "scores": 0, "skippedLines": 0, "refused": 0, "firstProblems": [],
- "from": 1790899266272, "to": 1793491199889, "runs": 10, "tempBytes": 1283198203, "commits": 25, "spansInStore": 809982, "tracesInStore": 90000, "seconds": ...}
+{"bytes": 1228119427, "commits": 25, "files": 1, "firstProblems": [], "format": "magpie", "from": 1790899266272, "lines": 809982, "refused": 0, "replacedCharacters": 0,
+ "runs": 10, "scores": 0, "seconds": ..., "skippedLines": 0, "spans": 809982, "spansInStore": 809982, "tempBytes": 1283198203, "to": 1793491199889, "tracesInStore": 90000}
 ```
 
 | field | meaning |
@@ -114,6 +114,7 @@ Progress goes to stderr, one line per second: lines, bytes and spans read (pass 
 | `firstProblems` | Up to 10 bad lines: `{"file": "export.ndjson", "line": 17, "reason": "not JSON: ..."}` |
 | `skippedLines` | lines that gave nothing |
 | `refused` | spans and scores refused inside lines that were read |
+| `replacedCharacters` | `otlp` lines: halves of UTF-16 surrogate pairs (a text cut inside an emoji), stored as U+FFFD, as live ingest does |
 | `from`, `to` | the earliest and the latest start time (ms) of the spans written |
 | `runs` | temporary files |
 | `tempBytes` | the most bytes the temporary folder held |
@@ -169,7 +170,7 @@ So **import first, into an empty store, then go live.** If the server is live al
 - `--memory-mb` does not bound an import that replaces stored spans or adds spans to stored traces.
 - No resume: a stopped import starts again from the first line, and replacing the spans it wrote costs the memory of "the same file a second time".
 - Old data into a store with newer data leaves two files on part of the time range. Writing such an import newest first may avoid it; not built, not tested.
-- Not through the server: no HTTP route, and the server must be stopped. Not in the Node and Python packages. In Rust: `magpie_server::import::import(&store, inputs, &options, &mut progress)`.
+- Not through the server: no HTTP route, and the server must be stopped. Only the `magpie-server` binary has it: not the `magpiedb` crate, nor the Node and Python packages.
 - LangSmith: a score is the average of a run's feedback; the single feedback rows are another export and are not read. The LangSmith sample has empty inputs and outputs, so real LangChain message text was not checked.
 - A span with a wrong time (year 1970, year 3000) is written as it is, and makes one file of the store cover a long time.
 - One span per trace id and span id: a tool that uses one span id for two spans of a trace keeps the later one.

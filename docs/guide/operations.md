@@ -264,7 +264,7 @@ curl -s localhost:4318/v1/mask
 
 `magpie-server import` loads traces from files into a store: a Magpie export, OTLP/JSON files of the OpenTelemetry Collector's `file` exporter, or LangSmith runs. **Stop the server first**, or import into a new folder: an import is a writer.
 
-An OTLP/JSON file has one request per line (`jq -c . trace.json` makes one line of a request that is printed on many lines):
+An OTLP/JSON file has one request per line (`jq -c . trace.json` makes one line of a request that is printed on many lines; else every line is skipped, and the import ends with exit 1 and `nothing was imported: ... Is --format otlp right?`):
 
 ```sh
 cat > old-traces.json <<'EOF'
