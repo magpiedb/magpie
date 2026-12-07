@@ -8,6 +8,7 @@ One version line for every package of a release: the Rust crate `magpiedb`, the 
 
 - The viewer searches as you type: the list follows the search box after a pause of 0.3 s, with no Enter. The last word counts as the start of a word when it ends in 3 or more letters, so `kett` finds `kettle` (as the "prefix last" of Algolia and Meilisearch); with Enter too. Put a word in quotes for the whole word only (`"kett"`). Enter still searches at once. A run of typing is one step of Back (D-ui-10).
 - The viewer's trace list shows where a trace matches: when the match is not in the trace's first input or output, the row shows the first step that matches, by its name, with the words around the match marked yellow (D-ui-11). Before, the row showed the first message with no mark.
+- `POST /v1/scores` on a full disk answers `503` with `Retry-After: 1`, as a span write and as the docs say. Before, it was a `500`, so an eval job that sends again on `503` could drop its scores (customer test of 0.1.0, round 2).
 - `magpie-server setup`, Vercel AI SDK: the code keeps the Node SDK in a variable and ends with `await sdk.shutdown()`. Before, a short script stored nothing (2 of 2 runs, customer test of 0.1.0). The note for AI SDK 5 and 6 (no `registerTelemetry` in `ai`) names `experimental_telemetry: { isEnabled: true }` and no longer reads as if the project had AI SDK 5.
 
 ## 0.1.0 (2026-12-06)

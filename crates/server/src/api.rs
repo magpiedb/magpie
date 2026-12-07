@@ -353,7 +353,8 @@ async fn write_scores(State(srv): State<Server>, h: HeaderMap, body: Body) -> Re
             let _place = place;
             s.write_scores(scores)
         })
-        .await??;
+        .await?
+        .map_err(write_failure)?; // a full disk or a writer that restarts: 503 with Retry-After, as a span write
     Ok(Json(serde_json::json!({ "written": n })))
 }
 
