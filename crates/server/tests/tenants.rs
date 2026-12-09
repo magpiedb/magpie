@@ -299,3 +299,52 @@ async fn a_503_of_a_tenant_store_has_retry_after() {
     }
     e.finish();
 }
+
+/// A child process of this process, made by `fork`, that only waits: it has a copy of every file this process has
+/// open, also of the lock files of the open stores, as any child has from its start to its `exec` (a `Command` that
+/// another thread starts; here the wait makes that moment long). Ended by the drop (also of a failed assert), and
+/// by itself after `secs`.
+#[cfg(unix)]
+struct Child(libc::pid_t);
+
+#[cfg(unix)]
+impl Child {
+    fn start(secs: u32) -> Child {
+        // SAFETY: the child calls only `sleep` and `_exit`, which are safe in the child of a process with threads.
+        match unsafe { libc::fork() } {
+            0 => unsafe {
+                libc::sleep(secs);
+                libc::_exit(0)
+            },
+            -1 => panic!("fork: {}", std::io::Error::last_os_error()),
+            pid => Child(pid),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Child {
+    fn drop(&mut self) {
+        // SAFETY: the pid of this test's own child, waited for once.
+        unsafe {
+            libc::kill(self.0, libc::SIGKILL);
+            libc::waitpid(self.0, std::ptr::null_mut(), 0);
+        }
+    }
+}
+
+/// CI of aa0bf27a, `tests/auth.rs`: right after `close_all`, the next request of the tenant got `503` "another
+/// writer has this store open", while another test of the same file ran `openssl`. The child had copies of the lock
+/// files of the store, and a lock of the system stays while any copy of its file is open. A closed store must free
+/// its locks anyway: here the child holds its copies for the whole test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_closed_tenant_store_opens_again_while_a_child_process_has_copies_of_its_files() {
+    let e = env("child", 4);
+    assert_eq!(e.otlp(Some("acme"), vec![chat(1, 1, "refund please", "done")]).await, StatusCode::OK);
+    let child = Child::start(20);
+    assert!(e.tenants.close_all());
+    assert_eq!(e.count("acme", "refund").await, 1, "the store opened again");
+    drop(child);
+    e.finish();
+}

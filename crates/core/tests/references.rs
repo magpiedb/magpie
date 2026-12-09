@@ -15,22 +15,11 @@ use std::sync::Arc;
 
 use magpiedb::*;
 
-/// A child process has, from its start to its `exec`, a copy of every file that this process has open: also of the
-/// lock file of a store that another test has open. The lock of the operating system stays held while that copy
-/// lives. A test that drops its store and opens it again in that moment is refused ("another writer has this
-/// store open"). Seen: 3 runs of this file in 80 failed that way, each in another test, and 0 in 120 without the
-/// two tests that start a child (`crates/core/docs/agent-storage.md`: what the writer lock does not cover).
-/// So: a test that starts a child process does it while no other test of this file runs (`alone`), and every
-/// other test holds `together` from its first line to its end.
-static CHILDREN: std::sync::RwLock<()> = std::sync::RwLock::new(());
-
-fn together() -> std::sync::RwLockReadGuard<'static, ()> {
-    CHILDREN.read().unwrap_or_else(|e| e.into_inner())
-}
-
-/// Runs the test `child` of this file in a process of its own, with `var` set to `d`. It must stop itself.
+/// Runs the test `child` of this file in a process of its own, with `var` set to `d`. It must stop itself. The other
+/// tests of this file run on meanwhile: a store frees its locks by an unlock when it closes, so the copies of its
+/// files that the child has until its `exec` do not keep a closed store taken (`store::FileLock`; before, 3 runs of
+/// this file in 80 were refused "another writer has this store open").
 fn child(name: &str, var: &str, d: &Path) -> Result<()> {
-    let _alone = CHILDREN.write().unwrap_or_else(|e| e.into_inner());
     let out = std::process::Command::new(std::env::current_exe()?).args([name, "--exact", "--test-threads=1", "--nocapture"]).env(var, d).output()?;
     assert!(!out.status.success(), "the child did not stop: {}", String::from_utf8_lossy(&out.stderr));
     Ok(())
@@ -137,7 +126,6 @@ fn wait_for(hold: &testing::Hold) {
 /// always did: no reference, no file in a spool, and the same bytes in its write log.
 #[test]
 fn only_a_store_with_pieces_keeps_references() -> Result<()> {
-    let _together = together();
     let log_of = |tag: &str, cut: bool| -> Result<Vec<Vec<u8>>> {
         let d = dir(tag);
         testing::READ_BACK.set(false);
@@ -186,7 +174,6 @@ fn only_a_store_with_pieces_keeps_references() -> Result<()> {
 /// that `apply` got. Then one batch larger than `max_queued_bytes`.
 #[test]
 fn pending_spans_are_read_back() -> Result<()> {
-    let _together = together();
     for (durability, name) in [(Durability::Os, "os"), (Durability::Disk, "disk"), (Durability::None, "none")] {
         let d = dir(&format!("pending-{name}"));
         let prices = serde_json::from_str(r#"{"perMillionTokens": {"gpt-4o": {"input": 2.5, "output": 10}}}"#).unwrap();
@@ -291,7 +278,6 @@ fn damaged_store(tag: &str, rebuild: bool) -> Result<(PathBuf, String, Vec<u8>, 
 /// file of the log folder.
 #[test]
 fn a_bad_checksum_at_read_back_marks_the_store() -> Result<()> {
-    let _together = together();
     for rebuild in [false, true] {
         let (d, name, bytes, _) = damaged_store(&format!("bad-checksum-{rebuild}"), rebuild)?;
         let log = files(&d, "wal");
@@ -312,7 +298,6 @@ fn a_bad_checksum_at_read_back_marks_the_store() -> Result<()> {
 /// the write after it in that file is given up. What was committed is there, and the store takes writes again.
 #[test]
 fn a_marked_store_opens_after_the_mark_is_removed() -> Result<()> {
-    let _together = together();
     for rebuild in [false, true] {
         let (d, ..) = damaged_store(&format!("mark-removed-{rebuild}"), rebuild)?;
         std::fs::remove_file(d.join("wal/DAMAGED"))?;
@@ -332,7 +317,6 @@ fn a_marked_store_opens_after_the_mark_is_removed() -> Result<()> {
 /// again: every answered write is there.
 #[test]
 fn a_transient_read_failure_replays() -> Result<()> {
-    let _together = together();
     for fail in [1, 2] {
         let d = dir(&format!("transient-{fail}"));
         testing::FAIL_READS.set([1, 3][fail - 1]); // the first read call fails; the first two
@@ -391,7 +375,6 @@ fn a_transient_read_failure_replays() -> Result<()> {
 /// that is answered there loses its write. For the write log, and for the spool.
 #[test]
 fn inflight_submit_after_partial_append_is_refused() -> Result<()> {
-    let _together = together();
     for (durability, sub) in [(Durability::Os, "wal"), (Durability::None, "spool")] {
         let d = dir(&format!("inflight-{sub}"));
         let st = Arc::new(open(&d, opts(durability), false)?);
@@ -440,7 +423,6 @@ fn inflight_submit_after_partial_append_is_refused() -> Result<()> {
 /// it, and the file must stay until the commit that holds the later batch: its references name the file.
 #[test]
 fn log_rotation_with_a_queued_tail() -> Result<()> {
-    let _together = together();
     for (durability, sub, rebuild) in [(Durability::Os, "wal", false), (Durability::None, "spool", false), (Durability::Os, "wal", true), (Durability::None, "spool", true)] {
         let d = dir(&format!("rotation-{sub}-{rebuild}"));
         let hold = Arc::new(testing::Hold::default());
@@ -499,7 +481,6 @@ fn repair_keeps_the_references_child() -> Result<()> {
 fn repair_keeps_the_references() -> Result<()> {
     let d = dir("repair");
     child("repair_keeps_the_references_child", "MAGPIE_REFERENCES_REPAIR", &d)?;
-    let _together = together();
     // The folder as the crash left it, a second time: for the replay with a forced rebuild.
     let again = dir("repair-rebuild");
     copy_dir(&d, &again);
@@ -526,7 +507,6 @@ fn repair_keeps_the_references() -> Result<()> {
 /// commit point, so no uploader (S3) copies it.
 #[test]
 fn second_writer_cannot_clear_spool() -> Result<()> {
-    let _together = together();
     for rebuild in [false, true] {
     let d = dir(&format!("second-writer-{rebuild}"));
     let live = if rebuild { open_rebuilding(&d, opts(Durability::None))? } else { open(&d, opts(Durability::None), false)? };
@@ -583,7 +563,6 @@ fn cut_spool(tag: &str) -> Result<(Store, PathBuf)> {
 /// of a record the place of the next one is not known.
 #[test]
 fn spool_full_disk_before_ack() -> Result<()> {
-    let _together = together();
     let (st, d) = cut_spool("spool-full")?;
     for e in [err(st.write(vec![sp("x", "s", 9, "late")])), err(st.upsert(vec![sp("x", "s", 9, "late")])), err(st.commit())] {
         assert!(e.contains("failed earlier"), "{e}");
@@ -602,7 +581,6 @@ fn spool_full_disk_before_ack() -> Result<()> {
 /// durability, and empties it.
 #[test]
 fn an_interrupted_spool_record() -> Result<()> {
-    let _together = together();
     let (st, d) = cut_spool("spool-cut")?;
     assert_eq!(ids(&testing::read_back(&st)?), [("a", "s"), ("a", "t")]);
     for (durability, name) in [(Durability::None, "none"), (Durability::Os, "os")] {
@@ -625,7 +603,6 @@ fn an_interrupted_spool_record() -> Result<()> {
 /// open of a store with no log: its last commit.
 #[test]
 fn damaged_bytes_in_the_spool_leave_no_mark() -> Result<()> {
-    let _together = together();
     let d = dir("spool-damaged");
     let st = open(&d, opts(Durability::None), false)?;
     st.write(vec![sp("c", "s", 1, "committed")])?;
@@ -657,7 +634,6 @@ fn damaged_bytes_in_the_spool_leave_no_mark() -> Result<()> {
 /// log file would go, and the other two spans with it.
 #[test]
 fn a_failed_store_does_not_commit_on_the_timer() -> Result<()> {
-    let _together = together();
     let d = dir("failed-timer");
     testing::FAIL_APPLY.set(true);
     let st = open(&d, Options { commit_interval: Some(std::time::Duration::from_millis(50)), ..opts(Durability::Os) }, false);
@@ -701,7 +677,6 @@ fn spool_cleanup_after_kill_child() -> Result<()> {
 fn spool_cleanup_after_kill() -> Result<()> {
     let d = dir("spool-kill");
     child("spool_cleanup_after_kill_child", "MAGPIE_REFERENCES_SPOOL", &d)?;
-    let _together = together();
     assert!(record_bytes(&d, "spool") > 0, "the kill left no record in the spool: the test proves nothing");
     // A read-only open first: it leaves the spool as it is.
     let spool = files(&d, "spool");
@@ -722,7 +697,6 @@ fn spool_cleanup_after_kill() -> Result<()> {
 /// the replay applies the record as it is, and the read-back must give the same span.
 #[test]
 fn a_span_read_back_is_not_priced_or_masked_again() -> Result<()> {
-    let _together = together();
     let d = dir("no-second-mask");
     let first = open(&d, opts(Durability::Os), false)?;
     let mut s = sp("t", "s", 1, "bob@example.com");
@@ -830,7 +804,6 @@ fn json_view(st: &Store) -> Result<JsonView> {
 /// replay read `{"nested": {"$serde_json::private::RawValue": "1"}}` as `{"nested": 1}`.
 #[test]
 fn json_values_survive_recovery() -> Result<()> {
-    let _together = together();
     let written = json_spans();
     for (durability, name) in [(Durability::Disk, "disk"), (Durability::Os, "os")] {
         for cut in [false, true] {
@@ -887,7 +860,6 @@ fn change_a_letter(d: &Path, sub: &str, mark: &[u8]) -> Result<(String, Vec<u8>)
 /// mark, and the next open gave up both answered writes with no word.)
 #[test]
 fn wrong_bytes_in_one_try_leave_the_mark() -> Result<()> {
-    let _together = together();
     for (which, name) in [(1, "call-then-bytes"), (2, "bytes-then-call")] {
         let d = dir(&format!("mixed-{name}"));
         testing::FAIL_READS.set(which);
@@ -927,7 +899,6 @@ fn wrong_bytes_in_one_try_leave_the_mark() -> Result<()> {
 /// references changed over passed. Planted bug 24 is that change.)
 #[test]
 fn twins_in_one_batch_keep_their_own_references() -> Result<()> {
-    let _together = together();
     for (durability, name) in [(Durability::Os, "os"), (Durability::None, "none")] {
         let d = dir(&format!("twins-{name}"));
         let st = open(&d, opts(durability), true)?;
@@ -984,7 +955,6 @@ impl Drop for Writable {
 #[cfg(unix)]
 fn a_spool_that_cannot_be_emptied_stops_the_open() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let _together = together();
     const SECRET: &[u8] = b"DELETEDUSERSECRETQXZJVW";
     let d = dir("spool-denied");
     let st = open(&d, opts(Durability::None), false)?;
@@ -1041,7 +1011,6 @@ fn a_spool_that_cannot_be_emptied_stops_the_open() -> Result<()> {
 /// that the text of a deleted user is nowhere while that file holds it). The next writer open deletes the file.
 #[test]
 fn a_log_file_that_a_commit_cannot_delete_is_reported() -> Result<()> {
-    let _together = together();
     for (durability, sub) in [(Durability::Os, "wal"), (Durability::None, "spool")] {
         let d = dir(&format!("unlink-{sub}"));
         testing::FAIL_UNLINKS.set(1);
@@ -1072,7 +1041,6 @@ fn a_log_file_that_a_commit_cannot_delete_is_reported() -> Result<()> {
 /// that was appended before the purge was asked for).
 #[test]
 fn the_spool_holds_masked_text_and_is_purged() -> Result<()> {
-    let _together = together();
     const WORD: &[u8] = b"SPOOLEDWORDOFTHEUSERQXZJVW";
     let d = dir("spool-privacy");
     let mask = MaskPolicy { rules: vec![MaskRule::builtin("email")], ..Default::default() };
@@ -1131,7 +1099,6 @@ fn deep(id: &str, a: usize, e: usize) -> Span {
 /// levels of its own around a span, and the reader of JSON stops at 128. That was so on `main` too.
 #[test]
 fn a_span_nested_deeper_than_64_levels_is_refused_before_the_log() -> Result<()> {
-    let _together = together();
     assert_eq!(MAX_JSON_DEPTH, 64);
     for (durability, name) in [(Durability::Disk, "disk"), (Durability::Os, "os"), (Durability::None, "none")] {
         for cut in [false, true] {
@@ -1204,7 +1171,6 @@ fn log_record(seq: u64, json: &str) -> Vec<u8> {
 /// 126 levels in its log does not open after a crash when it has no pieces, as with the code of `main` (`4adb084`).
 #[test]
 fn a_record_of_an_older_build_with_a_deeper_value_still_replays() -> Result<()> {
-    let _together = together();
     for (cut, levels, read) in [(false, 100, true), (false, 123, true), (false, 124, false), (false, 126, false), (true, 100, true), (true, 126, true), (true, 127, false)] {
         let ctx = format!("pieces {cut}, {levels} levels");
         let old = deep("old", levels, levels);
@@ -1279,7 +1245,6 @@ fn a_delete_filter_nested_too_deep_child() -> Result<()> {
 fn a_delete_filter_nested_too_deep_is_refused_before_the_log() -> Result<()> {
     let d = dir("depth-filter");
     child("a_delete_filter_nested_too_deep_child", "MAGPIE_REFERENCES_DEEP_FILTER", &d)?;
-    let _together = together();
     testing::READ_BACK.set(false);
     let st = Store::open(&d, Options { pieces: false, ..opts(Durability::Os) }).map_err(|e| Error::InvalidQuery(format!("a delete by a deep filter was accepted, and the store does not open after a crash: {e}")))?;
     assert_eq!(st.get_trace("kept")?.len(), 1, "the delete was refused, so the trace is there");
@@ -1299,7 +1264,6 @@ fn a_delete_filter_nested_too_deep_is_refused_before_the_log() -> Result<()> {
 /// reads the span. The span is returned, the second try is counted, there is NO mark, and the store goes on.
 #[test]
 fn wrong_bytes_then_a_good_read_give_the_span() -> Result<()> {
-    let _together = together();
     for (durability, sub) in [(Durability::Os, "wal"), (Durability::None, "spool")] {
         let d = dir(&format!("wrong-then-good-{sub}"));
         testing::WRONG_READS.set(1);

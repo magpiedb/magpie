@@ -191,8 +191,17 @@ impl Directory for IndexDir {
         self.inner.sync_directory()
     }
 
+    /// Tantivy's own (`MmapDirectory::acquire_lock`: the same file, the same kind of lock, so another build of
+    /// magpie still sees it), but freed by an unlock when it goes (`store::FileLock`): a copy of the file in a
+    /// child process must not keep the index writer of a closed store locked.
     fn acquire_lock(&self, lock: &Lock) -> Result<DirectoryLock, LockError> {
-        self.inner.acquire_lock(lock)
+        let file = OpenOptions::new().write(true).create(true).truncate(false).open(self.root.join(&lock.filepath)).map_err(LockError::wrap_io_error)?;
+        if lock.is_blocking {
+            file.lock().map_err(LockError::wrap_io_error)?;
+        } else {
+            file.try_lock().map_err(|_| LockError::LockBusy)?; // as Tantivy: any failure is "busy"
+        }
+        Ok(DirectoryLock::from(Box::new(crate::store::FileLock::held(file))))
     }
 
     fn watch(&self, watch_callback: WatchCallback) -> tantivy::Result<WatchHandle> {

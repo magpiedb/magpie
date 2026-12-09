@@ -4,6 +4,10 @@ One version line for every package of a release: the Rust crate `magpiedb`, the 
 
 ## Unreleased
 
+### The engine (`magpiedb`, Rust crate)
+
+- A store that closes frees its folder at once, also while a child process of the program still has copies of its files (any child, from its start until it runs its program; a fork with no `exec`, such as a worker of Python's `multiprocessing`, until it ends). Before, the next open of that store in the same program could be refused, "another writer has this store open", until the child let go. Seen in CI: a tenant store of magpie-server closed and opened again while a test of the same process ran `openssl`. The server itself starts no child process; the Node and Python packages run in programs that may.
+
 ### `magpie-server`
 
 - The viewer searches as you type: the list follows the search box after a pause of 0.3 s, with no Enter. The last word counts as the start of a word when it ends in 3 or more letters, so `kett` finds `kettle` (as the "prefix last" of Algolia and Meilisearch); with Enter too. Put a word in quotes for the whole word only (`"kett"`). Enter still searches at once. A run of typing is one step of Back (D-ui-10).

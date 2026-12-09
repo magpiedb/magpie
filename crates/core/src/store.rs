@@ -3974,10 +3974,10 @@ pub const UNFINISHED_DOWNLOAD: &str = "s3-restoring";
 /// time it got the locks (`tests/second_writer.rs`: four ways to lose an accepted write).
 pub(crate) struct WriterLock {
     /// The fence of the store that holds this lock (none for a lock that is held without a store). Closed in
-    /// `drop`, before the file below is closed and the folder is free.
+    /// `drop`, before the lock below is freed and the folder is free.
     fence: Option<Arc<Commits>>,
     #[allow(dead_code)]
-    file: fs::File,
+    file: FileLock,
 }
 
 impl Drop for WriterLock {
@@ -3995,9 +3995,41 @@ impl WriterLock {
         // a lock on a file that is open only to append is not given on every system.
         let file = fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dir.join(WRITER_LOCK))?;
         match file.try_lock() {
-            Ok(()) => Ok(WriterLock { fence: None, file }),
+            Ok(()) => Ok(WriterLock { fence: None, file: FileLock::held(file) }),
             Err(fs::TryLockError::WouldBlock) => Err(refuse(format!("{}: another writer has this store open (one store = one writer process)", dir.display()))),
             Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+}
+
+/// A lock of the operating system on a file (`flock`) that this process holds, freed by an unlock when this value
+/// goes, not only by the close of the file: the writer lock of a store, and Tantivy's locks in its index folders
+/// (`dir.rs` `IndexDir::acquire_lock`).
+///
+/// Why: a child process has a copy of every open file of its parent, from its start to its `exec` (a `Command` that
+/// another thread starts), or to its end (a fork with no `exec`: Python's `multiprocessing`), and such a lock stays
+/// while any copy of its file is open. A store that closed and opened again in that moment was refused: "another
+/// writer has this store open" (CI of aa0bf27a, magpie-server `tests/auth.rs`, while another test ran `openssl`). An
+/// unlock frees the lock for every copy.
+///
+/// Never in a forked child (`pid`): its copy of this value is not the lock of the child, and an unlock there would
+/// free the lock of the parent's store that is still open.
+pub(crate) struct FileLock {
+    file: fs::File,
+    pid: u32,
+}
+
+impl FileLock {
+    /// `file`, whose lock this process has just taken.
+    pub(crate) fn held(file: fs::File) -> FileLock {
+        FileLock { file, pid: std::process::id() }
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        if std::process::id() == self.pid {
+            let _ = self.file.unlock(); // an error: the close of the file just after frees it as before
         }
     }
 }
@@ -5248,6 +5280,96 @@ mod tests {
         assert!(matches!(&got, Err(e) if e.to_string().contains("the writer thread panicked")), "{got:?}");
         assert!(st.commit().is_err());
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// A child process of this test, made by `fork`, that only waits: it has a copy of every file this process has
+    /// open, as any child has from its start to its `exec` (a `Command` that another thread starts) or to its end
+    /// (a fork with no `exec`). Ended by the drop (also of a failed assert), and by itself after `secs`.
+    #[cfg(unix)]
+    struct Child(libc::pid_t);
+
+    #[cfg(unix)]
+    impl Child {
+        fn start(secs: u32) -> Child {
+            // SAFETY: the child calls only `sleep` and `_exit`, which are safe in the child of a process with threads.
+            match unsafe { libc::fork() } {
+                0 => unsafe {
+                    libc::sleep(secs);
+                    libc::_exit(0)
+                },
+                -1 => panic!("fork: {}", std::io::Error::last_os_error()),
+                pid => Child(pid),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Child {
+        fn drop(&mut self) {
+            // SAFETY: the pid of this test's own child, waited for once.
+            unsafe {
+                libc::kill(self.0, libc::SIGKILL);
+                libc::waitpid(self.0, std::ptr::null_mut(), 0);
+            }
+        }
+    }
+
+    /// `close` frees the folder for the next writer also while a child process has copies of the lock files: the
+    /// writer lock and the two of Tantivy's index writers. A lock of the system stays while any copy of its file is
+    /// open, and magpie-server's `tests/auth.rs` was refused that way in CI ("another writer has this store open"
+    /// right after a close, while another test ran `openssl`). Still one writer: a second open is refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_store_opens_again_while_a_child_has_copies_of_its_lock_files() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("magpie-store-child-copies-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let opts = Options { commit_interval: None, durability: Durability::Os, ..Default::default() };
+        let st = Store::open(&dir, opts.clone())?;
+        st.write([span("t", "a", 1)])?;
+        let child = Child::start(20);
+        st.close()?;
+        let st = Store::open(&dir, opts.clone())?;
+        assert_eq!(st.span_count(), 1);
+        let second = Store::open(&dir, opts.clone()).err().expect("a second writer is refused");
+        assert!(second.to_string().contains("another writer has this store open"), "{second}");
+        drop(child);
+        st.close()?;
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    /// A forked child that drops its copy of a `FileLock` (a fork with no `exec` that ends with its copy of the
+    /// parent's store) must not free the lock: the store of the parent is still open, and a second writer would get
+    /// the folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_forked_child_does_not_free_the_lock_of_its_parent() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("magpie-store-child-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("lock");
+        let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
+        file.try_lock().unwrap();
+        let lock = FileLock::held(file);
+        // SAFETY: the child drops its copy (the system calls `getpid`, `flock` and `close`) and calls `_exit`.
+        match unsafe { libc::fork() } {
+            0 => {
+                drop(lock);
+                unsafe { libc::_exit(0) }
+            }
+            -1 => panic!("fork: {}", std::io::Error::last_os_error()),
+            // SAFETY: the pid of this test's own child, waited for once.
+            pid => unsafe {
+                libc::waitpid(pid, std::ptr::null_mut(), 0);
+            },
+        }
+        let other = fs::OpenOptions::new().write(true).open(&path)?;
+        assert!(matches!(other.try_lock(), Err(fs::TryLockError::WouldBlock)), "the child freed the lock of its parent");
+        drop(lock);
+        other.try_lock().expect("free when its owner drops it");
+        drop(other);
+        fs::remove_dir_all(&dir)?;
         Ok(())
     }
 }
