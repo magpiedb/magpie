@@ -49,7 +49,11 @@ await store.upsert([call]) // the span starts
 await store.upsert([{ ...call, endedAt: Date.now(), inputTokens: 120, outputTokens: 40 }]) // it ends: this version replaces the first
 ```
 ```python Python
-call = {"traceId": "t2", "spanId": "m1", "kind": "model_generation", "model": "gpt-4o", "startedAt": now}
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from magpiedb import Span  # the type of a span, for mypy and pyright
+
+call: "Span" = {"traceId": "t2", "spanId": "m1", "kind": "model_generation", "model": "gpt-4o", "startedAt": now}
 store.upsert([call])  # the span starts
 store.upsert([{**call, "endedAt": now + 2000, "inputTokens": 120, "outputTokens": 40}])  # it ends: this version replaces the first
 ```

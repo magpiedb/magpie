@@ -37,6 +37,8 @@ fn main() -> Result<(), magpiedb::Error> {
 
 The crate is the engine of Magpie: the Node.js package, the Python package and `magpie-server` run it too. The first build of your app compiles it (some minutes). How to build from source, and how each task looks in Node.js, Python and Rust: [overview](/libraries/overview). The docs of every type: [docs.rs/magpiedb](https://docs.rs/magpiedb), or `cargo doc -p magpiedb --open` in your project. The crate needs Rust 1.89 or newer: an older Rust stops with `use of unstable library feature 'file_lock'`.
 
+For real loads, build and run with `--release` (`cargo run --release`): the default debug build is not optimized.
+
 The examples on the task pages fit in a `main` that returns `Result<(), Box<dyn std::error::Error>>`, as on the [overview](/libraries/overview#open-a-store): some use `?` on errors of `std::io` or `serde_json`.
 
 Every method takes `&self`, except `close`. `Result<T>` is `Result<T, magpiedb::Error>`.

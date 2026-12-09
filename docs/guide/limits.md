@@ -35,7 +35,7 @@ From the rules of the engine. Most have a case in [`testdata/query-examples.json
 - **A phrase of 4,096 positions or more is refused** (a position is a word, or a word too long to index between two words). So is a phrase with 64 or more words too long to index in a row between two of its words.
 - **Signs and spaces are not in the index.** So `contains` is not a byte-for-byte `LIKE`: `a-b`, `a b` and `a,b` are the same.
 - **`text` does not look in error messages**, and `errorText` looks only there. **Attribute values have no text search**: an attribute filter is an exact match of a whole value.
-- **Languages with no spaces** (Thai, Lao, Khmer, Burmese) **and Korean** (it joins endings to words) are found by pairs of characters, so a word of one character is found by `contains` only: `{"words": "반"}` gives 0. Chinese and Japanese are found too. 16 languages have a test sentence (`docs/FINDINGS.md` F30).
+- **Languages with no spaces** (Thai, Lao, Khmer, Burmese) **and Korean** (it joins endings to words) are found by pairs of characters, so `words` and `phrase` do not find one character inside a longer run: `{"words": "반"}` does not find `반갑습니다`, but `contains` does. Chinese and Japanese are found too. 16 languages have a test sentence (`docs/FINDINGS.md` F30).
 - **No ranking by relevance.** Lists come by time (newest or oldest first), not by a score of how well a text matches. (The store keeps no field norms, since format 12: D210 in `docs/PLAN.md`.)
 - **No search by meaning** (embeddings, vectors). Text search is by words. (`crates/core/src/query.rs`, the type `Text`: `words`, `phrase`, `contains`, `prefix`.)
 

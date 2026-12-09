@@ -40,6 +40,7 @@ The examples use an open `store` ([open a store](/libraries/overview#open-a-stor
 | An error of the engine (bad input, a closed or read-only store, a failed disk write) | The Promise rejects with an `Error` that has the engine's message. | `magpiedb.MagpieError`, a subclass of `Exception`, with the engine's message. | `magpiedb::Error`: `InvalidSpan` (also for a bad score), `InvalidQuery`, `InvalidMask`, `ReadOnly`, `Io` or `Index`. |
 | A value that JSON cannot hold | `NaN` becomes `null`, so it means "not set". | Raised before the engine sees the call: `ValueError` for NaN and infinity, `TypeError` for an object such as a `datetime`. | The types of the structs. |
 | A call after `close` | Rejected. | `MagpieError`. | `close` takes the store. |
+| A second writer of one store folder | Rejected, and the message has `another writer has this store open`. | `MagpieError` with that text. | `Error::Io` with that text. |
 | A full disk | The message starts with `io: DISK_FULL:`. | The message starts with `io: DISK_FULL:`. | `err.disk_full()` is `true`. |
 
 ## Input rules

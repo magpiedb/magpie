@@ -27,7 +27,7 @@ The agent asks you before it installs a tool, changes a file or runs your app (a
 | Vercel AI SDK (`ai`) | OpenTelemetry Node SDK | yes, with `ai` 7.0.188 |
 | LangChain or LangGraph, Python | LangSmith in OpenTelemetry mode | yes |
 | LlamaIndex, Python | OpenInference instrumentation | yes |
-| OpenAI Agents SDK, Python | OpenInference instrumentation | **not tested** |
+| OpenAI Agents SDK, Python | OpenInference instrumentation | yes, with a local mock of the OpenAI API, not a real model |
 | Mastra | `@mastra/otel-exporter` | **not tested** |
 | An OpenTelemetry SDK, any language | environment variables only | yes for the JavaScript and Python exporters |
 | Python, no framework | spans by hand | yes |
@@ -147,7 +147,7 @@ The server makes the store folder. It prints one line that starts with `magpie-s
 ~/magpie/magpie-server doctor
 ```
 
-The last lines must be `All 5 checks passed.` and the command that deletes the doctor's test span (one span, service `magpie-doctor`). A failed check prints a `fix` line: show it to the user and stop. With 0.1.0 on a system with no CA certificates (a slim container), `doctor` ends with `No CA certificates were loaded from the system` and exit code 2: ask the user to install them (`apt-get install ca-certificates`), then run it again. By default the server listens on `127.0.0.1` only and has no API keys. Ctrl-C stops it; the data stays in the store folder.
+The last lines must be `All 5 checks passed.` and the command that deletes the doctor's test span (one span, service `magpie-doctor`). A failed check prints a `fix` line: show it to the user and stop. With 0.1.0 on a system with no CA certificates (a slim container), `doctor` stops with exit code 2 and the text `No CA certificates were loaded from the system`: ask the user to install them (as root: `apt-get update && apt-get install -y ca-certificates`), then run it again. The fix comes with the next release. By default the server listens on `127.0.0.1` only and has no API keys. Ctrl-C stops it; the data stays in the store folder.
 
 If the server stops at once, read its line:
 
@@ -213,7 +213,7 @@ Read the files of the project; do not change them. Look at the dependencies in `
 | `ai` (the Vercel AI SDK), JavaScript or TypeScript | [Vercel AI SDK](#vercel-ai-sdk) | yes, with `ai` 7.0.188 |
 | `langchain` or `langgraph`, Python | [LangChain and LangGraph](#langchain-and-langgraph-python) | yes |
 | `llama-index` or `llama-index-core`, Python | [LlamaIndex](#llamaindex-python) | yes |
-| `openai-agents`, Python | [OpenAI Agents SDK](#openai-agents-sdk-python) | **not tested** |
+| `openai-agents`, Python | [OpenAI Agents SDK](#openai-agents-sdk-python) | yes, with a local mock of the OpenAI API, not a real model |
 | `@mastra/core` | [Mastra](#mastra) | **not tested** |
 | an OpenTelemetry SDK that is set up already, any language | [only environment variables](#an-app-with-an-opentelemetry-sdk) | yes for the JavaScript and Python exporters; other languages **not tested** |
 | Python, none of the above | [spans by hand in Python](#python-with-no-framework) | yes |
@@ -318,7 +318,7 @@ Call `provider.shutdown()` before a short script ends.
 
 ### OpenAI Agents SDK (Python)
 
-**Not tested.** Tell the user. Through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai-agents)).
+Tested on 2026-12-07 with a local mock of the OpenAI API, not with a real model. Through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai-agents)).
 
 ```python
 # pip install openai-agents openinference-instrumentation-openai-agents opentelemetry-sdk opentelemetry-exporter-otlp

@@ -9,7 +9,7 @@ description: "Every route of magpie-server, the right each route needs, and the 
 curl -s localhost:4318/v1/count -d '{"filter": {"hasError": true}}'
 ```
 
-The answers on the API pages come from the [sample data](/queries/overview#the-sample-data): load it first. The delete, purge and storage answers are those of a fresh sample, before any other write.
+The answers on the API pages come from the [sample data](/queries/overview#the-sample-data): load it first. The delete, purge and storage answers are those of a fresh sample, before any other write. The example of [Ingest traces](/reference/api/otlp) adds a trace, and then other answers differ: send it to another store, or load the sample into a new folder after it.
 
 ## Routes
 

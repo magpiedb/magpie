@@ -87,9 +87,9 @@ target.commit()
 ```
 ```rust Rust
 // needs serde_json in your Cargo.toml
-use magpiedb::{ExportQuery, Span};
+use magpiedb::Span;
 
-for chunk in store.export(&ExportQuery::default())? {
+for chunk in store.export(&magpiedb::ExportQuery::default())? {
     let spans: Vec<Span> = chunk?.lines().map(serde_json::from_str).collect::<Result<_, _>>()?;
     target.write(spans)?;
 }

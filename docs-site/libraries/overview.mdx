@@ -134,7 +134,7 @@ Node.js takes an options object, Python takes keyword arguments, Rust takes the 
 | `retentionMs` | `retention_ms` (Rust: `retention`) | not set: keep all | Keep spans this long. See [retention](/libraries/delete-maintenance#drop-old-spans). |
 | `prices` | `prices` | not set | A price table: see [cost](/libraries/write-spans#compute-cost-from-a-price-table). |
 | `mask` | `mask` | not set | A mask policy: see [masking](/libraries/write-spans#mask-private-data). |
-| `compression` | `compression` | `{ zstd: 9 }` | `'lz4'` or `{ zstd: level }`, level 1 to 22 (another number is not refused). For the files this writer writes; old files stay readable. |
+| `compression` | `compression` | `{ zstd: 9 }` | `'lz4'` or `{ zstd: level }`, level 1 to 22. Node.js and Python refuse another level when the store opens; Rust does not check it. For the files this writer writes; old files stay readable. |
 | `docstoreBlockBytes` | `docstore_block_bytes` | 1048576 | Stored spans are compressed in blocks of about this size. A bigger block makes the store smaller; a read of one span decompresses its whole block. |
 | `pieces` | `pieces` | `false` | Keep a repeated piece (about 1 KB) of a long text once, when an earlier span of the same trace and hour has it. A store opens with either value. |
 | `maxQueuedBytes` | `max_queued_bytes` | 256 MiB | `write` waits when this many bytes are accepted but not yet indexed. |

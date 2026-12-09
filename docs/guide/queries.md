@@ -122,7 +122,7 @@ curl -s localhost:4318/v1/count -d '{"filter": {"errorText": {"words": "timeout"
 What a word is:
 
 - Letters and digits with no space between them are found together, in their order: `e-mail` is `e` next to `mail`, and `user@example.com` is that address.
-- Thai, Lao, Khmer and Burmese have no spaces between words, and Korean joins endings to words. Magpie finds a run of these characters as pairs of characters, so a word of one such character is found by `contains` only: `{"words": "반"}` gives 0. Chinese and Japanese are found too.
+- Thai, Lao, Khmer and Burmese have no spaces between words, and Korean joins endings to words. Magpie finds a run of these characters as pairs of characters, so `words` and `phrase` do not find one character inside a longer run: `{"words": "반"}` does not find `반갑습니다`, but `{"contains": "반"}` does. Chinese and Japanese are found too.
 - A word of up to 255 bytes (a hash, an id) is found. A word of 256 bytes or more stays in the stored text, but no text search finds it. A search of only such words gets `400` (`text has no searchable words`).
 - Limits of `contains` and `prefix` (a short piece is slow; a text of several pieces whose pieces match more than 16,384 different words in one part of the store is refused, one piece alone is not): [limits.md](limits.md#text-search).
 

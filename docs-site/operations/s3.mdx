@@ -32,6 +32,11 @@ A read-only server answers queries from the bucket, on any machine, with a block
 
 ```sh
 magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir ./cache --http-addr 127.0.0.1:4320 --grpc-addr 127.0.0.1:4319
+```
+
+In a second terminal:
+
+```sh
 curl -s localhost:4320/v1/count -d '{}'
 ```
 

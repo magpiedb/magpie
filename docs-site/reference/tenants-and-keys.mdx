@@ -35,7 +35,7 @@ An open store holds 13 threads and one more for each CPU up to 8: 21 with 8 or m
 | at the start | A `WARNING` line when `--max-open-tenants` x the threads of one store does not fit |
 | before an open with no room | Closes the store used longest ago. If every open store is in use: `503`, `Retry-After: 1`, a text that starts with `THREADS:` (gRPC `UNAVAILABLE`), and no folder for a new tenant. The same when the system refuses a thread all the same. |
 | a store whose commit got no thread | Cannot write (`503`). The next request for its tenant opens it again when no other request holds it. A query waits up to 1 s; a write never waits. The writes answered OK before then show. Until then, queries answer from its last commit. |
-| a container | Set the pids limit to at least `--max-open-tenants` x 21 + 1,024. A Kubernetes pod's limit is not seen from inside the container (cgroup v2): set `--max-open-tenants` by hand ([Memory and threads](/operations/errors-memory#memory-and-threads)). |
+| a container | Set the pids limit to at least `--max-open-tenants` x 21 + 1,064 (the server's own 40, a reserve of 512, and 512 waiting requests): 4,096 for the default of 100. A Kubernetes pod's limit is not seen from inside the container (cgroup v2): set `--max-open-tenants` by hand ([Memory and threads](/operations/errors-memory#memory-and-threads)). |
 
 ## API keys
 
@@ -107,7 +107,7 @@ JSON, not TOML: the server reads JSON already, and a new key is one line that `>
 
 Why TLS in the server and not only a proxy: an API key sent without TLS can be read on the network. One binary with keys and TLS is a complete setup. A proxy that ends TLS (nginx, Caddy, a cloud load balancer) still works: run the server without `--tls-*` on a private address, and pass the `authorization` header through. For gRPC the proxy must speak HTTP/2 to the server (nginx `grpc_pass grpc://...`).
 
-A test certificate: `openssl req -x509` makes a CA certificate by default, and a rustls client (`magpie-server doctor` is one) refuses a server certificate that says it is a CA (`CaUsedAsEndEntity`). So make a test CA, and sign with it a server certificate with `basicConstraints=CA:FALSE`, as [Turn on TLS](/operations/keys-tls#turn-on-tls) does.
+A test certificate: with OpenSSL 3 or newer, `openssl req -x509` makes a CA certificate (the LibreSSL `openssl` of macOS does not), and a rustls client (`magpie-server doctor` is one) refuses a server certificate that says it is a CA (`CaUsedAsEndEntity`). So make a test CA, and sign with it a server certificate with `basicConstraints=CA:FALSE`, as [Turn on TLS](/operations/keys-tls#turn-on-tls) does. Those steps work with both tools.
 
 <Columns cols={2}>
   <Card title="Secure the server" icon="key" href="/operations/keys-tls">

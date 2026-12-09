@@ -53,7 +53,7 @@ These limits come from the rules of the engine. "The test file" is [`testdata/qu
 | **Signs and spaces are not in the index** | So `contains` is not a byte-for-byte `LIKE`: `a-b`, `a b` and `a,b` are the same. | The test file |
 | **`text` does not look in error messages** | `errorText` looks only there. | The test file |
 | **Attribute values have no text search** | An attribute filter is an exact match of a whole value. | The test file |
-| **Languages with no spaces, and Korean** | Thai, Lao, Khmer and Burmese have no spaces between words, and Korean joins endings to words. A run of these characters is found by pairs of characters, so a word of one such character is found by `contains` only: `{"words": "반"}` gives 0. Chinese and Japanese are found too. 16 languages have a test sentence. | `docs/FINDINGS.md` F30; the test file |
+| **Languages with no spaces, and Korean** | Thai, Lao, Khmer and Burmese have no spaces between words, and Korean joins endings to words. A run of these characters is found by pairs of characters, so `words` and `phrase` do not find one character inside a longer run: `{"words": "반"}` does not find `반갑습니다`, but `contains` does. Chinese and Japanese are found too. 16 languages have a test sentence. | `docs/FINDINGS.md` F30; the test file |
 | **No ranking by relevance** | Lists come by time (newest or oldest first), not by a score of how well a text matches. The store keeps no field norms (since format 12). | D210 in `docs/PLAN.md` |
 | **No search by meaning** | No embeddings, no vectors. Text search is by words. | `crates/core/src/query.rs`, the type `Text`: `words`, `phrase`, `contains`, `prefix` |
 

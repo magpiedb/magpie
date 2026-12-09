@@ -359,7 +359,7 @@ fn a_system_with_no_ca_certificates() {
         let server = check(&r, "server");
         assert!(server["message"].as_str().unwrap().starts_with("no CA certificates on this system"), "{server}");
         let fix = server["fix"].as_str().unwrap();
-        assert!(fix.contains("apt-get install ca-certificates") && fix.contains("--ca <") && fix.contains("SSL_CERT_DIR is set"), "{server}");
+        assert!(fix.contains("apt-get update && apt-get install -y ca-certificates") && fix.contains("--ca <") && fix.contains("SSL_CERT_DIR is set"), "{server}");
         let (code, out, err) = run(&["--url", &https], &no_ca);
         assert_eq!(code, Some(1), "{out} {err}");
         assert!(out.contains("FAIL  server   no CA certificates") && out.contains("1 of 5 checks failed, 4 skipped.") && !err.contains("--help"), "{out} {err}");

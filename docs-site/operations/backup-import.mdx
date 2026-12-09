@@ -51,11 +51,16 @@ A store that the library's `write` filled can hold two copies of a span ([`write
 
 ### Stop the server, copy the folder
 
-A store folder that no process has open is a whole store. Copy it, and a server opens the copy:
+A store folder that no process has open is a whole store. Stop the server of `live` first (Ctrl-C in its terminal). Then copy the folder, and start a server on the copy:
 
 ```sh
 cp -R live live-copy
 magpie-server --dir ./live-copy
+```
+
+In a second terminal:
+
+```sh
 curl -s localhost:4318/v1/count -d '{}'
 ```
 

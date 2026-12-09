@@ -325,7 +325,7 @@ magpie-server import --dir ./restored --format magpie backup-spans.ndjson backup
 
 The import keeps one span per trace id and span id. A store of `magpie-server` has only one: the server writes with `upsert`. A store that the library's `write` filled can hold two copies of a span. Its export has both, but the restored store keeps one, so it has fewer spans and other sums. A copy of the stopped folder keeps both.
 
-**2. Stop the server, copy the folder.** A store folder that no process has open is a whole store. Copy it, and a server opens the copy:
+**2. Stop the server, copy the folder.** A store folder that no process has open is a whole store. Stop the server of `live` first (Ctrl-C in its terminal). Then copy the folder, and start a server on the copy (the `curl` in a second terminal):
 
 ```sh
 cp -R live live-copy
@@ -487,7 +487,7 @@ So, today:
 
 ## What an error means
 
-An error of the query API is `{"error": "message"}`. Two have no body: a `405` (wrong method) and a `404` for a path that is not a route. An OTLP error over HTTP (but for `415`, which answers in plain text) is a `google.rpc.Status`, as `{"code":3,"message":"..."}`: read the HTTP status, not this `code`, which is 14 for `429` and `503`, 8 for `413`, and 3 for the other `4xx` codes, also `401` and `403`. The message never quotes the request: a prompt or an email in a filter does not come back, also not in logs. It names the place and the kind of problem, and a short hash of what it cut out.
+An error of the query API is `{"error": "message"}`. Two have no body: a `405` (wrong method) and a `404` for a path that is not a route. An OTLP error over HTTP (but for a `415` of an unknown content type, which answers in plain text) is a `google.rpc.Status`, as `{"code":3,"message":"..."}`: read the HTTP status, not this `code`, which is 14 for `429` and `503`, 8 for `413`, and 3 for the other `4xx` codes, also `401` and `403`. The message never quotes the request: a prompt or an email in a filter does not come back, also not in logs. It names the place and the kind of problem, and a short hash of what it cut out.
 
 | HTTP | gRPC | meaning | what to do |
 |---|---|---|---|

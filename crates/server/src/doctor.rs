@@ -607,7 +607,7 @@ fn client(o: &Options) -> Result<(reqwest::Client, Option<String>), String> {
 
 /// The fix of an `https://` URL with no `--ca` on a system with no CA certificates.
 fn no_ca_fix() -> String {
-    let fix = "install the system's CA certificates (Debian/Ubuntu: apt-get install ca-certificates), or give --ca <the PEM file of the CA that signed the server's certificate>";
+    let fix = "install the system's CA certificates (Debian/Ubuntu, as root: apt-get update && apt-get install -y ca-certificates), or give --ca <the PEM file of the CA that signed the server's certificate>";
     // rustls-native-certs reads only these when one is set (SSL_CERT_FILE even when empty; SSL_CERT_DIR is a list of
     // folders, and an empty one is not set).
     let set: Vec<&str> = [("SSL_CERT_FILE", true), ("SSL_CERT_DIR", false)].into_iter().filter(|(name, empty)| std::env::var_os(name).is_some_and(|v| *empty || !v.is_empty())).map(|(name, _)| name).collect();

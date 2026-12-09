@@ -13,7 +13,7 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROT
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 OTEL_EXPORTER_OTLP_PROTOCOL=grpc
 ```
 
-Most OpenTelemetry SDKs read these variables, so you need no code change. The `grpc` line works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). An exporter made in the code is HTTP in every framework setup below: with it, use the `http/protobuf` line and port 4318, or no span is stored.
+Most OpenTelemetry SDKs read these variables, so you need no code change. The `grpc` line works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). An exporter made in the code speaks the protocol of its package. The framework tabs below make an HTTP one: with them, use the `http/protobuf` line and port 4318, or no span is stored (Node stops with `Parse Error: Expected HTTP/`, Python logs `Failed to export spans batch`). The Python tab shows both kinds.
 
 | Protocol | Address | Content |
 |---|---|---|
@@ -115,6 +115,7 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
   }))
 
   // generateText / streamText as usual; these two lines give the trace its userId and sessionId
+  // model: the model of your app, for example openai('gpt-4o') from @ai-sdk/openai
   await generateText({ model, prompt: 'Where is my parcel?',
     runtimeContext: { userId: 'user-7', sessionId: 'chat-42' },
     telemetry: { includeRuntimeContext: { userId: true, sessionId: true } } })
@@ -125,7 +126,7 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
   - `streamText`: read the stream to its end before `sdk.shutdown()`, with `await result.consumeStream()` or a `for await` loop over `result.textStream`. A stream that is never read stores no span.
   - Not read by 0.1.0: AI SDK 7 sends the time to first chunk as `gen_ai.client.operation.time_to_first_chunk`. It stays in the attributes, and `timeToFirstTokenMs` is empty.
 
-  With AI SDK 5 or 6 (`ai` before 7 has no `registerTelemetry`): `npm install ai@6 @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto` (or `ai@5`). Leave out the imports of `registerTelemetry` and `OpenTelemetry` (`@ai-sdk/otel`) and the `registerTelemetry(...)` call. Pass `experimental_telemetry: { isEnabled: true, metadata: { userId: 'user-7', sessionId: 'chat-42' } }` to each `generateText` or `streamText` call. Tested on 2026-12-07 with `ai@6.0.343` and `ai@5.0.296` and their mock models: a search for a word of the prompt finds the run, with its tokens and ids. In AI SDK 6, `await result.text` or `await result.usage` of a `streamText` is not enough before the shutdown: the root span is lost. AI SDK 5 sends no cached or reasoning tokens.
+  With AI SDK 5 or 6 (`ai` before 7 has no `registerTelemetry`): `npm install ai@6 @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto` (or `ai@5`). Leave out the imports of `registerTelemetry` and `OpenTelemetry` (`@ai-sdk/otel`) and the `registerTelemetry(...)` call. Pass `experimental_telemetry: { isEnabled: true, metadata: { userId: 'user-7', sessionId: 'chat-42' } }` to each `generateText` or `streamText` call. Tested on 2026-12-07 with `ai@6.0.343` and `ai@5.0.296` and their mock models: a search for a word of the prompt finds the run, with its tokens and ids. In AI SDK 6, `await result.text` or `await result.usage` of a `streamText` is not enough before the shutdown: the root span is lost. AI SDK 5 sends no cached or reasoning tokens with `generateText`; with `streamText` it sends them.
 </Tab>
 <Tab title="LangChain and LangGraph">
   For Python, through LangSmith's OpenTelemetry mode ([docs.langchain.com/langsmith/trace-with-opentelemetry](https://docs.langchain.com/langsmith/trace-with-opentelemetry), section "Configure alternate OTLP endpoints"). `LANGSMITH_OTEL_ONLY=true` sends to your endpoint only, not to LangSmith. Tested.
@@ -183,7 +184,7 @@ Each setup comes from the docs of its project. Magpie reads the GenAI attribute 
   The other way is LlamaIndex's own package `llama-index-observability-otel` ([PyPI](https://pypi.org/project/llama-index-observability-otel/)). Also tested. It gives the text, but its spans have no kind, model name or token counts.
 
   ```python
-  # pip install llama-index-observability-otel opentelemetry-exporter-otlp
+  # pip install llama-index-core llama-index-observability-otel opentelemetry-exporter-otlp
   from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
   from llama_index.observability.otel import LlamaIndexOpenTelemetry
   from llama_index.core.instrumentation.dispatcher import instrument_tags
