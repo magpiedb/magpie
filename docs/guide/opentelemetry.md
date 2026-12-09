@@ -26,7 +26,7 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROT
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317 OTEL_EXPORTER_OTLP_PROTOCOL=grpc
 ```
 
-The `grpc` line works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). An exporter made in the code is HTTP in every framework setup of the server README: with it, use the `http/protobuf` line and port 4318, or no span is stored.
+The `grpc` line works only when the SDK makes its exporter from these variables (for example the Node `NodeSDK` with no `traceExporter`, or Python's `opentelemetry-instrument`). An exporter made in the code speaks the protocol of its package, whatever these variables say. The Vercel AI SDK setup of the server README makes an HTTP exporter that reads the address from these variables: with it, use the `http/protobuf` line and port 4318, or no span is stored. The LangChain, LlamaIndex and OpenAI Agents setups have the HTTP address in their code.
 
 With API keys and TLS on the server ([operations.md](operations.md)), add the key and the CA that signed the server's certificate (`%20` is a space):
 
