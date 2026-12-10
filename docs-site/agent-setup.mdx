@@ -416,7 +416,7 @@ If it is still not there, stop and report what you see.
 
 ## Step 10: Connect this agent to the traces (MCP)
 
-The server also serves MCP at `http://127.0.0.1:4318/mcp`: six read-only tools that search and read the traces. Ask the user if they want it. If yes, and you are Claude Code, ask before you run:
+The server also serves MCP at `http://127.0.0.1:4318/mcp`: read-only tools that search and read the traces (six fixed tools and `query`, which takes any read query), and ready-made prompts. Ask the user if they want it. If yes, and you are Claude Code, ask before you run:
 
 ```sh
 claude mcp add --transport http magpie http://127.0.0.1:4318/mcp

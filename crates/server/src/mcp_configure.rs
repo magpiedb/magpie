@@ -303,22 +303,37 @@ fn snippet(c: Client, o: &Options) -> String {
 }
 
 /// Writes `text` to `path` through a temporary file in the same folder, with the permissions of the old file (or
-/// 0600 for a new one on Unix: a config file of an agent can hold secrets of other servers).
+/// 0600 for a new one on Unix: a config file of an agent can hold secrets of other servers). When `path` is a symlink
+/// (a config kept in a dotfiles folder), the file it points to is written and the link stays.
 fn write_file(path: &Path, text: &str) -> std::io::Result<()> {
+    let target;
+    let path = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => {
+            target = std::fs::canonicalize(path).map_err(|e| {
+                std::io::Error::new(e.kind(), format!("{} is a symlink to a file that cannot be read ({e}); not changed", path.display()))
+            })?;
+            target.as_path()
+        }
+        _ => path,
+    };
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".{}.magpie-{}.tmp", path.file_name().and_then(|n| n.to_str()).unwrap_or("config"), std::process::id()));
     let result = (|| {
-        std::fs::write(&tmp, text)?;
-        match std::fs::metadata(path) {
-            Ok(m) => std::fs::set_permissions(&tmp, m.permissions())?,
-            #[cfg(unix)]
-            Err(_) => {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?
-            }
-            #[cfg(not(unix))]
-            Err(_) => {}
+        use std::io::Write;
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open.mode(0o600);
+        }
+        let mut f = open.open(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        if let Ok(m) = std::fs::metadata(path) {
+            std::fs::set_permissions(&tmp, m.permissions())?;
         }
         std::fs::rename(&tmp, path)
     })();
@@ -395,7 +410,15 @@ pub fn human(o: &Options, outcomes: &[(Client, Outcome)]) -> Result<String, Stri
     if let Some(k) = &o.key_env {
         s += &format!("Set {k} to a key with the read right in the shell that starts the agent (`magpie-server keygen --rights read`).\n");
     }
-    s += "Restart the agent, then ask it, for example: \"Use the find_silent_failures prompt of magpie\" or \"Find my failed agent runs of today and tell me why they failed.\"\n";
+    s += "Restart the agent. Then ask in your own words, for example: \"Find my failed agent runs of today and tell me why they failed.\"\n";
+    let done: Vec<Client> = outcomes.iter().filter(|(_, x)| matches!(x, Outcome::Written(_) | Outcome::Unchanged(_))).map(|(c, _)| *c).collect();
+    for c in done {
+        s += &match c {
+            Client::ClaudeCode => format!("Claude Code: the ready-made prompts are commands, for example /mcp__{}__find_silent_failures\n", o.name),
+            Client::Cursor => "Cursor: type / in the Agent chat to pick a ready-made prompt (find_silent_failures, why_did_this_run_fail, cost_spikes).\n".to_string(),
+            Client::Codex => "Codex: it shows no MCP prompts; ask in your own words and it uses the tools.\n".to_string(),
+        };
+    }
     if failed {
         Err(s)
     } else {

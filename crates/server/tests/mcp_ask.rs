@@ -570,3 +570,38 @@ fn the_mcp_demo_finds_the_bad_runs_and_reads_only_those() {
     assert!(left.is_empty(), "{left:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A config file kept in a dotfiles folder is a symlink: the file it points to gets the server, and the link stays
+/// (review of ANU-99: the rename put a plain file where the link was, and the dotfiles copy did not change). The end
+/// text says how each configured agent uses the prompts (Codex shows no MCP prompts).
+#[cfg(unix)]
+#[test]
+fn mcp_configure_writes_through_a_symlink() {
+    let dir = temp("configure-link");
+    let (home, dots) = (dir.join("home"), dir.join("dotfiles"));
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::fs::create_dir_all(&dots).unwrap();
+    std::fs::write(dots.join("codex.toml"), "model = \"gpt-5\"\n").unwrap();
+    std::os::unix::fs::symlink(dots.join("codex.toml"), home.join(".codex/config.toml")).unwrap();
+
+    let (code, out, err) = configure(&dir, &home, &["--client", "codex"], &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(std::fs::symlink_metadata(home.join(".codex/config.toml")).unwrap().file_type().is_symlink(), "the link was replaced");
+    let text = std::fs::read_to_string(dots.join("codex.toml")).unwrap();
+    assert!(text.starts_with("model = \"gpt-5\"\n") && text.contains("[mcp_servers.magpie]"), "{text}");
+    assert!(out.contains("Codex: it shows no MCP prompts") && !out.contains("Claude Code:"), "{out}");
+
+    // A link to a file that is not there: refused, nothing written, the link stays.
+    std::fs::remove_file(dots.join("codex.toml")).unwrap();
+    let (code, out, err) = configure(&dir, &home, &["--client", "codex"], &[]);
+    assert_ne!(code, 0, "{out}{err}");
+    assert!(std::fs::symlink_metadata(home.join(".codex/config.toml")).unwrap().file_type().is_symlink());
+    assert!(!dots.join("codex.toml").exists());
+
+    // Claude Code: the prompts are slash commands.
+    std::fs::write(home.join(".claude.json"), "{}").unwrap();
+    let (code, out, err) = configure(&dir, &home, &["--client", "claude-code"], &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("/mcp__magpie__find_silent_failures"), "{out}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

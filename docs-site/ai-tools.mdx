@@ -24,7 +24,11 @@ It adds the server `magpie` (`http://127.0.0.1:4318/mcp`) to `~/.claude.json`, `
 | `--tenant` | none | Sends `x-magpie-tenant` (servers with `--auth trusted-header`). |
 | `--print` | off | Prints each agent's config and writes nothing. |
 
-Then pick a ready-made prompt in the agent, or ask in your own words. Each prompt is a plan: searches that find the few bad runs first, then reads of only those runs.
+Then ask in your own words, or use a ready-made prompt. Each prompt is a plan: searches that find the few bad runs first, then reads of only those runs.
+
+- Claude Code: the prompts are commands. Type `/mcp__magpie__find_silent_failures` (or `why_did_this_run_fail`, `cost_spikes`).
+- Cursor: type `/` in the Agent chat and pick the prompt.
+- Codex: it shows no MCP prompts. Ask in your own words; it uses the same tools.
 
 | Prompt | What the agent finds |
 |---|---|
