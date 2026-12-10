@@ -84,7 +84,7 @@ async fn light_list_one_span_and_export() {
     }
     let all = store.trace_spans(&TraceSpansQuery { trace_id: "big".into(), limit: usize::MAX, cursor: None }).unwrap();
     assert_eq!((pages, rows.len()), (3, 1200));
-    assert_eq!(Value::Array(rows), serde_json::to_value(&all.spans).unwrap());
+    assert_eq!(without_readable(Value::Array(rows)), serde_json::to_value(&all.spans).unwrap());
     assert_eq!(serde_json::to_value(&all.spans[1]).unwrap(), json!({"spanId": "s0001", "parentSpanId": "s0000", "name": "step 1", "kind": "tool_call", "model": null, "startedAt": 1000, "endedAt": 2001, "hasError": false, "inputTokens": 0, "outputTokens": 0, "cost": null}));
     // No limit: 50 rows. limit=0: only the count. A trace that is not there: an empty list.
     let (_, r) = get(&app, "/v1/traces/big/spans").await;
@@ -99,7 +99,8 @@ async fn light_list_one_span_and_export() {
 
     // One span with its text; 404 when there is none. Ids are percent-encoded in the path.
     let (status, r) = get(&app, "/v1/traces/big/spans/s0007").await;
-    assert_eq!((status, &r), (StatusCode::OK, &serde_json::to_value(store.get_span("big", "s0007").unwrap().unwrap()).unwrap()));
+    assert_eq!((status, &without_readable(r.clone())), (StatusCode::OK, &serde_json::to_value(store.get_span("big", "s0007").unwrap().unwrap()).unwrap()));
+    assert_eq!((&r["startedAtIso"], &r["endedAtIso"]), (&json!("1970-01-01T00:00:01.003Z"), &json!("1970-01-01T00:00:02.007Z")));
     assert_eq!((&r["input"], &r["error"], &r["status"]), (&json!(format!("input 7 {NASTY}")), &json!(null), &json!("unset")));
     for path in ["/v1/traces/big/spans/nope", "/v1/traces/nope/spans/s0007"] {
         let (status, r) = get(&app, path).await;
@@ -166,4 +167,14 @@ async fn light_list_one_span_and_export() {
     drop(app);
     Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// An answer of the HTTP API without the readable fields that the server adds (ANU-100: `startedAtIso`,
+/// `endedAtIso`, `costUsd`, `inputCostUsd`, `outputCostUsd`): the rest is the answer of the engine.
+fn without_readable(v: Value) -> Value {
+    match v {
+        Value::Object(m) => Value::Object(m.into_iter().filter(|(k, _)| !k.ends_with("AtIso") && !k.ends_with("CostUsd") && k != "costUsd").map(|(k, v)| (k, without_readable(v))).collect()),
+        Value::Array(a) => Value::Array(a.into_iter().map(without_readable).collect()),
+        v => v,
+    }
 }

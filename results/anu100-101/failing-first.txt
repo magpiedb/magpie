@@ -1,0 +1,132 @@
+# The tests of ANU-100 and ANU-101 on the code of a7a28b49 (crates/server/src, crates/core/src, Cargo files of a7a28b49; the tests of 465a26cd)
+# command: cargo test --release -p magpie-server --no-fail-fast --test natural --test prices --test examples -- --test-threads=2
+# 2026-12-10, macOS, this worktree. Temp paths and ports are of that run.
+    Finished `release` profile [optimized] target(s) in 5m 07s
+     Running tests/examples.rs (target/release/deps/examples-aa4c33b3d4e30b22)
+
+running 1 test
+test query_examples ... FAILED
+
+failures:
+
+---- query_examples stdout ----
+
+thread 'query_examples' (3660053) panicked at crates/server/tests/examples.rs:77:13:
+assertion `left == right` failed: "error: text must be words, phrase, contains or prefix": {"error":"bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 26 (detail sha256=79a931440f92514b, 101 bytes)"}
+  left: 400
+ right: 200
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    query_examples
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+error: test failed, to rerun pass `-p magpie-server --test examples`
+     Running tests/natural.rs (target/release/deps/natural-1ce564cf2fa9bc0b)
+
+running 5 tests
+test get_v1_traces_says_what_to_send ... FAILED
+test answers_have_iso_times_and_dollars_next_to_the_raw_numbers ... FAILED
+test the_short_text_form_and_conditions_at_the_top ... FAILED
+test q_is_the_search_syntax_of_the_viewer ... FAILED
+test times_as_a_person_writes_them ... FAILED
+
+failures:
+
+---- get_v1_traces_says_what_to_send stdout ----
+
+thread 'get_v1_traces_says_what_to_send' (3660099) panicked at crates/server/tests/natural.rs:141:33:
+called `Option::unwrap()` on a `None` value
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- answers_have_iso_times_and_dollars_next_to_the_raw_numbers stdout ----
+
+thread 'answers_have_iso_times_and_dollars_next_to_the_raw_numbers' (3660098) panicked at crates/server/tests/natural.rs:156:5:
+assertion `left == right` failed
+  left: (Number(1000), Null, Number(5000), Null)
+ right: (Number(1000), String("1970-01-01T00:00:01.000Z"), Number(5000), String("1970-01-01T00:00:05.000Z"))
+
+---- the_short_text_form_and_conditions_at_the_top stdout ----
+
+thread 'the_short_text_form_and_conditions_at_the_top' (3660167) panicked at crates/server/tests/natural.rs:46:9:
+assertion `left == right` failed: /v1/count {"filter": {"text": "refund"}}: {"error":"bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 28 (detail sha256=1c37738e4800cdf9, 101 bytes)"}
+  left: 400
+ right: 200
+
+---- q_is_the_search_syntax_of_the_viewer stdout ----
+
+thread 'q_is_the_search_syntax_of_the_viewer' (3660164) panicked at crates/server/tests/natural.rs:46:9:
+assertion `left == right` failed: /v1/traces/find {"q":"refund"}: {"error":"bad request body: an unknown field, expected one of `filter`, `root`, `anySpan`, `anyScore`, `sort`, `limit`, `cursor`, `previewChars` at line 1 column 4 (detail sha256=12da385975123f32, 136 bytes)"}
+  left: 400
+ right: 200
+
+---- times_as_a_person_writes_them stdout ----
+
+thread 'times_as_a_person_writes_them' (3660234) panicked at crates/server/tests/natural.rs:46:9:
+assertion `left == right` failed: /v1/count {"filter": {"from": "1970-01-01T00:00:02Z", "to": "1970-01-01T00:00:06.500Z"}}: {"error":"bad request body: a value of the wrong type, expected i64 at line 1 column 42 (detail sha256=a24d50620ecd0ad4, 77 bytes)"}
+  left: 400
+ right: 200
+
+
+failures:
+    answers_have_iso_times_and_dollars_next_to_the_raw_numbers
+    get_v1_traces_says_what_to_send
+    q_is_the_search_syntax_of_the_viewer
+    the_short_text_form_and_conditions_at_the_top
+    times_as_a_person_writes_them
+
+test result: FAILED. 0 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+
+error: test failed, to rerun pass `-p magpie-server --test natural`
+     Running tests/prices.rs (target/release/deps/prices-d47b252dbf7fe256)
+
+running 4 tests
+test a_price_file_is_read_again_while_the_server_runs ... FAILED
+test a_server_with_no_flag_has_the_table_in_the_box ... FAILED
+test the_table_in_the_box_prices_dated_names_and_a_tool_adds_its_own_cost ... FAILED
+test an_import_prices_old_spans_as_live_ingest_does ... FAILED
+
+failures:
+
+---- a_price_file_is_read_again_while_the_server_runs stdout ----
+
+thread 'a_price_file_is_read_again_while_the_server_runs' (3660287) panicked at crates/server/tests/prices.rs:147:5:
+magpie-server: store /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/.tmpoFy9DH/s, 0 spans; no API keys; price table: 1 model names; no mask policy. OTLP/HTTP and query API on http://127.0.0.1:57017, OTLP/gRPC on 127.0.0.1:57018. GenAI mapping v3 (semantic-conventions-genai v0.1.0). No viewer (--no-ui).
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_server_with_no_flag_has_the_table_in_the_box stdout ----
+
+thread 'a_server_with_no_flag_has_the_table_in_the_box' (3660288) panicked at crates/server/tests/prices.rs:207:9:
+magpie-server: store /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/.tmpmlWFli/sfalse, 0 spans; no API keys; no price table; no mask policy. OTLP/HTTP and query API on http://127.0.0.1:57019, OTLP/gRPC on 127.0.0.1:57020. GenAI mapping v3 (semantic-conventions-genai v0.1.0). No viewer (--no-ui).
+
+---- the_table_in_the_box_prices_dated_names_and_a_tool_adds_its_own_cost stdout ----
+
+thread 'the_table_in_the_box_prices_dated_names_and_a_tool_adds_its_own_cost' (3660395) panicked at crates/server/tests/prices.rs:104:9:
+assertion `left == right` failed: {"attributes":{"gen_ai.operation.name":"chat","magpie.mapping":3},"cost":null,"endedAt":1796860800102,"environment":null,"error":null,"events":null,"input":"","inputTokens":1000,"kind":"model_generation","model":"claude-sonnet-4-5-20250929","name":"chat","output":"","outputTokens":1000,"parentSpanId":"0101010101010101","service":null,"sessionId":null,"spanId":"0202020202020202","startedAt":1796860800002,"status":"unset","tags":[],"traceId":"01010101010101010101010101010101","userId":"ana"}
+  left: (Null, Null, Null, Null)
+ right: (Number(0.003), Number(0.015), Number(0.018), Bool(true))
+
+---- an_import_prices_old_spans_as_live_ingest_does stdout ----
+
+thread 'an_import_prices_old_spans_as_live_ingest_does' (3660393) panicked at crates/server/tests/prices.rs:235:9:
+assertion `left == right` failed: None
+  left: (None, false)
+ right: (Some(0.018), true)
+
+
+failures:
+    a_price_file_is_read_again_while_the_server_runs
+    a_server_with_no_flag_has_the_table_in_the_box
+    an_import_prices_old_spans_as_live_ingest_does
+    the_table_in_the_box_prices_dated_names_and_a_tool_adds_its_own_cost
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.52s
+
+error: test failed, to rerun pass `-p magpie-server --test prices`
+error: 3 targets failed:
+    `-p magpie-server --test examples`
+    `-p magpie-server --test natural`
+    `-p magpie-server --test prices`
+EXIT 101

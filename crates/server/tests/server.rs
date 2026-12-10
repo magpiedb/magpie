@@ -194,7 +194,7 @@ async fn otlp_protobuf_then_every_query() {
     // a word from a prompt; a word after a line break in a prompt
     let (status, r) = e.post("/v1/search", json!({"filter": {"text": {"words": "refund"}}})).await;
     assert_eq!(status, StatusCode::OK, "{r}");
-    assert_eq!(r["spans"], json!([{"traceId": tid, "spanId": hexid(2, 8), "startedAt": 1_764_000_000_100i64}]));
+    assert_eq!(r["spans"], json!([{"traceId": tid, "spanId": hexid(2, 8), "startedAt": 1_764_000_000_100i64, "startedAtIso": "2025-11-24T16:00:00.100Z"}]));
     let (_, r) = e.post("/v1/search", json!({"filter": {"text": {"phrase": "for order A-17"}}, "sort": "oldest", "limit": 5})).await;
     assert_eq!(r["spans"][0]["spanId"], hexid(3, 8));
 
@@ -370,7 +370,8 @@ async fn bad_input_gets_an_error_not_a_crash() {
     // query API: every mistake is a 400 with a message
     for (path, body) in [
         ("/v1/search", json!({"filter": {"userID": "x"}})),
-        ("/v1/search", json!({"filter": {"text": "plain string"}})),
+        // A plain text is the short form of {"words": ..} (ANU-100, tests/natural.rs); a number is not a text.
+        ("/v1/search", json!({"filter": {"text": 5}})),
         ("/v1/search", json!({"filter": {"text": {"words": "!!!"}}})),
         ("/v1/search", json!({"limit": 1_000_000})),
         ("/v1/search", json!({"sort": "random"})),

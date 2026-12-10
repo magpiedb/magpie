@@ -8303,3 +8303,58 @@ Every answer of the three loads was right. **More merge threads did not make the
 **The dashboard** (`deploy/grafana/magpie-server.json`, 24 panels, 41 queries) in Grafana 13.4.0 with Prometheus 3.16.0, both in containers, scraping two servers of this branch every 5 s: one store, and tenants with `--auth trusted-header`. A first form of `deploy/grafana/check/traffic.py` (its gRPC exports all had one trace) sent 150 s of made-up traffic (262 rounds: OTLP/HTTP and gRPC exports, bad bodies, gRPC errors, counts, searches, gets of a trace, `404`s, two tenants). A first form of `deploy/grafana/check/check.py`: the import API accepted it (`imported: true`, schemaVersion 41). The variable queries gave both jobs and both instances. Every metric name of every query exists in Prometheus, and every one of the 41 queries, run through Grafana's `/api/ds/query` with all jobs and instances chosen, gave data (0 failed). The spans of the stat "Spans stored" were 263 = 262 HTTP exports and 1 gRPC trace sent 262 times (a span sent again replaces itself). Seen and fixed: "Store and volume" added the free bytes of two servers on one volume (2x); it now draws one line per server. Run again as `deploy/grafana/README.md` writes it (the committed scripts, `prom/prometheus:v3.16.0`, `grafana/grafana:13.4.0`; each gRPC export a new trace): 266 rounds, 24 panels, 41 queries, 0 failed.
 
 **Limits.** One Mac (Apple silicon), kind with one node, made-up spans; no cloud cluster, no Ingress, no load, no timing. Not tested: `fsGroup` (kind's volumes are writable by all), a pids limit on a node, the dashboard drawn in a browser (its queries ran through Grafana's API), the dashboard's servers in containers (they ran on the Mac, scraped through `host.docker.internal`). Not built: a counter of accepted spans (it needs a line in the OTLP write path, `ingest` in `crates/server/src/lib.rs`, which was out of this change's scope): the spans per second of the dashboard are the change of `magpie_store_spans`, so they show for one store only and a delete lowers them. No S3 numbers (the uploader's state is in `GET /v1/storage`). With tenants there are no store numbers and no label per tenant (D400).
+
+## F-anu100. The query API takes what a person types: times as "1h" and ISO dates, `"text": "x"`, the viewer's search syntax as `q`, a `GET /v1/traces` that says what to send, and answers in dollars and ISO times
+
+**Status: BUILT and TESTED on macOS.** Date: 2026-12-10. Branch `t3/api-and-cost`. Decisions D-anu100-1 to D-anu100-5. Raw file: `results/anu100-101/failing-first.txt` (the new tests on the code of `a7a28b49`). No times were measured. What a reader can run: the tests named below, on the sample of `testdata/query-examples.json`.
+
+**In plain words.** Before, the query API took only the exact JSON of the engine. A time was a number of milliseconds, a text was `{"words": "x"}`, a condition had to be inside `filter`, and `GET /v1/traces` gave a `405` with no body. Each of these was a `400` or a `405` with no help. Now the server reads what a person types and answers it as the long form. Answers keep every old field and add `startedAtIso`, `endedAtIso` and `costUsd` (with `inputCostUsd`, `outputCostUsd`).
+
+**What fails before and passes after** (`crates/server/tests/natural.rs`, in-process, on the sample):
+
+| Test | Before (the code of `a7a28b49`) | After |
+|---|---|---|
+| `times_as_a_person_writes_them` | `400`: `from` must be a number | `"from": "2026-12-10"`, `"1h"`, `"now"`, `"15m ago"`, an ISO time with an offset: the same answer as the milliseconds |
+| `the_short_text_form_and_conditions_at_the_top` | `400`: an unknown name, expected `words`, `phrase`, ... | `{"text": "refund"}` and `{"filter": {"text": "refund"}}` give the answer of `{"filter": {"text": {"words": "refund"}}}` |
+| `q_is_the_search_syntax_of_the_viewer` | `400`: unknown field `q` | `q` on `/v1/search`, `/v1/count`, `/v1/traces/find`: the same answer as the long form |
+| `get_v1_traces_says_what_to_send` | `405` with no message | `405`, `Allow: POST`, a message with a `POST /v1/traces/find` curl example |
+| `answers_have_iso_times_and_dollars_next_to_the_raw_numbers` | no `startedAtIso`, no `costUsd` | both, next to `startedAt` and `costNanos`, which stay |
+
+The two shared examples that the library refuses (`"text": "refund"`, `"errorText": "timeout"` in `testdata/query-examples.json`) are now answered by the server: `tests/examples.rs` `SERVER_TAKES` checks that the answer equals the answer of the long form. The library (Rust, Node, Python) is not changed: it still refuses them.
+
+A body that the engine reads is read as before, first and only once (D-anu100-1): its answer is the same, and every old exact-error test of the server still passes. The CLI `magpie-server query '<syntax>'` sends `q` to a running server (`tests/prices.rs` `a_price_file_is_read_again_while_the_server_runs` runs it; `query_cli.rs` `flags_and_body`).
+
+Every row of the two tables was seen to fail on the code of `a7a28b49` (its `crates/server/src`, `crates/core/src` and Cargo files, with the new tests): 5 of 5 in `natural.rs`, 4 of 4 in `prices.rs`, and `examples.rs` `query_examples` (`400` where `SERVER_TAKES` expects `200`).
+
+The full suites on the branch (2026-12-10): `cargo test --release -p magpie-server` 274 passed, 3 ignored (the 25 S3 tests against MinIO, not skipped; the last run had 273 and 1 failed, `export.rs`, an exact compare of one span that now has ISO times: fixed in the test, and that file passed alone after); `cargo test --release -p magpiedb -- --test-threads=2` 554 passed, 36 ignored (552 in the full run, and 2 unit tests of `prices.rs` with wrong units in the test, fixed and run again alone); `cargo check --workspace --all-targets`: no new warnings (9 old ones in `bench/launch-proof`). Old tests that compared an exact answer of the API with the engine's now leave out the readable fields (`export.rs`, `mcp.rs`) or name them (`server.rs`, `tenants.rs`); the case `{"filter": {"text": "plain string"}}` of `server.rs` `bad_input_gets_an_error_not_a_crash` is now the short form and was changed to `{"text": 5}`.
+
+The docs site is deployed from `main` and the published version is 0.1.0: every page that tells of these features says "Not in 0.1.0, it comes with the next release" and still describes 0.1.0.
+
+**Limits.** One Mac. `GET /v1/traces` with API keys: the `405` of `auth.rs` comes first and has no body (OPEN; `auth.rs` was not in the scope of this change). A wrong body is read twice (the strict read, then the rewrite); the cost of that second read was not measured. The search syntax has two copies (`web/viewer/src/lib/search.ts` and `crates/server/src/input.rs`); `input.rs` `the_syntax_of_the_viewer` holds the cases of `search.test.ts`, and the two must change together. A time with no offset is read as UTC. The readable fields make each answer longer; not measured.
+
+## F-anu101. Cost that is right by default: a price table in the box, prices on a day and above a count, reload with no restart, a log of spans with no price, the own cost of a tool
+
+**Status: BUILT and TESTED on macOS.** Date: 2026-12-10. Branch `t3/api-and-cost`. Decisions D-anu101-1 to D-anu101-6 (D-anu101-6, the recompute of stored spans, is a design, OPEN). Raw file: `results/anu100-101/failing-first.txt`. Sources of every price: the field `source` of each entry of `crates/server/prices/default.json`, all read on 2026-12-10 (`checked`).
+
+**In plain words.** Before, a server with no `--prices` file stored every span with no cost, and said only "no price table" at the start. A file needed the exact model name: a dated name (`claude-sonnet-4-5-20250929`) or a cloud name (`us.anthropic.claude-sonnet-4-5-20250929-v1:0`) got no cost, and nothing said so. A change of the file needed a restart. A tool that reports its own cost had no way in. Now:
+
+- The server has a price table in the box: 37 models of Anthropic, OpenAI and Google, 39 price entries, each with its source page and the day it was read (`crates/server/prices/check.py`: "39 prices of 37 models; 0 with no source; 0 older than 30 days"). `--prices` adds to it or changes it; `--no-builtin-prices` turns it off.
+- A model name is found with its date or version suffix, a Bedrock region and vendor prefix, a Vertex `@` suffix, a path, and any case (`prices.rs` `names_of_a_model_that_find_takes`); never by a part of a name.
+- A price can change on a day (`from`), and a long-context price applies to the whole call above a count of input tokens (`above`) (`prices.rs` `prices_on_a_date_and_above_a_count`).
+- The `--prices` file is read again when it changes (every 2 s, by its bytes). A file that is not a table keeps the table before, and the log says so.
+- Spans with tokens and no price are counted by model and told in one log line a minute.
+- `magpie.cost` (US dollars) on any span, and `gen_ai.usage.cost` or `llm.cost.total` on a tool or retrieval span, is the span's cost.
+- `magpie-server import` prices spans as live ingest does: export, then import into a new store, gives old spans the prices of today.
+
+**What fails before and passes after** (`crates/server/tests/prices.rs`):
+
+| Test | Before (the code of `a7a28b49`) | After |
+|---|---|---|
+| `the_table_in_the_box_prices_dated_names_and_a_tool_adds_its_own_cost` | no cost on any span (no table) | a dated and a Bedrock name of `claude-sonnet-4-5` cost $0.018 each, a tool $0.002, a span with `magpie.cost` $0.25; an agent span's own cost is not added; the trace `costUsd` 0.288; the per-user sum agrees |
+| `a_price_file_is_read_again_while_the_server_runs` | fails at the start line ("price table: 1 model names": no table in the box); the file was read only at the start | a half-written file keeps the old price; the new file is used with no restart; `magpie-server query` prints `$0.030000` |
+| `a_server_with_no_flag_has_the_table_in_the_box` | start line "no price table" | "price table: N models (the table in the box)" |
+| `an_import_prices_old_spans_as_live_ingest_does` | an imported span with tokens has no cost | it has the cost of the table |
+
+**Is a cost at read time safe?** Only to SHOW one span (D-anu101-6). Sums, filters, sorts and trace totals read the stored columns: a cost made at read time would make a trace total and its spans disagree. Not built.
+
+**Limits.** One Mac. The prices are list prices of each provider's own API (standard tier, global endpoint): not batch, priority, regional or reseller prices, and no discount of a contract. A cache write is priced at one rate (Anthropic 5 minutes, OpenAI 30 minutes); a 1-hour Anthropic cache write is priced as a 5-minute one (lower). Audio, image and tool-use fees (web search) are not in the table. The table is kept current by hand (`prices/README.md`); a price that a provider changes after 2026-12-10 is wrong until the next check. The per-model log has at most 1,000 names. Stored spans keep their cost: the recompute in place needs a change of the write path (D-anu101-6, OPEN). The own cost is read in `pricing.rs`, not in `genai.rs`: the same OTLP input now gives a span with a cost, and `MAPPING_VERSION` was not bumped (OPEN).

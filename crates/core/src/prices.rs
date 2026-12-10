@@ -490,17 +490,17 @@ mod tests {
         // The last ms of 2026 and the first of 2027.
         let mut s = span("dated", 1000, 0, 0, 1000);
         s.started_at = day_ms("2027-01-01").unwrap() - 1;
-        assert_eq!(t.cost(&s), Some((1_000, 10_000)));
+        assert_eq!(t.cost(&s), Some((1_000_000, 10_000_000)));
         s.started_at += 1;
-        assert_eq!(t.cost(&s), Some((2_000, 20_000)));
+        assert_eq!(t.cost(&s), Some((2_000_000, 20_000_000)));
         // Before the first `from`: no price.
         assert_eq!(at("late", "2026-05-31", 1000, 0, 0), None);
-        assert_eq!(at("late", "2026-06-15", 1000, 0, 0), Some((1_000, 0)));
-        assert_eq!(at("late", "2030-01-01", 1000, 0, 0), Some((2_000, 0)));
+        assert_eq!(at("late", "2026-06-15", 1000, 0, 0), Some((1_000_000, 0)));
+        assert_eq!(at("late", "2030-01-01", 1000, 0, 0), Some((2_000_000, 0)));
         // 1,000 input tokens: not more than the count. 1,001: the whole call at the higher price; its cache read
         // price is its input price.
-        assert_eq!(at("long", "2026-01-01", 1000, 500, 100), Some((550, 1_000)));
-        assert_eq!(at("long", "2026-01-01", 1001, 500, 100), Some((2_002, 1_500)));
+        assert_eq!(at("long", "2026-01-01", 1000, 500, 100), Some((550_000, 1_000_000)));
+        assert_eq!(at("long", "2026-01-01", 1001, 500, 100), Some((2_002_000, 1_500_000)));
     }
 
     #[test]
@@ -542,7 +542,7 @@ mod tests {
         }
         let mut s = span("us.anthropic.claude-sonnet-x-20250929-v1:0", 1000, 0, 0, 1000);
         assert_eq!(t.settle(&mut s), Priced::Computed);
-        assert_eq!((s.input_cost, s.output_cost, s.cost, s.cost_computed), (Some(0.000003), Some(0.000015), Some(0.000018), true));
+        assert_eq!((s.input_cost, s.output_cost, s.cost, s.cost_computed), (Some(0.003), Some(0.015), Some(0.018), true));
         assert_eq!(s.model.as_deref(), Some("us.anthropic.claude-sonnet-x-20250929-v1:0"), "the span keeps its own model name");
         let mut s = span("gpt-y-mini", 1000, 0, 0, 1000);
         assert_eq!(t.settle(&mut s), Priced::NoPrice);

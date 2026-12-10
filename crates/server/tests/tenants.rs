@@ -127,7 +127,7 @@ async fn a_tenant_sees_only_its_own_data() {
     let (_, r) = e.post("acme", "/v1/count", json!({})).await;
     assert_eq!(r["count"], 2);
     let (_, r) = e.post("globex", "/v1/search", json!({"filter": {"text": {"words": "for"}}})).await;
-    assert_eq!(r["spans"], json!([{"traceId": hexid(0x11, 16), "spanId": hexid(1, 8), "startedAt": 1_764_000_000_001i64}]));
+    assert_eq!(r["spans"], json!([{"traceId": hexid(0x11, 16), "spanId": hexid(1, 8), "startedAt": 1_764_000_000_001i64, "startedAtIso": "2025-11-24T16:00:00.001Z"}]));
 
     let (status, r) = e.get("acme", &format!("/v1/traces/{}", hexid(0x11, 16))).await;
     assert_eq!(status, StatusCode::OK);

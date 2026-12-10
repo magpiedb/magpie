@@ -121,7 +121,8 @@ async fn api(app: &Router, method: &str, path: &str, body: Option<Value>) -> Val
     let req = Request::builder().method(method).uri(path).header("content-type", "application/json");
     let resp = app.clone().oneshot(req.body(body.map_or(Body::empty(), |b| Body::from(b.to_string()))).unwrap()).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK, "{path}");
-    serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap()
+    // The tools answer as the engine does: the readable fields of the HTTP API are left out to compare.
+    without_readable(serde_json::from_slice(&axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap()).unwrap())
 }
 
 fn ids(rows: &Value, keys: &[&str]) -> Vec<String> {
@@ -573,4 +574,14 @@ fn the_binary_serves_mcp_and_no_mcp_turns_it_off() {
         srv.child.wait().unwrap();
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// An answer of the HTTP API without the readable fields that the server adds (ANU-100: `startedAtIso`,
+/// `endedAtIso`, `costUsd`, `inputCostUsd`, `outputCostUsd`): the rest is the answer of the engine.
+fn without_readable(v: Value) -> Value {
+    match v {
+        Value::Object(m) => Value::Object(m.into_iter().filter(|(k, _)| !k.ends_with("AtIso") && !k.ends_with("CostUsd") && k != "costUsd").map(|(k, v)| (k, without_readable(v))).collect()),
+        Value::Array(a) => Value::Array(a.into_iter().map(without_readable).collect()),
+        v => v,
+    }
 }
