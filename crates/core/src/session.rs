@@ -54,7 +54,7 @@ pub struct SessionFilter {
 }
 
 /// The arguments of `Store::find_sessions`: the JSON shape of a session list call.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct SessionQuery {
     #[serde(deserialize_with = "crate::null_default")]
@@ -68,6 +68,13 @@ pub struct SessionQuery {
     /// The `next_cursor` of the page before: this page starts right after it. None: the first page. The rule while
     /// writes go on is that of `TraceQuery::cursor`; the sort key of a session is (its start, its id).
     pub cursor: Option<String>,
+}
+
+/// Every field empty, and `limit` `DEFAULT_LIMIT`, as the JSON `{}`.
+impl Default for SessionQuery {
+    fn default() -> SessionQuery {
+        SessionQuery { filter: SessionFilter::default(), sort: Sort::default(), limit: crate::DEFAULT_LIMIT, cursor: None }
+    }
 }
 
 /// One session row (rules: session.rs).

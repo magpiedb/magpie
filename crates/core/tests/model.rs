@@ -615,6 +615,7 @@ fn summarize(trace_id: &str, spans: &[&Span]) -> TraceRef {
         time_to_first_token_ms: first_token.map(|t| u64::try_from(t - started_at as i128).unwrap_or(u64::MAX)),
         input_preview: None,
         output_preview: None,
+        step_spans: None,
     }
 }
 

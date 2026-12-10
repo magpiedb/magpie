@@ -32,7 +32,8 @@ type Relevance = tantivy::Score;
 // binding: camelCase field names, unknown fields refused, `null` the same as a missing field. Shared examples with
 // their answers: testdata/query-examples.json.
 
-/// `limit` of a search or trace query when the JSON leaves it out or sends `null`. (The Rust `Default` is 0.)
+/// `limit` of a search, trace or session query when the JSON leaves it out or sends `null`, and in the Rust
+/// `Default` of these queries (ANU-93: it was 0 there, so `..Default::default()` gave the count and no rows).
 pub const DEFAULT_LIMIT: usize = 50;
 
 pub(crate) fn default_limit() -> usize {
@@ -243,7 +244,7 @@ pub enum Sort {
 }
 
 /// The arguments of `Store::search_query`: the JSON shape of a search call.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct SearchQuery {
     #[serde(deserialize_with = "crate::null_default")]
@@ -259,6 +260,13 @@ pub struct SearchQuery {
     /// Give each row the first `preview_chars` characters (Unicode scalar values) of the span's input and output,
     /// read from the stored span (one read per row, of any length).
     pub preview_chars: Option<usize>,
+}
+
+/// Every field empty, and `limit` `DEFAULT_LIMIT`, as the JSON `{}`.
+impl Default for SearchQuery {
+    fn default() -> SearchQuery {
+        SearchQuery { filter: Filter::default(), sort: Sort::default(), limit: DEFAULT_LIMIT, cursor: None, preview_chars: None }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -372,8 +380,8 @@ pub struct ScoreFilter {
 /// match different spans: that is the cross-span query (Q7).
 ///
 /// `root`, `any_span` and `any_score` mean the same as the fields of `TraceFilter` with these names; here they are
-/// for the query with no `or` and no `not`. All of them must hold.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// for the query with no `or` and no `not`. All of them must hold, and the `steps` too.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct TraceQuery {
     #[serde(deserialize_with = "crate::null_default")]
@@ -386,6 +394,12 @@ pub struct TraceQuery {
     pub any_span: Vec<Filter>,
     #[serde(deserialize_with = "crate::null_default")]
     pub any_score: Vec<ScoreFilter>,
+    /// Step search (ANU-109, steps.rs): spans of the trace that meet these steps, in their order, in the tree and in
+    /// counts, and steps that must not happen. Each matching trace gives the spans of its steps
+    /// (`TraceRef::step_spans`). Only here, not in `TraceFilter` (D-anu109-6): a delete and the sums of scores do
+    /// not take it. Bounds: `StepLimits`; past one, an error that says how to narrow the query.
+    #[serde(deserialize_with = "crate::null_default")]
+    pub steps: Vec<crate::steps::Step>,
     /// By trace start; ties by trace id ascending.
     #[serde(deserialize_with = "crate::null_default")]
     pub sort: Sort,
@@ -410,6 +424,23 @@ pub struct TraceQuery {
     /// (session.rs). The summary of a trace keeps the first `KEPT_PREVIEW_CHARS` (200) characters of both: up to that
     /// many, the list reads no stored span. With more, it reads the stored span of each text that is longer.
     pub preview_chars: Option<usize>,
+}
+
+/// Every field empty, and `limit` `DEFAULT_LIMIT`, as the JSON `{}`.
+impl Default for TraceQuery {
+    fn default() -> TraceQuery {
+        TraceQuery {
+            filter: TraceFilter::default(),
+            root: None,
+            any_span: Vec::new(),
+            any_score: Vec::new(),
+            steps: Vec::new(),
+            sort: Sort::default(),
+            limit: DEFAULT_LIMIT,
+            cursor: None,
+            preview_chars: None,
+        }
+    }
 }
 
 /// A trace and its summary.
@@ -452,6 +483,11 @@ pub struct TraceRef {
     pub input_preview: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_preview: Option<String>,
+    /// Only when the query has `steps`: for each step, in its order, the spans of the match (span ids). A plain step
+    /// gives one span; a step with `count` the spans it counted, by start; a step with `none` none. Left out of the
+    /// JSON otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step_spans: Option<Vec<Vec<String>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -933,7 +969,9 @@ impl Store {
     /// one term visits every match.
     pub fn find_traces(&self, tq: &TraceQuery) -> Result<TraceList> {
         // The depth rule: the filter, and the span conditions of the query itself (each is one level).
-        check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(tq.root.iter().chain(&tq.any_span).map(|c| (Levels::Span(c), 1))), "")?;
+        let conds = tq.root.iter().chain(&tq.any_span).chain(crate::steps::filters(&tq.steps));
+        check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(conds.map(|c| (Levels::Span(c), 1))), "")?;
+        let steps = (!tq.steps.is_empty()).then(|| crate::steps::Pattern::new(&tq.steps)).transpose()?;
         // One call: every span join it builds shares one search budget, direct budget and fuel (gate 4b, D191).
         let (_scope, _) = crate::fast::ask_scope(&self.scan.reader);
         let after = tq.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACES, tq.sort)).transpose()?;
@@ -948,7 +986,22 @@ impl Store {
         }
         self.plan_spans(&tq.any_span, &mut all)?;
         self.plan_scores(&tq.any_score, &mut all);
-        let Some(q) = self.resolve(&spans, &s, Plan::All(all))? else { return Ok(none()) };
+        if let Some(p) = &steps {
+            self.plan_steps(p, &mut all)?;
+        }
+        let Some(mut q) = self.resolve(&spans, &s, Plan::All(all))? else { return Ok(none()) };
+        // Steps: the traces that are left are checked one by one (steps.rs).
+        let found = match &steps {
+            Some(p) => {
+                let found = self.check_steps(&spans, &s, &*q, p)?;
+                if found.is_empty() {
+                    return Ok(none());
+                }
+                q = Box::new(BooleanQuery::intersection(vec![q, found.query()]));
+                Some(found)
+            }
+            None => None,
+        };
         let (count, top, next_cursor) = self.count_and_page(&s, &*q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, tq.sort, tq.limit, after)?;
         let mut cols: HashMap<SegmentOrdinal, TraceColumns> = HashMap::new(); // opened once per segment
         let addrs: Vec<DocAddress> = top.iter().map(|h| h.addr).collect();
@@ -963,11 +1016,14 @@ impl Store {
             })
             .collect::<Result<Vec<_>>>()?;
         if let Some(n) = tq.preview_chars {
-            let rows: Vec<(&str, DocAddress)> = traces.iter().map(|t| t.trace_id.as_str()).zip(addrs).collect();
+            let rows: Vec<(&str, DocAddress)> = traces.iter().map(|t| t.trace_id.as_str()).zip(addrs.iter().copied()).collect();
             let texts = self.trace_texts(&spans, &s, &rows, n)?;
             for (t, (input, output)) in traces.iter_mut().zip(texts) {
                 (t.input_preview, t.output_preview) = (Some(input), Some(output));
             }
+        }
+        if let Some(found) = &found {
+            found.attach(&s, &addrs, &mut traces)?;
         }
         Ok(TraceList { count, traces, next_cursor })
     }
@@ -1025,7 +1081,7 @@ impl Store {
     }
 
     /// "The trace has a span that meets `cond`", for each condition: from the summary when it can say, else a join.
-    fn plan_spans(&self, conds: &[Filter], out: &mut Vec<Plan>) -> Result<()> {
+    pub(crate) fn plan_spans(&self, conds: &[Filter], out: &mut Vec<Plan>) -> Result<()> {
         for cond in conds {
             match summary_fact(cond) {
                 Some(p) => out.extend(self.fact_query(p).map(Plan::Q)),
@@ -1853,6 +1909,7 @@ impl TraceColumns {
             time_to_first_token_ms: self.first_token_ms.first(doc),
             input_preview: None,
             output_preview: None,
+            step_spans: None,
         })
     }
 }
@@ -2608,7 +2665,7 @@ impl SegmentCollector for DistinctNumSeg {
 
 /// Summaries whose trace number is in the set.
 #[derive(Clone, Debug)]
-struct InNumSet(Arc<NumSet>);
+pub(crate) struct InNumSet(pub(crate) Arc<NumSet>);
 
 impl Query for InNumSet {
     fn weight(&self, _: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {

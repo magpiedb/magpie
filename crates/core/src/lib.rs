@@ -60,6 +60,7 @@ mod score_agg;
 mod session;
 mod space;
 mod span;
+mod steps;
 mod store;
 mod tokenizer;
 mod trace;
@@ -71,6 +72,7 @@ pub use query::{
     AggregateQuery, Filter, GroupBy, GroupKey, GroupRow, GroupSort, GroupSortBy, Metric, Num, NumRange, Order, Percentile, ScoreFilter, SearchQuery, Sort, SpanList,
     SpanRef, StrField, Text, TraceFilter, TraceList, TraceQuery, TraceRef, DEFAULT_LIMIT,
 };
+pub use steps::{SameField, Step, MAX_STEPS};
 pub use mask::{Mask, MaskCounts, MaskPolicy, MaskRule, MaskRuleCount};
 pub use prices::Prices;
 pub use score::{Score, ScoreType};
@@ -98,6 +100,8 @@ pub mod internals {
     /// The analyzer of the store's text fields, and its marks (since schema 10; before: only in the bench, as
     /// `stay_analyzer`). `GAP` is 64 since schema 11.
     pub use crate::tokenizer::{field_analyzer, END_MARK, GAP, GAP_MARK};
+    /// The bounds of a step search, and a run with other bounds on this thread (tests, steps.rs).
+    pub use crate::steps::{with_limits as with_step_limits, StepLimits};
 
     /// A JSON text as a `Value`, with every key of an object a plain key (json.rs). `serde_json::from_str::<Value>`
     /// reads an object whose first key is `$serde_json::private::RawValue` in another way when the build has the

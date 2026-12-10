@@ -647,6 +647,7 @@ fn expect_ref(id: &str, sp: &[Span]) -> TraceRef {
         time_to_first_token_ms: sp.iter().filter_map(|s| Some(s.started_at as u64 + s.time_to_first_token_ms?)).min().map(|t| t - started_at as u64),
         input_preview: None,
         output_preview: None,
+        step_spans: None,
     }
 }
 /// The first `n` characters of the input and of the output of a trace (the rule of magpiedb trace.rs `Running`): the
