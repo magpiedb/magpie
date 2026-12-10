@@ -1,4 +1,4 @@
-//! Prometheus metrics: `GET /metrics` (ANU-106, D-anu106-1 to D-anu106-5).
+//! Prometheus metrics: `GET /metrics` (ANU-106, D398 to D402).
 //!
 //! The text format 0.0.4 of Prometheus, written here: no crate. Most values are read when Prometheus scrapes, from
 //! what the server and its stores already keep (the counts of a store, the health, the write places, the threads,
@@ -9,7 +9,7 @@
 //! of the router (a fixed set), a status code, a gRPC service of the server, or a fixed word. With tenants the
 //! numbers are of the whole process: a label per tenant could have thousands of values.
 //!
-//! Who may read it (D-anu106-2): on the HTTP port, with no keys, anyone (every route of that port is open then);
+//! Who may read it (D399): on the HTTP port, with no keys, anyone (every route of that port is open then);
 //! with keys, a key with the `read` right; with tenants, nobody: the totals are of every tenant, and a key is of one
 //! tenant. `--metrics-addr` serves `/metrics` alone on its own address, with no key, for Prometheus: give it an
 //! address that only Prometheus reaches.
@@ -210,7 +210,7 @@ pub fn count_grpc(router: Router) -> Router {
     router.layer(axum::middleware::from_fn(track_grpc))
 }
 
-/// `GET /metrics` on the HTTP port (`Server::http`): the rule of D-anu106-2 (module docs). Errors as the query API
+/// `GET /metrics` on the HTTP port (`Server::http`): the rule of D399 (module docs). Errors as the query API
 /// writes them; they never quote the request.
 pub(crate) async fn http(State(srv): State<Server>, headers: HeaderMap) -> Response {
     if matches!(srv.stores, Stores::Tenants(_)) {

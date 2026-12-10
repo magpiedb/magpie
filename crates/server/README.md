@@ -668,14 +668,14 @@ Why it is made this way (2026-12-06):
 
 ## Metrics
 
-`GET /metrics` (ANU-106, `src/metrics.rs`, D-anu106-1 to D-anu106-5): Prometheus metrics, in the text format 0.0.4. Not in 0.1.0: it comes with the next release. Most values are read when Prometheus scrapes, from what the server already keeps; only the requests are counted as they come, by one layer on the HTTP router and one on the gRPC router.
+`GET /metrics` (ANU-106, `src/metrics.rs`, D398 to D402): Prometheus metrics, in the text format 0.0.4. Not in 0.1.0: it comes with the next release. Most values are read when Prometheus scrapes, from what the server already keeps; only the requests are counted as they come, by one layer on the HTTP router and one on the gRPC router.
 
 ```sh
 magpie-server --dir ./traces --metrics-addr 127.0.0.1:9464
 curl -s 127.0.0.1:9464/metrics | grep magpie_store_spans
 ```
 
-Who may read it (D-anu106-2):
+Who may read it (D399):
 
 | server | on the HTTP port | on `--metrics-addr` |
 |---|---|---|

@@ -39,4 +39,4 @@ for f in deploy/helm/magpie-server/ci/*.yaml; do
 done
 ```
 
-What was run on kind, and what was not tested: the guide's "What was tested", and `docs/FINDINGS.md` F-anu106.
+What was run on kind, and what was not tested: the guide's "What was tested", and `docs/FINDINGS.md` F120.

@@ -31,4 +31,4 @@ kill -INT %1 %2; rm -rf $D
 ```
 
 Grafana runs with an anonymous admin here: publish its port on `127.0.0.1` only, as above. Run on 2026-12-10
-(`docs/FINDINGS.md` F-anu106): 24 panels, 41 queries, 0 failed.
+(`docs/FINDINGS.md` F120): 24 panels, 41 queries, 0 failed.
