@@ -10,7 +10,7 @@ crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs,
 ## The store
 
 - One store = one directory = one writer process. A second writer is refused. Read-only opens are fine. (also in the root file)
-- An open writer store holds 21 threads and about 7 MB before any write, whatever the `Options`. macOS stops a process at 6,144 threads: the 293rd open store failed, and then commits of open stores failed too (F25). Never open stores without a limit (the server's tenant router has `--max-open-tenants`).
+- An open writer store holds `internals::store_threads(&opts)` threads, about 7 MB before any write: its writer, and per index the indexing workers, a segment updater and the merge threads (`Options::merge_threads`, ANU-91). 11 by default with 10 CPUs, 8 in a server tenant. ONE search pool per process (up to 8; ANU-51). It was 21 per store: the 293rd failed at the 6,144 threads of macOS, then commits of open stores too (F25). Never open stores without a limit (server: `--max-open-tenants`); `crates/server/tests/threads.rs` counts them.
 - A store is TWO Tantivy indexes with one schema: spans in the store folder, and `traces/` with the trace summaries, the scores, the saved-sum rows and one commit record. Told apart by `doc_type` (span 0, summary 1, score 2, commit record 3, saved-sum row 4, session row 5).
 - `magpiedb::internals` (`#[doc(hidden)]`) gives the bench the store's tokenizer and schema (`analyzer`, `WordTokenizer`, `schema()`, `SpanDocs`). It is not an API: nothing outside this repo may use it.
 

@@ -65,6 +65,8 @@ ALLOW = {
         "the public/private split (2026-12-06): docs/PRODUCT.md moved to the private repo magpie-internal; the step names FINDINGS and PLAN",
     "- A query struct made with `..Default::default()` in Rust has `limit: 0` (only the count). The default of 50 is the JSON default (`DEFAULT_LIMIT`), not the Rust one.":
         "since ANU-93 (D384) the Rust `Default` of the three list queries has `limit: DEFAULT_LIMIT`; the line in crates/core/docs/agent-queries.md says so",
+    "- An open writer store holds 21 threads and about 7 MB before any write, whatever the `Options`. macOS stops a process at 6,144 threads: the 293rd open store failed, and then commits of open stores failed too (F25). Never open stores without a limit (the server's tenant router has `--max-open-tenants`).":
+        "ANU-51 and ANU-91 (2026-12-10): the search pool is one for the process and the merge threads come from Options::merge_threads, so the threads of a store depend on its options; the line keeps F25 and the limit rule",
 }
 
 old = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE}:AGENTS.md"],
