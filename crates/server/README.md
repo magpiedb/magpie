@@ -909,7 +909,7 @@ To see what a query costs: read the route before and after it. `results/s3-cold-
 
 ### Limits of S3
 
-- Not run on real S3. Not measured: times, request counts per day, cost, memory. What to set up on AWS, the least IAM policy, and what is not supported (directory buckets, Object Lock, access points, a profile or SSO login without exported keys, lifecycle rules that expire current objects): `docs/S3.md`, section 7.
+- Run on Amazon S3 in one region (`docs/FINDINGS.md` F94 and F95: the test list, and one EC2 deployment with an instance role). Not measured: request counts per day, cost per day, memory, other regions. What to set up on AWS, the least IAM policy, and what is not supported (directory buckets, Object Lock, access points, a profile or SSO login without exported keys, lifecycle rules that expire current objects): `docs/S3.md`, section 7.
 - `--s3-refresh` of a read-only server above half of the writer's `--s3-gc-grace`: the server does not start (the manifest names the writer's grace time; a manifest of a build before F88 does not, and is not checked).
 - One file of the store can be at most about 97.6 GiB: 10,000 parts of 10 MiB (`docs/S3.md`, section 7).
 - In a bucket with versioning, the cleanup's deletes leave the old versions (`docs/S3.md`, section 7).
