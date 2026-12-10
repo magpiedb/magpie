@@ -3,6 +3,9 @@
 //! this is that writer. API keys: `auth.rs`; TLS: `tls.rs`. See README.md.
 
 mod api;
+mod input;
+pub mod pricing;
+pub mod query_cli;
 pub mod auth;
 mod mcp;
 pub mod mcp_configure;
@@ -430,7 +433,7 @@ impl Server {
     /// OTLP/HTTP on `POST /v1/traces` and the JSON query API.
     pub fn http(&self) -> Router {
         // Metrics and logs: answered, never stored (`signals.rs`).
-        let routes = Router::new().route("/v1/traces", post(otlp_http)).route("/v1/metrics", post(signals::metrics_http)).route("/v1/logs", post(signals::logs_http)).merge(api::routes());
+        let routes = Router::new().route("/v1/traces", post(otlp_http).get(api::traces_get)).route("/v1/metrics", post(signals::metrics_http)).route("/v1/logs", post(signals::logs_http)).merge(api::routes());
         // The Langfuse SDK's OTLP path (ANU-98): the same handler and rules as /v1/traces.
         let routes = routes.route(auth::LANGFUSE_TRACES, post(otlp_http));
         // Before the auth layer: `/mcp` needs a key with the `read` right, as the query API does (`auth::ROUTES`).
@@ -617,7 +620,8 @@ fn grpc_type(h: &HeaderMap) -> bool {
 fn ingest(store: &Store, read: otlp_json::Read, caps: genai::Caps) -> Result<(i64, String), Failure> {
     let otlp_json::Read { req, refused: refused_before, replaced } = read;
     genai::check(&req, caps).map_err(|m| (StatusCode::PAYLOAD_TOO_LARGE, m))?;
-    let (spans, refused) = genai::spans_with(req, &refused_before);
+    let (mut spans, refused) = genai::spans_with(req, &refused_before);
+    pricing::settle(&mut spans); // the server's price table, before the store (pricing.rs, ANU-101)
     // OTLP exporters retry, so the same batch can arrive twice: upsert replaces instead of storing a copy.
     store.upsert(spans).map_err(write_failure)?;
     let mut message = refused_message(&refused);

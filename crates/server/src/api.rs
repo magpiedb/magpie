@@ -12,13 +12,14 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use magpiedb::{
     AggregateQuery, DeleteReport, DeleteTraces, Error, ExportQuery, Filter, PurgeReport, Score, ScoreAggregateQuery, ScoreExportQuery, SearchQuery, SessionList, SessionQuery,
-    SessionTraces, Span,
+    SessionTraces,
     SpanList, TraceList, TraceQuery, TraceSpanList, TraceSpansQuery, DEFAULT_LIMIT,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::input::{self, ReadableSpan, Shape};
 use crate::{tenant_of, write_failure, Failure, Server, TENANT_HEADER};
 
 /// The most spans or traces one query returns. (Left out, `limit` is `magpiedb::DEFAULT_LIMIT`.)
@@ -77,7 +78,7 @@ impl From<Failure> for ApiError {
 }
 
 /// The body of a request, read with the body limit and the body timeout (`Server::body`, D264).
-struct Text(Bytes);
+pub(crate) struct Text(pub(crate) Bytes);
 
 impl FromRequest<Server> for Text {
     type Rejection = ApiError;
@@ -126,6 +127,40 @@ fn check_limit(l: usize) -> Result<(), ApiError> {
     Ok(())
 }
 
+// ---- an example body of each route: the end of the message of a 400 (input.rs) ----
+
+const EX_SEARCH: &str = r#"{"q": "refund model:gpt-6.2-sol", "from": "1h", "limit": 20}"#;
+const EX_COUNT: &str = r#"{"q": "refund is:error", "from": "24h"}"#;
+const EX_FIND: &str = r#"{"q": "refund is:error", "from": "24h", "limit": 20}"#;
+const EX_AGGREGATE: &str = r#"{"q": "kind:model_generation", "from": "7d", "groupBy": {"field": "model"}, "metrics": ["costNanos"]}"#;
+const EX_EXPORT: &str = r#"{"q": "user:ana", "from": "2026-12-01", "to": "2026-12-08"}"#;
+const EX_STATS: &str = r#"{"query": {"filter": {"from": "24h"}}}"#;
+const EX_SESSIONS: &str = r#"{"userId": "ana", "from": "7d", "limit": 20}"#;
+const EX_SCORES: &str = r#"{"score": {"name": "quality", "from": "7d"}, "groupBy": "all"}"#;
+const EX_EXPORT_SCORES: &str = r#"{"from": "7d"}"#;
+
+/// A list answer with the fields a person reads next to the raw numbers (`input::readable`).
+fn readable<T: Serialize>(answer: T) -> Reply<Value> {
+    let mut v = serde_json::to_value(answer).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    input::readable(&mut v);
+    Ok(Json(v))
+}
+
+/// `GET /v1/traces` (D-anu100-3). `POST /v1/traces` is where OTLP exporters send spans; a list of traces is
+/// `POST /v1/traces/find`, with filters and pages. A GET that listed traces here would be a read on the path of a
+/// write (one right per path in `auth.rs`) and a second way to the same list: a 405 that says what to send.
+pub(crate) async fn traces_get() -> Response {
+    let mut resp = ApiError(
+        StatusCode::METHOD_NOT_ALLOWED,
+        format!(
+            "GET /v1/traces does not list traces: POST /v1/traces is where OTLP exporters send spans. List traces with POST /v1/traces/find, for example: curl -X POST http://127.0.0.1:4318/v1/traces/find -H 'content-type: application/json' -d '{EX_FIND}'. One trace: GET /v1/traces/<traceId>"
+        ),
+    )
+    .into_response();
+    resp.headers_mut().insert(header::ALLOW, axum::http::HeaderValue::from_static("POST"));
+    resp
+}
+
 // ---- requests and responses: the magpiedb types (same JSON as the Node package), in an envelope ----
 
 #[derive(Deserialize)]
@@ -169,27 +204,27 @@ struct Spans<T> {
 
 type Reply<T> = Result<Json<T>, ApiError>;
 
-async fn search(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<SpanList> {
-    let q: SearchQuery = parse(&body)?;
+async fn search(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
+    let q: SearchQuery = input::read(&body, Shape::Spans, EX_SEARCH)?;
     check_limit(q.limit)?;
-    Ok(Json(srv.query(tenant(&h)?, move |s| s.search_query(&q)).await??))
+    readable::<SpanList>(srv.query(tenant(&h)?, move |s| s.search_query(&q)).await??)
 }
 
 async fn count(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
-    let filter = parse::<CountIn>(&body)?.filter.unwrap_or_default();
+    let filter = input::read::<CountIn>(&body, Shape::Spans, EX_COUNT)?.filter.unwrap_or_default();
     let n = srv.query(tenant(&h)?, move |s| s.count(&filter)).await??;
     Ok(Json(serde_json::json!({ "count": n })))
 }
 
-async fn find_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<TraceList> {
-    let q: TraceQuery = parse(&body)?;
+async fn find_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
+    let q: TraceQuery = input::read(&body, Shape::Traces, EX_FIND)?;
     check_limit(q.limit)?;
-    Ok(Json(srv.query(tenant(&h)?, move |s| s.find_traces(&q)).await??))
+    readable::<TraceList>(srv.query(tenant(&h)?, move |s| s.find_traces(&q)).await??)
 }
 
 /// The numbers of the viewer's summary strip for the traces of a query (`crate::stats`).
 async fn trace_stats(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<crate::stats::Stats> {
-    let crate::stats::StatsIn { query, bars } = parse(&body)?;
+    let crate::stats::StatsIn { query, bars } = input::read(&body, Shape::Plain, EX_STATS)?;
     let bars = bars.unwrap_or(crate::stats::DEFAULT_BARS);
     if !(crate::stats::MIN_BARS..=crate::stats::MAX_BARS).contains(&bars) {
         return Err(bad(format!("bars must be from {} to {}", crate::stats::MIN_BARS, crate::stats::MAX_BARS)));
@@ -198,29 +233,29 @@ async fn trace_stats(State(srv): State<Server>, h: HeaderMap, Text(body): Text) 
     Ok(Json(srv.query(tenant(&h)?, move |s| crate::stats::compute(s, &query, bars, now)).await??))
 }
 
-async fn find_sessions(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<SessionList> {
-    let q: SessionQuery = parse(&body)?;
+async fn find_sessions(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
+    let q: SessionQuery = input::read(&body, Shape::Sessions, EX_SESSIONS)?;
     check_limit(q.limit)?;
-    Ok(Json(srv.query(tenant(&h)?, move |s| s.find_sessions(&q)).await??))
+    readable::<SessionList>(srv.query(tenant(&h)?, move |s| s.find_sessions(&q)).await??)
 }
 
-async fn get_session(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<SessionTraces> {
+async fn get_session(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Value> {
     let v = srv.query(tenant(&h)?, move |s| s.get_session(&id)).await??;
-    v.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no trace has this session id".into()))
+    readable::<SessionTraces>(v.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no trace has this session id".into()))?)
 }
 
 async fn aggregate(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
-    let q: AggregateQuery = parse(&body)?;
+    let q: AggregateQuery = input::read(&body, Shape::Spans, EX_AGGREGATE)?;
     let rows = srv.query(tenant(&h)?, move |s| s.aggregate_query(&q)).await??;
     Ok(Json(serde_json::json!({ "rows": rows })))
 }
 
-async fn get_trace(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Spans<Span>> {
+async fn get_trace(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Spans<ReadableSpan>> {
     let spans = srv.query(tenant(&h)?, move |s| s.get_trace(&id)).await??;
     if spans.is_empty() {
         return Err(ApiError(StatusCode::NOT_FOUND, "no spans with this trace id".into()));
     }
-    Ok(Json(Spans { spans }))
+    Ok(Json(Spans { spans: spans.into_iter().map(ReadableSpan::from).collect() }))
 }
 
 async fn get_scores(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>) -> Reply<Value> {
@@ -236,13 +271,13 @@ async fn get_session_scores(State(srv): State<Server>, h: HeaderMap, Path(id): P
 
 /// Sums of the scores with one name: count, average, percentiles and counts per label, per group.
 async fn aggregate_scores(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
-    let q: ScoreAggregateQuery = parse(&body)?;
+    let q: ScoreAggregateQuery = input::read(&body, Shape::Plain, EX_SCORES)?;
     let rows = srv.query(tenant(&h)?, move |s| s.aggregate_scores(&q)).await??;
     Ok(Json(serde_json::json!({ "rows": rows })))
 }
 
 /// The light list of the spans of a trace: `?limit=500&cursor=<nextCursor>`. A cursor needs no escaping.
-async fn trace_spans(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>, RawQuery(query): RawQuery) -> Reply<TraceSpanList> {
+async fn trace_spans(State(srv): State<Server>, h: HeaderMap, Path(id): Path<String>, RawQuery(query): RawQuery) -> Reply<Value> {
     let mut q = TraceSpansQuery { trace_id: id, limit: DEFAULT_LIMIT, cursor: None };
     for pair in query.as_deref().unwrap_or("").split('&').filter(|p| !p.is_empty()) {
         match pair.split_once('=') {
@@ -252,21 +287,21 @@ async fn trace_spans(State(srv): State<Server>, h: HeaderMap, Path(id): Path<Str
         }
     }
     check_limit(q.limit)?;
-    Ok(Json(srv.query(tenant(&h)?, move |s| s.trace_spans(&q)).await??))
+    readable::<TraceSpanList>(srv.query(tenant(&h)?, move |s| s.trace_spans(&q)).await??)
 }
 
-async fn get_span(State(srv): State<Server>, h: HeaderMap, Path((id, span_id)): Path<(String, String)>) -> Reply<Span> {
+async fn get_span(State(srv): State<Server>, h: HeaderMap, Path((id, span_id)): Path<(String, String)>) -> Reply<ReadableSpan> {
     let v = srv.query(tenant(&h)?, move |s| s.get_span(&id, &span_id)).await??;
-    v.map(Json).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no span with this trace id and span id".into()))
+    v.map(|s| Json(ReadableSpan::from(s))).ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no span with this trace id and span id".into()))
 }
 
 async fn export(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Result<Response, ApiError> {
-    let q: ExportQuery = parse(&body)?;
+    let q: ExportQuery = input::read(&body, Shape::Spans, EX_EXPORT)?;
     Ok(json_lines(srv.query(tenant(&h)?, move |s| s.export(&q)).await??))
 }
 
 async fn export_scores(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Result<Response, ApiError> {
-    let q: ScoreExportQuery = parse(&body)?;
+    let q: ScoreExportQuery = input::read(&body, Shape::Plain, EX_EXPORT_SCORES)?;
     Ok(json_lines(srv.query(tenant(&h)?, move |s| s.export_scores(&q)).await??))
 }
 

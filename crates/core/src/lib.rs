@@ -75,7 +75,7 @@ pub use query::{
 };
 pub use steps::{SameField, Step, MAX_STEPS};
 pub use mask::{Mask, MaskCounts, MaskPolicy, MaskRule, MaskRuleCount};
-pub use prices::Prices;
+pub use prices::{Priced, Prices};
 pub use score::{Score, ScoreType};
 pub use score_agg::{ScoreAggregateQuery, ScoreGroupBy, ScoreRow, ScoreSort, ScoreSortBy, TraceField};
 pub use session::{SessionFilter, SessionList, SessionQuery, SessionRef, SessionTraces, SESSION_PREVIEW_CHARS};

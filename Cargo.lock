@@ -1359,6 +1359,7 @@ dependencies = [
  "magpiedb",
  "opentelemetry-proto",
  "prost",
+ "regex",
  "reqwest",
  "ring",
  "serde",

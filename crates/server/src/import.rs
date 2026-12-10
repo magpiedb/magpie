@@ -499,6 +499,7 @@ pub fn import(store: &Store, inputs: Vec<Input>, opts: &Options, progress: &mut 
         let commit = (uncommitted >= opts.commit_bytes && new_slot) || uncommitted >= 2 * opts.commit_bytes;
         if rec.is_none() || full || commit {
             run.stopped()?;
+            crate::pricing::settle(&mut spans); // as live ingest does (pricing.rs)
             p.spans += store.upsert(std::mem::take(&mut spans))? as u64;
             let batch = std::mem::take(&mut scores);
             match store.write_scores(batch.iter().map(|(_, s)| s.clone())) {

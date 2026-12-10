@@ -5,20 +5,35 @@
 //! `cost_computed: true`): a new table changes the cost of new spans only, never of stored ones. A span that comes
 //! with a cost keeps it. A model that is not in the table gets no cost: the store never guesses a price.
 //!
-//! No price list comes with Magpie: prices change, and they differ by contract. Take them from the price page of
-//! each provider.
+//! The store looks a model up by its EXACT name. `Prices::find` also takes the names a provider or a cloud gives the
+//! same model (a date suffix, a Bedrock or Vertex form, a path); `magpie-server` prices with it (`Prices::settle`).
 //!
-//! JSON: dollars per one million tokens, as the price pages give them, by the exact model name of the spans.
+//! The library ships no price list (`magpie-server` has one in the box: `crates/server/prices/`). Prices change, and
+//! they differ by contract.
+//!
+//! JSON: dollars per one million tokens, as the price pages give them.
 //!
 //! ```json
 //! {"perMillionTokens": {
 //!   "made-up-large": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75},
-//!   "made-up-small": {"input": 0.25, "output": 1.25}
+//!   "made-up-small": {"input": 0.25, "output": 1.25},
+//!   "made-up-long": {"input": 2, "output": 10, "above": {"inputTokens": 272000, "input": 4, "output": 15}},
+//!   "made-up-new": [
+//!     {"input": 0.75, "output": 3.75},
+//!     {"from": "2027-01-01", "input": 1.5, "output": 7.5}
+//!   ]
 //! }}
 //! ```
 //!
-//! `cacheRead` and `cacheWrite` are the prices of the input tokens read from and written to the provider's cache.
-//! Left out, each is the `input` price: a cached token is an input token.
+//! - `cacheRead` and `cacheWrite` are the prices of the input tokens read from and written to the provider's cache.
+//!   Left out, each is the `input` price: a cached token is an input token.
+//! - `above`: a call with MORE than `inputTokens` input tokens (the cached ones too) is priced at these prices, the
+//!   whole call (the long-context price of a provider). Its `cacheRead` and `cacheWrite` left out: its `input`.
+//! - A list: prices that change on a date. `from` is a day (UTC, `YYYY-MM-DD`); the prices hold from its start. The
+//!   entry with the latest `from` at or before the span's `started_at` prices the span; an entry with no `from`
+//!   holds from the start of time (at most one). A span from before every `from` gets no cost.
+//! - `source` (a link) and `checked` (the day the price was read there, `YYYY-MM-DD`) are notes for a reader, with no
+//!   effect. `about` at the top: a note on the whole table.
 //!
 //! The math is in whole numbers. A price is kept as pico-dollars per token (dollars per million tokens times 1e6),
 //! so it can have at most 6 decimals. Each of the two parts of a cost is rounded to whole nano-dollars on its own
@@ -28,6 +43,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use serde::de::{MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
 use crate::Span;
@@ -43,25 +59,81 @@ struct Price {
     cache_write: u64,
 }
 
+/// The prices of a model from one day on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Period {
+    /// ms since 1970 (UTC); `i64::MIN`: from the start of time.
+    from: i64,
+    base: Price,
+    /// More than this many input tokens: these prices, for the whole call.
+    above: Option<(u64, Price)>,
+}
+
 /// A price table (prices.rs). Read it from JSON: `serde_json::from_str::<Prices>(text)`.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Prices(Arc<HashMap<String, Price>>);
+pub struct Prices(Arc<HashMap<String, Vec<Period>>>);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PricesJson {
-    per_million_tokens: HashMap<String, PriceJson>,
+    #[serde(default)]
+    #[allow(dead_code)] // a note for a reader
+    about: Option<String>,
+    per_million_tokens: HashMap<String, Entries>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PriceJson {
+    #[serde(default)]
+    from: Option<String>,
     input: f64,
     output: f64,
     #[serde(default)]
     cache_read: Option<f64>,
     #[serde(default)]
     cache_write: Option<f64>,
+    #[serde(default)]
+    above: Option<AboveJson>,
+    #[serde(default)]
+    #[allow(dead_code)] // a note for a reader
+    source: Option<String>,
+    #[serde(default)]
+    checked: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AboveJson {
+    input_tokens: u64,
+    input: f64,
+    output: f64,
+    #[serde(default)]
+    cache_read: Option<f64>,
+    #[serde(default)]
+    cache_write: Option<f64>,
+}
+
+/// One price object, or a list of them (prices that change on a date).
+struct Entries(Vec<PriceJson>);
+
+impl<'de> Deserialize<'de> for Entries {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Entries, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Entries;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a price object, or a list of price objects with \"from\" dates")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, m: A) -> Result<Entries, A::Error> {
+                PriceJson::deserialize(serde::de::value::MapAccessDeserializer::new(m)).map(|p| Entries(vec![p]))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, s: A) -> Result<Entries, A::Error> {
+                Vec::<PriceJson>::deserialize(serde::de::value::SeqAccessDeserializer::new(s)).map(Entries)
+            }
+        }
+        d.deserialize_any(V)
+    }
 }
 
 /// Dollars per million tokens -> pico-dollars per token.
@@ -78,28 +150,107 @@ fn pico(model: &str, name: &str, dollars: f64) -> Result<u64, String> {
     Ok(r as u64)
 }
 
+fn price(model: &str, input: f64, output: f64, cache_read: Option<f64>, cache_write: Option<f64>, at: &str) -> Result<Price, String> {
+    let input_p = pico(model, &format!("{at}input"), input)?;
+    Ok(Price {
+        input: input_p,
+        output: pico(model, &format!("{at}output"), output)?,
+        cache_read: cache_read.map_or(Ok(input_p), |x| pico(model, &format!("{at}cacheRead"), x))?,
+        cache_write: cache_write.map_or(Ok(input_p), |x| pico(model, &format!("{at}cacheWrite"), x))?,
+    })
+}
+
+/// `YYYY-MM-DD` -> ms since 1970 at the start of that day (UTC). None: not such a day.
+pub(crate) fn day_ms(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| s.get(r).filter(|p| p.bytes().all(|c| c.is_ascii_digit())).and_then(|p| p.parse::<i64>().ok());
+    let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    if !(1..=12).contains(&m) || d < 1 || d > days_in_month(y, m) {
+        return None;
+    }
+    Some(days_from_civil(y, m, d) * 86_400_000)
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Days since 1970-01-01 of a day of the proleptic Gregorian calendar (H. Hinnant's `days_from_civil`).
+pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn periods(model: &str, entries: Vec<PriceJson>) -> Result<Vec<Period>, String> {
+    if entries.is_empty() {
+        return Err(format!("price table: model {model:?}: the list of prices is empty"));
+    }
+    let many = entries.len() > 1;
+    let mut out = Vec::with_capacity(entries.len());
+    for p in entries {
+        if let Some(c) = &p.checked {
+            day_ms(c).ok_or_else(|| format!("price table: model {model:?}: checked must be a day as YYYY-MM-DD"))?;
+        }
+        let from = match &p.from {
+            None => i64::MIN,
+            Some(f) => day_ms(f).ok_or_else(|| format!("price table: model {model:?}: from must be a day as YYYY-MM-DD"))?,
+        };
+        if !many && p.from.is_some() {
+            return Err(format!("price table: model {model:?}: from is only for a list of prices (a price before that day is needed too, or no from)"));
+        }
+        let base = price(model, p.input, p.output, p.cache_read, p.cache_write, "")?;
+        let above = match p.above {
+            None => None,
+            Some(a) => Some((a.input_tokens, price(model, a.input, a.output, a.cache_read, a.cache_write, "above.")?)),
+        };
+        out.push(Period { from, base, above });
+    }
+    out.sort_by_key(|p| p.from);
+    if out.windows(2).any(|w| w[0].from == w[1].from) {
+        return Err(format!("price table: model {model:?}: two prices with the same from (at most one with no from)"));
+    }
+    Ok(out)
+}
+
 impl<'de> Deserialize<'de> for Prices {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Prices, D::Error> {
         let raw = PricesJson::deserialize(d)?;
         let mut models = HashMap::with_capacity(raw.per_million_tokens.len());
-        for (model, p) in raw.per_million_tokens {
+        for (model, entries) in raw.per_million_tokens {
             if model.is_empty() {
                 return Err(serde::de::Error::custom("price table: a model name is empty"));
             }
-            let price = (|| {
-                let input = pico(&model, "input", p.input)?;
-                Ok(Price {
-                    input,
-                    output: pico(&model, "output", p.output)?,
-                    cache_read: p.cache_read.map_or(Ok(input), |x| pico(&model, "cacheRead", x))?,
-                    cache_write: p.cache_write.map_or(Ok(input), |x| pico(&model, "cacheWrite", x))?,
-                })
-            })()
-            .map_err(|e: String| serde::de::Error::custom(e))?;
-            models.insert(model, price);
+            let p = periods(&model, entries.0).map_err(serde::de::Error::custom)?;
+            models.insert(model, p);
         }
         Ok(Prices(Arc::new(models)))
     }
+}
+
+/// What `Prices::settle` did with a span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priced {
+    /// The span came with a cost (or a part of it): kept as it came.
+    Reported,
+    /// The cost was computed from the table.
+    Computed,
+    /// No model, or no tokens: nothing to price.
+    NoUsage,
+    /// A model with tokens that the table has no price for (or no price on the span's day).
+    NoPrice,
 }
 
 impl Prices {
@@ -112,17 +263,94 @@ impl Prices {
         self.0.is_empty()
     }
 
+    /// This table with the models of `over` added; a model in both has the prices of `over`.
+    pub fn with(&self, over: &Prices) -> Prices {
+        let mut m = (*self.0).clone();
+        m.extend(over.0.iter().map(|(k, v)| (k.clone(), v.clone())));
+        Prices(Arc::new(m))
+    }
+
+    /// The name in the table of a model as a span names it: the exact name if the table has it, else the first
+    /// of these forms that the table has (each step from the one before, lower case):
+    /// - the part after the last `/` (`openai/gpt-x`, `models/gemini-x`);
+    /// - without a cloud region and vendor in front (`us.anthropic.claude-x`, `global.anthropic.claude-x`);
+    /// - without a version or date at the end: `:0`, `-v1`, `@20250929` or `@latest` (Vertex), `-2025-04-14`,
+    ///   `-20250929`, `-latest`.
+    ///
+    /// Never a part of a name: `gpt-x-mini` is not `gpt-x`. A dated name whose price differs from its family's
+    /// is in the table under its own name, and the exact name wins.
+    pub fn find(&self, model: &str) -> Option<&str> {
+        if let Some((k, _)) = self.0.get_key_value(model) {
+            return Some(k);
+        }
+        let mut m = model.trim().to_ascii_lowercase();
+        let look = |m: &str| self.0.get_key_value(m).map(|(k, _)| k.as_str());
+        if let Some(k) = look(&m) {
+            return Some(k);
+        }
+        if let Some(i) = m.rfind('/') {
+            m = m[i + 1..].to_string();
+        }
+        for region in ["global.", "us.", "eu.", "apac.", "jp.", "au.", "ca.", "us-gov."] {
+            if let Some(rest) = m.strip_prefix(region) {
+                m = rest.to_string();
+                break;
+            }
+        }
+        if let Some((vendor, rest)) = m.split_once('.') {
+            if !vendor.is_empty() && vendor.bytes().all(|b| b.is_ascii_lowercase()) && !rest.is_empty() {
+                m = rest.to_string();
+            }
+        }
+        loop {
+            if let Some(k) = look(&m) {
+                return Some(k);
+            }
+            let cut = strip_version(&m)?;
+            m.truncate(cut);
+        }
+    }
+
+    /// Prices a span as `magpie-server` does before it writes it: as the store does (`Span::settle_cost`), but the
+    /// model is looked up with `find`. A span with a cost (or a part of it) keeps it.
+    pub fn settle(&self, s: &mut Span) -> Priced {
+        if s.cost.is_some() || s.input_cost.is_some() || s.output_cost.is_some() {
+            return Priced::Reported;
+        }
+        let Some(model) = s.model.as_deref() else { return Priced::NoUsage };
+        if s.input_tokens == 0 && s.output_tokens == 0 {
+            return Priced::NoUsage;
+        }
+        let Some(key) = self.find(model) else { return Priced::NoPrice };
+        let own = (key != model).then(|| std::mem::replace(&mut s.model, Some(key.to_owned())));
+        s.settle_cost(Some(self));
+        if let Some(own) = own {
+            s.model = own;
+        }
+        if s.cost_computed {
+            Priced::Computed
+        } else {
+            Priced::NoPrice
+        }
+    }
+
     /// The (input cost, output cost) of the tokens of a span, in nano-dollars. None: the span has no model, its
-    /// model is not in the table, it has no tokens at all (nothing was reported: no cost, not a cost of 0), or a
-    /// part does not fit 64 bits (`Span::settle_cost` drops a cost above the largest one).
+    /// model is not in the table (by its exact name), the table has no price on the span's day, it has no tokens at
+    /// all (nothing was reported: no cost, not a cost of 0), or a part does not fit 64 bits (`Span::settle_cost`
+    /// drops a cost above the largest one).
     ///
     /// input cost = (input - cache read - cache write) x input price + cache read x its price + cache write x its
     /// price. output cost = output x output price (reasoning tokens are output tokens).
     pub(crate) fn cost(&self, s: &Span) -> Option<(u64, u64)> {
-        let p = self.0.get(s.model.as_deref()?)?;
+        let periods = self.0.get(s.model.as_deref()?)?;
         if s.input_tokens == 0 && s.output_tokens == 0 {
             return None;
         }
+        let period = periods.iter().rev().find(|p| p.from <= s.started_at)?;
+        let p = match period.above {
+            Some((over, price)) if s.input_tokens > over => price,
+            _ => period.base,
+        };
         // A span with more cached tokens than input tokens is refused later (`Span::validate`).
         let plain = s.input_tokens.saturating_sub(s.cache_read_tokens).saturating_sub(s.cache_write_tokens);
         let x = |tokens: u64, price: u64| tokens as u128 * price as u128; // fits: 64 bits times 64 bits
@@ -131,6 +359,43 @@ impl Prices {
         let output = nanos(x(s.output_tokens, p.output));
         Some((u64::try_from(input).ok()?, u64::try_from(output).ok()?))
     }
+}
+
+/// Where a version or date suffix of a model name starts (see `Prices::find`), or None.
+fn strip_version(m: &str) -> Option<usize> {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    // Bedrock: `-v1:0`; the `:0` first, then the `-v1`.
+    if let Some((head, tail)) = m.rsplit_once(':') {
+        if digits(tail) && !head.is_empty() {
+            return Some(head.len());
+        }
+    }
+    if let Some((head, tail)) = m.rsplit_once('@') {
+        if !head.is_empty() && (digits(tail) || tail == "latest" || tail == "default") {
+            return Some(head.len());
+        }
+    }
+    if let Some(head) = m.strip_suffix("-latest") {
+        return (!head.is_empty()).then_some(head.len());
+    }
+    let (head, tail) = m.rsplit_once('-')?;
+    if head.is_empty() {
+        return None;
+    }
+    // -v1, -v2
+    if tail.strip_prefix('v').is_some_and(digits) {
+        return Some(head.len());
+    }
+    // -20250929
+    if tail.len() == 8 && digits(tail) && day_ms(&format!("{}-{}-{}", &tail[..4], &tail[4..6], &tail[6..])).is_some() {
+        return Some(head.len());
+    }
+    // -2025-04-14: three parts
+    let b = m.as_bytes();
+    if m.len() > 11 && b[m.len() - 11] == b'-' && day_ms(&m[m.len() - 10..]).is_some() {
+        return Some(m.len() - 11);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -189,9 +454,118 @@ mod tests {
         assert!(bad(r#"{"perMillionTokens": {"m": {"input": 1, "output": 1, "cached": 1}}}"#).contains("unknown field"));
         assert!(bad(r#"{"perMillionTokens": {"": {"input": 1, "output": 1}}}"#).contains("empty"));
         assert!(bad(r#"{"models": {}}"#).contains("unknown field"));
+        // Dates, lists and tiers.
+        assert!(bad(r#"{"perMillionTokens": {"m": []}}"#).contains("empty"));
+        assert!(bad(r#"{"perMillionTokens": {"m": {"from": "2027-01-01", "input": 1, "output": 1}}}"#).contains("only for a list"));
+        assert!(bad(r#"{"perMillionTokens": {"m": [{"input": 1, "output": 1}, {"from": "2027-02-30", "input": 1, "output": 1}]}}"#).contains("YYYY-MM-DD"));
+        assert!(bad(r#"{"perMillionTokens": {"m": [{"input": 1, "output": 1}, {"input": 2, "output": 2}]}}"#).contains("same from"));
+        assert!(bad(r#"{"perMillionTokens": {"m": {"input": 1, "output": 1, "checked": "today"}}}"#).contains("YYYY-MM-DD"));
+        assert!(bad(r#"{"perMillionTokens": {"m": {"input": 1, "output": 1, "above": {"input": 2, "output": 2}}}}"#).contains("inputTokens"));
+        assert!(bad(r#"{"perMillionTokens": {"m": {"input": 1, "output": 1, "above": {"inputTokens": 5, "input": -2, "output": 2}}}}"#).contains("above.input"));
+        assert!(bad(r#"{"perMillionTokens": {"m": "cheap"}}"#).contains("a price object"));
         // Prices with decimals that a float does not hold exactly are whole pico-dollars all the same.
         let t: Prices = serde_json::from_str(r#"{"perMillionTokens": {"m": {"input": 0.1, "output": 123456.789012, "cacheRead": 0.01875}}}"#).unwrap();
-        assert_eq!(t.0["m"], Price { input: 100_000, output: 123_456_789_012, cache_read: 18_750, cache_write: 100_000 });
+        assert_eq!(t.0["m"][0].base, Price { input: 100_000, output: 123_456_789_012, cache_read: 18_750, cache_write: 100_000 });
         assert!(serde_json::from_str::<Prices>(r#"{"perMillionTokens": {}}"#).unwrap().is_empty());
+        // Notes are taken and change nothing.
+        let t: Prices = serde_json::from_str(r#"{"about": "x", "perMillionTokens": {"m": {"input": 1, "output": 2, "source": "https://example.com", "checked": "2026-12-10"}}}"#).unwrap();
+        assert_eq!(t.cost(&span("m", 1_000_000, 0, 0, 1_000_000)), Some((1_000_000_000, 2_000_000_000)));
+    }
+
+    #[test]
+    fn prices_on_a_date_and_above_a_count() {
+        let t: Prices = serde_json::from_str(
+            r#"{"perMillionTokens": {
+                "dated": [{"from": "2027-01-01", "input": 2, "output": 20}, {"input": 1, "output": 10}],
+                "late": [{"from": "2026-06-01", "input": 1, "output": 1}, {"from": "2026-07-01", "input": 2, "output": 2}],
+                "long": {"input": 1, "output": 10, "cacheRead": 0.1, "above": {"inputTokens": 1000, "input": 2, "output": 15}}
+            }}"#,
+        )
+        .unwrap();
+        let at = |model: &str, day: &str, input: u64, read: u64, output: u64| {
+            let mut s = span(model, input, read, 0, output);
+            s.started_at = day_ms(day).unwrap();
+            t.cost(&s)
+        };
+        // The last ms of 2026 and the first of 2027.
+        let mut s = span("dated", 1000, 0, 0, 1000);
+        s.started_at = day_ms("2027-01-01").unwrap() - 1;
+        assert_eq!(t.cost(&s), Some((1_000, 10_000)));
+        s.started_at += 1;
+        assert_eq!(t.cost(&s), Some((2_000, 20_000)));
+        // Before the first `from`: no price.
+        assert_eq!(at("late", "2026-05-31", 1000, 0, 0), None);
+        assert_eq!(at("late", "2026-06-15", 1000, 0, 0), Some((1_000, 0)));
+        assert_eq!(at("late", "2030-01-01", 1000, 0, 0), Some((2_000, 0)));
+        // 1,000 input tokens: not more than the count. 1,001: the whole call at the higher price; its cache read
+        // price is its input price.
+        assert_eq!(at("long", "2026-01-01", 1000, 500, 100), Some((550, 1_000)));
+        assert_eq!(at("long", "2026-01-01", 1001, 500, 100), Some((2_002, 1_500)));
+    }
+
+    #[test]
+    fn names_of_a_model_that_find_takes() {
+        let t: Prices = serde_json::from_str(
+            r#"{"perMillionTokens": {
+                "claude-sonnet-x": {"input": 3, "output": 15},
+                "gpt-y": {"input": 1, "output": 2},
+                "gpt-y-2026-01-01": {"input": 5, "output": 5},
+                "gemini-z": {"input": 1, "output": 2},
+                "model-v2": {"input": 1, "output": 2}
+            }}"#,
+        )
+        .unwrap();
+        for (name, want) in [
+            ("claude-sonnet-x", Some("claude-sonnet-x")),
+            ("claude-sonnet-x-20250929", Some("claude-sonnet-x")),
+            ("Claude-Sonnet-X", Some("claude-sonnet-x")),
+            ("anthropic.claude-sonnet-x-20250929-v1:0", Some("claude-sonnet-x")),
+            ("us.anthropic.claude-sonnet-x-v1:0", Some("claude-sonnet-x")),
+            ("global.anthropic.claude-sonnet-x", Some("claude-sonnet-x")),
+            ("claude-sonnet-x@20250929", Some("claude-sonnet-x")),
+            ("anthropic/claude-sonnet-x", Some("claude-sonnet-x")),
+            ("gpt-y-2025-04-14", Some("gpt-y")),
+            ("gpt-y-2026-01-01", Some("gpt-y-2026-01-01")), // its own price wins
+            ("openai/gpt-y-latest", Some("gpt-y")),
+            ("models/gemini-z", Some("gemini-z")),
+            ("model-v2", Some("model-v2")),
+            ("model-v2-20260101", Some("model-v2")),
+            // Never a part of a name.
+            ("gpt-y-mini", None),
+            ("gpt-y-mini-2025-04-14", None),
+            ("gpt", None),
+            ("claude-sonnet-x-2025", None),
+            ("-20250929", None),
+            ("", None),
+        ] {
+            assert_eq!(t.find(name), want, "{name}");
+        }
+        let mut s = span("us.anthropic.claude-sonnet-x-20250929-v1:0", 1000, 0, 0, 1000);
+        assert_eq!(t.settle(&mut s), Priced::Computed);
+        assert_eq!((s.input_cost, s.output_cost, s.cost, s.cost_computed), (Some(0.000003), Some(0.000015), Some(0.000018), true));
+        assert_eq!(s.model.as_deref(), Some("us.anthropic.claude-sonnet-x-20250929-v1:0"), "the span keeps its own model name");
+        let mut s = span("gpt-y-mini", 1000, 0, 0, 1000);
+        assert_eq!(t.settle(&mut s), Priced::NoPrice);
+        assert_eq!(s.cost, None);
+        let mut s = span("gpt-y", 1000, 0, 0, 1000);
+        s.cost = Some(0.5);
+        assert_eq!(t.settle(&mut s), Priced::Reported);
+        assert_eq!((s.cost, s.cost_computed), (Some(0.5), false));
+        assert_eq!(t.settle(&mut span("gpt-y", 0, 0, 0, 0)), Priced::NoUsage);
+        assert_eq!(t.settle(&mut Span::new("t", "s", "tool_call", 0)), Priced::NoUsage);
+        // `with`: the second table wins.
+        let over: Prices = serde_json::from_str(r#"{"perMillionTokens": {"gpt-y": {"input": 9, "output": 9}, "new": {"input": 1, "output": 1}}}"#).unwrap();
+        let both = t.with(&over);
+        assert_eq!((both.len(), both.0["gpt-y"][0].base.input), (6, 9_000_000));
+    }
+
+    #[test]
+    fn days() {
+        assert_eq!(day_ms("1970-01-01"), Some(0));
+        assert_eq!(day_ms("2026-12-10"), Some(1_796_860_800_000));
+        assert_eq!(day_ms("2024-02-29"), Some(1_709_164_800_000));
+        for bad in ["2025-02-29", "2026-13-01", "2026-00-10", "2026-1-10", "2026-12-10T", "abcd-ef-gh", "+026-12-10"] {
+            assert_eq!(day_ms(bad), None, "{bad}");
+        }
     }
 }

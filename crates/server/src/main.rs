@@ -44,8 +44,10 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  server has keys, and is not served with tenants (README: Metrics)
   [--durability disk|os|none]    what an accepted export survives (default disk: a machine crash)
   [--retention 30d]              keep spans this long (s, m, h or d), in every store; default: keep everything
-  [--prices <json file>]         a price table: the cost of a span that comes with tokens and no cost is computed
-                                 from it when the span is written (README: Cost); default: no cost is computed
+  [--prices <json file>]         a price table over the one in the box: the cost of a span that comes with tokens
+                                 and no cost is computed when the span is written (README: Cost). Read again when
+                                 the file changes; a bad file is logged and the table before stays
+  [--no-builtin-prices]          no price table in the box: only --prices (or no cost is computed)
   [--mask <json file>]           a mask policy: private data is replaced in every span and score before it is
                                  stored (README: Masking). One policy for all tenants. `mask-test` tries one
   [--pieces]                     keep a repeated piece of a long text once (a pointer), in every store; default
@@ -111,9 +113,13 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
          [--strict]              stop at the first bad line (default: skip it and report it at the end)
          [--durability none|os|disk]  default none: after a crash, run the import again
          [--prices <json file>]  the price table of the server, so a span with tokens and no cost gets the cost
-                                 that live ingest gives it
+                                 that live ingest gives it (over the table in the box, as the server)
+         [--no-builtin-prices]   no price table in the box, as the server's flag
          [--mask <json file>]    the mask policy of the server, so old traces are masked as live ingest masks them
          [--pieces]              keep a repeated piece of a long text once (a pointer), as the server's --pieces
+   or: magpie-server query [--url http://127.0.0.1:4318] [--from 24h] '<search>'
+                                 prints the traces of a running server that match a search in the syntax of the
+                                 web viewer (refund model:<m> is:error). `magpie-server query --help`: every flag
    or: magpie-server --version   the build and the store format it reads
    or: magpie-server mask-test --mask <json file>
                                  reads a text on the standard input and prints it masked (stdout) and the count of
@@ -165,6 +171,8 @@ Exit code: 0 printed; 2 wrong flags, or --dir is not a folder.";
 
 /// How often the key file is read again.
 const KEYS_RELOAD: Duration = Duration::from_secs(2);
+/// How often the spans with no price are told (pricing.rs).
+const PRICES_REPORT: Duration = Duration::from_secs(60);
 /// How often a running server looks at the dates of its TLS certificate.
 const CERT_CHECK: Duration = Duration::from_secs(3600);
 /// Retention: how often the stores of tenants with no requests are opened, so they drop their old spans too.
@@ -189,8 +197,10 @@ struct Args {
     durability: Durability,
     /// Keep spans this long (`Options::retention`), in every store. None: keep everything.
     retention: Option<Duration>,
-    /// A price table file (`Options::prices`), for every store.
+    /// A price table file over the table in the box (`pricing.rs`).
     prices: Option<PathBuf>,
+    /// `--no-builtin-prices`.
+    no_builtin_prices: bool,
     /// A mask policy file (`Options::mask`), for every store.
     mask: Option<PathBuf>,
     /// `Options::pieces`, for every store.
@@ -233,7 +243,7 @@ struct Args {
 const ADDR: &str = "must be an IP address and a port, such as 127.0.0.1:4318 or 0.0.0.0:4318 (not a host name)";
 
 /// Flags that take no value.
-const SWITCHES: [&str; 5] = ["--read-only", "--s3-take-over", "--pieces", "--no-ui", "--no-mcp"];
+const SWITCHES: [&str; 6] = ["--read-only", "--s3-take-over", "--pieces", "--no-ui", "--no-mcp", "--no-builtin-prices"];
 
 /// The time span of an S3 flag: as `--retention`, and also milliseconds (`500ms`).
 fn span(s: &str) -> Result<Duration, String> {
@@ -309,6 +319,7 @@ struct ImportArgs {
     strict: bool,
     durability: Durability,
     prices: Option<PathBuf>,
+    no_builtin_prices: bool,
     mask: Option<PathBuf>,
     pieces: bool,
     /// `--max-list-items` (D271).
@@ -321,6 +332,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
     let (mut dir, mut tenants_dir, mut tenant, mut format, mut temp, mut prices, mut mask) = (None, None, None, None, None, None, None);
     let mut max_list = magpie_server::MAX_LIST_ITEMS;
     let (mut memory_mb, mut strict, mut pieces, mut dur, mut files) = (1024usize, false, false, Durability::None, Vec::new());
+    let mut no_builtin_prices = false;
     while let Some(arg) = it.next() {
         if arg == "-h" || arg == "--help" {
             println!("{USAGE}");
@@ -332,6 +344,10 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
         }
         if arg == "--pieces" {
             pieces = true;
+            continue;
+        }
+        if arg == "--no-builtin-prices" {
+            no_builtin_prices = true;
             continue;
         }
         if !arg.starts_with("--") {
@@ -383,6 +399,7 @@ fn import_args(args: impl Iterator<Item = String>) -> Result<ImportArgs, String>
         strict,
         durability: dur,
         prices,
+        no_builtin_prices,
         mask,
         pieces,
         max_list,
@@ -504,10 +521,12 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
             Err(e) => return fail(format!("cannot open {f}: {e}")),
         }
     }
-    let prices = match a.prices.as_deref().map(magpie_server::prices).transpose() {
-        Ok(p) => p,
+    // The spans are priced as live ingest prices them, before the store (pricing.rs): the store gets no table.
+    match magpie_server::pricing::Book::open(a.prices.clone(), !a.no_builtin_prices) {
+        Ok(b) => magpie_server::pricing::install(Arc::new(b)),
         Err(e) => return fail(e),
-    };
+    }
+    let prices = None;
     let mask = match a.mask.as_deref().map(magpie_server::mask).transpose() {
         Ok(m) => m,
         Err(e) => return fail(e),
@@ -603,6 +622,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         durability: Durability::Disk,
         retention: None,
         prices: None,
+        no_builtin_prices: false,
         mask: None,
         pieces: false,
         min_free: None,
@@ -659,6 +679,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--prices" => a.prices = Some(PathBuf::from(&value)),
             "--mask" => a.mask = Some(PathBuf::from(&value)),
             "--pieces" => a.pieces = value == "true",
+            "--no-builtin-prices" => a.no_builtin_prices = value == "true",
             "--min-free-mb" => a.min_free = Some(value.parse::<u64>().ok().filter(|m| *m < 1 << 40).ok_or_else(|| bad(&"a whole number of megabytes (0: no reserve)"))? << 20),
             "--auth" => {
                 a.auth = match value.as_str() {
@@ -845,6 +866,29 @@ async fn main() -> ExitCode {
         }
         return ExitCode::from(code);
     }
+    if std::env::args().nth(1).as_deref() == Some("query") {
+        let a = match magpie_server::query_cli::args(std::env::args().skip(2)) {
+            Ok(a) => a,
+            Err(e) if e == magpie_server::query_cli::USAGE => {
+                println!("{e}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("magpie-server: {e}\nRun `magpie-server query --help` for every flag.");
+                return ExitCode::from(2);
+            }
+        };
+        return match magpie_server::query_cli::run(&a).await {
+            Ok(out) => {
+                print!("{out}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("magpie-server: query: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if std::env::args().nth(1).as_deref() == Some("setup") {
         // Nothing is written and nothing is sent: the report only.
         let report = setup_args(std::env::args().skip(2)).and_then(|(o, json)| Ok((setup::run(&o).map_err(|e| format!("setup: {e}"))?, json)));
@@ -924,14 +968,18 @@ async fn main() -> ExitCode {
             },
         }
     }
-    let prices = match a.prices.as_deref().map(magpie_server::prices).transpose() {
-        Ok(p) => p,
+    // The server prices a span before the store gets it (pricing.rs, ANU-101): the stores get no table, so the
+    // table can change while they are open.
+    let book = match magpie_server::pricing::Book::open(a.prices.clone(), !a.no_builtin_prices) {
+        Ok(b) => Arc::new(b),
         Err(e) => {
             eprintln!("magpie-server: {e}");
             return ExitCode::FAILURE;
         }
     };
-    let priced = prices.as_ref().map_or("no price table".to_string(), |p| format!("price table: {} model names", p.len()));
+    magpie_server::pricing::install(book.clone());
+    let priced = book.describe();
+    let prices = None;
     // A wrong rule stops the server here, not at the first write (and not at the first request of a tenant).
     let mask = match a.mask.as_deref().map(magpie_server::mask).transpose() {
         Ok(m) => m,
@@ -1045,6 +1093,29 @@ async fn main() -> ExitCode {
     let checked = |addr: SocketAddr| keys.is_none() && (addr.ip().is_loopback() || !a.allowed_hosts.is_empty());
     let for_port = |addr| if checked(addr) { srv.clone().with_host_check(a.allowed_hosts.clone()) } else { srv.clone() };
     let (http_srv, grpc_srv) = (for_port(a.http), for_port(a.grpc));
+    {
+        // The price file is read again when it changes (as the key file), and the models with no price are told
+        // once a minute (pricing.rs).
+        let b = book.clone();
+        tokio::spawn(async move {
+            let mut last_report = std::time::Instant::now();
+            loop {
+                tokio::time::sleep(KEYS_RELOAD).await;
+                let r = b.clone();
+                match tokio::task::spawn_blocking(move || r.reload()).await {
+                    Ok(Ok(Some(n))) => eprintln!("magpie-server: price file changed, {n} models"),
+                    Ok(Err(e)) => eprintln!("magpie-server: {e}. The prices from before stay in use."),
+                    _ => {}
+                }
+                if last_report.elapsed() >= PRICES_REPORT {
+                    last_report = std::time::Instant::now();
+                    if let Some(line) = b.report() {
+                        eprintln!("magpie-server: {line}");
+                    }
+                }
+            }
+        });
+    }
     if let Some(k) = &keys {
         // Read the key file again now and then: a new key works, and a removed key stops working, without a restart.
         let k = k.clone();

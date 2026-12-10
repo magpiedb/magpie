@@ -573,7 +573,7 @@ fn hex(b: &[u8]) -> String {
 
 /// The HTTP client, and the error of the system's CA roots when it has none (then the client trusts no TLS server,
 /// and `server` fails an `https://` URL). Err: `--ca` cannot be used.
-fn client(o: &Options) -> Result<(reqwest::Client, Option<String>), String> {
+pub(crate) fn client(o: &Options) -> Result<(reqwest::Client, Option<String>), String> {
     let builder = || {
         let b = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT).timeout(REQUEST_TIMEOUT).user_agent(concat!("magpie-server-doctor/", env!("CARGO_PKG_VERSION")));
         // A proxy cannot reach this machine's server; with a proxy variable set, a server that runs here failed.

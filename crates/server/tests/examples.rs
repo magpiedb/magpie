@@ -71,6 +71,15 @@ async fn query_examples() {
             },
             other => panic!("{name}: unknown call {other}"),
         };
+        if SERVER_TAKES.contains(&name.as_str().unwrap()) {
+            // The library refuses the short text form; the server takes it (ANU-100, D-anu100-2): the answer is that
+            // of the long form.
+            assert_eq!(status, StatusCode::OK, "{name}: {r}");
+            let long = serde_json::to_string(&arg).unwrap().replace(r#""text":"refund""#, r#""text":{"words":"refund"}"#).replace(r#""errorText":"timeout""#, r#""errorText":{"words":"timeout"}"#);
+            let (_, want) = call("POST", "/v1/count".into(), Some(json!({"filter": serde_json::from_str::<Value>(&long).unwrap()}))).await;
+            assert_eq!(r, want, "{name}");
+            continue;
+        }
         if let Some(want) = ex["error"].as_str() {
             assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {r}");
             let got = r["error"].as_str().unwrap();
@@ -86,6 +95,7 @@ async fn query_examples() {
             continue;
         }
         assert_eq!(status, StatusCode::OK, "{name}: {r}");
+        let r = without_readable(r);
         let got = match ex["call"].as_str().unwrap() {
             "search" | "getTrace" => &r["spans"],
             "count" => &r["count"],
@@ -99,6 +109,19 @@ async fn query_examples() {
     drop(app);
     Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Examples that the library refuses and the server takes (ANU-100): the short text form `"text": "refund"`.
+const SERVER_TAKES: &[&str] = &["error: text must be words, phrase, contains or prefix", "error: errorText that is not a text"];
+
+/// An answer without the fields the server adds for a person (ANU-100, `input::readable`): ISO times and dollars.
+/// The library's answer has the raw numbers only.
+fn without_readable(v: Value) -> Value {
+    match v {
+        Value::Object(m) => Value::Object(m.into_iter().filter(|(k, _)| !k.ends_with("AtIso") && !k.ends_with("CostUsd") && k != "costUsd").map(|(k, v)| (k, without_readable(v))).collect()),
+        Value::Array(a) => Value::Array(a.into_iter().map(without_readable).collect()),
+        other => other,
+    }
 }
 
 /// The parts of a message of the library that the server keeps (`src/redact.rs`, D267): serde's kinds in the
