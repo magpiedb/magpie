@@ -1,0 +1,83 @@
+---
+title: "Send to two stores"
+description: "Keep your current trace tool and send the same spans to magpie-server too, while you compare them."
+sidebarTitle: "Send to two stores"
+---
+
+To try Magpie without leaving your current tool, send every span to both. Nothing in your app changes but its exporter setup. There are two ways.
+
+## In the SDK: one more exporter
+
+An OpenTelemetry `TracerProvider` can have more than one exporter. Each gets every span.
+
+```python
+# pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+provider = TracerProvider()
+# your current store (here from OTEL_EXPORTER_OTLP_ENDPOINT and OTEL_EXPORTER_OTLP_HEADERS)
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+# Magpie
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(
+    endpoint="http://127.0.0.1:4318/v1/traces",
+    # headers={"authorization": "Bearer mgp_..."},   # with API keys on the server
+)))
+trace.set_tracer_provider(provider)
+```
+
+Give each exporter its own address and key in the code: the `OTEL_EXPORTER_OTLP_*` variables are read by every exporter that has no value of its own.
+
+### With the Langfuse SDK
+
+Not in 0.1.0, it comes with the next release: Magpie 0.1.0 does not take the Langfuse SDK's spans ([Coming from Langfuse](/guides/from-langfuse)). The plain OpenTelemetry way above works with 0.1.0.
+
+The Langfuse SDK adds its own exporter to a `TracerProvider` you give it. Add Magpie's exporter to that provider:
+
+```python
+from langfuse import Langfuse, get_client
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint="http://127.0.0.1:4318/v1/traces")))
+Langfuse(tracer_provider=provider)   # Langfuse still reads LANGFUSE_BASE_URL and its keys
+langfuse = get_client()
+
+# ... your code, unchanged ...
+
+langfuse.flush()
+provider.shutdown()   # before a short script ends
+```
+
+Magpie's exporter gets every span of the provider. The Langfuse exporter sends only the spans its filter keeps (Langfuse spans, spans with `gen_ai.*` attributes and known LLM instrumentations).
+
+## In a Collector: two exporters in one pipeline
+
+If your apps send to an OpenTelemetry Collector, add Magpie as a second exporter of the traces pipeline. The Collector sends each batch to both.
+
+```yaml
+exporters:
+  otlp_http/current:
+    endpoint: https://your-current-store.example
+  otlp_http/magpie:
+    endpoint: http://magpie-host:4318    # the exporter adds /v1/traces
+    tls: { insecure: true }              # a server with no TLS
+    # headers: { authorization: "Bearer mgp_..." }
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [otlp_http/current, otlp_http/magpie]
+```
+
+Each exporter has its own sending queue and retries (on by default in the Collector), so a store that is down does not stop the other. This part was not tested with two exporters. The Collector setup for Magpie alone: [OpenTelemetry, the Collector tab](/guides/opentelemetry#set-up-your-framework).
+
+<Accordion title="What was tested">
+On 2026-12-10, against two real `magpie-server` binaries (`crates/server/tests/sdk.rs`, `sdks_send_to_two_stores`): the Python code of "In the SDK" (two exporters, `opentelemetry-sdk` 1.46.1), and the Langfuse form (`langfuse` 5.3.0, with a second Magpie server in the place of Langfuse). Both stores found the prompt.
+
+Not tested: a real Langfuse, LangSmith or Phoenix as the other store, the Collector with two exporters, and SDKs in other languages.
+</Accordion>

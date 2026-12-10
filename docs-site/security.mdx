@@ -25,7 +25,8 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 
 | Topic | What to know |
 |---|---|
-| **No keys by default** | Without `--auth keys` the server has no authentication. It then listens on `127.0.0.1` only by default. Do not put it on a public address without keys and TLS. |
+| **No keys by default** | Without `--auth keys` the server has no authentication. It then listens on `127.0.0.1` only by default. Do not put it on a public address without keys and TLS. Not in 0.1.0, it comes with the next release: if you start it with no keys on another address (`--http-addr 0.0.0.0:4318`), it prints a `WARNING:` line with the fix. |
+| **Key end dates** | Not in 0.1.0, it comes with the next release. A key line can have `"expires"` (`keygen --expires 2027-01-31`). From that time the key gets `401` with a message that says it expired ([API keys](/operations/keys-tls)). |
 | **`--auth trusted-header`** | It trusts the `x-magpie-tenant` header. Use it only behind a proxy that authenticates the caller. |
 | **API keys** | Stored as hashes in the key file. The key itself is shown once, by `keygen`. |
 | **No encryption on disk** | The store is not encrypted on disk. Use an encrypted disk or bucket if you need that. |
@@ -40,6 +41,32 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 - A script that breaks out of that would count as a security problem.
 </Accordion>
 </AccordionGroup>
+
+## Single sign-on through a proxy
+
+Magpie has no single sign-on (SSO) of its own. To let people log in with your company accounts, put an auth proxy such as [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) in front of it:
+
+1. Run Magpie on `127.0.0.1` only (the default), with one store and no keys. Only programs on the same machine can reach it.
+2. Run the proxy on the network address. It logs people in through your identity provider (OIDC) and passes their requests to Magpie.
+
+```sh
+magpie-server --dir ./traces                       # 127.0.0.1:4318 and 127.0.0.1:4317
+
+oauth2-proxy --http-address 0.0.0.0:4180 --upstream http://127.0.0.1:4318/ \
+  --provider oidc --oidc-issuer-url https://login.example.com \
+  --client-id magpie --client-secret-file client-secret.txt \
+  --cookie-secret-file cookie-secret.txt --email-domain example.com
+```
+
+Rules that keep this safe:
+
+- **Never open Magpie's own port to the network.** Keep `--http-addr` and `--grpc-addr` on `127.0.0.1`. Every user and program on that machine can still reach Magpie, so run the two together where that is fine: one small VM, or one container or pod with the proxy next to Magpie.
+- **Do not use `--auth trusted-header` behind this proxy.** It trusts `x-magpie-tenant` from the request, and a proxy passes on the headers the user sends. A user could then pick any tenant. Use `trusted-header` only behind a proxy that sets that header itself and removes the one from the client.
+- **Do not trust a user header in Magpie.** Magpie does not read `X-Forwarded-User`, `X-Forwarded-Email` or any other identity header. Everyone who passes the proxy sees the same store.
+- **Use TLS on the proxy** (`--https-address` and its certificate, or a load balancer in front). The login cookie and the traces must not cross the network in plain text.
+- **Apps that send traces** cannot log in with a browser. Run them on the same machine (they send to `127.0.0.1:4318`), or give them their own way in: for example an OpenTelemetry Collector on the Magpie machine that checks a token from the apps and sends on to `127.0.0.1:4318`.
+
+**Not tested** with Magpie: oauth2-proxy itself and the Collector with a token check. The flag names come from the oauth2-proxy docs; check them for your version. Tested in Magpie: the default `127.0.0.1` address, and the warning when there are no keys on another address (the warning: Not in 0.1.0, it comes with the next release).
 
 ## What the server does with requests from outside
 

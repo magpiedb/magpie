@@ -39,7 +39,9 @@ An OpenTelemetry SDK sends the key with `OTEL_EXPORTER_OTLP_HEADERS="authorizati
 | a key with no right for the route | `403` |
 | add or revoke a key | Add or delete its line. The server reads the file every 2 s: no restart. |
 | tenant | With one store (`--dir`), keys belong to the tenant `default`. With tenants, see [Tenants](/operations/tenants). |
-| expiry, limits per key | None |
+| end date | Not in 0.1.0, it comes with the next release. Optional: `magpie-server keygen --rights write --expires 2027-01-31` writes `"expires": "2027-01-31"` (00:00 UTC of that day; an RFC 3339 time works too, `2027-01-31T18:00:00+05:30`). From that time the key gets `401`: `this API key expired at 2027-01-31T00:00:00Z: make a new key (magpie-server keygen) and put its line in the key file`. A line with no `expires` never ends, so old key files work as before. The start line counts ended keys (`3 keys (1 expired)`). |
+| the Langfuse SDK | Not in 0.1.0, it comes with the next release. It sends `Authorization: Basic base64(public key:secret key)`. On the two trace paths (`/v1/traces`, `/api/public/otel/v1/traces`) the server reads the secret key as a Magpie key, with the same check as `Bearer`. Everywhere else only `Bearer` works ([Coming from Langfuse](/guides/from-langfuse)). |
+| limits per key | None |
 
 The key file format and every rule: [API keys](/reference/tenants-and-keys#api-keys).
 
@@ -89,6 +91,8 @@ TLS covers both ports: TLS 1.2 and 1.3 (rustls). There are no client certificate
 ```sh
 magpie-server --dir ./traces --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317
 ```
+
+Not in 0.1.0, it comes with the next release: with no keys, on an address that is not `127.0.0.1`, the server prints a `WARNING:` line after its start line, with the fix. It still starts: a private network or a firewall can be the guard. For log-in with company accounts (SSO), see [Security, single sign-on](/security#single-sign-on-through-a-proxy).
 
 A proxy can end TLS instead (nginx, Caddy, a cloud load balancer). Then run the server without `--tls-*` on a private address, and pass the `authorization` header on. For gRPC, the proxy must speak HTTP/2 to the server.
 

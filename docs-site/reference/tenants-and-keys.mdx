@@ -50,6 +50,8 @@ The line for the key file goes to stdout, the key to stderr, only this once. The
 | rule | value |
 |---|---|
 | how to send it | `Authorization: Bearer <key>` (HTTP), or the gRPC metadata `authorization: Bearer <key>`. OpenTelemetry SDKs: `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20<key>"`. |
+| `Basic` | Not in 0.1.0, it comes with the next release. Only on `POST /v1/traces` and `POST /api/public/otel/v1/traces` (the Langfuse SDK): `Authorization: Basic base64(<any name>:<key>)` is checked as `Bearer <key>`. Other routes and gRPC: `401`. |
+| an ended key | Not in 0.1.0, it comes with the next release. `401` with `this API key expired at <time>: ...`, before its rights are looked at |
 | `read` right | Queries: search, count, find, aggregate, a trace, its span list, one span, scores, sums of scores, the two exports |
 | `write` right | OTLP exports, `POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/purge` |
 | no key, an unknown key, not `Bearer <key>` | `401` with `WWW-Authenticate: Bearer` |
@@ -70,7 +72,8 @@ JSON Lines, one key per line. Blank lines and lines that start with `#` are skip
 
 | rule | value |
 |---|---|
-| refused file | Unknown fields, a bad `sha256`, an empty `rights`, a bad tenant id, or the same key twice |
+| `expires` | Not in 0.1.0, it comes with the next release. Optional. A date (`2027-01-31`, 00:00 UTC of that day) or an RFC 3339 time with `Z` or an offset. The key works up to that time, not at it. No `expires`: the key never ends. `keygen --expires` writes it. |
+| refused file | Unknown fields, a bad `sha256`, an empty `rights`, a bad tenant id, a bad `expires` (not in 0.1.0: 0.1.0 refuses any `expires` as an unknown field), or the same key twice |
 | reload | Every 2 s. A new line works, and a removed line stops working, within about 2 s, with no restart. |
 | a bad file while running | Reported once on stderr; the keys from before stay in use |
 | a bad file at start | The server does not start |

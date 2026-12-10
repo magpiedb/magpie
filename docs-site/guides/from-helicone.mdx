@@ -1,0 +1,43 @@
+---
+title: "Coming from Helicone"
+description: "Helicone logs model calls through a proxy. Magpie takes OpenTelemetry spans from your app instead: add an instrumentation."
+sidebarTitle: "From Helicone"
+---
+
+Helicone sees your model calls because your app sends them through its proxy (a `base_url` and a `Helicone-Auth` header). Magpie is not a proxy: it stores the OpenTelemetry spans your app sends. So the move has two steps.
+
+1. Call the model provider directly again: take out Helicone's `base_url` and headers.
+2. Add an OpenTelemetry instrumentation of the model client, and send its spans to Magpie.
+
+For the OpenAI Python client, the instrumentation of the OpenTelemetry project, with the prompt and the answer on the span:
+
+```python
+# pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http opentelemetry-instrumentation-openai-v2 opentelemetry-util-genai==1.1b0
+# OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+# OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental
+# OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_only
+from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.openai_v2 import OpenAIInstrumentor
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(provider)
+OpenAIInstrumentor().instrument()
+```
+
+This setup was tested with `opentelemetry-instrumentation-openai-v2` 2.4b0, `opentelemetry-util-genai` 1.1b0 (2.4b0 does not start with 1.2b0 or newer) and a fake OpenAI endpoint ([GenAI text in log events](/guides/genai-events)). Other frameworks: [Send traces with OpenTelemetry](/guides/opentelemetry#set-up-your-framework).
+
+## Helicone headers
+
+| Helicone | In Magpie |
+|---|---|
+| `Helicone-User-Id` | `user.id` on a span of your own around the call |
+| `Helicone-Session-Id` | `session.id` on that span |
+| `Helicone-Property-*` | any attribute on that span |
+| Cost | `--prices` computes the cost of each model call from a price file ([Cost](/reference/mapping-cost-masking#cost)) |
+| Caching, rate limits, retries, key vault | No: these are proxy features. Magpie stores traces only. |
+
+Not tested: a move of a real Helicone setup, and import of Helicone data (Magpie has none).

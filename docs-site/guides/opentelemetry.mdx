@@ -20,7 +20,7 @@ Most OpenTelemetry SDKs read these variables, so you need no code change. An app
 | OTLP/HTTP | `http://127.0.0.1:4318/v1/traces` | protobuf (`application/x-protobuf`) or JSON (`application/json`), plain or gzip |
 | OTLP/gRPC | `127.0.0.1:4317` | protobuf, plain or gzip |
 
-These are the standard OTLP ports. Change them with `--http-addr` and `--grpc-addr`. Magpie stores traces only: metrics and logs sent to the same address get `200` and are not stored ([what the server answers](#what-the-server-answers)).
+These are the standard OTLP ports. Change them with `--http-addr` and `--grpc-addr`. Magpie stores traces. Not in 0.1.0, it comes with the next release: logs that are GenAI events (the prompt and answer text that some instrumentations send as logs, not on the span) are stored with their span ([GenAI text in log events](/guides/genai-events)); 0.1.0 stores no logs. Metrics and other logs sent to the same address get `200` and are not stored ([what the server answers](#what-the-server-answers)).
 
 ## Add an API key and TLS
 
@@ -325,7 +325,7 @@ The full table (cached and reasoning tokens, time to first token, cost, every na
 | A retry makes no copy | Spans are written with `upsert`: a span with the same trace id and span id replaces the one before. |
 | A bad span is refused alone | A span with bad ids, no start time, an end before its start, or (in OTLP/JSON) a value that is wrong for its field is refused. The answer is `200` with `partialSuccess`, and the other spans are stored. The message names the span by its number and the field, not the value. |
 | A text cut inside an emoji is kept | The half character is stored as U+FFFD (`�`), as the protobuf exporters send it, and `partialSuccess` says how many there were. `"NaN"` and `"Infinity"` in a JSON `doubleValue` are kept as those values. The rules per value: [the server reference, "Send traces to it"](/reference/server#send-traces-to-it). |
-| The mapping has a version | Every stored span has `magpie.mapping: 3` in its attributes. The GenAI conventions are still in development: when they change, the mapping gets a new version, and stored spans keep the old one. |
+| The mapping has a version | Every stored span has `magpie.mapping: 3` in its attributes (0.1.0). Not in 0.1.0, it comes with the next release: mapping 4, which adds the names of the Langfuse SDK. The GenAI conventions are still in development: when they change, the mapping gets a new version, and stored spans keep the old one. |
 
 **Not stored:** span links, `traceState`, flags, dropped counts, scope attributes, schema URLs. `tags` are never set from OTLP: OpenTelemetry has no standard name for them.
 
@@ -341,7 +341,7 @@ The full table (cached and reasoning tokens, time to first token, cost, every na
 | `429` (gRPC `UNAVAILABLE`) | too many writes at once | yes |
 | `503` (gRPC `UNAVAILABLE`) | the store cannot write now (for example, the disk is full) | yes |
 
-Metrics and logs (`POST /v1/metrics`, `POST /v1/logs` and their gRPC services) get `200` (gRPC `OK`) with `partialSuccess`: every data point or log record is counted as rejected, and the message says `Magpie stores traces only`. Nothing is stored, and the SDK does not send them again. Before, these routes answered `404`, and the OpenTelemetry Python SDK logged `Failed to export metrics batch code: 404` at every export (OpenLIT sends metrics by default). To stop them, set `OTEL_METRICS_EXPORTER=none` and `OTEL_LOGS_EXPORTER=none` in the app (OpenLIT: `disable_metrics=True`, `disable_events=True`).
+Metrics (`POST /v1/metrics` and its gRPC service) get `200` (gRPC `OK`) with `partialSuccess`: every data point is counted as rejected, and the message says `Magpie stores traces only`. Nothing is stored, and the SDK does not send them again. Logs (`POST /v1/logs` and its gRPC service) get the same answer in 0.1.0. Not in 0.1.0, it comes with the next release: logs keep the GenAI events of a span and the `gen_ai.evaluation.result` events ([GenAI text in log events](/guides/genai-events)); every other log record is counted as rejected with the same message. Before, these routes answered `404`, and the OpenTelemetry Python SDK logged `Failed to export metrics batch code: 404` at every export (OpenLIT sends metrics by default). To stop them, set `OTEL_METRICS_EXPORTER=none` (and `OTEL_LOGS_EXPORTER=none` if your app sends no GenAI events) in the app (OpenLIT: `disable_metrics=True`, `disable_events=True`).
 
 <Warning>
 The largest request is 64 MiB by default (`--max-body-bytes 67108864`, the default that the OTLP spec recommends). A `413` is not sent again: the batch is lost. For larger batches, raise `--max-body-bytes`, or send fewer spans per export (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`).

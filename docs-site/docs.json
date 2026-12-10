@@ -84,7 +84,13 @@
             "group": "Send traces",
             "pages": [
               "guides/opentelemetry",
-              "guides/openai-anthropic"
+              "guides/openai-anthropic",
+              "guides/genai-events",
+              "guides/from-langfuse",
+              "guides/from-langsmith",
+              "guides/from-phoenix",
+              "guides/from-helicone",
+              "guides/send-to-two-stores"
             ]
           },
           {

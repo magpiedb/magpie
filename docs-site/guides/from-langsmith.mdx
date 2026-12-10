@@ -1,0 +1,39 @@
+---
+title: "Coming from LangSmith"
+description: "Send LangChain and LangGraph runs to magpie-server through LangSmith's OpenTelemetry mode, and import old LangSmith runs."
+sidebarTitle: "From LangSmith"
+---
+
+Magpie does not speak the LangSmith API. It takes the OpenTelemetry spans that the `langsmith` package makes in its OpenTelemetry mode, and it imports LangSmith runs from a file.
+
+## New runs: LangSmith's OpenTelemetry mode
+
+Set three variables and add an OTLP exporter to Magpie. The code is in the LangChain tab of [Send traces with OpenTelemetry](/guides/opentelemetry#set-up-your-framework):
+
+```sh
+# pip install "langsmith[otel]" langchain
+LANGSMITH_OTEL_ENABLED=true LANGSMITH_TRACING=true LANGSMITH_OTEL_ONLY=true python app.py
+```
+
+`LANGSMITH_OTEL_ONLY=true` sends to your OpenTelemetry exporter only, not to LangSmith. Tested with `langsmith` 0.16.8 and 0.16.9, `langchain` 1.5.2 and `langgraph` 1.2.25.
+
+Two things to know (both on the OpenTelemetry page, LangChain tab):
+
+- Before a short script ends, call `wait_for_all_tracers()`, then `provider.force_flush()`. Without the wait, no span was stored.
+- LangChain's `metadata` (`user_id`, `session_id`, `thread_id`) does not fill `userId` and `sessionId`. Run the chain inside a span of your own that has `user.id` and `session.id`.
+
+## Old runs: import
+
+`magpie-server import --format langsmith` reads LangSmith runs, one JSON run per line, with the field names of LangSmith's run format ([Import](/reference/import)). Tested with the sample run of LangSmith's docs. The sample has empty inputs and outputs, so the text of real LangChain runs was not checked.
+
+## What Magpie does not have
+
+| LangSmith feature | In Magpie |
+|---|---|
+| The LangSmith SDK without OpenTelemetry mode (`@traceable` to the LangSmith API) | No: use the OpenTelemetry mode |
+| Feedback | Send scores to `POST /v1/scores` ([Scores](/queries/sessions-scores)). From an import, a run's feedback average becomes a score. |
+| Datasets, experiments, prompt hub, annotation queues | No |
+
+## Send to both while you test
+
+`LANGSMITH_OTEL_ONLY=false` (or not set) keeps LangSmith's own export too, as LangSmith's docs say. **Not tested** with Magpie. The SDK way of [Send to two stores](/guides/send-to-two-stores) was tested with plain OpenTelemetry.

@@ -1,0 +1,107 @@
+---
+title: "GenAI text in log events"
+description: "Some OpenTelemetry GenAI instrumentations send the prompt and the answer as log events, not on the span. Put the text on the span, or let magpie-server keep the events."
+sidebarTitle: "GenAI text in log events"
+---
+
+The OpenTelemetry GenAI instrumentations of Python (`opentelemetry-instrumentation-openai-v2` and the other `opentelemetry-instrumentation-*` packages built on `opentelemetry-util-genai`) do not put the prompt on the span by default. With content capture on, they send it as OTLP **log events**. Magpie 0.1.0 drops logs, so the prompt is lost: a search does not find it.
+
+There are two ways, and both were tested. Way 1 works with 0.1.0. Way 2 is not in 0.1.0, it comes with the next release.
+
+## Way 1: the text on the span (best)
+
+Tell the instrumentation to put the text on the span:
+
+```sh
+export OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental   # needed by older versions; harmless on new ones
+export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_only
+```
+
+<Warning>
+`opentelemetry-instrumentation-openai-v2` 2.4b0 (the newest on 2026-12-10) does not start with `opentelemetry-util-genai` 1.2b0 or 1.3b0, which `pip` installs by default: `ModuleNotFoundError: No module named 'opentelemetry.util.genai.instruments'`. Pin `opentelemetry-util-genai==1.1b0`.
+</Warning>
+
+The model-call span then has `gen_ai.input.messages`, `gen_ai.output.messages` and `gen_ai.system_instructions`. Magpie reads them into `input` and `output` of that span. You need only a trace exporter.
+
+| `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` | where the text goes (2.4b0, or an older version with `gen_ai_latest_experimental`) |
+|---|---|
+| `span_only` | on the span |
+| `event_only` | in one log event, `gen_ai.client.inference.operation.details` |
+| `span_and_event` | both |
+| `no_content` | nowhere (the default) |
+
+Versions before 2.4b0, without `OTEL_SEMCONV_STABILITY_OPT_IN`, use the older conventions: `true` sends the text as log events (`gen_ai.system.message`, `gen_ai.user.message`, `gen_ai.choice`). The span then has no text. With 2.4b0 and `opentelemetry-util-genai` 1.1b0, `true` is not a valid value any more: the package logs a warning and sends no text at all.
+
+The names come from the source of `opentelemetry-util-genai` 1.1b0 and `opentelemetry-instrumentation-openai-v2` 2.4b0 and 2.3b0. The GenAI conventions (release v0.1.0) call the variable `OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT`, but these Python packages read `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`. Check the README of your instrumentation: the names are still marked "Development" and can change.
+
+## Way 2: send the log events too
+
+Not in 0.1.0, it comes with the next release. With 0.1.0, use way 1.
+
+Keep your settings and add a log exporter to the same address. `magpie-server` keeps the GenAI events of a span:
+
+```python
+# pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http opentelemetry-instrumentation-openai-v2 opentelemetry-util-genai==1.1b0
+# OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=event_only python app.py
+# (an app on openai-v2 2.3b0 or older sends its events with =true)
+from opentelemetry import _logs, trace
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.openai_v2 import OpenAIInstrumentor
+from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+tracer_provider = TracerProvider()
+tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(tracer_provider)
+logger_provider = LoggerProvider()
+logger_provider.add_log_record_processor(BatchLogRecordProcessor(OTLPLogExporter()))
+_logs.set_logger_provider(logger_provider)
+OpenAIInstrumentor().instrument()
+
+# ... your OpenAI calls ...
+
+tracer_provider.shutdown()   # before a short script ends
+logger_provider.shutdown()
+```
+
+What Magpie does with them:
+
+- The GenAI events of one model call become one span of their own, a child of the call: `kind` `gen_ai.events`, with the prompt in `input` and the answer in `output`. A search finds it, and the viewer shows it under the call.
+- The model call keeps its model and tokens. The events span has no tokens or cost, so sums do not count anything twice.
+- The order does not matter. The logs can come before the span, after it, or long after the span was stored.
+- A batch sent again makes no copy.
+- Masking (`--mask`) runs on this text before it is stored, as on any span.
+- To leave these spans out of a count of spans, add `{"not": {"kind": "gen_ai.events"}}` to the filter.
+
+Other log records (not GenAI events) are not stored. The answer counts them in `rejectedLogRecords`, with the reason.
+
+## Evaluation results become scores
+
+Not in 0.1.0, it comes with the next release. A `gen_ai.evaluation.result` event (GenAI conventions) inside a span becomes a [score](/queries/sessions-scores) of that span:
+
+| Event attribute | Score field |
+|---|---|
+| `gen_ai.evaluation.name` | `name` |
+| `gen_ai.evaluation.score.value` | `value` |
+| `gen_ai.evaluation.score.label` | `label` |
+| `gen_ai.evaluation.explanation` | `comment` |
+| the instrumentation scope name | `authorId` |
+
+An event with no `gen_ai.evaluation.name`, or with neither a value nor a label, is refused with its reason.
+
+## Not read
+
+`gen_ai.input.messages_ref`, `gen_ai.output.messages_ref` and the other `_ref` attributes point to text kept somewhere else (for example `s3://...`). Magpie stores the link as an attribute, but it does not fetch the text: a server that opens any URL a client sends can be used to read files or private services. Use `span_only` to send the text itself.
+
+<Accordion title="What was tested">
+On 2026-12-10, `opentelemetry-sdk` 1.46.1 and `openai` 3.66.0, with a fake OpenAI endpoint on the same computer, against the real `magpie-server` binary (`crates/server/tests/sdk.rs` in the repo):
+
+- `opentelemetry-instrumentation-openai-v2` 2.4b0 with `opentelemetry-util-genai` 1.1b0: `event_only` and `span_only`. 2.3b0 (with `httpx` and `wrapt` 1): `true`, the older events. In each, the prompt, the system message and the answer are found by a word, and the model call has its model, 11 input tokens and 7 output tokens.
+- A `gen_ai.evaluation.result` event becomes a score with its name, value, label and explanation.
+- In-process tests (`crates/server/tests/genai_logs.rs`): logs before the span, the span first, the span committed first; the same batch twice; OTLP/JSON and gRPC; masking; keys.
+
+Not tested: other languages, `opentelemetry-instrument` (auto-instrumentation) with these variables, and the other Python GenAI instrumentations.
+</Accordion>

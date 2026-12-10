@@ -1,0 +1,40 @@
+---
+title: "Coming from Phoenix"
+description: "Keep your OpenInference instrumentation and point its OTLP exporter at magpie-server."
+sidebarTitle: "From Phoenix"
+---
+
+Arize Phoenix takes OpenTelemetry spans with the OpenInference names. Magpie reads the same names: `openinference.span.kind`, `input.value`, `output.value`, `llm.model_name`, `llm.token_count.*`, `llm.cost.*`, `user.id`, `session.id`. So keep your OpenInference instrumentation and send its spans to Magpie.
+
+## Change the exporter
+
+With the plain OpenTelemetry SDK, set the address of the exporter to Magpie:
+
+```python
+# pip install openinference-instrumentation-openai-agents opentelemetry-sdk opentelemetry-exporter-otlp
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from openinference.instrumentation.openai_agents import OpenAIAgentsInstrumentor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint="http://127.0.0.1:4318/v1/traces")))
+OpenAIAgentsInstrumentor().instrument(tracer_provider=provider)
+```
+
+The LlamaIndex and OpenAI Agents setups are on [Send traces with OpenTelemetry](/guides/opentelemetry#set-up-your-framework). Both were tested with OpenInference.
+
+## `phoenix.otel.register`
+
+If your app uses `from phoenix.otel import register`, give it Magpie's address: `register(endpoint="http://127.0.0.1:4318/v1/traces")`, or the variable `PHOENIX_COLLECTOR_ENDPOINT`, as Phoenix's docs say. **Not tested** with Magpie: the plain OpenTelemetry SDK above was.
+
+## What Magpie does not have
+
+| Phoenix feature | In Magpie |
+|---|---|
+| Span annotations and evals sent to the Phoenix API | No. Send scores to `POST /v1/scores` ([Scores](/queries/sessions-scores)), or as `gen_ai.evaluation.result` events (Not in 0.1.0, it comes with the next release; [GenAI text in log events](/guides/genai-events)). |
+| Datasets, experiments, prompts, the playground | No |
+| Projects | Tenants are the nearest ([Tenants](/operations/tenants)) |
+| Import of Phoenix data | No |
+
+To keep Phoenix while you test Magpie: [Send to two stores](/guides/send-to-two-stores).

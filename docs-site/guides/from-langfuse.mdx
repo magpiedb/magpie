@@ -1,0 +1,83 @@
+---
+title: "Coming from Langfuse"
+description: "Point the Langfuse SDK at magpie-server with three environment variables, and keep your code as it is."
+sidebarTitle: "From Langfuse"
+---
+
+<Note>
+Not in 0.1.0, it comes with the next release. `magpie-server` 0.1.0 answers the Langfuse SDK with `401` (with keys) or `404` (without keys), and stores nothing. With 0.1.0, send OpenTelemetry spans instead: [Send traces with OpenTelemetry](/guides/opentelemetry).
+</Note>
+
+The Langfuse SDK sends OpenTelemetry spans, and `magpie-server` takes them as they are: its `Basic` header, its path `/api/public/otel/v1/traces` and its `langfuse.*` names. Change three variables:
+
+```sh
+export LANGFUSE_BASE_URL=http://127.0.0.1:4318   # the HTTP port of magpie-server
+export LANGFUSE_PUBLIC_KEY=magpie                # any text: Magpie does not use it
+export LANGFUSE_SECRET_KEY=mgp_...               # a Magpie key with the write right
+```
+
+Your code stays the same: `get_client()`, `@observe`, `start_as_current_observation`, `propagate_attributes`, and the OpenAI wrapper `from langfuse.openai import OpenAI`. With no keys on the server (`magpie-server --dir ./traces`), the secret key can be any text.
+
+Find a run by a word of its prompt:
+
+```sh
+curl -s localhost:4318/v1/search -H "authorization: Bearer $READ_KEY" -d '{"filter": {"text": {"words": "parcel"}}}'
+```
+
+## How the key works
+
+The SDK sends `Authorization: Basic base64(public key : secret key)`. Magpie checks the secret key exactly as a `Bearer` key: the same key file, the same rights, the same tenant. A key that `Bearer` would refuse is refused.
+
+| What you send | Answer |
+|---|---|
+| A key with the `write` right as the secret key | `200`, stored in the key's tenant |
+| A key with only the `read` right | `403`, nothing stored |
+| An unknown or expired key, or an empty secret key | `401` |
+| `Basic` on any route but `/v1/traces` and `/api/public/otel/v1/traces` | `401`: queries need `Bearer` |
+
+Make a key with `magpie-server keygen --rights write` ([API keys](/operations/keys-tls)).
+
+## What maps to what
+
+| Langfuse | Magpie |
+|---|---|
+| observation `input`, `output` | `input`, `output` (readable text: a message list becomes `role: text` lines) |
+| `model` | `model` |
+| `usage_details` | `inputTokens`, `outputTokens`, cached and reasoning tokens. Langfuse's own keys (`input`, `output`, `input_cached_tokens`, `output_reasoning_tokens`) are parts that add up; an OpenAI usage (`prompt_tokens`, `completion_tokens`) keeps its parts inside. Read on generations and embeddings only. |
+| `cost_details` | `cost` (`total`, or `input` + `output`), `inputCost`, `outputCost` |
+| `as_type`: `generation`, `embedding`, `tool`, `agent` | `kind`: `model_generation`, `embeddings`, `tool_call`, `agent_run`. Other types keep their name (`span`, `chain`, `retriever`, `evaluator`, `guardrail`). |
+| `level="ERROR"` with `status_message` | `status: error` with the message as `error`. `WARNING` stays an attribute. |
+| `user_id`, `session_id` | `userId`, `sessionId` |
+| `tags` | `tags` |
+| `environment` | `environment` |
+| `completion_start_time` | `timeToFirstTokenMs` |
+| `metadata`, `version`, `release`, prompt name and version | attributes, under their `langfuse.*` names |
+
+The full mapping table: [Mapping, cost and masking](/reference/mapping-cost-masking).
+
+## What Magpie does not have
+
+| Langfuse feature | In Magpie |
+|---|---|
+| Scores from the SDK (`create_score`, `score_current_span`) | Not taken: they go to the Langfuse API, not to OTLP. Send scores to `POST /v1/scores` ([Scores](/queries/sessions-scores)). Not tested. |
+| Prompt management, datasets, experiments | No |
+| Media uploads | No: the SDK uploads to the Langfuse API. Not tested. |
+| The Langfuse UI, public trace links | Magpie has a read-only viewer at `/` and a query API |
+| The Langfuse ingestion API (`/api/public/ingestion`) | No: only the OTLP path |
+
+<Accordion title="What was tested">
+- The Python SDK `langfuse` 5.3.0 with `openai` 3.66.0, against the real `magpie-server` binary with keys and without keys, on 2026-12-10 (`crates/server/tests/sdk.rs` in the repo; the model is a fake OpenAI endpoint).
+- The OpenAI wrapper inside a span, with `propagate_attributes(user_id, session_id, tags)`: the prompt and the answer are found by a word, with the model, 11 input and 7 output tokens, the user, the session and the tag.
+- Manual observations (an `agent`, a `generation` with usage and cost, a `tool` with `level="ERROR"`): each keeps its kind, the generation its tokens and a cost of 0.0018, the tool its error.
+- A read key as the secret key: nothing is stored.
+- The Langfuse JS SDK: not tested.
+</Accordion>
+
+<Columns cols={2}>
+  <Card title="Send to both while you test" icon="code-branch" href="/guides/send-to-two-stores">
+    Keep Langfuse and try Magpie on the same traces.
+  </Card>
+  <Card title="Ask questions" icon="magnifying-glass" href="/queries/overview">
+    Text, filters, whole traces, sums, sessions, scores.
+  </Card>
+</Columns>
