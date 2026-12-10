@@ -14,7 +14,7 @@
 //! The tools map to the store calls of the query API (`api.rs`) and run through `Server::query`, so the same engine,
 //! the same tenant and the same auth (`auth::ROUTES`: the `read` right). Nothing here writes. The tool `query` takes
 //! any read query of the engine as JSON (`call` and `query`, the names and bodies of the shared examples), read
-//! straight into the engine's query types: a field the engine learns works here with no change (D-anu99-1). At most
+//! straight into the engine's query types: a field the engine learns works here with no change (D369). At most
 //! `CALLS` tool calls of the process run at once (`slot`). The prompts (`prompts/list`, `prompts/get`) are plans of
 //! tool calls: `mcp_prompts.rs`.
 //!
@@ -331,7 +331,7 @@ const MAX_SCORES: usize = 50;
 /// Most scores of `getScores` and `getSessionScores`; most traces of `getSession`.
 const MAX_SCORE_ROWS: usize = 100;
 const MAX_SESSION_TRACES: usize = 50;
-/// Most tool calls of the process that run at once, and how long a call waits for its turn (D-anu99-2). An agent
+/// Most tool calls of the process that run at once, and how long a call waits for its turn (D370). An agent
 /// may send many calls at once; each runs a query on a thread that may block.
 const CALLS: usize = 4;
 const CALL_WAIT: Duration = Duration::from_secs(10);
@@ -1013,7 +1013,7 @@ pub(crate) fn tools() -> Value {
             json!({"type": "object", "properties": {
                 "call": {"type": "string", "enum": CALLS_OF_QUERY, "description": "which query"},
                 // A free object on purpose: it is read by the engine's own query types, so a field the engine
-                // learns works with no change here (D-anu99-1). The engine refuses an unknown field.
+                // learns works with no change here (D369). The engine refuses an unknown field.
                 "query": {"type": "object", "description": "the query as JSON: the body of the query API route of this call (see the description)"}
             }, "required": ["call"], "additionalProperties": false})),
     ])
@@ -1193,7 +1193,7 @@ mod tests {
     }
 
     /// The tool `query` reads its query with the engine's own types: its schema does not list the fields, so a field
-    /// that the engine learns is not refused by a client that checks arguments against the schema (D-anu99-1).
+    /// that the engine learns is not refused by a client that checks arguments against the schema (D369).
     #[test]
     fn the_query_schema_passes_any_query_through() {
         let tools = tools();

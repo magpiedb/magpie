@@ -1,6 +1,6 @@
 //! The MCP prompts of `POST /mcp` (`mcp.rs`): ready-made investigations that a user picks in the agent
 //! (`/mcp__magpie__find_silent_failures` in Claude Code). Each prompt is a plan of tool calls, in order, with the
-//! exact arguments: the agent runs a search that finds the few bad runs, and then reads only those (D-anu99-3).
+//! exact arguments: the agent runs a search that finds the few bad runs, and then reads only those (D371).
 //!
 //! The steps are data (`Step`): the text shows each as `tool:` and `arguments:` lines, so `tests/mcp.rs` runs the
 //! very calls that the agent is told to make. A value the agent must fill from an earlier answer is a string in angle

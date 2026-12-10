@@ -1,5 +1,5 @@
 //! `magpie-server mcp configure`: one command that connects a coding agent (Claude Code, Codex, Cursor) to the MCP
-//! server of `magpie-server` (`POST /mcp`, `mcp.rs`), as `uvx opik mcp configure` does for Opik (D-anu99-4).
+//! server of `magpie-server` (`POST /mcp`, `mcp.rs`), as `uvx opik mcp configure` does for Opik (D372).
 //!
 //! It writes the agent's own user config file, in the format of its docs (checked 2026-12-10):
 //! - Claude Code: `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`), `mcpServers.<name>` with `"type": "http"`,
