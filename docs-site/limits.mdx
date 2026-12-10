@@ -19,9 +19,10 @@ These limits are of release 0.1.0 (2026-12-06). Each row names its source: a fil
 
 <AccordionGroup>
 <Accordion title="Threads per store, and the thread limit of the system">
-- 13 threads and one more for each CPU up to 8: 21 on a machine with 8 or more CPUs, 17 with 4. This is before any write and after a commit; `crates/server/tests/threads.rs` measures it.
+- In 0.1.0: 13 threads and one more for each CPU up to 8: 21 on a machine with 8 or more CPUs, 17 with 4. This is before any write and after a commit; `crates/server/tests/threads.rs` measures it.
+- From the next release: a tenant store holds 8 threads, and the process has one search pool of up to 8 threads for all its stores. Not in 0.1.0, it comes with the next release.
 - The system limits the threads: macOS stops a process at 6,144 (`sysctl kern.num_taskthreads`), a container at its pids limit.
-- With tenants the server reads the limit and keeps a reserve (an eighth of the limit, 16 to 512 threads). It does not open a store that has no room for its threads: it closes the store used longest ago first, or answers `503` `THREADS` with `Retry-After: 1` while every open store is in use. On a Mac with 8 or more CPUs that is about 266 open stores.
+- With tenants the server reads the limit and keeps a reserve (an eighth of the limit, 16 to 512 threads). It does not open a store that has no room for its threads: it closes the store used longest ago first, or answers `503` `THREADS` with `Retry-After: 1` while every open store is in use. On a Mac with 8 or more CPUs that is about 266 open stores in 0.1.0, and about 698 from the next release.
 - A pids limit of a Kubernetes pod (`podPidsLimit`) is not seen. On cgroup v2 a container sees only its own cgroup, and the limit of the pod is in the cgroup above it. The server then writes no warning and makes no check before an open. It still answers `503` `THREADS` when an open gets no thread, and opens a failed store again.
 - With a limit of the pod, set `--max-open-tenants` by hand. Threads of one store, times the stores, plus the server's own threads (about 40, and up to 512 more under load) must stay under the limit.
 - A server with one store (`--dir`) needs no setting.

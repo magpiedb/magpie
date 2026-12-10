@@ -960,7 +960,7 @@ async fn main() -> ExitCode {
                     let fit = l.stores(l.used);
                     if (a.max_open as u64) > fit {
                         eprintln!(
-                            "magpie-server: WARNING: --max-open-tenants {} needs about {} threads ({} for each open store on this machine: 13 and one for each CPU up to 8), and this system allows {} ({}); {} are in use now and {} stay in reserve for requests and commits. About {fit} stores can be open at once: at that point a request for one more closes the store used longest ago, or gets 503 THREADS while all are in use. Raise the limit of threads or lower --max-open-tenants.",
+                            "magpie-server: WARNING: --max-open-tenants {} needs about {} threads ({} for each open store; the search pool of the process is counted once), and this system allows {} ({}); {} are in use now and {} stay in reserve for requests and commits. About {fit} stores can be open at once: at that point a request for one more closes the store used longest ago, or gets 503 THREADS while all are in use. Raise the limit of threads or lower --max-open-tenants.",
                             a.max_open,
                             a.max_open as u64 * magpie_server::threads::store_threads(),
                             magpie_server::threads::store_threads(),
