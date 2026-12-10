@@ -485,6 +485,11 @@ async fn a_wrong_method_is_405_with_keys_too() {
             assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{what}: {method} {path}: {text}");
             assert!(headers.get("allow").is_some(), "{what}: {method} {path}: no Allow header");
             assert!(!text.contains("auth.rs") && !text.contains("server bug"), "{what}: {text}");
+            if (method, path.as_str()) == ("GET", "/v1/traces") {
+                // The same help with keys as without (it tells nothing about a key): where to send a list query.
+                assert!(text.contains("POST /v1/traces/find"), "{what}: GET /v1/traces: {text}");
+                assert_eq!(headers["allow"], "POST", "{what}");
+            }
         }
     }
     // No route at all: 404 in both.
