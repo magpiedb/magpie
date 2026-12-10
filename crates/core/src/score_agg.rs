@@ -28,7 +28,8 @@ use tantivy::schema::{Field, IndexRecordOption};
 use tantivy::{DocId, DocSet, InvertedIndexReader, SegmentOrdinal, SegmentReader, Term, TERMINATED};
 
 use crate::percentile::rank;
-use crate::query::{attr_key, ords_to_strings, Order, Percentile, Plan};
+use crate::group::attr_key;
+use crate::query::{ords_to_strings, Order, Percentile, Plan};
 use crate::score::ScoreType;
 use crate::span::f;
 use crate::{Error, GroupKey, Result, ScoreFilter, Store, TraceFilter};

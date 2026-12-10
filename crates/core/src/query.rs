@@ -13,10 +13,9 @@ use tantivy::query::{
     AllQuery, BitSetDocSet, BooleanQuery, ConstScorer, EmptyQuery, EnableScoring, Explanation, FastFieldRangeQuery, Occur, PhraseQuery, Query, RangeQuery, Scorer,
     TermQuery, TermSetQuery, Weight,
 };
-use tantivy::schema::{Field, IndexRecordOption, Type, Value as _, ValueBytes};
+use tantivy::schema::{Field, IndexRecordOption, Value as _};
 use tantivy::{BitSet, DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader, TantivyDocument, Term, TERMINATED};
 
-use crate::percentile::{nearest_rank, Sketch};
 use crate::rollup::HOUR_MS;
 use crate::span::{f, Fields, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
 use crate::store::{column_text, testing};
@@ -516,7 +515,7 @@ pub enum StrField {
 }
 
 impl StrField {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             StrField::TraceId => f::TRACE_ID,
             StrField::Kind => f::KIND,
@@ -588,7 +587,7 @@ pub enum Metric {
 
 impl Metric {
     /// The span column.
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Metric::InputTokens => f::INPUT_TOKENS,
             Metric::OutputTokens => f::OUTPUT_TOKENS,
@@ -606,7 +605,7 @@ impl Metric {
     }
 
     /// The saved sums (`rollup::values`, by index) that add up to this sum. `ErrorCount` has a column of its own.
-    fn saved(self) -> &'static [usize] {
+    pub(crate) fn saved(self) -> &'static [usize] {
         match self {
             Metric::InputTokens => &[0],
             Metric::OutputTokens => &[1],
@@ -625,7 +624,7 @@ impl Metric {
 
     /// A span with nothing in the column has the value 0 (a count of tokens), not "no value" (a cost, a time).
     /// The columns of cached and reasoning tokens hold only the counts above 0.
-    fn none_is_zero(self) -> bool {
+    pub(crate) fn none_is_zero(self) -> bool {
         matches!(self, Metric::CacheReadTokens | Metric::CacheWriteTokens | Metric::ReasoningTokens)
     }
 }
@@ -1344,110 +1343,7 @@ impl Store {
     /// and `model` only. Anything else visits every matching span: any other field, a tag, an attribute, a bucket
     /// that is not whole hours, any percentile.
     pub fn aggregate_query(&self, q: &AggregateQuery) -> Result<Vec<GroupRow>> {
-        q.filter.check_depth()?;
-        // One call: its queries (the filter and the edges of its hours) share one budget and fuel (gate 4b, D191).
-        let (_scope, _) = crate::fast::ask_scope(&self.scan.reader);
-        let (filter, metrics) = (&q.filter, &q.metrics);
-        let bad = |m: String| Err(Error::InvalidQuery(m));
-        if matches!(q.group_by, GroupBy::Time { bucket_ms } if bucket_ms <= 0) {
-            return bad("bucket_ms must be > 0".into());
-        }
-        // The key of the groups, and the time buckets when there are two keys.
-        let (time, by) = match (&q.group_by, &q.then_by) {
-            (g, None) => (None, g),
-            (GroupBy::Time { bucket_ms }, Some(t @ (GroupBy::Field(_) | GroupBy::Attribute(_)))) => (Some(*bucket_ms), t),
-            (GroupBy::Time { .. }, Some(t)) => {
-                return bad(format!("thenBy must be a field or an attribute, got {}", serde_json::to_string(t).unwrap_or_default()))
-            }
-            (g, Some(_)) => {
-                let g = serde_json::to_string(g).unwrap_or_default();
-                return bad(format!("thenBy needs a time bucket in groupBy ({{\"time\": {{\"bucketMs\": ..}}}}), got groupBy {g}"));
-            }
-        };
-        let ps = q.percentiles.iter().map(Percentile::p_e4).collect::<Result<Vec<u32>>>()?;
-        // The value columns that the percentiles read (one per `of`), and for each percentile its column.
-        let mut vals: Vec<ValCol> = Vec::new();
-        let mut val_of = Vec::with_capacity(ps.len());
-        for p in &q.percentiles {
-            let metric = p.of.unwrap_or(Metric::DurationMs);
-            if metric == Metric::ErrorCount {
-                return bad("percentile of errorCount: it is a count of spans, not a value of a span".into());
-            }
-            let i = vals.iter().position(|v| v.metric == metric).unwrap_or_else(|| {
-                vals.push(ValCol { metric, exact: false, approx: false });
-                vals.len() - 1
-            });
-            vals[i].exact |= !p.approx;
-            vals[i].approx |= p.approx;
-            val_of.push(i);
-        }
-        if let Some(GroupSort { by, .. }) = q.sort {
-            let (i, n) = match by {
-                GroupSortBy::Count => (0, 1),
-                GroupSortBy::Sum(i) => (i, metrics.len()),
-                GroupSortBy::Percentile(i) => (i, ps.len()),
-            };
-            if i >= n {
-                let by = serde_json::to_string(&by).unwrap_or_default();
-                return bad(format!("sort by {by}: the query has {} metrics and {} percentiles", metrics.len(), ps.len()));
-            }
-        }
-        let (s, ts) = self.both(); // one commit for the rows and the spans of the edges
-        let sum = GroupSum { time, by: by.clone(), metrics: metrics.to_vec(), vals, attributes: self.fields.attributes };
-        // The saved rows hold sums only: a percentile needs every span.
-        let plan = if q.percentiles.is_empty() { rollup_plan(filter, time, by) } else { None };
-        let groups = match plan {
-            None => self.run(&s, &*self.build(filter)?, &sum, true)?,
-            Some(plan) => {
-                let rows = RollupSum { time, by: by.clone(), metrics: metrics.to_vec() };
-                let mut g = self.run(&ts, &*self.rollup_query(filter, plan.hours)?, &rows, true)?;
-                for (from, to) in plan.edges {
-                    let edge = Filter { from: Some(from), to: Some(to), ..filter.clone() };
-                    merge_groups(&mut g, self.run(&s, &*self.build(&edge)?, &sum, true)?);
-                }
-                g
-            }
-        };
-        let done = |acc: Acc| {
-            let mut vs = acc.values.map_or_else(Vec::new, |b| *b); // none: no span of the group has a value
-            let pct = |((p, &e4), &i): ((&Percentile, &u32), &usize)| {
-                let v = vs.get_mut(i)?;
-                if p.approx { v.sketch.percentile(e4) } else { nearest_rank(&mut v.all, e4) }
-            };
-            Done { count: acc.count, sums: acc.sums, percentiles: q.percentiles.iter().zip(&ps).zip(&val_of).map(pct).collect() }
-        };
-        // A sum that does not fit a row is an error, also in a row that `limit` cuts.
-        if let Some(((key, key2), _)) = groups.iter().find(|(_, acc)| acc.sums.iter().any(|&x| x > u64::MAX as u128)) {
-            let key2 = key2.as_ref().map_or(String::new(), |k| format!(", {k:?}"));
-            return bad(format!("a sum in group {key:?}{key2} does not fit in 64 bits"));
-        }
-        let row = |key: GroupKey, key2: Option<GroupKey>, d: Done| {
-            let sums = d.sums.into_iter().map(|x| x as u64).collect(); // they fit: checked above
-            GroupRow { key, key2, count: d.count, sums, percentiles: d.percentiles }
-        };
-        if q.then_by.is_none() {
-            let rows = groups.into_iter().map(|((key, _), acc)| (key, done(acc))).collect();
-            return Ok(top(rows, q.sort, q.limit).into_iter().map(|(key, d)| row(key, None, d)).collect());
-        }
-        // Two keys. A series is one `then_by` value over all buckets: `sort` and `limit` are about the series.
-        // ponytail: sort by an exact percentile copies every kept value once more. Take the rank from one merged list
-        // (or from the sketch) if that memory shows up.
-        let by_percentile = matches!(q.sort, Some(GroupSort { by: GroupSortBy::Percentile(_), .. }));
-        let mut series: HashMap<&GroupKey, Acc> = HashMap::new();
-        for ((_, key2), acc) in &groups {
-            let part = Acc { count: acc.count, sums: acc.sums.clone(), values: if by_percentile { acc.values.clone() } else { None } };
-            series.entry(key2.as_ref().unwrap_or(&GroupKey::All)).or_insert_with(|| Acc::with_sums(metrics.len())).merge(part);
-        }
-        let series = top(series.into_iter().map(|(k, acc)| (k.clone(), done(acc))).collect(), q.sort, q.limit);
-        let place: HashMap<GroupKey, usize> = series.into_iter().enumerate().map(|(i, (k, _))| (k, i)).collect();
-        let mut rows: Vec<(usize, GroupRow)> = Vec::new();
-        for ((key, key2), acc) in groups {
-            if let Some(&i) = key2.as_ref().and_then(|k| place.get(k)) {
-                rows.push((i, row(key, key2, done(acc))));
-            }
-        }
-        rows.sort_by(|a, b| a.1.key.cmp(&b.1.key).then(a.0.cmp(&b.0)));
-        Ok(rows.into_iter().map(|(_, r)| r).collect())
+        crate::group::aggregate(self, q) // group.rs (ANU-53)
     }
 
     /// Filter -> index query.
@@ -1618,7 +1514,7 @@ impl Store {
     /// The saved-sum rows of whole hours `[lo, hi)` that match the kind and model conditions of `fl`
     /// (`sums_answer`). A row has the `kind` and `model` fields of its spans, and every span of a row has that kind
     /// and that model: the filter's own query (without its time range) picks the rows whose spans it matches.
-    fn rollup_query(&self, fl: &Filter, (lo, hi): (i64, i64)) -> Result<Box<dyn Query>> {
+    pub(crate) fn rollup_query(&self, fl: &Filter, (lo, hi): (i64, i64)) -> Result<Box<dyn Query>> {
         let fs = &self.fields;
         let mut must: Vec<Box<dyn Query>> = vec![self.of_type(DOC_ROLLUP)];
         must.extend(fl.kind.as_deref().map(|k| term(fs.kind, k)));
@@ -1709,9 +1605,9 @@ fn all_of(mut must: Vec<Box<dyn Query>>, not: Vec<Box<dyn Query>>, all: Box<dyn 
 
 /// An aggregate that saved sums can answer: whole hours `[lo, hi)` (hour numbers) from the rows, and the rest of
 /// the time range (ms, at most two pieces shorter than an hour) from the spans.
-struct RollupPlan {
-    hours: (i64, i64),
-    edges: Vec<(i64, i64)>,
+pub(crate) struct RollupPlan {
+    pub(crate) hours: (i64, i64),
+    pub(crate) edges: Vec<(i64, i64)>,
 }
 
 /// The saved sums can answer the filter: it has conditions on `kind` and `model` only, also in its `and`, `or` and
@@ -1734,7 +1630,7 @@ fn sums_answer(fl: &Filter, top: bool) -> bool {
 }
 
 /// `time`: the buckets of a query with two keys. `by`: the key of the groups.
-fn rollup_plan(fl: &Filter, time: Option<i64>, by: &GroupBy) -> Option<RollupPlan> {
+pub(crate) fn rollup_plan(fl: &Filter, time: Option<i64>, by: &GroupBy) -> Option<RollupPlan> {
     let other = !sums_answer(fl, true);
     let whole_hours = |bucket_ms: i64| bucket_ms > 0 && bucket_ms % HOUR_MS == 0; // every hour inside one bucket
     let grouping = time.is_none_or(whole_hours)
@@ -2871,435 +2767,3 @@ impl Weight for RootIn {
     }
 }
 
-/// A value column that percentiles read, and what to keep of it.
-#[derive(Clone, Copy)]
-struct ValCol {
-    metric: Metric,
-    /// Keep every value (exact percentiles).
-    exact: bool,
-    /// Keep a sketch of the values (approximate percentiles).
-    approx: bool,
-}
-
-/// Count + exact sums per group, and the values for percentiles.
-struct GroupSum {
-    /// The width of the time buckets of a query with two keys. None: one key.
-    time: Option<i64>,
-    /// The key of the groups: `group_by`, or `then_by` when the query has one.
-    by: GroupBy,
-    metrics: Vec<Metric>,
-    vals: Vec<ValCol>,
-    attributes: Field,
-}
-
-/// What a group collects.
-#[derive(Default)]
-struct Acc {
-    count: u64,
-    sums: Vec<u128>,
-    /// One entry per `GroupSum::vals`. Only when percentiles are asked for, and one pointer wide: a group of a
-    /// sums-only query stays small (group by trace: many groups).
-    #[allow(clippy::box_collection)]
-    values: Option<Box<Vec<Values>>>,
-}
-
-/// The values of one column, of the spans of a group that have one.
-#[derive(Clone, Default)]
-struct Values {
-    /// Every one, if `ValCol::exact`.
-    all: Vec<u64>,
-    /// A sketch, if `ValCol::approx`.
-    sketch: Sketch,
-}
-
-impl Acc {
-    fn with_sums(n: usize) -> Acc {
-        Acc { sums: vec![0; n], ..Default::default() }
-    }
-
-    fn merge(&mut self, o: Acc) {
-        self.count += o.count;
-        self.sums.iter_mut().zip(o.sums).for_each(|(a, b)| *a += b);
-        match (&mut self.values, o.values) {
-            (Some(vs), Some(o)) => vs.iter_mut().zip(*o).for_each(|(v, o)| {
-                v.all.extend(o.all);
-                v.sketch.merge(o.sketch);
-            }),
-            (vs @ None, o) => *vs = o,
-            (Some(_), None) => {}
-        }
-    }
-}
-
-/// A finished group: sums still in 128 bits (the sum of a whole series may not fit a row).
-struct Done {
-    count: u64,
-    sums: Vec<u128>,
-    percentiles: Vec<Option<u64>>,
-}
-
-/// Rows by key, then by `sort` (ties stay in key order; rows with no value last in both orders), cut to `limit`.
-fn top(mut rows: Vec<(GroupKey, Done)>, sort: Option<GroupSort>, limit: Option<usize>) -> Vec<(GroupKey, Done)> {
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
-    if let Some(GroupSort { by, order }) = sort {
-        let v = |d: &Done| match by {
-            GroupSortBy::Count => Some(d.count as u128),
-            GroupSortBy::Sum(i) => Some(d.sums[i]),
-            GroupSortBy::Percentile(i) => d.percentiles[i].map(u128::from),
-        };
-        // stable: ties stay in key order
-        rows.sort_by(|a, b| match (v(&a.1), v(&b.1)) {
-            (Some(x), Some(y)) if order == Order::Desc => y.cmp(&x),
-            (Some(x), Some(y)) => x.cmp(&y),
-            (x, y) => y.is_some().cmp(&x.is_some()), // no value last
-        });
-    }
-    if let Some(n) = limit {
-        rows.truncate(n);
-    }
-    rows
-}
-
-enum SegKey {
-    All,
-    Str(StrColumn),
-    /// The segment has no value for the grouped field.
-    Absent,
-    /// started_at (ms) and the bucket width.
-    Time(Column<i64>, i64),
-    /// The hour number of a saved-sum row and the bucket width (a whole number of hours).
-    Hours(Column<i64>, i64),
-    /// An attribute path. There is no column: the groups are made at the end of the segment, from the list of
-    /// spans of each value of the path (`GroupSumSeg::by_attribute`). `path`: what the terms of those values start
-    /// with (the path and a 0 byte).
-    Attr { inv: Arc<tantivy::InvertedIndexReader>, path: Vec<u8> },
-}
-
-/// The group of a document in its segment: (time bucket, key). A term ordinal, a bucket index as bits, the index of
-/// an attribute value, or None for "no value". With one key the time part is `Some(0)`.
-type Local = (Option<u64>, Option<u64>);
-
-impl SegKey {
-    /// `attributes`: the attributes field of a segment of spans. None: the segment holds saved-sum rows.
-    fn open(seg: &SegmentReader, g: &GroupBy, attributes: Option<Field>) -> tantivy::Result<SegKey> {
-        let ff = seg.fast_fields();
-        Ok(match (g, attributes) {
-            (GroupBy::All, _) => SegKey::All,
-            (GroupBy::Field(sf), _) => ff.str(sf.name())?.map_or(SegKey::Absent, SegKey::Str),
-            (GroupBy::Attribute(path), Some(field)) => SegKey::Attr {
-                inv: seg.inverted_index(field)?,
-                path: Term::from_field_json_path(field, path, true).serialized_value_bytes().to_vec(),
-            },
-            (GroupBy::Attribute(_), None) => SegKey::Absent, // a saved-sum row has no attributes
-            (GroupBy::Time { bucket_ms }, None) => SegKey::Hours(ff.i64(f::RU_HOUR)?, *bucket_ms),
-            (GroupBy::Time { bucket_ms }, Some(_)) => SegKey::Time(ff.i64(f::STARTED_AT)?, *bucket_ms),
-        })
-    }
-
-    /// The time buckets of a query with two keys.
-    fn open_time(seg: &SegmentReader, time: Option<i64>, attributes: Option<Field>) -> tantivy::Result<Option<SegKey>> {
-        time.map(|bucket_ms| SegKey::open(seg, &GroupBy::Time { bucket_ms }, attributes)).transpose()
-    }
-
-    /// The group of a document (the first one, for a field with many values).
-    fn one(&self, doc: DocId) -> Option<u64> {
-        match self {
-            SegKey::All => Some(0),
-            SegKey::Str(c) => c.term_ords(doc).next(),
-            SegKey::Absent | SegKey::Attr { .. } => None,
-            SegKey::Time(c, b) => c.first(doc).map(|t| t.div_euclid(*b) as u64),
-            SegKey::Hours(c, b) => c.first(doc).map(|h| (h as i128 * HOUR_MS as i128).div_euclid(*b as i128) as i64 as u64),
-        }
-    }
-
-    /// Calls `f` with every group of a document: one, or one per value of a field with many values (tags).
-    fn each(&self, doc: DocId, mut f: impl FnMut(Option<u64>)) {
-        let SegKey::Str(c) = self else { return f(self.one(doc)) };
-        let mut ords = c.term_ords(doc);
-        match (ords.next(), ords.next()) {
-            (first, None) => f(first),
-            (first, second) => {
-                // A value given twice on one span counts once.
-                let mut all: Vec<u64> = first.into_iter().chain(second).chain(ords).collect();
-                all.sort_unstable();
-                all.dedup();
-                all.into_iter().for_each(|ord| f(Some(ord)));
-            }
-        }
-    }
-
-    /// The keys of these groups of the segment. `values`: the values of an attribute path, by their index.
-    fn names(&self, mut locals: Vec<Option<u64>>, values: &[GroupKey]) -> HashMap<Option<u64>, GroupKey> {
-        locals.sort_unstable();
-        locals.dedup();
-        let named = |name: &dyn Fn(u64) -> GroupKey| locals.iter().map(|k| (*k, k.map_or(GroupKey::Missing, name))).collect();
-        match self {
-            SegKey::All => named(&|_| GroupKey::All),
-            SegKey::Absent => named(&|_| GroupKey::Missing),
-            // bucket start = index * width; in i128 because it can be below i64::MIN. Clamp: the first bucket.
-            SegKey::Time(_, b) | SegKey::Hours(_, b) => named(&|k| GroupKey::Time((k as i64 as i128 * *b as i128).max(i64::MIN as i128) as i64)),
-            SegKey::Attr { .. } => named(&|k| values[k as usize].clone()),
-            SegKey::Str(col) => {
-                let ords: Vec<u64> = locals.iter().flatten().copied().collect(); // sorted: None comes first
-                let names = ords_to_strings(col, &ords);
-                let mut out: HashMap<Option<u64>, GroupKey> = ords.into_iter().map(Some).zip(names.into_iter().map(GroupKey::Str)).collect();
-                if locals.first() == Some(&None) {
-                    out.insert(None, GroupKey::Missing);
-                }
-                out
-            }
-        }
-    }
-}
-
-/// The groups of a segment under their keys: `time` names the bucket (two keys), `key` the group.
-fn name_groups(time: Option<&SegKey>, key: &SegKey, values: &[GroupKey], acc: HashMap<Local, Acc>) -> Groups {
-    let times = time.map(|t| t.names(acc.keys().map(|k| k.0).collect(), &[]));
-    let keys = key.names(acc.keys().map(|k| k.1).collect(), values);
-    let mut out = Groups::with_capacity(acc.len());
-    for ((t, k), a) in acc {
-        let name = match &times {
-            None => (keys[&k].clone(), None),
-            Some(times) => (times[&t].clone(), Some(keys[&k].clone())),
-        };
-        // two local groups can be one key: never for one segment today, but merging is always right
-        merge_groups(&mut out, [(name, a)]);
-    }
-    out
-}
-
-fn merge_groups(out: &mut Groups, more: impl IntoIterator<Item = ((GroupKey, Option<GroupKey>), Acc)>) {
-    for (k, acc) in more {
-        match out.entry(k) {
-            std::collections::hash_map::Entry::Occupied(mut e) => e.get_mut().merge(acc),
-            std::collections::hash_map::Entry::Vacant(e) => {
-                e.insert(acc);
-            }
-        }
-    }
-}
-
-/// The key of an attribute term: its value bytes (`[type][value]`). None: not a string, a number or a boolean.
-pub(crate) fn attr_key(value: &[u8]) -> Option<GroupKey> {
-    let v = ValueBytes::wrap(value);
-    Some(match Type::from_code(*value.first()?)? {
-        Type::Str => GroupKey::Str(v.as_str()?.to_string()),
-        Type::Bool => GroupKey::Bool(v.as_bool()?),
-        Type::I64 => GroupKey::Num(Num::Int(v.as_i64()?)),
-        Type::U64 => GroupKey::Num(Num::UInt(v.as_u64()?)),
-        Type::F64 => GroupKey::Num(Num::Float(v.as_f64()?)),
-        _ => return None,
-    })
-}
-
-/// A span column that a metric sums.
-enum SumCol {
-    U64(Column<u64>),
-    /// true counts 1
-    Bool(Column<bool>),
-}
-
-/// The sums of the groups of one segment.
-struct SegSums {
-    cols: Vec<SumCol>,
-    /// The value columns, when percentiles are asked for.
-    vals: Vec<(Column<u64>, ValCol)>,
-    acc: HashMap<Local, Acc>,
-}
-
-impl SegSums {
-    /// Adds a span to a group.
-    fn add(&mut self, doc: DocId, group: Local) {
-        let (n, n_vals) = (self.cols.len(), self.vals.len());
-        let e = self.acc.entry(group).or_insert_with(|| Acc::with_sums(n));
-        e.count += 1;
-        for (sum, col) in e.sums.iter_mut().zip(&self.cols) {
-            *sum += match col {
-                SumCol::U64(c) => c.first(doc).unwrap_or(0) as u128,
-                SumCol::Bool(c) => c.first(doc).unwrap_or(false) as u128,
-            };
-        }
-        for (i, (col, keep)) in self.vals.iter().enumerate() {
-            if let Some(v) = col.first(doc).or(keep.metric.none_is_zero().then_some(0)) {
-                let vs = &mut e.values.get_or_insert_with(|| Box::new(vec![Values::default(); n_vals]))[i];
-                if keep.exact {
-                    vs.all.push(v);
-                }
-                if keep.approx {
-                    vs.sketch.add(v);
-                }
-            }
-        }
-    }
-}
-
-struct GroupSumSeg {
-    time: Option<SegKey>,
-    key: SegKey,
-    /// The matching spans, when the key is an attribute: their groups are made in `harvest`.
-    docs: Option<BitSet>,
-    sums: SegSums,
-}
-
-/// (bucket, key) -> what the group collected. The key is None when the query has one key.
-type Groups = HashMap<(GroupKey, Option<GroupKey>), Acc>;
-
-impl Collector for GroupSum {
-    type Fruit = Groups;
-    type Child = GroupSumSeg;
-    fn for_segment(&self, _: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<GroupSumSeg> {
-        let ff = seg.fast_fields();
-        let key = SegKey::open(seg, &self.by, Some(self.attributes))?;
-        let cols = self
-            .metrics
-            .iter()
-            .map(|m| match m {
-                Metric::ErrorCount => Ok(SumCol::Bool(ff.bool(m.name())?)),
-                _ => Ok(SumCol::U64(ff.u64(m.name())?)),
-            })
-            .collect::<tantivy::Result<Vec<_>>>()?;
-        let vals = self.vals.iter().map(|v| Ok((ff.u64(v.metric.name())?, *v))).collect::<tantivy::Result<Vec<_>>>()?;
-        Ok(GroupSumSeg {
-            time: SegKey::open_time(seg, self.time, Some(self.attributes))?,
-            docs: matches!(key, SegKey::Attr { .. }).then(|| BitSet::with_max_value(seg.max_doc())),
-            key,
-            sums: SegSums { cols, vals, acc: HashMap::new() },
-        })
-    }
-    fn requires_scoring(&self) -> bool {
-        false
-    }
-    fn merge_fruits(&self, fruits: Vec<tantivy::Result<Groups>>) -> tantivy::Result<Groups> {
-        let mut out = Groups::new();
-        for fr in fruits {
-            merge_groups(&mut out, fr?);
-        }
-        Ok(out)
-    }
-}
-
-/// Count and sums per group over saved-sum rows (rollup.rs): the same answer as `GroupSum` over their spans.
-struct RollupSum {
-    time: Option<i64>,
-    by: GroupBy,
-    metrics: Vec<Metric>,
-}
-
-struct RollupSumSeg {
-    time: Option<SegKey>,
-    key: SegKey,
-    count: Column<u64>,
-    errors: Column<u64>,
-    /// (low, high) 64 bits of the saved sums (`rollup::values`).
-    sums: Vec<(Column<u64>, Column<u64>)>,
-    metrics: Vec<Metric>,
-    acc: HashMap<Local, Acc>,
-}
-
-impl Collector for RollupSum {
-    type Fruit = Groups;
-    type Child = RollupSumSeg;
-    fn for_segment(&self, _: SegmentOrdinal, seg: &SegmentReader) -> tantivy::Result<RollupSumSeg> {
-        let ff = seg.fast_fields();
-        let sums = crate::rollup::sum_cols(seg)?;
-        Ok(RollupSumSeg {
-            time: SegKey::open_time(seg, self.time, None)?,
-            key: SegKey::open(seg, &self.by, None)?,
-            count: ff.u64(f::RU_COUNT)?,
-            errors: ff.u64(f::RU_ERRORS)?,
-            sums,
-            metrics: self.metrics.clone(),
-            acc: HashMap::new(),
-        })
-    }
-    fn requires_scoring(&self) -> bool {
-        false
-    }
-    fn merge_fruits(&self, fruits: Vec<Groups>) -> tantivy::Result<Groups> {
-        let mut out = Groups::new();
-        fruits.into_iter().for_each(|fr| merge_groups(&mut out, fr));
-        Ok(out)
-    }
-}
-
-impl SegmentCollector for RollupSumSeg {
-    type Fruit = Groups;
-    fn collect(&mut self, doc: DocId, _: Relevance) {
-        let sum = |i: usize| -> u128 {
-            let (lo, hi) = &self.sums[i];
-            (hi.first(doc).unwrap_or(0) as u128) << 64 | lo.first(doc).unwrap_or(0) as u128
-        };
-        let vals: Vec<u128> = self
-            .metrics
-            .iter()
-            .map(|m| match m {
-                Metric::ErrorCount => self.errors.first(doc).unwrap_or(0) as u128,
-                m => m.saved().iter().map(|&i| sum(i)).sum(),
-            })
-            .collect();
-        let count = self.count.first(doc).unwrap_or(0);
-        let group = (self.time.as_ref().map_or(Some(0), |t| t.one(doc)), self.key.one(doc));
-        let e = self.acc.entry(group).or_insert_with(|| Acc::with_sums(vals.len()));
-        e.count += count;
-        e.sums.iter_mut().zip(vals).for_each(|(a, b)| *a += b);
-    }
-    fn harvest(self) -> Groups {
-        name_groups(self.time.as_ref(), &self.key, &[], self.acc)
-    }
-}
-
-impl GroupSumSeg {
-    /// The groups of the matching spans `docs` by the values of an attribute path. One term per value: its list
-    /// of spans gives the group of each matching span in it. A span in no list has no value.
-    fn by_attribute(&mut self, docs: BitSet) -> tantivy::Result<Vec<GroupKey>> {
-        let SegKey::Attr { inv, path } = &self.key else { return Ok(vec![]) };
-        let time = |doc: DocId| self.time.as_ref().map_or(Some(0), |t| t.one(doc));
-        let mut values = Vec::new();
-        let mut rest = docs.clone();
-        if docs.len() > 0 {
-            // The terms of the path: `[path]\0[type][value]`. A longer path goes on with the byte 1 in place of the 0.
-            let mut end = path.clone();
-            *end.last_mut().expect("a path ends with a 0 byte") = 1;
-            let mut terms = inv.terms().range().ge(path).lt(&end).into_stream()?;
-            while terms.advance() {
-                let Some(key) = attr_key(&terms.key()[path.len()..]) else { continue };
-                let mut spans = inv.read_postings_from_terminfo(terms.value(), IndexRecordOption::Basic)?;
-                let mut doc = spans.doc();
-                while doc != TERMINATED {
-                    if docs.contains(doc) {
-                        rest.remove(doc);
-                        self.sums.add(doc, (time(doc), Some(values.len() as u64)));
-                    }
-                    doc = spans.advance();
-                }
-                values.push(key);
-            }
-        }
-        let mut rest = BitSetDocSet::from(rest);
-        while rest.doc() != TERMINATED {
-            self.sums.add(rest.doc(), (time(rest.doc()), None));
-            rest.advance();
-        }
-        Ok(values)
-    }
-}
-
-impl SegmentCollector for GroupSumSeg {
-    type Fruit = tantivy::Result<Groups>;
-    fn collect(&mut self, doc: DocId, _: Relevance) {
-        if let Some(docs) = &mut self.docs {
-            docs.insert(doc);
-            return;
-        }
-        let time = self.time.as_ref().map_or(Some(0), |t| t.one(doc));
-        let sums = &mut self.sums;
-        self.key.each(doc, |k| sums.add(doc, (time, k)));
-    }
-    fn harvest(mut self) -> tantivy::Result<Groups> {
-        let values = match self.docs.take() {
-            Some(docs) => self.by_attribute(docs)?,
-            None => vec![],
-        };
-        Ok(name_groups(self.time.as_ref(), &self.key, &values, self.sums.acc))
-    }
-}

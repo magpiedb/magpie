@@ -707,6 +707,9 @@ const SCORE_DELETE_IDS: usize = 50_000;
 /// For tests only.
 #[doc(hidden)]
 pub mod testing {
+    /// How `aggregate_query` grouped in this process (group.rs, ANU-53): segments that grouped by a table of term
+    /// ordinals, and merges of all groups cut into parts on the search threads.
+    pub use crate::group::{ORDS_TABLES, PARALLEL_MERGES};
     /// What the cache of the packed `.idx` and `.pos` files of a store did (packed.rs).
     pub use crate::packed::Counts as PackedCounts;
     /// The cache of one store, in bytes.
