@@ -1,5 +1,5 @@
 //! `magpie-server demo` (ANU-95): sample agent runs in a store of their own, made here in code, so a new user sees
-//! the viewer full in the first minute. Also the default store folders of the server (D-anu95-2).
+//! the viewer full in the first minute. Also the default store folders of the server (D374).
 //!
 //! The text of every sample is made up for this file: no line of a real data set (root `AGENTS.md`). The samples
 //! are the same in every run (no randomness but a fixed seed), with times that end now: the trace ids, the span

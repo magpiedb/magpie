@@ -721,7 +721,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
     Ok(a)
 }
 
-/// `--dir` left out (D-anu95-2): the store in the data folder of the user (`demo::default_store`), or for the demo its
+/// `--dir` left out (D374): the store in the data folder of the user (`demo::default_store`), or for the demo its
 /// own folder next to it. Not with `--s3`: the local copy of a bucket's store is named on purpose.
 fn default_dir(a: &Args, demo: bool) -> Result<PathBuf, String> {
     if a.s3.is_some() {

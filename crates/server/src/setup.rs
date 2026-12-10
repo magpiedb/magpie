@@ -260,6 +260,8 @@ const ANTHROPIC_JS: Recipe = Recipe {
     docs: Some("https://github.com/Arize-ai/openinference/tree/main/js/packages/openinference-instrumentation-anthropic"),
 };
 
+const NEXT_JS_NOTE: &str = "Not tested with Next.js: the code was tested in a plain Node.js app started with `node --import`.";
+
 /// The model SDKs: a setup for an app with no agent framework. With a framework of its language, the framework's
 /// setup traces the model calls already, and these are left out.
 const SDKS: [&Recipe; 4] = [&OPENAI_PY, &ANTHROPIC_PY, &OPENAI_JS, &ANTHROPIC_JS];
@@ -492,6 +494,9 @@ pub fn run(o: &Options) -> Result<Report, String> {
 
     let mut setups = Vec::new();
     let is_sdk = |id: &str| SDKS.iter().any(|r| r.id == id);
+    // A Next.js app (review of ANU-96): the SDK setups of JavaScript start the app with `node --import`, which Next.js
+    // does not use.
+    let next_js = matches!(read(&dir, "package.json"), Some(Ok(t)) if package_json(&t).is_ok_and(|p| p.iter().any(|(n, _)| n == "next")));
     for r in RECIPES {
         if frameworks.iter().any(|f| f.framework == r.id) && !is_sdk(r.id) {
             setups.push(setup(r, r.language, o));
@@ -505,7 +510,13 @@ pub fn run(o: &Options) -> Result<Report, String> {
         if framed.contains(&r.language) {
             covered.push(f.package.clone());
         } else {
-            setups.push(setup(r, r.language, o));
+            let mut s = setup(r, r.language, o);
+            if r.language == "javascript" && next_js {
+                s.tested = false;
+                s.tested_note = NEXT_JS_NOTE;
+                s.notes.insert(0, "This is a Next.js app: Next.js has no start file for `node --import`. It loads OpenTelemetry through an `instrumentation.ts` file with a `register()` function (https://nextjs.org/docs/app/guides/open-telemetry): put the code below in it. Not tested with Next.js.".into());
+            }
+            setups.push(s);
         }
     }
     // A language with no known framework: the plain OpenTelemetry setup, once.

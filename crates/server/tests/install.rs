@@ -1,7 +1,7 @@
 //! `scripts/install.sh` (ANU-95) against a release made here: a folder in the layout of GitHub Releases
 //! (`v<version>/magpie-server-<version>-<system>.tar.gz` and `SHA256SUMS`), read over `file://`. The program in the
 //! archives is a small shell script that answers `--version` (and `demo --help`, like a release with the demo).
-//! The download from GitHub itself is not run here (no network in the tests): `docs/FINDINGS.md`, F-anu95.
+//! The download from GitHub itself is not run here (no network in the tests): `docs/FINDINGS.md`, F112.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

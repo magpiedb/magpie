@@ -165,6 +165,14 @@ fn an_app_that_calls_a_model_sdk_gets_the_setup_of_its_sdk() {
     let r = setup(&[("package.json", r#"{"dependencies": {"@anthropic-ai/sdk": "^1.0.0"}}"#)], &[]);
     assert_eq!(ids(&r), ["anthropic-js"]);
 
+    // A Next.js app has no start file for `node --import`: Next.js loads OpenTelemetry through `instrumentation.ts`.
+    // The setup says so and is not called tested (review of ANU-96).
+    let r = setup(&[("package.json", r#"{"dependencies": {"next": "16.0.0", "openai": "^7.0.0"}}"#)], &[]);
+    assert_eq!(ids(&r), ["openai-js"]);
+    let s = &r["setups"][0];
+    assert_eq!(s["tested"], false, "{s:#}");
+    assert!(s["notes"].to_string().contains("Next.js") && s["notes"].to_string().contains("instrumentation.ts"), "{s:#}");
+
     // Both SDKs in one app: both setups (each traces its own calls), and no note to pick one.
     let r = setup(&[("requirements.txt", "openai\nanthropic\n")], &[]);
     assert_eq!(ids(&r), ["openai-python", "anthropic-python"]);

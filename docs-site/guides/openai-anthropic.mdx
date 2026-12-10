@@ -85,7 +85,9 @@ Put the start file of your app in place of `app.py` or `app.js`. Then run the ap
 curl -s localhost:4318/v1/traces/find -d '{"anySpan": [{"text": {"words": "refund"}}], "previewChars": 60}'
 ```
 
-`magpie-server setup` in the folder of the app finds the SDK in `requirements.txt`, `pyproject.toml` or `package.json`, and prints the lines of its tab.
+Not in 0.1.0, it comes with the next release: `magpie-server setup` in the folder of the app finds the SDK in `requirements.txt`, `pyproject.toml` or `package.json`, and prints the lines of its tab. In 0.1.0 it prints the plain setup; use the tabs above.
+
+A Next.js app has no start file for `node --import`: Next.js loads OpenTelemetry through an `instrumentation.ts` file ([Next.js docs](https://nextjs.org/docs/app/guides/open-telemetry)). The code above was not tested with Next.js.
 
 ## What is stored
 
