@@ -205,26 +205,26 @@ struct Spans<T> {
 type Reply<T> = Result<Json<T>, ApiError>;
 
 async fn search(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
-    let q: SearchQuery = input::read(&body, Shape::Spans, EX_SEARCH)?;
+    let q: SearchQuery = input::read(&body, Shape::Spans, EX_SEARCH, srv.caps.items)?;
     check_limit(q.limit)?;
     readable::<SpanList>(srv.query(tenant(&h)?, move |s| s.search_query(&q)).await??)
 }
 
 async fn count(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
-    let filter = input::read::<CountIn>(&body, Shape::Spans, EX_COUNT)?.filter.unwrap_or_default();
+    let filter = input::read::<CountIn>(&body, Shape::Spans, EX_COUNT, srv.caps.items)?.filter.unwrap_or_default();
     let n = srv.query(tenant(&h)?, move |s| s.count(&filter)).await??;
     Ok(Json(serde_json::json!({ "count": n })))
 }
 
 async fn find_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
-    let q: TraceQuery = input::read(&body, Shape::Traces, EX_FIND)?;
+    let q: TraceQuery = input::read(&body, Shape::Traces, EX_FIND, srv.caps.items)?;
     check_limit(q.limit)?;
     readable::<TraceList>(srv.query(tenant(&h)?, move |s| s.find_traces(&q)).await??)
 }
 
 /// The numbers of the viewer's summary strip for the traces of a query (`crate::stats`).
 async fn trace_stats(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<crate::stats::Stats> {
-    let crate::stats::StatsIn { query, bars } = input::read(&body, Shape::Plain, EX_STATS)?;
+    let crate::stats::StatsIn { query, bars } = input::read(&body, Shape::Plain, EX_STATS, srv.caps.items)?;
     let bars = bars.unwrap_or(crate::stats::DEFAULT_BARS);
     if !(crate::stats::MIN_BARS..=crate::stats::MAX_BARS).contains(&bars) {
         return Err(bad(format!("bars must be from {} to {}", crate::stats::MIN_BARS, crate::stats::MAX_BARS)));
@@ -234,7 +234,7 @@ async fn trace_stats(State(srv): State<Server>, h: HeaderMap, Text(body): Text) 
 }
 
 async fn find_sessions(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
-    let q: SessionQuery = input::read(&body, Shape::Sessions, EX_SESSIONS)?;
+    let q: SessionQuery = input::read(&body, Shape::Sessions, EX_SESSIONS, srv.caps.items)?;
     check_limit(q.limit)?;
     readable::<SessionList>(srv.query(tenant(&h)?, move |s| s.find_sessions(&q)).await??)
 }
@@ -245,7 +245,7 @@ async fn get_session(State(srv): State<Server>, h: HeaderMap, Path(id): Path<Str
 }
 
 async fn aggregate(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
-    let q: AggregateQuery = input::read(&body, Shape::Spans, EX_AGGREGATE)?;
+    let q: AggregateQuery = input::read(&body, Shape::Spans, EX_AGGREGATE, srv.caps.items)?;
     let rows = srv.query(tenant(&h)?, move |s| s.aggregate_query(&q)).await??;
     Ok(Json(serde_json::json!({ "rows": rows })))
 }
@@ -271,7 +271,7 @@ async fn get_session_scores(State(srv): State<Server>, h: HeaderMap, Path(id): P
 
 /// Sums of the scores with one name: count, average, percentiles and counts per label, per group.
 async fn aggregate_scores(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {
-    let q: ScoreAggregateQuery = input::read(&body, Shape::Plain, EX_SCORES)?;
+    let q: ScoreAggregateQuery = input::read(&body, Shape::Plain, EX_SCORES, srv.caps.items)?;
     let rows = srv.query(tenant(&h)?, move |s| s.aggregate_scores(&q)).await??;
     Ok(Json(serde_json::json!({ "rows": rows })))
 }
@@ -296,12 +296,12 @@ async fn get_span(State(srv): State<Server>, h: HeaderMap, Path((id, span_id)): 
 }
 
 async fn export(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Result<Response, ApiError> {
-    let q: ExportQuery = input::read(&body, Shape::Spans, EX_EXPORT)?;
+    let q: ExportQuery = input::read(&body, Shape::Spans, EX_EXPORT, srv.caps.items)?;
     Ok(json_lines(srv.query(tenant(&h)?, move |s| s.export(&q)).await??))
 }
 
 async fn export_scores(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Result<Response, ApiError> {
-    let q: ScoreExportQuery = input::read(&body, Shape::Plain, EX_EXPORT_SCORES)?;
+    let q: ScoreExportQuery = input::read(&body, Shape::Plain, EX_EXPORT_SCORES, srv.caps.items)?;
     Ok(json_lines(srv.query(tenant(&h)?, move |s| s.export_scores(&q)).await??))
 }
 

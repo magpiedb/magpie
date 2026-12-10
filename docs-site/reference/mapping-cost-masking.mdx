@@ -155,7 +155,7 @@ An agent or workflow span that sends `gen_ai.usage.cost` repeats the sum of the 
 
 ### Old spans
 
-A span that was stored with tokens and no cost keeps no cost: a cost is computed only when a span is written. To price old spans, export them and import them again into a new store with the server's table. Not in 0.1.0, it comes with the next release: `magpie-server import` prices them as live ingest does (in 0.1.0 an import computes no cost). [Backup and import](/operations/backup-import).
+A span that was stored with tokens and no cost keeps no cost: a cost is computed only when a span is written. To price old spans, export them and import them again into a new store with the server's table. Not in 0.1.0, it comes with the next release: `magpie-server import` prices them as live ingest does (in 0.1.0 an import computes a cost only with `--prices`). [Backup and import](/operations/backup-import).
 
 ## Masking
 

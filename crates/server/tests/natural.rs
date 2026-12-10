@@ -174,3 +174,26 @@ async fn answers_have_iso_times_and_dollars_next_to_the_raw_numbers() {
     assert!(session["traces"][0]["startedAtIso"].is_string() && session["session"]["startedAtIso"].is_string(), "{session}");
     s.close();
 }
+
+/// The short forms keep the limit of 10,000 parts of a text (D271): `"text": "..."` and `q` become a `words` text,
+/// which is counted after that (the review of 2026-12-10: before, they passed the limit).
+#[tokio::test]
+async fn the_short_forms_keep_the_word_limit() {
+    let s = Sample::new("words");
+    let many = vec!["w"; 10_001].join(" ");
+    for (path, body) in [
+        ("/v1/count", format!(r#"{{"filter": {{"text": "{many}"}}}}"#)),
+        ("/v1/count", format!(r#"{{"text": "{many}"}}"#)),
+        ("/v1/count", format!(r#"{{"q": "{many}"}}"#)),
+        ("/v1/traces/find", format!(r#"{{"q": "{many}"}}"#)),
+        ("/v1/search", format!(r#"{{"filter": {{"text": "{many}"}}}}"#)),
+    ] {
+        let (status, _, v) = s.call("POST", path, Some(&body)).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path} {}: {v}", &body[..40]);
+        assert!(v.to_string().contains("LIST_TOO_LONG"), "{path}: {v}");
+    }
+    // 10,000 parts are fine.
+    let ok = vec!["w"; 10_000].join(" ");
+    s.ok("/v1/count", &format!(r#"{{"q": "{ok}"}}"#)).await;
+    s.close();
+}

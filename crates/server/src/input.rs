@@ -52,11 +52,13 @@ pub(crate) fn now_ms() -> i64 {
 }
 
 /// A request body -> a request. An empty body is `{}`. `example`: a body of this route, for the message of a 400.
-pub(crate) fn read<T: DeserializeOwned + Send>(body: &[u8], shape: Shape, example: &str) -> Result<T, ApiError> {
-    read_at(body, shape, example, now_ms())
+/// `max_items`: the longest list of a body (D271, `Caps::items`); the body as sent was counted when it was read
+/// (`api::Text`), the body made here from a short form (`"text": "..."`, `q`) is counted again.
+pub(crate) fn read<T: DeserializeOwned + Send>(body: &[u8], shape: Shape, example: &str, max_items: u64) -> Result<T, ApiError> {
+    read_at(body, shape, example, now_ms(), max_items)
 }
 
-pub(crate) fn read_at<T: DeserializeOwned + Send>(body: &[u8], shape: Shape, example: &str, now: i64) -> Result<T, ApiError> {
+pub(crate) fn read_at<T: DeserializeOwned + Send>(body: &[u8], shape: Shape, example: &str, now: i64, max_items: u64) -> Result<T, ApiError> {
     let body: &[u8] = if body.iter().all(u8::is_ascii_whitespace) { b"{}" } else { body };
     let first = match magpiedb::internals::read_json::<T>(body) {
         Ok(v) => return Ok(v),
@@ -78,6 +80,11 @@ pub(crate) fn read_at<T: DeserializeOwned + Send>(body: &[u8], shape: Shape, exa
         return Err(as_it_is());
     }
     let text = serde_json::to_vec(&v).map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    // A short text is a `words` text now: its parts count against the limit as if it had been sent so.
+    let items = crate::budget::json(&text, 0).items;
+    if items > max_items {
+        return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE, crate::genai::list_too_long(items, max_items)));
+    }
     // The place of an error is in the text made here, not in the body that was sent: left out.
     magpiedb::internals::read_json::<T>(&text).map_err(|e| bad(&e, example, false))
 }
@@ -658,8 +665,8 @@ mod tests {
     fn a_body_a_person_writes_reads_as_the_engine_reads_it() {
         let read = |body: &str, shape: Shape| -> Result<Value, String> {
             match shape {
-                Shape::Traces => read_at::<TraceQuery>(body.as_bytes(), shape, "{}", NOW).map(|q| serde_json::to_value(q).unwrap()),
-                _ => read_at::<SearchQuery>(body.as_bytes(), shape, "{}", NOW).map(|q| serde_json::to_value(q).unwrap()),
+                Shape::Traces => read_at::<TraceQuery>(body.as_bytes(), shape, "{}", NOW, u64::MAX).map(|q| serde_json::to_value(q).unwrap()),
+                _ => read_at::<SearchQuery>(body.as_bytes(), shape, "{}", NOW, u64::MAX).map(|q| serde_json::to_value(q).unwrap()),
             }
             .map_err(|e| e.1)
         };
