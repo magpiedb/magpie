@@ -393,11 +393,45 @@ class ScoreFilter(_ScoreFilterRequired, _ScoreFilterOptional):
     on one of its spans; a score on a session is no score of a trace). In `aggregate_scores`: on the scores that are
     summed."""
 
+#: A field of `Step` `same`.
+SameField = Literal["name", "kind", "model", "userId", "sessionId", "service", "environment"]
+
+#: One step of a step search (`TraceQuery` `steps`). A plain step (no `count`, no `none`) takes one span; two plain
+#: steps never take the same span. A step with none of `after`, `before`, `childOf`, `parentOf`, `descendantOf`,
+#: `ancestorOf` comes after the last plain step above it (if there is one); a step that names a relation has only the
+#: relations it names. A relation names a plain step above it, by its `as`, and joins two different spans.
+#: `as`: a name of the step. `span`: the conditions on the span, as an entry of `anySpan` (default: any span).
+#: `after` / `before`: the span starts at or after / at or before the start of the span of that step (two spans with
+#: one start are each after the other). `childOf`: that step's span is the parent; `parentOf`: the other way;
+#: `descendantOf`: the span is inside that step's span (its parent, the parent of its parent, ...); `ancestorOf`:
+#: the other way. `same`: these fields have a value, the same as in the span of each step that this step names.
+#: `count`: the number of different spans (span ids) that meet this step and its relations is in this range; such a
+#: step takes no one span, and no step may name it. `none`: no span meets this step (`count` `{"max": 0}`).
+#: `{"steps": [{"span": {"text": {"words": "refund"}}}, {"span": {"kind": "tool_call", "hasError": True}}]}`: the
+#: word refund, then a failed tool call.
+Step = TypedDict(
+    "Step",
+    {
+        "as": Optional[str],
+        "span": Optional[Filter],
+        "after": Optional[str],
+        "before": Optional[str],
+        "childOf": Optional[str],
+        "parentOf": Optional[str],
+        "descendantOf": Optional[str],
+        "ancestorOf": Optional[str],
+        "same": Optional[List[SameField]],
+        "count": Optional[NumRange],
+        "none": Optional[bool],
+    },
+    total=False,
+)
+
 class TraceQuery(TypedDict, total=False):
     """Traces that match `filter`, whose root span matches `root`, that have at least one matching span for each
     `anySpan` entry, and at least one matching score for each `anyScore` entry. Different entries may match different
     spans. `root`, `anySpan` and `anyScore` mean the same as in `TraceFilter`; here they are for the query with no
-    `or` and no `not`."""
+    `or` and no `not`. `steps` must hold too."""
 
     filter: Optional[TraceFilter]
     #: The root span of the trace meets these conditions. The root is `TraceRef.rootSpanId`: the earliest span with no
@@ -406,6 +440,11 @@ class TraceQuery(TypedDict, total=False):
     root: Optional[Filter]
     anySpan: Optional[List[Filter]]
     anyScore: Optional[List[ScoreFilter]]
+    #: Step search: spans of the trace that meet these steps, in order, in the tree, in counts, and steps that must
+    #: not happen. At most 16 steps. Only here, not in `TraceFilter`. A query that would check more than 50,000
+    #: traces, read more than 200,000 spans of the steps or 200,000 parents, or do more than 20,000,000 steps of work
+    #: is an error that says how to narrow it.
+    steps: Optional[List[Step]]
     #: By trace start; ties by trace id ascending.
     sort: Optional[Sort]
     #: 0 = only the count. Default 50.
@@ -453,6 +492,9 @@ class TraceRef(_TraceRefRequired, total=False):
     #: Time to first token of the trace: milliseconds from its start to the earliest first token of any of its spans
     #: (the start of that span plus its `timeToFirstTokenMs`). Left out when no span has one.
     timeToFirstTokenMs: int
+    #: Only when the query has `steps`: for each step, the span ids of the match (the earliest). A plain step gives
+    #: one span, a `count` step the spans it counted (by start), a `none` step none.
+    stepSpans: List[List[str]]
 
 class TraceList(TypedDict):
     #: All matching traces, not only the returned ones (and not only those after the cursor).

@@ -44,7 +44,7 @@ The examples on the task pages fit in a `main` that returns `Result<(), Box<dyn 
 Every method takes `&self`, except `close`. `Result<T>` is `Result<T, magpiedb::Error>`.
 
 <Warning>
-`..Default::default()` gives `limit: 0` in `SearchQuery`, `TraceQuery` and `SessionQuery`: no rows. Set `limit`, for example to `magpiedb::DEFAULT_LIMIT` (50).
+In 0.1.0, `..Default::default()` gives `limit: 0` in `SearchQuery`, `TraceQuery` and `SessionQuery`: no rows. Set `limit`, for example to `magpiedb::DEFAULT_LIMIT` (50). Not in 0.1.0, it comes with the next release: the default is `limit: 50`, the same as in JSON.
 </Warning>
 
 ## Open and close

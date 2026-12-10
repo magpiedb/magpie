@@ -358,11 +358,51 @@ export interface ScoreFilter {
   to?: number | null
 }
 
+/** A field of `Step.same`. */
+export type SameField = 'name' | 'kind' | 'model' | 'userId' | 'sessionId' | 'service' | 'environment'
+
+/**
+ * One step of a step search (`TraceQuery.steps`). A plain step (no `count`, no `none`) takes one span; two plain
+ * steps never take the same span. A step with none of `after`, `before`, `childOf`, `parentOf`, `descendantOf`,
+ * `ancestorOf` comes after the last plain step above it (if there is one); a step that names a relation has only
+ * the relations it names. A relation names a plain step above it, by its `as`, and joins two different spans.
+ *
+ * `{ steps: [{ span: { text: { words: 'refund' } } }, { span: { kind: 'tool_call', hasError: true } }] }`: the word
+ * refund, then a failed tool call.
+ */
+export interface Step {
+  /** A name of the step, for the relations of the steps below it. */
+  as?: string | null
+  /** The conditions on the span, as an entry of `anySpan`. Default: any span. */
+  span?: Filter | null
+  /** The span starts at or after the start of the span of this step. Two spans with one start are each after the other. */
+  after?: string | null
+  /** The span starts at or before the start of the span of this step. */
+  before?: string | null
+  /** The span of this step is the parent of the span. */
+  childOf?: string | null
+  /** The span is the parent of the span of this step. */
+  parentOf?: string | null
+  /** The span is inside the span of this step: its parent, the parent of its parent, and so on. */
+  descendantOf?: string | null
+  /** The span of this step is inside the span. */
+  ancestorOf?: string | null
+  /** These fields have a value, the same as in the span of each step that this step names. */
+  same?: SameField[] | null
+  /**
+   * The number of different spans (span ids) that meet this step and its relations is in this range. Such a step
+   * takes no one span, and no step may name it.
+   */
+  count?: NumRange | null
+  /** No span meets this step: `count: { max: 0 }`. */
+  none?: boolean | null
+}
+
 /**
  * Traces that match `filter`, whose root span matches `root`, that have at least one matching span for each
  * `anySpan` entry, and at least one matching score for each `anyScore` entry. Different entries may match different
  * spans. `root`, `anySpan` and `anyScore` mean the same as in `TraceFilter`; here they are for the query with no
- * `or` and no `not`.
+ * `or` and no `not`. `steps` must hold too.
  */
 export interface TraceQuery {
   filter?: TraceFilter | null
@@ -374,6 +414,13 @@ export interface TraceQuery {
   root?: Filter | null
   anySpan?: Filter[] | null
   anyScore?: ScoreFilter[] | null
+  /**
+   * Step search: spans of the trace that meet these steps, in order, in the tree, in counts, and steps that must not
+   * happen. At most 16 steps. Only here, not in `TraceFilter`. A query that would check more than 50,000 traces, read
+   * more than 200,000 spans of the steps or 200,000 parents, or do more than 20,000,000 steps of work is an error
+   * that says how to narrow it.
+   */
+  steps?: Step[] | null
   /** By trace start; ties by trace id ascending. */
   sort?: Sort | null
   /** 0 = only the count. Default 50. */
@@ -425,6 +472,11 @@ export interface TraceRef {
   /** Only when the query has `previewChars`. */
   inputPreview?: string
   outputPreview?: string
+  /**
+   * Only when the query has `steps`: for each step, the span ids of the match (the earliest). A plain step gives one
+   * span, a `count` step the spans it counted (by start), a `none` step none.
+   */
+  stepSpans?: string[][]
 }
 
 export interface TraceList {

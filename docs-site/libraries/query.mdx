@@ -204,7 +204,7 @@ With `previewChars: 80` (Rust: `preview_chars: Some(80)`), each row also has `in
 | `sort` | `'newest'`; or `'oldest'` |
 
 <Warning>
-In Rust, `..Default::default()` gives `limit: 0` in `SearchQuery`, `TraceQuery` and `SessionQuery`: no rows. Set `limit`, for example to `magpiedb::DEFAULT_LIMIT` (50).
+In Rust 0.1.0, `..Default::default()` gives `limit: 0` in `SearchQuery`, `TraceQuery` and `SessionQuery`: no rows. Set `limit`, for example to `magpiedb::DEFAULT_LIMIT` (50). Not in 0.1.0, it comes with the next release: the default is `limit: 50`, the same as in JSON.
 </Warning>
 
 <Columns cols={2}>

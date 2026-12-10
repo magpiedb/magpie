@@ -8176,3 +8176,25 @@ A first version of the test (phases 1 to 5, the default body limit) failed 3 run
 A planted fault (the Python app with no `opentelemetry-instrument`, the JavaScript app with no `--import`) made both cases fail with 0 traces.
 
 **Limits.** Fake APIs, one Mac, Python 3.13, Node 24. Not tested: streaming answers, both SDKs in one app, TypeScript with `tsx` or `ts-node`, bundlers, Next.js, and the frameworks Pydantic AI, LiteLLM, CrewAI, Google ADK, LangChain.js and the OpenAI Agents SDK for JavaScript (no docs for them here). The runner is not in CI: it needs `pip` and `npm` installs from the network.
+## F-anu109. Step search: steps in order, in the tree, a number of times, and steps that never came (ANU-109); the Rust `Default` of the list queries (ANU-93)
+
+**Status: BUILT and TESTED (answers), speed NOT MEASURED.** Date: 2026-12-10. Branch `t3/step-search`. Decisions D-anu109-1 to D-anu109-8 (`docs/PLAN.md`). Code: `crates/core/src/steps.rs`; user page: `docs-site/queries/steps.mdx`.
+
+**In plain words.** A trace query can now ask for a story: "the user said refund, then a tool call failed", "a failed tool call inside the step named plan", "the tool search ran 3 or more times", "a tool failed and no retry came after it". Every step takes the full span filter. The answer says, for each trace, which spans met each step (`stepSpans`).
+
+```json
+{"steps": [{"as": "fail", "span": {"kind": "tool_call", "hasError": true}}, {"span": {"kind": "tool_call"}, "after": "fail", "same": ["name"], "none": true}]}
+```
+
+**Tests** (`cargo test --release -p magpiedb --test steps`):
+
+- 9 tests of one question each, with the traces that must match and the traces that must NOT (wrong order, a sibling and not a child, one call too few, a retry that does come, a deleted trace, a late span, a span written twice), and the errors of wrong steps and of each bound (`bounds_give_an_error`, with small bounds).
+- The model test `model_random_small_traces`: 24 seeds, 6 random traces per store, 1,440 random step queries, compared with a reference that tries every choice of spans (brute force). 709 of the 1,440 queries had a match. The steps of the queries: 1,829 with an order relation, 457 with a tree relation, 602 `none`, 704 `count` (the line `steps model:` of `cargo test --release -p magpiedb --test steps -- --nocapture`; the seeds are fixed, so a run gives the same counts).
+- `testdata/query-examples.json`: 13 new cases (11 answers worked out by hand, 1 write, 1 error), run by the server, Node and Python tests. The 5 cases on the sample data are the examples of the docs page.
+- ANU-93: `tests/defaults.rs` failed before the fix (`left: 0, right: 50`: `..Default::default()` gave `limit: 0`) and passes after.
+
+**Planted bugs** (`results/anu109/plant.py`, `results/planted-bugs-anu109.jsonl`, on `c7189efd`): 14 bugs, each one edit of `steps.rs`, **all caught**, and the file unchanged (the control) passes. The model test caught all 14; the one-question tests caught 8 of them. The 6 that only the model test caught: two plain steps on one span, the memo that forgets a blocked row, `same` true for two missing values, rows ordered without the span id, `before` that drops one start, and the parents of only the first copy of a span.
+
+**Speed: NOT MEASURED.** No timed run was made: a helper does not run timed runs (root `AGENTS.md`, rule 2), and the machine was busy with other builds. The command for a quiet machine: `cargo test --release -p magpiedb --test steps_speed -- --ignored --nocapture` (`STEPS_SPEED_TRACES`, default 20,000 traces; each answer is checked against the rule that made the traces before its time is printed). The bounds (50,000 traces to check, 200,000 span rows, 200,000 parents read, 20,000,000 units of work) are design limits, not measured costs.
+
+**Limits.** One machine; synthetic traces only. `same` on attributes is not built (OPEN). The server shows the `steps: ...` messages of the engine only after `crates/server/src/redact.rs` has their shapes, and the MCP tool `find_traces` does not take `steps` yet (both OPEN, server files). The order uses `startedAt` in milliseconds: spans with one start are each after the other, and clocks that differ between services can give a wrong order (the tree relations do not use time).

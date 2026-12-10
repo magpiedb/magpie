@@ -95,6 +95,7 @@
               "queries/text-search",
               "queries/filters",
               "queries/traces",
+              "queries/steps",
               "queries/sums",
               "queries/sessions-scores",
               "queries/read-export",

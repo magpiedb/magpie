@@ -63,6 +63,8 @@ ALLOW = {
         "the public/private split (2026-12-06): the adapter bindings/mastra moved to the private repo magpie-internal; its test command is in the README of that repo",
     "4. If behaviour or numbers changed: update `docs/FINDINGS.md` (a new F section, never rewrite old results), `docs/PLAN.md` for decisions, `docs/PRODUCT.md` for status.":
         "the public/private split (2026-12-06): docs/PRODUCT.md moved to the private repo magpie-internal; the step names FINDINGS and PLAN",
+    "- A query struct made with `..Default::default()` in Rust has `limit: 0` (only the count). The default of 50 is the JSON default (`DEFAULT_LIMIT`), not the Rust one.":
+        "since ANU-93 (D-anu109-8) the Rust `Default` of the three list queries has `limit: DEFAULT_LIMIT`; the line in crates/core/docs/agent-queries.md says so",
 }
 
 old = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE}:AGENTS.md"],

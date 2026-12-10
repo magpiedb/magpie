@@ -1,0 +1,129 @@
+---
+title: "Step search"
+description: "Find traces where things happened in an order: a step, then another, inside a step, a number of times, or a step that never came."
+---
+
+Not in 0.1.0, it comes with the next release. `steps` in `POST /v1/traces/find` is a list of steps. Each step is one span condition. A trace matches when its spans meet the steps in order. The word "refund", then a failed tool call:
+
+```sh
+curl -s localhost:4318/v1/traces/find -d '{"steps": [{"span": {"text": {"words": "refund"}}}, {"span": {"kind": "tool_call", "hasError": true}}]}'
+```
+
+```json
+{"count":1,"traces":[{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"stepSpans":[["r1"],["tl1"]]}],"nextCursor":null}
+```
+
+`stepSpans` has the span ids of each step: here `r1` said "refund", then `tl1` failed. The examples use the [sample data](/queries/overview#the-sample-data).
+
+## Steps in order
+
+A step starts at or after the start of the step above it. Each step takes a span of its own: one span never takes two steps. Turn the steps around, and no trace matches, because no span with "refund" starts after `tl1`:
+
+```sh
+curl -s localhost:4318/v1/traces/find -d '{"steps": [{"span": {"kind": "tool_call", "hasError": true}}, {"span": {"text": {"words": "refund"}}}]}'
+```
+
+```json
+{"count":0,"traces":[],"nextCursor":null}
+```
+
+`span` takes every field of a [span filter](/reference/api/filters): text, kind, name, model, user, attributes, `or`, `not`. `filter`, `root`, `anySpan` and `anyScore` of the query still apply, and the steps check only the traces that meet them.
+
+## A step inside another step
+
+Give a step a name with `as`. A later step names it in a relation, and then that relation replaces the order. A failed tool call inside the span named `chat`:
+
+```sh
+curl -s localhost:4318/v1/traces/find -d '{"steps": [{"as": "run", "span": {"name": "chat"}}, {"span": {"kind": "tool_call", "hasError": true}, "descendantOf": "run"}]}'
+```
+
+```json
+{"count":1,"traces":[{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"stepSpans":[["r1"],["tl1"]]}],"nextCursor":null}
+```
+
+The relations are in the table below. A step can have more than one, and each one names a step above it.
+
+## A step that happens a number of times
+
+`count` is a range of how many spans meet the step. "refund" in 2 or more spans of one trace (`t2` has it in 1):
+
+```sh
+curl -s localhost:4318/v1/traces/find -d '{"steps": [{"span": {"text": {"words": "refund"}}, "count": {"min": 2}}]}'
+```
+
+```json
+{"count":2,"traces":[{"traceId":"t3","rootSpanId":"r3","startedAt":3000,"endedAt":3200,"name":null,"userId":"u1","sessionId":null,"spanCount":2,"errorCount":0,"inputTokens":0,"outputTokens":0,"costNanos":0,"stepSpans":[["r3","tl3"]]},{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"stepSpans":[["r1","m1"]]}],"nextCursor":null}
+```
+
+A count step gives all the spans it counted, by start. It counts spans by their span id, so a span written two times counts one time.
+
+## A step that never came
+
+`none: true` means no span meets the step. A failed tool call with no call of the same tool after it, so no retry:
+
+```sh
+curl -s localhost:4318/v1/traces/find -d '{"steps": [{"as": "fail", "span": {"kind": "tool_call", "hasError": true}}, {"span": {"kind": "tool_call"}, "after": "fail", "same": ["name"], "none": true}]}'
+```
+
+```json
+{"count":1,"traces":[{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"stepSpans":[["tl1"],[]]}],"nextCursor":null}
+```
+
+`same: ["name"]` asks for a span with the same name as the `fail` span. A trace where the tool ran again after it fails this query.
+
+## The fields of a step
+
+| Field | Type | What it does |
+|---|---|---|
+| `as` | text | A name for the step, so a later step can name it |
+| `span` | span filter | The conditions on the span. Default: any span |
+| `after` | step name | Starts at or after the start of that step's span |
+| `before` | step name | Starts at or before the start of that step's span |
+| `childOf` | step name | That step's span is its parent |
+| `parentOf` | step name | It is the parent of that step's span |
+| `descendantOf` | step name | It is inside that step's span: a child, a child of a child, and so on |
+| `ancestorOf` | step name | That step's span is inside it |
+| `same` | list | These fields have a value, and it is the same as in each named step's span: `name`, `kind`, `model`, `userId`, `sessionId`, `service`, `environment` |
+| `count` | range | How many spans meet the step: `{"min": 3}`, `{"max": 1}` |
+| `none` | `true` | No span meets the step (`count` `{"max": 0}`) |
+
+A step with no relation comes after the last step above it that has no `count` and no `none`. A `count` or `none` step takes no one span, so no step can name it.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Steps in one query | 16 |
+| Traces that the steps check | 50,000 |
+| Spans that meet the steps, in those traces | 200,000 |
+| Spans read for a tree relation (`childOf`, `parentOf`, `descendantOf`, `ancestorOf`) | 200,000 |
+| Work of the check in those traces (one unit: one span tried for a step, or one parent followed) | 20,000,000 |
+
+A query over a limit is an error (HTTP 400). It does not return a part of the answer. Narrow the query with a time range (`filter.from`, `filter.to`), a user or a name in `filter`, or a step that fewer spans meet.
+
+<AccordionGroup>
+  <Accordion title="Two spans that start at the same time">
+    Each one counts as after the other, and as before it. The order of the steps then does not matter for them.
+  </Accordion>
+  <Accordion title="Spans that come late, or are deleted">
+    The steps read the spans that are in the store at the time of the query. A span that arrives later can make a trace match on the next query. A deleted trace is never found.
+  </Accordion>
+  <Accordion title="Clocks of different machines">
+    The order comes from `startedAt` of each span. When two services have clocks that differ, the order of their spans can be wrong. The tree relations use the parent of each span, not the time, so they are safe from clock errors.
+  </Accordion>
+  <Accordion title="Masked text">
+    The steps search the text that the store holds. The words that a mask policy replaced are not in the store, so no step finds them.
+  </Accordion>
+  <Accordion title="Steps in OR, NOT and saved sums">
+    `steps` is only a field of the trace query. It is not in the trace filter, so `or`, `not` and the sums do not take it.
+  </Accordion>
+</AccordionGroup>
+
+<Columns cols={2}>
+  <Card title="Questions about whole traces" icon="list" href="/queries/traces">
+    Find traces by their spans, root, scores and totals.
+  </Card>
+  <Card title="Filters" icon="filter" href="/queries/filters">
+    Every condition that a step's `span` takes.
+  </Card>
+</Columns>

@@ -1,0 +1,15 @@
+{"bug": "control_unchanged", "exit": 0, "built": true, "failed_tests": []}
+{"bug": "ties_after", "exit": 101, "built": true, "failed_tests": ["model_random_small_traces", "same_start_counts_both_ways"]}
+{"bug": "same_span_allowed", "exit": 101, "built": true, "failed_tests": ["count_of_a_step", "deleted_and_late_spans", "model_random_small_traces", "none_after"]}
+{"bug": "no_distinct_plain_steps", "exit": 101, "built": true, "failed_tests": ["model_random_small_traces"]}
+{"bug": "child_is_descendant", "exit": 101, "built": true, "failed_tests": ["inside_a_step", "model_random_small_traces"]}
+{"bug": "count_rows_not_spans", "exit": 101, "built": true, "failed_tests": ["count_of_a_step", "model_random_small_traces"]}
+{"bug": "memo_ignores_blocked", "exit": 101, "built": true, "failed_tests": ["model_random_small_traces"]}
+{"bug": "no_default_after", "exit": 101, "built": true, "failed_tests": ["count_of_a_step", "deleted_and_late_spans", "model_random_small_traces", "none_after", "steps_in_order"]}
+{"bug": "same_none_is_same", "exit": 101, "built": true, "failed_tests": ["model_random_small_traces"]}
+{"bug": "order_without_span_id", "exit": 101, "built": true, "failed_tests": ["model_random_small_traces"]}
+{"bug": "before_window_strict", "exit": 101, "built": true, "failed_tests": ["model_random_small_traces"]}
+{"bug": "descendant_one_hop", "exit": 101, "built": true, "failed_tests": ["inside_a_step", "model_random_small_traces"]}
+{"bug": "first_copy_parent_only", "exit": 101, "built": true, "failed_tests": ["model_random_small_traces"]}
+{"bug": "narrow_count_min0", "exit": 101, "built": true, "failed_tests": ["inside_a_step", "model_random_small_traces"]}
+{"bug": "narrow_linked_none", "exit": 101, "built": true, "failed_tests": ["deleted_and_late_spans", "inside_a_step", "model_random_small_traces", "none_after"]}
