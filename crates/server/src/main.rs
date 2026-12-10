@@ -39,6 +39,9 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
   [--tenant-idle-secs 300]       tenants: a store not used this long closes
   [--http-addr 127.0.0.1:4318]   OTLP/HTTP (POST /v1/traces) and the JSON query API
   [--grpc-addr 127.0.0.1:4317]   OTLP/gRPC
+  [--metrics-addr <ip:port>]     serve GET /metrics (Prometheus) on this address too, with no API key: an address
+                                 that only Prometheus reaches. On the HTTP port /metrics needs a read key when the
+                                 server has keys, and is not served with tenants (README: Metrics)
   [--durability disk|os|none]    what an accepted export survives (default disk: a machine crash)
   [--retention 30d]              keep spans this long (s, m, h or d), in every store; default: keep everything
   [--prices <json file>]         a price table: the cost of a span that comes with tokens and no cost is computed
@@ -181,6 +184,8 @@ struct Args {
     idle: Duration,
     http: SocketAddr,
     grpc: SocketAddr,
+    /// `--metrics-addr`: `/metrics` alone, with no key (`metrics::router`).
+    metrics: Option<SocketAddr>,
     durability: Durability,
     /// Keep spans this long (`Options::retention`), in every store. None: keep everything.
     retention: Option<Duration>,
@@ -594,6 +599,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         idle: Duration::from_secs(300),
         http: "127.0.0.1:4318".parse().unwrap(),
         grpc: "127.0.0.1:4317".parse().unwrap(),
+        metrics: None,
         durability: Durability::Disk,
         retention: None,
         prices: None,
@@ -637,6 +643,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--tenant-idle-secs" => a.idle = Duration::from_secs(value.parse().map_err(|e| bad(&e))?),
             "--http-addr" => a.http = value.parse().map_err(|_| bad(&ADDR))?,
             "--grpc-addr" => a.grpc = value.parse().map_err(|_| bad(&ADDR))?,
+            "--metrics-addr" => a.metrics = Some(value.parse().map_err(|_| bad(&ADDR))?),
             "--max-body-bytes" => a.max_body = value.parse().map_err(|e| bad(&e))?,
             "--max-spans-per-request" => a.max_spans = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
             "--max-list-items" => a.max_list = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?,
@@ -873,6 +880,7 @@ async fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    magpie_server::metrics::describe(a.dir.clone(), a.tenants.then_some(a.max_open));
     // Keys and certificates first: a bad file stops the server before it opens a store.
     let keys = match &a.keys_file {
         None => None,
@@ -1146,6 +1154,16 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let metrics = match a.metrics.map(TcpListener::bind) {
+        None => None,
+        Some(bind) => match bind.await {
+            Ok(l) => Some(l),
+            Err(e) => {
+                eprintln!("magpie-server: cannot listen on {} (--metrics-addr): {e}", a.metrics.expect("given"));
+                return ExitCode::FAILURE;
+            }
+        },
+    };
     let what = match (&store, &a.s3) {
         (Some(s), Some(url)) if a.read_only => format!("read-only store {url} (cache in {}), {} spans", a.dir.display(), s.span_count()),
         (Some(s), Some(url)) => format!("store {}, uploaded to {url}, {} spans", a.dir.display(), s.span_count()),
@@ -1171,8 +1189,10 @@ async fn main() -> ExitCode {
         let at = http.local_addr().unwrap_or(a.http);
         eprintln!("{}", demo::banner(&format!("{scheme}://{at}/"), &format!("{scheme}://{at}"), &a.dir, w));
     }
+    // Plain HTTP and no key, whatever the HTTP port has (README "Metrics").
+    let metrics_line = metrics.as_ref().and_then(|l| l.local_addr().ok()).map_or(String::new(), |m| format!(" Metrics (no key): http://{m}/metrics"));
     eprintln!(
-        "magpie-server: {what}; {auth}; {priced}; {masked}. OTLP/HTTP and query API on {scheme}://{}, OTLP/gRPC on {}{}. GenAI mapping v{} ({}). {viewer}",
+        "magpie-server: {what}; {auth}; {priced}; {masked}. OTLP/HTTP and query API on {scheme}://{}, OTLP/gRPC on {}{}. GenAI mapping v{} ({}). {viewer}{metrics_line}",
         http.local_addr().unwrap_or(a.http),
         grpc.local_addr().unwrap_or(a.grpc),
         if tls.is_some() { " (TLS)" } else { "" },
@@ -1193,6 +1213,13 @@ async fn main() -> ExitCode {
             let _ = rx.wait_for(|v| *v).await;
         }
     };
+    // Only `/metrics`. The host check as on a port with no keys: on a loopback address, or with --allowed-host. It
+    // holds the stores: it ends before they close (below).
+    let metrics_run = metrics.map(|l| {
+        let addr = a.metrics.expect("given");
+        let msrv = if addr.ip().is_loopback() || !a.allowed_hosts.is_empty() { srv.clone().with_host_check(a.allowed_hosts.clone()) } else { srv.clone() };
+        tokio::spawn(serve::http(serve::Capped::new(l, 64), magpie_server::metrics::router(msrv), a.header_timeout, stopped()))
+    });
     let (http_tls, grpc_tls) = match tls {
         Some(t) => (Some(t.http), Some(t.grpc)),
         None => (None, None),
@@ -1217,7 +1244,7 @@ async fn main() -> ExitCode {
     };
     let grpc_run = async {
         // Our own HTTP/2 connections (D270, `serve::grpc`): a graceful age, and a deadline for the first request.
-        let router = grpc_srv.grpc_routes().prepare().into_axum_router();
+        let router = magpie_server::metrics::count_grpc(grpc_srv.grpc_routes().prepare().into_axum_router());
         let r = match grpc_tls {
             None => {
                 serve::grpc(serve::Capped::new(grpc, a.max_connections), router, a.header_timeout, a.grpc_max_age, stopped()).await;
@@ -1243,6 +1270,9 @@ async fn main() -> ExitCode {
     };
     let (h, g, ()) = tokio::join!(http_run, grpc_run, signal);
     drop((srv, http_srv, grpc_srv));
+    if let Some(m) = metrics_run {
+        let _ = m.await;
+    }
     if let Some(r) = refresher {
         r.abort();
         let _ = r.await; // it holds the store

@@ -20,6 +20,7 @@ pub mod genai;
 pub mod otlp_json;
 pub mod import;
 pub mod local;
+pub mod metrics;
 pub mod tenants;
 pub mod threads;
 pub mod tls;
@@ -438,12 +439,14 @@ impl Server {
             Some(_) => routes.route_layer(axum::middleware::from_fn_with_state(self.clone(), auth::http)),
             None => routes,
         };
-        // Added after the auth layer: `/healthz` and the viewer's files are public.
-        let routes = routes.route("/healthz", get(healthz));
+        // Added after the auth layer: `/healthz` and the viewer's files are public. `/metrics` checks its own rule
+        // (`metrics::http`: a read key, and never with tenants).
+        let routes = routes.route("/healthz", get(healthz)).route("/metrics", get(metrics::http));
         let routes = if self.ui { routes.merge(ui::routes()) } else { routes };
         let routes = routes.layer(DefaultBodyLimit::max(self.max_body)).layer(axum::middleware::from_fn(same_site));
         // The host first, on every route: a rebound page may not read the viewer or `/healthz` either.
-        routes.layer(axum::middleware::from_fn_with_state(self.clone(), known_host)).with_state(self.clone())
+        // Outermost: each request is counted by its route pattern and status code (`metrics::track`).
+        routes.layer(axum::middleware::from_fn_with_state(self.clone(), known_host)).layer(axum::middleware::from_fn(metrics::track)).with_state(self.clone())
     }
 
     /// For `/healthz`: `200 ok` while the server takes writes (or is read-only by its settings), else `503` with a

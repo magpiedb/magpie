@@ -31,6 +31,7 @@ With no `--dir` (after 0.1.0), the store is `magpie/traces` in the data folder o
 | `--tenant-idle-secs` | `300` | Tenants: a store that no request used for this long is closed. |
 | `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`, and `/api/public/otel/v1/traces` for the Langfuse SDK; `/v1/logs` keeps GenAI events only; `/v1/metrics` is answered and not stored) and the query API. An IP address and a port (a host name is not looked up). |
 | `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. An IP address and a port. |
+| `--metrics-addr` | (none) | Also serve `GET /metrics` (Prometheus) on this address, alone and with no key: an address that only Prometheus reaches. Not in 0.1.0 (after it). See "Metrics". |
 | `--durability` | `disk` | What an accepted export survives. `disk`: a machine crash. `os`: a crash of the server process. `none`: nothing after the last commit. |
 | `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that every store keeps on its volume: under it, new spans and scores are refused. `0`: no reserve. See "A full disk". |
 | `--retention` | (keep everything) | Keep spans this long, in every store: a whole number and `s`, `m`, `h` or `d` (`30d`, `12h`). See "Retention". |
@@ -664,6 +665,49 @@ Why it is made this way (2026-12-06):
 - Checked with the official client of the TypeScript SDK (2026-12-06): `npx @modelcontextprotocol/inspector@2.18.0 --cli http://127.0.0.1:4318/mcp --transport http --method tools/list` (and `--method tools/call --tool-name search_spans --tool-arg 'filter={"text":{"words":"refund"}}'`) against the binary gave the six tools and the span that was written. That client (`@modelcontextprotocol/client` 2.4.0) speaks 2025-11-25, so it checked the 2025 era only.
 - Claude Code 2.1.336 was run against the binary in a review (2026-12-06, by another model): it used the 2026-07-28 era and called the tools. The run is not in this repo; `tests/mcp.rs` checks the 2026-07-28 era against the text of the spec.
 - Not tested: a real Cursor or Codex session against the server.
+
+## Metrics
+
+`GET /metrics` (ANU-106, `src/metrics.rs`, D-anu106-1 to D-anu106-5): Prometheus metrics, in the text format 0.0.4. Not in 0.1.0: it comes with the next release. Most values are read when Prometheus scrapes, from what the server already keeps; only the requests are counted as they come, by one layer on the HTTP router and one on the gRPC router.
+
+```sh
+magpie-server --dir ./traces --metrics-addr 127.0.0.1:9464
+curl -s 127.0.0.1:9464/metrics | grep magpie_store_spans
+```
+
+Who may read it (D-anu106-2):
+
+| server | on the HTTP port | on `--metrics-addr` |
+|---|---|---|
+| no keys, one store | everyone who reaches the port (every route of that port is open then) | everyone who reaches it |
+| `--auth keys`, one store | a key with the `read` right (`401` without, `403` for a key that may only write) | everyone who reaches it, no key |
+| `--tenants-dir` | never: `403 METRICS_PORT` (the numbers are the totals of every tenant, and a key is of one tenant) | everyone who reaches it, no key |
+
+`--metrics-addr` is plain HTTP, also when the server has TLS, and serves only `GET /metrics`. On a loopback address (or with `--allowed-host`) it has the host check of the HTTP port. Give it an address that only Prometheus reaches. The text never holds a tenant id, a key, a trace id, a path of a request or a value of a span: a label is a route pattern of the router (`/v1/traces/{id}`), a status code, a gRPC service of the server or a fixed word (`tests/metrics.rs` checks it).
+
+| metric | type | labels | what it is |
+|---|---|---|---|
+| `magpie_build_info` | gauge | `version`, `store_format`, `genai_mapping` | Always 1. |
+| `process_start_time_seconds` | gauge | | When the server started (Unix time). |
+| `magpie_health` | gauge | `state`: `ok`, `nearly_full`, `cannot_write` | What `GET /healthz` says: 1 for the state it is in. |
+| `magpie_store_spans`, `magpie_store_traces` | gauge | | One store: what queries see (at its last commit). Deletes and `--retention` lower them. |
+| `magpie_store_segments` | gauge | | One store: segments of the span index. |
+| `magpie_store_disk_bytes` | gauge | | One store: bytes of all its files, the write log too (as `GET /v1/storage`). |
+| `magpie_store_refused_writes_total` | counter | | One store: writes refused by the reserve of free space (`DISK_FULL`) since the store opened. |
+| `magpie_volume_free_bytes`, `magpie_volume_size_bytes` | gauge | | The volume of `--dir` or `--tenants-dir` (`statvfs`, as the reserve reads it). |
+| `magpie_tenant_stores_open`, `magpie_tenant_stores_open_limit` | gauge | | Tenants: stores open now, and `--max-open-tenants`. |
+| `magpie_threads` | gauge | | Threads of the process. |
+| `magpie_threads_per_store` | gauge | | Threads of one open store (13 and one for each CPU up to 8). |
+| `magpie_thread_limit`, `magpie_thread_limit_used`, `magpie_thread_limit_reserve` | gauge | | The limit of threads with the least room (section "Tenants", ANU-88), what counts against it, and the reserve. Left out where no limit is known. |
+| `magpie_ingest_writes_running`, `magpie_ingest_writes_waiting` (and `_limit` of each: 16, 64) | gauge | | Writes (exports, scores) that run, and that wait for a place. When 64 wait, the next gets `429 BUSY`. |
+| `magpie_ingest_memory_bytes`, `magpie_ingest_memory_limit_bytes` | gauge | | Memory of the decodes in flight, and `--ingest-memory-mb`. |
+| `magpie_http_requests_total` | counter | `route`, `code` | HTTP requests by route pattern (`other`: a path no route takes) and status code. |
+| `magpie_http_request_duration_seconds` | histogram | `route`, `class` (`2xx` ...) | Time to the head of the answer (a streamed export goes on after it). Buckets 1 ms to 60 s. |
+| `magpie_http_requests_in_flight` | gauge | | HTTP requests with no answer yet. |
+| `magpie_grpc_requests_total` | counter | `service` (`traces`, `metrics`, `logs`, `other`), `code` (`OK`, `UNAVAILABLE` ...) | OTLP/gRPC requests. |
+| `magpie_grpc_request_duration_seconds` | histogram | `service` | Time to the head of the answer. |
+
+With tenants every number is of the whole process; there is no label per tenant (that could be thousands of values), and no store numbers. A scrape waits at most 5 s for the stores (an open or a close holds them); after that the answer has no store numbers. Limits: there is no counter of accepted spans (the spans per second are the change of `magpie_store_spans`, one store only); S3 (`GET /v1/storage`) is not in the metrics. A Grafana dashboard for these: `deploy/grafana/magpie-server.json`; a Helm chart with a `ServiceMonitor`: `deploy/helm/magpie-server` (`docs-site/operations/kubernetes.mdx`).
 
 ## Docker
 
