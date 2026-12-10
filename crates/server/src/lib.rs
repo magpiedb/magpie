@@ -5,6 +5,8 @@
 mod api;
 pub mod auth;
 mod mcp;
+pub mod mcp_configure;
+mod mcp_prompts;
 pub mod budget;
 pub mod doctor;
 mod redact;

@@ -139,7 +139,7 @@ async fn the_2025_handshake_and_every_tool_on_the_shared_examples() {
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.headers["content-type"], "application/json");
     let res = &r.body["result"];
-    assert_eq!((&res["protocolVersion"], &res["serverInfo"]["name"], &res["capabilities"]), (&json!("2025-06-18"), &json!("magpie-server"), &json!({"tools": {"listChanged": false}})));
+    assert_eq!((&res["protocolVersion"], &res["serverInfo"]["name"], &res["capabilities"]), (&json!("2025-06-18"), &json!("magpie-server"), &json!({"tools": {"listChanged": false}, "prompts": {"listChanged": false}})));
     assert!(res["instructions"].as_str().unwrap().contains("find_traces"));
     assert!(r.headers.get("mcp-session-id").is_none());
     for (asked, given) in [("2025-11-25", "2025-11-25"), ("2025-03-26", "2025-03-26"), ("2024-11-05", "2025-11-25"), ("2026-07-28", "2025-11-25")] {
@@ -155,11 +155,13 @@ async fn the_2025_handshake_and_every_tool_on_the_shared_examples() {
     let r = rpc(app, None, "tools/list", json!({})).await;
     let tools = r.body["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["find_traces", "search_spans", "get_trace", "get_span", "find_sessions", "aggregate"]);
+    assert_eq!(names, ["find_traces", "search_spans", "get_trace", "get_span", "find_sessions", "aggregate", "query"]);
     for t in tools {
         assert_eq!((&t["inputSchema"]["type"], &t["annotations"]["readOnlyHint"]), (&json!("object"), &json!(true)), "{}", t["name"]);
         let d = t["description"].as_str().unwrap();
-        assert!(d.len() > 100 && d.len() < 1200, "{}: {} characters", t["name"], d.len());
+        // `query` teaches every call and both filters: longer, still a small part of a context.
+        let max = if t["name"] == "query" { 3000 } else { 1200 };
+        assert!(d.len() > 100 && d.len() < max, "{}: {} characters", t["name"], d.len());
     }
 
     // search_spans: the example "search: words, newest first", with previews; the query API gives the same.
@@ -292,8 +294,9 @@ async fn the_2026_protocol_needs_its_metadata_and_headers() {
     let res = &r.body["result"];
     assert_eq!((&r.body["id"], &res["resultType"], &res["supportedVersions"]), (&json!("a1"), &json!("complete"), &json!(["2026-07-28"])));
     assert_eq!((&res["capabilities"]["tools"], &res["_meta"]["io.modelcontextprotocol/serverInfo"]["name"]), (&json!({"listChanged": false}), &json!("magpie-server")));
+    assert_eq!(res["capabilities"]["prompts"], json!({"listChanged": false}));
     let r = send(app, "POST", &modern("tools/list", None), body("tools/list", json!({"_meta": meta()}))).await;
-    assert_eq!((&r.body["result"]["resultType"], r.body["result"]["tools"].as_array().unwrap().len()), (&json!("complete"), 6));
+    assert_eq!((&r.body["result"]["resultType"], r.body["result"]["tools"].as_array().unwrap().len()), (&json!("complete"), 7));
     // Both are CacheableResult (schema 2026-07-28): ttlMs and cacheScope are required. Private: the answer is for the
     // key that asked.
     for result in [res, &r.body["result"]] {

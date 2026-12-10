@@ -111,7 +111,10 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
                                  sent over OTLP/HTTP and found again. `magpie-server doctor --help`: every flag
    or: magpie-server setup [--dir .] [--json]
                                  prints how the app in a folder sends its traces (by its language and agent
-                                 framework); writes no file. `magpie-server setup --help`: every flag";
+                                 framework); writes no file. `magpie-server setup --help`: every flag
+   or: magpie-server mcp configure [--client all|claude-code|codex|cursor] [--key-env NAME] [--print]
+                                 connects a coding agent to this server's MCP: writes the agent's config file.
+                                 `magpie-server mcp --help`: every flag";
 
 const DOCTOR_USAGE: &str = "usage: magpie-server doctor [--url http://127.0.0.1:4318] [--json]
 Checks a running server in five steps: server (it answers, and its store does not refuse writes), auth (does it
@@ -775,6 +778,16 @@ async fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         };
+    }
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        let (code, out, err) = magpie_server::mcp_configure::main(std::env::args().skip(2));
+        if !out.is_empty() {
+            println!("{}", out.trim_end());
+        }
+        if !err.is_empty() {
+            eprintln!("magpie-server: {}", err.trim_end());
+        }
+        return ExitCode::from(code);
     }
     if std::env::args().nth(1).as_deref() == Some("setup") {
         // Nothing is written and nothing is sent: the report only.
