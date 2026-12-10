@@ -92,6 +92,12 @@ pub struct Options {
     pub writer_heap_bytes: usize,
     /// Threads that build the index. More threads write faster on many-core machines.
     pub indexing_threads: usize,
+    /// How many merges of the span index can run at once: its merge threads (ANU-91). None: a quarter of the CPUs,
+    /// at least 4 (Tantivy's default, which every store had before) and at most 16 (`default_merge_threads`): 4 up
+    /// to 19 CPUs, 8 on 32. The traces index gets half as many, at least 1. Each is a thread of the store for as
+    /// long as it is open (`internals::store_threads`): a process with many stores sets fewer (the tenant stores of
+    /// `magpie-server`: 2, ANU-51). Values over 64 count as 64; 0 counts as 1.
+    pub merge_threads: Option<usize>,
     pub compression: Compression,
     /// Stored spans are compressed in blocks of about this many bytes (before compression). A bigger block makes
     /// the store smaller, because one block holds more text that repeats. The cost: to read one span, its whole
@@ -158,6 +164,7 @@ impl Default for Options {
             max_queued_bytes: 256 << 20,
             writer_heap_bytes: 256 << 20,
             indexing_threads: 1,
+            merge_threads: None,
             // zstd: 17 to 29% less disk than LZ4 on the benchmark, same query times (FINDINGS F15). Level 9 with
             // blocks of 1 MB: 9 to 42% less disk than level 3 with 16 KB blocks, the same write speed (F46, F50).
             compression: Compression::Zstd(9),
@@ -3338,9 +3345,17 @@ impl Drop for Drained {
     }
 }
 
-fn new_index_writer(index: &Index, threads: usize, heap_bytes: usize) -> Result<Drained> {
+/// `threads` indexing workers with `heap_bytes` between them (as `Index::writer_with_num_threads`), and `merges`
+/// merge threads (`Options::merge_threads`).
+fn new_index_writer(index: &Index, threads: usize, heap_bytes: usize, merges: usize) -> Result<Drained> {
     // With one thread (D4), spans stay in arrival order, so the spans of a trace written together sit together.
-    let w: IndexWriter = index.writer_with_num_threads(threads.max(1), heap_bytes)?;
+    let threads = threads.max(1);
+    let options = tantivy::indexer::IndexWriterOptions::builder()
+        .num_worker_threads(threads)
+        .memory_budget_per_thread(heap_bytes / threads)
+        .num_merge_threads(merges.max(1)) // 0 would be rayon's default: one per CPU
+        .build();
+    let w: IndexWriter = index.writer_with_options(options)?;
     // Use up one operation number. Tantivy 0.27 gives the first operation of a new writer the SAME number as
     // the last commit (`Stamper::new(committed)` + `fetch_add`). A merge then treats segments whose deletes are
     // "up to date as of that number" as done (`advance_deletes` returns early), so if that first operation is a
@@ -4037,15 +4052,62 @@ impl Drop for FileLock {
     }
 }
 
-/// Threads for queries that visit many documents in many segments.
-/// The threads of the search pool of one open store: one for each CPU, at most 8. The server counts them for its
-/// thread limit (`internals::search_threads`, `crates/server/src/threads.rs`): the one copy of the rule.
-pub(crate) fn search_threads() -> usize {
-    std::thread::available_parallelism().map_or(4, |n| n.get()).min(8)
+/// The CPUs of this machine (4 when the system does not say).
+fn cpus() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get())
 }
 
+/// The threads of the search pool of the process: one for each CPU, at most 8. The server counts them for its
+/// thread limit (`internals::search_threads`, `crates/server/src/threads.rs`): the one copy of the rule.
+pub(crate) fn search_threads() -> usize {
+    cpus().min(8)
+}
+
+/// The search pool of the process, for queries that visit many documents in many segments: ONE for all its stores
+/// (ANU-51), made at the first open of a store and kept until the process ends. Each open store had a pool of its
+/// own before: 8 threads per store, 800 for 100 tenant stores, nearly all of them waiting. A pool that could not
+/// be made (no thread from the system) is not kept: the open fails, and the next open tries again.
+static SEARCH_POOL: Mutex<Option<Executor>> = Mutex::new(None);
+
 fn search_executor() -> Result<Executor> {
-    Ok(Executor::multi_thread(search_threads(), "magpie-search-")?)
+    let mut pool = SEARCH_POOL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = pool.as_ref() {
+        return Ok(p.clone());
+    }
+    let p = Executor::multi_thread(search_threads(), "magpie-search-")?;
+    *pool = Some(p.clone());
+    Ok(p)
+}
+
+/// Does the search pool of the process run (its threads are there)?
+pub(crate) fn search_pool_running() -> bool {
+    SEARCH_POOL.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+/// `Options::merge_threads` counts at most this many.
+const MAX_MERGE_THREADS: usize = 64;
+
+/// The merge threads of the span index with no `Options::merge_threads` (ANU-91): a quarter of the CPUs, at least 4
+/// (Tantivy's default, the count of every store before) and at most 16. On the 32 CPUs of the 1 B run (F106) the 4 of
+/// before were 41 to 100% busy while the machine was two-thirds idle.
+pub(crate) fn default_merge_threads() -> usize {
+    (cpus() / 4).clamp(4, 16)
+}
+
+/// The merge threads of (the span index, the traces index) of a store with these options.
+pub(crate) fn merge_threads(opts: &Options) -> (usize, usize) {
+    let spans = opts.merge_threads.unwrap_or_else(default_merge_threads).clamp(1, MAX_MERGE_THREADS);
+    (spans, (spans / 2).max(1))
+}
+
+/// The threads that one open writer store holds for as long as it is open, with these options: its writer thread,
+/// and for each of its two indexes the indexing workers (`indexing_threads`; 1 for the traces index), a segment
+/// updater and the merge threads (`merge_threads`). Not in it: the search pool, which all stores of the process
+/// share (`search_threads`), and the threads that live only while a segment is written or a commit runs.
+/// `crates/server/tests/threads.rs` measures it.
+pub(crate) fn store_threads(opts: &Options) -> usize {
+    let (merges, trace_merges) = merge_threads(opts);
+    1 + (opts.indexing_threads.max(1) + 1 + merges) + (1 + 1 + trace_merges)
 }
 
 impl Store {
@@ -4172,8 +4234,9 @@ impl Store {
             // The writer locks FIRST. `Wal::open` deletes log files that the last commit covers and starts a new one:
             // a second writer on a live store must be refused before it gets there. It once opened the log with
             // the commit number it had read a moment before, saw a gap, and deleted the log file of the live store.
-            let traces = new_index_writer(&tindex, 1, TRACES_HEAP_BYTES)?;
-            let spans = new_index_writer(&index, opts.indexing_threads, opts.writer_heap_bytes)?;
+            let (merges, trace_merges) = merge_threads(&opts);
+            let traces = new_index_writer(&tindex, 1, TRACES_HEAP_BYTES, trace_merges)?;
+            let spans = new_index_writer(&index, opts.indexing_threads, opts.writer_heap_bytes, merges)?;
             let (text_bytes, spans_sized, next_piece) = span_sizes(&index);
             // A store that has pieces or makes them keeps a reference for each pending span: its log records come
             // with the place of each span, and with no log its spans go to a spool. A store with no piece runs

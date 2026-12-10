@@ -169,10 +169,21 @@ pub mod internals {
         crate::Store::repair_only(dir, opts)
     }
 
-    /// The threads of the search pool of one open store (one for each CPU, at most 8): for the server's count of
-    /// the threads of a store.
+    /// The threads of the search pool of the process (one for each CPU, at most 8), which all its stores share: for
+    /// the server's count of threads. They start with the first open store and stay (`search_pool_running`).
     pub fn search_threads() -> usize {
         crate::store::search_threads()
+    }
+
+    /// Does the search pool of this process run? Before the first open of a store it does not.
+    pub fn search_pool_running() -> bool {
+        crate::store::search_pool_running()
+    }
+
+    /// The threads that one open writer store holds with these options, without the shared search pool: for the
+    /// server's count of the threads of a store (ANU-51).
+    pub fn store_threads(opts: &crate::Options) -> usize {
+        crate::store::store_threads(opts)
     }
 
     /// The room of an open for writing of a store folder: (the bytes it has, the bytes it needs), `space::open_room`.

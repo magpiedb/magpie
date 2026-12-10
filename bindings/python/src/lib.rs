@@ -264,6 +264,8 @@ impl OptionsPy {
             pieces: self.pieces.unwrap_or(d.pieces),
             // The reserve of free space (magpiedb `Options::min_free_bytes`): the default of the engine.
             min_free_bytes: d.min_free_bytes,
+            // The merge threads (magpiedb `Options::merge_threads`, ANU-91): the default of the engine.
+            merge_threads: d.merge_threads,
         })
     }
 }
