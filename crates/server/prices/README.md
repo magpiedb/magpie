@@ -31,7 +31,8 @@ provider prefix (`openai/`, LiteLLM's `bedrock/converse/`, a Bedrock ARN, a Vert
 vendor (`us.anthropic.`), a version with a dot (OpenRouter's `anthropic/claude-sonnet-4.5`), and the OpenRouter
 variants that keep the base price (`:exacto`, `:online`): `Prices::find`, every form with a test. Never a part of a
 name (`gpt-6.2-sol-mini` is not `gpt-6.2-sol`), never a fine-tuned model (`ft:...`), never an OpenRouter variant
-with its own price (`:free`, `:batch`, `:thinking`) or another tier (`:nitro`, `:floor`).
+with its own price (`:free`, `:batch`, `:thinking`) or another tier (`:nitro`, `:floor`), never the family price for a
+shut-down snapshot with another price (`NOT_THE_FAMILY` in `prices.rs`: `gpt-4o-2024-05-13`).
 
 ## The models
 
@@ -50,7 +51,7 @@ the pages any more. A new model on a page: add it, and add its name and its neig
 `pricing.rs` `the_models_of_the_source_pages_and_their_neighbours` (a new name must not take an old name's price).
 
 What the table holds: the list price of each provider's own API, standard tier, global endpoint. Not batch, flex,
-fast or regional prices, not a contract price. Anthropic `cacheWrite` is the 5-minute cache write; OpenAI
+fast or regional prices, not a gateway's fee, not a contract price. Anthropic `cacheWrite` is the 5-minute cache write; OpenAI
 `cacheWrite` is the 30-minute cache write; Google has no cache write price for implicit caching (`input`).
 
 ## Keep it current

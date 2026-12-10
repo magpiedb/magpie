@@ -306,7 +306,7 @@ impl Prices {
     ///
     /// Never a part of a name: `gpt-x-mini` is not `gpt-x`. Never a fine-tuned model (`ft:...`): its price is
     /// not its base model's. A dated name whose price differs from its family's is in the table under its own
-    /// name, and the exact name wins.
+    /// name, and the exact name wins; one that no page prices any more gets no price (`NOT_THE_FAMILY`).
     pub fn find(&self, model: &str) -> Option<&str> {
         if let Some((k, _)) = self.0.get_key_value(model) {
             return Some(k);
@@ -344,6 +344,9 @@ impl Prices {
                 if let Some(k) = look(&m.replace('.', "-")) {
                     return Some(k);
                 }
+            }
+            if NOT_THE_FAMILY.contains(&m.as_str()) {
+                return None;
             }
             let cut = strip_version(&m)?;
             m.truncate(cut);
@@ -399,6 +402,12 @@ impl Prices {
         Some((u64::try_from(input).ok()?, u64::try_from(output).ok()?))
     }
 }
+
+/// Dated names whose price is not their family's and that no source page prices any more (the provider shut them
+/// down): `Prices::find` gives them no price, never the family's. A prices file that names one still prices it (the
+/// exact name is looked up first). `gpt-4o-2024-05-13`: $5 / $15 on gateways (OpenRouter, Azure), `gpt-4o` $2.50 /
+/// $10; OpenAI shut it down on 2026-10-23 (its deprecations page, read 2026-12-10).
+const NOT_THE_FAMILY: &[&str] = &["gpt-4o-2024-05-13"];
 
 /// Where a version or date suffix of a model name starts (see `Prices::find`), or None.
 fn strip_version(m: &str) -> Option<usize> {
@@ -657,6 +666,12 @@ mod tests {
         // Two keys of one file in two cases: the exact one wins, the lower-case one for another case.
         let two: Prices = serde_json::from_str(r#"{"perMillionTokens": {"Ab-C": {"input": 1, "output": 1}, "ab-c": {"input": 2, "output": 2}}}"#).unwrap();
         assert_eq!((two.find("Ab-C"), two.find("ab-c"), two.find("AB-C-001")), (Some("Ab-C"), Some("ab-c"), Some("ab-c")));
+        // A shut-down snapshot with its own price never gets its family's; a file that names it prices it.
+        let fam: Prices = serde_json::from_str(r#"{"perMillionTokens": {"gpt-4o": {"input": 2.5, "output": 10}}}"#).unwrap();
+        assert_eq!((fam.find("gpt-4o-2024-05-13"), fam.find("azure/gpt-4o-2024-05-13"), fam.find("gpt-4o-2024-08-06")), (None, None, Some("gpt-4o")));
+        let own: Prices = serde_json::from_str(r#"{"perMillionTokens": {"gpt-4o-2024-05-13": {"input": 5, "output": 15}}}"#).unwrap();
+        let both = fam.with(&own);
+        assert_eq!((both.find("gpt-4o-2024-05-13"), both.find("openai/gpt-4o-2024-05-13")), (Some("gpt-4o-2024-05-13"), Some("gpt-4o-2024-05-13")));
     }
 
     #[test]

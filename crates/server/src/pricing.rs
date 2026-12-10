@@ -296,6 +296,11 @@ mod tests {
             ("gpt-6-sol-mini", None),
             ("gpt-5.4-micro", None),
             ("gpt-4.1-nano", None),
+            // A snapshot with its own price that the provider shut down (2026-10-23) and that no source page
+            // prices any more: $5 / $15 on gateways, not `gpt-4o`'s $2.50 / $10.
+            ("gpt-4o-2024-05-13", None),
+            ("openai/gpt-4o-2024-05-13", None),
+            ("azure/gpt-4o-2024-05-13", None),
             ("gpt-4o-mini-tts", None),
             ("gpt-4o-transcribe", None),
             ("gpt-4o-mini-transcribe", None),
