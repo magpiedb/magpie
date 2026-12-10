@@ -2,7 +2,7 @@
 //! its tenant in the `x-magpie-tenant` header. The store opens when a request needs it and closes when it has been
 //! idle, or when the limit of open stores is reached and it is the one used longest ago.
 //!
-//! Why a limit: an open store holds 14 to 21 threads (`threads::store_threads`) and about 7 to 12 MB of memory (bench/tenants), and macOS allows
+//! Why a limit: an open store holds 8 threads (`threads::store_threads`; 14 to 21 before ANU-51) and about 7 to 12 MB of memory (bench/tenants), and macOS allows
 //! 6,144 threads per process. Tenants are apart by construction: each has its own folder, files and writer.
 
 use std::collections::HashMap;
@@ -25,6 +25,8 @@ const MAX_ID: usize = 64;
 pub struct Tenants {
     root: PathBuf,
     opts: Options,
+    /// The threads that one open store holds with `opts` (`magpiedb::internals::store_threads`).
+    per_store: u64,
     max_open: usize,
     /// Open stores and when a request last asked for each.
     // ponytail: one lock, held while a store opens or closes (ms, or longer when a close waits for a merge);
@@ -71,11 +73,14 @@ fn unavailable(m: String) -> Failure {
 }
 
 impl Tenants {
-    /// `root`: one folder per tenant goes here. `opts`: for every tenant's store. `max_open`: stores open at once.
+    /// `root`: one folder per tenant goes here. `opts`: for every tenant's store, with the merge threads of a
+    /// tenant store unless they are set (`threads::tenant_options`). `max_open`: stores open at once.
     pub fn new(root: impl Into<PathBuf>, opts: Options, max_open: usize) -> std::io::Result<Tenants> {
         let root = root.into();
         std::fs::create_dir_all(&root)?;
-        Ok(Tenants { root, opts, max_open: max_open.max(1), open: Mutex::new(HashMap::new()), held: Mutex::new(HashMap::new()), said: Mutex::new(crate::local::HEALTHY), threads: Box::new(threads::tightest) })
+        let opts = threads::tenant_options(opts);
+        let per_store = magpiedb::internals::store_threads(&opts) as u64;
+        Ok(Tenants { root, opts, per_store, max_open: max_open.max(1), open: Mutex::new(HashMap::new()), held: Mutex::new(HashMap::new()), said: Mutex::new(crate::local::HEALTHY), threads: Box::new(threads::tightest) })
     }
 
     /// The tenant's store, opened if needed. `create`: make the store if the tenant has none (writes). Without it, a
@@ -141,10 +146,11 @@ impl Tenants {
         if !create && new {
             return Err((StatusCode::NOT_FOUND, "this tenant has no data".to_string()));
         }
-        // The threads of one more store, with the reserve (`threads.rs`): asked before the open, so that the open
-        // of this store, and the commits of the stores that are open, get their threads. With no room, the store
-        // used longest ago closes first, as at the limit of open stores.
-        let no_threads = (self.threads)().is_some_and(|l| !l.room_for_a_store());
+        // The threads of one more store, with the search pool of the process if it does not run yet and the reserve
+        // (`threads.rs`): asked before the open, so that the open of this store, and the commits of the stores that
+        // are open, get their threads. With no room, the store used longest ago closes first, as at the limit of
+        // open stores.
+        let no_threads = (self.threads)().is_some_and(|l| !l.room_for(self.per_store));
         if open.len() >= self.max_open || no_threads {
             // Under the lock no request can take a new handle: a count of 1 means no request holds the store.
             let lru = open.iter().filter(|(_, (s, _))| Arc::strong_count(s) == 1).min_by_key(|(_, (_, used))| *used).map(|(k, _)| k.clone());

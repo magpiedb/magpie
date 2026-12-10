@@ -132,7 +132,9 @@ fn copy_dir(from: &Path, to: &Path) {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn too_many_open_tenants_for_the_thread_limit_is_a_warning() {
     let limit = magpie_server::threads::tightest().expect("a thread limit");
-    for (max_open, warned) in [((limit.max / 14 + 1).to_string(), true), ("1".to_string(), false)] {
+    // More stores than the threads of the limit could hold even with no reserve.
+    let too_many = limit.max / magpie_server::threads::store_threads() + 1;
+    for (max_open, warned) in [(too_many.to_string(), true), ("1".to_string(), false)] {
         let dir = temp(&format!("threads-{warned}"));
         let mut cmd = server();
         cmd.args(["--tenants-dir", dir.to_str().unwrap(), "--auth", "trusted-header", "--no-ui", "--max-open-tenants", &max_open]);

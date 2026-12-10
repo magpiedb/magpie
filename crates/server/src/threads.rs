@@ -1,7 +1,9 @@
 //! The threads of this process and the limit that the system puts on them (ANU-88, D343).
 //!
-//! Why: an open store holds `store_threads()` threads (13 and one for each CPU up to 8), and a commit starts a thread again each time (Tantivy 0.27,
-//! `index_writer.rs`, `prepare_commit`). At the limit the system refuses a new thread (`EAGAIN`): a store does not
+//! Why: an open store holds `store_threads()` threads (8 for a tenant store: its writer, and for each of its two
+//! indexes an indexing worker, a segment updater and its merge threads, 2 and 1), the process holds one search pool
+//! for all its stores (one thread for each CPU up to 8, ANU-51), and a commit starts a thread again each time
+//! (Tantivy 0.27, `index_writer.rs`, `prepare_commit`). At the limit the system refuses a new thread (`EAGAIN`): a store does not
 //! open, and the commit of a store that is open fails. So the tenants' router asks here before it opens a store,
 //! and keeps a reserve.
 //!
@@ -11,18 +13,31 @@
 //! `/proc/sys/kernel/threads-max` (both count more than this process: they are read as limits of this process
 //! alone, so they are only an upper bound). Any other system: no limit is known, and nothing is refused here.
 
-use magpiedb::Error;
+use magpiedb::{Error, Options};
 
-/// The threads of one open store that are not of its search pool: the writer of the store, and for each of its two
-/// indexes an indexing worker, a segment updater and 4 merge threads.
-const STORE_THREADS_FIXED: u64 = 13;
+/// The merge threads of the span index of a tenant store (`Options::merge_threads`; its traces index gets 1). A
+/// server holds many stores, most of them small: two merges at once per store, not the 4 to 16 of one big store
+/// (ANU-51). Before: 4 and 4.
+pub const TENANT_MERGE_THREADS: usize = 2;
 
-/// The threads that one open store holds, before any write and after a commit: 13, and one for each CPU up to 8 (its
-/// search pool, `magpiedb::internals::search_threads`): 21 on a machine with 8 or more CPUs, 17 with 4. Measured by
-/// `an_open_store_holds_its_threads` (`tests/threads.rs`), which fails when the number changes. Never under the
-/// real count: the router keeps room for this many before it opens a store.
+/// The options of a tenant store, with the merge threads of a tenant store unless they are set (`Tenants::new`).
+pub fn tenant_options(mut opts: Options) -> Options {
+    opts.merge_threads.get_or_insert(TENANT_MERGE_THREADS);
+    opts
+}
+
+/// The threads that one open tenant store holds, before any write and after a commit, with the options of the
+/// binary (`magpiedb::internals::store_threads`: 8; it was 21 with a search pool per store). The search pool of the
+/// process is not in it: it starts once, with the first store (`pool_to_start`). Measured by
+/// `an_open_store_holds_its_threads` (`tests/threads.rs`), which fails when the number changes. Never under the real
+/// count: the router keeps room for this many before it opens a store.
 pub fn store_threads() -> u64 {
-    STORE_THREADS_FIXED + magpiedb::internals::search_threads() as u64
+    magpiedb::internals::store_threads(&tenant_options(Options::default())) as u64
+}
+
+/// The threads of the search pool of the process when it does not run yet: the first open store starts it.
+pub fn pool_to_start() -> u64 {
+    if magpiedb::internals::search_pool_running() { 0 } else { magpiedb::internals::search_threads() as u64 }
 }
 
 /// One limit of the system and how much of it is in use.
@@ -43,14 +58,25 @@ impl Limit {
         (self.max / 8).clamp(16, 512)
     }
 
-    /// Is there room for one more open store, with the reserve?
-    pub fn room_for_a_store(&self) -> bool {
-        self.used.saturating_add(store_threads()).saturating_add(self.reserve()) <= self.max
+    /// Is there room for one more open store of `per_store` threads (`magpiedb::internals::store_threads`), with the
+    /// search pool if it does not run yet (`pool_to_start`) and the reserve?
+    pub fn room_for(&self, per_store: u64) -> bool {
+        self.room_given(per_store, pool_to_start())
     }
 
-    /// How many stores can be open at once under this limit, when `others` threads are not of a store.
+    /// `room_for` with the threads of the pool that the open would start.
+    pub fn room_given(&self, per_store: u64, pool: u64) -> bool {
+        self.used.saturating_add(per_store).saturating_add(pool).saturating_add(self.reserve()) <= self.max
+    }
+
+    /// How many tenant stores can be open at once under this limit, when `others` threads are not of a store.
     pub fn stores(&self, others: u64) -> u64 {
-        self.max.saturating_sub(self.reserve()).saturating_sub(others) / store_threads()
+        self.stores_given(others, pool_to_start(), store_threads())
+    }
+
+    /// `stores` with the threads of the pool still to start and the threads of one store.
+    pub fn stores_given(&self, others: u64, pool: u64, per_store: u64) -> u64 {
+        self.max.saturating_sub(self.reserve()).saturating_sub(others).saturating_sub(pool) / per_store.max(1)
     }
 }
 
@@ -184,13 +210,22 @@ mod tests {
     fn the_reserve_is_an_eighth_of_the_limit_between_16_and_512() {
         let l = |max| Limit { used: 0, max, what: "" };
         assert_eq!([l(64).reserve(), l(1024).reserve(), l(6144).reserve(), l(4_194_304).reserve()], [16, 128, 512, 512]);
-        // 13 threads and one for each CPU up to 8: 14 to 21.
+        // A tenant store: its writer, 1 indexing worker, 1 segment updater and 2 merge threads in its span index, 1,
+        // 1 and 1 in its traces index (ANU-51).
         let per = store_threads();
-        assert!((14..=21).contains(&per), "{per}");
-        // macOS: 6,144 threads, 512 of them the reserve, 40 of the server itself.
-        assert_eq!(l(6144).stores(40), (6144 - 512 - 40) / per);
-        assert!(Limit { used: 6144 - 512 - per, max: 6144, what: "" }.room_for_a_store());
-        assert!(!Limit { used: 6144 - 512 - per + 1, max: 6144, what: "" }.room_for_a_store());
+        assert_eq!(per, 8);
+        // macOS: 6,144 threads, 512 of them the reserve, 40 of the server itself, 8 of the search pool: 698 stores
+        // (266 with the 21 threads of a store before).
+        assert_eq!(l(6144).stores_given(40, 8, per), (6144 - 512 - 40 - 8) / per);
+        assert_eq!(l(6144).stores_given(40, 8, per), 698);
+        assert_eq!(l(6144).stores_given(40, 0, 21), 266);
+        assert!(Limit { used: 6144 - 512 - per, max: 6144, what: "" }.room_given(per, 0));
+        assert!(!Limit { used: 6144 - 512 - per + 1, max: 6144, what: "" }.room_given(per, 0));
+        // The first store also starts the pool.
+        assert!(!Limit { used: 6144 - 512 - per, max: 6144, what: "" }.room_given(per, 8));
+        // A tenant store with merge threads of its own keeps them.
+        let own = tenant_options(Options { merge_threads: Some(6), ..Options::default() });
+        assert_eq!((own.merge_threads, tenant_options(Options::default()).merge_threads), (Some(6), Some(TENANT_MERGE_THREADS)));
     }
 
     #[test]
