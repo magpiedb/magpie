@@ -77,6 +77,11 @@ struct Cli {
     /// `--pieces` (gate 6): every store this process opens to write (`run`, `delete`, `retention`, `scores`, `touch`,
     /// `reopen`, `prefix`) opens with `Options::pieces`. Default false, written in the result (`flags.pieces`, `pieces`).
     pieces: bool,
+    /// `run`: only these queries (`--only Q18,Q14`; all when empty), each `--runs` times (default 8).
+    only: Vec<String>,
+    runs: usize,
+    /// `run`: `Options::merge_threads` of the load (`--merge-threads 4`; ANU-91). None: the engine's default.
+    merge_threads: Option<usize>,
 }
 
 /// `--pieces` of this process (`Cli::pieces`), for the writer opens of the modules.
@@ -93,7 +98,7 @@ impl Cli {
             out: None, interleave: 0, seed: 1, verify: false, disk_factor: 1.5, conc_secs: 20, conc_threads: 8,
             keep_share: 0.5, steps: 1, rewrite_dead: false, user: "user_0".into(), scores: 1_000_000,
             zstd_level: 9, block_bytes: Options::default().docstore_block_bytes, every: 100, rebuild: false, pieces: false,
-            follow: None, pid: None, load_out: None,
+            follow: None, pid: None, load_out: None, only: vec![], runs: 8, merge_threads: None,
         };
         let mut it = args.iter();
         while let Some(a) = it.next() {
@@ -132,6 +137,9 @@ impl Cli {
                 "--pid" => c.pid = Some(val(&mut it)?.parse().map_err(bad(a))?),
                 "--load-out" => c.load_out = Some(val(&mut it)?.into()),
                 "--pieces" => c.pieces = true,
+                "--only" => c.only = val(&mut it)?.split(',').map(str::to_string).collect(),
+                "--runs" => c.runs = val(&mut it)?.parse().map_err(bad(a))?,
+                "--merge-threads" => c.merge_threads = Some(val(&mut it)?.parse().map_err(bad(a))?),
                 "--cluster" => c.cluster = true,
                 "--durability" => c.durability = val(&mut it)?,
                 "--keep" => c.keep = true,
@@ -142,6 +150,9 @@ impl Cli {
         }
         if c.spans < 10 || c.span_bytes < 100 || c.spans_per_trace < 2 || c.users < 1 || c.threads < 1 || c.commit_mb < 1 {
             return Err("need --spans >= 10, --span-bytes >= 100, --spans-per-trace >= 2, --users >= 1, --threads >= 1, --commit-mb >= 1".into());
+        }
+        if let Some(o) = c.only.iter().find(|o| !queries::NAMES.contains(&o.as_str())) {
+            return Err(format!("--only: no query named {o} (the names: {})", queries::NAMES.join(",")));
         }
         Ok(c)
     }
@@ -162,7 +173,8 @@ impl Cli {
             "store": self.dir(), "name": self.name(), "threads": self.threads, "cluster": self.cluster, "zstd_level": self.zstd_level, "docstore_block_bytes": self.block_bytes, "durability": self.durability, "heap_mb": self.heap_mb,
             "commit_mb": self.commit_mb, "max_rss_gb": self.max_rss_gb, "min_free_disk_gb": self.min_free_gb, "keep": self.keep,
             "query_only": self.query_only, "out": self.out(), "interleave": self.interleave, "seed": self.seed,
-            "verify": self.verify, "disk_factor": self.disk_factor, "conc_secs": self.conc_secs, "conc_threads": self.conc_threads, "pieces": self.pieces})
+            "verify": self.verify, "disk_factor": self.disk_factor, "conc_secs": self.conc_secs, "conc_threads": self.conc_threads, "pieces": self.pieces,
+            "only": self.only, "runs": self.runs, "merge_threads": self.merge_threads})
     }
 }
 
@@ -473,6 +485,7 @@ fn cmd_run(cli: Cli) -> i32 {
             docstore_block_bytes: cli.block_bytes,
             durability: match cli.durability.as_str() { "os" => magpiedb::Durability::Os, "disk" => magpiedb::Durability::Disk, _ => magpiedb::Durability::None },
             pieces: cli.pieces,
+            merge_threads: cli.merge_threads,
             ..Options::default() };
         let store = match Store::open(&dir, opts) {
             Ok(s) => s,
@@ -579,7 +592,7 @@ fn cmd_run(cli: Cli) -> i32 {
     res["counts"] = json!({"ok": counts_ok, "store_spans": spans, "store_traces": traces});
     ok &= counts_ok;
     if counts_ok {
-        let (q, q_ok) = queries::sequential(&st, &truth);
+        let (q, q_ok) = queries::sequential_only(&st, &truth, &cli.only, cli.runs);
         res["queries"] = q;
         ok &= q_ok;
         let (c, c_ok) = queries::concurrent(&st, &truth, cli.conc_threads, cli.conc_secs);
@@ -669,7 +682,7 @@ fn cmd_prefix(cli: Cli) -> i32 {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let usage = "usage: magpie-scale <run|gen-only|pages|segments|retention|delete|scores|touch|reopen|prefix> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T]\n  retention: [--keep-share 0.5] [--steps 1] [--rewrite-dead]\n  delete: [--user user_0]\n  scores: [--scores 1000000]\n  touch: [--every 100] [--rebuild]\n  prefix: the flags of the stopped run, [--follow LOG --pid P] [--load-out FILE]\n  run, delete, retention, scores, touch, reopen, prefix: [--pieces] (Options::pieces on every writer open; default off)";
+    let usage = "usage: magpie-scale <run|gen-only|pages|segments|retention|delete|scores|touch|reopen|prefix> [--spans N] [--span-bytes B] [--spans-per-trace K] [--users U] [--store DIR] [--name NAME]\n  [--threads T] [--cluster] [--heap-mb M] [--commit-mb M] [--max-rss-gb G] [--min-free-disk-gb G] [--keep] [--query-only]\n  [--out FILE] [--interleave W] [--seed S] [--verify] [--disk-factor F] [--conc-secs S] [--conc-threads T] [--only Q18,Q14] [--runs 8] [--merge-threads M]\n  retention: [--keep-share 0.5] [--steps 1] [--rewrite-dead]\n  delete: [--user user_0]\n  scores: [--scores 1000000]\n  touch: [--every 100] [--rebuild]\n  prefix: the flags of the stopped run, [--follow LOG --pid P] [--load-out FILE]\n  run, delete, retention, scores, touch, reopen, prefix: [--pieces] (Options::pieces on every writer open; default off)";
     let Some(cmd) = args.first() else {
         eprintln!("{usage}");
         std::process::exit(2);

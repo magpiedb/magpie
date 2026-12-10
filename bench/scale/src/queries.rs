@@ -215,10 +215,19 @@ fn r3(x: f64) -> f64 {
 /// Each query 8 times. Run 1 = cold_ms (new process or not, the OS cache may be warm), runs 2..8 = warm.
 /// Q4 = 20 traces per run; the time of a run is the median time of one get_trace.
 pub fn sequential(st: &Store, t: &Truth) -> (Value, bool) {
+    sequential_only(st, t, &[], 8)
+}
+
+/// `sequential` for the queries named in `only` (all when empty), each run `runs` times (at least 2: the first is
+/// the cold run). `run --only Q18 --runs 31`: a profile or a timing of one query (ANU-53).
+pub fn sequential_only(st: &Store, t: &Truth, only: &[String], runs: usize) -> (Value, bool) {
     let (mut out, mut all_ok) = (serde_json::Map::new(), true);
     for (q, name) in NAMES.iter().enumerate() {
+        if !only.is_empty() && !only.iter().any(|o| o == name) {
+            continue;
+        }
         let (mut times, mut fail, mut note) = (vec![], None::<String>, String::new());
-        for _ in 0..8 {
+        for _ in 0..runs.max(2) {
             let reps = if q == 3 { t.q4_traces.len().max(1) } else { 1 };
             let mut one = vec![];
             for i in 0..reps {

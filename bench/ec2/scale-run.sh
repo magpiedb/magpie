@@ -12,7 +12,8 @@
 # (file lengths and allocated), a cold reopen (OS cache emptied) and a warm one (`magpie-scale reopen`: writer, then
 # read-only), the counts of each reopen against the truth of the run, then the store is deleted. One JSON line per
 # step in out/scale-run-<sha12>.jsonl, the logs next to it. STEPS="name:spans:bytes ..." replaces the plan (a dry
-# run); spans `auto` = as many as the disk and the time allow, at most MAX_AUTO.
+# run); spans `auto` = as many as the disk and the time allow, at most MAX_AUTO. SCALE_FLAGS="--merge-threads 4" adds
+# flags to every `magpie-scale run` (ANU-91: the load with Tantivy's old 4 merge threads against the default).
 set -uo pipefail
 MODE=$1 C=$2
 shift 2
@@ -39,7 +40,7 @@ step() {
   [ -n "$name" ] && [ ! -e "$store" ] || { note "$name: store folder exists"; return 2; }
   note "$name: start, $spans spans of $sb B, $thr threads, $(( $(free_b) / GIB )) GiB free, $(( $(left_s) / 60 )) min left"
   /usr/bin/time -v -o "$O/time-$name-$C.txt" "$BIN" run --spans "$spans" --span-bytes "$sb" --threads "$thr" --name "$name" \
-    --store "$store" --out "$out" --keep --max-rss-gb "$MAX_RSS_GB" > "$log.stdout" 2> "$log"
+    --store "$store" --out "$out" --keep --max-rss-gb "$MAX_RSS_GB" ${SCALE_FLAGS:-} > "$log.stdout" 2> "$log"
   rc=$?
   local alloc apparent files
   alloc=$(du -s -B1 "$store" 2> /dev/null | cut -f1) apparent=$(du -s -b "$store" 2> /dev/null | cut -f1)
