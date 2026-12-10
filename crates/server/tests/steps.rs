@@ -171,6 +171,8 @@ async fn mcp_takes_steps_and_keeps_the_step_spans_whole() {
     let (status, api) = post(&app, "/v1/traces/find", q.clone()).await;
     assert_eq!(status, StatusCode::OK, "{api}");
     assert_eq!(api["traces"][0]["stepSpans"], json!([["r"], [long_id(19)]]));
+    // The tools answer as the engine does: the readable fields of the HTTP API (D407) are left out to compare.
+    let api = without_readable(api);
     assert_eq!(tool(&app, "find_traces", q.clone()).await.unwrap(), api);
     assert_eq!(tool(&app, "query", json!({"call": "findTraces", "query": q})).await.unwrap(), api);
 
@@ -184,4 +186,14 @@ async fn mcp_takes_steps_and_keeps_the_step_spans_whole() {
     }
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// An answer of the HTTP API without the readable fields that the server adds (ANU-100: `startedAtIso`,
+/// `endedAtIso`, `costUsd`, `inputCostUsd`, `outputCostUsd`): the rest is the answer of the engine.
+fn without_readable(v: Value) -> Value {
+    match v {
+        Value::Object(m) => Value::Object(m.into_iter().filter(|(k, _)| !k.ends_with("AtIso") && !k.ends_with("CostUsd") && k != "costUsd").map(|(k, v)| (k, without_readable(v))).collect()),
+        Value::Array(a) => Value::Array(a.into_iter().map(without_readable).collect()),
+        v => v,
+    }
 }
