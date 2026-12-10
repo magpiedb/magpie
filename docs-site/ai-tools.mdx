@@ -1,10 +1,44 @@
 ---
-title: "Use these docs with AI tools"
-description: "Give Claude, ChatGPT, Cursor or any coding agent the Magpie docs: an MCP server, llms.txt, a skill file and every page as Markdown."
+title: "Use Magpie with AI tools"
+description: "Let your coding agent read your traces with one command, and give it the Magpie docs: an MCP server, llms.txt, a skill file and every page as Markdown."
 icon: "robot"
 ---
 
-Your AI coding tool can read these docs directly, so its answers about Magpie are current. To let an agent set up Magpie for you, use [agent setup](/agent-setup). To let an agent query your traces, connect it to the MCP server of `magpie-server` ([MCP for agents](/guides/mcp)); the MCP server below serves these docs.
+Your AI coding tool can read your traces and these docs. To let an agent set up Magpie for you, use [agent setup](/agent-setup).
+
+## Ask your traces with your own agent
+
+Your coding agent (Claude Code, Codex, Cursor) can read your traces through the MCP server of `magpie-server`. The traces stay on your machine, and no AI service of ours reads them. One command connects the agents it finds:
+
+```sh
+magpie-server mcp configure
+```
+
+It adds the server `magpie` (`http://127.0.0.1:4318/mcp`) to `~/.claude.json`, `~/.codex/config.toml` and `~/.cursor/mcp.json`. Restart the agent after it.
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--client` | `all`: each agent whose config folder is there | `claude-code`, `codex` or `cursor`: that agent only, its file made if needed |
+| `--url` | `http://127.0.0.1:4318` | Your server. The command adds `/mcp`. |
+| `--key-env` | none | The variable that holds a key with the `read` right. The command writes its name only; the key stays in your shell. |
+| `--tenant` | none | Sends `x-magpie-tenant` (servers with `--auth trusted-header`). |
+| `--print` | off | Prints each agent's config and writes nothing. |
+
+Then pick a ready-made prompt in the agent, or ask in your own words. Each prompt is a plan: searches that find the few bad runs first, then reads of only those runs.
+
+| Prompt | What the agent finds |
+|---|---|
+| `why_did_this_run_fail` | The first step that went wrong in a failed run, its error, and the model call before it. |
+| `find_silent_failures` | Runs that ended without an error but did the wrong thing: a tool error the agent swallowed, an empty answer, a loop of one tool call. |
+| `cost_spikes` | The most expensive hours, and the model, user and runs that made each spike. |
+
+The tool `query` runs any Magpie query as JSON (`count`, `findTraces`, `aggregate`, sessions, scores). The other tools and the limits are in [MCP for agents](/guides/mcp).
+
+<Tip>
+See it with no model: `scripts/mcp-demo.sh` imports 17 made-up runs, runs the searches of the prompts over plain HTTP, and reads only the 4 bad runs they find.
+</Tip>
+
+## Give your agent these docs
 
 | Way in | Address | What it gives |
 |---|---|---|

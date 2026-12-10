@@ -1,13 +1,15 @@
 ---
 title: "Query traces from an AI agent (MCP)"
 sidebarTitle: "MCP for agents"
-description: "Connect Claude Code, Cursor or Codex to magpie-server over MCP. The agent gets six read-only tools: find traces, search spans, read a trace or a span, sessions and sums."
+description: "Connect Claude Code, Cursor or Codex to magpie-server over MCP. The agent gets seven read-only tools (find traces, search spans, read a trace or a span, sessions, sums, any query) and three ready-made prompts."
 icon: "plug"
 ---
 
-`magpie-server` serves an MCP server at `POST /mcp` on its HTTP port. An AI agent connects to it and searches and reads your traces with six read-only tools. It is on by default and uses the same API keys and tenants as the [query API](/queries/overview).
+`magpie-server` serves an MCP server at `POST /mcp` on its HTTP port. An AI agent connects to it and searches and reads your traces with seven read-only tools and three prompts. It is on by default and uses the same API keys and tenants as the [query API](/queries/overview).
 
 ## Connect your agent
+
+`magpie-server mcp configure` writes the config of each agent below for you ([Use Magpie with AI tools](/ai-tools)). To do it by hand:
 
 With API keys on the server, give the agent a key with only the `read` right ([API keys](/operations/keys-tls)). The server reads the key file again every 2 s:
 
@@ -66,6 +68,9 @@ Then ask the agent a question, for example: "Find the runs of the last hour with
 | `get_span` | One span, with its full texts read in parts (`textChars`, `textOffset`). | `GET /v1/traces/:id/spans/:spanId` |
 | `find_sessions` | Sessions of a user or a time range. | `POST /v1/sessions/find` |
 | `aggregate` | Sums: tokens, cost, counts, percentiles, by a field. | `POST /v1/aggregate` |
+| `query` | Any read query as JSON: `call` (`search`, `count`, `findTraces`, `aggregate`, `findSessions`, `getSession`, `getScores`, `getSessionScores`, `aggregateScores`) and `query`, its body. | the route of the call |
+
+The prompts `why_did_this_run_fail`, `find_silent_failures` and `cost_spikes` give the agent a plan of these tool calls, in order ([Use Magpie with AI tools](/ai-tools)).
 
 The arguments are the bodies of the query routes. An unknown field is refused. Tokens and cost per model: `aggregate` with `{"groupBy": {"field": "model"}, "metrics": ["inputTokens", "outputTokens", "costNanos"]}`.
 
@@ -78,7 +83,9 @@ The limits keep each answer small enough for an agent's context.
 | Rows (`find_traces`, `find_sessions`) | 20 | 50 |
 | Spans (`search_spans`) | 20 | 100 |
 | Spans of `get_trace` | 25 | 50 |
-| Groups of `aggregate` | 50 | 200 |
+| Groups of `aggregate` and `aggregateScores` | 50 | 200 |
+| Scores of `getScores`, traces of `getSession` | | 100, 50 |
+| Tool calls that run at once in the server | | 4 (another waits up to 10 s, then is told to ask again) |
 | Preview characters (`previewChars`) | 200 | 1,000 |
 | Text characters of `get_trace` | 500 | 5,000 |
 | Text characters of `get_span` | 10,000 | 40,000 |
