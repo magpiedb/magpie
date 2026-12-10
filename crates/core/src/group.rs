@@ -1,4 +1,4 @@
-//! Sums of spans per group: `Store::aggregate_query` (ANU-53, D-anu53-1 to D-anu53-3).
+//! Sums of spans per group: `Store::aggregate_query` (ANU-53, D395 to D397).
 //!
 //! "Top 10 users by cost" over 100 M spans has about a million groups. The work is in three steps, the way column
 //! engines do a GROUP BY with many groups (Tantivy's terms aggregation for the first step: a table by term ordinal;

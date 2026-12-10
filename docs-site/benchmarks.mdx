@@ -94,7 +94,7 @@ ms, median of 7 warm runs, one query at a time; Magpie against the fastest other
 | At 1 billion spans | one whole trace in 7.8 ms, the newest traces in 10.6 ms, a reopen of the store in under 2 s |
 
 <Warning>
-Limits: made-up text, one run, one machine. Big sums are slow at this size: the top 10 users by cost take 19.4 s, and duration percentiles 2.5 s. The load took 14 hours and slowed from 41,000 to 11,000 spans per second as each commit took longer.
+Limits: made-up text, one run, one machine. Big sums are slow at this size: the top 10 users by cost take 19.4 s, and duration percentiles 2.5 s. The next release makes that sum faster: at 100 million spans on the same machine type it takes 384 ms instead of 2,639 ms (`docs/FINDINGS.md` F118; 1 billion not measured yet). Not in 0.1.0, it comes with the next release. The load took 14 hours and slowed from 41,000 to 11,000 spans per second as each commit took longer.
 </Warning>
 
 Source: [the findings record](https://github.com/magpiedb/magpie/blob/main/docs/FINDINGS.md), F106, and the raw files in [results/scale-1b-2026-12-05/](https://github.com/magpiedb/magpie/tree/main/results/scale-1b-2026-12-05).

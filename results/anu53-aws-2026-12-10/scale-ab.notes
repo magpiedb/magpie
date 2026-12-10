@@ -1,0 +1,20 @@
+2026-12-10T15:43:53Z load-s100m-aa9acc90fcb5: start (aa9acc90fcb5, store s100m, 100000000 spans, query-only=0, flags: )
+2026-12-10T16:24:35Z load-s100m-aa9acc90fcb5: exit 0, 2442 s, ok=true
+2026-12-10T16:27:39Z q-s100m-r1-aa9acc90fcb5: start (aa9acc90fcb5, store s100m, 100000000 spans, query-only=1, flags: )
+2026-12-10T16:35:05Z q-s100m-r1-aa9acc90fcb5: exit 0, 446 s, ok=true
+2026-12-10T16:35:05Z q-s100m-r1-0a48384b4777: start (0a48384b4777, store s100m, 100000000 spans, query-only=1, flags: )
+2026-12-10T16:42:25Z q-s100m-r1-0a48384b4777: exit 0, 440 s, ok=true
+2026-12-10T16:42:25Z q-s100m-r2-0a48384b4777: start (0a48384b4777, store s100m, 100000000 spans, query-only=1, flags: )
+2026-12-10T16:49:56Z q-s100m-r2-0a48384b4777: exit 0, 451 s, ok=true
+2026-12-10T16:49:56Z q-s100m-r2-aa9acc90fcb5: start (aa9acc90fcb5, store s100m, 100000000 spans, query-only=1, flags: )
+2026-12-10T16:57:07Z q-s100m-r2-aa9acc90fcb5: exit 0, 431 s, ok=true
+2026-12-10T16:57:07Z q-s100m-r3-aa9acc90fcb5: start (aa9acc90fcb5, store s100m, 100000000 spans, query-only=1, flags: )
+2026-12-10T17:04:37Z q-s100m-r3-aa9acc90fcb5: exit 0, 450 s, ok=true
+2026-12-10T17:04:37Z q-s100m-r3-0a48384b4777: start (0a48384b4777, store s100m, 100000000 spans, query-only=1, flags: )
+2026-12-10T17:11:58Z q-s100m-r3-0a48384b4777: exit 0, 441 s, ok=true
+2026-12-10T17:11:58Z queries s100m: done
+2026-12-10T17:11:58Z load-s100m-new-0a48384b4777: start (0a48384b4777, store s100m-new, 100000000 spans, query-only=0, flags: )
+2026-12-10T17:52:26Z load-s100m-new-0a48384b4777: exit 0, 2428 s, ok=true
+2026-12-10T17:52:26Z load-s100m-m4-0a48384b4777: start (0a48384b4777, store s100m-m4, 100000000 spans, query-only=0, flags: --merge-threads 4)
+2026-12-10T18:33:25Z load-s100m-m4-0a48384b4777: exit 0, 2459 s, ok=true
+chain1 done

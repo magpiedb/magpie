@@ -1,5 +1,5 @@
 #!/bin/sh
-# The planted bugs of ANU-53 (docs/FINDINGS.md F-anu53): each one changes one place of crates/core/src/group.rs
+# The planted bugs of ANU-53 (docs/FINDINGS.md F118): each one changes one place of crates/core/src/group.rs
 # (results/anu53/plant.py), runs crates/core/tests/group_sums.rs, and puts the file back. A plant that the test
 # does not catch prints "exit 0". Run from anywhere: results/anu53/plant.sh [plant ...] (default: all 6).
 cd "$(dirname "$0")/../.." || exit 2

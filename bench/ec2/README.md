@@ -56,6 +56,12 @@ bench/ec2/aws.sh fetch && bench/ec2/aws.sh down     # ALWAYS down, also after a 
 - The threads: `scale-run.sh calib` loads 10 M spans with each thread count and checks every answer. On 32
   Graviton2 cores 8 indexing threads loaded fastest; 16, 24 and 32 were slower (F106). Give the plan
   the fastest count.
+- A before/after of two commits on ONE machine (`scale-ab.sh`, F118 and F119): `aws.sh code` and `aws.sh build` for
+  each commit, then one unit that runs the steps one after another, for example
+  `bash /mnt/nvme/tools/bench/ec2/scale-ab.sh load <shaA> s100m 100000000 && bash ... queries s100m 3 <shaA> <shaB>`.
+  `load` keeps the store; `queries` runs the checked queries of both builds on that same store, the order flipped
+  every round, the OS cache emptied before each side (the unit runs as root). Extra flags of `load` go to
+  `magpie-scale run` (`--merge-threads 4`). One JSON line per run in `out/scale-ab.jsonl`.
 
 ## The fair race on EC2 (`fair.sh`, 2026-12-05)
 

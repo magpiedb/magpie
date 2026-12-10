@@ -1,0 +1,23 @@
+	Command being timed: "/mnt/nvme/bin/magpie-scale-0a48384b4777 run --spans 100000000 --span-bytes 1000 --threads 8 --name s100m --store /mnt/nvme/work/s100m --out /mnt/nvme/out/ab-q-s100m-r1-0a48384b4777.json --keep --max-rss-gb 40 --conc-secs 0 --query-only"
+	User time (seconds): 466.72
+	System time (seconds): 1.18
+	Percent of CPU this job got: 106%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 7:20.33
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 1457136
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 8160
+	Minor (reclaiming a frame) page faults: 718158
+	Voluntary context switches: 21773
+	Involuntary context switches: 238
+	Swaps: 0
+	File system inputs: 2615056
+	File system outputs: 40
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

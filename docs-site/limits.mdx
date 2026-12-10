@@ -147,7 +147,7 @@ All on one laptop (Apple M5, 10 cores, 24 GB), with every answer checked against
 
 - One machine, one run per number unless the source says more. Runs from two sessions on this laptop differ by 10 to 20% (F21).
 - One race against 13 other engines has been run: the same data, the same 8 queries, one AWS machine, every answer checked (F105; the README section "Against 13 other engines"; [Benchmarks](/benchmarks)). Magpie wins some rows and loses others there: its bulk load is 3.5 to 4.6x slower than the fastest. This guide makes no other claim that Magpie is faster or smaller than another product.
-- Known weak spots of the engine are listed in F21 and, at 1 billion spans, in F106 (the load slows as the store grows; the top users by cost take 19 s). With pieces on (off by default), Q8 and Q4 are slower in the race (F105); every other result stays.
+- Known weak spots of the engine are listed in F21 and, at 1 billion spans, in F106 (the load slows as the store grows; the top users by cost take 19 s; the next release makes that sum 6.9 times faster at 100 million spans, F118, not in 0.1.0). With pieces on (off by default), Q8 and Q4 are slower in the race (F105); every other result stays.
 
 ## Next steps
 

@@ -512,7 +512,7 @@ Each limit is a flag: [`crates/server/README.md`, "Run it"](../../crates/server/
 | threads of one open store | 13 and one more for each CPU up to 8: 21 with 8 or more CPUs, 17 with 4. Before any write and after a commit, whatever the options | `crates/server/tests/threads.rs` (it fails when the number changes); `docs/FINDINGS.md` F25, F100 |
 | memory of one open store, no data | about 7 MB | F25, `results/tenants-*.json` |
 | memory of one open store after small writes | 11 to 25 MB | F25, `results/tenants-*.json` |
-| the most open stores in one process on a Mac | 292 with no reserve in 0.1.0 (the 293rd failed: macOS stops a process at 6,144 threads). The server keeps 512 threads in reserve there: about 266 (8 or more CPUs) in 0.1.0; about 698 tenant stores with 8 threads each and one search pool (a computation, not a run) | F25; F100; F-anu91 |
+| the most open stores in one process on a Mac | 292 with no reserve in 0.1.0 (the 293rd failed: macOS stops a process at 6,144 threads). The server keeps 512 threads in reserve there: about 266 (8 or more CPUs) in 0.1.0; about 698 tenant stores with 8 threads each and one search pool (a computation, not a run) | F25; F100; F119 |
 | the server, 16 OTLP writes at once, each an SDK's full batch (512 spans of 50 KB, 26 MB) | 1.0 to 1.3 GB peak (HTTP JSON, gRPC, HTTP protobuf) | F99, `results/anu87-sdk-batch/` |
 | the server, 16 OTLP writes at once at the body limit (64 MiB) | 2.0 GB (JSON) to 2.7 GB (protobuf) peak | F99 |
 

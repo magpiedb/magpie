@@ -8227,9 +8227,9 @@ A planted fault (the Python app with no `opentelemetry-instrument`, the JavaScri
 - With no keys (or `--auth trusted-header`) on an address that is not loopback, the binary prints a `WARNING:` line with the fix after its start line. Unit test only (`a_server_open_to_the_network_with_no_keys_warns`): a test that binds `0.0.0.0` would open the macOS firewall prompt on this Mac. Not in `/healthz` (public) or `doctor` (not this ticket's file).
 - SSO through oauth2-proxy: a docs section only (`docs-site/security.mdx`); oauth2-proxy was not run.
 
-## F-anu53. Sums by a field with many values (ANU-53): why "top users by cost" was slow, and a new way to sum by group
+## F118. Sums by a field with many values (ANU-53): why "top users by cost" was slow, and a new way to sum by group
 
-**Status: BUILT on branch `t3/engine-speed`; NO TIME MEASURED.** The times of this section are written by the main session at the merge, from the commands below. Every claim here is from the code, the tests named below, or the profile named below.
+**Status: BUILT; MEASURED on AWS at 100 M spans (2026-12-10, one machine, three runs of each code).** Every claim here is from the code, the tests named below, the profile named below, or the files of `results/anu53-aws-2026-12-10/`.
 
 **The cause** (the code of `query.rs` before, at `a7a28b49`, and a CPU profile with macOS `sample` of Q18 on a store of 10 M spans of 1 KB made by `magpie-scale`, on a busy laptop; the profile shows where the time goes, not a time). Q18 is the top 10 of 1,000,000 users by cost over 7 days (`aggregate_query`, group by user, sort by the sum of cost, limit 10). The work per query was:
 
@@ -8237,11 +8237,11 @@ A planted fault (the Python app with no `opentelemetry-instrument`, the JavaScri
 2. At the end of each segment, every group got its own `String` (the dictionary walk was one, but each name a new allocation), and the groups of ALL segments were merged into one `HashMap` of strings on ONE thread (`merge_fruits` of the collector).
 3. The top N then sorted every group by key, and again by value (the profile shows the stable sort of `(GroupKey, Done)`).
 
-Steps 2 and 3 grow with (segments x groups per segment), and run on one thread while the search pool waits. At 1 B (F106: 773 span segments, 1 M users) that is up to hundreds of millions of string entries for a 10-row answer: Q18 took 19.4 s there, and 596 ms at 100 M (the ticket).
+Steps 2 and 3 grow with (segments x groups per segment), and run on one thread while the search pool waits. At 1 B (F106: 773 span segments, 1 M users) that is up to hundreds of millions of string entries for a 10-row answer: Q18 took 19.4 s there; at 100 M it took 596 ms on the laptop (F27) and 2,624 to 2,704 ms on the AWS machine of F106 (below).
 
 **What other engines do** (their docs and open code): Tantivy's terms aggregation keeps a dense array by term number up to 20,000 terms and a paged map to 8 M (`tantivy-0.27.0/src/aggregation/bucket/term_agg/mod.rs`, `MAX_NUM_TERMS_FOR_VEC`, `MAX_NUM_TERMS_FOR_PAGED_MAP`); ClickHouse makes a hash table two-level (256 buckets by key) above 100,000 keys and merges the buckets on many threads (its `Aggregator`, settings `group_by_two_level_threshold`); DuckDB's hash aggregate partitions by key and merges the partitions in parallel. All three: a table by number in the segment, and a merge cut by key range.
 
-**The fix** (D-anu53-1, `crates/core/src/group.rs`): a table by term number per segment (a `u32` slot per term up to 8,000,000 terms; else an FxHash map), one sorted run per segment named by one dictionary walk, a merge of the runs cut by key range into 4 parts per search thread above 50,000 groups, and a selection of the top N (`select_nth_unstable_by`) with percentiles computed for the kept rows only. The query types and their JSON did not change; the old code moved out of `query.rs` into `group.rs` (`aggregate_query` is one call now). The same profile of the new code on the same store: no hash and no sort of strings among the top functions any more; the top own-time functions read the columns (Tantivy's `OptionalIndex::rank_if_exists`), then `group::add_span` and the collector.
+**The fix** (D395, `crates/core/src/group.rs`): a table by term number per segment (a `u32` slot per term up to 8,000,000 terms; else an FxHash map), one sorted run per segment named by one dictionary walk, a merge of the runs cut by key range into 4 parts per search thread above 50,000 groups, and a selection of the top N (`select_nth_unstable_by`) with percentiles computed for the kept rows only. The query types and their JSON did not change; the old code moved out of `query.rs` into `group.rs` (`aggregate_query` is one call now). The same profile of the new code on the same store: no hash and no sort of strings among the top functions any more; the top own-time functions read the columns (Tantivy's `OptionalIndex::rank_if_exists`), then `group::add_span` and the collector.
 
 **Same answers** (tests; each must keep passing):
 
@@ -8251,13 +8251,37 @@ Steps 2 and 3 grow with (segments x groups per segment), and run on one thread w
 - Six planted bugs (`results/anu53/plant.sh` plants each one in `group.rs`, runs `tests/group_sums.rs` and puts the file back; rows in `results/planted-bugs-anu53.jsonl`, the output of one run of all six in `results/anu53/plant-run.txt`): ties in the opposite order, a merge that drops the sums of one run, rows with no value first, the parallel merge cut by place instead of by key, the group with no value at the end of a run, the groups of a segment with few of its values not put in term order. `every_group_shape_is_the_reference` fails on each. The sixth passed the first version of the test (no query left few users in a segment, so that path never ran); the two "users of one hour" queries were added for it.
 - The 17 checked queries of `magpie-scale run --query-only` on a store of 10 M spans (made by the old code) gave every answer right with the new code (`ok: true`; times printed on a busy laptop, not a result).
 
-**Not measured (OPEN for the main session):** Q18 at 10 M, 100 M and 1 B before and after; the other sums (Q6, Q11, Q14, Q19) before and after; memory of a query with millions of groups (the table by number holds 4 bytes per term of the segment's column while the segment is read). **Limits:** the tests use synthetic data on one Mac; a group by a number, a time bucket or a field of a score uses the hash map, not the table by number.
+**Measured on AWS at 100 M spans** (2026-12-10, `bench/ec2/scale-ab.sh`; raw files in `results/anu53-aws-2026-12-10/`, one line per run in `scale-ab.jsonl`, the order of the runs in `scale-ab.notes`, the machine in `machine.env`). The machine type of F106: c6gd.8xlarge, 32 vCPU Graviton2, 64 GiB, no swap, the NVMe instance store with XFS. Synthetic data of the `magpie-scale` generator (spans of 1 KB, 1,000,000 users, seed 1), 8 indexing threads, `--durability none`. Main at `aa9acc90` loaded ONE store of 100 M spans (96 span segments, 78,805,020,672 bytes allocated). The 17 checked queries of `magpie-scale run --query-only` then ran on that same store three times with each code, main `aa9acc90` and this branch at `0a48384b`, in turns (A B, B A, A B), with the page cache dropped (`echo 3 > /proc/sys/vm/drop_caches`) before each run. **Every answer of the 6 runs was right** (`ok: true`). Warm medians in ms, the three runs low / middle / high:
 
-## F-anu91. The threads of a store: merge threads from the CPUs (ANU-91) and one search pool per process (ANU-51)
+| query | main `aa9acc90` | this branch | middle, branch / main |
+|---|---|---|---|
+| Q18 top 10 users by cost, 7 days | 2,623.6 / 2,639.0 / 2,704.3 | 383.3 / 384.2 / 384.7 | 0.15 |
+| Q14 duration percentiles per model | 257.8 / 260.2 / 261.1 | 234.7 / 235.5 / 236.9 | 0.91 |
+| Q19 per hour, prod model calls | 157.5 / 157.7 / 165.4 | 135.5 / 135.7 / 140.9 | 0.86 |
+| Q11 tokens per model, 6 days and some hours | 30.57 / 30.61 / 30.72 | 27.94 / 28.13 / 30.92 | 0.92 |
+| Q21a spans and cost per hour and model | 1.54 / 1.67 / 2.10 | 1.24 / 1.27 / 1.28 | 0.76 |
+| Q20 failed or costly traces without a model | 36.11 / 36.12 / 36.22 | 35.33 / 35.40 / 35.49 | 0.98 |
+| Q6 tokens per model, 7 days | 0.369 / 0.373 / 0.432 | 0.387 / 0.389 / 0.390 | 1.04 |
 
-**Status: BUILT on branch `t3/engine-speed`; the thread counts are measured by a test, the load times are NOT MEASURED.**
+The other 10 checked queries (Q1 to Q5, Q7 to Q10, Q13: lookups and text counts, which this change does not touch) are within 1% (middle of three). **The top 10 of 1,000,000 users by cost is 6.9 times faster at 100 M** (2,639 to 384 ms). The peak memory of the whole query process (17 queries, `/usr/bin/time -v`, `time-ab-q-*.txt`) was 1,780,448 to 1,789,484 KB with main and 1,457,136 to 1,481,096 KB with this branch: the table by term number did not make it larger. Timed at `0a48384b`; the branch after it adds the fork fix of the search pool (a forked child makes its own pool) and docs, and its `group.rs` is the same.
+
+**Not measured (OPEN):** Q18 at 1 B with the new code (19.4 s before, F106); the memory of one query alone with millions of groups (the table by number holds 4 bytes per term of the segment's column while the segment is read; above, only the peak of the whole process). **Limits:** the tests use synthetic data on one Mac; a group by a number, a time bucket or a field of a score uses the hash map, not the table by number.
+
+## F119. The threads of a store: merge threads from the CPUs (ANU-91) and one search pool per process (ANU-51)
+
+**Status: BUILT; the thread counts are measured by a test; the load rate is MEASURED on AWS at 100 M spans (2026-12-10, one load of each).**
 
 - Before: every open writer store held 21 threads on a machine with 8 or more CPUs: its writer, for each of its two indexes 1 indexing worker, 1 segment updater and 4 merge threads (Tantivy's default, whatever the machine), and a search pool of its own (one thread per CPU, at most 8). In the 1 B load on 32 CPUs the 4 merge threads were busy while the machine was 68% idle (F106).
-- Now (D-anu53-2, D-anu53-3): `Options::merge_threads` (none set: a quarter of the CPUs, 4 to 16; the traces index half of it), and ONE search pool per process, shared by all stores. A store holds `1 + (indexing threads + 1 + merges) + (1 + 1 + merges / 2)`: 11 with the defaults on a Mac with 10 CPUs, 8 for a server tenant store (2 merge threads). `crates/server/tests/threads.rs` `an_open_store_holds_its_threads` counts the threads of the process (32 tenant stores, 8 default stores, merge threads 6 / 0 / 1000, 64 tenant stores against a limit), before and after a commit and after the close. On a Mac (6,144 threads, a reserve of 512, 40 of the server) the router's count gives 698 open tenant stores, 266 before (the unit test in `crates/server/src/threads.rs`; a computation, not a run of 698 stores).
+- Now (D396, D397): `Options::merge_threads` (none set: a quarter of the CPUs, 4 to 16; the traces index half of it), and ONE search pool per process, shared by all stores. A store holds `1 + (indexing threads + 1 + merges) + (1 + 1 + merges / 2)`: 11 with the defaults on a Mac with 10 CPUs, 8 for a server tenant store (2 merge threads). `crates/server/tests/threads.rs` `an_open_store_holds_its_threads` counts the threads of the process (32 tenant stores, 8 default stores, merge threads 6 / 0 / 1000, 64 tenant stores against a limit), before and after a commit and after the close. On a Mac (6,144 threads, a reserve of 512, 40 of the server) the router's count gives 698 open tenant stores, 266 before (the unit test in `crates/server/src/threads.rs`; a computation, not a run of 698 stores).
 
-**Not measured (OPEN):** the load rate of the F106 machine with the new default (8 and 4 merge threads on 32 CPUs) against `--merge-threads 4`; the query times of many stores that share the one search pool at the same moment. The Node and Python packages keep the engine's default (they have no option for it). **Limits:** the thread test ran on one Mac; Linux counts threads with `/proc` and was not run here.
+**The load with more merge threads, on AWS at 100 M spans** (the machine, the data and the files of F118; one load of each, one after the other, in `scale-ab.jsonl`):
+
+| code | merge threads (span index / traces index) | load | spans/s | span segments | bytes allocated | peak memory of the process |
+|---|---|---|---|---|---|---|
+| main `aa9acc90` | 4 / 4 (Tantivy's default) | 2,413 s | 41,441 | 96 | 78,805,020,672 | 5,408,228 KB |
+| this branch `0a48384b`, its default | 8 / 4 | 2,419 s | 41,338 | 96 | 78,804,774,912 | 5,358,748 KB |
+| this branch, `--merge-threads 4` | 4 / 2 | 2,449 s | 40,837 | 96 | 78,804,357,120 | 5,198,788 KB |
+
+Every answer of the three loads was right. **More merge threads did not make the load faster at 100 M:** the three are within 1.5% of each other, one run each, so no difference is shown. The merges are not the limit at 100 M. F106 lost its speed later (41,000 spans/s at the start, 11,000 at the end of 1 B) as each commit took longer: that is ANU-89 (a profile of one commit), not this. The default stays: it lost nothing here, and the option lets an operator set it.
+
+**Not measured (OPEN):** the new default at 1 B; the query times of many stores that share the one search pool at the same moment. The Node and Python packages keep the engine's default (they have no option for it). **Limits:** the thread test ran on one Mac; Linux counts threads with `/proc` and was not run here.
