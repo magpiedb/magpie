@@ -42,6 +42,7 @@ A wrong flag prints its reason and one line that points to `--help`, with exit c
 | `--tenants-dir` | one of `--dir` and `--tenants-dir` | One store per tenant, in `<dir>/<tenant id>`. Needs `--auth`. See [Tenants](/operations/tenants). |
 | `--http-addr` | `127.0.0.1:4318` | OTLP/HTTP (`POST /v1/traces`; `/v1/metrics` and `/v1/logs` are answered and not stored), the query API and the viewer. An IP address and a port: the server looks up no host name. |
 | `--grpc-addr` | `127.0.0.1:4317` | OTLP/gRPC. An IP address and a port. |
+| `--metrics-addr` | none | Also serve `GET /metrics` (Prometheus) on this address, alone and with no key. Not in 0.1.0, it comes with the next release. See [Metrics and Grafana](/operations/metrics). |
 | `--durability` | `disk` | What an accepted write survives: `disk` a machine crash, `os` a crash of the server process, `none` nothing after the last commit. See [Durability](/operations/durability-upgrades#durability). |
 | `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that every store keeps on its volume. Under it, new spans and scores get `503` (in 0.1.0, scores get `500`; fixed after 0.1.0). `0`: no reserve. See [When the disk is full](/operations/disk-full). |
 | `--pieces` | off | Keep a repeated piece of a long text once (a pointer), in every store. A store opens with either value. |

@@ -1,0 +1,93 @@
+---
+title: "Metrics and Grafana"
+sidebarTitle: "Metrics"
+description: "Scrape magpie-server with Prometheus and see it in Grafana: is it up, writes in and refused, query times, the store and its disk, tenant stores and threads."
+---
+
+Not in 0.1.0, it comes with the next release: `GET /metrics` and the flag `--metrics-addr`.
+
+```sh
+magpie-server --dir ./traces --metrics-addr 127.0.0.1:9464
+curl -s 127.0.0.1:9464/metrics | grep magpie_store_spans
+```
+
+`--metrics-addr` serves `GET /metrics` alone, with no key, in the Prometheus text format. Give it an address that only Prometheus reaches.
+
+## Who may read it
+
+| server | on the HTTP port (`4318`) | on `--metrics-addr` |
+|---|---|---|
+| no keys, one store | everyone who reaches the port | everyone who reaches it |
+| `--auth keys`, one store | a key with the `read` right: `401` without, `403` for a key that may only write | no key |
+| `--tenants-dir` | never: `403 METRICS_PORT` | no key |
+
+With tenants the numbers are the totals of every tenant, and a key is of one tenant: so only `--metrics-addr` serves them. The text never holds a tenant id, a key, a trace id, a path of a request or a value of a span. A label is a route pattern (`/v1/traces/{id}`), a status code, a gRPC service or a fixed word.
+
+`--metrics-addr` is plain HTTP, also when the server has TLS. On a loopback address, or with `--allowed-host`, it has the [host check](/reference/server#host-names) of the HTTP port.
+
+## Scrape it with Prometheus
+
+```yaml prometheus.yml
+scrape_configs:
+  - job_name: magpie
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["127.0.0.1:9464"]
+```
+
+On Kubernetes the [Helm chart](/operations/kubernetes) makes a `ServiceMonitor` for the Prometheus Operator.
+
+## Import the dashboard
+
+Import `deploy/grafana/magpie-server.json` of the repo in Grafana (Dashboards, New, Import). Pick your Prometheus data source at the top. Its rows:
+
+| row | it answers |
+|---|---|
+| Overview | Is it up, which version, does it take writes, how many spans, how big is the store, how much of the volume is free. |
+| Writes | OTLP exports per second by answer, spans stored per second, refused writes by reason, export time, write places, decode memory, health over time. |
+| Queries | Queries per second by route, p50, p95 and p99 time, failed queries. |
+| Store and disk | Spans and traces, bytes of the store and of the volume, segments. |
+| Tenants and threads | Tenant stores open and their limit, threads and the thread limit. |
+
+## Metrics
+
+| metric | type | what it is |
+|---|---|---|
+| `magpie_build_info` | gauge | Always 1; labels `version`, `store_format`, `genai_mapping`. |
+| `process_start_time_seconds` | gauge | When the server started (Unix time). |
+| `magpie_health` | gauge | What `GET /healthz` says: 1 for its state (`ok`, `nearly_full`, `cannot_write`). |
+| `magpie_store_spans`, `magpie_store_traces` | gauge | One store: what queries see. Deletes and `--retention` lower them. |
+| `magpie_store_segments` | gauge | One store: segments of the span index. |
+| `magpie_store_disk_bytes` | gauge | One store: bytes of all its files, as `GET /v1/storage`. |
+| `magpie_store_refused_writes_total` | counter | One store: writes refused by the reserve of free space since it opened. |
+| `magpie_volume_free_bytes`, `magpie_volume_size_bytes` | gauge | The volume of the data folder. |
+| `magpie_tenant_stores_open`, `magpie_tenant_stores_open_limit` | gauge | Tenants: stores open now, and `--max-open-tenants`. |
+| `magpie_threads`, `magpie_threads_per_store` | gauge | Threads of the process, and of one open store. |
+| `magpie_thread_limit`, `magpie_thread_limit_used`, `magpie_thread_limit_reserve` | gauge | The thread limit with the least room, what counts against it, and the reserve. |
+| `magpie_ingest_writes_running`, `magpie_ingest_writes_waiting` | gauge | Writes that run (at most 16) and that wait (at most 64; then `429`). |
+| `magpie_ingest_memory_bytes`, `magpie_ingest_memory_limit_bytes` | gauge | Memory of the decodes in flight, and `--ingest-memory-mb`. |
+| `magpie_http_requests_total` | counter | HTTP requests by `route` and `code`. |
+| `magpie_http_request_duration_seconds` | histogram | Time to the head of the answer, by `route` and `class` (`2xx` ...). |
+| `magpie_http_requests_in_flight` | gauge | HTTP requests with no answer yet. |
+| `magpie_grpc_requests_total` | counter | OTLP/gRPC requests by `service` (`traces`, `metrics`, `logs`) and `code` (`OK`, `UNAVAILABLE` ...). |
+| `magpie_grpc_request_duration_seconds` | histogram | Time to the head of the answer, by `service`. |
+
+What a refused write means: [Errors](/operations/errors-memory#what-an-error-means).
+
+<AccordionGroup>
+<Accordion title="Limits">
+- There is no counter of accepted spans. The spans per second of the dashboard are the change of `magpie_store_spans`, so they show for one store only, and a delete lowers them.
+- With tenants there are no store numbers and no label per tenant.
+- A scrape waits at most 5 s for the stores. After that its answer has no store numbers.
+- S3 (the state of the uploader or the reader) is not in the metrics: read `GET /v1/storage`.
+</Accordion>
+</AccordionGroup>
+
+<Columns cols={2}>
+  <Card title="Run on Kubernetes" icon="dharmachakra" href="/operations/kubernetes">
+    The Helm chart, with a ServiceMonitor.
+  </Card>
+  <Card title="Errors, memory and threads" icon="triangle-exclamation" href="/operations/errors-memory">
+    What each refused write means.
+  </Card>
+</Columns>

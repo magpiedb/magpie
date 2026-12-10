@@ -22,6 +22,9 @@ One version line for every package of a release: the Rust crate `magpiedb`, the 
 - `POST /v1/scores` on a full disk answers `503` with `Retry-After: 1`, as a span write and as the docs say. Before, it was a `500`, so an eval job that sends again on `503` could drop its scores (customer test of 0.1.0, round 2).
 - `magpie-server setup`, Vercel AI SDK: the code keeps the Node SDK in a variable and ends with `await sdk.shutdown()`. Before, a short script stored nothing (2 of 2 runs, customer test of 0.1.0). The note for AI SDK 5 and 6 (no `registerTelemetry` in `ai`) names `experimental_telemetry: { isEnabled: true }` and no longer reads as if the project had AI SDK 5.
 - `magpie-server doctor` on a system with no CA certificates (a slim container such as `debian:bookworm-slim`): an `http://` URL gets its five checks, and an `https://` URL with no `--ca` fails the `server` check with its fix (install `ca-certificates`, or give `--ca`), exit code 1. Before, every run ended with `No CA certificates were loaded from the system` and exit code 2, the code of wrong flags (customer test of 0.1.0, 3 of 3 on Linux).
+- `GET /metrics` for Prometheus: health, store size, the free space of the volume, writes refused and waiting, request counts and times by route, tenant stores open, threads and their limit (ANU-106). With keys it needs a read key; with tenants, and for a scraper with no key, it is served only on the new `--metrics-addr` (D-anu106-2). The text holds no tenant id, key or span text.
+- A Helm chart, `deploy/helm/magpie-server`: one pod with a volume, API keys and TLS from Secrets, tenants, and an optional `ServiceMonitor` (ANU-106, `docs-site/operations/kubernetes.mdx`). It runs the image 0.1.0; its metrics need the next image.
+- A Grafana dashboard for these metrics, `deploy/grafana/magpie-server.json` (ANU-106).
 
 ## 0.1.0 (2026-12-06)
 

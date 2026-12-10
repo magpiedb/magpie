@@ -1,0 +1,110 @@
+---
+title: "Run on Kubernetes"
+sidebarTitle: "Kubernetes"
+description: "Install magpie-server on Kubernetes with its Helm chart: one pod with a volume, API keys and TLS from Secrets, tenants, and metrics for Prometheus."
+---
+
+Not in 0.1.0, it comes with the next release: the Helm chart. It is in the repo (`deploy/helm/magpie-server`), not yet in a Helm repository. It runs the image 0.1.0.
+
+```sh
+git clone https://github.com/magpiedb/magpie && cd magpie
+helm install magpie-server deploy/helm/magpie-server -n observability --create-namespace
+kubectl -n observability rollout status statefulset/magpie-server
+```
+
+Apps in the cluster send OpenTelemetry traces to `http://magpie-server.observability:4318` (OTLP/HTTP) or `magpie-server.observability:4317` (OTLP/gRPC). `helm install` prints these addresses and the warnings for your values.
+
+## What the chart makes
+
+| object | why |
+|---|---|
+| a StatefulSet with one pod | One store has one writer. A StatefulSet stops the old pod before it starts the new one, so two pods never open the store. There is no `replicaCount`. |
+| a volume claim of 20 Gi on `/data` | The store. `persistence.enabled: false` uses an `emptyDir`: every trace goes with the pod. |
+| a Service with ports `4318` and `4317` | With no keys, the chart gives its four names (`magpie-server`, `...observability`, `...observability.svc`, `...svc.cluster.local`) to `--allowed-host`. |
+| probes | The startup and liveness probes connect to the port. The readiness probe gets `/healthz`: on a nearly full disk it is `503` and the pod leaves the Service. A restart makes no room, so liveness does not use `/healthz`. |
+| a pod as uid 10001 | Not root, a read-only root file system, no Linux capabilities, `fsGroup: 10001` for a new volume. |
+
+Check it from your machine:
+
+```sh
+kubectl -n observability port-forward svc/magpie-server 4318:4318
+curl -s http://127.0.0.1:4318/healthz   # ok
+```
+
+Open `http://127.0.0.1:4318/` for the [viewer](/reference/viewer).
+
+## Add API keys and TLS
+
+Make the key file and the certificate first ([Secure the server](/operations/keys-tls)). The certificate must name the Service, for example `subjectAltName=DNS:magpie-server.observability,DNS:magpie-server.observability.svc,DNS:magpie-server.observability.svc.cluster.local`. Put them in two Secrets:
+
+```sh
+kubectl -n observability create secret generic magpie-keys --from-file=keys.jsonl=keys.jsonl
+kubectl -n observability create secret tls magpie-tls --cert=cert.pem --key=key.pem
+helm upgrade magpie-server deploy/helm/magpie-server -n observability \
+  --set auth.mode=keys --set auth.keys.existingSecret=magpie-keys \
+  --set tls.enabled=true --set tls.existingSecret=magpie-tls
+```
+
+The server reads the key file again every 2 s. After `kubectl apply` of a changed Secret, the kubelet updates the file in the pod, and the new keys work with no restart. A new certificate needs a restart: `kubectl -n observability rollout restart statefulset/magpie-server`.
+
+## Give each customer a store
+
+```sh
+helm upgrade magpie-server deploy/helm/magpie-server -n observability --reuse-values \
+  --set tenants.enabled=true --set tenants.maxOpen=100
+```
+
+Each key then names its tenant ([Tenants](/operations/tenants)). `tenants.enabled` needs `auth.mode` `keys` or `trusted-header`. Each open store holds 14 to 21 threads: set the pids limit of the node (`podPidsLimit`) to at least `maxOpen` x 21 + 1,064, so 3,164 for 100 ([Threads, with tenants](/operations/errors-memory#threads-with-tenants)). The server cannot see the pids limit of a pod.
+
+## Scrape the metrics
+
+Not in 0.1.0, it comes with the next release: `metrics.enabled`. It needs an image after 0.1.0, and the chart refuses it with the tag `0.1.0`.
+
+```sh
+helm upgrade magpie-server deploy/helm/magpie-server -n observability --reuse-values \
+  --set image.tag=<next release> --set metrics.enabled=true \
+  --set metrics.serviceMonitor.enabled=true --set metrics.serviceMonitor.labels.release=prometheus
+```
+
+`/metrics` is then on port `9464` of the Service `magpie-server-metrics`, with no key. With no API keys, the chart adds the names of that Service to the host check too. The `ServiceMonitor` needs the Prometheus Operator; its labels must match the `serviceMonitorSelector` of your Prometheus. Then import the dashboard: [Metrics and Grafana](/operations/metrics).
+
+## Values that matter
+
+| value | default | what it does |
+|---|---|---|
+| `image.tag` | `0.1.0` (the chart's `appVersion`) | The image of `ghcr.io/magpiedb/magpie-server`. |
+| `auth.mode` | `none` | `none`, `keys` (with `auth.keys.existingSecret`) or `trusted-header` (tenants behind an authenticating proxy). |
+| `tls.enabled`, `tls.existingSecret` | `false` | TLS on both ports from a Secret of type `kubernetes.io/tls`. |
+| `server.durability` | `disk` | What an accepted write survives ([Durability](/operations/durability-upgrades#durability)). |
+| `server.retention` | none | Drop spans after this time, for example `30d`. |
+| `server.minFreeMb` | the server's default | The free space the store keeps ([When the disk is full](/operations/disk-full)). |
+| `server.allowedHosts` | `[]` | More host names, for example of an Ingress. Only with no keys. |
+| `server.extraArgs` | `[]` | More [server flags](/reference/server). |
+| `persistence.size`, `persistence.storageClass` | `20Gi`, the default class | The volume of the store. |
+| `resources` | 500m CPU and 1 Gi asked, 3 Gi limit | Measured peaks: [Write memory](/operations/errors-memory#write-memory). |
+| `tenants.enabled`, `tenants.maxOpen`, `tenants.idleSecs` | `false`, `100`, `300` | One store per tenant under `/data`. |
+| `metrics.enabled`, `metrics.port` | `false`, `9464` | `--metrics-addr` and the Service `<name>-metrics`. |
+
+Every value, with its check: `values.yaml` and `values.schema.json` in `deploy/helm/magpie-server`. Values that do not work together stop `helm install` with the reason.
+
+<AccordionGroup>
+<Accordion title="What was tested">
+On 2026-12-10, on kind v0.33.0 (Kubernetes v1.37.0, one node, in Docker Desktop on macOS), with the image 0.1.0 unless the line says otherwise:
+
+- The default values: the pod ran as uid 10001 with a read-only root. `magpie-server doctor` passed 5 of 5 from another pod with each of the four names of the Service. The server stored an OTLP/HTTP and an OTLP/gRPC export, and queries found them. After `kubectl rollout restart` the spans were still there, and the new pod opened the store with no writer conflict.
+- Keys, TLS and tenants: the readiness probe used HTTPS. `doctor` passed 5 of 5 with the CA and a tenant key. A request with no key got `401`; a tenant did not see the other's trace. A key taken out of the Secret got `401` about 55 s later, with no restart.
+- Metrics, with an image built from the code after 0.1.0: Prometheus of the Prometheus Operator v0.95.2 found the pod through the `ServiceMonitor` and read `magpie_store_spans`. `promtool check metrics` passed on the text. A scrape by the name of the Service `...-metrics` got `200`, and by an unknown name `403`.
+- `helm lint --strict` and `kubeconform -strict` (Kubernetes 1.33, 1.35 and 1.36) passed for the four value files in `deploy/helm/magpie-server/ci`.
+
+Not tested: `fsGroup` (the volumes of kind are writable by all), a cloud cluster, an Ingress, a pids limit on the node.
+</Accordion>
+</AccordionGroup>
+
+<Columns cols={2}>
+  <Card title="Metrics and Grafana" icon="chart-line" href="/operations/metrics">
+    Scrape the server and import the dashboard.
+  </Card>
+  <Card title="Secure the server" icon="key" href="/operations/keys-tls">
+    Make the keys and the certificate.
+  </Card>
+</Columns>
