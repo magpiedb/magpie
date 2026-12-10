@@ -8,7 +8,11 @@ Your AI coding tool can read your traces and these docs. To let an agent set up 
 
 ## Ask your traces with your own agent
 
-Your coding agent (Claude Code, Codex, Cursor) can read your traces through the MCP server of `magpie-server`. The traces stay on your machine, and no AI service of ours reads them. One command connects the agents it finds:
+Your coding agent (Claude Code, Codex, Cursor) can read your traces through the MCP server of `magpie-server`. The traces stay on your machine, and no AI service of ours reads them.
+
+Not in 0.1.0, it comes with the next release: the command `magpie-server mcp configure`, the tool `query` and the prompts below. With 0.1.0, connect your agent by hand and use the six tools of [MCP for agents](/guides/mcp).
+
+One command connects the agents it finds:
 
 ```sh
 magpie-server mcp configure
