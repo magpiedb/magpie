@@ -14,6 +14,7 @@ mod redact;
 pub mod serve;
 pub mod setup;
 mod signals;
+pub mod logs;
 pub mod stats;
 pub mod genai;
 pub mod otlp_json;
@@ -429,6 +430,8 @@ impl Server {
     pub fn http(&self) -> Router {
         // Metrics and logs: answered, never stored (`signals.rs`).
         let routes = Router::new().route("/v1/traces", post(otlp_http)).route("/v1/metrics", post(signals::metrics_http)).route("/v1/logs", post(signals::logs_http)).merge(api::routes());
+        // The Langfuse SDK's OTLP path (ANU-98): the same handler and rules as /v1/traces.
+        let routes = routes.route(auth::LANGFUSE_TRACES, post(otlp_http));
         // Before the auth layer: `/mcp` needs a key with the `read` right, as the query API does (`auth::ROUTES`).
         let routes = if self.mcp { routes.merge(mcp::routes()) } else { routes };
         let routes = match self.keys {
@@ -460,9 +463,10 @@ impl Server {
 
     /// The tenant of a request (None: the one store). With keys, the key's (`Keys::check`); without, the
     /// `x-magpie-tenant` header as sent. `write`: the request writes.
-    fn tenant(&self, authorization: Option<&[u8]>, header: Option<&[u8]>, write: bool) -> Result<Option<String>, Failure> {
+    /// `basic`: the route also takes the key as the password of `Authorization: Basic` (`auth.rs`).
+    fn tenant(&self, authorization: Option<&[u8]>, header: Option<&[u8]>, write: bool, basic: bool) -> Result<Option<String>, Failure> {
         let Some(keys) = &self.keys else { return tenant_of(header) };
-        let t = keys.check(authorization, header, write)?;
+        let t = keys.check(authorization, header, write, basic)?;
         Ok(matches!(self.stores, Stores::Tenants(_)).then_some(t))
     }
 
@@ -472,8 +476,8 @@ impl Server {
         Grpc { srv: self.clone(), inner }
     }
 
-    /// Every OTLP/gRPC service of the server: traces (`grpc`), and metrics and logs, which are answered and never
-    /// stored (`signals.rs`), behind the same door. The binary serves these.
+    /// Every OTLP/gRPC service of the server: traces (`grpc`), metrics (answered, never stored) and logs (GenAI events
+    /// stored, the rest answered; `signals.rs`, `logs.rs`), behind the same door. The binary serves these.
     pub fn grpc_routes(&self) -> tonic::service::Routes {
         tonic::service::Routes::new(self.grpc()).add_service(signals::metrics_grpc(self.clone())).add_service(signals::logs_grpc(self.clone()))
     }
@@ -911,7 +915,7 @@ impl Server {
             return Err(tonic::Status::permission_denied(CROSS_SITE).into_http());
         }
         let h = req.headers();
-        let tenant = self.tenant(h.get("authorization").map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), true);
+        let tenant = self.tenant(h.get("authorization").map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), true, false);
         let checked = if stores { tenant.and_then(|_| self.no_writes()) } else { tenant.and_then(|t| self.tenant_allowed(t.as_deref())) };
         checked.map_err(refuse)?;
         // An encoding that is not known: refused here, with a message that does not quote the header (D267).
@@ -977,7 +981,7 @@ impl TraceService for Server {
     async fn export(&self, req: tonic::Request<ExportTraceServiceRequest>) -> Result<tonic::Response<ExportTraceServiceResponse>, tonic::Status> {
         let status = grpc_status;
         let md = req.metadata();
-        let tenant = self.tenant(md.get("authorization").map(|v| v.as_bytes()), md.get(TENANT_HEADER).map(|v| v.as_bytes()), true).map_err(status)?;
+        let tenant = self.tenant(md.get("authorization").map(|v| v.as_bytes()), md.get(TENANT_HEADER).map(|v| v.as_bytes()), true, false).map_err(status)?;
         self.no_writes().map_err(status)?; // after the key check: only a caller with a key learns why
         // The place that `Grpc` took before the body was decoded; a server without that door takes one now.
         let place = match req.extensions().get::<Admitted>().and_then(|a| a.0.lock().unwrap().take()) {

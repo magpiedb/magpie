@@ -46,6 +46,7 @@ fn a_wrong_flag_gives_the_reason_and_a_hint() {
         (&["--dir", d, "--no-such-flag", "1"], "unknown flag --no-such-flag"),
         (&["--dir", d, "--retention"], "--retention needs a value"),
         (&["keygen", "--tenant", "Acme", "--rights", "read"], "tenant"),
+        (&["keygen", "--rights", "read", "--expires", "tomorrow"], "give a date (2027-01-31)"),
         (&["import", "--dir", d, "--format", "csv", "file"], "--format \"csv\""),
         (&["import", "--dir", d, "file"], "--format is required"),
     ] {

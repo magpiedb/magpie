@@ -94,7 +94,7 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  server on it: open the viewer address it prints first. Default store: the folder
                                  demo next to the default one above (magpie/demo). A second run replaces the samples
                                  and keeps anything else in the store. Ports 4318 and 4317 in use: free ports
-   or: magpie-server keygen [--tenant default] --rights read|write|read,write
+   or: magpie-server keygen [--tenant default] --rights read|write|read,write [--expires 2027-01-31]
                                  prints a new key's line for the key file (stdout) and the key (stderr, once)
    or: magpie-server import --dir <store directory> | --tenants-dir <directory> --tenant <id>
          --format magpie|otlp|langsmith <file>...
@@ -271,16 +271,17 @@ fn flags_of(args: impl Iterator<Item = String>, switches: &[&str], usage: &str) 
 
 /// `magpie-server keygen`: the key file line on stdout (so `>> keys.jsonl` appends it), the key on stderr.
 fn keygen(args: impl Iterator<Item = String>) -> Result<(), String> {
-    let (mut tenant, mut rights) = (DEFAULT_TENANT.to_string(), None);
+    let (mut tenant, mut rights, mut expires) = (DEFAULT_TENANT.to_string(), None, None);
     for (flag, value) in flags(args)? {
         match flag.as_str() {
             "--tenant" => tenant = value,
             "--rights" => rights = Some(value),
+            "--expires" => expires = Some(value), // ANU-104: the key is refused from then on
             _ => return Err(format!("keygen: unknown flag {flag}")),
         }
     }
     let rights = rights.ok_or("keygen: --rights is required: read, write or read,write")?;
-    let (key, line) = auth::new_key(&tenant, &rights)?;
+    let (key, line) = auth::new_key_until(&tenant, &rights, expires.as_deref())?;
     println!("{line}");
     eprintln!("magpie-server: a new API key of tenant {tenant:?} ({rights}). It is shown only now; the key file holds its hash:\n{key}");
     Ok(())
@@ -1042,9 +1043,9 @@ async fn main() -> ExitCode {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(KEYS_RELOAD).await;
-                let k = k.clone();
-                match tokio::task::spawn_blocking(move || k.reload()).await {
-                    Ok(Ok(Some(n))) => eprintln!("magpie-server: key file changed, {n} keys"),
+                let file = k.clone();
+                match tokio::task::spawn_blocking(move || file.reload()).await {
+                    Ok(Ok(Some(n))) => eprintln!("magpie-server: key file changed, {n} keys ({} expired)", k.expired()),
                     Ok(Err(e)) => eprintln!("magpie-server: {e}. The keys from before stay in use."),
                     _ => {}
                 }
@@ -1153,7 +1154,13 @@ async fn main() -> ExitCode {
         (None, _) => format!("one store per tenant in {}, at most {} open", a.dir.display(), a.max_open),
     };
     let auth = match (&a.auth, &keys) {
-        (_, Some(k)) => format!("API keys: {} in {}", k.len(), a.keys_file.as_ref().expect("keys").display()),
+        (_, Some(k)) => {
+            let expired = match k.expired() {
+                0 => String::new(),
+                n => format!(" ({n} expired)"),
+            };
+            format!("API keys: {}{expired} in {}", k.len(), a.keys_file.as_ref().expect("keys").display())
+        }
         (AuthMode::TrustedHeader, _) => "no API keys: x-magpie-tenant is trusted".into(),
         _ => "no API keys".into(),
     };
@@ -1172,6 +1179,11 @@ async fn main() -> ExitCode {
         genai::MAPPING_VERSION,
         genai::SEMCONV
     );
+    // ANU-104: a server that anyone on the network can read says so, loudly, with the fix.
+    let bound = [http.local_addr().unwrap_or(a.http), grpc.local_addr().unwrap_or(a.grpc)];
+    if let Some(w) = auth::open_warning(&bound, keys.is_some(), matches!(a.auth, AuthMode::TrustedHeader)) {
+        eprintln!("magpie-server: {w}");
+    }
 
     // Either server ending, or a signal, stops both. Then the store is closed: everything accepted is committed.
     let (tx, rx) = watch::channel(false);

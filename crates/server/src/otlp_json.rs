@@ -35,8 +35,10 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::common::v1::{any_value::Value as Av, AnyValue, ArrayValue, InstrumentationScope, KeyValue, KeyValueList};
+use opentelemetry_proto::tonic::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
 use opentelemetry_proto::tonic::resource::v1::Resource;
 use opentelemetry_proto::tonic::trace::v1::span::Event;
 use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span, Status};
@@ -932,5 +934,236 @@ impl Obj for KvListB {
     }
     fn done(self) -> Result<KeyValueList, Bad> {
         Ok(KeyValueList { values: list(self.values, "values")? })
+    }
+}
+
+// ---- Logs (ANU-97) ----
+//
+// A logs request is read by the same rules: a value wrong for its field refuses its log record (a wrong value of a
+// resource or a scope: every record of it), never the request. Only the fields that the GenAI events use are read
+// (`logs.rs`): `timeUnixNano`, `observedTimeUnixNano`, `traceId`, `spanId`, `eventName`, `attributes`, `body`; the
+// others are passed over unread. `budget::otlp_json` prices the keys of a logs request as the largest struct.
+
+/// What one OTLP/JSON logs request gives: the request with the records that are read, the count of the records
+/// refused here and the first reasons (paths of fields, never values: D262), and the lone surrogate halves read as
+/// U+FFFD.
+#[derive(Debug, Default)]
+pub struct LogsRead {
+    pub req: ExportLogsServiceRequest,
+    pub refused: u64,
+    pub reasons: Vec<String>,
+    pub replaced: u64,
+}
+
+/// Reads an OTLP/JSON logs request. Err: not JSON, or not the frame of an OTLP logs request.
+pub fn read_logs(body: &[u8]) -> serde_json::Result<LogsRead> {
+    let (LogsRequest(resource_logs), replaced) = magpiedb::internals::read_json_counted::<LogsRequest>(body)?;
+    let mut read = LogsRead { replaced, ..LogsRead::default() };
+    let why = |read: &mut LogsRead, n: usize, b: &Bad| {
+        read.refused += n as u64;
+        if read.reasons.len() < crate::genai::Refused::KEEP {
+            read.reasons.push(b.text());
+        }
+    };
+    for rl in resource_logs {
+        let mut scope_logs = Vec::with_capacity(rl.scope_logs.len());
+        for sl in rl.scope_logs {
+            let Records { ok, bad, total } = sl.records;
+            match (&rl.resource, &sl.scope) {
+                (Err(b), _) => why(&mut read, total, &b.clone().at("resource")),
+                (_, Err(b)) => why(&mut read, total, &b.clone().at("scope")),
+                _ => {
+                    for (_, b) in &bad {
+                        why(&mut read, 1, b);
+                    }
+                    scope_logs.push(ScopeLogs { scope: sl.scope.unwrap_or_default(), log_records: ok, ..Default::default() });
+                }
+            }
+        }
+        read.req.resource_logs.push(ResourceLogs { resource: rl.resource.unwrap_or_default(), scope_logs, ..Default::default() });
+    }
+    Ok(read)
+}
+
+/// `{"resourceLogs": [...]}`.
+struct LogsRequest(Vec<ResourceLogsOut>);
+
+impl<'de> Deserialize<'de> for LogsRequest {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<LogsRequest, D::Error> {
+        match One::<LogsRequestB>::deserialize(d)?.0 {
+            Ok(Some(r)) => Ok(LogsRequest(r)),
+            Ok(None) | Err(_) => Err(de::Error::custom("the request is not an object")),
+        }
+    }
+}
+
+#[derive(Default)]
+struct LogsRequestB(Vec<ResourceLogsOut>, bool);
+
+impl Obj for LogsRequestB {
+    type Out = Vec<ResourceLogsOut>;
+    const FIELDS: &'static [&'static str] = &["resourceLogs"];
+    fn field<'de, A: MapAccess<'de>>(&mut self, _: usize, map: &mut A) -> Result<(), A::Error> {
+        once(&mut self.1, "resourceLogs")?;
+        self.0 = map.next_value::<Frame<Part<ResourceLogsB>>>()?.0.into_iter().map(|p| p.0).collect();
+        Ok(())
+    }
+    fn done(self) -> Result<Self::Out, Bad> {
+        Ok(self.0)
+    }
+}
+
+struct ResourceLogsOut {
+    resource: Result<Option<Resource>, Bad>,
+    scope_logs: Vec<ScopeLogsOut>,
+}
+
+impl Default for ResourceLogsOut {
+    fn default() -> ResourceLogsOut {
+        ResourceLogsOut { resource: Ok(None), scope_logs: Vec::new() }
+    }
+}
+
+#[derive(Default)]
+struct ResourceLogsB(ResourceLogsOut, bool);
+
+impl Named for ResourceLogsB {
+    const NAME: &'static str = "resourceLogs";
+}
+
+impl Obj for ResourceLogsB {
+    type Out = ResourceLogsOut;
+    const FIELDS: &'static [&'static str] = &["resource", "scopeLogs"];
+    fn field<'de, A: MapAccess<'de>>(&mut self, i: usize, map: &mut A) -> Result<(), A::Error> {
+        match i {
+            0 => self.0.resource = map.next_value::<One<ResourceB>>()?.0,
+            _ => {
+                once(&mut self.1, "scopeLogs")?;
+                self.0.scope_logs = map.next_value::<Frame<Part<ScopeLogsB>>>()?.0.into_iter().map(|p| p.0).collect();
+            }
+        }
+        Ok(())
+    }
+    fn done(self) -> Result<Self::Out, Bad> {
+        Ok(self.0)
+    }
+}
+
+struct ScopeLogsOut {
+    scope: Result<Option<InstrumentationScope>, Bad>,
+    records: Records,
+}
+
+impl Default for ScopeLogsOut {
+    fn default() -> ScopeLogsOut {
+        ScopeLogsOut { scope: Ok(None), records: Records::default() }
+    }
+}
+
+#[derive(Default)]
+struct ScopeLogsB(ScopeLogsOut, bool);
+
+impl Named for ScopeLogsB {
+    const NAME: &'static str = "scopeLogs";
+}
+
+impl Obj for ScopeLogsB {
+    type Out = ScopeLogsOut;
+    const FIELDS: &'static [&'static str] = &["scope", "logRecords"];
+    fn field<'de, A: MapAccess<'de>>(&mut self, i: usize, map: &mut A) -> Result<(), A::Error> {
+        match i {
+            0 => self.0.scope = map.next_value::<One<ScopeB>>()?.0,
+            _ => {
+                once(&mut self.1, "logRecords")?;
+                self.0.records = map.next_value::<Records>()?;
+            }
+        }
+        Ok(())
+    }
+    fn done(self) -> Result<Self::Out, Bad> {
+        Ok(self.0)
+    }
+}
+
+/// The log records of a scope, as `Spans`: those read, and the others with their number and why. A record that is
+/// not an object is an error of the request.
+#[derive(Default)]
+struct Records {
+    ok: Vec<LogRecord>,
+    bad: Vec<(usize, Bad)>,
+    total: usize,
+}
+
+impl<'de> Deserialize<'de> for Records {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Records, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Records;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a list of log records")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Records, A::Error> {
+                let mut out = Records::default();
+                while let Some(One(r)) = seq.next_element::<One<LogRecordB>>()? {
+                    match r {
+                        Ok(Some(r)) => out.ok.push(r),
+                        Err(b) if !b.path.is_empty() => out.bad.push((out.total, b.at(&format!("logRecords[{}]", out.total)))),
+                        Ok(None) | Err(_) => return Err(de::Error::custom(format!("logRecords[{}] is not an object", out.total))),
+                    }
+                    out.total += 1;
+                }
+                Ok(out)
+            }
+            fn visit_unit<E>(self) -> Result<Records, E> {
+                Ok(Records::default())
+            }
+            fn visit_none<E>(self) -> Result<Records, E> {
+                Ok(Records::default())
+            }
+            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Records, D::Error> {
+                d.deserialize_any(self)
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct LogRecordB {
+    time: Loose,
+    observed: Loose,
+    trace_id: Loose,
+    span_id: Loose,
+    event_name: Loose,
+    attributes: Option<Result<Vec<KeyValue>, Bad>>,
+    body: Option<Result<Option<AnyValue>, Bad>>,
+}
+
+impl Obj for LogRecordB {
+    type Out = LogRecord;
+    const FIELDS: &'static [&'static str] = &["timeUnixNano", "observedTimeUnixNano", "traceId", "spanId", "eventName", "attributes", "body"];
+    fn field<'de, A: MapAccess<'de>>(&mut self, i: usize, map: &mut A) -> Result<(), A::Error> {
+        match i {
+            0 => self.time = map.next_value()?,
+            1 => self.observed = map.next_value()?,
+            2 => self.trace_id = map.next_value()?,
+            3 => self.span_id = map.next_value()?,
+            4 => self.event_name = map.next_value()?,
+            5 => self.attributes = Some(map.next_value::<List<KvB>>()?.0),
+            _ => self.body = Some(map.next_value::<One<AnyB>>()?.0),
+        }
+        Ok(())
+    }
+    fn done(self) -> Result<LogRecord, Bad> {
+        Ok(LogRecord {
+            time_unix_nano: judge(self.time, "timeUnixNano", Loose::nanos)?,
+            observed_time_unix_nano: judge(self.observed, "observedTimeUnixNano", Loose::nanos)?,
+            trace_id: judge(self.trace_id, "traceId", Loose::hex)?,
+            span_id: judge(self.span_id, "spanId", Loose::hex)?,
+            event_name: judge(self.event_name, "eventName", Loose::text)?,
+            attributes: list(self.attributes, "attributes")?,
+            body: self.body.unwrap_or(Ok(None)).map_err(|b| b.at("body"))?,
+            ..Default::default()
+        })
     }
 }

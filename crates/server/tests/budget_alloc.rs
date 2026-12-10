@@ -6,12 +6,15 @@
 //! `magpie_server::otlp_json::read` (as `POST /v1/traces` and the import read it; with a lone UTF-16 surrogate it
 //! makes a copy of the body first, D-ur-1), the same request as protobuf with
 //! prost (as HTTP and gRPC read it), and a score body with `magpiedb::internals::plain_json` (scores are read into a
-//! `serde_json::Value` first). Its own test binary: the allocator counts every allocation of the process, so it has
+//! `serde_json::Value` first). OTLP logs (ANU-97) too: the read (`otlp_json::read_logs` or prost), the grouping of the
+//! GenAI events (`logs::map`) and their mapping (`logs::spans`), all under one count (`budget::otlp_json` or
+//! `budget::protobuf_logs`, with `budget::LOG_RECORD_MAPPED` for each record), as `signals::store_logs` holds them under its place. Its own test binary: the allocator counts every allocation of the process, so it has
 //! one test.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use prost::Message;
 
@@ -315,6 +318,44 @@ fn the_json_count_is_not_below_the_decode() {
         assert!(message.starts_with("100000 span(s) refused. span 0: resource.attributes[0].value."), "{levels} levels: {}", &message[..message.len().min(200)]);
         eprintln!("OTLP/JSON a refused resource, a wrong value under {levels} levels, 100,000 spans: body {} bytes, counted {}, read+map peak {used} (x{:.2} of the count)", body.len(), cost.bytes, used as f64 / cost.bytes as f64);
         assert!(used as u64 <= cost.bytes, "{levels} levels: the read and the mapping took {used} bytes, the count was {}", cost.bytes);
+    }
+
+    // OTLP logs (ANU-97): what `store_logs` holds under its place is the read, the events grouped into spans and the
+    // mapped spans. Bodies: GenAI events of one span, of 100,000 spans (one record each: the most new spans), records
+    // that are no GenAI event (each refused), records with an id that is not hex (refused by the reader), and an
+    // unknown key with 100 lists of 10,000 zeros.
+    let ev = |i: usize, name: &str| format!(r#"{{"timeUnixNano":"{}","traceId":"0102030405060708090a0b0c0d0e0f10","spanId":"{:016x}","eventName":"{name}","attributes":[{{"key":"gen_ai.system","value":{{"stringValue":"openai"}}}}],"body":{{"kvlistValue":{{"values":[{{"key":"content","value":{{"stringValue":"where is my parcel {i}"}}}}]}}}}}}"#, i + 1, i + 1);
+    let logs = |records: String| format!(r#"{{"resourceLogs":[{{"resource":{{"attributes":[{{"key":"service.name","value":{{"stringValue":"svc"}}}}]}},"scopeLogs":[{{"scope":{{"name":"opentelemetry.instrumentation.openai_v2"}},"logRecords":[{records}]}}]}}]}}"#);
+    let one_span = |i: usize| ev(i, "gen_ai.user.message").replacen(&format!(r#""spanId":"{:016x}""#, i + 1), r#""spanId":"0000000000000001""#, 1);
+    let log_cases: Vec<(&str, String)> = vec![
+        ("logs: 2,000 GenAI events of one span", logs((0..2000).map(one_span).collect::<Vec<_>>().join(","))),
+        ("logs: 100,000 GenAI events, each of its own span", logs((0..100_000).map(|i| ev(i, "gen_ai.choice")).collect::<Vec<_>>().join(","))),
+        ("logs: 20,000 GenAI events with 40 small int attributes each", logs((0..20_000).map(|i| ev(i, "gen_ai.choice").replacen(r#""attributes":["#, &format!(r#""attributes":[{},"#, (0..40).map(|j| kv_i(&format!("a{j}"), j)).collect::<Vec<_>>().join(",")), 1)).collect::<Vec<_>>().join(","))),
+        ("logs: 100,000 records that are no GenAI event", logs((0..100_000).map(|i| ev(i, "app.log")).collect::<Vec<_>>().join(","))),
+        ("logs: 100,000 records with an id that is not hex", logs(rep(r#"{"traceId":"zz","eventName":"gen_ai.choice"}"#, 100_000))),
+        ("logs: unknown key, 100 lists of 10,000 zeros", logs(format!(r#"{{"timeUnixNano":"1","eventName":"gen_ai.choice","body":{{"zz":{}}}}}"#, zero_objects(100)))),
+    ];
+    let read_map = |req: ExportLogsServiceRequest| {
+        let mapped = magpie_server::logs::map(req);
+        let (message, scores) = (mapped.message(), mapped.scores.len());
+        let (spans, refused) = magpie_server::logs::spans(mapped.traces);
+        (spans.len(), refused.count, scores, message)
+    };
+    for (name, body) in &log_cases {
+        let cost = magpie_server::budget::otlp_json_logs(body.as_bytes()).unwrap();
+        let (used, r) = peak(|| magpie_server::otlp_json::read_logs(body.as_bytes()).map(|read| read_map(read.req)));
+        let (stored, refused, _, _) = r.unwrap_or_else(|e| panic!("{name}: {e}"));
+        let records = name.split(' ').nth(1).unwrap().replace(',', "").parse::<u64>().unwrap_or(1);
+        assert_eq!(cost.spans, records, "{name}: the log records are counted as spans");
+        eprintln!("OTLP/JSON {name}: body {} bytes, counted {} (x{:.1}), read+map peak {used} (x{:.1}), {stored} spans, {refused} refused", body.len(), cost.bytes, cost.bytes as f64 / body.len() as f64, used as f64 / body.len() as f64);
+        assert!(used as u64 <= cost.bytes, "{name}: the read and the mapping took {used} bytes, the count was {}", cost.bytes);
+        let Ok(req) = magpiedb::internals::read_json::<ExportLogsServiceRequest>(body.as_bytes()) else { continue };
+        let bytes = req.encode_to_vec();
+        let cost = magpie_server::budget::protobuf_logs(&bytes).unwrap();
+        let (used, r) = peak(|| ExportLogsServiceRequest::decode(&bytes[..]).map(read_map));
+        assert!(r.is_ok(), "{name}: {r:?}");
+        eprintln!("OTLP/protobuf {name}: body {} bytes, counted {}, decode+map peak {used}", bytes.len(), cost.bytes);
+        assert!(used as u64 <= cost.bytes, "{name}, protobuf: the decode and the mapping took {used} bytes, the count was {}", cost.bytes);
     }
 
     // Scores: the body is read into a `serde_json::Value` first.

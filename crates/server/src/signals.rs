@@ -11,6 +11,12 @@
 //! limit and its timeout, gzip, and a place of the writes (`429 BUSY` / UNAVAILABLE). A store that takes no writes
 //! (a full disk, a read-only server) does not refuse them: they would not be stored anyway. The server says it once
 //! per signal on stderr.
+//!
+//! Logs, since ANU-97: the GenAI events of a logs request ARE stored (`logs.rs`): the text of a model call's events
+//! as a record in its trace, and `gen_ai.evaluation.result` as a score. So a logs request is decoded now, under the
+//! same budget as a trace export (`budget::protobuf_logs` or `budget::otlp_json`, the records under
+//! `--max-spans-per-request`, the memory under `--ingest-memory-mb`), and a store is opened only when something is
+//! written. Every other log record is answered as before: rejected, with the message, never stored.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -26,7 +32,7 @@ use prost::Message;
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::tenants::TENANT_HEADER;
-use crate::{gunzip, otlp_content_type, otlp_error, redact, tenant_of, Failure, GrpcRequest, GrpcResponse, Server};
+use crate::{budget, genai, gunzip, logs, otlp_content_type, otlp_error, otlp_json, redact, tenant_of, Failure, GrpcRequest, GrpcResponse, Place, Server};
 
 /// A signal of OpenTelemetry that Magpie does not store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,10 +316,10 @@ async fn export(srv: Server, signal: Signal, req: axum::extract::Request) -> Res
         _ => return otlp_error(json, (StatusCode::UNSUPPORTED_MEDIA_TYPE, "this content-encoding is not supported; use gzip".into())),
     };
     // The tenant rules of a write, with no store opened.
-    let tenant = tenant_of(headers.get(TENANT_HEADER).map(|v| v.as_bytes())).and_then(|t| srv.tenant_allowed(t.as_deref()));
-    if let Err(f) = tenant {
-        return otlp_error(json, f);
-    }
+    let tenant = match tenant_of(headers.get(TENANT_HEADER).map(|v| v.as_bytes())).and_then(|t| srv.tenant_allowed(t.as_deref()).map(|()| t)) {
+        Ok(t) => t,
+        Err(f) => return otlp_error(json, f),
+    };
     // The place first, then the body (D263), as on /v1/traces.
     let place = match srv.admission.enter().await {
         Ok(p) => p,
@@ -333,6 +339,16 @@ async fn export(srv: Server, signal: Signal, req: axum::extract::Request) -> Res
         }
         Err(f) => return otlp_error(json, f),
     };
+    if signal == Signal::Logs {
+        // ANU-97: the GenAI events are stored; the answer counts the rest as rejected.
+        return match store_logs(&srv, tenant, body, gzip, json, place, "OTLP/HTTP").await {
+            Ok((rejected, message)) => {
+                let body = if json { logs_answer_json(rejected, &message) } else { logs_answer(rejected, message) };
+                ([(header::CONTENT_TYPE, otlp_content_type(json))], body).into_response()
+            }
+            Err(f) => otlp_error(json, f),
+        };
+    }
     let max = srv.max_body;
     // The place goes with the work: dropped with the handler's future, it would be free while the count still runs.
     let counted = tokio::task::spawn_blocking(move || -> Result<u64, Failure> {
@@ -347,6 +363,113 @@ async fn export(srv: Server, signal: Signal, req: axum::extract::Request) -> Res
     signal.said(n, "OTLP/HTTP");
     let body = if json { answer_json(signal, n) } else { answer(signal, n) };
     ([(header::CONTENT_TYPE, otlp_content_type(json))], body).into_response()
+}
+
+/// The answer of a logs export (ANU-97): the partial success when a record is refused or a warning is due, else an
+/// empty answer (every record stored).
+fn logs_answer(rejected: u64, error_message: String) -> Vec<u8> {
+    let partial_success = (rejected > 0 || !error_message.is_empty()).then(|| ExportLogsPartialSuccess { rejected_log_records: i64::try_from(rejected).unwrap_or(i64::MAX), error_message });
+    ExportLogsServiceResponse { partial_success }.encode_to_vec()
+}
+
+fn logs_answer_json(rejected: u64, message: &str) -> Vec<u8> {
+    if rejected == 0 && message.is_empty() {
+        return b"{}".to_vec();
+    }
+    serde_json::json!({"partialSuccess": {"rejectedLogRecords": rejected.to_string(), "errorMessage": message}}).to_string().into_bytes()
+}
+
+/// A logs request with more records than `--max-spans-per-request` (each record can become a span).
+fn too_many_records(n: u64, max: u64) -> String {
+    format!("TOO_MANY_RECORDS: the request has {n} log records, more than {max} (--max-spans-per-request). Send fewer in one request")
+}
+
+/// The work of a logs export after its body was read (ANU-97, `logs.rs`): the cost from the bytes and the memory for
+/// it (D269), the decode, the GenAI events made into records and scores, and their write to the tenant's store,
+/// which is opened only then. Returns the rejected count and the message of the partial success. `body`: the
+/// request (gzip when `gzip`); `place` stays with the work until its write ends (D263).
+async fn store_logs(srv: &Server, tenant: Option<String>, body: Bytes, gzip: bool, json: bool, place: Place, door: &str) -> Result<(u64, String), Failure> {
+    let (max, caps) = (srv.max_body, srv.caps);
+    let counted = tokio::task::spawn_blocking(move || -> Result<(Bytes, budget::Cost), Failure> {
+        let body = if gzip { Bytes::from(gunzip(&body, max)?) } else { body };
+        let cost = if json {
+            budget::otlp_json_logs(&body).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {m}")))?
+        } else {
+            budget::protobuf_logs(&body).map_err(|m| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {m}")))?
+        };
+        Ok((body, cost))
+    });
+    let (body, cost) = counted.await.expect("count")?;
+    if cost.spans > caps.spans {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, too_many_records(cost.spans, caps.spans)));
+    }
+    if cost.items > caps.items {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, genai::list_too_long(cost.items, caps.items)));
+    }
+    let place = srv.admission.memory(place, cost.bytes).await?;
+    let mapped = tokio::task::spawn_blocking(move || {
+        let read = if json {
+            otlp_json::read_logs(&body).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/JSON body: {}", redact::json(&e))))?
+        } else {
+            let req = ExportLogsServiceRequest::decode(&body[..]).map_err(|e| (StatusCode::BAD_REQUEST, format!("bad OTLP/protobuf body: {e}")))?;
+            otlp_json::LogsRead { req, ..Default::default() }
+        };
+        drop(body);
+        let otlp_json::LogsRead { req, refused, reasons, replaced } = read;
+        let mapped = logs::map(req);
+        genai::check(&mapped.traces, caps).map_err(|m| (StatusCode::PAYLOAD_TOO_LARGE, m))?;
+        Ok::<_, Failure>((place, mapped, refused, reasons, replaced))
+    });
+    let (place, mut mapped, refused_read, reasons, replaced) = mapped.await.expect("map")?;
+    let not_genai = mapped.refused.remove(&logs::Why::NotGenAi).unwrap_or(0);
+    let traces = std::mem::take(&mut mapped.traces);
+    let scores = std::mem::take(&mut mapped.scores);
+    let mut refused_map = 0u64;
+    let mut map_reasons = Vec::new();
+    if !traces.resource_spans.is_empty() || !scores.is_empty() {
+        srv.no_writes()?;
+        let (n, why) = srv
+            .blocking(tenant, true, move |store| -> Result<(usize, Vec<String>), Failure> {
+                let _place = place;
+                let (spans, refused) = logs::spans(traces);
+                // OTLP exporters send a batch again after a failure: the record's id is the hash of its events, so an
+                // upsert replaces it (D-anu97-2).
+                store.upsert(spans).map_err(crate::write_failure)?;
+                store.write_scores(scores).map_err(crate::write_failure)?;
+                Ok((refused.count, refused.first))
+            })
+            .await??;
+        refused_map = n as u64;
+        map_reasons = why;
+    } else {
+        drop(place);
+    }
+    if not_genai > 0 {
+        Signal::Logs.said(not_genai, door);
+    }
+    let rejected = not_genai + mapped.rejected() + refused_read + refused_map;
+    let mut parts = Vec::new();
+    if not_genai > 0 {
+        parts.push(Signal::Logs.message(not_genai));
+    }
+    let other = mapped.message();
+    if !other.is_empty() {
+        parts.push(other);
+    }
+    if refused_read > 0 {
+        parts.push(format!("{refused_read} log record(s) refused: {}", reasons.iter().take(crate::MAX_REASONS).cloned().collect::<Vec<_>>().join("; ")));
+    }
+    if refused_map > 0 {
+        parts.push(format!("{refused_map} record(s) of GenAI events refused: {}", map_reasons.iter().take(crate::MAX_REASONS).cloned().collect::<Vec<_>>().join("; ")));
+    }
+    if replaced > 0 {
+        parts.push(crate::replaced_warning(replaced));
+    }
+    // A request with no record at all stored nothing: it still says so (D368, a 200 never looks like "stored").
+    if parts.is_empty() && mapped.accepted == 0 {
+        parts.push(Signal::Logs.message(0));
+    }
+    Ok((rejected, parts.join("; ")))
 }
 
 /// The count of a gRPC export, from its door to the service (`export` of `MetricsService`, `LogsService`).
@@ -415,6 +538,18 @@ where
 async fn door(srv: &Server, req: GrpcRequest, signal: Signal) -> Result<GrpcRequest, GrpcResponse> {
     let (mut parts, raw, gzip, place) = srv.grpc_body(req, false).await?;
     let max = srv.max_body;
+    if signal == Signal::Logs {
+        // ANU-97: decoded here, never by tonic; the GenAI events are stored, and the service gives the answer.
+        let refuse = |f: Failure| crate::grpc_status(f).into_http();
+        let h = &parts.headers;
+        let tenant = srv.tenant(h.get("authorization").map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), true, false).map_err(refuse)?;
+        let msg = tokio::task::spawn_blocking(move || crate::unframe(&raw, gzip, max)).await.expect("unframe").map_err(refuse)?;
+        let (rejected, message) = store_logs(srv, tenant, Bytes::from(msg), false, false, place, "OTLP/gRPC").await.map_err(refuse)?;
+        parts.headers.remove("grpc-encoding");
+        let mut req = GrpcRequest::from_parts(parts, tonic::body::Body::new(axum::body::Body::from(vec![0u8; 5])));
+        req.extensions_mut().insert(LogsDone(rejected, message));
+        return Ok(req);
+    }
     let counted = tokio::task::spawn_blocking(move || -> Result<u64, Failure> {
         let _place = place;
         let msg = crate::unframe(&raw, gzip, max)?;
@@ -428,6 +563,10 @@ async fn door(srv: &Server, req: GrpcRequest, signal: Signal) -> Result<GrpcRequ
     req.extensions_mut().insert(Count(n));
     Ok(req)
 }
+
+/// What the door did with a logs export: the rejected records and the message (`store_logs`).
+#[derive(Clone)]
+struct LogsDone(u64, String);
 
 /// The count that the door put in the request. None: the service was served without its door (a bug).
 fn counted<T>(req: &tonic::Request<T>) -> Result<u64, tonic::Status> {
@@ -446,9 +585,9 @@ impl MetricsService for Server {
 #[tonic::async_trait]
 impl LogsService for Server {
     async fn export(&self, req: tonic::Request<ExportLogsServiceRequest>) -> Result<tonic::Response<ExportLogsServiceResponse>, tonic::Status> {
-        let n = counted(&req)?;
-        let rejected_log_records = i64::try_from(n).unwrap_or(i64::MAX);
-        Ok(tonic::Response::new(ExportLogsServiceResponse { partial_success: Some(ExportLogsPartialSuccess { rejected_log_records, error_message: Signal::Logs.message(n) }) }))
+        let LogsDone(rejected, error_message) = req.extensions().get::<LogsDone>().cloned().ok_or_else(|| tonic::Status::internal("server bug: an export of logs came without its door"))?;
+        let partial_success = (rejected > 0 || !error_message.is_empty()).then(|| ExportLogsPartialSuccess { rejected_log_records: i64::try_from(rejected).unwrap_or(i64::MAX), error_message });
+        Ok(tonic::Response::new(ExportLogsServiceResponse { partial_success }))
     }
 }
 

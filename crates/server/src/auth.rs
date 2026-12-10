@@ -2,8 +2,16 @@
 //! scores). A request sends `Authorization: Bearer <key>` (gRPC: the `authorization` metadata); the tenant comes
 //! from the key, never from the caller.
 //!
-//! The key file is JSON Lines: one key per line, `{"tenant": "acme", "rights": ["read", "write"], "sha256": "<hex>"}`.
-//! Blank lines and lines that start with `#` are skipped. The file holds only the SHA-256 of each key: a copy of the
+//! On the OTLP trace routes only (`/v1/traces` and the Langfuse path `/api/public/otel/v1/traces`, ANU-98), a key can
+//! also come as the password of `Authorization: Basic base64(<anything>:<key>)`, the header that the Langfuse SDK
+//! sends (public key : secret key): the password is checked exactly as a Bearer key, and the user name is not used.
+//! A 401 still asks for `Bearer`: a browser never offers a login box, and never keeps a Basic password for the
+//! server (D-anu98-2).
+//!
+//! The key file is JSON Lines: one key per line, `{"tenant": "acme", "rights": ["read", "write"], "sha256": "<hex>"}`,
+//! and optionally `"expires": "2027-01-31"` (or `"2027-01-31T18:00:00Z"`, RFC 3339 with `Z` or an offset): from that
+//! moment the key is refused with a message that says it expired (ANU-104). A date alone is 00:00 UTC of that day.
+//! A line with no `expires` never expires, as before. Blank lines and lines that start with `#` are skipped. The file holds only the SHA-256 of each key: a copy of the
 //! file lets nobody in. A plain hash is enough because keys are 32 random bytes, not passwords a person picks.
 //! `magpie-server keygen` makes a key and prints its line. The server reads the file again every few seconds.
 
@@ -24,6 +32,8 @@ use crate::{Failure, Server};
 
 /// The tenant of a key line without `tenant`, and the only tenant a server with one store (`--dir`) takes.
 pub const DEFAULT_TENANT: &str = "default";
+/// The path where the Langfuse SDK sends its OTLP spans (`{base_url}/api/public/otel/v1/traces`, Langfuse SDK v5).
+pub const LANGFUSE_TRACES: &str = "/api/public/otel/v1/traces";
 /// New keys start with this, so a secret scanner (and a person) can tell what they are.
 const KEY_PREFIX: &str = "mgp_";
 
@@ -31,6 +41,8 @@ const KEY_PREFIX: &str = "mgp_";
 /// new route here (a query: read; anything that changes data: write).
 const ROUTES: &[(&str, &str, Right)] = &[
     ("POST", "/v1/traces", Right::Write),
+    // The OTLP/HTTP path of the Langfuse SDK (ANU-98): the same handler as /v1/traces.
+    ("POST", LANGFUSE_TRACES, Right::Write),
     // OTLP metrics and logs: answered and never stored (`signals.rs`), with the right of an export.
     ("POST", "/v1/metrics", Right::Write),
     ("POST", "/v1/logs", Right::Write),
@@ -73,6 +85,9 @@ struct Line {
     tenant: String,
     rights: Vec<Right>,
     sha256: String,
+    /// The end of the key (ANU-104): a date or an RFC 3339 time. None: no end.
+    #[serde(default)]
+    expires: Option<String>,
 }
 
 fn default_tenant() -> String {
@@ -85,6 +100,8 @@ struct Key {
     tenant: String,
     read: bool,
     write: bool,
+    /// From this time on (Unix ms) the key is refused. None: never.
+    expires: Option<i64>,
 }
 
 /// The keys of one key file.
@@ -133,18 +150,18 @@ impl Keys {
     }
 
     /// The key's tenant, if `authorization` holds a known key with the right, and `tenant` (the `x-magpie-tenant`
-    /// header, if sent) names that same tenant. No key or an unknown one: 401. The right is missing, or the header
-    /// names another tenant: 403. Error messages never hold the key.
-    pub(crate) fn check(&self, authorization: Option<&[u8]>, tenant: Option<&[u8]>, write: bool) -> Result<String, Failure> {
+    /// header, if sent) names that same tenant. No key, an unknown one or an expired one: 401. The right is missing,
+    /// or the header names another tenant: 403. Error messages never hold the key. `basic`: the route also takes the
+    /// key as the password of `Authorization: Basic` (the OTLP trace routes, module doc).
+    pub(crate) fn check(&self, authorization: Option<&[u8]>, tenant: Option<&[u8]>, write: bool, basic: bool) -> Result<String, Failure> {
+        self.check_at(authorization, tenant, write, basic, now_ms())
+    }
+
+    fn check_at(&self, authorization: Option<&[u8]>, tenant: Option<&[u8]>, write: bool, basic: bool, now: i64) -> Result<String, Failure> {
         let unauthorized = |m: &str| (StatusCode::UNAUTHORIZED, m.to_string());
         let key = authorization.ok_or_else(|| unauthorized("an API key is required: Authorization: Bearer <key>"))?;
-        let key = std::str::from_utf8(key)
-            .ok()
-            .and_then(|v| v.trim().split_once(' '))
-            .filter(|(scheme, key)| scheme.eq_ignore_ascii_case("bearer") && !key.trim().is_empty())
-            .map(|(_, key)| key.trim())
-            .ok_or_else(|| unauthorized("Authorization must be: Bearer <key>"))?;
-        let hash = sha256_hex(key);
+        let key = presented_key(key, basic).ok_or_else(|| unauthorized(if basic { "Authorization must be: Bearer <key> (or Basic, with the key as the password)" } else { "Authorization must be: Bearer <key>" }))?;
+        let hash = sha256_hex(&key);
         let keys = self.keys.read().unwrap();
         // Every key is compared, each in constant time: how long this takes says nothing about how close a guess was.
         let mut found = None;
@@ -154,6 +171,10 @@ impl Keys {
             }
         }
         let k = found.ok_or_else(|| unauthorized("unknown API key"))?;
+        if let Some(end) = k.expires.filter(|end| now >= *end) {
+            // The time comes from the key file, never from the request (D262).
+            return Err(unauthorized(&format!("this API key expired at {}: make a new key (magpie-server keygen) and put its line in the key file", crate::import::iso(end))));
+        }
         if !(if write { k.write } else { k.read }) {
             return Err((StatusCode::FORBIDDEN, format!("this API key may not {}", if write { "write" } else { "read" })));
         }
@@ -163,6 +184,136 @@ impl Keys {
         }
         Ok(k.tenant.clone())
     }
+
+    /// The keys whose end has passed at `now` (for the log line of a reload).
+    pub fn expired(&self) -> usize {
+        let now = now_ms();
+        self.keys.read().unwrap().iter().filter(|k| k.expires.is_some_and(|e| now >= e)).count()
+    }
+}
+
+/// The warning of a server that anyone on the network can use (ANU-104): no API keys, and a port that is not on a
+/// loopback address (`0.0.0.0`, `::`, a LAN address). Anyone who reaches it can read every prompt and write traces.
+/// `trusted_header`: `--auth trusted-header`, where the caller names its tenant. None: keys, or loopback only.
+pub fn open_warning(addrs: &[std::net::SocketAddr], keys: bool, trusted_header: bool) -> Option<String> {
+    let open: Vec<String> = addrs.iter().filter(|a| !a.ip().is_loopback()).map(|a| a.to_string()).collect();
+    if keys || open.is_empty() {
+        return None;
+    }
+    let who = if trusted_header { "no API keys, and x-magpie-tenant is trusted" } else { "no API keys" };
+    Some(format!(
+        "WARNING: {who}, and the server listens on {} (not only this computer): anyone who can reach it can read every prompt and write traces. Fix: start with --auth keys --keys-file keys.jsonl (`magpie-server keygen --rights read,write >> keys.jsonl` makes a key), or listen on 127.0.0.1 behind a proxy that authenticates.",
+        open.join(" and ")
+    ))
+}
+
+/// The key of an `Authorization` value: `Bearer <key>`, or with `basic` also `Basic base64(<user>:<key>)` (the
+/// password; the user name is not used). None: neither form, or an empty key.
+fn presented_key(value: &[u8], basic: bool) -> Option<String> {
+    let (scheme, rest) = std::str::from_utf8(value).ok()?.trim().split_once(' ')?;
+    let rest = rest.trim();
+    if scheme.eq_ignore_ascii_case("bearer") {
+        return (!rest.is_empty()).then(|| rest.to_owned());
+    }
+    if !(basic && scheme.eq_ignore_ascii_case("basic")) {
+        return None;
+    }
+    let decoded = base64_standard(rest)?;
+    let text = String::from_utf8(decoded).ok()?;
+    let (_, key) = text.split_once(':')?;
+    (!key.is_empty()).then(|| key.to_owned())
+}
+
+/// Standard base64 (RFC 4648, `+/`, `=` padding optional). None: any other character.
+fn base64_standard(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim_end_matches('=');
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in s.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The end of a key, as Unix ms: `YYYY-MM-DD` (00:00 UTC of that day) or RFC 3339 (`2027-01-31T18:00:00Z`,
+/// `2027-01-31T18:00:00+05:30`, with or without a fraction of a second).
+pub fn parse_end(s: &str) -> Result<i64, String> {
+    let bad = || format!("expires {s:?}: give a date (2027-01-31) or an RFC 3339 time (2027-01-31T18:00:00Z)");
+    let num = |t: &str| -> Result<i64, String> { if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) { t.parse().map_err(|_| bad()) } else { Err(bad()) } };
+    let (date, time) = match s.split_once(['T', 't']) {
+        Some((d, t)) => (d, Some(t)),
+        None => (s, None),
+    };
+    let mut d = date.split('-');
+    let (y, m, day) = (num(d.next().ok_or_else(bad)?)?, num(d.next().ok_or_else(bad)?)?, num(d.next().ok_or_else(bad)?)?);
+    if d.next().is_some() || date.len() != 10 || !(1..=12).contains(&m) || day < 1 || day > days_in_month(y, m) {
+        return Err(bad());
+    }
+    let mut ms = days_from_civil(y, m, day) * 86_400_000;
+    if let Some(t) = time {
+        let (clock, offset) = if let Some(c) = t.strip_suffix(['Z', 'z']) {
+            (c, 0)
+        } else {
+            let at = t.rfind(['+', '-']).ok_or_else(bad)?;
+            let (c, o) = t.split_at(at);
+            let sign = if o.starts_with('-') { -1 } else { 1 };
+            let (oh, om) = o[1..].split_once(':').ok_or_else(bad)?;
+            let (oh, om) = (num(oh)?, num(om)?);
+            if oh > 23 || om > 59 || o.len() != 6 {
+                return Err(bad());
+            }
+            (c, sign * (oh * 60 + om) * 60_000)
+        };
+        let (clock, frac) = clock.split_once('.').map_or((clock, None), |(c, f)| (c, Some(f)));
+        let mut c = clock.split(':');
+        let (h, mi, sec) = (num(c.next().ok_or_else(bad)?)?, num(c.next().ok_or_else(bad)?)?, num(c.next().ok_or_else(bad)?)?);
+        if c.next().is_some() || clock.len() != 8 || h > 23 || mi > 59 || sec > 60 {
+            return Err(bad());
+        }
+        let frac_ms = match frac {
+            Some(f) => num(f).map(|_| f.bytes().chain(std::iter::repeat(b'0')).take(3).fold(0i64, |a, b| a * 10 + i64::from(b - b'0')))?,
+            None => 0,
+        };
+        ms += (h * 3600 + mi * 60 + sec) * 1000 + frac_ms - offset;
+    }
+    Ok(ms)
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        2 if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Days since 1970-01-01 of a date of the proleptic Gregorian calendar (the inverse of `import::iso`).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
 }
 
 fn parse(raw: &[u8], one_store: bool) -> Result<Vec<Key>, String> {
@@ -189,7 +340,8 @@ fn parse(raw: &[u8], one_store: bool) -> Result<Vec<Key>, String> {
         if !hashes.insert(hash.clone()) {
             return Err(err("the same key is on an earlier line".into()));
         }
-        keys.push(Key { hash, tenant: l.tenant, read: l.rights.contains(&Right::Read), write: l.rights.contains(&Right::Write) });
+        let expires = l.expires.as_deref().map(parse_end).transpose().map_err(err)?;
+        keys.push(Key { hash, tenant: l.tenant, read: l.rights.contains(&Right::Read), write: l.rights.contains(&Right::Write), expires });
     }
     Ok(keys)
 }
@@ -197,6 +349,12 @@ fn parse(raw: &[u8], one_store: bool) -> Result<Vec<Key>, String> {
 /// A new key for `tenant` with `rights` (`read`, `write` or `read,write`). Returns the key, which is shown once and
 /// stored nowhere, and its line for the key file.
 pub fn new_key(tenant: &str, rights: &str) -> Result<(String, String), String> {
+    new_key_until(tenant, rights, None)
+}
+
+/// `new_key` with an end (`expires`, read by `parse_end`), if given (ANU-104).
+pub fn new_key_until(tenant: &str, rights: &str, expires: Option<&str>) -> Result<(String, String), String> {
+    let expires = expires.map(|e| parse_end(e).map(crate::import::iso)).transpose()?;
     check_id(tenant)?;
     let mut rs = Vec::new();
     for r in rights.split(',').map(str::trim) {
@@ -210,7 +368,9 @@ pub fn new_key(tenant: &str, rights: &str) -> Result<(String, String), String> {
     let key = format!("{KEY_PREFIX}{}", hex(&bytes));
     // The tenant id is a-z 0-9 _ - only (check_id), and the rights are two fixed words: no JSON escapes needed.
     let rights = rs.iter().map(|r| format!("\"{r}\"")).collect::<Vec<_>>().join(", ");
-    let line = format!(r#"{{"tenant": "{tenant}", "rights": [{rights}], "sha256": "{}"}}"#, sha256_hex(&key));
+    // The end is written as `import::iso` makes it: digits, `-`, `:`, `T` and `Z` only.
+    let end = expires.map_or(String::new(), |e| format!(r#", "expires": "{e}""#));
+    let line = format!(r#"{{"tenant": "{tenant}", "rights": [{rights}], "sha256": "{}"{end}}}"#, sha256_hex(&key));
     Ok((key, line))
 }
 
@@ -232,7 +392,9 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 pub(crate) async fn http(State(srv): State<Server>, mut req: Request, next: Next) -> Response {
     let method = if req.method() == Method::HEAD { "GET" } else { req.method().as_str() };
     let path = req.extensions().get::<MatchedPath>().map_or("", MatchedPath::as_str);
-    let otlp = matches!(path, "/v1/traces" | "/v1/metrics" | "/v1/logs");
+    let otlp = matches!(path, "/v1/traces" | "/v1/metrics" | "/v1/logs" | LANGFUSE_TRACES);
+    // Basic (the key as the password) only where an OTLP SDK of another product sends it: the trace routes.
+    let basic = matches!(path, "/v1/traces" | LANGFUSE_TRACES);
     let res = match ROUTES.iter().find(|(m, p, _)| *m == method && *p == path) {
         // A known path with another method: the 405 of a server without keys (user review F5: it was a 500 that
         // named this file). No handler runs, and nothing about the key is told.
@@ -245,7 +407,7 @@ pub(crate) async fn http(State(srv): State<Server>, mut req: Request, next: Next
         None => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("server bug: {method} {path} has no right in auth.rs ROUTES"))),
         Some((_, _, right)) => {
             let h = req.headers();
-            srv.tenant(h.get(header::AUTHORIZATION).map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), *right == Right::Write)
+            srv.tenant(h.get(header::AUTHORIZATION).map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), *right == Right::Write, basic)
         }
     };
     match res {
@@ -333,6 +495,98 @@ mod tests {
         let body = axum::body::to_bytes(resp.into_body(), 1 << 10).await.unwrap();
         assert!(String::from_utf8_lossy(&body).contains("no right in auth.rs ROUTES"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The end of a key (ANU-104): refused from its moment on, with a message that says so; a key with no end, as in
+    /// the key files from before, never ends. Both sides of the moment are checked.
+    #[test]
+    fn a_key_is_refused_from_its_end_on() {
+        let (old, old_line) = new_key("default", "read").unwrap();
+        let (k, line) = new_key_until("default", "read", Some("2027-01-31")).unwrap();
+        assert!(line.ends_with(r#", "expires": "2027-01-31T00:00:00Z"}"#), "{line}");
+        let (k2, line2) = new_key_until("default", "write", Some("2027-01-31T18:30:00+05:30")).unwrap();
+        assert!(line2.contains(r#""expires": "2027-01-31T13:00:00Z""#), "{line2}");
+        let keys = Keys { path: "unused".into(), one_store: true, seen: Mutex::new(None), keys: RwLock::new(parse(format!("{old_line}\n{line}\n{line2}\n").as_bytes(), true).unwrap()) };
+        let end = parse_end("2027-01-31").unwrap();
+        let bearer = |k: &str| format!("Bearer {k}").into_bytes();
+        assert_eq!(keys.check_at(Some(&bearer(&k)), None, false, false, end - 1), Ok(DEFAULT_TENANT.into()), "one ms before its end");
+        let (code, m) = keys.check_at(Some(&bearer(&k)), None, false, false, end).unwrap_err();
+        assert_eq!(code, StatusCode::UNAUTHORIZED, "at its end");
+        assert!(m.contains("expired at 2027-01-31T00:00:00Z") && !m.contains(&k), "{m}");
+        assert_eq!(keys.check_at(Some(&bearer(&k)), None, false, false, end + 86_400_000).unwrap_err().0, StatusCode::UNAUTHORIZED, "a day after");
+        // An expired key is refused before its rights are looked at: a read key that writes is a 401 then, not a 403.
+        assert_eq!(keys.check_at(Some(&bearer(&k)), None, true, false, end).unwrap_err().0, StatusCode::UNAUTHORIZED);
+        assert_eq!(keys.check_at(Some(&bearer(&k2)), None, true, false, parse_end("2027-01-31T12:59:59.999Z").unwrap()), Ok(DEFAULT_TENANT.into()));
+        assert!(keys.check_at(Some(&bearer(&k2)), None, true, false, parse_end("2027-01-31T13:00:00Z").unwrap()).is_err());
+        // The key with no end, in any year.
+        assert_eq!(keys.check_at(Some(&bearer(&old)), None, false, false, end * 2), Ok(DEFAULT_TENANT.into()));
+        // A bad end is a bad line, and keygen refuses it.
+        let h = "ab".repeat(32);
+        for bad in ["2027-02-30", "2027-1-31", "31-01-2027", "2027-01-31T25:00:00Z", "2027-01-31T10:00:00", "tomorrow", ""] {
+            let line = format!(r#"{{"rights": ["read"], "sha256": "{h}", "expires": "{bad}"}}"#);
+            assert!(parse(line.as_bytes(), true).err().unwrap().contains("expires"), "{bad}");
+            assert!(new_key_until("default", "read", Some(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_end_is_read_as_rfc_3339() {
+        assert_eq!(parse_end("1970-01-01"), Ok(0));
+        assert_eq!(parse_end("1970-01-02T00:00:00Z"), Ok(86_400_000));
+        assert_eq!(parse_end("2000-02-29"), Ok(951_782_400_000));
+        assert_eq!(parse_end("2026-12-10T10:00:00.250000+00:00"), Ok(parse_end("2026-12-10T10:00:00Z").unwrap() + 250));
+        assert_eq!(parse_end("2026-12-10T10:00:00-02:00"), Ok(parse_end("2026-12-10T12:00:00Z").unwrap()));
+        assert!(parse_end("2026-02-29").is_err() && parse_end("2026-12-10T10:00Z").is_err());
+        for ms in [0, 951_782_400_000, 1_796_083_200_000, 4_102_444_800_000] {
+            assert_eq!(parse_end(&crate::import::iso(ms)), Ok(ms), "{ms}");
+        }
+    }
+
+    /// Basic (ANU-98): the password is checked exactly as a Bearer key, only where the route allows it; the user name
+    /// is not used. Anything that is not standard base64 of `user:key` with a key is refused.
+    #[test]
+    fn basic_takes_the_key_as_the_password_only_where_allowed() {
+        let (w, line) = new_key("acme", "write").unwrap();
+        let (r, rline) = new_key("acme", "read").unwrap();
+        let keys = Keys { path: "unused".into(), one_store: false, seen: Mutex::new(None), keys: RwLock::new(parse(format!("{line}\n{rline}").as_bytes(), false).unwrap()) };
+        let b64 = |s: &str| {
+            const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let mut out = String::new();
+            for c in s.as_bytes().chunks(3) {
+                let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+                for i in 0..4 {
+                    out.push(if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+                }
+            }
+            out
+        };
+        let basic = |user: &str, pass: &str| format!("Basic {}", b64(&format!("{user}:{pass}"))).into_bytes();
+        assert_eq!(keys.check(Some(&basic("pk-lf-anything", &w)), None, true, true), Ok("acme".into()));
+        assert_eq!(keys.check(Some(&basic("", &w)), None, true, true), Ok("acme".into()), "the user name is not used");
+        assert_eq!(keys.check(Some(&basic("pk", &r)), None, true, true).unwrap_err().0, StatusCode::FORBIDDEN, "a read key may not write");
+        assert_eq!(keys.check(Some(&basic("pk", &w)), None, true, false).unwrap_err().0, StatusCode::UNAUTHORIZED, "not on this route");
+        assert_eq!(keys.check(Some(&basic(&w, "x")), None, true, true).unwrap_err().0, StatusCode::UNAUTHORIZED, "the key as the user name");
+        assert_eq!(keys.check(Some(&basic("pk", "")), None, true, true).unwrap_err().0, StatusCode::UNAUTHORIZED, "no password");
+        assert_eq!(keys.check(Some(&basic("pk", "mgp_00")), None, true, true).unwrap_err().0, StatusCode::UNAUTHORIZED, "an unknown key");
+        let raw = |v: &str| keys.check(Some(v.as_bytes()), None, true, true).unwrap_err().0;
+        assert_eq!(raw(&format!("Basic {w}")), StatusCode::UNAUTHORIZED, "the key not in base64");
+        assert_eq!(raw(&format!("Basic {}", b64(&w))), StatusCode::UNAUTHORIZED, "no colon");
+        assert_eq!(raw("Basic !!!!"), StatusCode::UNAUTHORIZED);
+        assert_eq!(raw("Basic"), StatusCode::UNAUTHORIZED);
+        // The tenant header must still name the key's tenant.
+        assert_eq!(keys.check(Some(&basic("pk", &w)), Some(b"other"), true, true).unwrap_err().0, StatusCode::FORBIDDEN);
+    }
+
+    /// ANU-104: the warning of a server with no keys on an address that is not loopback, with its fix.
+    #[test]
+    fn a_server_open_to_the_network_with_no_keys_warns() {
+        let a = |s: &str| s.parse::<std::net::SocketAddr>().unwrap();
+        assert_eq!(open_warning(&[a("127.0.0.1:4318"), a("[::1]:4317")], false, false), None);
+        assert_eq!(open_warning(&[a("0.0.0.0:4318"), a("0.0.0.0:4317")], true, false), None, "keys");
+        let w = open_warning(&[a("0.0.0.0:4318"), a("127.0.0.1:4317")], false, false).unwrap();
+        assert!(w.starts_with("WARNING: no API keys, and the server listens on 0.0.0.0:4318 (") && w.contains("anyone who can reach it can read every prompt") && w.contains("Fix: start with --auth keys"), "{w}");
+        let w = open_warning(&[a("192.168.1.20:4318"), a("[::]:4317")], false, true).unwrap();
+        assert!(w.contains("x-magpie-tenant is trusted") && w.contains("192.168.1.20:4318 and [::]:4317"), "{w}");
     }
 
     #[test]

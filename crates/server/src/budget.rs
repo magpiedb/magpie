@@ -17,8 +17,10 @@
 
 use std::mem::size_of;
 
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
 use opentelemetry_proto::tonic::common::v1::{AnyValue, EntityRef, KeyValue};
+use opentelemetry_proto::tonic::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
 use opentelemetry_proto::tonic::trace::v1::span::{Event, Link};
 use opentelemetry_proto::tonic::trace::v1::{ResourceSpans, ScopeSpans, Span};
 
@@ -52,6 +54,11 @@ enum Msg {
     EntityRef,
     /// A string of a list (`EntityRef` ids): its `String` is in the list; its text is not read.
     Text,
+    /// The logs request (`ExportLogsServiceRequest`, ANU-97): the GenAI events of a log export are decoded too.
+    LogsRequest,
+    ResourceLogs,
+    ScopeLogs,
+    LogRecord,
 }
 
 impl Msg {
@@ -73,6 +80,13 @@ impl Msg {
             (Msg::AnyValue, 5) => (Msg::ArrayValue, None),
             (Msg::AnyValue, 6) => (Msg::KeyValueList, None),
             (Msg::ArrayValue, 1) => (Msg::AnyValue, Some(size_of::<AnyValue>())),
+            (Msg::LogsRequest, 1) => (Msg::ResourceLogs, Some(size_of::<ResourceLogs>())),
+            (Msg::ResourceLogs, 1) => (Msg::Resource, None),
+            (Msg::ResourceLogs, 2) => (Msg::ScopeLogs, Some(size_of::<ScopeLogs>())),
+            (Msg::ScopeLogs, 1) => (Msg::Scope, None),
+            (Msg::ScopeLogs, 2) => (Msg::LogRecord, Some(size_of::<LogRecord>())),
+            (Msg::LogRecord, 5) => (Msg::AnyValue, None),
+            (Msg::LogRecord, 6) => (Msg::KeyValue, Some(size_of::<KeyValue>())),
             _ => return None,
         })
     }
@@ -83,6 +97,33 @@ pub fn protobuf(buf: &[u8]) -> Result<Cost, &'static str> {
     let mut cost = Cost { spans: 0, bytes: (size_of::<ExportTraceServiceRequest>() as u64).saturating_add(buf.len() as u64), items: 0 };
     walk(buf, Msg::Request, 0, &mut cost)?;
     Ok(cost)
+}
+
+/// The cost of an OTLP/protobuf logs request (ANU-97): `spans` is its log records (each becomes at most one span
+/// or one score), with the cap of the spans. Err: not a request that the decoder would take.
+pub fn protobuf_logs(buf: &[u8]) -> Result<Cost, &'static str> {
+    let mut cost = Cost { spans: 0, bytes: (size_of::<ExportLogsServiceRequest>() as u64).saturating_add(buf.len() as u64), items: 0 };
+    walk(buf, Msg::LogsRequest, 0, &mut cost)?;
+    Ok(with_mapping(cost))
+}
+
+/// The cost of an OTLP/JSON logs request (ANU-97): `otlp_json`, its log records as its spans, and their mapping.
+pub fn otlp_json_logs(buf: &[u8]) -> Result<Cost, &'static str> {
+    scan(buf, None).map(with_mapping)
+}
+
+/// What one log record can take once mapped, beyond its decode: a Magpie span of its own (ids, times, a map of
+/// attributes with `magpie.mapping` and the scope, its events as JSON, input and output text). Each GenAI record of
+/// its own span made a peak of about 3,300 bytes with its decode (`tests/budget_alloc.rs`, 100,000 records); the
+/// attributes and texts of a record are in the decode count already.
+pub const LOG_RECORD_MAPPED: u64 = 4096;
+
+/// The count of a logs request: its decode, then the mapping of each record (`logs::map`, `logs::spans`), all held
+/// under the place of the request (`signals::store_logs`). A large resource copied into each span is capped by
+/// `genai::check` (`--max-mapped-bytes`), as for traces.
+fn with_mapping(mut cost: Cost) -> Cost {
+    cost.bytes = cost.bytes.saturating_add(cost.spans.saturating_mul(LOG_RECORD_MAPPED));
+    cost
 }
 
 /// prost refuses a message nested deeper than 100 levels (its recursion limit) before it makes it: what is deeper is
@@ -117,7 +158,7 @@ fn walk(mut buf: &[u8], msg: Msg, depth: u32, cost: &mut Cost) -> Result<(), &'s
                         let first = lists & (1 << field) == 0;
                         lists |= 1 << field;
                         cost.bytes = cost.bytes.saturating_add(if first { 4 } else { 2 } * size as u64);
-                        if let Some(n) = items.get_mut(field as usize).filter(|_| !(msg == Msg::ScopeSpans && field == 2)) {
+                        if let Some(n) = items.get_mut(field as usize).filter(|_| !(matches!(msg, Msg::ScopeSpans | Msg::ScopeLogs) && field == 2)) {
                             *n += 1;
                             cost.items = cost.items.max(*n);
                         }
@@ -128,7 +169,7 @@ fn walk(mut buf: &[u8], msg: Msg, depth: u32, cost: &mut Cost) -> Result<(), &'s
                         }
                         single |= 1 << field;
                     }
-                    if child == Msg::Span {
+                    if matches!(child, Msg::Span | Msg::LogRecord) {
                         cost.spans += 1;
                     }
                     if child != Msg::Text {
@@ -158,7 +199,19 @@ fn varint(buf: &mut &[u8]) -> Result<u64, &'static str> {
 /// What one OTLP/JSON object costs at most once decoded: twice the largest OTLP struct.
 const LARGEST: u64 = 2 * size_of::<Span>() as u64;
 const _: () = {
-    let s = [size_of::<ResourceSpans>(), size_of::<ScopeSpans>(), size_of::<Event>(), size_of::<Link>(), size_of::<KeyValue>(), size_of::<AnyValue>(), size_of::<EntityRef>()];
+    // The structs of a logs request too (ANU-97): their keys are priced as the largest in `otlp_object`.
+    let s = [
+        size_of::<ResourceSpans>(),
+        size_of::<ScopeSpans>(),
+        size_of::<Event>(),
+        size_of::<Link>(),
+        size_of::<KeyValue>(),
+        size_of::<AnyValue>(),
+        size_of::<EntityRef>(),
+        size_of::<ResourceLogs>(),
+        size_of::<ScopeLogs>(),
+        size_of::<LogRecord>(),
+    ];
     let mut i = 0;
     while i < s.len() {
         assert!(2 * s[i] as u64 <= LARGEST);
@@ -175,6 +228,10 @@ enum Key {
     ResourceSpans,
     ScopeSpans,
     Spans,
+    // The same places in a logs request (ANU-97): its log records are counted as its spans.
+    ResourceLogs,
+    ScopeLogs,
+    LogRecords,
     Events,
     Links,
     Attributes,
@@ -193,6 +250,9 @@ impl Key {
             b"resourceSpans" => Key::ResourceSpans,
             b"scopeSpans" => Key::ScopeSpans,
             b"spans" => Key::Spans,
+            b"resourceLogs" => Key::ResourceLogs,
+            b"scopeLogs" => Key::ScopeLogs,
+            b"logRecords" => Key::LogRecords,
             b"events" => Key::Events,
             b"links" => Key::Links,
             b"attributes" => Key::Attributes,
@@ -218,6 +278,9 @@ fn otlp_object(key: Key, item: bool) -> u64 {
         (Key::ResourceSpans, true) => two(size_of::<ResourceSpans>()),
         (Key::ScopeSpans, true) => two(size_of::<ScopeSpans>()),
         (Key::Spans, true) => two(size_of::<Span>()),
+        (Key::ResourceLogs, true) => two(size_of::<ResourceLogs>()),
+        (Key::ScopeLogs, true) => two(size_of::<ScopeLogs>()),
+        (Key::LogRecords, true) => two(size_of::<LogRecord>()),
         (Key::Events, true) => two(size_of::<Event>()),
         (Key::Links, true) => two(size_of::<Link>()),
         // An attribute is a KeyValue; an item of `values` an AnyValue (arrayValue) or a KeyValue (kvlistValue).
@@ -329,9 +392,12 @@ fn scan(buf: &[u8], per_object: Option<u64>) -> Result<Cost, &'static str> {
                     // its spans, and leaves them in the list cap).
                     let (mut is_spans, mut free) = (false, false);
                     if otlp && b == b'[' && depth == 5 && !levels[0].array && levels[1].array && !levels[2].array && levels[3].array && !levels[4].array {
-                        let (keys, want) = ([value_of, levels[1].key, levels[3].key], [Key::Spans, Key::ResourceSpans, Key::ScopeSpans]);
-                        free = keys == want;
-                        is_spans = keys.iter().zip(want).all(|(k, w)| *k == w || *k == Key::Escaped);
+                        // Or the log records of a logs request: resourceLogs[].scopeLogs[].logRecords (ANU-97).
+                        let keys = [value_of, levels[1].key, levels[3].key];
+                        for want in [[Key::Spans, Key::ResourceSpans, Key::ScopeSpans], [Key::LogRecords, Key::ResourceLogs, Key::ScopeLogs]] {
+                            free |= keys == want;
+                            is_spans |= keys.iter().zip(want).all(|(k, w)| *k == w || *k == Key::Escaped);
+                        }
                     }
                     if depth < DEPTH {
                         levels[depth] = Level { array: b == b'[', key: value_of, items: 0, open: false, spans: is_spans, free, any };

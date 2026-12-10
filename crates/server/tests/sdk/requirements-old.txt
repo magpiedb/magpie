@@ -1,0 +1,12 @@
+# The older OpenAI instrumentation, for the case `otel-events` of tests/sdk.rs (ANU-97): opentelemetry-instrumentation-openai-v2
+# before 2.4b0 sends the text as the log events of semantic conventions 1.30 (`gen_ai.user.message`, `gen_ai.choice`)
+# with OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true. With 2.4b0 and opentelemetry-util-genai 1.1b0 that
+# setting gives no text. Pinned: the versions checked on 2026-12-10. 2.3b0 imports `httpx` (openai 3.x uses httpx2)
+# and calls wrapt with an argument that wrapt 2 does not take.
+openai==3.66.0
+httpx==0.29.0
+wrapt==1.17.3
+opentelemetry-api==1.46.1
+opentelemetry-sdk==1.46.1
+opentelemetry-exporter-otlp-proto-http==1.46.1
+opentelemetry-instrumentation-openai-v2==2.3b0

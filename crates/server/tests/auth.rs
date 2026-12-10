@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::Router;
 use magpiedb::{Durability, Options, Store};
-use magpie_server::auth::{new_key, Keys};
+use magpie_server::auth::{new_key, new_key_until, Keys};
 use magpie_server::tenants::Tenants;
 use magpie_server::Server;
 use opentelemetry_proto::tonic::collector::trace::v1::trace_service_client::TraceServiceClient;
@@ -495,4 +495,89 @@ async fn a_wrong_method_is_405_with_keys_too() {
     Arc::try_unwrap(open).ok().unwrap().close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
     e.finish();
+}
+
+/// ANU-104: a key with an end date works before it and gets a 401 that says it expired after it, on every route
+/// (queries, OTLP, gRPC is the same check). A line with no `expires` (an old key file) still works.
+#[tokio::test]
+async fn a_key_with_an_end_date_is_refused_after_it() {
+    let (old, old_line) = new_key("acme", "read,write").unwrap();
+    let (ended, ended_line) = new_key_until("acme", "read,write", Some("2020-01-01")).unwrap();
+    let (later, later_line) = new_key_until("acme", "read,write", Some("2999-12-31T23:59:59Z")).unwrap();
+    assert!(ended_line.contains(r#""expires": "2020-01-01T00:00:00Z""#), "{ended_line}");
+    assert!(!old_line.contains("expires"), "{old_line}");
+    let e = env("expires", &format!("{old_line}\n{ended_line}\n{later_line}\n"));
+    assert_eq!(e.keys.expired(), 1);
+    let app = &e.app;
+    for key in [&old, &later] {
+        assert_eq!(otlp(app, Some(key), None, vec![chat(1, 1, "parcel")]).await, StatusCode::OK);
+        assert_eq!(post(app, Some(key), None, "/v1/count", json!({})).await.0, StatusCode::OK);
+    }
+    let (status, headers, body) = query(app, Some(&ended), &("POST", "/v1/count".into(), json!({}))).await;
+    let body = String::from_utf8(body).unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert!(body.contains("this API key expired at 2020-01-01T00:00:00Z") && body.contains("magpie-server keygen"), "{body}");
+    assert!(!body.contains(&ended), "the answer never holds the key");
+    assert!(headers.get("www-authenticate").is_some());
+    assert_eq!(otlp(app, Some(&ended), None, vec![chat(1, 2, "parcel")]).await, StatusCode::UNAUTHORIZED);
+    // A bad end date refuses the file, as any bad line.
+    let bad = temp("expires-bad");
+    std::fs::write(bad.join("keys.jsonl"), format!("{}\n", old_line.replace(r#""sha256""#, r#""expires": "tomorrow", "sha256""#))).unwrap();
+    assert!(Keys::open(bad.join("keys.jsonl"), false).is_err());
+    std::fs::remove_dir_all(bad).unwrap();
+    e.finish();
+}
+
+/// ANU-98, D-anu98-2: `Basic base64(name:key)` is the key as `Bearer`, on the two OTLP trace routes only. A read key,
+/// an ended key, an empty or unknown password are refused as `Bearer` would refuse them; any other route needs `Bearer`.
+#[tokio::test]
+async fn basic_is_the_key_on_the_trace_routes_only() {
+    let (k, file) = keys(&[("acme", "write"), ("acme", "read")]);
+    let (ended, ended_line) = new_key_until("acme", "write", Some("2020-01-01")).unwrap();
+    let e = env("basic", &format!("{file}{ended_line}\n"));
+    let app = &e.app;
+    let basic = |user: &str, pass: &str| format!("Basic {}", b64(&format!("{user}:{pass}")));
+    let send = |path: &'static str, auth: String| async move {
+        let req = Request::post(path).header("content-type", "application/x-protobuf").header("authorization", auth);
+        let resp = app.clone().oneshot(req.body(Body::from(request(vec![chat(3, 1, "basic parcel")]).encode_to_vec())).unwrap()).await.unwrap();
+        resp.status()
+    };
+    for path in ["/v1/traces", "/api/public/otel/v1/traces"] {
+        assert_eq!(send(path, basic("pk-lf-anything", &k[0])).await, StatusCode::OK, "{path}");
+        assert_eq!(send(path, basic("", &k[0])).await, StatusCode::OK, "{path}: the name is not read");
+        assert_eq!(send(path, basic("pk", &k[1])).await, StatusCode::FORBIDDEN, "{path}: a read key");
+        assert_eq!(send(path, basic("pk", &ended)).await, StatusCode::UNAUTHORIZED, "{path}: an ended key");
+        assert_eq!(send(path, basic("pk", "")).await, StatusCode::UNAUTHORIZED, "{path}: no password");
+        assert_eq!(send(path, basic(&k[0], "sk-lf-x")).await, StatusCode::UNAUTHORIZED, "{path}: the key as the name");
+        assert_eq!(send(path, "Basic !!!".into()).await, StatusCode::UNAUTHORIZED, "{path}: not base64");
+    }
+    // Queries, scores and logs read Bearer only.
+    for (path, body) in [("/v1/count", "{}"), ("/v1/scores", r#"{"scores":[]}"#)] {
+        let req = Request::post(path).header("content-type", "application/json").header("authorization", basic("pk", &k[1]));
+        let resp = app.clone().oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+    let req = Request::post("/v1/logs").header("content-type", "application/x-protobuf").header("authorization", basic("pk", &k[0]));
+    assert_eq!(app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status(), StatusCode::UNAUTHORIZED, "/v1/logs");
+    assert!(e.tenants.close_all()); // a close commits
+    assert_eq!(count(app, &k[1], "basic parcel").await, 1, "the same span, stored once, in the key's tenant");
+    e.finish();
+}
+
+/// Standard base64 with padding (the form of an HTTP Basic header).
+fn b64(s: &str) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let b = s.as_bytes();
+    let mut out = String::new();
+    for c in b.chunks(3) {
+        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }

@@ -16,6 +16,9 @@
 //! (`mastra.<mastra.span.type>.input` and `.output`).
 //!
 //! Usage (cached and reasoning tokens, time to first token, cost): the names and the rules are at `usage`.
+//!
+//! And the names of the Langfuse SDK v5 (`langfuse.observation.*`, `langfuse.trace.tags`, `langfuse.environment`;
+//! ANU-98), so its spans keep their input, output, model, usage, cost, kind and level: the rules are at `langfuse`.
 
 use std::collections::BTreeMap;
 
@@ -29,7 +32,8 @@ use serde_json::{json, Map, Value};
 /// Bump when the same OTLP input would give a different Magpie span. 2: usage and cost. 3: the text of Claude Code,
 /// Pydantic AI agent runs, LlamaIndex events and Mastra's own spans; an empty text or object in a message makes no
 /// line, and `block_type`, `providerOptions` and `providerMetadata` of a message part are left out of its text.
-pub const MAPPING_VERSION: u32 = 3;
+/// 4: the names of the Langfuse SDK (ANU-98).
+pub const MAPPING_VERSION: u32 = 4;
 /// The GenAI semantic-convention release this mapping follows.
 pub const SEMCONV: &str = "semantic-conventions-genai v0.1.0";
 
@@ -79,7 +83,7 @@ const FIRST_TOKEN_MS: &[&str] = &["ai.response.msToFirstChunk", "ai.stream.msToF
 const COST: &[&str] = &["gen_ai.usage.cost", "llm.cost.total"];
 const INPUT_COST: &[&str] = &["llm.cost.prompt"];
 const OUTPUT_COST: &[&str] = &["llm.cost.completion"];
-const MODEL: &[&str] = &["gen_ai.response.model", "gen_ai.request.model", "llm.model_name", "ai.response.model", "ai.model.id"];
+const MODEL: &[&str] = &["gen_ai.response.model", "gen_ai.request.model", "llm.model_name", "ai.response.model", "ai.model.id", "langfuse.observation.model.name"];
 const USER: &[&str] = &["user.id", "enduser.id", "ai.telemetry.metadata.userId"];
 const SESSION: &[&str] = &["session.id", "gen_ai.conversation.id", "ai.telemetry.metadata.sessionId"];
 /// Input and output of one span, first found wins. The messages (`MESSAGES`) and `gen_ai.output.messages` are
@@ -93,6 +97,7 @@ const INPUT: &[&str] = &[
     "ai.toolCall.args",
     "ai.toolCall.input",
     "input.value",
+    "langfuse.observation.input", // Langfuse SDK v5: a text, or JSON text
     "user_prompt",  // Claude Code: the prompt of an interaction (`<REDACTED>` without OTEL_LOG_USER_PROMPTS)
     "tool_input",   // Claude Code: the input of a tool, with the detailed tracing
     "full_command", // Claude Code: the command of a Bash tool, with OTEL_LOG_TOOL_DETAILS
@@ -106,6 +111,7 @@ const OUTPUT: &[&str] = &[
     "ai.toolCall.output",
     "ai.response.toolCalls",
     "output.value",
+    "langfuse.observation.output", // Langfuse SDK v5
     "response.model_output", // Claude Code: the answer of a model call, with the detailed tracing
     "final_result",          // Pydantic AI: the output of an agent run
 ];
@@ -300,6 +306,7 @@ pub fn map(s: OtelSpan, origin: &Origin) -> Result<Span, String> {
     }
 
     let mut a = obj(attributes);
+    let lf = langfuse(&mut a);
     let events: Vec<Value> = events
         .into_iter()
         .map(|e| json!({"name": e.name, "time": ms(e.time_unix_nano), "attributes": obj(e.attributes)}))
@@ -309,7 +316,11 @@ pub fn map(s: OtelSpan, origin: &Origin) -> Result<Span, String> {
     // Agent, workflow and framework spans report the sum of the model calls under them. Counting both would
     // count the same tokens twice in trace totals and sums, so tokens are taken from model calls only.
     // The same holds for the parts of the counts, the cost and the time to first token.
-    let u = if matches!(kind.as_str(), "model_generation" | "embeddings") { usage(&mut a, &events)? } else { Usage::default() };
+    let mut u = if matches!(kind.as_str(), "model_generation" | "embeddings") { usage(&mut a, &events)? } else { Usage::default() };
+    if u.time_to_first_token_ms.is_none() && matches!(kind.as_str(), "model_generation" | "embeddings") {
+        // Langfuse: the time of the first token, as a moment; Magpie keeps the time from the start.
+        u.time_to_first_token_ms = lf.first_token_at.and_then(|t| u64::try_from(t - started_at).ok());
+    }
     let (input_tokens, output_tokens) = (u.input_tokens, u.output_tokens);
     let model = take_str(&mut a, MODEL);
     let user_id = take_str(&mut a, USER).or_else(|| origin.user_id.clone());
@@ -319,6 +330,9 @@ pub fn map(s: OtelSpan, origin: &Origin) -> Result<Span, String> {
 
     let (code, message) = status.map_or((0, String::new()), |s| (s.code, s.message));
     let exception = events.iter().find_map(exception_text);
+    // Langfuse's level ERROR is an error (with its status message), also when the OTel status is not set.
+    let code = if code == 0 && lf.error { 2 } else { code };
+    let message = if message.is_empty() { lf.status_message.clone().unwrap_or_default() } else { message };
     let (status, error) = match code {
         2 => {
             let fallback = || a.get("error.type").and_then(Value::as_str).map(str::to_owned);
@@ -341,8 +355,8 @@ pub fn map(s: OtelSpan, origin: &Origin) -> Result<Span, String> {
         user_id,
         session_id,
         service: origin.service.clone(),
-        environment: origin.environment.clone(),
-        tags: Vec::new(),
+        environment: lf.environment.or_else(|| origin.environment.clone()),
+        tags: lf.tags,
         started_at,
         ended_at,
         input_tokens,
@@ -362,6 +376,98 @@ pub fn map(s: OtelSpan, origin: &Origin) -> Result<Span, String> {
         output_cost: u.output_cost,
         cost_computed: false, // the store sets it when it computes the cost from its price table
     })
+}
+
+/// What the Langfuse names of a span give that is not an attribute (`langfuse`).
+#[derive(Default)]
+struct Langfuse {
+    tags: Vec<String>,
+    environment: Option<String>,
+    /// Level `ERROR`.
+    error: bool,
+    status_message: Option<String>,
+    /// `langfuse.observation.completion_start_time`, Unix ms.
+    first_token_at: Option<i64>,
+}
+
+/// The Langfuse SDK v5 names (`langfuse/_client/attributes.py`, 5.3.0), read in place of the GenAI names when those
+/// are not set:
+/// - `langfuse.observation.usage_details` (JSON text): the token counts. The Langfuse keys (`input`, `output`, and
+///   their parts `input_cached_tokens`, `input_cache_read`, `input_cache_creation`, `output_reasoning_tokens`,
+///   `output_reasoning`) are separate parts that Langfuse adds up, so a part is added to its count; an OpenAI usage
+///   (`prompt_tokens`, `completion_tokens`, `input_tokens`, `output_tokens`, with `*_tokens_details`), which the
+///   SDK's OpenAI wrapper passes on, has its parts inside the count. The attribute stays (it may hold more parts).
+/// - `langfuse.observation.cost_details` (JSON text, dollars): `total`, or the sum of `input` and `output`.
+/// - `langfuse.observation.level` `ERROR` and `.status_message`: an error. `langfuse.trace.tags`: the tags.
+///   `langfuse.environment`: the environment. `.completion_start_time` (JSON text of a time): the first token.
+/// - `.input`, `.output`, `.model.name` are in `INPUT`, `OUTPUT`, `MODEL`; `.type` in `span_kind`.
+/// Usage and cost are read for the types `generation` and `embedding` only (the model calls).
+fn langfuse(a: &mut Attrs) -> Langfuse {
+    let mut lf = Langfuse::default();
+    if !a.keys().any(|k| k.starts_with("langfuse.")) {
+        return lf;
+    }
+    let json = |a: &Attrs, k: &str| a.get(k).and_then(|v| match v {
+        Value::String(s) => parse_json(s),
+        Value::Object(_) => Some(v.clone()),
+        _ => None,
+    });
+    // Usage and cost only on a model call: the Langfuse SDK takes them for generations and embeddings.
+    let model_call = matches!(a.get("langfuse.observation.type").and_then(Value::as_str), Some("generation" | "embedding"));
+    if let Some(u) = json(a, "langfuse.observation.usage_details").filter(|u| model_call && u.is_object()) {
+        let n = |keys: &[&str]| keys.iter().find_map(|k| u.get(*k).and_then(Value::as_u64));
+        let nested = |outer: &[&str], inner: &str| outer.iter().find_map(|o| u.get(*o)?.get(inner)?.as_u64());
+        let native = (n(&["input"]), n(&["output"]));
+        let cache_read = n(&["input_cached_tokens", "input_cache_read", "cache_read_input_tokens"]).or_else(|| nested(&["prompt_tokens_details", "input_tokens_details"], "cached_tokens"));
+        let cache_write = n(&["input_cache_creation", "cache_creation_input_tokens"]);
+        let reasoning = n(&["output_reasoning_tokens", "output_reasoning"]).or_else(|| nested(&["completion_tokens_details", "output_tokens_details"], "reasoning_tokens"));
+        let input = match native.0 {
+            Some(i) => Some(i.saturating_add(cache_read.unwrap_or(0)).saturating_add(cache_write.unwrap_or(0))),
+            None => n(&["prompt_tokens", "input_tokens"]),
+        };
+        let output = match native.1 {
+            Some(o) => Some(o.saturating_add(reasoning.unwrap_or(0))),
+            None => n(&["completion_tokens", "output_tokens"]),
+        };
+        for (name, v) in [
+            ("gen_ai.usage.input_tokens", input),
+            ("gen_ai.usage.output_tokens", output),
+            ("gen_ai.usage.cache_read.input_tokens", cache_read),
+            ("gen_ai.usage.cache_write.input_tokens", cache_write),
+            ("gen_ai.usage.reasoning.output_tokens", reasoning),
+        ] {
+            if let Some(v) = v {
+                a.entry(name.to_owned()).or_insert(v.into());
+            }
+        }
+    }
+    if let Some(c) = json(a, "langfuse.observation.cost_details").filter(|c| model_call && c.is_object()) {
+        let d = |k: &str| c.get(k).and_then(Value::as_f64);
+        let total = d("total").or_else(|| match (d("input"), d("output")) {
+            (None, None) => None,
+            (i, o) => Some(i.unwrap_or(0.0) + o.unwrap_or(0.0)),
+        });
+        for (name, v) in [("gen_ai.usage.cost", total), ("llm.cost.prompt", d("input")), ("llm.cost.completion", d("output"))] {
+            if let Some(v) = v.and_then(serde_json::Number::from_f64) {
+                a.entry(name.to_owned()).or_insert(Value::Number(v));
+            }
+        }
+    }
+    lf.error = a.get("langfuse.observation.level").and_then(Value::as_str).is_some_and(|l| l.eq_ignore_ascii_case("error"));
+    if lf.error {
+        lf.status_message = take_str(a, &["langfuse.observation.status_message"]);
+    }
+    lf.environment = take_str(a, &["langfuse.environment"]);
+    if let Some(Value::Array(tags)) = a.remove("langfuse.trace.tags") {
+        lf.tags = tags.into_iter().filter_map(|t| t.as_str().map(str::to_owned)).filter(|t| !t.is_empty()).collect();
+    }
+    // A JSON text of a time (`"\"2026-12-10T10:00:00.250000+00:00\""`), or the time itself.
+    lf.first_token_at = a.get("langfuse.observation.completion_start_time").and_then(Value::as_str).and_then(|t| {
+        let t = t.trim();
+        let t = if t.starts_with('"') { magpiedb::internals::plain_json(t).ok()?.as_str()?.to_owned() } else { t.to_owned() };
+        crate::auth::parse_end(&t).ok()
+    });
+    lf
 }
 
 /// What a model call says about its tokens, its cost and its first token.
@@ -450,6 +556,16 @@ fn span_kind(a: &Attrs, name: &str, otel_kind: i32) -> String {
             "AGENT" => "agent_run".into(),
             "EMBEDDING" => "embeddings".into(),
             _ => k.to_ascii_lowercase(),
+        };
+    }
+    // Langfuse SDK v5: the type of an observation.
+    if let Some(t) = a.get("langfuse.observation.type").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        return match t {
+            "generation" => "model_generation".into(),
+            "embedding" => "embeddings".into(),
+            "tool" => "tool_call".into(),
+            "agent" => "agent_run".into(),
+            _ => t.to_ascii_lowercase(), // span, chain, retriever, evaluator, guardrail, event
         };
     }
     if let Some(id) = a.get("ai.operationId").and_then(Value::as_str) {
@@ -812,6 +928,10 @@ mod tests {
             Value::Bool(b) => Av::BoolValue(b),
             Value::Number(n) if n.is_i64() => Av::IntValue(n.as_i64().unwrap()),
             Value::Number(n) => Av::DoubleValue(n.as_f64().unwrap()),
+            // A list of strings (the Langfuse SDK sends `langfuse.trace.tags` so).
+            Value::Array(items) => Av::ArrayValue(opentelemetry_proto::tonic::common::v1::ArrayValue {
+                values: items.into_iter().map(|i| AnyValue { value: Some(Av::StringValue(i.as_str().unwrap().into())) }).collect(),
+            }),
             other => panic!("test helper: {other}"),
         };
         KeyValue { key: k.into(), value: Some(AnyValue { value: Some(value) }), ..Default::default() }
@@ -1422,5 +1542,64 @@ mod tests {
         };
         let a = obj(vec![KeyValue { key: "k".into(), value: Some(list), ..Default::default() }, KeyValue { key: "empty".into(), value: None, ..Default::default() }]);
         assert_eq!(Value::Object(a), json!({"k": ["NaN", "dead"], "empty": null}));
+    }
+
+    /// The Langfuse SDK v5 names (ANU-98), as `langfuse/_client/attributes.py` 5.3.0 writes them: the input and
+    /// output as JSON text, the model, the usage and cost details, the type, user, session, tags, environment, level.
+    #[test]
+    fn langfuse_names_are_read() {
+        let o = span(
+            "llm-call",
+            &[
+                ("langfuse.observation.type", json!("generation")),
+                ("langfuse.observation.input", json!(r#"[{"role":"user","content":"where is parcel 4471"}]"#)),
+                ("langfuse.observation.output", json!(r#"{"role":"assistant","content":"out for delivery"}"#)),
+                ("langfuse.observation.model.name", json!("gpt-4o-mini")),
+                ("langfuse.observation.usage_details", json!(r#"{"input": 11, "output": 7, "input_cached_tokens": 4}"#)),
+                ("langfuse.observation.cost_details", json!(r#"{"input": 0.0011, "output": 0.0007}"#)),
+                ("langfuse.observation.completion_start_time", json!(r#""2023-11-14T22:13:20.250000+00:00""#)),
+                ("langfuse.observation.metadata.plan", json!(r#""pro""#)),
+                ("user.id", json!("user-1")),
+                ("session.id", json!("session-1")),
+                ("langfuse.trace.tags", json!(["switch-test", "manual"])),
+                ("langfuse.environment", json!("staging")),
+            ],
+        );
+        let s = map(o, &Origin::default()).unwrap();
+        assert_eq!(s.kind, "model_generation");
+        assert_eq!(s.input, "user: where is parcel 4471");
+        assert_eq!(s.output, "assistant: out for delivery");
+        assert_eq!(s.model.as_deref(), Some("gpt-4o-mini"));
+        // Langfuse's own keys are parts that add up: 11 + 4 cached is the input.
+        assert_eq!(tokens(&s), (15, 4, 0, 7, 0));
+        assert_eq!((s.input_cost, s.output_cost), (Some(0.0011), Some(0.0007)));
+        assert!((s.cost.unwrap() - 0.0018).abs() < 1e-12, "{:?}", s.cost);
+        assert_eq!((s.user_id.as_deref(), s.session_id.as_deref(), s.environment.as_deref()), (Some("user-1"), Some("session-1"), Some("staging")));
+        assert_eq!(s.tags, ["switch-test", "manual"]);
+        // `span()` starts at 1_700_000_000_000 ms: the first token came 250 ms after the start.
+        assert_eq!(s.time_to_first_token_ms, Some(127), "the span starts at .123 s, the first token at .250 s");
+        assert_eq!(attr(&s, "langfuse.observation.metadata.plan"), Some(&json!(r#""pro""#)), "metadata stays an attribute");
+
+        // The SDK's OpenAI wrapper passes OpenAI's usage on: its parts are inside its counts.
+        let s = map(span("OpenAI-generation", &[("langfuse.observation.type", json!("generation")), ("langfuse.observation.usage_details", json!(r#"{"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150, "prompt_tokens_details": {"cached_tokens": 100}, "completion_tokens_details": {"reasoning_tokens": 20}}"#))]), &Origin::default()).unwrap();
+        assert_eq!(tokens(&s), (120, 100, 0, 30, 20));
+        // The GenAI names win when both are there.
+        let s = map(span("x", &[("langfuse.observation.type", json!("generation")), ("gen_ai.usage.input_tokens", json!(5)), ("langfuse.observation.usage_details", json!(r#"{"input": 11}"#))]), &Origin::default()).unwrap();
+        assert_eq!(s.input_tokens, 5);
+    }
+
+    /// The other types, and the level ERROR as an error with its status message; WARNING is not an error.
+    #[test]
+    fn langfuse_types_and_levels() {
+        let kind = |t: &str| map(span("x", &[("langfuse.observation.type", json!(t))]), &Origin::default()).unwrap().kind;
+        assert_eq!([kind("tool"), kind("agent"), kind("embedding"), kind("span"), kind("retriever"), kind("guardrail")], ["tool_call", "agent_run", "embeddings", "span", "retriever", "guardrail"]);
+        let s = map(span("lookup", &[("langfuse.observation.type", json!("tool")), ("langfuse.observation.level", json!("ERROR")), ("langfuse.observation.status_message", json!("order not found"))]), &Origin::default()).unwrap();
+        assert_eq!((s.status, s.error.as_deref()), (Status::Error, Some("order not found")));
+        let s = map(span("lookup", &[("langfuse.observation.level", json!("WARNING")), ("langfuse.observation.status_message", json!("slow"))]), &Origin::default()).unwrap();
+        assert_eq!((s.status, s.error.clone()), (Status::Unset, None));
+        assert_eq!(attr(&s, "langfuse.observation.status_message"), Some(&json!("slow")));
+        // Tokens of an agent are not taken (they are the sum of its calls).
+        let s = map(span("agent", &[("langfuse.observation.type", json!("agent")), ("langfuse.observation.usage_details", json!(r#"{"input": 11}"#))]), &Origin::default()).unwrap();
+        assert_eq!(s.input_tokens, 0);
     }
 }
