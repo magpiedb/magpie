@@ -50,13 +50,15 @@ Magpie has no single sign-on (SSO) of its own. To let people log in with your co
 2. Run the proxy on the network address. It logs people in through your identity provider (OIDC) and passes their requests to Magpie.
 
 ```sh
-magpie-server --dir ./traces                       # 127.0.0.1:4318 and 127.0.0.1:4317
+magpie-server --dir ./traces --allowed-host magpie.example.com   # 127.0.0.1:4318 and 127.0.0.1:4317
 
 oauth2-proxy --http-address 0.0.0.0:4180 --upstream http://127.0.0.1:4318/ \
   --provider oidc --oidc-issuer-url https://login.example.com \
   --client-id magpie --client-secret-file client-secret.txt \
   --cookie-secret-file cookie-secret.txt --email-domain example.com
 ```
+
+The proxy passes the browser's host name on (`magpie.example.com`). With no keys, Magpie answers only to `localhost`, IP addresses and the names of `--allowed-host` ([DNS rebinding](#what-the-server-does-with-requests-from-outside)), so give it your public name, or every request gets `403 HOST_NOT_ALLOWED`.
 
 Rules that keep this safe:
 

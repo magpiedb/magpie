@@ -433,7 +433,7 @@ async fn store_logs(srv: &Server, tenant: Option<String>, body: Bytes, gzip: boo
                 let _place = place;
                 let (spans, refused) = logs::spans(traces);
                 // OTLP exporters send a batch again after a failure: the record's id is the hash of its events, so an
-                // upsert replaces it (D-anu97-2).
+                // upsert replaces it (D386).
                 store.upsert(spans).map_err(crate::write_failure)?;
                 store.write_scores(scores).map_err(crate::write_failure)?;
                 Ok((refused.count, refused.first))

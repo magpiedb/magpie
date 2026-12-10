@@ -528,7 +528,7 @@ async fn a_key_with_an_end_date_is_refused_after_it() {
     e.finish();
 }
 
-/// ANU-98, D-anu98-2: `Basic base64(name:key)` is the key as `Bearer`, on the two OTLP trace routes only. A read key,
+/// ANU-98, D391: `Basic base64(name:key)` is the key as `Bearer`, on the two OTLP trace routes only. A read key,
 /// an ended key, an empty or unknown password are refused as `Bearer` would refuse them; any other route needs `Bearer`.
 #[tokio::test]
 async fn basic_is_the_key_on_the_trace_routes_only() {

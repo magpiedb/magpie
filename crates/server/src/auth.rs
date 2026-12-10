@@ -6,7 +6,7 @@
 //! also come as the password of `Authorization: Basic base64(<anything>:<key>)`, the header that the Langfuse SDK
 //! sends (public key : secret key): the password is checked exactly as a Bearer key, and the user name is not used.
 //! A 401 still asks for `Bearer`: a browser never offers a login box, and never keeps a Basic password for the
-//! server (D-anu98-2).
+//! server (D391).
 //!
 //! The key file is JSON Lines: one key per line, `{"tenant": "acme", "rights": ["read", "write"], "sha256": "<hex>"}`,
 //! and optionally `"expires": "2027-01-31"` (or `"2027-01-31T18:00:00Z"`, RFC 3339 with `Z` or an offset): from that

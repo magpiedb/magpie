@@ -1,4 +1,4 @@
-//! GenAI events that come as OTLP logs (ANU-97, D-anu97-1 to D-anu97-5).
+//! GenAI events that come as OTLP logs (ANU-97, D385 to D389).
 //!
 //! OpenTelemetry's GenAI instrumentations (`opentelemetry-instrumentation-openai-v2` 2.4b0 and the others on
 //! `opentelemetry-util-genai`) put no prompt on the span by default. With content capture on, the text goes out as
@@ -8,23 +8,23 @@
 //! (`OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental` with `event_only` or `span_and_event`). Each event
 //! carries the trace id and span id of its model call. Magpie stored no log, so the prompt was lost with a 200.
 //!
-//! What happens now (D-anu97-1): the GenAI events of one log request that name the same span become ONE record of
+//! What happens now (D385): the GenAI events of one log request that name the same span become ONE record of
 //! their own in that trace: a child of the span they name, of kind `gen_ai.events`, with the text of the events as
 //! its input and output (the same mapping as span events, `genai::map`) and each event in its `events`. The span
 //! itself is not changed. So the order of the log and trace batches does not matter, the span may be committed long
 //! before, and no text waits in memory: the record is written when its batch comes, through `Store::upsert`, where
-//! masking runs (D77). Its id is a hash of its events (D-anu97-2), so a batch that the exporter sends again replaces
+//! masking runs (D77). Its id is a hash of its events (D386), so a batch that the exporter sends again replaces
 //! its record and makes no copy. The record has no model, no tokens and no cost (the tokens of the call are on its
 //! span; the events' own usage attributes stay inside `events`), so no sum counts anything twice; it counts as one
-//! more span in a span count, and `kind != gen_ai.events` leaves it out (D-anu97-3).
+//! more span in a span count, and `kind != gen_ai.events` leaves it out (D387).
 //!
 //! `gen_ai.evaluation.result` (GenAI conventions v0.1.0, "Events") becomes a Magpie score on the span it is parented
-//! to (D-anu97-4): `gen_ai.evaluation.name` is its name, `.score.value` its value, `.score.label` its label,
+//! to (D388): `gen_ai.evaluation.name` is its name, `.score.value` its value, `.score.label` its label,
 //! `.explanation` its comment, the instrumentation scope its author.
 //!
 //! Every other log record is still refused (counted as rejected in the OTLP partial success), as before: a log that
 //! is not a GenAI event, a GenAI event with no span, an evaluation with no trace (only `gen_ai.response.id`).
-//! `gen_ai.*_ref` (content uploaded elsewhere) is not followed (D-anu97-5): the URI stays in the attributes.
+//! `gen_ai.*_ref` (content uploaded elsewhere) is not followed (D389): the URI stays in the attributes.
 
 use std::collections::BTreeMap;
 
@@ -145,7 +145,7 @@ fn span_event(r: LogRecord, name: String, time: u64) -> Event {
     Event { time_unix_nano: time, name, attributes, ..Default::default() }
 }
 
-/// The id of the record of a span's events (D-anu97-2): the first 8 bytes of SHA-256 over a fixed label, the trace
+/// The id of the record of a span's events (D386): the first 8 bytes of SHA-256 over a fixed label, the trace
 /// id, the span id and each log record as protobuf. The same batch sent again gives the same id; two different
 /// batches give two ids. Never all zero.
 fn record_id(trace: &[u8], span: &[u8], records: &[LogRecord]) -> Vec<u8> {
@@ -165,7 +165,7 @@ fn record_id(trace: &[u8], span: &[u8], records: &[LogRecord]) -> Vec<u8> {
     id
 }
 
-/// A `gen_ai.evaluation.result` as a score (D-anu97-4), or why it is refused.
+/// A `gen_ai.evaluation.result` as a score (D388), or why it is refused.
 fn score(r: &LogRecord, author: &str) -> Result<Score, Why> {
     if !valid_id(&r.trace_id, 16) {
         return Err(Why::EvalNoTrace);
@@ -340,7 +340,7 @@ mod tests {
     }
 
     /// The latest conventions' one event: the system instructions and the messages as lists, and the usage of the
-    /// call in its attributes. The usage stays in the event: the record counts no token (D-anu97-3).
+    /// call in its attributes. The usage stays in the event: the record counts no token (D387).
     #[test]
     fn the_operation_details_event_gives_input_and_output_and_no_tokens() {
         let msgs = |role: &str, text: &str| {

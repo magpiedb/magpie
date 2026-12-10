@@ -69,7 +69,8 @@ logger_provider.shutdown()
 
 What Magpie does with them:
 
-- The GenAI events of one model call become one span of their own, a child of the call: `kind` `gen_ai.events`, with the prompt in `input` and the answer in `output`. A search finds it, and the viewer shows it under the call.
+- The GenAI events of one model call that come in one request become one span of their own, a child of the call: `kind` `gen_ai.events`, with the prompt in `input` and the answer in `output`. A search finds it, and the viewer shows it under the call. A long call whose events come in two requests (the prompt at the start, the answer at the end) gives two such spans.
+- The text is on that child span, not on the call. So a filter on the call's fields and a text search together (`{"kind": "model_generation", "text": "refund"}`, or a `model` with a `text`) find no span. Search the text alone, or ask for traces (`/v1/traces/find`) that have both.
 - The model call keeps its model and tokens. The events span has no tokens or cost, so sums do not count anything twice.
 - The order does not matter. The logs can come before the span, after it, or long after the span was stored.
 - A batch sent again makes no copy.
@@ -90,7 +91,7 @@ Not in 0.1.0, it comes with the next release. A `gen_ai.evaluation.result` event
 | `gen_ai.evaluation.explanation` | `comment` |
 | the instrumentation scope name | `authorId` |
 
-An event with no `gen_ai.evaluation.name`, or with neither a value nor a label, is refused with its reason.
+`gen_ai.evaluation.score.value` must be a number. An event with no `gen_ai.evaluation.name`, or with neither a number value nor a label, is refused with its reason.
 
 ## Not read
 
