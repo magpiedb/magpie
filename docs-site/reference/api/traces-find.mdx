@@ -41,6 +41,36 @@ All set conditions must hold.
   [Score filters](/reference/api/filters#score-filter). For each entry, some score of the trace meets it.
 </ParamField>
 
+<ParamField body="steps" type="object[]">
+  Not in 0.1.0, it comes with the next release. Spans of the trace that meet these steps: in order, inside another step, a number of times, or a step that never came. At most 16 steps. The guide: [Step search](/queries/steps).
+
+  <Expandable title="step">
+    <ParamField body="span" type="object" default="{}">
+      A [span filter](/reference/api/filters#span-filter) that the span of the step meets.
+    </ParamField>
+    <ParamField body="as" type="string">
+      A name of the step, so a later step can name it.
+    </ParamField>
+    <ParamField body="after" type="string">
+      The name of a step above. The span starts at or after the start of that step's span. Also `before`.
+    </ParamField>
+    <ParamField body="childOf" type="string">
+      The name of a step above, whose span is the parent. Also `parentOf`, `descendantOf` (a child, a child of a child, and so on) and `ancestorOf`.
+    </ParamField>
+    <ParamField body="same" type="string[]">
+      `name`, `kind`, `model`, `userId`, `sessionId`, `service`, `environment`: a value, the same as in each named step's span.
+    </ParamField>
+    <ParamField body="count" type="object">
+      `{"min": a, "max": b}`: how many different spans meet the step.
+    </ParamField>
+    <ParamField body="none" type="boolean" default="false">
+      No span meets the step.
+    </ParamField>
+  </Expandable>
+
+  A step with no relation comes after the last step above it that has no `count` and no `none`. A query over a bound of the [limits](/queries/steps#limits) is a `400` that says how to narrow it.
+</ParamField>
+
 <ParamField body="sort" type="string" default="newest">
   `"newest"` or `"oldest"`, by the start of the trace. Ties: `traceId`.
 </ParamField>
@@ -111,6 +141,9 @@ All set conditions must hold.
     </ResponseField>
     <ResponseField name="inputPreview" type="string">
       Only with `previewChars`. So is `outputPreview`.
+    </ResponseField>
+    <ResponseField name="stepSpans" type="string[][]">
+      Not in 0.1.0, it comes with the next release. Only with `steps`: for each step, the span ids of the earliest match. A `count` step gives the spans it counted, by start, and a `none` step gives none.
     </ResponseField>
   </Expandable>
 </ResponseField>

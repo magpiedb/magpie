@@ -108,6 +108,9 @@ const FIXED_START: &[&str] = &[
     "delete: the filter is nested deeper than ",
     "text: a phrase with ",
     "text: the pieces of a `contains` or `prefix` text match more than ",
+    // Step search (`steps.rs`): two bounds, with only the bound and the advice after them.
+    "steps: the steps meet more than ",
+    "steps: the check of the steps needs more than ",
 ];
 
 /// Messages of the engine with a value of the request in them: their start, and the reason given for them.
@@ -122,7 +125,27 @@ const CUT: &[(&str, &str)] = &[
     ("cursor is from the list of ", "the cursor is of another list"),
     ("a batch of ", "a batch is too large for one record of the write log: write it in parts"),
     ("score: trace_id and name must not be empty (trace ", "score: trace_id and name must not be empty"),
+    // Step search (`steps.rs` of the engine): a name of a step and the counts of the request or of its matches are
+    // cut. The bounds are those of `StepLimits::DEFAULT` and `MAX_STEPS` (test `step_messages_name_the_bounds_of_the_engine`).
+    ("steps: at most ", "steps: at most 16 steps"),
+    ("steps: a step has both `none` and `count`", "steps: a step has both `none` and `count`: write `none: true` or `count: {\"max\": 0}`, not both"),
+    ("steps: a relation names no step above it", "steps: a relation names no step above it (a step can name only a step above it in the list, by its `as`)"),
+    ("steps: a relation names a step with `count` or `none`", "steps: a relation names a step with `count` or `none`, which takes no one span to compare with"),
+    ("steps: `same` needs a step to compare with", "steps: `same` needs a step to compare with: give the step a relation (after, childOf, ...) or put it below a step without `count` or `none`"),
+    ("steps: a name (`as`) must not be empty", "steps: a name (`as`) must not be empty"),
+    ("steps: two steps have one name (`as`)", "steps: two steps have one name (`as`)"),
+    ("steps: more than ", STEP_TRACES),
+    ("steps: a tree relation ", STEP_TREE),
 ];
+
+/// How to narrow a step query that is over a bound (the words of the engine, `steps.rs` `NARROW`).
+macro_rules! step_narrow {
+    () => {
+        "Narrow the query: a time range (filter.from, filter.to), a user or a name in the filter, or a step that fewer spans meet"
+    };
+}
+const STEP_TRACES: &str = concat!("steps: more than 50000 traces meet the other conditions and the span conditions of the steps, and each must be checked. ", step_narrow!());
+const STEP_TREE: &str = concat!("steps: a tree relation (childOf, parentOf, descendantOf, ancestorOf) reads the parent of every span of the traces to check, and they have more than 200000 spans. ", step_narrow!());
 
 /// The rules of a span (`Span::rules`, `check_depth`): the rule, then ` (trace "..", span "..")`.
 const SPAN_RULES: &[&str] = &[
@@ -205,6 +228,21 @@ mod tests {
         // A shape that is not known: a fixed reason, never the message.
         let out = q("a new message with 987654 in it");
         assert!(out.starts_with("invalid query: refused (a reason that is not shown) (detail") && !out.contains("987654"), "{out}");
+    }
+
+    /// The bounds that the cut messages of step search name are the engine's own.
+    #[test]
+    fn step_messages_name_the_bounds_of_the_engine() {
+        let lim = magpiedb::internals::StepLimits::DEFAULT;
+        let at_most = CUT.iter().find(|(s, _)| *s == "steps: at most ").unwrap().1;
+        assert_eq!(at_most, format!("steps: at most {} steps", magpiedb::MAX_STEPS));
+        assert!(STEP_TRACES.starts_with(&format!("steps: more than {} traces ", lim.traces)) && STEP_TRACES.ends_with(step_narrow!()));
+        assert!(STEP_TREE.contains(&format!(" more than {} spans. ", lim.tree_spans)) && STEP_TREE.ends_with(step_narrow!()));
+        let q = |m: &str| error(&Error::InvalidQuery(m.into()));
+        let out = q("steps: two steps have one name (`as`): \"secret\"");
+        assert!(out.starts_with("invalid query: steps: two steps have one name (`as`) (detail") && !out.contains("secret"), "{out}");
+        let out = q(&format!("steps: more than {} traces meet the other conditions and the span conditions of the steps (987654), and each must be checked. {}", lim.traces, step_narrow!()));
+        assert!(out.starts_with(&format!("invalid query: {STEP_TRACES} (detail")) && !out.contains("987654"), "{out}");
     }
 
     #[test]

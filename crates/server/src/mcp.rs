@@ -698,7 +698,8 @@ const MARK: &str = "…[cut: ";
 const MARK_END: &str = " more characters]";
 
 /// Values that are never cut: an id or a cursor that was cut cannot be used, and the notes say what to do.
-const WHOLE: [&str; 11] = ["traceId", "spanId", "parentSpanId", "rootSpanId", "sessionId", "userId", "authorId", "evalId", "nextCursor", "note", "cut"];
+/// `stepSpans` (step search) holds span ids only.
+const WHOLE: [&str; 12] = ["traceId", "spanId", "parentSpanId", "rootSpanId", "sessionId", "userId", "authorId", "evalId", "nextCursor", "note", "cut", "stepSpans"];
 
 /// `s` as its text and the count of the mark at its end (0: no mark).
 fn unmark(s: &str) -> (&str, usize) {
@@ -917,6 +918,30 @@ fn trace_filter() -> Value {
     })
 }
 
+/// One step of a step search (`magpiedb::Step`).
+fn step_schema() -> Value {
+    let step = |d: &str| json!({"type": "string", "description": format!("the `as` of a step above: {d}")});
+    json!({
+        "type": "object",
+        "description": "A span that meets `span`. With no relation it starts at or after the span of the last step above it \
+                        that has no count and no none; two such steps never take one span.",
+        "properties": {
+            "as": {"type": "string", "description": "a name of this step, for the relations of the steps below it"},
+            "span": span_filter(),
+            "after": step("the span starts at or after the start of that step's span"),
+            "before": step("the span starts at or before the start of that step's span"),
+            "childOf": step("that step's span is the parent of the span"),
+            "parentOf": step("the span is the parent of that step's span"),
+            "descendantOf": step("the span is inside that step's span (a child, a child of a child, ...)"),
+            "ancestorOf": step("that step's span is inside the span"),
+            "same": {"type": "array", "items": {"type": "string", "enum": ["name", "kind", "model", "userId", "sessionId", "service", "environment"]}, "description": "these fields have a value, the same as in the span of each step that this step names"},
+            "count": {"type": "object", "description": "how many different spans meet the step: {\"min\": a, \"max\": b}, each end may be left out", "properties": {"min": {"type": "integer"}, "max": {"type": "integer"}}, "additionalProperties": false},
+            "none": {"type": "boolean", "description": "true: no span meets the step (a tool call that failed and no retry after it)"}
+        },
+        "additionalProperties": false
+    })
+}
+
 fn sort_schema() -> Value {
     json!({"type": "string", "enum": ["newest", "oldest"], "description": "default newest"})
 }
@@ -946,12 +971,16 @@ pub(crate) fn tools() -> Value {
             "Find traces (one whole agent run each) that match conditions, or list the newest traces (no conditions). \
              Returns count (all matches), up to limit traces (default {ROWS}, at most {MAX_TRACE_ROWS}) with their totals (spans, failed spans, tokens, \
              costNanos: 1 dollar = 1000000000) and the first previewChars characters of the run's input and output, and nextCursor for the next page. \
-             Example, failed runs that called the tool lookup: {{\"filter\": {{\"hasError\": true}}, \"anySpan\": [{{\"kind\": \"tool_call\", \"name\": \"lookup\"}}]}}."),
+             Example, failed runs that called the tool lookup: {{\"filter\": {{\"hasError\": true}}, \"anySpan\": [{{\"kind\": \"tool_call\", \"name\": \"lookup\"}}]}}. \
+             steps finds runs where things happened in order, inside a step, a number of times, or never; each trace then has stepSpans \
+             (the span ids of each step). The word refund, then a failed tool call: \
+             {{\"steps\": [{{\"span\": {{\"text\": {{\"words\": \"refund\"}}}}}}, {{\"span\": {{\"kind\": \"tool_call\", \"hasError\": true}}}}]}}."),
             json!({"type": "object", "properties": {
                 "filter": trace_filter(),
                 "root": {"type": "object", "description": "a span filter (as in search_spans) that the root span meets"},
                 "anySpan": {"type": "array", "items": span_filter(), "description": "for each entry, some span of the trace meets it (different spans may meet different entries)"},
                 "anyScore": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "min": {"type": "number"}, "max": {"type": "number"}, "label": {"type": "string"}, "source": {"type": "string"}}, "required": ["name"]}, "description": "for each entry, some score of the trace meets it"},
+                "steps": {"type": "array", "maxItems": magpiedb::MAX_STEPS, "items": step_schema(), "description": "step search: spans of the trace that meet these steps, in their order and relations"},
                 "sort": sort_schema(), "limit": limit_schema(ROWS, MAX_TRACE_ROWS), "cursor": cursor_schema(), "previewChars": preview_schema()
             }, "additionalProperties": false})),
         tool("search_spans", "Search spans", format!(
@@ -1026,7 +1055,7 @@ fn query_description() -> String {
          Node and Python packages; an unknown field is refused). Calls and their query:\n\
          - search: steps (spans). {{filter, sort, limit (default {ROWS}, at most {MAX_SPAN_ROWS}), cursor, previewChars}}\n\
          - count: how many spans match. {{filter}}\n\
-         - findTraces: whole runs, with totals and previews. {{filter, root, anySpan, anyScore, sort, limit (at most {MAX_TRACE_ROWS}), cursor, previewChars}}\n\
+         - findTraces: whole runs, with totals and previews. {{filter, root, anySpan, anyScore, steps, sort, limit (at most {MAX_TRACE_ROWS}), cursor, previewChars}}\n\
          - aggregate: sums per group. {{filter, groupBy, thenBy, metrics, percentiles, sort, limit (at most {MAX_GROUPS})}}\n\
          - findSessions {{filter: {{userId, from, to}}, sort, limit, cursor}}; getSession {{sessionId}}\n\
          - getScores {{traceId}}; getSessionScores {{sessionId}}; aggregateScores {{score: {{name, min, max, label}}, traces, groupBy, percentiles, sort, limit}}\n\

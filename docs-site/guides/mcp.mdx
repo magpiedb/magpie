@@ -62,7 +62,7 @@ Then ask the agent a question, for example: "Find the runs of the last hour with
 
 | Tool | What it does | Same as |
 |---|---|---|
-| `find_traces` | Finds runs by their spans, root or scores. Gives totals and previews. With no arguments: the newest runs. | `POST /v1/traces/find` |
+| `find_traces` | Finds runs by their spans, root or scores. Gives totals and previews. With no arguments: the newest runs. Not in 0.1.0, it comes with the next release: [steps](/queries/steps), and `stepSpans` in the answer. | `POST /v1/traces/find` |
 | `search_spans` | Finds spans by text (`words`, `phrase`, `contains`, `prefix`) and filters. | `POST /v1/search` |
 | `get_trace` | One run: its spans in start order, the first characters of each text, and its scores. | `GET /v1/traces/:id/spans` |
 | `get_span` | One span, with its full texts read in parts (`textChars`, `textOffset`). | `GET /v1/traces/:id/spans/:spanId` |
