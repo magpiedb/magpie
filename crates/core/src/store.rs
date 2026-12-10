@@ -4067,21 +4067,31 @@ pub(crate) fn search_threads() -> usize {
 /// (ANU-51), made at the first open of a store and kept until the process ends. Each open store had a pool of its
 /// own before: 8 threads per store, 800 for 100 tenant stores, nearly all of them waiting. A pool that could not
 /// be made (no thread from the system) is not kept: the open fails, and the next open tries again.
-static SEARCH_POOL: Mutex<Option<Executor>> = Mutex::new(None);
+/// The pool is kept with the id of the process that made it. A child forked with no `exec` (Python's
+/// `multiprocessing`, gunicorn with preload) has a copy of this static but none of the pool's threads: a query there
+/// waited for ever. So a pool of another process is not used: the child makes its own, and forgets the copy (a drop
+/// would signal threads that are not in this process).
+static SEARCH_POOL: Mutex<Option<(u32, Executor)>> = Mutex::new(None);
 
 fn search_executor() -> Result<Executor> {
     let mut pool = SEARCH_POOL.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(p) = pool.as_ref() {
-        return Ok(p.clone());
+    let me = std::process::id();
+    match pool.take() {
+        Some((pid, p)) if pid == me => {
+            *pool = Some((pid, p.clone()));
+            return Ok(p);
+        }
+        Some((_, of_the_parent)) => std::mem::forget(of_the_parent),
+        None => {}
     }
     let p = Executor::multi_thread(search_threads(), "magpie-search-")?;
-    *pool = Some(p.clone());
+    *pool = Some((me, p.clone()));
     Ok(p)
 }
 
-/// Does the search pool of the process run (its threads are there)?
+/// Does the search pool of this process run (its threads are there)? A pool of the parent of a forked child is not.
 pub(crate) fn search_pool_running() -> bool {
-    SEARCH_POOL.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    SEARCH_POOL.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(pid, _)| *pid == std::process::id())
 }
 
 /// `Options::merge_threads` counts at most this many.
@@ -5403,6 +5413,36 @@ mod tests {
         st.close()?;
         let _ = fs::remove_dir_all(&dir);
         Ok(())
+    }
+
+    /// A child forked with no `exec` (Python's `multiprocessing`, gunicorn with preload) has none of the threads of its
+    /// parent's search pool: a query of the child on that pool waited for ever (the review of 2026-12-10, 18 of 18
+    /// runs). The child gets a pool of its own. An alarm ends a child that hangs, so the test fails, not hangs.
+    #[cfg(unix)]
+    #[test]
+    fn a_forked_child_gets_a_search_pool_of_its_own() {
+        let parent = search_executor().unwrap();
+        assert_eq!(parent.map(|x: u32| Ok(x * 2), 0..64).unwrap().len(), 64);
+        // SAFETY: the child runs the pool, then `_exit`; the alarm ends it after 10 s if it hangs.
+        match unsafe { libc::fork() } {
+            0 => {
+                unsafe { libc::alarm(10) };
+                let ok = !search_pool_running()
+                    && search_executor().is_ok_and(|e| e.map(|x: u32| Ok(x + 1), 0..64).is_ok_and(|v| v.iter().sum::<u32>() == 2080));
+                unsafe { libc::_exit(if ok { 0 } else { 3 }) }
+            }
+            -1 => panic!("fork: {}", std::io::Error::last_os_error()),
+            pid => {
+                let mut status = 0;
+                // SAFETY: the pid of this test's own child, waited for once.
+                unsafe { libc::waitpid(pid, &mut status, 0) };
+                assert!(libc::WIFEXITED(status), "the child did not end by itself (signal {}): it hung on the search pool", libc::WTERMSIG(status));
+                assert_eq!(libc::WEXITSTATUS(status), 0, "the child's query on the search pool failed");
+            }
+        }
+        // The parent's pool is the same one.
+        assert!(search_pool_running());
+        assert_eq!(search_executor().unwrap().map(|x: u32| Ok(x), 0..8).unwrap(), (0..8).collect::<Vec<_>>());
     }
 
     /// A forked child that drops its copy of a `FileLock` (a fork with no `exec` that ends with its copy of the
