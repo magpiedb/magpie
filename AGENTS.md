@@ -55,7 +55,7 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 | queries, sums, scores, the tokenizer | `crates/core/AGENTS.md`, then `crates/core/docs/agent-queries.md` |
 | pieces (ANU-72) | `crates/core/AGENTS.md`, then `crates/core/docs/agent-pieces.md` |
 | the server | `crates/server/AGENTS.md` |
-| the web viewer (`web/viewer/`, its build in `crates/server/viewer/`) | `crates/server/AGENTS.md`, section "The viewer" |
+| the web viewer (`web/viewer/`, its build in `crates/server/viewer/`) | `web/viewer/AGENTS.md` |
 | S3 | `crates/s3/AGENTS.md` |
 | Node, Python, `testdata/` | `bindings/AGENTS.md` |
 | benchmarks, data sets, results | `bench/AGENTS.md` |
