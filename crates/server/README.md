@@ -697,7 +697,7 @@ Who may read it (D399):
 | `magpie_volume_free_bytes`, `magpie_volume_size_bytes` | gauge | | The volume of `--dir` or `--tenants-dir` (`statvfs`, as the reserve reads it). |
 | `magpie_tenant_stores_open`, `magpie_tenant_stores_open_limit` | gauge | | Tenants: stores open now, and `--max-open-tenants`. |
 | `magpie_threads` | gauge | | Threads of the process. |
-| `magpie_threads_per_store` | gauge | | Threads of one open store (13 and one for each CPU up to 8). |
+| `magpie_threads_per_store` | gauge | | Threads of one open tenant store: 8. The search pool of the process (up to 8 threads) is not in it: it counts once. |
 | `magpie_thread_limit`, `magpie_thread_limit_used`, `magpie_thread_limit_reserve` | gauge | | The limit of threads with the least room (section "Tenants", ANU-88), what counts against it, and the reserve. Left out where no limit is known. |
 | `magpie_ingest_writes_running`, `magpie_ingest_writes_waiting` (and `_limit` of each: 16, 64) | gauge | | Writes (exports, scores) that run, and that wait for a place. When 64 wait, the next gets `429 BUSY`. |
 | `magpie_ingest_memory_bytes`, `magpie_ingest_memory_limit_bytes` | gauge | | Memory of the decodes in flight, and `--ingest-memory-mb`. |

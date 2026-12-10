@@ -62,7 +62,7 @@ Import `deploy/grafana/magpie-server.json` of the repo in Grafana (Dashboards, N
 | `magpie_store_refused_writes_total` | counter | One store: writes refused by the reserve of free space since it opened. |
 | `magpie_volume_free_bytes`, `magpie_volume_size_bytes` | gauge | The volume of the data folder. |
 | `magpie_tenant_stores_open`, `magpie_tenant_stores_open_limit` | gauge | Tenants: stores open now, and `--max-open-tenants`. |
-| `magpie_threads`, `magpie_threads_per_store` | gauge | Threads of the process, and of one open store. |
+| `magpie_threads`, `magpie_threads_per_store` | gauge | Threads of the process, and of one open tenant store (8; the search pool of the process counts once, not in it). |
 | `magpie_thread_limit`, `magpie_thread_limit_used`, `magpie_thread_limit_reserve` | gauge | The thread limit with the least room, what counts against it, and the reserve. |
 | `magpie_ingest_writes_running`, `magpie_ingest_writes_waiting` | gauge | Writes that run (at most 16) and that wait (at most 64; then `429`). |
 | `magpie_ingest_memory_bytes`, `magpie_ingest_memory_limit_bytes` | gauge | Memory of the decodes in flight, and `--ingest-memory-mb`. |

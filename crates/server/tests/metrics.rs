@@ -335,7 +335,7 @@ async fn one_store_counts_writes_and_queries_by_route() {
     assert_eq!(first.get("magpie_ingest_writes_running_limit", &[]), 16.0);
     assert_eq!(first.get("magpie_ingest_writes_waiting_limit", &[]), 64.0);
     assert_eq!(first.get("magpie_ingest_memory_limit_bytes", &[]), 512.0 * 1024.0 * 1024.0);
-    assert!(first.get("magpie_threads", &[]) >= 1.0 && first.get("magpie_threads_per_store", &[]) >= 14.0);
+    assert!(first.get("magpie_threads", &[]) >= 1.0 && first.get("magpie_threads_per_store", &[]) == 8.0, "a tenant store holds 8 threads (ANU-51)");
     assert!(first.get("magpie_thread_limit", &[]) >= first.get("magpie_thread_limit_used", &[]));
     assert_eq!(first.value("magpie_tenant_stores_open", &[]), None, "one store: no tenant numbers");
 

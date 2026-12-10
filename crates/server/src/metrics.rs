@@ -385,7 +385,7 @@ pub(crate) async fn render(srv: &Server) -> String {
     if let Some(n) = threads::now() {
         o.one("magpie_threads", "gauge", "Threads of this process.", n);
     }
-    o.one("magpie_threads_per_store", "gauge", "Threads that one open store holds.", threads::store_threads());
+    o.one("magpie_threads_per_store", "gauge", "Threads that one open tenant store holds; the search pool of the process is not in it (it counts once).", threads::store_threads());
     if let Some(l) = threads::tightest() {
         o.one("magpie_thread_limit", "gauge", "The limit of threads of the system with the least room (macOS kern.num_taskthreads; Linux pids.max of the cgroup, ulimit -u, threads-max).", l.max);
         o.one("magpie_thread_limit_used", "gauge", "Threads that count against that limit now (a pids limit counts every process of the container).", l.used);
