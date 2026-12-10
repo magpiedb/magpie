@@ -26,7 +26,7 @@ Three things happen to every span between the OTLP request and the store: the ma
 | `cacheWriteTokens` | same rule: `gen_ai.usage.cache_write.input_tokens` (GenAI conventions v0.1.0), `gen_ai.usage.cache_creation.input_tokens` (semconv 1.40 and 1.41), `gen_ai.usage.cache_creation_input_tokens` (OpenLLMetry), `llm.token_count.prompt_details.cache_write`, `ai.usage.inputTokenDetails.cacheWriteTokens` |
 | `reasoningTokens` | same rule: `gen_ai.usage.reasoning.output_tokens` (semconv 1.41 and later), `gen_ai.usage.reasoning_tokens` (OpenLLMetry), `llm.token_count.completion_details.reasoning`, `ai.usage.outputTokenDetails.reasoningTokens`, `ai.usage.reasoningTokens` |
 | `timeToFirstTokenMs` | same rule: `gen_ai.response.time_to_first_chunk` (seconds, semconv 1.41 and later) x 1000; `ai.response.msToFirstChunk`, `ai.stream.msToFirstChunk` (ms) on the span or on its `ai.stream.firstChunk` event. Rounded to whole ms. Not read (they stay in the attributes): AI SDK 7's `gen_ai.client.operation.time_to_first_chunk`, Claude Code's `ttft_ms`. |
-| `cost`, `inputCost`, `outputCost` | same rule, US dollars: `gen_ai.usage.cost` or `llm.cost.total`; `llm.cost.prompt`; `llm.cost.completion`. The GenAI conventions have no cost attribute. With no cost: `--prices` (see [Cost](/reference/mapping-cost-masking#cost)). A value that is not a number from 0 to 1.8e10 stays in the attributes. |
+| `cost`, `inputCost`, `outputCost` | same rule, US dollars: `gen_ai.usage.cost` or `llm.cost.total`; `llm.cost.prompt`; `llm.cost.completion`. The GenAI conventions have no cost attribute. With no cost: the price table (see [Cost](/reference/mapping-cost-masking#cost)). A value that is not a number from 0 to 1.8e10 stays in the attributes. A span that is not a model call: see [Cost of a tool](/reference/mapping-cost-masking#cost-of-a-tool-or-another-service). |
 | `input` | `gen_ai.system_instructions` + (`gen_ai.input.messages`, `pydantic_ai.all_messages` or `mastra.<type>.input`); else `gen_ai.tool.call.arguments`, `gen_ai.retrieval.query.text`, `gen_ai.prompt`, `ai.prompt.messages`, `ai.prompt`, `ai.toolCall.args`, `ai.toolCall.input`, `input.value`, `langfuse.observation.input` (not in 0.1.0), `user_prompt`, `tool_input`, `full_command`; else OpenLLMetry `gen_ai.prompt.N.*`; else span events: `gen_ai.client.inference.operation.details`, `gen_ai.content.prompt`, `gen_ai.{system,user,assistant,tool}.message`, the LlamaIndex start events; else Claude Code `new_context`. The names of agent frameworks: the next table. |
 | `output` | `gen_ai.output.messages`; else `gen_ai.tool.call.result`, `gen_ai.completion`, `ai.response.text`, `ai.response.object`, `ai.toolCall.result`, `ai.toolCall.output`, `ai.response.toolCalls`, `output.value`, `langfuse.observation.output` (not in 0.1.0), `response.model_output`, `final_result`; else `mastra.<type>.output`; else `gen_ai.completion.N.*`; else events `gen_ai.client.inference.operation.details`, `gen_ai.content.completion`, `gen_ai.choice`, the LlamaIndex end events, Claude Code `tool.output`; else Claude Code `new_context` of a tool |
 | `userId` | span `user.id`, `enduser.id`, `ai.telemetry.metadata.userId` (AI SDK 5 and 6); else the same on the resource. A resource value that loses to a span value is not kept. Not read: LangChain's `langsmith.metadata.user_id`, AI SDK 7's `ai.settings.context.userId` ([how to set the ids](/guides/opentelemetry#set-up-your-framework)). |
@@ -83,18 +83,53 @@ A span has `cost` (the total, US dollars) and its two parts `inputCost` and `out
 | case | cost |
 |---|---|
 | a cost comes with the span | Kept (see the mapping table). When only parts come, `cost` is their sum. |
-| `--prices <file>`, a model call with tokens and no cost | Computed from the file: `inputCost`, `outputCost`, `cost`, and `costComputed: true`. |
-| a model not in the file, or no tokens | No cost. The server never guesses a price. |
-| a new price file | The server reads it at the start. It changes new spans only: old spans keep the cost of their day. |
+| a model call with tokens and no cost | Computed from the price table: `inputCost`, `outputCost`, `cost`, and `costComputed: true`. |
+| a model with no price, or no tokens | No cost. The server never guesses a price. Not in 0.1.0, it comes with the next release: it logs the model names once a minute. |
+| a tool call or another paid service | Not in 0.1.0, it comes with the next release: its own cost attribute, if it sends one: [Cost of a tool](#cost-of-a-tool-or-another-service). |
 
-The file gives US dollars per one million tokens, as the providers' price pages do, by the exact `model` of the spans (the response model, when the span has one). At most 6 decimals. `cacheRead` and `cacheWrite` are the prices of input tokens read from and written to the provider's cache; left out, each is the `input` price. These numbers are made up:
+In 0.1.0 no price table comes with the server: a cost is computed only with `--prices <file>`, by the exact `model` of the span, and the file is read once, at the start. Not in 0.1.0, it comes with the next release: the table in the box, the names with a date or a cloud prefix, `above` and `from` in the file, the reload with no restart, the log of models with no price, the cost of a tool, and the prices of an import.
+
+### The price table
+
+Not in 0.1.0, it comes with the next release: this section. In 0.1.0 use `--prices <file>` with the exact model names of your spans.
+
+The server has a price table in the box: the list prices of the Claude, OpenAI and Gemini models on the providers' own price pages, each with its link and the day it was read ([`crates/server/prices/default.json`](https://github.com/magpiedb/magpie/blob/main/crates/server/prices/default.json)). A server with no flag computes the cost of those models.
+
+| flag | effect |
+|---|---|
+| none | The table in the box. |
+| `--prices <file>` | The file over the table in the box: a model in both has the file's prices. Your contract prices go here. |
+| `--no-builtin-prices` | No table in the box: only `--prices`, or no cost at all. |
+
+The server reads the `--prices` file again within 2 seconds of a change, with no restart. A file that cannot be read or is not a price table is logged once, and the prices from before stay in use. A new price changes new spans only: a cost is computed once, when the span is written.
+
+A model name finds its price when it is the name in the table, or the same name with a date or version at the end, a cloud prefix or a path: `claude-sonnet-4-5-20250929`, `us.anthropic.claude-sonnet-4-5-20250929-v1:0`, `claude-sonnet-4-5@20250929`, `openai/gpt-6.2-sol`. Never a part of a name: `gpt-6.2-sol-mini` is not `gpt-6.2-sol`. Put a dated model with its own price in the file under its full name: the exact name wins.
+
+Spans with tokens and no price are counted by model name. Once a minute the server logs one line:
+
+```text
+magpie-server: no price for 12 span(s) with tokens, by model: "my-fine-tune" (12). They are stored with no cost. Add the models to the --prices file (it is read again when it changes; README: Cost)
+```
+
+### The file
+
+US dollars per one million tokens, as the providers' price pages give them. At most 6 decimals. These numbers are made up:
 
 ```json
 {"perMillionTokens": {
   "made-up-large": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75},
-  "made-up-small": {"input": 0.25, "output": 1.25}
+  "made-up-long": {"input": 2, "output": 10, "above": {"inputTokens": 272000, "input": 4, "output": 15}},
+  "made-up-new": [{"input": 0.75, "output": 3.75}, {"from": "2027-01-01", "input": 1.5, "output": 7.5}]
 }}
 ```
+
+| field | meaning |
+|---|---|
+| `input`, `output` | The price of input and output tokens. |
+| `cacheRead`, `cacheWrite` | The price of input tokens read from and written to the provider's cache. Left out: `input`. |
+| `above` (Not in 0.1.0, it comes with the next release) | A call with more than `inputTokens` input tokens costs these prices, the whole call (a long-context price). |
+| a list with `from` (Not in 0.1.0, it comes with the next release) | Prices that change on a day (UTC, `YYYY-MM-DD`). The span's start picks the price; the entry with no `from` holds before every date. |
+| `source`, `checked` | Notes: the page of the price and the day it was read. No effect. |
 
 | part | formula |
 |---|---|
@@ -103,7 +138,24 @@ The file gives US dollars per one million tokens, as the providers' price pages 
 
 The math is in whole numbers (pico-dollars per token), and each part is rounded to whole nano-dollars, half up. Example with `made-up-large`: 1,000 input tokens of which 600 from the cache and 100 written to it, 200 output tokens. `inputCost` = (300 x 3 + 600 x 0.3 + 100 x 3.75) / 1,000,000 = 0.001455 dollars, `outputCost` = 200 x 15 / 1,000,000 = 0.003, `cost` = 0.004455.
 
-No price list comes with Magpie: prices change, and they differ by contract and by region. Take them from each provider's price page (for example https://platform.claude.com/docs/en/about-claude/pricing, https://developers.openai.com/api/docs/pricing, https://aistudio.google.com/docs/pricing), under the model names your spans have. A model with price steps (a higher price above a prompt size, batch prices, a 1-hour cache) needs the price you pay most, or a cost sent with the span.
+The table in the box has list prices only: the standard tier and the global endpoint. Batch, flex, fast and regional prices, and a 1-hour cache write, are not in it. If you pay another price, put it in your file, or send the cost with the span. How the table is kept current: [`crates/server/prices/README.md`](https://github.com/magpiedb/magpie/blob/main/crates/server/prices/README.md).
+
+### Cost of a tool or another service
+
+Not in 0.1.0, it comes with the next release: this section. In 0.1.0 the cost attributes are read on model calls only.
+
+A tool call or a paid API (search, maps, another model provider) can send its own cost, so a sum per trace, per user or per step holds every cost:
+
+| attribute | on which spans |
+|---|---|
+| `magpie.cost` | Any span. US dollars, a number or a text of a number from 0 to 1.8e10. |
+| `gen_ai.usage.cost`, `llm.cost.total` | Tool calls (`tool_call`) and retrievals (`retrieval`), and model calls (the mapping table). |
+
+An agent or workflow span that sends `gen_ai.usage.cost` repeats the sum of the calls under it: that value is not taken, so a trace does not count it twice. Use `magpie.cost` only for the span's own cost. The attribute that is taken leaves the attributes, as for a model call.
+
+### Old spans
+
+A span that was stored with tokens and no cost keeps no cost: a cost is computed only when a span is written. To price old spans, export them and import them again into a new store with the server's table. Not in 0.1.0, it comes with the next release: `magpie-server import` prices them as live ingest does (in 0.1.0 an import computes no cost). [Backup and import](/operations/backup-import).
 
 ## Masking
 

@@ -78,10 +78,11 @@ The default addresses accept local connections only. Before you accept traces fr
 | flag | default | meaning |
 |---|---|---|
 | `--retention` | keep everything | Keep spans this long, in every store: `30d`, `12h`. The server drops older spans by itself, when a store opens and then every 10 minutes. It prints no line about it: the start line counts the spans before the drop, and `GET /v1/storage` shows what is left. See [Retention](/operations/data-lifecycle). |
-| `--prices` | no cost is computed | A price table (JSON). A model call that comes with tokens and no cost gets a cost from it. See [Cost](/reference/mapping-cost-masking#cost). |
+| `--prices` | no cost is computed (next release: the table in the box) | A price table (JSON): a model call that comes with tokens and no cost gets a cost from it. Not in 0.1.0, it comes with the next release: the table in the box, the file over it, and the file read again within 2 seconds of a change. See [Cost](/reference/mapping-cost-masking#cost). |
+| `--no-builtin-prices` | off | Not in 0.1.0, it comes with the next release: no table in the box: only `--prices`, or no cost is computed. |
 | `--mask` | nothing is masked | A mask policy (JSON). The server replaces private data in every span and score before it stores them. See [Masking](/operations/masking). |
 
-The server reads the price table and the mask policy once, at the start. One retention, one price table and one mask policy hold for all tenants.
+The server reads the price table and the mask policy once, at the start. Not in 0.1.0, it comes with the next release: the server reads the `--prices` file again when it changes. One retention, one price table and one mask policy hold for all tenants.
 
 ## Limits
 

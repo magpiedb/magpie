@@ -34,7 +34,7 @@ The server must not run on the same store: the import is a writer, and with a se
 | `--temp-dir` | next to the store | Where the temporary folder `<store name>.import-tmp` goes. |
 | `--strict` | off | Stop at the first bad line. |
 | `--durability` | `none` | As for the server. `none` is right for an import: after a crash, run it again. |
-| `--prices` | none | The server's price table. A span with tokens and no cost gets the cost that live ingest gives it, with `costComputed`. Without it, a span keeps the cost it comes with, or has none. |
+| `--prices` | none (next release: the table in the box) | The server's price table. Not in 0.1.0, it comes with the next release: the table in the box, the file over it, and `--no-builtin-prices` (only the file). A span with tokens and no cost gets the cost that live ingest gives it, with `costComputed`; a span that comes with a cost keeps it. |
 | `--mask` | none | The server's mask policy. Old traces are masked as live ingest masks them, before they are stored ([Masking](/reference/mapping-cost-masking#masking)). |
 | `--pieces` | off | As the server's `--pieces`: keep a repeated piece of a long text once (a pointer). A store opens with either value. |
 

@@ -97,6 +97,7 @@
             "group": "Query traces",
             "pages": [
               "queries/overview",
+              "queries/quick-queries",
               "guides/mcp",
               "queries/text-search",
               "queries/filters",

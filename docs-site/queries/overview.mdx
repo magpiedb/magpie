@@ -61,6 +61,8 @@ curl -s -w ' %{http_code}\n' localhost:4318/v1/count -d '{"filter": {"text": "re
 {"error":"bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 28 (detail sha256=..., 101 bytes)"} 400
 ```
 
+Not in 0.1.0, it comes with the next release: the server takes this short form as `{"words": "refund"}` ([Quick queries](/queries/quick-queries)), and the message of a body that it cannot read ends with an example body of the route.
+
 The message gives the place and what the server expected. It never quotes the request, because a prompt can be private: it gives a short hash and a length instead. The library (Rust, Node, Python) gives the full message. More: [Errors and limits](/reference/api/errors).
 
 <Columns cols={2}>

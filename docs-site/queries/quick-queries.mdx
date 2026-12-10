@@ -1,0 +1,130 @@
+---
+title: "Quick queries"
+description: "Not in 0.1.0 (next release). Type a query by hand: the search syntax of the viewer in q, times like 1h or 2026-12-10, and the short text form. Answers show ISO times and dollars next to the raw numbers."
+---
+
+Write the search as you type it in the viewer, in `q`. The server makes it into the JSON of the engine.
+
+Not in 0.1.0, it comes with the next release: everything on this page. In 0.1.0, write the full JSON of [Find text](/queries/text-search) and [Filter spans](/queries/filters), with times in ms since 1970.
+
+```sh
+curl -s localhost:4318/v1/traces/find -d '{"q": "refund user:u1 is:error", "limit": 5}'
+```
+
+```json
+{"count":1,"nextCursor":null,"traces":[{"costNanos":1500000,"costUsd":0.0015,"endedAt":5000,"endedAtIso":"1970-01-01T00:00:05.000Z","errorCount":1,"inputTokens":100,"name":"chat","outputTokens":50,"rootSpanId":"r1","sessionId":"s1","spanCount":3,"startedAt":1000,"startedAtIso":"1970-01-01T00:00:01.000Z","traceId":"t1","userId":"u1"}]}
+```
+
+The examples use the [sample data](/queries/overview#the-sample-data). Its traces are from 1970, so a time like `"1h"` finds nothing in it: on your own traces, add `"from": "1h"`.
+
+## Search as in the viewer
+
+`q` is a text in the search syntax of the [web viewer](/reference/viewer), with the same meaning:
+
+| You type | It finds |
+|---|---|
+| `refund policy` | every word in one span (input or output); the last word may be the start of a word (`pol` finds `policy`) |
+| `"refund policy"` | the words next to each other |
+| `refu*` | a word that starts so |
+| `*fund*` or `*fund` | a piece of a word |
+| `model:gpt-x`, `kind:tool_call` | a span with this model or kind |
+| `user:u1`, `session:s1`, `name:chat`, `tag:beta`, `service:api`, `env:prod`, `trace:t1` | a field; a value with spaces in quotes: `user:"Ana B"` |
+| `is:error` | traces with a failed span |
+| `AND` | allowed and skipped: every part must hold |
+
+`q` works on `POST /v1/traces/find`, `/v1/search`, `/v1/count`, `/v1/aggregate` and `/v1/export`. On a span route every part must hold on the same span, and `name:` is the span's name. Other fields of the body still hold too: `q` is added with `and`.
+
+```sh
+curl -s localhost:4318/v1/count -d '{"q": "refund kind:tool_call"}'
+```
+
+```json
+{"count":1}
+```
+
+## Write a time as you say it
+
+`from` and `to` take ms since 1970, or a text:
+
+| Text | Time |
+|---|---|
+| `"now"` | now |
+| `"15m"`, `"1h"`, `"7d"`, `"2w"`, `"30s"` (also `"1h ago"`, `"now-1h"`) | that long before now |
+| `"2026-12-10"` | the start of that day, UTC |
+| `"2026-12-10T09:30:00Z"`, `"2026-12-10T15:00:00+05:30"` | that time; with no offset, UTC |
+
+They work in every filter of the query API: spans, traces, sessions, scores and exports.
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"from": "1970-01-01T00:00:02Z", "to": "1970-01-01T00:00:03Z"}}'
+```
+
+```json
+{"count":2}
+```
+
+## Leave out the wrappers
+
+- `"text": "refund"` is `"text": {"words": "refund"}`, also in `errorText`.
+- A condition of the filter can stand at the top of the body: `{"text": "refund", "kind": "tool_call"}` is `{"filter": {"text": {"words": "refund"}, "kind": "tool_call"}}`.
+- On `/v1/traces/find`, a condition of one span at the top (`text`, `model`, `kind`) means some span of the trace: `{"model": "gpt-x", "userId": "u1"}` finds the traces of `u1` with a call to `gpt-x`.
+
+```sh
+curl -s localhost:4318/v1/search -d '{"text": "refund", "kind": "tool_call"}'
+```
+
+```json
+{"nextCursor":null,"spans":[{"spanId":"tl3","startedAt":3100,"startedAtIso":"1970-01-01T00:00:03.100Z","traceId":"t3"}]}
+```
+
+The Rust, Node and Python packages take the full JSON only.
+
+## Read the answer
+
+Lists and spans add fields a person can read next to the raw numbers. The raw fields stay as they were.
+
+| Added | Next to | Meaning |
+|---|---|---|
+| `startedAtIso`, `endedAtIso` | `startedAt`, `endedAt` | the time in UTC, with ms |
+| `costUsd`, `inputCostUsd`, `outputCostUsd` | `costNanos`, `inputCostNanos`, `outputCostNanos` | US dollars; left out when 0 |
+
+A span has its `cost` in dollars already.
+
+## Search from the command line
+
+`magpie-server query` sends `q` to a running server and prints one line per trace:
+
+```sh
+magpie-server query --from 1970-01-01 'refund user:u1'
+```
+
+```text
+1970-01-01T00:00:03.000Z  t3  spans 2  errors 0  -  -
+1970-01-01T00:00:01.000Z  t1  spans 3  errors 1  $0.001500  chat
+2 of 2 matching traces
+```
+
+`--spans` lists spans instead, `--json` prints the answer of the API, `--url`, `--key-file` and `--tenant` work as in [doctor](/reference/doctor-setup). Every flag: `magpie-server query --help`.
+
+## What if a query is wrong?
+
+A `400` names what is wrong and says what to write instead: the forms of a time, or an example body for the route. It never quotes your request.
+
+```sh
+curl -s localhost:4318/v1/count -d '{"filter": {"from": "last tuesday"}}'
+```
+
+```json
+{"error":"bad request body: from must be a time: ms since 1970 (1796895000000), a day or a day and time in UTC or with an offset (2026-12-10, 2026-12-10T09:30:00Z, 2026-12-10T15:00:00+05:30), or a time back from now (now, 30s, 15m, 1h, 7d, 2w)"}
+```
+
+`GET /v1/traces` lists nothing: that path is where OTLP exporters send spans. Its `405` says to use `POST /v1/traces/find`, with an example. With API keys, and in 0.1.0, the `405` has no body.
+
+<Columns cols={2}>
+  <Card title="Find text" icon="magnifying-glass" href="/queries/text-search">
+    Words, phrases, pieces of words and error text.
+  </Card>
+  <Card title="Questions about whole traces" icon="diagram-project" href="/queries/traces">
+    Spans, root, scores and totals of a trace.
+  </Card>
+</Columns>
