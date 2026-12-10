@@ -218,7 +218,7 @@ pub(crate) async fn http(State(srv): State<Server>, headers: HeaderMap) -> Respo
     }
     if let Some(keys) = &srv.keys {
         let (auth, tenant) = (headers.get(header::AUTHORIZATION).map(|v| v.as_bytes()), headers.get(TENANT_HEADER).map(|v| v.as_bytes()));
-        if let Err((code, m)) = keys.check(auth, tenant, false) {
+        if let Err((code, m)) = keys.check(auth, tenant, false, false) {
             return ApiError(code, m).into_response();
         }
     }
