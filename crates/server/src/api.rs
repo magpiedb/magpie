@@ -146,7 +146,7 @@ fn readable<T: Serialize>(answer: T) -> Reply<Value> {
     Ok(Json(v))
 }
 
-/// `GET /v1/traces` (D-anu100-3). `POST /v1/traces` is where OTLP exporters send spans; a list of traces is
+/// `GET /v1/traces` (D405). `POST /v1/traces` is where OTLP exporters send spans; a list of traces is
 /// `POST /v1/traces/find`, with filters and pages. A GET that listed traces here would be a read on the path of a
 /// write (one right per path in `auth.rs`) and a second way to the same list: a 405 that says what to send.
 pub(crate) async fn traces_get() -> Response {

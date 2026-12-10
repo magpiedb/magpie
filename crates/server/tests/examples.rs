@@ -72,7 +72,7 @@ async fn query_examples() {
             other => panic!("{name}: unknown call {other}"),
         };
         if SERVER_TAKES.contains(&name.as_str().unwrap()) {
-            // The library refuses the short text form; the server takes it (ANU-100, D-anu100-2): the answer is that
+            // The library refuses the short text form; the server takes it (ANU-100, D404): the answer is that
             // of the long form.
             assert_eq!(status, StatusCode::OK, "{name}: {r}");
             let long = serde_json::to_string(&arg).unwrap().replace(r#""text":"refund""#, r#""text":{"words":"refund"}"#).replace(r#""errorText":"timeout""#, r#""errorText":{"words":"timeout"}"#);

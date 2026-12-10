@@ -32,7 +32,8 @@ use serde_json::{json, Map, Value};
 /// Bump when the same OTLP input would give a different Magpie span. 2: usage and cost. 3: the text of Claude Code,
 /// Pydantic AI agent runs, LlamaIndex events and Mastra's own spans; an empty text or object in a message makes no
 /// line, and `block_type`, `providerOptions` and `providerMetadata` of a message part are left out of its text.
-/// 4: the names of the Langfuse SDK (ANU-98).
+/// 4: the names of the Langfuse SDK (ANU-98); the own cost of a span, `magpie.cost`, and a cost attribute on a tool or
+/// retrieval span (ANU-101, `pricing.rs`).
 pub const MAPPING_VERSION: u32 = 4;
 /// The GenAI semantic-convention release this mapping follows.
 pub const SEMCONV: &str = "semantic-conventions-genai v0.1.0";

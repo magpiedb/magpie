@@ -1,4 +1,4 @@
-//! The price table of the server (ANU-101, D-anu101-1 to D-anu101-5).
+//! The price table of the server (ANU-101, D408 to D412).
 //!
 //! - In the box: `prices/default.json` (built in; its README says how it is kept current). `--prices <file>` adds
 //!   models or changes prices on top of it; `--no-builtin-prices` leaves only the file.
@@ -30,7 +30,7 @@ const MAX_NAME: usize = 100;
 /// Names in one report line.
 const REPORT_NAMES: usize = 10;
 
-/// The attribute of Magpie for a span's own cost in US dollars, on any kind of span (D-anu101-4). The sender says:
+/// The attribute of Magpie for a span's own cost in US dollars, on any kind of span (D411). The sender says:
 /// this is what THIS span cost, not the sum of the spans under it.
 pub const OWN_COST: &str = "magpie.cost";
 /// The cost attributes of other conventions (the ones `genai.rs` takes on a model call), taken on a span of these

@@ -1,4 +1,4 @@
-//! What a person types into the query API, made into the JSON of the engine (ANU-100, D-anu100-1 to D-anu100-5).
+//! What a person types into the query API, made into the JSON of the engine (ANU-100, D403 to D407).
 //! Here, in the server, before the JSON becomes the core types: the library (Node, Python, Rust) keeps the strict
 //! shape of `crates/core/src/query.rs`.
 //!
@@ -520,7 +520,7 @@ fn lift<T: DeserializeOwned + Send>(m: &mut Map<String, Value>, shape: Shape, ch
     push_and(m, Value::Object(own));
 }
 
-// ---- answers a person can read (D-anu100-4) ----
+// ---- answers a person can read (D406) ----
 
 /// Adds to a list answer (`traces`, `spans`, `sessions`, `session` and the answer itself) the fields a person reads next to the
 /// raw numbers: `startedAtIso`, `endedAtIso` (UTC, ms) and `costUsd`, `inputCostUsd`, `outputCostUsd` (US dollars,
