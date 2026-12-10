@@ -21,7 +21,7 @@ Apps in the cluster send OpenTelemetry traces to `http://magpie-server.observabi
 | a StatefulSet with one pod | One store has one writer. A StatefulSet stops the old pod before it starts the new one, so two pods never open the store. There is no `replicaCount`. |
 | a volume claim of 20 Gi on `/data` | The store. `persistence.enabled: false` uses an `emptyDir`: every trace goes with the pod. |
 | a Service with ports `4318` and `4317` | With no keys, the chart gives its four names (`magpie-server`, `...observability`, `...observability.svc`, `...svc.cluster.local`) to `--allowed-host`. |
-| probes | The startup and liveness probes connect to the port. The readiness probe gets `/healthz`: on a nearly full disk it is `503` and the pod leaves the Service. A restart makes no room, so liveness does not use `/healthz`. |
+| probes | The startup, readiness and liveness probes connect to the port; none uses `/healthz`. On a nearly full disk `/healthz` is `503`, but queries, the viewer, deletes and purges still work ([Disk full](/operations/disk-full)), so the pod stays in the Service; writes get `503` with `Retry-After` from the server. A restart makes no room, so liveness does not use `/healthz` either. The pods start in parallel (`podManagementPolicy: Parallel`): a pod that is not Ready does not stop a `helm upgrade`. |
 | a pod as uid 10001 | Not root, a read-only root file system, no Linux capabilities, `fsGroup: 10001` for a new volume. |
 
 Check it from your machine:
@@ -54,7 +54,9 @@ helm upgrade magpie-server deploy/helm/magpie-server -n observability --reuse-va
   --set tenants.enabled=true --set tenants.maxOpen=100
 ```
 
-Each key then names its tenant ([Tenants](/operations/tenants)). `tenants.enabled` needs `auth.mode` `keys` or `trusted-header`. Each open store holds 14 to 21 threads: set the pids limit of the node (`podPidsLimit`) to at least `maxOpen` x 21 + 1,064, so 3,164 for 100 ([Threads, with tenants](/operations/errors-memory#threads-with-tenants)). The server cannot see the pids limit of a pod.
+Turn tenants on for a new install. Traces stored before without tenants stay in `/data`, but no tenant sees them: every query of a tenant answers `404` for them.
+
+Each key then names its tenant ([Tenants](/operations/tenants)). `tenants.enabled` needs `auth.mode` `keys` or `trusted-header`. Each open store holds 14 to 21 threads: set the pids limit of the node (`podPidsLimit`) to at least `maxOpen` x 21 + 1,064, so 3,164 for 100 ([Threads, with tenants](/operations/errors-memory#threads-with-tenants)). From the next release a tenant store holds 8 threads: `maxOpen` x 8 + 1,072, so 1,872 for 100 (Not in 0.1.0, it comes with the next release). The server cannot see the pids limit of a pod.
 
 ## Scrape the metrics
 
@@ -92,7 +94,7 @@ Every value, with its check: `values.yaml` and `values.schema.json` in `deploy/h
 On 2026-12-10, on kind v0.33.0 (Kubernetes v1.37.0, one node, in Docker Desktop on macOS), with the image 0.1.0 unless the line says otherwise:
 
 - The default values: the pod ran as uid 10001 with a read-only root. `magpie-server doctor` passed 5 of 5 from another pod with each of the four names of the Service. The server stored an OTLP/HTTP and an OTLP/gRPC export, and queries found them. After `kubectl rollout restart` the spans were still there, and the new pod opened the store with no writer conflict.
-- Keys, TLS and tenants: the readiness probe used HTTPS. `doctor` passed 5 of 5 with the CA and a tenant key. A request with no key got `401`; a tenant did not see the other's trace. A key taken out of the Secret got `401` about 55 s later, with no restart.
+- Keys, TLS and tenants: the server used HTTPS (the readiness probe was then `GET /healthz` over HTTPS; it is a TCP connect since the review of 2026-12-10). `doctor` passed 5 of 5 with the CA and a tenant key. A request with no key got `401`; a tenant did not see the other's trace. A key taken out of the Secret got `401` about 55 s later, with no restart.
 - Metrics, with an image built from the code after 0.1.0: Prometheus of the Prometheus Operator v0.95.2 found the pod through the `ServiceMonitor` and read `magpie_store_spans`. `promtool check metrics` passed on the text. A scrape by the name of the Service `...-metrics` got `200`, and by an unknown name `403`.
 - `helm lint --strict` and `kubeconform -strict` (Kubernetes 1.33, 1.35 and 1.36) passed for the four value files in `deploy/helm/magpie-server/ci`.
 

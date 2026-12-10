@@ -116,8 +116,8 @@ startupProbe:
   enabled: true
   periodSeconds: 5
   failureThreshold: 120
-# GET /healthz: 503 while writes are refused (a nearly full disk, a store that cannot write). The pod then leaves
-# the Service, and OTLP clients send again later.
+# A TCP connect, not /healthz: /healthz is 503 while writes are refused (a nearly full disk), but queries, the viewer,
+# deletes and purges still work then and must stay reachable; writes get 503 with Retry-After from the server itself.
 readinessProbe:
   enabled: true
   periodSeconds: 10

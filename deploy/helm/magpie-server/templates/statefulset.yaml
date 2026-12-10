@@ -1,5 +1,4 @@
 {{- include "magpie.validate" . }}
-{{- $scheme := ternary "HTTPS" "HTTP" .Values.tls.enabled }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -11,7 +10,9 @@ spec:
   # new one, so two servers never open the store at once (a second writer is refused).
   replicas: 1
   serviceName: {{ include "magpie.fullname" . }}-headless
-  podManagementPolicy: OrderedReady
+  # Parallel: a pod that is not Ready does not stop a rolling update (with OrderedReady the controller waits for
+  # every pod to be Running and Ready before it updates any). One replica, so no start order is lost.
+  podManagementPolicy: Parallel
   updateStrategy:
     type: RollingUpdate
   selector:
@@ -75,10 +76,8 @@ spec:
           {{- end }}
           {{- if .Values.readinessProbe.enabled }}
           readinessProbe:
-            httpGet:
-              path: /healthz
+            tcpSocket:
               port: otlp-http
-              scheme: {{ $scheme }}
             periodSeconds: {{ .Values.readinessProbe.periodSeconds }}
             timeoutSeconds: {{ .Values.readinessProbe.timeoutSeconds }}
             failureThreshold: {{ .Values.readinessProbe.failureThreshold }}

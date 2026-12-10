@@ -125,6 +125,8 @@
             "pages": [
               "operations/overview",
               "operations/docker",
+              "operations/kubernetes",
+              "operations/metrics",
               "operations/keys-tls",
               "operations/tenants",
               "operations/data-lifecycle",
