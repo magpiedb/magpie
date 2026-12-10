@@ -11,6 +11,18 @@ Release 0.1.0 is out (2026-12-06): the server is a download and a Docker image, 
 
 Every command and every answer on this page was run on 2026-12-04 (macOS, Apple silicon, the code of `main`; the part "Check the server, and set up your app" on 2026-12-06). The download commands, the image and the package installs were run on 2026-12-06 against the published release 0.1.0.
 
+## 0. The fastest way: the demo
+
+On macOS or Linux, one command installs the newest release (it checks the checksum; the program goes to `~/.local/bin`), and the demo writes sample agent runs (made-up text) into a store of their own and starts the server:
+
+<!-- check: skip -->
+```sh
+curl -fsSL https://raw.githubusercontent.com/magpiedb/magpie/main/scripts/install.sh | sh
+magpie-server demo
+```
+
+Open the address it prints first (`http://127.0.0.1:4318/`). With no `--dir`, `magpie-server` keeps its store in the data folder of the user: `~/Library/Application Support/magpie/traces` on macOS, `~/.local/share/magpie/traces` on Linux (the demo: `.../magpie/demo`). The demo and the default folder need a release after 0.1.0; with 0.1.0, follow the steps below. The script: [`scripts/install.sh`](../../scripts/install.sh).
+
 ## 1. Get the server
 
 ### Download

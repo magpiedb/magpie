@@ -6,22 +6,26 @@ Why: a store has one writer. When many app instances send traces, this server is
 
 ## Use it in 5 minutes
 
-Build, start, send a trace and ask questions: [`docs/guide/quick-start.md`](../../docs/guide/quick-start.md). How to send from an app or a framework: [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md) and the section "From an agent framework" below. A whole demo on sample data in one command: `scripts/demo.sh` (`docs/DEMO.md`). In a container: section "Docker". From the terminal, `magpie-server setup` prints the setup for the app in a folder and `magpie-server doctor` checks a running server (section "Check and set up from the terminal"). This file is the reference of every flag and route.
+Build, start, send a trace and ask questions: [`docs/guide/quick-start.md`](../../docs/guide/quick-start.md). How to send from an app or a framework: [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md) and the section "From an agent framework" below. Sample agent runs in the viewer in one command: `magpie-server demo` (section "Run it"; not in 0.1.0). A whole demo on a bigger sample data set: `scripts/demo.sh` (`docs/DEMO.md`). In a container: section "Docker". From the terminal, `magpie-server setup` prints the setup for the app in a folder and `magpie-server doctor` checks a running server (section "Check and set up from the terminal"). This file is the reference of every flag and route.
 
 ## Run it
 
 ```sh
 cargo build --release -p magpie-server
 target/release/magpie-server --dir ./traces                       # one store, no keys, local connections only
+target/release/magpie-server demo                                 # sample agent runs in a store of their own, then the server on it
+target/release/magpie-server                                      # the store in the data folder of the user (below)
 target/release/magpie-server keygen --tenant acme --rights read,write >> keys.jsonl   # shows the key once
 target/release/magpie-server --tenants-dir ./tenants --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317   # needs keys.jsonl, cert.pem and key.pem first (sections "API keys", "TLS")
 target/release/magpie-server --dir ./traces --s3 s3://my-bucket/traces                # the writer: the store is also in the bucket
 target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir ./cache --http-addr 127.0.0.1:4320 --grpc-addr 127.0.0.1:4319   # queries from the bucket
 ```
 
+With no `--dir` (after 0.1.0), the store is `magpie/traces` in the data folder of the user: `~/Library/Application Support` on macOS, `$XDG_DATA_HOME` or `~/.local/share` on Linux, `%LOCALAPPDATA%` on Windows; the start line names it. With no home folder (`HOME` not set) `--dir` is required, and `--s3` always needs `--dir`. `magpie-server demo` takes the flags of the server: it writes 22 made-up agent runs (sessions, tool calls, a retry loop, errors, tokens, costs, scores) into `magpie/demo` (or `--dir`), prints the viewer address first, and starts the server on that store. A second run replaces the samples and keeps anything else in the store. With port 4318 or 4317 in use, it listens on free ports and says so. Not with `--tenants-dir`, `--s3` or `--no-ui`.
+
 | flag | default | meaning |
 |---|---|---|
-| `--dir` | (one of the two) | The store directory. Made if it does not exist. |
+| `--dir` | the data folder of the user (in 0.1.0: `--dir` or `--tenants-dir` is required) | The store directory. Made if it does not exist. |
 | `--tenants-dir` | (one of the two) | One store per tenant, in `<dir>/<tenant id>`. See "Tenants". |
 | `--max-open-tenants` | `100` | Tenants: stores open at once. |
 | `--tenant-idle-secs` | `300` | Tenants: a store that no request used for this long is closed. |
@@ -355,15 +359,15 @@ It reads four files of the folder (not its sub-folders) and finds the language a
 
 | file | framework, by its package |
 |---|---|
-| `package.json` (`dependencies`, `devDependencies`, `peerDependencies`, `optionalDependencies`) | Vercel AI SDK: `ai`. Mastra: `@mastra/...` |
-| `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...`. LlamaIndex: `llama-index`, `llama-index-...` |
+| `package.json` (`dependencies`, `devDependencies`, `peerDependencies`, `optionalDependencies`) | Vercel AI SDK: `ai`. Mastra: `@mastra/...`. With neither (after 0.1.0): the OpenAI SDK `openai`, the Anthropic SDK `@anthropic-ai/sdk` |
+| `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...`. LlamaIndex: `llama-index`, `llama-index-...`. With none of them (after 0.1.0): the OpenAI SDK `openai`, the Anthropic SDK `anthropic` |
 | `Cargo.toml` | none (the plain setup) |
 
 For each framework it finds, it prints the setup of "From an agent framework" above: the install line, the environment variables, the code, whether it was tested (it prints the OpenAI Agents SDK and Mastra setups as not tested, but the OpenAI Agents SDK setup was tested on 2026-12-07), and the link to the project's docs. It prints the first code block of each framework only, not the code for the ids. In 0.1.0, it prints an older code for the Vercel AI SDK: it has no `sdk` to shut down, and it gives the AI SDK 7 code to AI SDK 6 projects too; use the code above. `setup --help` does not name LlamaIndex, but `setup` finds it. A project with none of them (or no project file) gets the plain OpenTelemetry variables of [`docs/guide/opentelemetry.md`](../../docs/guide/opentelemetry.md), with a pointer to the tested code of its language. It never writes a file and never connects to anything; exit code `0`, or `2` for wrong flags or a `--dir` that is not a folder.
 
 - `--url` goes into the variables and the code. `--auth keys` (the server has API keys) adds `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."`; an `https://` address adds `OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem`.
 - The end of the output is the doctor command that checks the server.
-- `--json` prints `{"dir", "url", "files": [{"file", "language", "problem"}], "frameworks": [{"framework", "package", "versionSpec", "file"}], "setups": [{"id", "title", "language", "tested", "testedNote", "install", "env": [{"name", "value"}], "code", "codeLanguage", "notes", "source", "docs"}], "notes", "check"}`. `id` is `openai-agents`, `vercel-ai-sdk`, `langchain`, `llamaindex`, `mastra` or `opentelemetry` (the plain setup).
+- `--json` prints `{"dir", "url", "files": [{"file", "language", "problem"}], "frameworks": [{"framework", "package", "versionSpec", "file"}], "setups": [{"id", "title", "language", "tested", "testedNote", "install", "env": [{"name", "value"}], "code", "codeLanguage", "notes", "source", "docs"}], "notes", "check"}`. `id` is `openai-agents`, `vercel-ai-sdk`, `langchain`, `llamaindex`, `mastra`, `opentelemetry` (the plain setup), or after 0.1.0 `openai-python`, `anthropic-python`, `openai-js`, `anthropic-js` (an app that calls the SDK itself: the OpenInference setups of `docs-site/agent-setup.mdx`, run by `e2e/sdk/run.mjs`; with an agent framework of the same language only the framework's setup, and a note).
 - The setups are copied from this README, word for word, and `src/setup.rs` `every_setup_is_in_the_docs` fails when the two differ. To change a setup: run the new one against Magpie, change it here, then in `src/setup.rs`.
 - Tested in `tests/setup.rs`: a folder for each framework, a plain Python, Rust, empty and broken project, `--url` and `--auth keys`; the folder is checked to be the same, byte for byte, after each run.
 
