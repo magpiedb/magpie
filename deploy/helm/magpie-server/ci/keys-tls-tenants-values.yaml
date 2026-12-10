@@ -1,0 +1,14 @@
+# API keys, TLS and tenants (the Secrets are made by hand before the install).
+auth:
+  mode: keys
+  keys:
+    existingSecret: magpie-keys
+tls:
+  enabled: true
+  existingSecret: magpie-tls
+tenants:
+  enabled: true
+  maxOpen: 20
+server:
+  retention: 30d
+  minFreeMb: 256

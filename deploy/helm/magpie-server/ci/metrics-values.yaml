@@ -1,0 +1,9 @@
+# /metrics on its own port and a ServiceMonitor: an image after 0.1.0.
+image:
+  tag: dev
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: prometheus

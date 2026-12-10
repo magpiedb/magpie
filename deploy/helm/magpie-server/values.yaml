@@ -1,0 +1,149 @@
+# Values of the magpie-server chart. Every key is checked by values.schema.json.
+# The chart runs ONE replica: a store allows one writer process. There is no `replicaCount`.
+
+image:
+  repository: ghcr.io/magpiedb/magpie-server
+  # Empty: the chart's appVersion (0.1.0).
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+server:
+  # The address both ports listen on in the pod. "::" for a cluster with IPv6 only.
+  listenHost: "0.0.0.0"
+  # What an accepted export survives: disk (a machine crash), os (a crash of the server), none.
+  durability: disk
+  # Keep spans this long (s, m, h or d, for example 30d). Empty: keep everything.
+  retention: ""
+  # --min-free-mb: the free space every store keeps on its volume; under it new data is refused (503) and
+  # /healthz is 503. null: the server's default (5% of the volume, at least 16 MB, at most 1 GB).
+  minFreeMb: null
+  # With no API keys the server answers only to localhost, IP addresses and these names (DNS rebinding,
+  # crates/server/README.md "Host names"). The names of the chart's Service are always added. Add the host of an
+  # Ingress here.
+  allowedHosts: []
+  # More flags of magpie-server, for example ["--prices", "/config/prices.json"].
+  extraArgs: []
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+
+auth:
+  # none: no API keys (the host check is on). keys: API keys from a Secret. trusted-header: the server trusts the
+  # x-magpie-tenant header (tenants only, and only behind a proxy that authenticates the caller).
+  mode: none
+  keys:
+    # A Secret that holds the key file (lines of `magpie-server keygen`). The server reads it again every 2 s: a
+    # change of the Secret is taken without a restart.
+    existingSecret: ""
+    key: keys.jsonl
+
+tls:
+  # TLS on both ports, from a Secret of type kubernetes.io/tls (tls.crt, tls.key). The server reads it at its
+  # start: after a new certificate, restart the pod.
+  enabled: false
+  existingSecret: ""
+
+tenants:
+  # One store per tenant under /data (--tenants-dir). Needs auth.mode keys or trusted-header.
+  enabled: false
+  # Each open store holds 14 to 21 threads: keep maxOpen x 21 + 1,064 under the pids limit of the pod
+  # (docs-site/operations/errors-memory.mdx, "Memory and threads").
+  maxOpen: 100
+  idleSecs: 300
+
+metrics:
+  # GET /metrics for Prometheus on its own port (--metrics-addr), with no key. Not in the image 0.1.0: it comes
+  # with the next release. The chart refuses metrics.enabled with the tag 0.1.0.
+  enabled: false
+  port: 9464
+  service:
+    # A Service of its own, so the port of the apps has no metrics port.
+    annotations: {}
+  serviceMonitor:
+    # A ServiceMonitor of the Prometheus Operator (monitoring.coreos.com/v1). Needs metrics.enabled.
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    labels: {}
+
+persistence:
+  # The store. Off: an emptyDir, and every trace is lost when the pod goes.
+  enabled: true
+  size: 20Gi
+  # Empty: the cluster's default class.
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  annotations: {}
+
+service:
+  type: ClusterIP
+  httpPort: 4318
+  grpcPort: 4317
+  annotations: {}
+
+# Measured peaks (docs-site/operations/errors-memory.mdx): 1.0 to 1.3 GB with 16 SDK batches of 26 MB at once,
+# 2.0 to 2.7 GB with 16 bodies at the 64 MiB limit.
+resources:
+  requests:
+    cpu: 500m
+    memory: 1Gi
+  limits:
+    memory: 3Gi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# The port is open once the store is open; a long write log can take minutes to replay.
+startupProbe:
+  enabled: true
+  periodSeconds: 5
+  failureThreshold: 120
+# GET /healthz: 503 while writes are refused (a nearly full disk, a store that cannot write). The pod then leaves
+# the Service, and OTLP clients send again later.
+readinessProbe:
+  enabled: true
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+# A TCP connect, not /healthz: a restart does not make room on a full disk, and the server opens a failed store
+# again by itself.
+livenessProbe:
+  enabled: true
+  periodSeconds: 20
+  timeoutSeconds: 5
+  failureThreshold: 6
+
+# SIGTERM closes the store (a last commit).
+terminationGracePeriodSeconds: 60
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+clusterDomain: cluster.local
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""

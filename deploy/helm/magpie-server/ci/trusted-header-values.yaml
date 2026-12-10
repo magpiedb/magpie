@@ -1,0 +1,11 @@
+# Tenants behind an authenticating proxy, no volume, IPv6 listen address, an Ingress host name.
+auth:
+  mode: trusted-header
+tenants:
+  enabled: true
+persistence:
+  enabled: false
+server:
+  listenHost: "::"
+  allowedHosts: [magpie.example.com]
+  durability: os

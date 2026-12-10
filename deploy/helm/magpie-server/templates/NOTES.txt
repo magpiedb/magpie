@@ -1,0 +1,35 @@
+magpie-server {{ include "magpie.tag" . }} runs as the StatefulSet {{ include "magpie.fullname" . }} (one replica: one writer per store).
+
+Apps in the cluster send OpenTelemetry traces to:
+  OTLP/HTTP  {{ ternary "https" "http" .Values.tls.enabled }}://{{ include "magpie.fullname" . }}.{{ .Release.Namespace }}:{{ .Values.service.httpPort }}
+  OTLP/gRPC  {{ include "magpie.fullname" . }}.{{ .Release.Namespace }}:{{ .Values.service.grpcPort }}
+For example: OTEL_EXPORTER_OTLP_ENDPOINT={{ ternary "https" "http" .Values.tls.enabled }}://{{ include "magpie.fullname" . }}.{{ .Release.Namespace }}:{{ .Values.service.httpPort }}
+
+Check it from your machine:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "magpie.fullname" . }} 4318:{{ .Values.service.httpPort }}
+  curl {{ ternary "-k https" "http" .Values.tls.enabled }}://127.0.0.1:4318/healthz
+  open {{ ternary "https" "http" .Values.tls.enabled }}://127.0.0.1:4318/   (the read-only viewer)
+{{- if eq .Values.auth.mode "none" }}
+
+WARNING: no API keys. Every pod that reaches the Service can read and delete every trace. Use auth.mode keys (and
+TLS) before other people's apps reach it.
+{{- end }}
+{{- if eq .Values.auth.mode "trusted-header" }}
+
+WARNING: auth.mode trusted-header trusts x-magpie-tenant from any caller. Let only your authenticating proxy or
+Collector reach the Service (a NetworkPolicy).
+{{- end }}
+{{- if not .Values.persistence.enabled }}
+
+WARNING: persistence.enabled is false: the store is in an emptyDir, and every trace is lost when the pod goes.
+{{- end }}
+{{- if .Values.tenants.enabled }}
+
+Tenants: up to {{ .Values.tenants.maxOpen }} stores open at once, each with 14 to 21 threads. Set the pids limit of the
+node (podPidsLimit) to at least {{ add (mul .Values.tenants.maxOpen 21) 1064 }}: the server cannot see a pod's pids limit.
+{{- end }}
+{{- if .Values.metrics.enabled }}
+
+Metrics (Prometheus, no key): http://{{ include "magpie.fullname" . }}-metrics.{{ .Release.Namespace }}:{{ .Values.metrics.port }}/metrics
+Any pod that reaches that port can read them (counts and sizes, never a trace or a tenant id).
+{{- end }}
