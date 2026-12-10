@@ -8,7 +8,7 @@ use magpiedb::{Durability, Options, Store};
 use magpie_server::auth::{self, Keys, DEFAULT_TENANT};
 use magpie_server::tenants::Tenants;
 use magpie_server::tls::{self, TlsListener};
-use magpie_server::{doctor, genai, import, serve, setup, Server};
+use magpie_server::{demo, doctor, genai, import, serve, setup, Server};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -20,8 +20,12 @@ fn version() -> String {
     format!("magpie-server {} (store format {}, GenAI mapping v{})", env!("CARGO_PKG_VERSION"), magpiedb::internals::SCHEMA_VERSION, genai::MAPPING_VERSION)
 }
 
-const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-dir <directory>
+const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-dir <directory>
                      | --s3 <s3://bucket/prefix> --read-only --cache-dir <directory>
+  [--dir <store directory>]      the store: one folder for all the data; made if it is not there. Default: the
+                                 folder traces in the data folder of the user (macOS: ~/Library/Application
+                                 Support/magpie/traces; Linux: $XDG_DATA_HOME/magpie/traces or
+                                 ~/.local/share/magpie/traces)
   [--auth keys --keys-file <path>]  API keys on every request; the key decides the tenant (required: --auth, with
                                     --tenants-dir)
   [--auth trusted-header]        tenants: trust x-magpie-tenant (only behind a proxy that authenticates callers)
@@ -85,6 +89,11 @@ const USAGE: &str = "usage: magpie-server --dir <store directory> | --tenants-di
   [--cache-block-kb 256]         read-only: the bucket is read in blocks of this size
   [--s3-refresh 5s]              read-only: how often the newest manifest is looked for. At most half of the
                                  writer's --s3-gc-grace: with more, the server does not start
+   or: magpie-server demo [--dir <store directory>] [the flags of the server]
+                                 writes sample agent runs (made-up text) into a store of their own and starts the
+                                 server on it: open the viewer address it prints first. Default store: the folder
+                                 demo next to the default one above (magpie/demo). A second run replaces the samples
+                                 and keeps anything else in the store. Ports 4318 and 4317 in use: free ports
    or: magpie-server keygen [--tenant default] --rights read|write|read,write
                                  prints a new key's line for the key file (stdout) and the key (stderr, once)
    or: magpie-server import --dir <store directory> | --tenants-dir <directory> --tenant <id>
@@ -140,8 +149,9 @@ Exit code: 0 every check passed; 1 a check failed (each failed check has a fix);
 const SETUP_USAGE: &str = "usage: magpie-server setup [--dir .] [--json]
 Prints how an app sends its traces to Magpie. It reads package.json, pyproject.toml, requirements.txt and Cargo.toml
 in the folder, finds the language and the agent framework (OpenAI Agents SDK, LangChain and LangGraph, Vercel AI SDK,
-Mastra), and prints the install line, the environment variables and the code from the docs, and whether that setup
-was tested. Another project: the plain OpenTelemetry setup. It writes no file and connects to nothing.
+Mastra) or, with no framework, the model SDK it calls (OpenAI, Anthropic), and prints the install line, the
+environment variables and the code from the docs, and whether that setup was tested. Another project: the plain
+OpenTelemetry setup. It writes no file and connects to nothing.
   [--dir <folder>]    the folder of the app (default: the current folder); its sub-folders are not read
   [--url <address>]   the OTLP/HTTP address of the server, put into the setup (default http://127.0.0.1:4318)
   [--auth keys]       the server has API keys (--auth keys): the setup sends a key (OTEL_EXPORTER_OTLP_HEADERS)
@@ -572,7 +582,9 @@ async fn import_cmd(a: ImportArgs) -> ExitCode {
     }
 }
 
-fn parse_args() -> Result<Args, String> {
+/// The flags of the server. `demo`: the flags of `magpie-server demo` (after the word `demo`), whose default store is
+/// the demo folder.
+fn parse_args(demo: bool) -> Result<Args, String> {
     let mut dir = None;
     let mut a = Args {
         dir: PathBuf::new(),
@@ -611,7 +623,7 @@ fn parse_args() -> Result<Args, String> {
         mcp: true,
     };
     let (mut cert, mut key) = (None, None);
-    for (flag, value) in flags(std::env::args().skip(1))? {
+    for (flag, value) in flags(std::env::args().skip(if demo { 2 } else { 1 }))? {
         let bad = |e: &dyn std::fmt::Display| format!("{flag} {value:?}: {e}");
         match flag.as_str() {
             "--dir" | "--tenants-dir" if dir.is_some() => return Err("give one of --dir and --tenants-dir".into()),
@@ -683,7 +695,13 @@ fn parse_args() -> Result<Args, String> {
     if a.read_only {
         dir = a.cache_dir.clone();
     }
-    a.dir = dir.ok_or("--dir or --tenants-dir is required")?;
+    a.dir = match dir {
+        Some(d) => d,
+        None => default_dir(&a, demo)?,
+    };
+    if demo && (a.tenants || a.s3.is_some() || !a.ui) {
+        return Err("demo: the demo is one store on this machine, with the viewer: leave out --tenants-dir, --s3 and --no-ui".into());
+    }
     match (&a.auth, &a.keys_file) {
         (AuthMode::Keys, None) => return Err("--auth keys needs --keys-file <path>".into()),
         (AuthMode::None | AuthMode::TrustedHeader, Some(_)) => return Err("--keys-file needs --auth keys".into()),
@@ -701,6 +719,36 @@ fn parse_args() -> Result<Args, String> {
         _ => return Err("give both --tls-cert and --tls-key".into()),
     };
     Ok(a)
+}
+
+/// `--dir` left out (D-anu95-2): the store in the data folder of the user (`demo::default_store`), or for the demo its
+/// own folder next to it. Not with `--s3`: the local copy of a bucket's store is named on purpose.
+fn default_dir(a: &Args, demo: bool) -> Result<PathBuf, String> {
+    if a.s3.is_some() {
+        return Err("--dir is required with --s3 (the local copy of the store)".into());
+    }
+    let dir = if demo { demo::demo_store() } else { demo::default_store() };
+    dir.ok_or_else(|| "--dir or --tenants-dir is required: no home folder is known for the default store (HOME is not set)".into())
+}
+
+/// `magpie-server demo`: writes the samples into the store of `a`, with the options the server opens it with.
+async fn write_demo(a: &Args, prices: Option<magpiedb::Prices>, mask: Option<magpiedb::MaskPolicy>) -> Result<demo::Written, String> {
+    let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..Options::default() };
+    let dir = a.dir.clone();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    tokio::task::spawn_blocking(move || demo::prepare(&dir, opts, now)).await.expect("demo")
+}
+
+/// Binds both ports. The demo takes free ports when one is in use (a server runs already on 4318).
+async fn listen(http: SocketAddr, grpc: SocketAddr, demo: bool) -> std::io::Result<(TcpListener, TcpListener)> {
+    let both = |h, g| async move { Ok::<_, std::io::Error>((TcpListener::bind(h).await?, TcpListener::bind(g).await?)) };
+    match both(http, grpc).await {
+        Err(e) if demo && e.kind() == std::io::ErrorKind::AddrInUse => {
+            eprintln!("magpie-server: demo: {http} or {grpc} is in use (another magpie-server?): the demo listens on free ports");
+            both(SocketAddr::new(http.ip(), 0), SocketAddr::new(grpc.ip(), 0)).await
+        }
+        r => r,
+    }
 }
 
 /// How the one store of the server is in a bucket.
@@ -816,7 +864,8 @@ async fn main() -> ExitCode {
             }
         };
     }
-    let a = match parse_args() {
+    let demo = std::env::args().nth(1).as_deref() == Some("demo");
+    let a = match parse_args(demo) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("magpie-server: {e}\n{HINT}");
@@ -883,6 +932,18 @@ async fn main() -> ExitCode {
         }
     };
     let masked = mask.as_ref().map_or("no mask policy".to_string(), |m| format!("mask policy: {} rules, {} dropped attribute paths", m.rules.len(), m.drop_attributes.len()));
+    // `magpie-server demo`: the samples go into the store first (ANU-95); then the server opens it as usual.
+    let demo_written = if demo {
+        match write_demo(&a, prices.clone(), mask.clone()).await {
+            Ok(w) => Some(w),
+            Err(e) => {
+                eprintln!("magpie-server: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
     // Tenants: one store per tenant, each with a smaller write budget than one store gets, since up to
     // `max_open` of them may take writes at once (README "Tenants").
     let (mut uploader, mut reader) = (None, None);
@@ -1077,9 +1138,9 @@ async fn main() -> ExitCode {
             }
         })
     });
-    let (http, grpc) = match (TcpListener::bind(a.http).await, TcpListener::bind(a.grpc).await) {
-        (Ok(h), Ok(g)) => (h, g),
-        (Err(e), _) | (_, Err(e)) => {
+    let (http, grpc) = match listen(a.http, a.grpc, demo).await {
+        Ok(l) => l,
+        Err(e) => {
             eprintln!("magpie-server: cannot listen on {} / {}: {e}", a.http, a.grpc);
             return ExitCode::FAILURE;
         }
@@ -1098,6 +1159,11 @@ async fn main() -> ExitCode {
     };
     let scheme = if tls.is_some() { "https" } else { "http" };
     let viewer = if a.ui { format!("Viewer: {scheme}://{}/", http.local_addr().unwrap_or(a.http)) } else { "No viewer (--no-ui).".into() };
+    if let Some(w) = demo_written {
+        // The viewer address first (ANU-95).
+        let at = http.local_addr().unwrap_or(a.http);
+        eprintln!("{}", demo::banner(&format!("{scheme}://{at}/"), &format!("{scheme}://{at}"), &a.dir, w));
+    }
     eprintln!(
         "magpie-server: {what}; {auth}; {priced}; {masked}. OTLP/HTTP and query API on {scheme}://{}, OTLP/gRPC on {}{}. GenAI mapping v{} ({}). {viewer}",
         http.local_addr().unwrap_or(a.http),

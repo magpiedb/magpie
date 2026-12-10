@@ -1,0 +1,196 @@
+//! `magpie-server demo` and the default store folder (ANU-95): the path of a new user, from the binary. The demo
+//! writes its samples, starts, prints the viewer address first; the viewer page loads; a search finds a sample run;
+//! a second run replaces the samples (no copies); a busy port 4318 does not stop it. With no `--dir`, the server
+//! and the demo use the data folder of the user.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use serde_json::Value;
+
+mod common;
+
+fn server() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_magpie-server"))
+}
+
+/// One request on a new connection (HTTP/1.0: no chunks): the status and the body.
+fn request(port: u16, method: &str, path: &str, body: &str) -> (u16, String) {
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the server");
+    let head = format!("{method} {path} HTTP/1.0\r\nhost: 127.0.0.1\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n", body.len());
+    s.write_all(head.as_bytes()).and_then(|()| s.write_all(body.as_bytes())).expect("the request");
+    let mut out = String::new();
+    s.read_to_string(&mut out).expect("the answer");
+    let (head, body) = out.split_once("\r\n\r\n").unwrap_or((&out, ""));
+    (head.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0), body.to_owned())
+}
+
+fn post(port: u16, path: &str, body: &str) -> Value {
+    let (code, body) = request(port, "POST", path, body);
+    assert_eq!(code, 200, "{path}: {body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+/// A started server that is killed when the test ends, also when it fails.
+struct Running(common::Started);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.child.kill();
+        let _ = self.0.child.wait();
+    }
+}
+
+impl Running {
+    /// Stops it as Ctrl-C does; returns all it wrote to stderr.
+    fn stop(mut self) -> String {
+        assert!(Command::new("kill").args(["-TERM", &self.0.child.id().to_string()]).status().unwrap().success());
+        assert!(self.0.child.wait().unwrap().success());
+        let err = std::mem::replace(&mut self.0.err, std::thread::spawn(String::new));
+        err.join().unwrap()
+    }
+}
+
+/// The environment of a new user whose home folder is `home` (and nothing else of this machine's data folders).
+fn as_user(cmd: &mut Command, home: &Path) {
+    cmd.env("HOME", home).env_remove("XDG_DATA_HOME").env_remove("LOCALAPPDATA");
+}
+
+/// The data folder `demo::data_dir` gives for `home` on this system.
+fn data_dir(home: &Path) -> PathBuf {
+    let h = home.as_os_str().to_owned();
+    magpie_server::demo::data_dir_of(std::env::consts::OS, |k| (k == "HOME").then(|| h.clone())).unwrap()
+}
+
+#[test]
+fn the_demo_shows_sample_runs_in_the_viewer_and_a_search_finds_them() {
+    let home = tempfile::tempdir().unwrap();
+    let mut cmd = server();
+    cmd.arg("demo");
+    as_user(&mut cmd, home.path());
+    let run = Running(common::start(cmd));
+    let port = run.0.http;
+    let store = data_dir(home.path()).join("demo");
+    assert!(run.0.line.contains(&format!("store {}", store.display())), "the default demo folder: {}", run.0.line);
+
+    // The viewer page.
+    let (code, page) = request(port, "GET", "/", "");
+    assert_eq!(code, 200);
+    assert!(page.contains("<html") || page.contains("<!doctype html") || page.contains("<!DOCTYPE html"), "{}", &page[..page.len().min(300)]);
+
+    // A search finds a sample run: the phrase of the support bot, and its tool call.
+    let found = post(port, "/v1/traces/find", r#"{"anySpan": [{"text": {"phrase": "refund policy"}}], "limit": 50}"#);
+    assert!(found["count"].as_u64().unwrap() >= 1, "{found}");
+    let all = post(port, "/v1/traces/find", r#"{"limit": 1000}"#);
+    let traces = all["count"].as_u64().unwrap();
+    let failed = post(port, "/v1/traces/find", r#"{"anySpan": [{"hasError": true}], "limit": 1000}"#)["count"].as_u64().unwrap();
+    let retry = post(port, "/v1/count", r#"{"filter": {"errorText": {"words": "timeout"}}}"#)["count"].as_u64().unwrap();
+    let sessions = post(port, "/v1/sessions/find", r#"{"limit": 100}"#);
+    let models = post(port, "/v1/aggregate", r#"{"groupBy": {"field": "model"}, "metrics": ["inputTokens", "outputTokens", "costNanos"]}"#);
+    let scored = |name: &str| post(port, "/v1/scores/aggregate", &format!(r#"{{"score": {{"name": "{name}"}}}}"#))["rows"][0]["count"].as_u64().unwrap_or(0);
+    assert!(traces >= 20 && failed >= 4 && retry == 2, "traces {traces}, failed {failed}, timeouts {retry}");
+    assert!(sessions["sessions"].as_array().is_some_and(|s| s.len() >= 6), "{sessions}");
+    let rows = models["rows"].as_array().unwrap();
+    for m in ["gpt-4o-mini", "claude-sonnet-4-5", "gpt-4.1"] {
+        let row = rows.iter().find(|r| r["key"] == m).unwrap_or_else(|| panic!("{m}: {models}"));
+        assert!(row["sums"].as_array().unwrap().iter().all(|v| v.as_f64().unwrap() > 0.0), "{m}: {row}");
+    }
+    assert!(scored("helpfulness") >= 10 && scored("task_success") == 2, "{} {}", scored("helpfulness"), scored("task_success"));
+
+    // The viewer address comes first, before the start line of the server.
+    let err = run.stop();
+    let viewer = format!("Magpie demo: open http://127.0.0.1:{port}/ in your browser.");
+    let (at_viewer, at_start) = (err.find(&viewer).unwrap_or_else(|| panic!("{err}")), err.find("magpie-server: store ").unwrap());
+    assert!(at_viewer < at_start, "{err}");
+    assert!(err.contains(&format!("{traces} sample agent runs")), "{err}");
+
+    // Again on the same store: the samples are replaced, not added.
+    let mut cmd = server();
+    cmd.arg("demo");
+    as_user(&mut cmd, home.path());
+    let run = Running(common::start(cmd));
+    let again = post(run.0.http, "/v1/traces/find", r#"{"limit": 1000}"#)["count"].as_u64().unwrap();
+    assert_eq!(again, traces);
+    run.stop();
+}
+
+/// With no `--dir`, the server keeps its store in the data folder of the user, not where it starts. No home
+/// folder: `--dir` is required, as before.
+#[test]
+fn the_server_with_no_dir_uses_the_data_folder_of_the_user() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let mut cmd = server();
+    cmd.current_dir(cwd.path()).arg("--no-ui");
+    as_user(&mut cmd, home.path());
+    let run = Running(common::start(cmd));
+    let store = data_dir(home.path()).join("traces");
+    assert!(run.0.line.contains(&format!("store {}, 0 spans", store.display())), "{}", run.0.line);
+    run.stop();
+    assert!(store.join("store.json").is_file(), "the store is in {}", store.display());
+    assert_eq!(std::fs::read_dir(cwd.path()).unwrap().count(), 0, "nothing where the server started");
+
+    let out = server().env_remove("HOME").env_remove("XDG_DATA_HOME").env_remove("LOCALAPPDATA").stdin(Stdio::null()).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{err}");
+    assert!(err.contains("--dir or --tenants-dir is required") && err.contains("HOME"), "{err}");
+}
+
+/// The demo with what it cannot do, and with its store open in another server.
+#[test]
+fn the_demo_refuses_what_it_cannot_show() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().join("demo");
+    let t = dir.path().join("tenants");
+    for (args, want) in [(&["--dir", d.to_str().unwrap(), "--no-ui"][..], "--no-ui"), (&["--tenants-dir", t.to_str().unwrap(), "--auth", "trusted-header"], "--tenants-dir")] {
+        let out = server().arg("demo").args(args).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
+        assert!(err.contains("demo:") && err.contains(want), "{args:?}: {err}");
+    }
+    let mut cmd = server();
+    cmd.args(["demo", "--dir", d.to_str().unwrap()]);
+    let run = Running(common::start(cmd));
+    let out = server().args(["demo", "--dir", d.to_str().unwrap(), "--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"]).output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("is open in another magpie-server"), "{err}");
+    run.stop();
+}
+
+/// Port 4318 in use (another server): the demo takes free ports and says so; the normal server does not.
+#[test]
+fn a_busy_port_does_not_stop_the_demo() {
+    let dir = tempfile::tempdir().unwrap();
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = taken.local_addr().unwrap().to_string();
+    let mut child: Child = server()
+        .args(["demo", "--dir", dir.path().join("demo").to_str().unwrap(), "--http-addr", &busy, "--grpc-addr", "127.0.0.1:0"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let mut seen = String::new();
+    let ports = loop {
+        let line = lines.next().expect("a start line").unwrap();
+        seen.push_str(&line);
+        seen.push('\n');
+        if let Some(p) = common::ports(&line) {
+            break p;
+        }
+        assert!(std::time::Instant::now() < deadline, "{seen}");
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(seen.contains(&format!("{busy} or 127.0.0.1:0 is in use")) && seen.contains("free ports"), "{seen}");
+    assert_ne!(ports.0.to_string(), busy.rsplit(':').next().unwrap(), "{seen}");
+
+    let out = server().args(["--dir", dir.path().join("plain").to_str().unwrap(), "--http-addr", &busy, "--grpc-addr", "127.0.0.1:0"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot listen"));
+    drop(taken);
+}

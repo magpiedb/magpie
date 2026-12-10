@@ -8,6 +8,7 @@ mod mcp;
 pub mod mcp_configure;
 mod mcp_prompts;
 pub mod budget;
+pub mod demo;
 pub mod doctor;
 mod redact;
 pub mod serve;
