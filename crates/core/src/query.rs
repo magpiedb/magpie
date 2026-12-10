@@ -396,7 +396,7 @@ pub struct TraceQuery {
     pub any_score: Vec<ScoreFilter>,
     /// Step search (ANU-109, steps.rs): spans of the trace that meet these steps, in their order, in the tree and in
     /// counts, and steps that must not happen. Each matching trace gives the spans of its steps
-    /// (`TraceRef::step_spans`). Only here, not in `TraceFilter` (D-anu109-6): a delete and the sums of scores do
+    /// (`TraceRef::step_spans`). Only here, not in `TraceFilter` (D382): a delete and the sums of scores do
     /// not take it. Bounds: `StepLimits`; past one, an error that says how to narrow the query.
     #[serde(deserialize_with = "crate::null_default")]
     pub steps: Vec<crate::steps::Step>,

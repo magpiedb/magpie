@@ -8176,9 +8176,9 @@ A first version of the test (phases 1 to 5, the default body limit) failed 3 run
 A planted fault (the Python app with no `opentelemetry-instrument`, the JavaScript app with no `--import`) made both cases fail with 0 traces.
 
 **Limits.** Fake APIs, one Mac, Python 3.13, Node 24. Not tested: streaming answers, both SDKs in one app, TypeScript with `tsx` or `ts-node`, bundlers, Next.js, and the frameworks Pydantic AI, LiteLLM, CrewAI, Google ADK, LangChain.js and the OpenAI Agents SDK for JavaScript (no docs for them here). The runner is not in CI: it needs `pip` and `npm` installs from the network.
-## F-anu109. Step search: steps in order, in the tree, a number of times, and steps that never came (ANU-109); the Rust `Default` of the list queries (ANU-93)
+## F114. Step search: steps in order, in the tree, a number of times, and steps that never came (ANU-109); the Rust `Default` of the list queries (ANU-93)
 
-**Status: BUILT and TESTED (answers), speed NOT MEASURED.** Date: 2026-12-10. Branch `t3/step-search`. Decisions D-anu109-1 to D-anu109-8 (`docs/PLAN.md`). Code: `crates/core/src/steps.rs`; user page: `docs-site/queries/steps.mdx`.
+**Status: BUILT and TESTED (answers), speed NOT MEASURED.** Date: 2026-12-10. Branch `t3/step-search`. Decisions D377 to D384 (`docs/PLAN.md`). Code: `crates/core/src/steps.rs`; user page: `docs-site/queries/steps.mdx`.
 
 **In plain words.** A trace query can now ask for a story: "the user said refund, then a tool call failed", "a failed tool call inside the step named plan", "the tool search ran 3 or more times", "a tool failed and no retry came after it". Every step takes the full span filter. The answer says, for each trace, which spans met each step (`stepSpans`).
 

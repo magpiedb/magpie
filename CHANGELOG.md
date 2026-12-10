@@ -6,10 +6,13 @@ One version line for every package of a release: the Rust crate `magpiedb`, the 
 
 ### The engine (`magpiedb`, Rust crate)
 
+- Step search: `TraceQuery::steps` finds runs by what happened, in order ("said refund, then called `issue_refund`, then it failed"), with relations (`after`, `before`, `childOf`, `parentOf`, `descendantOf`, `ancestorOf`), `same`, `count` and `none`; the answer names the spans of each step (`stepSpans`) (ANU-109).
+- Rust: `..Default::default()` of `SearchQuery`, `TraceQuery` and `SessionQuery` gives `limit: 50`. Before, it gave `limit: 0` and the query returned no rows (ANU-93).
 - A store that closes frees its folder at once, also while a child process of the program still has copies of its files (any child, from its start until it runs its program; a fork with no `exec`, such as a worker of Python's `multiprocessing`, until it ends). Before, the next open of that store in the same program could be refused, "another writer has this store open", until the child let go. Seen in CI: a tenant store of magpie-server closed and opened again while a test of the same process ran `openssl`. The server itself starts no child process; the Node and Python packages run in programs that may.
 
 ### `magpie-server`
 
+- `POST /v1/traces/find` and the MCP tools `find_traces` and `query` take `steps` (step search), and a wrong step query gets a `400` that says why (ANU-109).
 - The viewer searches as you type: the list follows the search box after a pause of 0.3 s, with no Enter. The last word counts as the start of a word when it ends in 3 or more letters, so `kett` finds `kettle` (as the "prefix last" of Algolia and Meilisearch); with Enter too. Put a word in quotes for the whole word only (`"kett"`). Enter still searches at once. A run of typing is one step of Back (D-ui-10).
 - The viewer's trace list shows where a trace matches: when the match is not in the trace's first input or output, the row shows the first step that matches, by its name, with the words around the match marked yellow (D-ui-11). Before, the row showed the first message with no mark.
 - `POST /v1/scores` on a full disk answers `503` with `Retry-After: 1`, as a span write and as the docs say. Before, it was a `500`, so an eval job that sends again on `503` could drop its scores (customer test of 0.1.0, round 2).

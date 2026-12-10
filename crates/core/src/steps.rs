@@ -1,4 +1,4 @@
-//! Step search (ANU-109, D-anu109-1 to D-anu109-8): `TraceQuery::steps`, the traces whose spans meet a list of
+//! Step search (ANU-109, D377 to D384): `TraceQuery::steps`, the traces whose spans meet a list of
 //! steps, with order (`after`, `before`), structure (`childOf`, `parentOf`, `descendantOf`, `ancestorOf`), counts
 //! (`count`) and steps that must not happen (`none`). The answer names the span of each step
 //! (`TraceRef::step_spans`).
@@ -19,7 +19,7 @@
 //! - The answer: of all choices that hold, the least by the rows of the plain steps in list order, each by
 //!   (start, span id, the values of the `same` fields). A count step gives the spans it counted, by their first row.
 //!
-//! The work (D-anu109-4): the index first. Every plain step, and every count step with a `min` of 1 or more, is an
+//! The work (D380): the index first. Every plain step, and every count step with a `min` of 1 or more, is an
 //! `anySpan` condition of the query: the trace has a span that meets it. A `none` step with no relation is "no span
 //! meets it" (`not anySpan`). Those narrow the traces with every other condition of the query. Then, only for the
 //! traces that are left: one search per step on the span index, keeping only the spans of those traces (their
@@ -107,10 +107,10 @@ const SAME: [(SameField, &str); 7] = [
     (SameField::Environment, f::ENVIRONMENT),
 ];
 
-/// At most this many steps in one query (D-anu109-5).
+/// At most this many steps in one query (D381).
 pub const MAX_STEPS: usize = 16;
 
-/// The bounds of one step search (D-anu109-5). Past a bound, the query is an error (`Error::InvalidQuery`) that
+/// The bounds of one step search (D381). Past a bound, the query is an error (`Error::InvalidQuery`) that
 /// says which bound and how to narrow the query.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StepLimits {

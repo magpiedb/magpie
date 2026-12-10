@@ -1,4 +1,4 @@
-//! Step search (ANU-109, D-anu109-1 to D-anu109-8): `TraceQuery::steps`. Each test here is one question of a
+//! Step search (ANU-109, D377 to D384): `TraceQuery::steps`. Each test here is one question of a
 //! developer, with the traces that must match and the traces that must NOT (wrong order, wrong parent, a count too
 //! low, a retry that does come after). The data of each test is made so that only the rule under test gives the
 //! answer. `model_random_small_traces` checks the same rules against a reference (a brute force over every choice
@@ -249,6 +249,45 @@ fn none_after() {
     // Without `same`, any later tool call is a "retry".
     let any = json!({"steps": [{"span": {"hasError": true}}, {"span": {"kind": "tool_call"}, "none": true}]});
     assert_eq!(fx.ids(any), ids(&["before", "twice"]));
+}
+
+/// `[A, {X, none}, B]` means "no X after A at all"; "no X between A and B" is a `none` step below both, with
+/// `after` and `before` (the example of `docs-site/queries/steps.mdx`).
+#[test]
+fn none_between_two_steps() {
+    let s = |t: &str, id: &str, name: &str, at: i64| sp(t, id, None, "tool_call", name, at, false, "");
+    let fx = Fixture::new(
+        "between",
+        vec![
+            s("clean", "a", "plan", 10),
+            s("clean", "b", "answer", 30),
+            s("xbetween", "a", "plan", 10),
+            s("xbetween", "x", "lookup", 20),
+            s("xbetween", "b", "answer", 30),
+            s("xafter", "a", "plan", 10),
+            s("xafter", "b", "answer", 20),
+            s("xafter", "x", "lookup", 30),
+            s("xbefore", "x", "lookup", 5),
+            s("xbefore", "a", "plan", 10),
+            s("xbefore", "b", "answer", 20),
+        ],
+    );
+    let in_list = json!({"steps": [
+        {"as": "a", "span": {"name": "plan"}},
+        {"span": {"name": "lookup"}, "none": true},
+        {"as": "b", "span": {"name": "answer"}}
+    ]});
+    let mut got = fx.ids(in_list);
+    got.sort();
+    assert_eq!(got, ids(&["clean", "xbefore"]));
+    let between = json!({"steps": [
+        {"as": "a", "span": {"name": "plan"}},
+        {"as": "b", "span": {"name": "answer"}},
+        {"span": {"name": "lookup"}, "none": true, "after": "a", "before": "b"}
+    ]});
+    let mut got = fx.ids(between);
+    got.sort();
+    assert_eq!(got, ids(&["clean", "xafter", "xbefore"]));
 }
 
 /// Steps mix with the other conditions of a trace query, and with a cursor.

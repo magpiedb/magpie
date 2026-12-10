@@ -5,7 +5,7 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 ## Query structs and JSON
 
 - serde reads a struct from a JSON list by position: `"not": []` is the empty filter, so it matches nothing. This holds for every query struct.
-- `SearchQuery`, `TraceQuery` and `SessionQuery` have a `Default` written by hand with `limit: DEFAULT_LIMIT` (50), the same as the JSON default (ANU-93, D-anu109-8; before, `..Default::default()` gave `limit: 0`, no rows). `tests/defaults.rs` checks it. A new list query gets the same `Default`, never a derived one.
+- `SearchQuery`, `TraceQuery` and `SessionQuery` have a `Default` written by hand with `limit: DEFAULT_LIMIT` (50), the same as the JSON default (ANU-93, D384; before, `..Default::default()` gave `limit: 0`, no rows). `tests/defaults.rs` checks it. A new list query gets the same `Default`, never a derived one.
 - See `crates/core/AGENTS.md`: JSON shape of query types.
 
 ## Filters and trace queries
@@ -20,12 +20,12 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 - No search scores, so no field has fieldnorms (schema 12). Every search runs with scoring off: `Count`, `DocSetCollector` and the collectors of the crate (`requires_scoring` is false: `query.rs`, `rollup.rs`, `score_agg.rs`), `EnableScoring::disabled_*` where a weight is made by hand, and a delete query (Tantivy makes its weight with scoring off). With scoring off Tantivy reads no fieldnorm (`TermWeight::fieldnorm_reader`, `PhraseWeight::fieldnorm_reader`: a constant). A collector that scores (an order by relevance) needs fieldnorms back: a new schema.
 - Attribute keys are split at dots (`expand_dots`): OTel's flat `gen_ai.tool.name` and a nested `{"gen_ai": {"tool": {"name": ..}}}` both match the path `gen_ai.tool.name`.
 
-## Step search (ANU-109, D-anu109-1 to D-anu109-8)
+## Step search (ANU-109, D377 to D384)
 
-- The code is `src/steps.rs`; `query.rs` only calls it (`find_traces`: `Pattern::new`, `plan_steps`, `check_steps`, `Found::attach`). `steps` is a field of `TraceQuery` only, never of `TraceFilter` (D-anu109-6: `or`/`not` would need the check of every trace, a delete by filter is a write-log record of JSON, and the sums do not need it).
+- The code is `src/steps.rs`; `query.rs` only calls it (`find_traces`: `Pattern::new`, `plan_steps`, `check_steps`, `Found::attach`). `steps` is a field of `TraceQuery` only, never of `TraceFilter` (D382: `or`/`not` would need the check of every trace, a delete by filter is a write-log record of JSON, and the sums do not need it).
 - How it runs: the plain steps and the `count` steps with a `min` of 1 or more become `anySpan` conditions (`plan_spans`), so the indexes find the candidate traces. Then each candidate trace is read (the spans of each step, sorted by start, span id and the `same` values; the parents only when a tree relation is asked) and checked by a walk with a memo (`Walk`). The memo key is the step and the rows taken by the steps that later steps name; a dead end is kept only when no step outside that key blocked a row (the rule "two plain steps take two spans").
 - The rules are in two places: `src/steps.rs` and the brute-force `reference` of `tests/steps.rs` (`model_random_small_traces`). Change them together.
-- Bounds (`StepLimits::DEFAULT`): 50,000 candidate traces, 200,000 rows of the steps, 200,000 spans read for the parents, 20,000,000 units of work. Over one: an `InvalidQuery` that says how to narrow, never a part of the answer. Tests set small bounds with `internals::with_step_limits` (thread-local). The bounds are design limits: their time was not measured (F-anu109).
+- Bounds (`StepLimits::DEFAULT`): 50,000 candidate traces, 200,000 rows of the steps, 200,000 spans read for the parents, 20,000,000 units of work. Over one: an `InvalidQuery` that says how to narrow, never a part of the answer. Tests set small bounds with `internals::with_step_limits` (thread-local). The bounds are design limits: their time was not measured (F114).
 - The server shows an `InvalidQuery` message only when `crates/server/src/redact.rs` knows its shape: each `steps: ...` message has its start there (a name of a step and a count are cut; the bounds come from `StepLimits::DEFAULT`, unit test `step_messages_name_the_bounds_of_the_engine`). A new or changed `steps:` message changes `redact.rs` in the same change; `crates/server/tests/steps.rs` sends every wrong step and every bound. MCP: `find_traces` lists `steps` (`step_schema` in `mcp.rs`, checked against the fields of `Step`), and `stepSpans` is in `WHOLE` (span ids are never cut).
 - `parent_span_id` is stored only (schema 13): the walk reads it with a `DocumentDeserialize` that stops at that field (`ParentId`), as the export does.
 - Copies of one span id (D140) are one span: `count` counts span ids, and the parents of a span are those of all its copies.

@@ -69,7 +69,7 @@ curl -s localhost:4318/v1/traces/find -d '{"steps": [{"as": "fail", "span": {"ki
 {"count":1,"traces":[{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"stepSpans":[["tl1"],[]]}],"nextCursor":null}
 ```
 
-`same: ["name"]` asks for a span with the same name as the `fail` span. A trace where the tool ran again after it fails this query.
+`same: ["name"]` asks for a span with the same name as the `fail` span. A trace matches when some failed call has no later call of the same tool. A trace where every failed call was tried again does not match.
 
 ## The fields of a step
 
@@ -83,11 +83,17 @@ curl -s localhost:4318/v1/traces/find -d '{"steps": [{"as": "fail", "span": {"ki
 | `parentOf` | step name | It is the parent of that step's span |
 | `descendantOf` | step name | It is inside that step's span: a child, a child of a child, and so on |
 | `ancestorOf` | step name | That step's span is inside it |
-| `same` | list | These fields have a value, and it is the same as in each named step's span: `name`, `kind`, `model`, `userId`, `sessionId`, `service`, `environment` |
+| `same` | list | These fields have a value, and it is the same as in each named step's span: `name`, `kind`, `model`, `userId`, `sessionId`, `service`, `environment`. With no relation, the step compares with the last step above it that has no `count` and no `none`. |
 | `count` | range | How many spans meet the step: `{"min": 3}`, `{"max": 1}` |
 | `none` | `true` | No span meets the step (`count` `{"max": 0}`) |
 
 A step with no relation comes after the last step above it that has no `count` and no `none`. A `count` or `none` step takes no one span, so no step can name it.
+
+So in `[A, {X, none}, B]` the `none` step means "no X after A at all", not "no X between A and B": B is after A, and the `none` step does not stand between them. For "no X between A and B", put the `none` step below both and give it both relations (a step names only steps above it):
+
+```json
+{"steps": [{"as": "a", "span": {"name": "plan"}}, {"as": "b", "span": {"name": "answer"}}, {"span": {"name": "lookup"}, "none": true, "after": "a", "before": "b"}]}
+```
 
 ## Limits
 
