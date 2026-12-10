@@ -1,0 +1,17 @@
+{
+  "name": "magpie-server-e2e-sdk",
+  "private": true,
+  "type": "module",
+  "description": "Apps that call the OpenAI and Anthropic SDKs directly, traced with OpenInference, against a fake model server: their prompts must be found in magpie-server (run.mjs, ANU-96).",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.19.0",
+    "@arizeai/openinference-instrumentation-anthropic": "1.0.9",
+    "@arizeai/openinference-instrumentation-openai": "4.7.3",
+    "@opentelemetry/exporter-trace-otlp-proto": "0.302.0",
+    "@opentelemetry/sdk-node": "0.302.0",
+    "openai": "7.72.0"
+  }
+}

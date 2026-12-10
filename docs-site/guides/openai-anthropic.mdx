@@ -1,0 +1,112 @@
+---
+title: "Trace an app that calls the OpenAI or Anthropic SDK"
+description: "Your app calls the OpenAI or Anthropic SDK itself, with no agent framework. Add tracing with no change to its code (Python) or one new file (Node.js), and find every prompt in Magpie."
+sidebarTitle: "OpenAI and Anthropic SDKs"
+---
+
+An app that calls the `openai` or `anthropic` SDK makes no spans by itself, so the two OpenTelemetry variables alone send nothing. Add the OpenInference instrumentation of the SDK: it makes a span for each model call, with the prompt, the answer, the model and the tokens. A server must run ([quick start](/quickstart)).
+
+<Tabs>
+<Tab title="Python: OpenAI">
+  No change to the code of the app: `opentelemetry-instrument` starts it and traces each call of the SDK.
+
+  ```sh
+  pip install openinference-instrumentation-openai opentelemetry-distro opentelemetry-exporter-otlp
+  export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf OTEL_SERVICE_NAME=my-app OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
+  opentelemetry-instrument python app.py
+  ```
+</Tab>
+<Tab title="Python: Anthropic">
+  No change to the code of the app: `opentelemetry-instrument` starts it and traces each call of the SDK.
+
+  ```sh
+  pip install openinference-instrumentation-anthropic opentelemetry-distro opentelemetry-exporter-otlp
+  export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf OTEL_SERVICE_NAME=my-app OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
+  opentelemetry-instrument python app.py
+  ```
+</Tab>
+<Tab title="Node.js: OpenAI">
+  Put this code in a new file `instrumentation.mjs` next to the app. The code of the app does not change.
+
+  ```sh
+  npm install @arizeai/openinference-instrumentation-openai @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
+  ```
+
+  ```js instrumentation.mjs
+    import { NodeSDK } from '@opentelemetry/sdk-node'
+    import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
+    import { OpenAIInstrumentation } from '@arizeai/openinference-instrumentation-openai'
+    import OpenAI from 'openai'
+
+    const openai = new OpenAIInstrumentation()
+    openai.manuallyInstrument(OpenAI) // for an app in ES modules (import ... from 'openai')
+    const sdk = new NodeSDK({ traceExporter: new OTLPTraceExporter(), instrumentations: [openai] })   // reads OTEL_EXPORTER_OTLP_ENDPOINT
+    sdk.start()
+    process.once('beforeExit', () => sdk.shutdown())   // a short script: send the last spans before it ends
+  ```
+
+  Start the app with it:
+
+  ```sh
+  OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 node --import ./instrumentation.mjs app.js
+  ```
+</Tab>
+<Tab title="Node.js: Anthropic">
+  Put this code in a new file `instrumentation.mjs` next to the app. The code of the app does not change.
+
+  ```sh
+  npm install @arizeai/openinference-instrumentation-anthropic @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
+  ```
+
+  ```js instrumentation.mjs
+    import { NodeSDK } from '@opentelemetry/sdk-node'
+    import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
+    import { AnthropicInstrumentation } from '@arizeai/openinference-instrumentation-anthropic'
+    import Anthropic from '@anthropic-ai/sdk'
+
+    const anthropic = new AnthropicInstrumentation()
+    anthropic.manuallyInstrument(Anthropic) // for an app in ES modules (import ... from '@anthropic-ai/sdk')
+    const sdk = new NodeSDK({ traceExporter: new OTLPTraceExporter(), instrumentations: [anthropic] })   // reads OTEL_EXPORTER_OTLP_ENDPOINT
+    sdk.start()
+    process.once('beforeExit', () => sdk.shutdown())   // a short script: send the last spans before it ends
+  ```
+
+  Start the app with it:
+
+  ```sh
+  OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 node --import ./instrumentation.mjs app.js
+  ```
+</Tab>
+</Tabs>
+
+Put the start file of your app in place of `app.py` or `app.js`. Then run the app once and find its prompt by a word of it (here `refund`), or open the viewer at `http://127.0.0.1:4318/`:
+
+```sh
+curl -s localhost:4318/v1/traces/find -d '{"anySpan": [{"text": {"words": "refund"}}], "previewChars": 60}'
+```
+
+`magpie-server setup` in the folder of the app finds the SDK in `requirements.txt`, `pyproject.toml` or `package.json`, and prints the lines of its tab.
+
+## What is stored
+
+Each call of the SDK is one `model_generation` span: the messages as `role: text` lines (and settings such as `max_tokens`) in its input, the answer in its output, the model, and the input and output tokens. The span name comes from OpenInference, for example `OpenAI Chat Completions` (Node.js) or `ChatCompletion` (Python).
+
+| | |
+|---|---|
+| Python | `OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none`: Magpie stores traces only. The last spans are sent when the app exits normally; a killed process loses them. |
+| Node.js | Keep the `beforeExit` line: without it, a short script ends before its spans are sent. An app with `import` and an app with `require` both work (OpenAI tested with both, Anthropic with `import`). |
+| Both SDKs in one app | Python: install both instrumentation packages. Node.js: both instrumentation objects in one `NodeSDK`. Not tested together. |
+| An agent framework | Use the setup of the framework instead ([OpenTelemetry](/guides/opentelemetry)): it traces the model calls already. |
+
+<Accordion title="How this page was checked">
+  Each tab was run as it is on 2026-12-10 (macOS, Apple silicon) against a local fake of the OpenAI and Anthropic APIs, not a real model: `crates/server/e2e/sdk/run.mjs` in the repo. The app in each case had no tracing code. Its prompt was found by a word of it, as one `model_generation` span with the model, the tokens and the answer. Versions: Python `openai` 3.66.0, `anthropic` 2.19.0, `openinference-instrumentation-openai` 0.1.79, `openinference-instrumentation-anthropic` 3.4.1, `opentelemetry-distro` 0.67b1; Node.js `openai` 7.72.0, `@anthropic-ai/sdk` 1.19.0, `@arizeai/openinference-instrumentation-openai` 4.7.3, `@arizeai/openinference-instrumentation-anthropic` 1.0.9, `@opentelemetry/sdk-node` 0.302.0. Not tested: streaming answers, TypeScript run with `tsx` or `ts-node`, bundlers, and Next.js.
+</Accordion>
+
+<Columns cols={2}>
+  <Card title="Ask questions" icon="magnifying-glass" href="/queries/overview">
+    Search prompts, find failed runs, add up tokens and cost.
+  </Card>
+  <Card title="Set up with a coding agent" icon="terminal" href="/agent-setup">
+    A coding agent finds your SDK and adds these lines for you.
+  </Card>
+</Columns>

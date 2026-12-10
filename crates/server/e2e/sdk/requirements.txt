@@ -1,0 +1,7 @@
+# The Python side of run.mjs (ANU-96): the SDKs and the zero-code OpenInference path, pinned (checked 2026-12-10).
+openai==3.66.0
+anthropic==2.19.0
+openinference-instrumentation-openai==0.1.79
+openinference-instrumentation-anthropic==3.4.1
+opentelemetry-distro==0.67b1
+opentelemetry-exporter-otlp==1.46.1

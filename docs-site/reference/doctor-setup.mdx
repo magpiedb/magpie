@@ -89,11 +89,11 @@ It reads four files of the folder, not its sub-folders:
 
 | File | Framework, by its package |
 |---|---|
-| `package.json` | Vercel AI SDK: `ai`. Mastra: `@mastra/...` |
-| `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...`. LlamaIndex: `llama-index`, `llama-index-...` |
+| `package.json` | Vercel AI SDK: `ai`. Mastra: `@mastra/...`. With neither: the OpenAI SDK `openai`, the Anthropic SDK `@anthropic-ai/sdk` (not in 0.1.0) |
+| `pyproject.toml`, `requirements.txt` | OpenAI Agents SDK: `openai-agents`. LangChain and LangGraph: `langchain`, `langgraph`, `langsmith`, `langchain-...`, `langgraph-...`. LlamaIndex: `llama-index`, `llama-index-...`. With none of them: the OpenAI SDK `openai`, the Anthropic SDK `anthropic` (not in 0.1.0) |
 | `Cargo.toml` | none (the plain setup) |
 
-For each framework it prints the install line, the environment variables, the code, whether the setup was tested with Magpie, and a link to the framework's docs. A project with none of them gets the plain [OpenTelemetry](/guides/opentelemetry) variables. The output ends with the `doctor` command that checks the server.
+For each framework it prints the install line, the environment variables, the code, whether the setup was tested with Magpie, and a link to the framework's docs. An app that calls the OpenAI or Anthropic SDK itself gets [the setup of its SDK](/guides/openai-anthropic); with an agent framework of the same language, only the framework's setup. A project with none of them gets the plain [OpenTelemetry](/guides/opentelemetry) variables. The output ends with the `doctor` command that checks the server.
 
 <Note>
 In 0.1.0, `setup` prints an older code for the Vercel AI SDK: it has no `sdk` to shut down, and it gives the AI SDK 7 code to AI SDK 6 projects too. Use the code of the [OpenTelemetry page](/guides/opentelemetry#set-up-your-framework). The fix comes with the next release.
@@ -106,7 +106,7 @@ In 0.1.0, the `From:` line of `setup` and some `fix` lines of `doctor` name a fi
 | `--dir <folder>` | `.` | The folder of the project. |
 | `--url <address>` | `http://127.0.0.1:4318` | Goes into the variables and the code. An `https://` address adds `OTEL_EXPORTER_OTLP_CERTIFICATE=ca.pem`. |
 | `--auth keys` | off | The server has API keys: adds `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20mgp_..."`. |
-| `--json` | off | One JSON object. `setups[].id` is `openai-agents`, `vercel-ai-sdk`, `langchain`, `llamaindex`, `mastra` or `opentelemetry`. |
+| `--json` | off | One JSON object. `setups[].id` is `openai-agents`, `vercel-ai-sdk`, `langchain`, `llamaindex`, `mastra`, `opentelemetry`, or (not in 0.1.0) `openai-python`, `anthropic-python`, `openai-js`, `anthropic-js`. |
 
 Exit code `0`, or `2` for wrong flags or a `--dir` that is not a folder.
 

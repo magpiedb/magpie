@@ -28,6 +28,8 @@ The agent asks you before it installs a tool, changes a file or runs your app (a
 | LangChain or LangGraph, Python | LangSmith in OpenTelemetry mode | yes |
 | LlamaIndex, Python | OpenInference instrumentation | yes |
 | OpenAI Agents SDK, Python | OpenInference instrumentation | yes, with a local mock of the OpenAI API, not a real model |
+| The OpenAI or Anthropic SDK, no framework, Python | OpenInference, with no code change (`opentelemetry-instrument`) | yes, with a local fake of the API, not a real model |
+| The OpenAI or Anthropic SDK, no framework, JavaScript | OpenInference, one new file (`node --import`) | yes, with a local fake of the API, not a real model |
 | Mastra | `@mastra/otel-exporter` | **not tested** |
 | An OpenTelemetry SDK, any language | environment variables only | yes for the JavaScript and Python exporters |
 | Python, no framework | spans by hand | yes |
@@ -214,10 +216,16 @@ Read the files of the project; do not change them. Look at the dependencies in `
 | `langchain` or `langgraph`, Python | [LangChain and LangGraph](#langchain-and-langgraph-python) | yes |
 | `llama-index` or `llama-index-core`, Python | [LlamaIndex](#llamaindex-python) | yes |
 | `openai-agents`, Python | [OpenAI Agents SDK](#openai-agents-sdk-python) | yes, with a local mock of the OpenAI API, not a real model |
+| `openai`, Python, none of the rows above | [OpenAI SDK, Python](#openai-sdk-python) | yes, with a local fake of the API, not a real model |
+| `anthropic`, Python, none of the rows above | [Anthropic SDK, Python](#anthropic-sdk-python) | yes, with a local fake of the API, not a real model |
+| `openai`, JavaScript or TypeScript, none of the rows above | [OpenAI SDK, JavaScript](#openai-sdk-javascript) | yes, with a local fake of the API, not a real model |
+| `@anthropic-ai/sdk`, JavaScript or TypeScript, none of the rows above | [Anthropic SDK, JavaScript](#anthropic-sdk-javascript) | yes, with a local fake of the API, not a real model |
 | `@mastra/core` | [Mastra](#mastra) | **not tested** |
 | an OpenTelemetry SDK that is set up already, any language | [only environment variables](#an-app-with-an-opentelemetry-sdk) | yes for the JavaScript and Python exporters; other languages **not tested** |
 | Python, none of the above | [spans by hand in Python](#python-with-no-framework) | yes |
 | none of these | none | |
+
+An app with an agent framework of the rows above often has `openai` or `anthropic` too: use the setup of the framework only. It traces the model calls already. An app with both `openai` and `anthropic` and no framework: use both setups (for Python, one `pip install` line with both instrumentation packages).
 
 If no row fits, stop. Tell the user that this page has no setup for the app, and give them the link [docs.magpiedb.com/guides/opentelemetry](https://docs.magpiedb.com/guides/opentelemetry). If more than one row fits, ask the user which one to use.
 
@@ -334,6 +342,70 @@ OpenAIAgentsInstrumentor().instrument(tracer_provider=provider)
 ```
 
 Call `provider.shutdown()` before a short script ends.
+
+### OpenAI SDK (Python)
+
+The app calls the `openai` package itself, with no agent framework. The setup changes no code: `opentelemetry-instrument` starts the app and traces each call of the SDK through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai)). Tested with this setup as it is, against a local fake of the OpenAI API, not a real model (`openai` 3.66.0, `openinference-instrumentation-openai` 0.1.79, `opentelemetry-distro` 0.67b1): the prompt is found by a word of it, with the model, the tokens and the answer.
+
+```sh
+pip install openinference-instrumentation-openai opentelemetry-distro opentelemetry-exporter-otlp
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf OTEL_SERVICE_NAME=my-app OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
+opentelemetry-instrument python app.py
+```
+
+- Put the start file of the app in place of `app.py`, and a name for the app in place of `my-app`.
+- The last spans are sent when the app exits normally. A killed process loses them.
+- `OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none`: Magpie stores traces only.
+
+### Anthropic SDK (Python)
+
+The app calls the `anthropic` package itself, with no agent framework. The same way as the OpenAI SDK, with the Anthropic package of OpenInference ([its README](https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-anthropic)). Tested with this setup as it is, against a local fake of the Anthropic API, not a real model (`anthropic` 2.19.0, `openinference-instrumentation-anthropic` 3.4.1, `opentelemetry-distro` 0.67b1): the prompt is found by a word of it, with the model, the tokens and the answer.
+
+```sh
+pip install openinference-instrumentation-anthropic opentelemetry-distro opentelemetry-exporter-otlp
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf OTEL_SERVICE_NAME=my-app OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
+opentelemetry-instrument python app.py
+```
+
+### OpenAI SDK (JavaScript)
+
+The app calls the `openai` package itself, with no agent framework. Through the OpenInference instrumentation ([its README](https://github.com/Arize-ai/openinference/tree/main/js/packages/openinference-instrumentation-openai)): put this code in a new file `instrumentation.mjs` next to the app, and start the app with `node --import ./instrumentation.mjs`. The code of the app does not change. Tested with this code as it is, against a local fake of the OpenAI API, not a real model (`openai` 7.72.0, `@arizeai/openinference-instrumentation-openai` 4.7.3, `@opentelemetry/sdk-node` 0.302.0), with an app that uses `import` and one that uses `require`: the prompt is found by a word of it, with the model, the tokens and the answer.
+
+```js
+// npm install @arizeai/openinference-instrumentation-openai @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
+// OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 node --import ./instrumentation.mjs app.js
+import { NodeSDK } from '@opentelemetry/sdk-node'
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
+import { OpenAIInstrumentation } from '@arizeai/openinference-instrumentation-openai'
+import OpenAI from 'openai'
+
+const openai = new OpenAIInstrumentation()
+openai.manuallyInstrument(OpenAI) // for an app in ES modules (import ... from 'openai')
+const sdk = new NodeSDK({ traceExporter: new OTLPTraceExporter(), instrumentations: [openai] })   // reads OTEL_EXPORTER_OTLP_ENDPOINT
+sdk.start()
+process.once('beforeExit', () => sdk.shutdown())   // a short script: send the last spans before it ends
+```
+
+Keep the `beforeExit` line: without it, a short script ends before its spans are sent. An app in TypeScript that runs with another loader (`tsx`, `ts-node`) or a bundler was not tested.
+
+### Anthropic SDK (JavaScript)
+
+The app calls `@anthropic-ai/sdk` itself, with no agent framework. The same way as the OpenAI SDK, with the Anthropic package of OpenInference ([its README](https://github.com/Arize-ai/openinference/tree/main/js/packages/openinference-instrumentation-anthropic)). Tested with this code as it is, against a local fake of the Anthropic API, not a real model (`@anthropic-ai/sdk` 1.19.0, `@arizeai/openinference-instrumentation-anthropic` 1.0.9, `@opentelemetry/sdk-node` 0.302.0), with an app that uses `import`: the prompt is found by a word of it, with the model, the tokens and the answer.
+
+```js
+// npm install @arizeai/openinference-instrumentation-anthropic @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto
+// OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 node --import ./instrumentation.mjs app.js
+import { NodeSDK } from '@opentelemetry/sdk-node'
+import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
+import { AnthropicInstrumentation } from '@arizeai/openinference-instrumentation-anthropic'
+import Anthropic from '@anthropic-ai/sdk'
+
+const anthropic = new AnthropicInstrumentation()
+anthropic.manuallyInstrument(Anthropic) // for an app in ES modules (import ... from '@anthropic-ai/sdk')
+const sdk = new NodeSDK({ traceExporter: new OTLPTraceExporter(), instrumentations: [anthropic] })   // reads OTEL_EXPORTER_OTLP_ENDPOINT
+sdk.start()
+process.once('beforeExit', () => sdk.shutdown())   // a short script: send the last spans before it ends
+```
 
 ### Mastra
 

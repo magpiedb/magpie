@@ -110,7 +110,7 @@ fn each_framework_is_found_from_its_project_file() {
 #[test]
 fn another_project_gets_the_plain_setup() {
     let plain = ["OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf"];
-    let r = setup(&[("requirements.txt", "requests\nopenai\n")], &[]);
+    let r = setup(&[("requirements.txt", "requests\nhttpx\n")], &[]);
     assert_eq!(ids(&r), ["opentelemetry"]);
     let s = &r["setups"][0];
     assert_eq!((s["language"].as_str(), s["install"].is_null(), s["code"].is_null()), (Some("python"), true, true));
@@ -132,6 +132,51 @@ fn another_project_gets_the_plain_setup() {
     let r = setup(&[("package.json", "{not json")], &[]);
     assert_eq!(ids(&r), ["opentelemetry"]);
     assert!(r["files"][0]["problem"].as_str().unwrap().starts_with("not valid JSON"), "{r:#}");
+}
+
+/// An app that calls the OpenAI or Anthropic SDK itself, with no agent framework (ANU-96). Before, it got the plain
+/// setup, whose note said "No code change is needed": such an app makes no span, and nothing arrived. Now: the
+/// OpenInference setup of its SDK and language, as `docs-site/agent-setup.mdx` writes it.
+#[test]
+fn an_app_that_calls_a_model_sdk_gets_the_setup_of_its_sdk() {
+    let r = setup(&[("requirements.txt", "requests\nopenai>=1.0\n")], &[]);
+    assert_eq!(ids(&r), ["openai-python"]);
+    assert_eq!(r["frameworks"][0]["package"], "openai");
+    let s = &r["setups"][0];
+    assert_eq!(s["tested"], true);
+    assert_eq!(s["install"], "pip install openinference-instrumentation-openai opentelemetry-distro opentelemetry-exporter-otlp");
+    assert_eq!(
+        env(s),
+        ["OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318", "OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf", "OTEL_SERVICE_NAME=my-app", "OTEL_METRICS_EXPORTER=none", "OTEL_LOGS_EXPORTER=none"]
+    );
+    assert_eq!(s["code"], "opentelemetry-instrument python app.py");
+    assert!(!r.to_string().contains("No code change is needed"), "{r:#}");
+
+    let r = setup(&[("pyproject.toml", "[project]\nname = \"bot\"\ndependencies = [\"anthropic>=0.40\"]\n")], &[]);
+    assert_eq!(ids(&r), ["anthropic-python"]);
+    assert!(r["setups"][0]["install"].as_str().unwrap().contains("openinference-instrumentation-anthropic"));
+
+    let r = setup(&[("package.json", r#"{"dependencies": {"openai": "^7.0.0"}}"#)], &[]);
+    assert_eq!(ids(&r), ["openai-js"]);
+    let s = &r["setups"][0];
+    assert!(s["code"].as_str().unwrap().contains("openai.manuallyInstrument(OpenAI)") && s["codeLanguage"] == "js", "{s:#}");
+    assert_eq!(env(s), ["OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318"]);
+
+    let r = setup(&[("package.json", r#"{"dependencies": {"@anthropic-ai/sdk": "^1.0.0"}}"#)], &[]);
+    assert_eq!(ids(&r), ["anthropic-js"]);
+
+    // Both SDKs in one app: both setups (each traces its own calls), and no note to pick one.
+    let r = setup(&[("requirements.txt", "openai\nanthropic\n")], &[]);
+    assert_eq!(ids(&r), ["openai-python", "anthropic-python"]);
+    assert!(!r["notes"].to_string().contains("More than one framework"), "{r:#}");
+
+    // An agent framework traces its model calls itself: its setup only (a second instrumentation of the same call
+    // would store each model call twice), with a note.
+    let r = setup(&[("requirements.txt", "langchain\nlangchain-openai\nopenai\n")], &[]);
+    assert_eq!(ids(&r), ["langchain"]);
+    assert!(r["notes"].to_string().contains("openai"), "{r:#}");
+    let r = setup(&[("package.json", r#"{"dependencies": {"ai": "7.0.0", "openai": "7.0.0"}}"#)], &[]);
+    assert_eq!(ids(&r), ["vercel-ai-sdk"]);
 }
 
 /// `--url` goes into the variables and the code; `--auth keys` adds the key header; an https address adds the CA.

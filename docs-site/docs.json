@@ -83,7 +83,8 @@
           {
             "group": "Send traces",
             "pages": [
-              "guides/opentelemetry"
+              "guides/opentelemetry",
+              "guides/openai-anthropic"
             ]
           },
           {

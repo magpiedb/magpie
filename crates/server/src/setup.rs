@@ -4,8 +4,10 @@
 //! connects to anything.
 //!
 //! Every setup is copied from the docs, with what the docs say about its test: `crates/server/README.md`, "From an
-//! agent framework", and `docs/guide/opentelemetry.md`, "Point your app at Magpie". `every_setup_is_in_the_docs`
-//! checks that each is still there word for word: change a setup in the docs first (after a run of it), then here.
+//! agent framework", `docs/guide/opentelemetry.md`, "Point your app at Magpie", and for an app that calls the OpenAI
+//! or Anthropic SDK itself `docs-site/agent-setup.mdx` (ANU-96; run by `crates/server/e2e/sdk/run.mjs`).
+//! `every_setup_is_in_the_docs` checks that each is still there word for word: change a setup in the docs first
+//! (after a run of it), then here.
 
 use std::path::Path;
 
@@ -16,6 +18,7 @@ use crate::doctor::DEFAULT_URL;
 
 const README: &str = "crates/server/README.md, \"From an agent framework\"";
 const GUIDE: &str = "docs/guide/opentelemetry.md, \"Point your app at Magpie\"";
+const AGENT_SETUP: &str = "docs-site/agent-setup.mdx, \"Step 8: Add the setup\"";
 
 /// One setup of the docs.
 struct Recipe {
@@ -181,6 +184,86 @@ export const mastra = new Mastra({
     docs: Some("https://mastra.ai/docs/observability/tracing/exporters/otel"),
 };
 
+/// The environment of the zero-code Python setup (`opentelemetry-instrument`): the OTLP address, a service name, and
+/// no metrics or logs (Magpie stores traces only).
+const PY_SDK_ENV: &[(&str, &str)] = &[
+    ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318"),
+    ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
+    ("OTEL_SERVICE_NAME", "my-app"),
+    ("OTEL_METRICS_EXPORTER", "none"),
+    ("OTEL_LOGS_EXPORTER", "none"),
+];
+const PY_SDK_NOTES: &[&str] = &[
+    "No code change: `opentelemetry-instrument` starts the app and traces each call of the SDK. Put the start file of the app in place of `app.py`, and a name for the app in place of `my-app`.",
+    "The last spans are sent when the app exits normally. A killed process loses them.",
+];
+const JS_SDK_NOTES: &[&str] = &[
+    "Put the code in a new file `instrumentation.mjs` next to the app, and start the app with `node --import ./instrumentation.mjs app.js` (your start file in place of `app.js`). The code of the app does not change.",
+    "Keep the `beforeExit` line: without it, a short script ends before its spans are sent. An app in TypeScript that runs with another loader (`tsx`, `ts-node`) or a bundler was not tested.",
+];
+
+/// An app that calls the `openai` package itself (ANU-96).
+const OPENAI_PY: Recipe = Recipe {
+    id: "openai-python",
+    title: "OpenAI SDK",
+    language: "python",
+    tested: true,
+    tested_note: "Tested with this setup as it is, against a local fake of the OpenAI API, not a real model (`openai` 3.66.0, `openinference-instrumentation-openai` 0.1.79, `opentelemetry-distro` 0.67b1): the prompt is found by a word of it, with the model, the tokens and the answer.",
+    install: Some("pip install openinference-instrumentation-openai opentelemetry-distro opentelemetry-exporter-otlp"),
+    env: PY_SDK_ENV,
+    code: Some(("sh", "opentelemetry-instrument python app.py")),
+    notes: PY_SDK_NOTES,
+    source: AGENT_SETUP,
+    docs: Some("https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-openai"),
+};
+
+const ANTHROPIC_PY: Recipe = Recipe {
+    id: "anthropic-python",
+    title: "Anthropic SDK",
+    language: "python",
+    tested: true,
+    tested_note: "Tested with this setup as it is, against a local fake of the Anthropic API, not a real model (`anthropic` 2.19.0, `openinference-instrumentation-anthropic` 3.4.1, `opentelemetry-distro` 0.67b1): the prompt is found by a word of it, with the model, the tokens and the answer.",
+    install: Some("pip install openinference-instrumentation-anthropic opentelemetry-distro opentelemetry-exporter-otlp"),
+    env: PY_SDK_ENV,
+    code: Some(("sh", "opentelemetry-instrument python app.py")),
+    notes: PY_SDK_NOTES,
+    source: AGENT_SETUP,
+    docs: Some("https://github.com/Arize-ai/openinference/tree/main/python/instrumentation/openinference-instrumentation-anthropic"),
+};
+
+/// An app that calls the `openai` npm package itself. The code is the file that `e2e/sdk/run.mjs` runs.
+const OPENAI_JS: Recipe = Recipe {
+    id: "openai-js",
+    title: "OpenAI SDK",
+    language: "javascript",
+    tested: true,
+    tested_note: "Tested with this code as it is, against a local fake of the OpenAI API, not a real model (`openai` 7.72.0, `@arizeai/openinference-instrumentation-openai` 4.7.3, `@opentelemetry/sdk-node` 0.302.0), with an app that uses `import` and one that uses `require`: the prompt is found by a word of it, with the model, the tokens and the answer.",
+    install: Some("npm install @arizeai/openinference-instrumentation-openai @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto"),
+    env: &[("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")],
+    code: Some(("js", include_str!("../e2e/sdk/instrumentation-openai.mjs").trim_ascii_end())),
+    notes: JS_SDK_NOTES,
+    source: AGENT_SETUP,
+    docs: Some("https://github.com/Arize-ai/openinference/tree/main/js/packages/openinference-instrumentation-openai"),
+};
+
+const ANTHROPIC_JS: Recipe = Recipe {
+    id: "anthropic-js",
+    title: "Anthropic SDK",
+    language: "javascript",
+    tested: true,
+    tested_note: "Tested with this code as it is, against a local fake of the Anthropic API, not a real model (`@anthropic-ai/sdk` 1.19.0, `@arizeai/openinference-instrumentation-anthropic` 1.0.9, `@opentelemetry/sdk-node` 0.302.0), with an app that uses `import`: the prompt is found by a word of it, with the model, the tokens and the answer.",
+    install: Some("npm install @arizeai/openinference-instrumentation-anthropic @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-proto"),
+    env: &[("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")],
+    code: Some(("js", include_str!("../e2e/sdk/instrumentation-anthropic.mjs").trim_ascii_end())),
+    notes: JS_SDK_NOTES,
+    source: AGENT_SETUP,
+    docs: Some("https://github.com/Arize-ai/openinference/tree/main/js/packages/openinference-instrumentation-anthropic"),
+};
+
+/// The model SDKs: a setup for an app with no agent framework. With a framework of its language, the framework's
+/// setup traces the model calls already, and these are left out.
+const SDKS: [&Recipe; 4] = [&OPENAI_PY, &ANTHROPIC_PY, &OPENAI_JS, &ANTHROPIC_JS];
+
 /// Any app with an OpenTelemetry SDK: only the environment.
 const PLAIN: Recipe = Recipe {
     id: "opentelemetry",
@@ -192,13 +275,13 @@ const PLAIN: Recipe = Recipe {
     install: None,
     env: &[("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318"), ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")],
     code: None,
-    notes: &["Most OpenTelemetry SDKs read these environment variables. No code change is needed. The app needs an OpenTelemetry SDK with an OTLP exporter, or a library that sends OpenTelemetry spans."],
+    notes: &["Most OpenTelemetry SDKs read these environment variables. They are enough only for an app that makes spans already: an OpenTelemetry SDK with an OTLP exporter, and spans of its model calls (an instrumentation, or spans by hand). An app that only calls a model's SDK makes none: see the setups of the OpenAI and Anthropic SDKs in docs-site/agent-setup.mdx."],
     source: GUIDE,
     docs: Some("https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/"),
 };
 
-/// Every setup, in the order of the README.
-const RECIPES: [&Recipe; 6] = [&OPENAI_AGENTS, &VERCEL_AI, &LANGCHAIN, &LLAMAINDEX, &MASTRA, &PLAIN];
+/// Every setup, in the order of the README, then the model SDKs.
+const RECIPES: [&Recipe; 10] = [&OPENAI_AGENTS, &VERCEL_AI, &LANGCHAIN, &LLAMAINDEX, &MASTRA, &PLAIN, &OPENAI_PY, &ANTHROPIC_PY, &OPENAI_JS, &ANTHROPIC_JS];
 
 /// With `--auth keys`: the key in a header. With an https address: the CA of the server's certificate.
 const KEY_ENV: (&str, &str) = ("OTEL_EXPORTER_OTLP_HEADERS", "authorization=Bearer%20mgp_...");
@@ -336,6 +419,8 @@ fn python_framework(name: &str) -> Option<&'static Recipe> {
         n if n.starts_with("langchain-") || n.starts_with("langgraph-") => Some(&LANGCHAIN),
         "llama-index" => Some(&LLAMAINDEX),
         n if n.starts_with("llama-index-") => Some(&LLAMAINDEX),
+        "openai" => Some(&OPENAI_PY),
+        "anthropic" => Some(&ANTHROPIC_PY),
         _ => None,
     }
 }
@@ -345,6 +430,8 @@ fn node_framework(name: &str) -> Option<&'static Recipe> {
     match name {
         "ai" => Some(&VERCEL_AI),
         n if n.starts_with("@mastra/") => Some(&MASTRA),
+        "openai" => Some(&OPENAI_JS),
+        "@anthropic-ai/sdk" => Some(&ANTHROPIC_JS),
         _ => None,
     }
 }
@@ -404,8 +491,20 @@ pub fn run(o: &Options) -> Result<Report, String> {
     look("Cargo.toml", "rust", |_| Ok(Vec::new()), |_| None);
 
     let mut setups = Vec::new();
+    let is_sdk = |id: &str| SDKS.iter().any(|r| r.id == id);
     for r in RECIPES {
-        if frameworks.iter().any(|f| f.framework == r.id) {
+        if frameworks.iter().any(|f| f.framework == r.id) && !is_sdk(r.id) {
+            setups.push(setup(r, r.language, o));
+        }
+    }
+    // A model SDK (ANU-96): its setup when the language has no agent framework; else a note.
+    let mut covered = Vec::new();
+    let framed: Vec<&str> = setups.iter().map(|s| s.language).collect();
+    for r in SDKS {
+        let Some(f) = frameworks.iter().find(|f| f.framework == r.id) else { continue };
+        if framed.contains(&r.language) {
+            covered.push(f.package.clone());
+        } else {
             setups.push(setup(r, r.language, o));
         }
     }
@@ -429,7 +528,10 @@ pub fn run(o: &Options) -> Result<Report, String> {
     if files.is_empty() {
         notes.push(format!("No package.json, pyproject.toml, requirements.txt or Cargo.toml in {}: the plain OpenTelemetry setup. Only this folder is read, not its sub-folders: give --dir the folder of the app.", dir.display()));
     }
-    if setups.iter().filter(|s| s.id != PLAIN.id).count() > 1 {
+    if !covered.is_empty() {
+        notes.push(format!("{} found too: the setup of the agent framework traces its model calls already. Do not add a setup of the SDK as well.", covered.join(", ")));
+    }
+    if setups.iter().filter(|s| s.id != PLAIN.id && !is_sdk(s.id)).count() > 1 {
         notes.push("More than one framework was found: use the setup of the one that runs your agents.".into());
     }
     if o.keys {
@@ -543,21 +645,29 @@ mod tests {
     fn every_setup_is_in_the_docs() {
         let readme = include_str!("../README.md");
         let guide = include_str!("../../../docs/guide/opentelemetry.md");
+        // The page of the docs site has its code blocks in lists and tabs too: compared with no indent.
+        let flat = |t: &str| t.lines().map(str::trim_start).collect::<Vec<_>>().join("\n");
+        let agent_setup = flat(include_str!("../../../docs-site/agent-setup.mdx"));
         // The two facts of the plain setup's note.
         assert!(guide.contains("OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 .otel/bin/python agent.py"));
         assert!(guide.contains("The OpenTelemetry JS exporters (protobuf, JSON and gRPC) are tested this way, with a key and TLS (`crates/server/e2e/`)."));
         for r in RECIPES {
-            let doc = if r.source == README { readme } else { guide };
-            let mut parts: Vec<String> = if r.source == README { vec![r.tested_note.to_owned()] } else { Vec::new() };
+            let doc = match r.source {
+                README => readme,
+                AGENT_SETUP => &agent_setup,
+                _ => guide,
+            };
+            let mut parts: Vec<String> = if r.source != GUIDE { vec![r.tested_note.to_owned()] } else { Vec::new() };
             parts.extend(r.install.map(str::to_owned));
             parts.extend(r.code.map(|(_, c)| c.to_owned()));
             if !r.env.is_empty() {
                 parts.push(r.env.iter().map(|(n, v)| assign(n, v)).collect::<Vec<_>>().join(" "));
             }
-            if let Some(d) = r.docs.filter(|_| r.source == README) {
+            if let Some(d) = r.docs.filter(|_| r.source != GUIDE) {
                 parts.push(d.to_owned());
             }
             for p in parts {
+                let p = if r.source == AGENT_SETUP { flat(&p) } else { p };
                 assert!(doc.contains(&p), "{}: not in {}: {p}", r.id, r.source);
             }
         }
