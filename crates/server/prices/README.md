@@ -25,9 +25,29 @@ The JSON of `magpiedb::Prices` (`crates/core/src/prices.rs` has every rule and a
 | a list with `from` | prices that change on a day (UTC): the span's start time picks the price |
 | `source`, `checked` | the page the price was read on, and the day it was read (`YYYY-MM-DD`) |
 
-A model name matches the name of the table, or the same name with a date or version at the end, a cloud prefix or
-a path (`claude-sonnet-4-5-20250929`, `us.anthropic.claude-sonnet-4-5-20250929-v1:0`, `claude-sonnet-4-5@20250929`,
-`openai/gpt-6.2-sol`): `Prices::find`. Never a part of a name: `gpt-6.2-sol-mini` is not `gpt-6.2-sol`.
+A model name matches the name of the table in any case, or the same name in the form of a gateway or a cloud:
+with a date or version at the end (`-20250929`, `-2024-08-06`, `-v1:0`, `@20250929`, `-001`), a path or a
+provider prefix (`openai/`, LiteLLM's `bedrock/converse/`, a Bedrock ARN, a Vertex AI path), a Bedrock region and
+vendor (`us.anthropic.`), a version with a dot (OpenRouter's `anthropic/claude-sonnet-4.5`), and the OpenRouter
+variants that keep the base price (`:exacto`, `:online`): `Prices::find`, every form with a test. Never a part of a
+name (`gpt-6.2-sol-mini` is not `gpt-6.2-sol`), never a fine-tuned model (`ft:...`), never an OpenRouter variant
+with its own price (`:free`, `:batch`, `:thinking`) or another tier (`:nitro`, `:floor`).
+
+## The models
+
+Every text model that a chat or responses app calls, from the three pages (read 2026-12-10):
+
+| Provider | Models | Source |
+|---|---|---|
+| Anthropic (21) | `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2`, `claude-haiku-4-5`, `claude-haiku-5-5`, `claude-mythos-5`, `claude-mythos-5-1`, `claude-mythos-5-2`, `claude-opus-4`, `claude-opus-4-1`, `claude-opus-4-5`, `claude-opus-4-6`, `claude-opus-4-7`, `claude-opus-4-8`, `claude-opus-5`, `claude-opus-5-5`, `claude-sonnet-4`, `claude-sonnet-4-5`, `claude-sonnet-4-6`, `claude-sonnet-5`, `claude-sonnet-5-5` | [platform.claude.com/docs/en/about-claude/pricing](https://platform.claude.com/docs/en/about-claude/pricing) |
+| OpenAI (32) | `chat-latest`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4o`, `gpt-4o-mini`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-pro`, `gpt-5-search-api`, `gpt-5.1`, `gpt-5.2`, `gpt-5.2-pro`, `gpt-5.3-codex`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5.4-pro`, `gpt-5.5`, `gpt-5.5-pro`, `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-6-astra`, `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `o3`, `o3-pro` | [developers.openai.com/api/docs/pricing](https://developers.openai.com/api/docs/pricing) |
+| Google (12) | `gemini-2.5-flash-lite`, `gemini-3-flash-preview`, `gemini-3.1-flash-lite`, `gemini-3.1-pro-preview`, `gemini-3.1-pro-preview-customtools`, `gemini-3.5-flash-lite`, `gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon` | [ai.google.dev/gemini-api/docs/pricing](https://ai.google.dev/gemini-api/docs/pricing) |
+
+Left out on purpose: audio, realtime, image, video, speech, transcription and embedding models (their tokens have
+other prices that a span does not tell apart), models behind special access (`gpt-6-cyber`, `-healthcare`, `-law`,
+Rosalind), Gemini Robotics and Decision models, Gemma (no paid price on the page), and older models that are not on
+the pages any more. A new model on a page: add it, and add its name and its neighbours to the test
+`pricing.rs` `the_models_of_the_source_pages_and_their_neighbours` (a new name must not take an old name's price).
 
 What the table holds: the list price of each provider's own API, standard tier, global endpoint. Not batch, flex,
 fast or regional prices, not a contract price. Anthropic `cacheWrite` is the 5-minute cache write; OpenAI

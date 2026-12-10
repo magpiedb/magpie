@@ -93,7 +93,15 @@ In 0.1.0 no price table comes with the server: a cost is computed only with `--p
 
 Not in 0.1.0, it comes with the next release: this section. In 0.1.0 use `--prices <file>` with the exact model names of your spans.
 
-The server has a price table in the box: the list prices of the Claude, OpenAI and Gemini models on the providers' own price pages, each with its link and the day it was read ([`crates/server/prices/default.json`](https://github.com/magpiedb/magpie/blob/main/crates/server/prices/default.json)). A server with no flag computes the cost of those models.
+The server has a price table in the box ([`crates/server/prices/default.json`](https://github.com/magpiedb/magpie/blob/main/crates/server/prices/default.json)): the list price of each text model below, from the provider's own price page, read on 2026-12-10. A server with no flag computes the cost of these 65 models:
+
+| provider | models | prices from |
+|---|---|---|
+| Anthropic (21) | `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2`, `claude-haiku-4-5`, `claude-haiku-5-5`, `claude-mythos-5`, `claude-mythos-5-1`, `claude-mythos-5-2`, `claude-opus-4`, `claude-opus-4-1`, `claude-opus-4-5`, `claude-opus-4-6`, `claude-opus-4-7`, `claude-opus-4-8`, `claude-opus-5`, `claude-opus-5-5`, `claude-sonnet-4`, `claude-sonnet-4-5`, `claude-sonnet-4-6`, `claude-sonnet-5`, `claude-sonnet-5-5` | [platform.claude.com/docs/en/about-claude/pricing](https://platform.claude.com/docs/en/about-claude/pricing) |
+| OpenAI (32) | `chat-latest`, `gpt-4.1`, `gpt-4.1-mini`, `gpt-4o`, `gpt-4o-mini`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-5-pro`, `gpt-5-search-api`, `gpt-5.1`, `gpt-5.2`, `gpt-5.2-pro`, `gpt-5.3-codex`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5.4-pro`, `gpt-5.5`, `gpt-5.5-pro`, `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-6-astra`, `gpt-6-luna`, `gpt-6-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6.2-astra`, `gpt-6.2-sol`, `o3`, `o3-pro` | [developers.openai.com/api/docs/pricing](https://developers.openai.com/api/docs/pricing) |
+| Google (12) | `gemini-2.5-flash-lite`, `gemini-3-flash-preview`, `gemini-3.1-flash-lite`, `gemini-3.1-pro-preview`, `gemini-3.1-pro-preview-customtools`, `gemini-3.5-flash-lite`, `gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `gemini-4-neon` | [ai.google.dev/gemini-api/docs/pricing](https://ai.google.dev/gemini-api/docs/pricing) |
+
+Not in the table: models of other providers, fine-tuned models (`ft:...`), audio, image, video, speech, transcription and embedding models, and the models that need special access (for example `gpt-6-cyber` and the `-healthcare` and `-law` models). Give them a price in your `--prices` file.
 
 | flag | effect |
 |---|---|
@@ -103,7 +111,17 @@ The server has a price table in the box: the list prices of the Claude, OpenAI a
 
 The server reads the `--prices` file again within 2 seconds of a change, with no restart. A file that cannot be read or is not a price table is logged once, and the prices from before stay in use. A new price changes new spans only: a cost is computed once, when the span is written.
 
-A model name finds its price when it is the name in the table, or the same name with a date or version at the end, a cloud prefix or a path: `claude-sonnet-4-5-20250929`, `us.anthropic.claude-sonnet-4-5-20250929-v1:0`, `claude-sonnet-4-5@20250929`, `openai/gpt-6.2-sol`. Never a part of a name: `gpt-6.2-sol-mini` is not `gpt-6.2-sol`. Put a dated model with its own price in the file under its full name: the exact name wins.
+A model name finds its price when it is the name in the table (in any case), or the same name in the form of a gateway or a cloud:
+
+| sent by | example | price of |
+|---|---|---|
+| the provider's API, with a date or version | `claude-sonnet-4-5-20250929`, `gpt-4o-2024-08-06` | `claude-sonnet-4-5`, `gpt-4o` |
+| Amazon Bedrock (an ID, a profile, an ARN) | `us.anthropic.claude-sonnet-4-5-20250929-v1:0`, `arn:aws:bedrock:...:inference-profile/global.anthropic.claude-sonnet-4-5-v1:0` | `claude-sonnet-4-5` |
+| Vertex AI | `claude-sonnet-4-5@20250929`, `gemini-3.6-flash-001`, `publishers/google/models/gemini-3.6-flash` | `claude-sonnet-4-5`, `gemini-3.6-flash` |
+| OpenRouter | `anthropic/claude-sonnet-4.5`, `openai/gpt-5.4:exacto` | `claude-sonnet-4-5`, `gpt-5.4` |
+| LiteLLM | `anthropic/claude-sonnet-4-5-20250929`, `bedrock/converse/us.anthropic.claude-sonnet-4-5-20250929-v1:0`, `vertex_ai/gemini-3.6-flash`, `gemini/gemini-3-flash-preview` | the same names without the prefix |
+
+Never a part of a name: `gpt-5.4-mini` has its own price, and `gpt-6.2-sol-mini` (not in the table) does not get the price of `gpt-6.2-sol`. No price, on purpose: a fine-tuned model (`ft:...`); the OpenRouter variants `:free`, `:batch` and `:thinking` (entries with their own price) and `:nitro` and `:floor` (they can be billed at another tier); an alias with no version (`claude-sonnet-latest`, `gemini-flash-latest`); an Azure OpenAI deployment name (you choose it, so give it a price in your file). Put a dated model with its own price in the file under its full name: the exact name wins.
 
 Spans with tokens and no price are counted by model name. Once a minute the server logs one line:
 
@@ -149,7 +167,7 @@ A tool call or a paid API (search, maps, another model provider) can send its ow
 | attribute | on which spans |
 |---|---|
 | `magpie.cost` | Any span. US dollars, a number or a text of a number from 0 to 1.8e10. |
-| `gen_ai.usage.cost`, `llm.cost.total` | Tool calls (`tool_call`) and retrievals (`retrieval`), and model calls (the mapping table). |
+| `gen_ai.usage.cost`, `llm.cost.total` | Tool calls (`tool_call`), retrievals (`retrieval`, and OpenInference `RETRIEVER` and `RERANKER` spans: `retriever`, `reranker`), and model calls (the mapping table). |
 
 An agent or workflow span that sends `gen_ai.usage.cost` repeats the sum of the calls under it: that value is not taken, so a trace does not count it twice. Use `magpie.cost` only for the span's own cost. The attribute that is taken leaves the attributes, as for a model call.
 

@@ -71,7 +71,26 @@ struct Period {
 
 /// A price table (prices.rs). Read it from JSON: `serde_json::from_str::<Prices>(text)`.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Prices(Arc<HashMap<String, Vec<Period>>>);
+pub struct Prices(Arc<HashMap<String, Vec<Period>>>, Arc<HashMap<String, String>>);
+
+impl Prices {
+    /// The table, and its names in lower case for `find` (a name in capitals in a file is found in any case).
+    /// Two names that differ only in case: the one in lower case, else the first in byte order, is the one that
+    /// `find` gives for a third way of writing it; the exact name always finds itself.
+    fn new(models: HashMap<String, Vec<Period>>) -> Prices {
+        let mut lower: HashMap<String, String> = HashMap::with_capacity(models.len());
+        for k in models.keys() {
+            let l = k.to_ascii_lowercase();
+            match lower.get(&l) {
+                Some(old) if *old == l || (*k != l && old < k) => {}
+                _ => {
+                    lower.insert(l, k.clone());
+                }
+            }
+        }
+        Prices(Arc::new(models), Arc::new(lower))
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -236,7 +255,7 @@ impl<'de> Deserialize<'de> for Prices {
             let p = periods(&model, entries.0).map_err(serde::de::Error::custom)?;
             models.insert(model, p);
         }
-        Ok(Prices(Arc::new(models)))
+        Ok(Prices::new(models))
     }
 }
 
@@ -263,30 +282,45 @@ impl Prices {
         self.0.is_empty()
     }
 
-    /// This table with the models of `over` added; a model in both has the prices of `over`.
+    /// This table with the models of `over` added; a model in both has the prices of `over`. A name of `over` in
+    /// another case (`GPT-X` over `gpt-x`) is the same model: it takes the place of the name of this table.
     pub fn with(&self, over: &Prices) -> Prices {
         let mut m = (*self.0).clone();
+        m.retain(|k, _| !over.1.contains_key(&k.to_ascii_lowercase()));
         m.extend(over.0.iter().map(|(k, v)| (k.clone(), v.clone())));
-        Prices(Arc::new(m))
+        Prices::new(m)
     }
 
     /// The name in the table of a model as a span names it: the exact name if the table has it, else the first
-    /// of these forms that the table has (each step from the one before, lower case):
-    /// - the part after the last `/` (`openai/gpt-x`, `models/gemini-x`);
+    /// of these forms that the table has (each step from the one before; the table's names and the name are
+    /// compared in lower case):
+    /// - without the OpenRouter routing variants that keep the base price, `:exacto` and `:online` (not `:nitro`
+    ///   or `:floor`, which can be billed at another tier, nor `:free`, `:batch`, `:thinking`, entries with their
+    ///   own price);
+    /// - the part after the last `/` (`openai/gpt-x`, `models/gemini-x`, LiteLLM's `bedrock/converse/...`, a
+    ///   Bedrock ARN, a Vertex AI path);
     /// - without a cloud region and vendor in front (`us.anthropic.claude-x`, `global.anthropic.claude-x`);
+    /// - with `-` for `.` (OpenRouter's `anthropic/claude-sonnet-4.5` is `claude-sonnet-4-5`);
     /// - without a version or date at the end: `:0`, `-v1`, `@20250929` or `@latest` (Vertex), `-2025-04-14`,
-    ///   `-20250929`, `-latest`.
+    ///   `-20250929`, `-latest`, `-001` (a stable version of Vertex AI).
     ///
-    /// Never a part of a name: `gpt-x-mini` is not `gpt-x`. A dated name whose price differs from its family's
-    /// is in the table under its own name, and the exact name wins.
+    /// Never a part of a name: `gpt-x-mini` is not `gpt-x`. Never a fine-tuned model (`ft:...`): its price is
+    /// not its base model's. A dated name whose price differs from its family's is in the table under its own
+    /// name, and the exact name wins.
     pub fn find(&self, model: &str) -> Option<&str> {
         if let Some((k, _)) = self.0.get_key_value(model) {
             return Some(k);
         }
         let mut m = model.trim().to_ascii_lowercase();
-        let look = |m: &str| self.0.get_key_value(m).map(|(k, _)| k.as_str());
+        let look = |m: &str| self.1.get(m).map(String::as_str);
         if let Some(k) = look(&m) {
             return Some(k);
+        }
+        if m.starts_with("ft:") {
+            return None;
+        }
+        while let Some(head) = m.strip_suffix(":exacto").or_else(|| m.strip_suffix(":online")) {
+            m = head.to_string();
         }
         if let Some(i) = m.rfind('/') {
             m = m[i + 1..].to_string();
@@ -305,6 +339,11 @@ impl Prices {
         loop {
             if let Some(k) = look(&m) {
                 return Some(k);
+            }
+            if m.contains('.') {
+                if let Some(k) = look(&m.replace('.', "-")) {
+                    return Some(k);
+                }
             }
             let cut = strip_version(&m)?;
             m.truncate(cut);
@@ -384,6 +423,10 @@ fn strip_version(m: &str) -> Option<usize> {
     }
     // -v1, -v2
     if tail.strip_prefix('v').is_some_and(digits) {
+        return Some(head.len());
+    }
+    // -001: a stable version of a Gemini model on Vertex AI
+    if tail.len() == 3 && digits(tail) {
         return Some(head.len());
     }
     // -20250929
@@ -557,6 +600,63 @@ mod tests {
         let over: Prices = serde_json::from_str(r#"{"perMillionTokens": {"gpt-y": {"input": 9, "output": 9}, "new": {"input": 1, "output": 1}}}"#).unwrap();
         let both = t.with(&over);
         assert_eq!((both.len(), both.0["gpt-y"][0].base.input), (6, 9_000_000));
+    }
+
+    #[test]
+    fn names_that_gateways_send() {
+        let t: Prices = serde_json::from_str(
+            r#"{"perMillionTokens": {
+                "claude-sonnet-x-5": {"input": 3, "output": 15},
+                "gpt-y": {"input": 1, "output": 2},
+                "gemini-z": {"input": 1, "output": 2},
+                "My-Model": {"input": 1, "output": 2}
+            }}"#,
+        )
+        .unwrap();
+        for (name, want) in [
+            // OpenRouter writes a version with a dot (https://openrouter.ai/docs/guides/routing/model-variants/overview).
+            ("anthropic/claude-sonnet-x.5", Some("claude-sonnet-x-5")),
+            ("openrouter/anthropic/claude-sonnet-x.5", Some("claude-sonnet-x-5")),
+            // Its routing variants keep the base price (`:exacto`, `:online`); `:nitro` and `:floor` can be billed at
+            // another tier, and `:free`, `:batch`, `:thinking` are entries with their own price: no price.
+            ("openai/gpt-y:exacto", Some("gpt-y")),
+            ("openai/gpt-y:online", Some("gpt-y")),
+            ("openai/gpt-y:online:exacto", Some("gpt-y")),
+            ("openai/gpt-y:nitro", None),
+            ("openai/gpt-y:floor", None),
+            ("openai/gpt-y:exacto:nitro", None),
+            ("openai/gpt-y:free", None),
+            ("openai/gpt-y:batch", None),
+            ("openai/gpt-y:thinking", None),
+            // Vertex AI and LiteLLM: a stable version `-001`, a path.
+            ("gemini-z-001", Some("gemini-z")),
+            ("vertex_ai/gemini-z-002", Some("gemini-z")),
+            ("projects/p/locations/global/publishers/google/models/gemini-z-001", Some("gemini-z")),
+            ("gemini/gemini-z", Some("gemini-z")),
+            ("bedrock/converse/us.anthropic.claude-sonnet-x-5-20250929-v1:0", Some("claude-sonnet-x-5")),
+            ("arn:aws:bedrock:us-east-1:123456789012:inference-profile/global.anthropic.claude-sonnet-x-5-v1:0", Some("claude-sonnet-x-5")),
+            // A fine-tuned model has its own price: never its base model's.
+            ("ft:gpt-y-2025-04-14:my-org:custom:9abc", None),
+            ("ft:gpt-y:my-org::1234", None),
+            // A key with capital letters, and a name in any case.
+            ("my-model-20250929", Some("My-Model")),
+            ("MY-MODEL", Some("My-Model")),
+            ("openrouter/vendor/my-model:exacto", Some("My-Model")),
+            // Never a part of a name, with dots or not.
+            ("gpt-y.1", None),
+            ("claude-sonnet-x.5-mini", None),
+            ("gemini-z-0001", None),
+            ("gemini-z-01", None),
+        ] {
+            assert_eq!(t.find(name), want, "{name}");
+        }
+        // A file key in another case takes the place of the table's: one model, the file's price.
+        let over: Prices = serde_json::from_str(r#"{"perMillionTokens": {"GPT-Y": {"input": 9, "output": 9}}}"#).unwrap();
+        let both = t.with(&over);
+        assert_eq!((both.len(), both.find("gpt-y"), both.find("gpt-y-2026-01-01")), (4, Some("GPT-Y"), Some("GPT-Y")));
+        // Two keys of one file in two cases: the exact one wins, the lower-case one for another case.
+        let two: Prices = serde_json::from_str(r#"{"perMillionTokens": {"Ab-C": {"input": 1, "output": 1}, "ab-c": {"input": 2, "output": 2}}}"#).unwrap();
+        assert_eq!((two.find("Ab-C"), two.find("ab-c"), two.find("AB-C-001")), (Some("Ab-C"), Some("ab-c"), Some("ab-c")));
     }
 
     #[test]

@@ -35,7 +35,7 @@ fn open(dir: &Path) -> Store {
 }
 
 /// A made-up price table, in dollars per million tokens.
-const PRICES: &str = r#"{"perMillionTokens": {"model-0": {"input": 3, "output": 15, "cacheRead": 0.3}, "gpt-4o": {"input": 3, "output": 15}}}"#;
+const PRICES: &str = r#"{"perMillionTokens": {"model-0": {"input": 3, "output": 15, "cacheRead": 0.3}, "made-up-chat": {"input": 3, "output": 15}}}"#;
 
 /// A store that computes the cost of a span with tokens and no cost, as a server with `--prices` does.
 fn open_priced(dir: &Path) -> Store {
@@ -461,9 +461,9 @@ fn agent_run_line(trace: u8, at_ms: u64) -> String {
     let i = |k: &str, v: i64| json!({"key": k, "value": {"intValue": v.to_string()}});
     let msg = |role: &str, text: &str| json!([{"role": role, "parts": [{"type": "text", "content": text}]}]).to_string();
     let chat = |id: u8, at: u64, prompt: &str, answer: &str| {
-        json!({"traceId": hex(trace, 16), "spanId": hex(id, 8), "parentSpanId": hex(1, 8), "name": "chat gpt-4o", "kind": 3,
+        json!({"traceId": hex(trace, 16), "spanId": hex(id, 8), "parentSpanId": hex(1, 8), "name": "chat made-up-chat", "kind": 3,
             "startTimeUnixNano": ns(at), "endTimeUnixNano": ns(at + 100),
-            "attributes": [s("gen_ai.operation.name", "chat"), s("gen_ai.request.model", "gpt-4o"), i("gen_ai.usage.input_tokens", 100), i("gen_ai.usage.output_tokens", 20),
+            "attributes": [s("gen_ai.operation.name", "chat"), s("gen_ai.request.model", "made-up-chat"), i("gen_ai.usage.input_tokens", 100), i("gen_ai.usage.output_tokens", 20),
                 s("gen_ai.input.messages", &msg("user", prompt)), s("gen_ai.output.messages", &msg("assistant", answer)), json!({"key": "temperature", "value": {"doubleValue": 0.2}}),
                 i("gen_ai.usage.cache_read.input_tokens", 40), i("gen_ai.usage.reasoning.output_tokens", 5), json!({"key": "gen_ai.response.time_to_first_chunk", "value": {"doubleValue": 0.05}})]})
     };
@@ -490,7 +490,8 @@ async fn an_otlp_file_gives_the_spans_of_live_ingest() {
     // Requests at different times, in a file in no time order, and the example of the OpenTelemetry project.
     let lines = [agent_run_line(0x33, 7 * 86_400_000), otel_example(), agent_run_line(0x11, 0), agent_run_line(0x22, 3_600_000)];
 
-    // Live: each request to POST /v1/traces. Both stores have the price table of a server with `--prices`.
+    // Live: each request to POST /v1/traces. Both stores have the price table of a server with `--prices` (a made-up
+    // model: a model of the table in the box would get its price from the server first, pricing.rs).
     let live = Arc::new(open_priced(&work.join("live")));
     let app = Server::new(live.clone(), 16 << 20).http();
     for line in &lines {

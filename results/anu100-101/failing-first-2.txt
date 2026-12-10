@@ -1,0 +1,74 @@
+# The new tests of the follow-up of ANU-101 on the code of 2774cfb8 (before the fix; the tests only were added)
+# commands: cargo test --release -p magpiedb --lib prices:: -- --test-threads=2
+#           cargo test --release -p magpie-server --lib pricing:: -- --test-threads=2
+# 2026-12-10, macOS, this worktree.
+
+## anu-b1-core.log
+    Finished `release` profile [optimized] target(s) in 1m 19s
+     Running unittests src/lib.rs (target/release/deps/magpiedb-72d4641add180dc1)
+
+running 6 tests
+test prices::tests::cost_from_the_table ... ok
+test prices::tests::days ... ok
+test prices::tests::a_bad_table_is_refused ... ok
+test prices::tests::names_of_a_model_that_find_takes ... ok
+test prices::tests::prices_on_a_date_and_above_a_count ... ok
+test prices::tests::names_that_gateways_send ... FAILED
+
+failures:
+
+---- prices::tests::names_that_gateways_send stdout ----
+
+thread 'prices::tests::names_that_gateways_send' (5568562) panicked at crates/core/src/prices.rs:608:13:
+assertion `left == right` failed: anthropic/claude-sonnet-x.5
+  left: None
+ right: Some("claude-sonnet-x-5")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    prices::tests::names_that_gateways_send
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 136 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p magpiedb --lib`
+EXIT 101
+
+## anu-b1-server.log
+    Finished `release` profile [optimized] target(s) in 2m 19s
+     Running unittests src/lib.rs (target/release/deps/magpie_server-afbe34f48d85a69e)
+
+running 6 tests
+test pricing::tests::a_dated_or_cloud_name_gets_its_family_price ... ok
+test pricing::tests::a_file_over_the_box_is_read_again_when_it_changes ... ok
+test pricing::tests::a_span_that_is_not_a_model_call_takes_its_own_cost ... FAILED
+test pricing::tests::the_models_of_the_source_pages_and_their_neighbours ... FAILED
+test pricing::tests::the_table_in_the_box_reads_and_each_price_has_a_source_and_a_day ... ok
+test pricing::tests::many_names_are_counted_with_bounded_memory ... ok
+
+failures:
+
+---- pricing::tests::a_span_that_is_not_a_model_call_takes_its_own_cost stdout ----
+
+thread 'pricing::tests::a_span_that_is_not_a_model_call_takes_its_own_cost' (5584054) panicked at crates/server/src/pricing.rs:406:9:
+assertion `left == right` failed
+  left: (None, Object {"llm.cost.total": Number(0.003)})
+ right: (Some(0.003), Object {})
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- pricing::tests::the_models_of_the_source_pages_and_their_neighbours stdout ----
+
+thread 'pricing::tests::the_models_of_the_source_pages_and_their_neighbours' (5584057) panicked at crates/server/src/pricing.rs:319:13:
+assertion `left == right` failed: gpt-6-sol
+  left: None
+ right: Some("gpt-6-sol")
+
+
+failures:
+    pricing::tests::a_span_that_is_not_a_model_call_takes_its_own_cost
+    pricing::tests::the_models_of_the_source_pages_and_their_neighbours
+
+test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 78 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p magpie-server --lib`
+EXIT 101

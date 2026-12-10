@@ -37,7 +37,7 @@ pub const OWN_COST: &str = "magpie.cost";
 /// kinds too. Not on an agent, workflow or other span around model calls: those report the sum of the calls under
 /// them, and a sum per trace would count it twice.
 const COST_KEYS: &[&str] = &["gen_ai.usage.cost", "llm.cost.total"];
-const LEAF_KINDS: &[&str] = &["tool_call", "retrieval"];
+const LEAF_KINDS: &[&str] = &["tool_call", "retrieval", "retriever", "reranker"];
 /// The largest cost of a span (as `genai.rs` and the store).
 const MAX_COST: f64 = 1.8e10;
 
@@ -244,6 +244,93 @@ mod tests {
         }
     }
 
+    /// Every text model of the three source pages (read 2026-12-10) has a price, with the names that apps and
+    /// gateways send; a name that is another model never gets its neighbour's price.
+    #[test]
+    fn the_models_of_the_source_pages_and_their_neighbours() {
+        let t = builtin();
+        for (name, want) in [
+            ("gpt-6-sol", Some("gpt-6-sol")),
+            ("gpt-5.6-sol", Some("gpt-5.6-sol")),
+            ("gpt-5.6-terra", Some("gpt-5.6-terra")),
+            ("gpt-5.6-luna", Some("gpt-5.6-luna")),
+            ("gpt-5.5", Some("gpt-5.5")),
+            ("gpt-5.5-pro", Some("gpt-5.5-pro")),
+            ("gpt-5.4", Some("gpt-5.4")),
+            ("gpt-5.4-2026-03-05", Some("gpt-5.4")),
+            ("gpt-5.4-pro", Some("gpt-5.4-pro")),
+            ("gpt-5.4-mini", Some("gpt-5.4-mini")),
+            ("gpt-5.4-mini-2026-03-17", Some("gpt-5.4-mini")),
+            ("gpt-5.4-nano", Some("gpt-5.4-nano")),
+            ("gpt-5.2", Some("gpt-5.2")),
+            ("gpt-5.2-pro", Some("gpt-5.2-pro")),
+            ("gpt-5.1", Some("gpt-5.1")),
+            ("gpt-5", Some("gpt-5")),
+            ("gpt-5-2025-08-07", Some("gpt-5")),
+            ("gpt-5-mini", Some("gpt-5-mini")),
+            ("gpt-5-mini-2025-08-07", Some("gpt-5-mini")),
+            ("gpt-5-nano", Some("gpt-5-nano")),
+            ("gpt-5-pro", Some("gpt-5-pro")),
+            ("gpt-4.1", Some("gpt-4.1")),
+            ("gpt-4.1-2025-04-14", Some("gpt-4.1")),
+            ("gpt-4.1-mini", Some("gpt-4.1-mini")),
+            ("gpt-4o", Some("gpt-4o")),
+            ("gpt-4o-2024-08-06", Some("gpt-4o")),
+            ("gpt-4o-mini", Some("gpt-4o-mini")),
+            ("o3", Some("o3")),
+            ("o3-2025-04-16", Some("o3")),
+            ("o3-pro", Some("o3-pro")),
+            ("chat-latest", Some("chat-latest")),
+            ("gpt-5.3-codex", Some("gpt-5.3-codex")),
+            ("gpt-5-search-api", Some("gpt-5-search-api")),
+            ("openai/gpt-5.4:exacto", Some("gpt-5.4")),
+            ("gemini-3-flash-preview", Some("gemini-3-flash-preview")),
+            ("google/gemini-3-flash-preview", Some("gemini-3-flash-preview")),
+            ("gemini-3.6-flash-001", Some("gemini-3.6-flash")),
+            ("gemini-3.1-pro-preview-customtools", Some("gemini-3.1-pro-preview-customtools")),
+            ("anthropic/claude-sonnet-4.5", Some("claude-sonnet-4-5")),
+            ("anthropic/claude-opus-4.1", Some("claude-opus-4-1")),
+            ("anthropic/claude-haiku-5.5", Some("claude-haiku-5-5")),
+            // Neighbours that are other models (or not on the pages): no price, never the price of a name above.
+            ("gpt-6.2-sol-mini", None),
+            ("gpt-6-sol-mini", None),
+            ("gpt-5.4-micro", None),
+            ("gpt-4.1-nano", None),
+            ("gpt-4o-mini-tts", None),
+            ("gpt-4o-transcribe", None),
+            ("gpt-4o-mini-transcribe", None),
+            ("gpt-realtime", None),
+            ("o3-mini", None),
+            ("o4-mini", None),
+            ("gpt-5-codex", None),
+            ("gpt-5-chat-latest", None),
+            ("gpt-6-cyber", None),
+            ("gpt-6.2-astra-healthcare", None),
+            ("ft:gpt-4.1-2025-04-14:my-org::abc123", None),
+            ("gemini-3-flash", None),
+            ("gemini-3.1-flash-lite-preview", None),
+            ("gemini-3.8-flash-tts", None),
+            ("gemini-3.8-flash-lite", None),
+            ("gemini-4-argon-cyber-permissive", None),
+            ("gemini-flash-latest", None),
+            ("claude-sonnet-latest", None),
+            ("anthropic/claude-3.5-sonnet", None),
+        ] {
+            assert_eq!(t.find(name), want, "{name}");
+        }
+        // Prices of the page (per million: input, output, cached input; long context above 272K input tokens).
+        let cost = |model: &str, input: u64, output: u64| {
+            let mut s = [call(model, input, output)];
+            Book::open(None, true).unwrap().settle(&mut s);
+            (s[0].input_cost, s[0].output_cost)
+        };
+        assert_eq!(cost("gpt-6-sol", 100_000, 100_000), (Some(0.2), Some(1.0)));
+        assert_eq!(cost("gpt-6-sol", 1_000_000, 100_000), (Some(4.0), Some(1.5)), "above 272K input tokens: the long-context price");
+        assert_eq!(cost("gpt-5.4-mini", 1_000_000, 1_000_000), (Some(0.75), Some(4.5)));
+        assert_eq!(cost("gpt-5.5", 300_000, 1_000_000), (Some(3.0), Some(45.0)));
+        assert_eq!(cost("gemini-3-flash-preview", 1_000_000, 1_000_000), (Some(0.5), Some(3.0)));
+    }
+
     #[test]
     fn a_dated_or_cloud_name_gets_its_family_price() {
         let b = Book::open(None, true).unwrap();
@@ -316,6 +403,10 @@ mod tests {
         // A tool's own cost, in either convention: taken, and out of the attributes.
         assert_eq!(span("tool_call", json!({"gen_ai.usage.cost": 0.002, "q": 1})), (Some(0.002), json!({"q": 1})));
         assert_eq!(span("retrieval", json!({"llm.cost.total": "0.5"})), (Some(0.5), json!({})));
+        // OpenInference RETRIEVER and RERANKER spans (kinds `retriever`, `reranker`).
+        assert_eq!(span("retriever", json!({"llm.cost.total": 0.003})), (Some(0.003), json!({})));
+        assert_eq!(span("reranker", json!({"llm.cost.total": 0.001})), (Some(0.001), json!({})));
+        assert_eq!(span("chain", json!({"llm.cost.total": 0.004})), (None, json!({"llm.cost.total": 0.004})));
         // magpie.cost on any kind; it wins over the others.
         assert_eq!(span("http_call", json!({"magpie.cost": 1.25})), (Some(1.25), json!({})));
         assert_eq!(span("tool_call", json!({"magpie.cost": 1, "gen_ai.usage.cost": 2})), (Some(1.0), json!({"gen_ai.usage.cost": 2})));
