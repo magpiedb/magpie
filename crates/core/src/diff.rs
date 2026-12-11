@@ -12,7 +12,9 @@
 //!   step inside it, is only in A or only in B.
 //! - Siblings that ran in parallel can start in another order in each run (times are whole milliseconds, span ids
 //!   are random), so first the same call is paired wherever it is among its siblings: one kind, name and tool and
-//!   one input (ids and times aside; not empty), the exact input and the same result first. In the passes above,
+//!   one input (ids and times aside; not empty), when A and B have as many calls of that input (else the ordered
+//!   passes pair them in order: a loop of one call with one call changed), the exact input and the same result
+//!   first. In the passes above,
 //!   such a step is equal only to its partner, so it stays an anchor of the order: a step before it in A is not
 //!   paired with a step after its partner in B. A pair of the same call that crossed another pair is kept. Last, a
 //!   step left only in A and one left only in B with one kind, name and tool (else one kind) are a pair when no
@@ -899,8 +901,9 @@ impl<'r> Sides<'r> {
     }
 
     /// Pass 0 of `ops`, the same call: steps with one kind, name and tool and one input (ids and times aside; not
-    /// empty). Of the calls of one input, a call of A takes the first call of B left with, in turn: the exact input
-    /// and the same result, the exact input, the same result, any. The pairs, rising in A.
+    /// empty), when A and B have as many calls of that input. Of those calls, a call of A takes the first call of B
+    /// left with, in turn: the exact input and the same result, the exact input, the same result, any. The pairs,
+    /// rising in A.
     fn same_calls(&self, la: &[usize], lb: &[usize]) -> Vec<(usize, usize)> {
         let (a, b) = (self.a, self.b);
         let mut groups: HashMap<(u32, u64), (Vec<usize>, Vec<usize>)> = HashMap::new();
@@ -917,7 +920,10 @@ impl<'r> Sides<'r> {
             }
         }
         let mut pairs = Vec::new();
-        for (ga, gb) in groups.into_values().filter(|(ga, _)| !ga.is_empty()) {
+        // A group with other counts in A and B is left to the ordered passes: here no rule can know which call of the
+        // longer list has no partner (the first free one is often wrong: in a loop of one call with one call changed,
+        // A's next call took B's call after the changed one, and A's last call was left).
+        for (ga, gb) in groups.into_values().filter(|(ga, gb)| ga.len() == gb.len()) {
             let exact = |i: usize, j: usize| a.input[i].exact == b.input[j].exact;
             let tests: [&dyn Fn(usize, usize) -> bool; 4] = [&|i, j| exact(i, j) && self.same_result(i, j), &exact, &|i, j| self.same_result(i, j), &|_, _| true];
             let (mut done_a, mut done_b) = (vec![false; ga.len()], vec![false; gb.len()]);

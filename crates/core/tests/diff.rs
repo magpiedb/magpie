@@ -805,3 +805,121 @@ fn steps_of_one_kind_between_two_pairs_are_paired_in_order() {
     let f = d.first_difference.expect("another tool");
     assert_eq!((f.row, f.differs, f.at), (1, vec![DiffField::Tool, DiffField::Input, DiffField::Output], Moment::Start));
 }
+
+// ---- a repeated call with one changed (re-check 2 of the review, ANU-110) ----
+
+/// Runs `a` and `b` (each a list of `(tool, input)` one after the other, `in_order`), diffed both ways: the step at
+/// place `at` among the root's children is one changed pair (another input), and no step is only in one run.
+fn one_changed_call(tag: &str, a: &[(&str, &str)], b: &[(&str, &str)], at: usize) {
+    let (ta, tb) = (format!("{tag}a"), format!("{tag}b"));
+    let mut spans = in_order(&ta, a);
+    spans.extend(in_order(&tb, b));
+    let fx = Fixture::new(tag, spans);
+    for (x, y) in [(&ta, &tb), (&tb, &ta)] {
+        let d = fx.diff(x, y);
+        assert_eq!(d.counts, DiffCounts { same: a.len(), changed: 1, only_a: 0, only_b: 0 }, "{tag} {x} {y}: {d:#?}");
+        let f = d.first_difference.clone().expect("another input");
+        assert_eq!((f.change, f.at, names(&d, f.row)), (Change::Changed, Moment::Start, (Some(format!("{x}-k{at}")), Some(format!("{y}-k{at}")))), "{tag} {x} {y}");
+        assert!(f.differs.contains(&DiffField::Input), "{tag}: {:?}", f.differs);
+    }
+}
+
+/// The re-check's case: `read(f)` three times in A; in B the second reads `g`. One changed pair at the second call.
+#[test]
+fn a_repeated_call_with_one_changed_in_the_middle_is_one_changed_pair() {
+    one_changed_call("rep3", &[("read", "f"), ("read", "f"), ("read", "f")], &[("read", "f"), ("read", "g"), ("read", "f")], 1);
+}
+
+/// A loop of 50 `poll(status)` with call 25 changed, the changed call first, and the changed call last.
+#[test]
+fn a_loop_of_one_call_with_one_changed_is_one_changed_pair() {
+    let poll: Vec<(&str, &str)> = vec![("poll", "status"); 50];
+    let mut changed = poll.clone();
+    changed[24] = ("poll", "status of job 7");
+    one_changed_call("loop50", &poll, &changed, 24);
+    let (mut first, mut last) = (poll.clone(), poll.clone());
+    first[0] = ("poll", "status of job 7");
+    last[49] = ("poll", "status of job 7");
+    one_changed_call("loop50first", &poll, &first, 0);
+    one_changed_call("loop50last", &poll, &last, 49);
+    one_changed_call("rep3first", &[("read", "f"); 3], &[("read", "g"), ("read", "f"), ("read", "f")], 0);
+    one_changed_call("rep3last", &[("read", "f"); 3], &[("read", "f"), ("read", "f"), ("read", "g")], 2);
+}
+
+/// Other steps between the calls: the same `think` between each two reads, and a `think` of its own each time.
+#[test]
+fn a_repeated_call_with_other_steps_between_and_one_changed_is_one_changed_pair() {
+    let same = [("read", "f"), ("think", "p"), ("read", "f"), ("think", "p"), ("read", "f")];
+    let mut changed = same;
+    changed[2] = ("read", "g");
+    one_changed_call("between", &same, &changed, 2);
+    let own = [("read", "f"), ("think", "p1"), ("read", "f"), ("think", "p2"), ("read", "f")];
+    let mut changed = own;
+    changed[2] = ("read", "g");
+    one_changed_call("betweenown", &own, &changed, 2);
+}
+
+/// How often `diff(a, b)` and `diff(b, a)` are not mirrors (the pairs, and the steps only in one run, swapped), on
+/// 4,000 made-up pairs of runs: up to 8 tool calls of 3 names, inputs from 4 texts (one empty), starts often in one
+/// millisecond, random span ids; B is A with one or two edits (another input, a step out, a step in, two next steps
+/// swapped). Prints the count; asserts nothing. Run: `cargo test --release -p magpiedb --test diff mirror -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore]
+fn mirror_rate_of_made_up_runs() {
+    struct Rng(u64);
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) % n
+        }
+    }
+    const NAMES: [&str; 3] = ["read", "poll", "fetch"];
+    const INPUTS: [&str; 4] = ["", "f", "g", "h"];
+    // A step: (name, input, output, gap after the step before, duration).
+    type Step = (usize, usize, usize, i64, i64);
+    let mut rng = Rng(20261211);
+    let step = |rng: &mut Rng| -> Step { (rng.below(3) as usize, rng.below(4) as usize, rng.below(2) as usize, [0, 100, 100][rng.below(3) as usize], [0, 30, 50][rng.below(3) as usize]) };
+    let cases = 4000;
+    let mut spans = Vec::new();
+    for c in 0..cases {
+        let a: Vec<Step> = (0..1 + rng.below(8)).map(|_| step(&mut rng)).collect();
+        let mut b = a.clone();
+        for _ in 0..1 + rng.below(2) {
+            let k = rng.below(b.len() as u64) as usize;
+            match rng.below(4) {
+                0 => b[k].1 = rng.below(4) as usize,
+                1 if b.len() > 1 => {
+                    b.remove(k);
+                }
+                2 => b.insert(k, step(&mut rng)),
+                _ if k + 1 < b.len() => b.swap(k, k + 1),
+                _ => {}
+            }
+        }
+        for (trace, run) in [(format!("m{c}a"), &a), (format!("m{c}b"), &b)] {
+            spans.push(sp(&trace, "r", None, "agent_run", "agent", 0, 100_000, "go", "done"));
+            let mut at = 100;
+            let mut ids = std::collections::HashSet::new();
+            for s in run.iter() {
+                at += s.3;
+                let mut id = format!("k{}", rng.below(1_000_000));
+                while !ids.insert(id.clone()) {
+                    id = format!("k{}", rng.below(1_000_000));
+                }
+                spans.push(tool(sp(&trace, &id, Some("r"), "tool_call", &format!("execute_tool {}", NAMES[s.0]), at, at + s.4, INPUTS[s.1], ["ok", "no"][s.2]), NAMES[s.0]));
+            }
+        }
+    }
+    let fx = Fixture::new("mirror", spans);
+    let shape = |d: &TraceDiff, swap: bool| {
+        let mut v: Vec<(Option<String>, Option<String>)> = d.alignment.iter().map(|r| (r.a.map(|i| d.a.steps[i].span_id.clone()), r.b.map(|j| d.b.steps[j].span_id.clone()))).map(|(x, y)| if swap { (y, x) } else { (x, y) }).collect();
+        v.sort();
+        v
+    };
+    let differ = (0..cases).filter(|c| {
+        let (a, b) = (format!("m{c}a"), format!("m{c}b"));
+        shape(&fx.diff(&a, &b), false) != shape(&fx.diff(&b, &a), true)
+    }).count();
+    eprintln!("mirror: {differ} of {cases} pairs of runs are not mirrors");
+}
