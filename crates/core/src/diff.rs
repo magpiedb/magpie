@@ -1,4 +1,4 @@
-//! Run diff (ANU-110, R-NEW-1 to R-NEW-7): two traces lined up step by step, what differs at each pair, and the
+//! Run diff (ANU-110, D482 to D488): two traces lined up step by step, what differs at each pair, and the
 //! first step where they differ. "It worked yesterday, it fails today, why?" in one call.
 //!
 //! The rules (the docs page `docs-site/queries/diff.mdx` and `crates/server/README.md` say the same):

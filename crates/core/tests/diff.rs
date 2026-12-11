@@ -1017,7 +1017,7 @@ fn the_named_cases_of_the_re_checks_have_their_counts() {
 /// shuffles; 2 tools, 3 inputs. The edits: one call changed to a new input, a new call added, a call of the run added
 /// again, a group of one call removed. Each case is diffed both ways. Asserts 0 wrong for every edit of runs in
 /// order and for "added", "added again" and "removed" in parallel groups; prints every count. "One call changed" in
-/// parallel groups is still wrong in some cases (ANU-81; the count is in `docs/PLAN.md`, R-NEW-6).
+/// parallel groups is still wrong in some cases (ANU-81; the count is in `docs/PLAN.md`, D487).
 #[test]
 fn one_edit_on_made_up_runs_has_the_known_answer() {
     struct Rng(u64);
