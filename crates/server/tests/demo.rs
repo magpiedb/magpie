@@ -122,6 +122,13 @@ fn the_demo_shows_sample_runs_in_the_viewer_and_a_search_finds_them() {
 fn the_server_with_no_dir_uses_the_data_folder_of_the_user() {
     let home = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
+    // A wrong flag stops the start before any folder is made.
+    let mut cmd = server();
+    cmd.current_dir(cwd.path()).args(["--auth", "keys"]).stdin(Stdio::null());
+    as_user(&mut cmd, home.path());
+    let out = cmd.output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!data_dir(home.path()).exists(), "a wrong flag made {}", data_dir(home.path()).display());
     let mut cmd = server();
     cmd.current_dir(cwd.path()).arg("--no-ui");
     as_user(&mut cmd, home.path());

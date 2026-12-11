@@ -186,6 +186,8 @@ enum AuthMode {
 
 struct Args {
     dir: PathBuf,
+    /// `--dir` was left out: `dir` is the default store (D374), whose data folder `main` makes (D416).
+    default_dir: bool,
     /// One store per tenant in this folder, instead of `dir`.
     tenants: bool,
     max_open: usize,
@@ -613,6 +615,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
     let mut dir = None;
     let mut a = Args {
         dir: PathBuf::new(),
+        default_dir: false,
         tenants: false,
         max_open: 100,
         idle: Duration::from_secs(300),
@@ -724,6 +727,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
     if a.read_only {
         dir = a.cache_dir.clone();
     }
+    a.default_dir = dir.is_none();
     a.dir = match dir {
         Some(d) => d,
         None => default_dir(&a, demo)?,
@@ -757,9 +761,7 @@ fn default_dir(a: &Args, demo: bool) -> Result<PathBuf, String> {
         return Err("--dir is required with --s3 (the local copy of the store)".into());
     }
     let dir = if demo { demo::demo_store() } else { demo::default_store() };
-    let dir: PathBuf = dir.ok_or("--dir or --tenants-dir is required: no home folder is known for the default store (HOME is not set)")?;
-    demo::make_data_dir(&dir).map_err(|e| format!("cannot make the data folder of {}: {e}", dir.display()))?;
-    Ok(dir)
+    dir.ok_or_else(|| "--dir or --tenants-dir is required: no home folder is known for the default store (HOME is not set)".into())
 }
 
 /// `magpie-server demo`: writes the samples into the store of `a`, with the options the server opens it with.
@@ -992,6 +994,13 @@ async fn main() -> ExitCode {
     };
     let masked = mask.as_ref().map_or("no mask policy".to_string(), |m| format!("mask policy: {} rules, {} dropped attribute paths", m.rules.len(), m.drop_attributes.len()));
     // `magpie-server demo`: the samples go into the store first (ANU-95); then the server opens it as usual.
+    // After every check of the flags and files: a wrong flag makes no folder.
+    if a.default_dir {
+        if let Err(e) = demo::make_data_dir(&a.dir) {
+            eprintln!("magpie-server: cannot make the data folder of {}: {e}", a.dir.display());
+            return ExitCode::FAILURE;
+        }
+    }
     let demo_written = if demo {
         match write_demo(&a, prices.clone(), mask.clone()).await {
             Ok(w) => Some(w),

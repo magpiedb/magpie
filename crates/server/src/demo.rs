@@ -49,6 +49,7 @@ pub fn make_data_dir(store: &Path) -> std::io::Result<()> {
     if let Some(up) = data.parent() {
         std::fs::create_dir_all(up)?;
     }
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut b = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
