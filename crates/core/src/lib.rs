@@ -29,6 +29,7 @@ mod backup;
 mod contains;
 mod cut;
 mod dir;
+mod diff;
 mod door;
 #[cfg(test)]
 mod disk;
@@ -69,6 +70,10 @@ mod trace;
 mod wal;
 
 pub use backup::{backup, backup_keeping, BackupReport, UNFINISHED_BACKUP};
+pub use diff::{
+    Change, DiffCounts, DiffField, DiffQuery, DiffRow, DiffRun, DiffStep, DiffThresholds, FirstDifference, Moment, TraceDiff, DEFAULT_DIFF_PREVIEW_CHARS, DEFAULT_DIFF_STEPS,
+    MAX_DIFF_PREVIEW_CHARS, MAX_DIFF_STEPS, MAX_DIFF_TEXT_BYTES,
+};
 pub use json::{MAX_FILTER_DEPTH, MAX_JSON_DEPTH};
 pub use export::{Export, ExportQuery, ScoreExportQuery, SpanKey, TraceSpan, TraceSpanList, TraceSpansQuery};
 pub use query::{
@@ -105,6 +110,8 @@ pub mod internals {
     pub use crate::tokenizer::{field_analyzer, END_MARK, GAP, GAP_MARK};
     /// The bounds of a step search, and a run with other bounds on this thread (tests, steps.rs).
     pub use crate::steps::{with_limits as with_step_limits, StepLimits};
+    /// A run of a trace diff with another bound of the text read per run on this thread (tests, diff.rs).
+    pub use crate::diff::with_text_bytes as with_diff_text_bytes;
 
     /// A JSON text as a `Value`, with every key of an object a plain key (json.rs). `serde_json::from_str::<Value>`
     /// reads an object whose first key is `$serde_json::private::RawValue` in another way when the build has the

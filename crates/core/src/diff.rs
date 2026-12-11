@@ -1,0 +1,1207 @@
+//! Run diff (ANU-110, R-NEW-1 to R-NEW-5): two traces lined up step by step, what differs at each pair, and the
+//! first step where they differ. "It worked yesterday, it fails today, why?" in one call.
+//!
+//! The rules (the docs page `docs-site/queries/diff.mdx` and `crates/server/README.md` say the same):
+//! - A run is its spans as steps in tree order: a parent before its children, siblings by start, then span id. A
+//!   span whose parent is not in the run is a top step. A span id written twice (copies, D140) is one step: the copy
+//!   that `get_span` gives (the latest start; of copies with one start, the least by the copy order).
+//! - Steps are lined up level by level, as a diff tool lines up lines (the top steps of A with those of B; the
+//!   children of a pair with each other): the most pairs with the same kind, name and tool; of those, the pairs most
+//!   alike (failed or not, input, output, model). Between two such pairs, steps with the same kind are paired too (a
+//!   changed name: another tool). When each run has one top step, the two are a pair. A step with no pair, and every
+//!   step inside it, is only in A or only in B.
+//! - A name is compared without the step's model and tool names, word by word (`chat gpt-4o` and `chat gpt-5` have
+//!   one name; their models differ).
+//! - Texts (input, output, error) are compared by a 64-bit hash of the exact text, and by a hash of the text with
+//!   ids and times taken out (`loose`). Texts that differ only there are `sameExceptIds`: listed, not a difference.
+//! - Time, tokens and cost differ when the larger is at least `ratio` times the smaller AND larger by at least the
+//!   floor (`DiffThresholds`: 2x and 250 ms, 2x and 100 tokens, 2x and $0.001 by default).
+//! - `firstDifference`: the rows of the alignment in order, where what a step starts with (kind, name, tool, model,
+//!   input; a step with no pair) counts at its row, and its result (output, error, time, tokens, cost) after the
+//!   rows of its children: a parent's output is made from its children's.
+//! - `sameInput`: the first input of each run (of the first step in tree order that has one) is the same, ids and
+//!   times aside, or neither run has one. When it is not, the runs answered other requests and every text made from
+//!   them differs, so `firstDifference` is looked for in rounds, each in the order above: (1) what the runs did (a
+//!   step of one run only, another kind, name, tool or model, a failure of one step only), (2) also time, tokens and
+//!   cost, (3) everything.
+//! - Bounds: at most `maxSteps` steps per run (default 500, at most 2,000), the first by start time, and at most 256
+//!   MiB of text read per run. Past either, the run is `truncated`. The alignment is O(n x m) per level (at most 16
+//!   MB for 2,000 steps on both sides).
+
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, Hasher, RandomState};
+
+use serde::{Deserialize, Serialize};
+
+use crate::query::{is_zero, term};
+use crate::span::{dollars, f, nanos};
+use crate::{Error, Result, Sort, Span, Store};
+
+/// Most steps read of each run (`DiffQuery::max_steps`).
+pub const MAX_DIFF_STEPS: usize = 2_000;
+/// Steps read of each run when `max_steps` is left out.
+pub const DEFAULT_DIFF_STEPS: usize = 500;
+/// Most characters of each preview (`DiffQuery::preview_chars`).
+pub const MAX_DIFF_PREVIEW_CHARS: usize = 1_000;
+/// Characters of each preview when `preview_chars` is left out.
+pub const DEFAULT_DIFF_PREVIEW_CHARS: usize = 200;
+/// Most bytes of text (input, output, error) read of one run: after the step that passes it, no more steps.
+pub const MAX_DIFF_TEXT_BYTES: usize = 256 << 20;
+
+/// The `Pos::list` of the read of a run (no cursor is given out).
+const LIST_DIFF: &str = "trace diff";
+
+thread_local! {
+    static TEXT_BYTES: Cell<usize> = const { Cell::new(MAX_DIFF_TEXT_BYTES) };
+}
+
+/// Runs `f` with another bound of the text read per run on this thread (tests: the bound is hit with small texts).
+#[doc(hidden)]
+pub fn with_text_bytes<T>(n: usize, f: impl FnOnce() -> T) -> T {
+    struct Back(usize);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            TEXT_BYTES.with(|c| c.set(self.0));
+        }
+    }
+    let _back = Back(TEXT_BYTES.with(|c| c.replace(n)));
+    f()
+}
+
+/// The arguments of `Store::diff_traces`: the JSON shape of the call. `{"a": "run-that-worked", "b": "run-that-failed"}`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiffQuery {
+    /// The trace id of the run to compare with (for example the run that worked).
+    pub a: String,
+    /// The trace id of the other run (for example the run that failed).
+    pub b: String,
+    /// Steps read of each run, the first by start time: 1 to `MAX_DIFF_STEPS`; `DEFAULT_DIFF_STEPS` when left out.
+    #[serde(default)]
+    pub max_steps: Option<usize>,
+    /// Characters of each preview of a step's input, output and error: 0 to `MAX_DIFF_PREVIEW_CHARS`;
+    /// `DEFAULT_DIFF_PREVIEW_CHARS` when left out. The comparison always reads the whole texts.
+    #[serde(default)]
+    pub preview_chars: Option<usize>,
+    /// When a time, a token count or a cost differs. Each left out: its default (`DiffThresholds::DEFAULT`).
+    #[serde(default, deserialize_with = "crate::null_default")]
+    pub thresholds: DiffThresholds,
+}
+
+/// When a time, a token count or a cost of two paired steps differs: the larger is at least `*_ratio` times the
+/// smaller, and larger by at least the floor (`duration_ms`, `tokens`, `cost`). A field left out (or `null`) is
+/// its default; the answer gives every value used.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct DiffThresholds {
+    /// Default 2.
+    pub duration_ratio: Option<f64>,
+    /// Default 250.
+    pub duration_ms: Option<u64>,
+    /// Of the tokens of a step: input plus output. Default 2.
+    pub token_ratio: Option<f64>,
+    /// Default 100.
+    pub tokens: Option<u64>,
+    /// Default 2.
+    pub cost_ratio: Option<f64>,
+    /// US dollars. Default 0.001.
+    pub cost: Option<f64>,
+}
+
+impl DiffThresholds {
+    pub const DEFAULT: DiffThresholds =
+        DiffThresholds { duration_ratio: Some(2.0), duration_ms: Some(250), token_ratio: Some(2.0), tokens: Some(100), cost_ratio: Some(2.0), cost: Some(0.001) };
+
+    /// Every value set: the given ones, checked, and the defaults.
+    fn resolved(&self) -> Result<DiffThresholds> {
+        let d = DiffThresholds::DEFAULT;
+        let ratio = |v: Option<f64>, d: Option<f64>, what: &str| match v {
+            Some(r) if !(r.is_finite() && r >= 1.0) => Err(Error::InvalidQuery(format!("diff: thresholds.{what} must be a number of 1 or more"))),
+            v => Ok(v.or(d)),
+        };
+        let cost = match self.cost {
+            Some(c) if !(c.is_finite() && c >= 0.0) => return Err(Error::InvalidQuery("diff: thresholds.cost must be a number of 0 or more".into())),
+            c => c.or(d.cost),
+        };
+        Ok(DiffThresholds {
+            duration_ratio: ratio(self.duration_ratio, d.duration_ratio, "durationRatio")?,
+            duration_ms: self.duration_ms.or(d.duration_ms),
+            token_ratio: ratio(self.token_ratio, d.token_ratio, "tokenRatio")?,
+            tokens: self.tokens.or(d.tokens),
+            cost_ratio: ratio(self.cost_ratio, d.cost_ratio, "costRatio")?,
+            cost,
+        })
+    }
+}
+
+/// The answer of `Store::diff_traces`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceDiff {
+    /// The first row of `alignment` where something that matters differs; None: the runs do the same steps (as far
+    /// as they were read: see `truncated`).
+    pub first_difference: Option<FirstDifference>,
+    /// The first input of each run (of the first step in tree order that has one) is the same, ids and times aside, or
+    /// neither run has one. False: the runs got other inputs, and `first_difference` looks first at what the runs did,
+    /// then at time, tokens and cost, and at the texts last (rules at the top of the file).
+    pub same_input: bool,
+    pub counts: DiffCounts,
+    pub a: DiffRun,
+    pub b: DiffRun,
+    /// Every step of both runs once, lined up: a pair, or a step only in A or only in B. In tree order: a row's
+    /// children (of the alignment) right after it.
+    pub alignment: Vec<DiffRow>,
+    /// The thresholds used (each value set).
+    pub thresholds: DiffThresholds,
+}
+
+/// The rows of each kind of `TraceDiff::alignment`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffCounts {
+    pub same: usize,
+    pub changed: usize,
+    pub only_a: usize,
+    pub only_b: usize,
+}
+
+/// One run of a diff: its totals over the steps read, and the steps.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffRun {
+    pub trace_id: String,
+    /// Spans of the trace in the store (each copy of a span id counts).
+    pub span_count: u64,
+    /// `steps.len()`.
+    pub step_count: usize,
+    /// Not every span was read: more than `maxSteps`, or more than `MAX_DIFF_TEXT_BYTES` of text. The steps are the
+    /// first by start time; a step after them is in neither the steps nor the alignment.
+    pub truncated: bool,
+    /// The end of the last step minus the start of the first (a step with no end counts with its start).
+    pub duration_ms: i64,
+    /// Steps that failed.
+    pub errors: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub input_tokens: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub output_tokens: u64,
+    /// The sum of the costs of the steps that have one; None: no step has a cost.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
+    pub steps: Vec<DiffStep>,
+}
+
+/// One step (span) of a run, with previews of its texts.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffStep {
+    /// Its place in `DiffRun::steps` (tree order).
+    pub index: usize,
+    pub span_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_span_id: Option<String>,
+    /// 0 for a top step.
+    pub depth: usize,
+    pub name: String,
+    pub kind: String,
+    /// The attribute `gen_ai.tool.name`, when the span has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub started_at: i64,
+    /// `started_at` minus the start of the run's first step.
+    pub offset_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+    /// None: the span has no end (it was still running).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
+    /// `status` is `Error` or `error` is set.
+    #[serde(skip_serializing_if = "is_false")]
+    pub has_error: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_preview: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub error_cut: bool,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub input_tokens: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub output_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
+    /// The first `previewChars` characters of the input.
+    pub input_preview: String,
+    /// The characters of the whole input.
+    pub input_chars: usize,
+    /// The input is longer than its preview.
+    #[serde(skip_serializing_if = "is_false")]
+    pub input_cut: bool,
+    pub output_preview: String,
+    pub output_chars: usize,
+    #[serde(skip_serializing_if = "is_false")]
+    pub output_cut: bool,
+}
+
+/// A row of the alignment: a pair (`a` and `b`), or a step only in A (`b` null) or only in B (`a` null).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffRow {
+    /// The index of the step in `TraceDiff::a.steps`.
+    pub a: Option<usize>,
+    /// The index of the step in `TraceDiff::b.steps`.
+    pub b: Option<usize>,
+    /// Its depth in the alignment (0: a top row).
+    pub depth: usize,
+    pub change: Change,
+    /// What differs and matters, in the order of `DiffField`. Empty for `same` and for a step of one run.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub differs: Vec<DiffField>,
+    /// Texts that differ only in ids and times (input, output, error): not a difference.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub same_except_ids: Vec<DiffField>,
+    /// B's time over A's, when the time differs and both have one (two decimals).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ratio: Option<f64>,
+    /// B's tokens over A's, when the tokens differ and A has some.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_ratio: Option<f64>,
+    /// B's cost over A's, when the cost differs and A's is above 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_ratio: Option<f64>,
+}
+
+/// What a row is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Change {
+    /// A pair where nothing that matters differs.
+    Same,
+    /// A pair where something that matters differs (`DiffRow::differs`).
+    Changed,
+    /// A step of A with no pair in B.
+    OnlyA,
+    /// A step of B with no pair in A.
+    OnlyB,
+}
+
+/// A field of a pair that differs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DiffField {
+    /// Only for the pair of the two top steps.
+    Kind,
+    /// The name without the model and the tool names.
+    Name,
+    /// The attribute `gen_ai.tool.name`.
+    Tool,
+    Model,
+    Input,
+    Output,
+    /// One failed and the other did not, or both failed with other messages.
+    Error,
+    /// Duration, by `DiffThresholds`; or one step has an end and the other has none.
+    Duration,
+    /// Input plus output tokens, by `DiffThresholds`.
+    Tokens,
+    /// By `DiffThresholds`, when both steps have a cost.
+    Cost,
+}
+
+impl DiffField {
+    /// Known when the step starts (else: its result, known when it ends).
+    fn at_start(self) -> bool {
+        matches!(self, DiffField::Kind | DiffField::Name | DiffField::Tool | DiffField::Model | DiffField::Input)
+    }
+}
+
+/// When in a step a difference shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Moment {
+    /// What the step starts with: kind, name, tool, model, input; or the step is in one run only.
+    Start,
+    /// Its result: output, error, time, tokens, cost (after the rows of its children).
+    End,
+}
+
+/// The first difference: a row of the alignment and why. Of runs with other inputs (`TraceDiff::same_input` false),
+/// what the runs did comes first, then time, tokens and cost, then the texts.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FirstDifference {
+    /// The index of the row in `TraceDiff::alignment`.
+    pub row: usize,
+    pub a: Option<usize>,
+    pub b: Option<usize>,
+    pub change: Change,
+    /// Every field that differs at the row (as `DiffRow::differs`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub differs: Vec<DiffField>,
+    pub at: Moment,
+    /// The difference in words, for a person or an agent: `A[2] and B[2], tool_call "lookup": failed only in B`.
+    /// `A[i]` is `a.steps[i]`.
+    pub summary: String,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+fn bad(m: impl Into<String>) -> Error {
+    Error::InvalidQuery(m.into())
+}
+
+impl Store {
+    /// Two runs lined up step by step (`TraceDiff`): both runs as steps in tree order, the alignment (pairs, and
+    /// steps only in A or only in B), what differs at each pair, and the first difference with its reason. The rules
+    /// are at the top of `diff.rs`; the docs page "Run diff" has them with an example.
+    ///
+    /// Errors: `InvalidQuery` for an empty id, a `max_steps` of 0 or above `MAX_DIFF_STEPS`, a `preview_chars` above
+    /// `MAX_DIFF_PREVIEW_CHARS`, a wrong threshold, and a trace with no span (`diff: trace a not found ...`).
+    ///
+    /// Work: per run, one list of the first `max_steps` spans by start (columns), then one read of each span (as
+    /// `get_span`), whose texts are hashed and dropped: memory holds the previews, not the texts. At most
+    /// `MAX_DIFF_TEXT_BYTES` of text per run. The alignment: at most 4 bytes for each pair of steps of two lists
+    /// lined up (16 MB at 2,000 and 2,000).
+    pub fn diff_traces(&self, q: &DiffQuery) -> Result<TraceDiff> {
+        if q.a.is_empty() || q.b.is_empty() {
+            return Err(bad("diff: a and b must be trace ids (not empty)"));
+        }
+        let max_steps = q.max_steps.unwrap_or(DEFAULT_DIFF_STEPS);
+        if max_steps == 0 || max_steps > MAX_DIFF_STEPS {
+            return Err(bad(format!("diff: maxSteps must be from 1 to {MAX_DIFF_STEPS}")));
+        }
+        let preview = q.preview_chars.unwrap_or(DEFAULT_DIFF_PREVIEW_CHARS);
+        if preview > MAX_DIFF_PREVIEW_CHARS {
+            return Err(bad(format!("diff: previewChars must be at most {MAX_DIFF_PREVIEW_CHARS}")));
+        }
+        let thresholds = q.thresholds.resolved()?;
+        // One key for the hashes of both runs: a hash is compared only with a hash of this call.
+        let keys = RandomState::new();
+        let a = self.diff_run(&q.a, max_steps, preview, &keys)?.ok_or_else(|| bad("diff: trace a not found: no span has its trace id"))?;
+        let b = self.diff_run(&q.b, max_steps, preview, &keys)?.ok_or_else(|| bad("diff: trace b not found: no span has its trace id"))?;
+        Ok(compare(a, b, thresholds))
+    }
+
+    /// The steps of one run, in tree order. None: no span has this trace id.
+    fn diff_run(&self, trace_id: &str, max_steps: usize, preview: usize, keys: &RandomState) -> Result<Option<Run>> {
+        let (count, hits, next) = {
+            let s = self.searcher();
+            let q = term(self.fields.trace_id, trace_id);
+            self.count_and_page(&s, &*q, f::STARTED_AT, f::SPAN_ID, LIST_DIFF, Sort::Oldest, max_steps, None)?
+        };
+        if count == 0 {
+            return Ok(None);
+        }
+        let budget = TEXT_BYTES.with(Cell::get);
+        let mut truncated = next.is_some();
+        let mut seen = HashSet::new();
+        let mut bytes = 0usize;
+        let mut read = Vec::with_capacity(hits.len());
+        for h in hits {
+            if !seen.insert(h.id.clone()) {
+                continue; // a copy of a span id read already
+            }
+            if bytes >= budget {
+                truncated = true;
+                break;
+            }
+            // Deleted since the list: not a step.
+            let Some(span) = self.get_span(trace_id, &h.id)? else { continue };
+            bytes = bytes.saturating_add(span.input.len() + span.output.len() + span.error.as_ref().map_or(0, String::len));
+            read.push(Read::of(span, preview, keys));
+        }
+        Ok(Some(Run::new(trace_id.to_owned(), count, truncated, read)))
+    }
+}
+
+// ---- reading ----
+
+/// The hashes of one text: of the exact text, and of the text with ids and times taken out (`loose`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Hashes {
+    exact: u64,
+    loose: u64,
+}
+
+impl Hashes {
+    fn of(text: &str, keys: &RandomState) -> Hashes {
+        let mut h = keys.build_hasher();
+        h.write(text.as_bytes());
+        let exact = h.finish();
+        let mut h = keys.build_hasher();
+        loose(text, &mut h);
+        Hashes { exact, loose: h.finish() }
+    }
+}
+
+/// How two texts compare.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Alike {
+    Same,
+    ExceptIds,
+    Different,
+}
+
+fn alike(a: Hashes, b: Hashes) -> Alike {
+    if a.exact == b.exact {
+        Alike::Same
+    } else if a.loose == b.loose {
+        Alike::ExceptIds
+    } else {
+        Alike::Different
+    }
+}
+
+/// A preview: the first `n` characters, the count of all, and whether it is shorter than the text.
+fn preview(text: &str, n: usize) -> (String, usize, bool) {
+    let end = text.char_indices().nth(n).map_or(text.len(), |(i, _)| i);
+    (text[..end].to_owned(), text.chars().count(), end < text.len())
+}
+
+/// One span as read, its texts hashed and dropped.
+struct Read {
+    step: DiffStep,
+    input: Hashes,
+    output: Hashes,
+    error: Option<Hashes>,
+}
+
+impl Read {
+    fn of(span: Span, n: usize, keys: &RandomState) -> Read {
+        let tool = attr_str(span.attributes.as_ref(), "gen_ai.tool.name");
+        let (input_preview, input_chars, input_cut) = preview(&span.input, n);
+        let (output_preview, output_chars, output_cut) = preview(&span.output, n);
+        let error = span.error.as_deref().map(|e| (preview(e, n), Hashes::of(e, keys)));
+        let has_error = span.has_error();
+        Read {
+            input: Hashes::of(&span.input, keys),
+            output: Hashes::of(&span.output, keys),
+            error: error.as_ref().map(|e| e.1),
+            step: DiffStep {
+                index: 0,
+                span_id: span.span_id,
+                parent_span_id: span.parent_span_id,
+                depth: 0,
+                name: span.name,
+                kind: span.kind,
+                tool,
+                model: span.model,
+                started_at: span.started_at,
+                offset_ms: 0,
+                ended_at: span.ended_at,
+                duration_ms: span.ended_at.map(|e| e.saturating_sub(span.started_at).max(0)),
+                has_error,
+                error_cut: error.as_ref().is_some_and(|e| e.0 .2),
+                error_preview: error.map(|e| e.0 .0),
+                input_tokens: span.input_tokens,
+                output_tokens: span.output_tokens,
+                cost: span.cost,
+                input_preview,
+                input_chars,
+                input_cut,
+                output_preview,
+                output_chars,
+                output_cut,
+            },
+        }
+    }
+}
+
+/// A string at a dotted path of the attributes: a flat key (`gen_ai.tool.name`), nested objects, or a mix.
+fn attr_str(v: Option<&serde_json::Value>, path: &str) -> Option<String> {
+    fn walk(v: &serde_json::Value, parts: &[&str]) -> Option<String> {
+        if parts.is_empty() {
+            return v.as_str().map(str::to_owned);
+        }
+        let obj = v.as_object()?;
+        (1..=parts.len()).find_map(|k| obj.get(&parts[..k].join(".")).and_then(|x| walk(x, &parts[k..])))
+    }
+    walk(v?, &path.split('.').collect::<Vec<_>>())
+}
+
+/// The name without the model and the tool names: each word (split at white space) equal to one becomes a mark.
+fn bare_name(name: &str, model: Option<&str>, tool: Option<&str>) -> String {
+    let mark = |w: &str| Some(w) == model.filter(|m| !m.is_empty()) || Some(w) == tool.filter(|t| !t.is_empty());
+    name.split_whitespace().map(|w| if mark(w) { "\u{FFFC}" } else { w }).collect::<Vec<_>>().join(" ")
+}
+
+/// Feeds `text` to `h` with every id and time in it as one byte 0xFF (never in UTF-8), so two texts that differ only
+/// there give one hash. Such a part starts at an ASCII letter or digit that has none before it, and is:
+/// - a UUID: 8-4-4-4-12 hex digits;
+/// - a date `2026-12-11`, with a time after `T` or a space (`10:30`, `10:30:15`, `10:30:15.123`, then `Z` or an
+///   offset `+05:30`);
+/// - a run of 10 or more digits (a time in s or ms, a long number);
+/// - a run of 16 or more ASCII letters and digits with a digit in it (hex ids, keys; in `call_Ab3...` the part
+///   after the `_`).
+///
+/// A UUID or a date must end where a letter or digit does not follow.
+pub(crate) fn loose(text: &str, h: &mut impl Hasher) {
+    let b = text.as_bytes();
+    let (mut i, mut plain) = (0, 0);
+    while i < b.len() {
+        if !b[i].is_ascii_alphanumeric() {
+            i += 1;
+            continue;
+        }
+        let run = run_end(b, i);
+        match volatile(b, i, run) {
+            Some(end) => {
+                h.write(&b[plain..i]);
+                h.write(&[0xFF]);
+                plain = end;
+                i = end;
+            }
+            None => i = run,
+        }
+    }
+    h.write(&b[plain..]);
+}
+
+fn run_end(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && b[i].is_ascii_alphanumeric() {
+        i += 1;
+    }
+    i
+}
+
+/// The end of the id or time that starts at `i` (`loose`), if one does. `run`: the end of the letters and digits.
+fn volatile(b: &[u8], i: usize, run: usize) -> Option<usize> {
+    let clean = |e: usize| (e == b.len() || !b[e].is_ascii_alphanumeric()).then_some(e);
+    if let Some(e) = uuid(b, i).and_then(clean) {
+        return Some(e);
+    }
+    if let Some(e) = date_time(b, i).and_then(clean) {
+        return Some(e);
+    }
+    let t = &b[i..run];
+    if (t.len() >= 10 && t.iter().all(u8::is_ascii_digit)) || (t.len() >= 16 && t.iter().any(u8::is_ascii_digit)) {
+        return Some(run);
+    }
+    None
+}
+
+fn digits(b: &[u8], at: usize, n: usize) -> bool {
+    at + n <= b.len() && b[at..at + n].iter().all(u8::is_ascii_digit)
+}
+
+fn uuid(b: &[u8], i: usize) -> Option<usize> {
+    let mut at = i;
+    for (k, n) in [8, 4, 4, 4, 12].into_iter().enumerate() {
+        if k > 0 {
+            (b.get(at) == Some(&b'-')).then_some(())?;
+            at += 1;
+        }
+        (at + n <= b.len() && b[at..at + n].iter().all(u8::is_ascii_hexdigit)).then_some(())?;
+        at += n;
+    }
+    Some(at)
+}
+
+fn date_time(b: &[u8], i: usize) -> Option<usize> {
+    let date = digits(b, i, 4) && b.get(i + 4) == Some(&b'-') && digits(b, i + 5, 2) && b.get(i + 7) == Some(&b'-') && digits(b, i + 8, 2);
+    if !date {
+        return None;
+    }
+    let mut e = i + 10;
+    if matches!(b.get(e), Some(b'T' | b't' | b' ')) && digits(b, e + 1, 2) && b.get(e + 3) == Some(&b':') && digits(b, e + 4, 2) {
+        e += 6;
+        if b.get(e) == Some(&b':') && digits(b, e + 1, 2) {
+            e += 3;
+            if matches!(b.get(e), Some(b'.' | b',')) && digits(b, e + 1, 1) {
+                e += 1;
+                while e < b.len() && b[e].is_ascii_digit() {
+                    e += 1;
+                }
+            }
+        }
+        if matches!(b.get(e), Some(b'Z' | b'z')) {
+            e += 1;
+        } else if matches!(b.get(e), Some(b'+' | b'-')) && digits(b, e + 1, 2) {
+            let z = if b.get(e + 3) == Some(&b':') { e + 4 } else { e + 3 };
+            if digits(b, z, 2) {
+                e = z + 2;
+            }
+        }
+    }
+    Some(e)
+}
+
+// ---- a run in tree order ----
+
+/// One run, read and put in tree order.
+struct Run {
+    trace_id: String,
+    span_count: u64,
+    truncated: bool,
+    steps: Vec<DiffStep>,
+    input: Vec<Hashes>,
+    output: Vec<Hashes>,
+    error: Vec<Option<Hashes>>,
+    /// The name without model and tool (`bare_name`).
+    bare: Vec<String>,
+    /// The steps inside each step (of the tree order: a span of a cycle of parents is inside the one that reached it).
+    children: Vec<Vec<usize>>,
+    tops: Vec<usize>,
+}
+
+impl Run {
+    fn new(trace_id: String, span_count: u64, truncated: bool, read: Vec<Read>) -> Run {
+        let n = read.len();
+        let by_id: HashMap<&str, usize> = read.iter().enumerate().map(|(i, r)| (r.step.span_id.as_str(), i)).collect();
+        let mut kids: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut tops = Vec::new();
+        for (i, r) in read.iter().enumerate() {
+            match r.step.parent_span_id.as_deref().and_then(|p| by_id.get(p)).copied() {
+                Some(p) if p != i => kids[p].push(i),
+                _ => tops.push(i),
+            }
+        }
+        let key = |i: &usize| (read[*i].step.started_at, read[*i].step.span_id.as_str());
+        for k in &mut kids {
+            k.sort_by(|x, y| key(x).cmp(&key(y)));
+        }
+        tops.sort_by(|x, y| key(x).cmp(&key(y)));
+        // Preorder from the top steps; a cycle of parents has no top step: its earliest span starts a walk.
+        let mut all: Vec<usize> = (0..n).collect();
+        all.sort_by(|x, y| key(x).cmp(&key(y)));
+        let mut order = Vec::with_capacity(n);
+        let mut depth = vec![0usize; n];
+        let mut up: Vec<Option<usize>> = vec![None; n];
+        let mut seen = vec![false; n];
+        for root in tops.iter().chain(all.iter()).copied() {
+            if seen[root] {
+                continue;
+            }
+            let mut stack = vec![(root, 0usize, None)];
+            while let Some((i, d, p)) = stack.pop() {
+                if seen[i] {
+                    continue;
+                }
+                seen[i] = true;
+                order.push(i);
+                depth[i] = d;
+                up[i] = p;
+                stack.extend(kids[i].iter().rev().filter(|c| !seen[**c]).map(|&c| (c, d + 1, Some(i))));
+            }
+        }
+        let mut place = vec![0usize; n];
+        for (k, &i) in order.iter().enumerate() {
+            place[i] = k;
+        }
+        let start = read.iter().map(|r| r.step.started_at).min().unwrap_or(0);
+        let mut children = vec![Vec::new(); n];
+        let mut new_tops = Vec::new();
+        for &i in &order {
+            match up[i] {
+                Some(p) => children[place[p]].push(place[i]),
+                None => new_tops.push(place[i]),
+            }
+        }
+        let mut slots: Vec<Option<Read>> = read.into_iter().map(Some).collect();
+        let (mut steps, mut input, mut output, mut error, mut bare) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+        for (k, &i) in order.iter().enumerate() {
+            let r = slots[i].take().expect("each span once in the order");
+            let mut step = r.step;
+            step.index = k;
+            step.depth = depth[i];
+            step.offset_ms = step.started_at.saturating_sub(start);
+            bare.push(bare_name(&step.name, step.model.as_deref(), step.tool.as_deref()));
+            steps.push(step);
+            input.push(r.input);
+            output.push(r.output);
+            error.push(r.error);
+        }
+        Run { trace_id, span_count, truncated, steps, input, output, error, bare, children, tops: new_tops }
+    }
+
+    fn answer(self) -> DiffRun {
+        let steps = self.steps;
+        let start = steps.iter().map(|s| s.started_at).min().unwrap_or(0);
+        let end = steps.iter().map(|s| s.ended_at.unwrap_or(s.started_at).max(s.started_at)).max().unwrap_or(start);
+        let costs: Vec<u64> = steps.iter().filter_map(|s| s.cost.map(nanos)).collect();
+        DiffRun {
+            trace_id: self.trace_id,
+            span_count: self.span_count,
+            step_count: steps.len(),
+            truncated: self.truncated,
+            duration_ms: end.saturating_sub(start),
+            errors: steps.iter().filter(|s| s.has_error).count(),
+            input_tokens: steps.iter().fold(0u64, |t, s| t.saturating_add(s.input_tokens)),
+            output_tokens: steps.iter().fold(0u64, |t, s| t.saturating_add(s.output_tokens)),
+            cost: (!costs.is_empty()).then(|| dollars(costs.iter().fold(0u64, |t, c| t.saturating_add(*c)))),
+            steps,
+        }
+    }
+}
+
+// ---- the alignment ----
+
+/// The most a pair of `bonus` gives.
+const MAX_BONUS: u32 = 4;
+
+/// The pairs `(x, y)`, both rising, of the longest list of pairs with `eq(x, y)` of a list of `n` and one of `m`
+/// (a longest common subsequence); of the longest lists, one with the most `bonus` (each 0 to `MAX_BONUS`). Pairs
+/// that are alike in everything at the start and at the end are taken first (a pair with `MAX_BONUS` there is in
+/// some best list). Memory: 4 bytes for each pair of the rest.
+fn lcs(n: usize, m: usize, eq: impl Fn(usize, usize) -> bool, bonus: impl Fn(usize, usize) -> u32) -> Vec<(usize, usize)> {
+    let full = |x: usize, y: usize| eq(x, y) && bonus(x, y) == MAX_BONUS;
+    let mut lo = 0;
+    while lo < n && lo < m && full(lo, lo) {
+        lo += 1;
+    }
+    let (mut ha, mut hb) = (n, m);
+    while ha > lo && hb > lo && full(ha - 1, hb - 1) {
+        ha -= 1;
+        hb -= 1;
+    }
+    let mut out: Vec<(usize, usize)> = (0..lo).map(|k| (k, k)).collect();
+    let (na, nb) = (ha - lo, hb - lo);
+    if na > 0 && nb > 0 {
+        // A pair is worth more than all the bonus of the others: the most pairs first, then the most bonus.
+        let w = MAX_BONUS * na.min(nb) as u32 + 1;
+        let cols = nb + 1;
+        let mut dp = vec![0u32; (na + 1) * cols];
+        for x in (0..na).rev() {
+            for y in (0..nb).rev() {
+                let mut best = dp[(x + 1) * cols + y].max(dp[x * cols + y + 1]);
+                if eq(lo + x, lo + y) {
+                    best = best.max(dp[(x + 1) * cols + y + 1] + w + bonus(lo + x, lo + y));
+                }
+                dp[x * cols + y] = best;
+            }
+        }
+        let (mut x, mut y) = (0, 0);
+        while x < na && y < nb {
+            let here = dp[x * cols + y];
+            if eq(lo + x, lo + y) && here == dp[(x + 1) * cols + y + 1] + w + bonus(lo + x, lo + y) {
+                out.push((lo + x, lo + y));
+                x += 1;
+                y += 1;
+            } else if here == dp[(x + 1) * cols + y] {
+                x += 1;
+            } else {
+                y += 1;
+            }
+        }
+    }
+    out.extend((0..n - ha).map(|k| (ha + k, hb + k)));
+    out
+}
+
+/// A step of the alignment, before it is a row.
+#[derive(Clone, Copy)]
+enum Op {
+    Pair(usize, usize),
+    A(usize),
+    B(usize),
+}
+
+/// The two runs, for the alignment: what makes two steps one step (kind, name, tool) as small numbers.
+struct Sides<'r> {
+    a: &'r Run,
+    b: &'r Run,
+    key_a: Vec<u32>,
+    key_b: Vec<u32>,
+    kind_a: Vec<u32>,
+    kind_b: Vec<u32>,
+    model_a: Vec<u32>,
+    model_b: Vec<u32>,
+}
+
+impl<'r> Sides<'r> {
+    fn new(a: &'r Run, b: &'r Run) -> Sides<'r> {
+        let mut keys: HashMap<(&str, &str, Option<&str>), u32> = HashMap::new();
+        let mut kinds: HashMap<&str, u32> = HashMap::new();
+        let mut models: HashMap<Option<&str>, u32> = HashMap::new();
+        let mut ids = |r: &'r Run| {
+            let mut key = Vec::with_capacity(r.steps.len());
+            let mut kind = Vec::with_capacity(r.steps.len());
+            let mut model = Vec::with_capacity(r.steps.len());
+            for (s, bare) in r.steps.iter().zip(&r.bare) {
+                let n = keys.len() as u32;
+                key.push(*keys.entry((s.kind.as_str(), bare.as_str(), s.tool.as_deref())).or_insert(n));
+                let n = kinds.len() as u32;
+                kind.push(*kinds.entry(s.kind.as_str()).or_insert(n));
+                let n = models.len() as u32;
+                model.push(*models.entry(s.model.as_deref()).or_insert(n));
+            }
+            (key, kind, model)
+        };
+        let (key_a, kind_a, model_a) = ids(a);
+        let (key_b, kind_b, model_b) = ids(b);
+        Sides { a, b, key_a, key_b, kind_a, kind_b, model_a, model_b }
+    }
+
+    /// How alike two steps are: one point for each of failed or not, input, output, model.
+    fn bonus(&self, i: usize, j: usize) -> u32 {
+        let (a, b) = (self.a, self.b);
+        u32::from(a.steps[i].has_error == b.steps[j].has_error)
+            + u32::from(a.input[i].loose == b.input[j].loose)
+            + u32::from(a.output[i].loose == b.output[j].loose)
+            + u32::from(self.model_a[i] == self.model_b[j])
+    }
+
+    /// The steps of two lists of siblings lined up: pairs with one kind, name and tool; then, between two of those,
+    /// pairs with one kind. `top`: the lists are the top steps (one and one are a pair).
+    fn ops(&self, la: &[usize], lb: &[usize], top: bool) -> Vec<Op> {
+        let firsts = lcs(la.len(), lb.len(), |x, y| self.key_a[la[x]] == self.key_b[lb[y]], |x, y| self.bonus(la[x], lb[y]));
+        let mut ops = Vec::with_capacity(la.len() + lb.len());
+        let (mut x0, mut y0) = (0, 0);
+        for (x, y) in firsts.into_iter().chain(std::iter::once((la.len(), lb.len()))) {
+            let (ga, gb) = (&la[x0..x], &lb[y0..y]);
+            let seconds = lcs(ga.len(), gb.len(), |u, v| self.kind_a[ga[u]] == self.kind_b[gb[v]], |u, v| self.bonus(ga[u], gb[v]));
+            let (mut u0, mut v0) = (0, 0);
+            for (u, v) in seconds {
+                ops.extend(ga[u0..u].iter().map(|&i| Op::A(i)));
+                ops.extend(gb[v0..v].iter().map(|&j| Op::B(j)));
+                ops.push(Op::Pair(ga[u], gb[v]));
+                (u0, v0) = (u + 1, v + 1);
+            }
+            ops.extend(ga[u0..].iter().map(|&i| Op::A(i)));
+            ops.extend(gb[v0..].iter().map(|&j| Op::B(j)));
+            if x < la.len() {
+                ops.push(Op::Pair(la[x], lb[y]));
+            }
+            (x0, y0) = (x + 1, y + 1);
+        }
+        if top && la.len() == 1 && lb.len() == 1 && ops.len() == 2 {
+            return vec![Op::Pair(la[0], lb[0])];
+        }
+        ops
+    }
+}
+
+/// `much(a, b)`: the larger is at least `ratio` times the smaller and larger by at least `floor`.
+fn much(a: f64, b: f64, ratio: f64, floor: f64) -> bool {
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    hi > lo && hi - lo >= floor && (lo <= 0.0 || hi / lo >= ratio)
+}
+
+/// `b / a` with two decimals, when `a` is above 0.
+fn ratio(a: f64, b: f64) -> Option<f64> {
+    (a > 0.0).then(|| (b / a * 100.0).round() / 100.0)
+}
+
+/// A pair's row: what differs.
+fn judge(a: &Run, i: usize, b: &Run, j: usize, t: &DiffThresholds, depth: usize) -> DiffRow {
+    let (sa, sb) = (&a.steps[i], &b.steps[j]);
+    let mut row = DiffRow { a: Some(i), b: Some(j), depth, change: Change::Same, differs: vec![], same_except_ids: vec![], duration_ratio: None, token_ratio: None, cost_ratio: None };
+    let mut text = |field: DiffField, how: Alike| match how {
+        Alike::Same => {}
+        Alike::ExceptIds => row.same_except_ids.push(field),
+        Alike::Different => row.differs.push(field),
+    };
+    text(DiffField::Input, alike(a.input[i], b.input[j]));
+    text(DiffField::Output, alike(a.output[i], b.output[j]));
+    if sa.has_error != sb.has_error {
+        row.differs.push(DiffField::Error);
+    } else if sa.has_error {
+        match (a.error[i], b.error[j]) {
+            (Some(x), Some(y)) => text(DiffField::Error, alike(x, y)),
+            (None, None) => {}
+            _ => row.differs.push(DiffField::Error),
+        }
+    }
+    if sa.kind != sb.kind {
+        row.differs.push(DiffField::Kind);
+    }
+    if a.bare[i] != b.bare[j] {
+        row.differs.push(DiffField::Name);
+    }
+    if sa.tool != sb.tool {
+        row.differs.push(DiffField::Tool);
+    }
+    if sa.model != sb.model {
+        row.differs.push(DiffField::Model);
+    }
+    let (dr, dm) = (t.duration_ratio.unwrap_or(2.0), t.duration_ms.unwrap_or(0) as f64);
+    match (sa.duration_ms, sb.duration_ms) {
+        (Some(x), Some(y)) if much(x as f64, y as f64, dr, dm) => {
+            row.differs.push(DiffField::Duration);
+            row.duration_ratio = ratio(x as f64, y as f64);
+        }
+        (Some(_), None) | (None, Some(_)) => row.differs.push(DiffField::Duration),
+        _ => {}
+    }
+    let tokens = |s: &DiffStep| s.input_tokens.saturating_add(s.output_tokens) as f64;
+    if much(tokens(sa), tokens(sb), t.token_ratio.unwrap_or(2.0), t.tokens.unwrap_or(0) as f64) {
+        row.differs.push(DiffField::Tokens);
+        row.token_ratio = ratio(tokens(sa), tokens(sb));
+    }
+    if let (Some(x), Some(y)) = (sa.cost, sb.cost) {
+        if much(x, y, t.cost_ratio.unwrap_or(2.0), t.cost.unwrap_or(0.0)) {
+            row.differs.push(DiffField::Cost);
+            row.cost_ratio = ratio(x, y);
+        }
+    }
+    row.differs.sort_unstable();
+    row.same_except_ids.sort_unstable();
+    if !row.differs.is_empty() {
+        row.change = Change::Changed;
+    }
+    row
+}
+
+fn only(a: Option<usize>, b: Option<usize>, depth: usize) -> DiffRow {
+    let change = if a.is_some() { Change::OnlyA } else { Change::OnlyB };
+    DiffRow { a, b, depth, change, differs: vec![], same_except_ids: vec![], duration_ratio: None, token_ratio: None, cost_ratio: None }
+}
+
+/// The rows of the alignment, in tree order (iterative: a chain of 2,000 nested spans needs no stack).
+fn rows(a: &Run, b: &Run, t: &DiffThresholds) -> Vec<DiffRow> {
+    let sides = Sides::new(a, b);
+    let mut rows = Vec::with_capacity(a.steps.len() + b.steps.len());
+    let mut stack: Vec<(std::vec::IntoIter<Op>, usize)> = vec![(sides.ops(&a.tops, &b.tops, true).into_iter(), 0)];
+    while let Some((ops, depth)) = stack.last_mut() {
+        let depth = *depth;
+        let Some(op) = ops.next() else {
+            stack.pop();
+            continue;
+        };
+        let inside = match op {
+            Op::Pair(i, j) => {
+                rows.push(judge(a, i, b, j, t, depth));
+                sides.ops(&a.children[i], &b.children[j], false)
+            }
+            Op::A(i) => {
+                rows.push(only(Some(i), None, depth));
+                a.children[i].iter().map(|&c| Op::A(c)).collect()
+            }
+            Op::B(j) => {
+                rows.push(only(None, Some(j), depth));
+                b.children[j].iter().map(|&c| Op::B(c)).collect()
+            }
+        };
+        if !inside.is_empty() {
+            stack.push((inside.into_iter(), depth + 1));
+        }
+    }
+    rows
+}
+
+/// The first difference (rules at the top of the file): a row's start at the row, its end after its children. Only
+/// the fields that `counts` takes count; a step of one run only always counts.
+fn first_difference(rows: &[DiffRow], counts: impl Fn(&DiffRow, DiffField) -> bool) -> Option<(usize, Moment)> {
+    let starts = |r: &DiffRow| matches!(r.change, Change::OnlyA | Change::OnlyB) || r.differs.iter().any(|&d| d.at_start() && counts(r, d));
+    let ends = |r: &DiffRow| r.differs.iter().any(|&d| !d.at_start() && counts(r, d));
+    let mut open: Vec<usize> = Vec::new();
+    for (k, row) in rows.iter().enumerate() {
+        while let Some(&top) = open.last() {
+            if rows[top].depth < row.depth {
+                break;
+            }
+            open.pop();
+            if ends(&rows[top]) {
+                return Some((top, Moment::End));
+            }
+        }
+        if starts(row) {
+            return Some((k, Moment::Start));
+        }
+        open.push(k);
+    }
+    open.into_iter().rev().find(|&k| ends(&rows[k])).map(|k| (k, Moment::End))
+}
+
+/// The round of `first_difference` in which a field of a row counts when the runs got other inputs: 0 what the runs
+/// did (another kind, name, tool or model; a failure of one step only), 1 time, tokens and cost, 2 the texts.
+fn round(a: &Run, b: &Run, row: &DiffRow, d: DiffField) -> u8 {
+    match d {
+        DiffField::Kind | DiffField::Name | DiffField::Tool | DiffField::Model => 0,
+        DiffField::Error if row.a.zip(row.b).is_some_and(|(i, j)| a.steps[i].has_error != b.steps[j].has_error) => 0,
+        DiffField::Duration | DiffField::Tokens | DiffField::Cost => 1,
+        DiffField::Input | DiffField::Output | DiffField::Error => 2,
+    }
+}
+
+/// The input of the first step (tree order) that has one: what the run was asked.
+fn first_input(r: &Run) -> Option<Hashes> {
+    r.steps.iter().position(|s| s.input_chars > 0).map(|i| r.input[i])
+}
+
+/// `kind "name"` of a step, for a summary.
+fn label(s: &DiffStep) -> String {
+    if s.name.is_empty() {
+        s.kind.clone()
+    } else {
+        format!("{} {:?}", s.kind, s.name)
+    }
+}
+
+/// The words of a first difference.
+fn summary(a: &DiffRun, b: &DiffRun, row: &DiffRow) -> String {
+    let opt = |v: &Option<String>| v.as_deref().map_or_else(|| "none".to_string(), |s| format!("{s:?}"));
+    match (row.a, row.b) {
+        (Some(i), None) => format!("A[{i}] ({}) has no step like it in B", label(&a.steps[i])),
+        (None, Some(j)) => {
+            let s = &b.steps[j];
+            format!("B[{j}] ({}) has no step like it in A{}", label(s), if s.has_error { "; it failed" } else { "" })
+        }
+        (Some(i), Some(j)) => {
+            let (sa, sb) = (&a.steps[i], &b.steps[j]);
+            let parts: Vec<String> = row
+                .differs
+                .iter()
+                .map(|d| match d {
+                    DiffField::Kind => format!("kind {} in A, {} in B", sa.kind, sb.kind),
+                    DiffField::Name => format!("name {:?} in A, {:?} in B", sa.name, sb.name),
+                    DiffField::Tool => format!("tool {} in A, {} in B", opt(&sa.tool), opt(&sb.tool)),
+                    DiffField::Model => format!("model {} in A, {} in B", opt(&sa.model), opt(&sb.model)),
+                    DiffField::Input => "another input".into(),
+                    DiffField::Output => "another output".into(),
+                    DiffField::Error if sa.has_error && !sb.has_error => "failed only in A".into(),
+                    DiffField::Error if sb.has_error && !sa.has_error => "failed only in B".into(),
+                    DiffField::Error => "another error".into(),
+                    DiffField::Duration => {
+                        let ms = |v: Option<i64>| v.map_or_else(|| "no end".to_string(), |v| format!("{v} ms"));
+                        let x = row.duration_ratio.map_or(String::new(), |r| format!(" ({r}x)"));
+                        format!("time {} in A, {} in B{x}", ms(sa.duration_ms), ms(sb.duration_ms))
+                    }
+                    DiffField::Tokens => format!("tokens {} in A, {} in B", sa.input_tokens + sa.output_tokens, sb.input_tokens + sb.output_tokens),
+                    DiffField::Cost => format!("cost ${} in A, ${} in B", sa.cost.unwrap_or(0.0), sb.cost.unwrap_or(0.0)),
+                })
+                .collect();
+            let what = if sa.kind == sb.kind && sa.name == sb.name { label(sb) } else { format!("{} / {}", label(sa), label(sb)) };
+            format!("A[{i}] and B[{j}], {what}: {}", parts.join("; "))
+        }
+        (None, None) => String::new(),
+    }
+}
+
+/// The diff of two runs that were read.
+fn compare(a: Run, b: Run, thresholds: DiffThresholds) -> TraceDiff {
+    let alignment = rows(&a, &b, &thresholds);
+    let mut counts = DiffCounts::default();
+    for r in &alignment {
+        match r.change {
+            Change::Same => counts.same += 1,
+            Change::Changed => counts.changed += 1,
+            Change::OnlyA => counts.only_a += 1,
+            Change::OnlyB => counts.only_b += 1,
+        }
+    }
+    let same_input = match (first_input(&a), first_input(&b)) {
+        (Some(x), Some(y)) => alike(x, y) != Alike::Different,
+        (x, y) => x.is_none() && y.is_none(),
+    };
+    let first = if same_input {
+        first_difference(&alignment, |_, _| true)
+    } else {
+        (0..=2).find_map(|n| first_difference(&alignment, |r, d| round(&a, &b, r, d) <= n))
+    };
+    let (a, b) = (a.answer(), b.answer());
+    let first_difference = first.map(|(k, at)| {
+        let r = &alignment[k];
+        FirstDifference { row: k, a: r.a, b: r.b, change: r.change, differs: r.differs.clone(), at, summary: summary(&a, &b, r) }
+    });
+    TraceDiff { first_difference, same_input, counts, a, b, alignment, thresholds }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn h(text: &str) -> (u64, u64) {
+        let keys = RandomState::new();
+        let x = Hashes::of(text, &keys);
+        (x.exact, x.loose)
+    }
+
+    fn loose_same(x: &str, y: &str) -> bool {
+        let keys = RandomState::new();
+        Hashes::of(x, &keys).loose == Hashes::of(y, &keys).loose
+    }
+
+    #[test]
+    fn ids_and_times_are_taken_out_of_the_loose_hash() {
+        // Each pair differs only in an id or a time.
+        for (x, y) in [
+            ("order 550e8400-e29b-41d4-a716-446655440000 done", "order 123e4567-e89b-12d3-a456-426614174000 done"),
+            ("today is 2026-12-11.", "today is 2026-12-12."),
+            ("at 2026-12-11T10:30:15.123Z ok", "at 2026-12-12T08:01:59.9+05:30 ok"),
+            ("at 2026-12-11 10:30 ok", "at 2027-01-01 23:59 ok"),
+            ("ts=1765432100000", "ts=1765432199999"),
+            ("trace 4bf92f3577b34da6a3ce929d0e0e4736 x", "trace 0af7651916cd43dd8448eb211c80319c x"),
+            ("tool_call_id: call_Ab3dEfGh7JkLmN0pQr", "tool_call_id: call_Zz9yXwVu1TsRqPoN2m"),
+        ] {
+            assert!(loose_same(x, y), "{x:?} vs {y:?}");
+            assert_ne!(h(x).0, h(y).0);
+        }
+        // Not ids or times: these must differ.
+        for (x, y) in [
+            ("refund 42", "refund 43"),
+            ("short id a1b2c3d4", "short id a1b2c3d5"),
+            ("the order is late", "the order is lost"),
+            ("123456789", "123456788"), // 9 digits: kept
+            ("abcdefghijklmnopq", "abcdefghijklmnopr"), // no digit: a word
+            ("2026-12-11x", "2026-12-12x"),             // not a whole date
+        ] {
+            assert!(!loose_same(x, y), "{x:?} vs {y:?}");
+        }
+        // A text with no id has the same hash both ways.
+        let (e, l) = h("plain words");
+        assert_eq!(e, l);
+    }
+
+    #[test]
+    fn a_preview_counts_characters() {
+        assert_eq!(preview("héllo", 2), ("hé".into(), 5, true));
+        assert_eq!(preview("héllo", 5), ("héllo".into(), 5, false));
+        assert_eq!(preview("héllo", 9), ("héllo".into(), 5, false));
+        assert_eq!(preview("", 0), ("".into(), 0, false));
+        assert_eq!(preview("ab", 0), ("".into(), 2, true));
+    }
+
+    #[test]
+    fn names_are_compared_without_model_and_tool() {
+        assert_eq!(bare_name("chat gpt-4o", Some("gpt-4o"), None), bare_name("chat gpt-5", Some("gpt-5"), None));
+        assert_eq!(bare_name("execute_tool search", None, Some("search")), bare_name("execute_tool fetch", None, Some("fetch")));
+        assert_ne!(bare_name("chat a", Some("a"), None), bare_name("talk b", Some("b"), None));
+        assert_eq!(bare_name("plan", Some(""), None), "plan");
+    }
+
+    #[test]
+    fn attributes_by_flat_and_nested_paths() {
+        let flat = serde_json::json!({"gen_ai.tool.name": "lookup"});
+        let nested = serde_json::json!({"gen_ai": {"tool": {"name": "lookup"}}});
+        let mixed = serde_json::json!({"gen_ai": {"tool.name": "lookup"}});
+        for v in [flat, nested, mixed] {
+            assert_eq!(attr_str(Some(&v), "gen_ai.tool.name").as_deref(), Some("lookup"), "{v}");
+        }
+        assert_eq!(attr_str(Some(&serde_json::json!({"gen_ai.tool.name": 3})), "gen_ai.tool.name"), None);
+        assert_eq!(attr_str(None, "gen_ai.tool.name"), None);
+    }
+
+    #[test]
+    fn lcs_takes_the_most_pairs_then_the_most_alike() {
+        // keys: a b c vs a x b c -> pairs a-a, b-b, c-c
+        let (ka, kb) = (["a", "b", "c"], ["a", "x", "b", "c"]);
+        assert_eq!(lcs(3, 4, |x, y| ka[x] == kb[y], |_, _| 0), vec![(0, 0), (1, 2), (2, 3)]);
+        // One S in A, two in B: the pair is with the S most alike (bonus), not the first.
+        let (ka, kb) = (["s"], ["s", "s"]);
+        assert_eq!(lcs(1, 2, |x, y| ka[x] == kb[y], |_, y| if y == 1 { 4 } else { 1 }), vec![(0, 1)]);
+        assert_eq!(lcs(1, 2, |x, y| ka[x] == kb[y], |_, y| if y == 0 { 4 } else { 1 }), vec![(0, 0)]);
+        // A pair more is worth more than any bonus.
+        let (ka, kb) = (["p", "q"], ["q", "p", "q"]);
+        assert_eq!(lcs(2, 3, |x, y| ka[x] == kb[y], |x, y| if (x, y) == (1, 0) { 4 } else { 0 }).len(), 2);
+        // Empty lists.
+        assert!(lcs(0, 3, |_, _| true, |_, _| 0).is_empty());
+        assert!(lcs(2, 0, |_, _| true, |_, _| 0).is_empty());
+        // Alike at the start and at the end: taken first, the middle by the table.
+        let (ka, kb) = (["a", "m", "z"], ["a", "n", "m", "z"]);
+        assert_eq!(lcs(3, 4, |x, y| ka[x] == kb[y], |_, _| MAX_BONUS), vec![(0, 0), (1, 2), (2, 3)]);
+    }
+
+    #[test]
+    fn much_needs_the_ratio_and_the_floor() {
+        assert!(much(100.0, 400.0, 2.0, 250.0));
+        assert!(!much(100.0, 300.0, 2.0, 250.0)); // 200 more: under the floor
+        assert!(!much(1000.0, 1900.0, 2.0, 250.0)); // 1.9x
+        assert!(much(0.0, 300.0, 2.0, 250.0));
+        assert!(!much(0.0, 0.0, 2.0, 0.0));
+        assert!(much(400.0, 100.0, 2.0, 250.0)); // faster counts too
+    }
+}

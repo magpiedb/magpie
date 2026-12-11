@@ -30,6 +30,13 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 - `parent_span_id` is stored only (schema 13): the walk reads it with a `DocumentDeserialize` that stops at that field (`ParentId`), as the export does.
 - Copies of one span id (D140) are one span: `count` counts span ids, and the parents of a span are those of all its copies.
 
+## Run diff (ANU-110, R-NEW-1 to R-NEW-5)
+
+- The code is `src/diff.rs`; the rules are at its top. The same rules are written for users in `crates/server/README.md` (`POST /v1/traces/diff`) and `docs-site/queries/diff.mdx`: change the three together. Tests: `tests/diff.rs` (one test per rule, and the bounds), the unit tests of `diff.rs` (the loose hash, the name, the subsequence), the server's `tests/diff.rs` (OTLP in, the route, keys, the MCP size) and the shared examples (`diffTraces`).
+- The work is bounded per run: `maxSteps` spans (at most `MAX_DIFF_STEPS`), at most `MAX_DIFF_TEXT_BYTES` of text read (tests set a small bound with `internals::with_diff_text_bytes`, thread-local: call the diff on the test thread), and the walk and the alignment are loops, never recursion (a chain of 2,000 nested spans must run on a 256 KiB stack). The table of the subsequence is `u32`, one per pair of steps of one level.
+- `firstDifference` has two modes (`same_input`): with the same first input every difference counts in event order; with other inputs, three rounds (`round`: what the runs did, then numbers, then texts). `runs_with_other_inputs_differ_first_in_what_they_did` and the planted bug "one round" hold it; `tests/mcp_ask.rs` (`why_did_this_run_fail_finds_the_failed_step`) caught the one-round rule on the demo runs.
+- The server shows a `diff: ...` message whole only because `crates/server/redact.rs` lists each one (`FIXED`, `FIXED_START`; unit test `diff_messages_are_shown_whole`), and `api.rs` turns `diff: trace a|b not found` into a `404` by its start. A new or changed message changes both.
+
 ## Text search and the tokenizer
 
 - A text query names its fields once, in the loop of `Store::build`. A second place that named `input` and `output` made `contains` on `errorText` search the input (F39).
