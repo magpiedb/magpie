@@ -440,6 +440,15 @@ fn the_limit_is_the_targets_alone() -> Result<()> {
     ];
     let bad: Vec<String> = cases.into_iter().flat_map(|(f, want)| check(&stores, &f, want)).collect();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+    // The targets are answered with no stored text read (P5-NEW-8): the owner's text is over the limit, which is no
+    // error of the targets, and its matches are still found for the span that points to its small piece (B), from
+    // its own word list with no limit (the room of the call is the bound).
+    let f = Filter { user_id: Some("target".into()), text: t(), ..Default::default() };
+    let read = testing::scan_read(&stores[0])[0];
+    testing::walks(&stores[0]);
+    assert_eq!(stores[0].count(&f)?, 2);
+    let w = testing::walks(&stores[0]);
+    assert_eq!((testing::scan_read(&stores[0])[0] - read, w[10], w[17]), (0, 0, 1), "no stored text read, no field fell back to the scan, the owner over the limit matched once for B: {w:?}");
     close(stores, dirs)
 }
 

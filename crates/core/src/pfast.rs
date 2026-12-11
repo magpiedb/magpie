@@ -202,15 +202,19 @@ impl Cells {
         let mut lease = budget.lease();
         let not_made = |verdict, lease| Cell { verdict, docs: None, full: false, _lease: lease };
         // The count (D320, D321): the word limit on the whole text of the field, and the own words it keeps (D323).
-        let plan = match crate::expand::walk(p, &inv, &winv, Some(budget), c.walks) {
-            Err(tantivy::TantivyError::InvalidArgument(m)) if m.starts_with(TANTIVY_LIMIT) => return Ok(not_made(Verdict::Refused(m), lease)),
+        // A field over the limit (D320: the error of this field, where the query reaches it) is still an owner field
+        // of B for the spans of other fields that point into it, and its limit is no error of theirs
+        // (`the_limit_is_the_targets_alone`): its own words are taken below with no limit, for B alone (P5-NEW-8).
+        let (plan, refused) = match crate::expand::walk(p, &inv, &winv, Some(budget), c.walks) {
+            Err(tantivy::TantivyError::InvalidArgument(m)) if m.starts_with(TANTIVY_LIMIT) => (None, Some(m)),
             Err(e) => return Err(e),
             Ok(crate::expand::Walk::Empty) => return Ok(Cell { verdict: Verdict::Empty, docs: None, full: true, _lease: lease }),
             Ok(crate::expand::Walk::Legal(None)) => return Ok(not_made(Verdict::Legal, lease)),
-            Ok(crate::expand::Walk::Legal(Some(plan))) => plan,
+            Ok(crate::expand::Walk::Legal(Some(plan))) => (Some(plan), None),
         };
+        let verdict = || refused.clone().map_or(Verdict::Legal, Verdict::Refused);
         if !budget.grow(&mut lease, crate::expand::bitset_bytes(seg.max_doc())) {
-            return Ok(not_made(Verdict::Legal, lease));
+            return Ok(not_made(verdict(), lease));
         }
         let mut docs = BitSet::with_max_value(seg.max_doc());
         // B and C are made only where the fast search can answer with them.
@@ -234,13 +238,30 @@ impl Cells {
                 None => full = false,
             }
         }
-        let mut infos: Vec<&[TermInfo]> = Vec::new();
-        if !budget.room(&mut lease, &mut infos, plan.own.len()) {
-            return Ok(not_made(Verdict::Legal, lease));
-        }
-        infos.extend(plan.own.iter().map(Vec::as_slice));
-        let last = p.len - 1;
         let push = full && owns && !targets.is_empty();
+        // The own words of a field over the limit: one walk of its own list for each group, every word kept (each
+        // reserved first: the room of the call is the bound). Only when B needs them.
+        let mut beyond: Vec<Vec<TermInfo>> = Vec::new();
+        if refused.is_some() {
+            if !push || !budget.room(&mut lease, &mut beyond, p.groups) {
+                return Ok(not_made(verdict(), lease));
+            }
+            beyond.resize_with(p.groups, Vec::new);
+            c.walks.add(crate::expand::BEYOND, 1);
+            for g in 0..p.groups {
+                let i = p.group.iter().position(|x| *x == g).expect("a group has a requirement");
+                if !crate::expand::takes(p, i, &inv, budget, &mut lease, c.walks, &mut beyond[g])? {
+                    return Ok(not_made(verdict(), lease));
+                }
+            }
+        }
+        let own_words: &[Vec<TermInfo>] = plan.as_ref().map_or(&beyond, |plan| &plan.own);
+        let mut infos: Vec<&[TermInfo]> = Vec::new();
+        if !budget.room(&mut lease, &mut infos, own_words.len()) {
+            return Ok(not_made(verdict(), lease));
+        }
+        infos.extend(own_words.iter().map(Vec::as_slice));
+        let last = p.len - 1;
         // The buffers of the pass's callback: the own runs and ends of a span, a recipe of a target.
         let mut mine = budget.lease();
         let (mut own, mut ends, mut recipe): (Vec<u64>, Vec<u64>, Vec<u64>) = (Vec::new(), Vec::new(), Vec::new());
@@ -327,11 +348,15 @@ impl Cells {
         })?;
         c.walks.add(crate::expand::B_SPANS, b_spans);
         drop(infos);
-        drop((mine, plan));
+        drop((mine, plan, beyond));
         if !all {
-            return Ok(not_made(Verdict::Legal, lease));
+            return Ok(not_made(verdict(), lease));
         }
         full &= fits;
+        // A field over the limit has no answer of its own: the query that reaches it gets its error.
+        if let Some(m) = refused {
+            return Ok(Cell { verdict: Verdict::Refused(m), docs: None, full, _lease: lease });
+        }
         // C: the stitches of the field.
         if full && info.as_ref().is_some_and(|i| i.has_x[which]) {
             full = self.stitches(c, p, seg, which, &mut docs)?;

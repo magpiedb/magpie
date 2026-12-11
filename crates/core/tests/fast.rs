@@ -831,3 +831,72 @@ fn the_places_of_a_word_in_an_owner_are_reserved() -> Result<()> {
     assert!(n[11] > 0, "D tested the pointer: {n:?}");
     close(stores, dirs)
 }
+
+/// D tests only the spans inside the time range of the filter level (P5-NEW-7): five spans of a trace have the
+/// phrase over the seam of their pointer piece and their own piece, and the filter asks for the time of one. The
+/// answer is the control's and the scan's, and D tested ONE span for the count and one for the list (without the
+/// rule: five each). With no range D tests all five.
+#[test]
+fn d_tests_only_the_spans_in_the_time_range() -> Result<()> {
+    let (stores, dirs) = two_by_hand("d-range")?;
+    let a = words("a", 40);
+    put_hand(&stores, &[(sp("t", "O", 1_000, &a, ""), Some(lay(1, &[(None, &a)]).1))], false)?;
+    let pointers: Vec<(Span, Option<HandText>)> = (0..5u64)
+        .map(|i| {
+            let b = format!("{}{}", words("b", 10), words(&format!("u{i}x"), 20));
+            (sp("t", &format!("P{i}"), 1_100 + 100 * i as i64, &format!("{a}{b}"), ""), Some(lay(10 + 10 * i, &[(Some(1), &a), (None, &b)]).1))
+        })
+        .collect();
+    put_hand(&stores, &pointers, false)?;
+    let phrase = format!("{} {}", run("a", 28, 12), run("b", 0, 8));
+    for (from, to, want, tested) in [(Some(1_300), Some(1_301), 1, 2), (Some(1_200), Some(1_400), 2, 4), (Some(1_301), None, 2, 4), (None, Some(1_100), 0, 0), (None, None, 5, 10)] {
+        let f = Filter { text: Some(Text::phrase(&phrase)), from, to, ..Default::default() };
+        let before = testing::fast_counts(&stores[0]);
+        assert_eq!(answer(&stores[0], &f), answer(&stores[1], &f), "{from:?} {to:?}: the fast search");
+        let n = fast_since(&stores[0], before);
+        assert_eq!((stores[1].count(&f)?, n[11], n[12], n[4]), (want, tested, tested, 0), "{from:?} {to:?}: the count, the spans D tested, its answers, no way back: {n:?}");
+        assert_eq!(same(&stores[0], &stores[1], &f), want, "{from:?} {to:?}");
+    }
+    close(stores, dirs)
+}
+
+/// The work of D starts again past what it keeps (P5-NEW-6): 60 traces, in each an owner of 3,000 pieces (the ends
+/// of its pieces are 24 KiB in the work) and a span with the phrase over the seam of its pointer piece and its own
+/// piece. All of them in the work at once are 1.4 MiB and more; with the rule the work holds at most 1 MiB and what
+/// one trace adds when the search ends, it started again, and the answer is the control's and the scan's.
+#[test]
+fn the_work_of_d_starts_again_past_what_it_keeps() -> Result<()> {
+    let (stores, dirs) = two_by_hand("d-again")?;
+    let pieces: Vec<String> = (0..2_999).map(|k| words(&format!("p{k}x"), 8)).chain([words("z", 12)]).collect();
+    let owner_text: String = pieces.concat();
+    let layout: Vec<(Option<u64>, &str)> = pieces.iter().map(|p| (None, p.as_str())).collect();
+    let mine = words("m", 10);
+    let mut spans = Vec::new();
+    for i in 0..60u64 {
+        let (trace, base) = (format!("t{i}"), 1 + 10_000 * i);
+        spans.push((sp(&trace, "O", 1_000, &owner_text, ""), Some(lay(base, &layout).1)));
+        spans.push((sp(&trace, "P", 1_100, &format!("{}{mine}", pieces[2_999]), ""), Some(lay(base + 5_000, &[(Some(base + 2_999), &pieces[2_999]), (None, &mine)]).1)));
+    }
+    put_hand(&stores, &spans, false)?;
+    let f = text(Text::phrase(&format!("{} {}", run("z", 0, 12), run("m", 0, 8))));
+    let before = testing::fast_counts(&stores[0]);
+    assert_eq!(same(&stores[0], &stores[1], &f), 60);
+    let n = fast_since(&stores[0], before);
+    assert!(n[11] >= 120 && n[12] >= 120 && n[4] == 0 && n[37] >= 2, "D tested and found the 60 spans for the count and for the list, and its work started again: {n:?}");
+    // What the work holds when the search of a segment ends.
+    testing::state_parts(&stores[0]); // starts the list
+    let hold = Arc::new(testing::Hold::default());
+    let _guard = LetGo(vec![hold.clone()]);
+    testing::fast_hold(&stores[0], hold.clone());
+    let parts = std::thread::scope(|s| {
+        let held = s.spawn(|| stores[0].count(&f).unwrap());
+        wait_for(&|| hold.waiting.load(Relaxed));
+        let seen = testing::state_parts(&stores[0]);
+        hold.release.store(true, Relaxed);
+        assert_eq!(held.join().unwrap(), 60);
+        seen
+    });
+    let work: Vec<_> = parts.iter().filter(|p| p.0 == "work of D").collect();
+    assert!(!work.is_empty() && work.iter().all(|p| p.1 >= p.2 && p.1 <= (1 << 20) + (64 << 10)), "the work of D holds at most what it keeps and one trace more: {parts:?}");
+    close(stores, dirs)
+}

@@ -57,6 +57,9 @@ pub(crate) struct Scan {
     /// The cells of that text part in this call (pfast.rs): the count and the one match pass of each segment and text
     /// field, shared by the searches of both text fields.
     pub cells: Option<Arc<crate::pfast::Cells>>,
+    /// The time range of the filter level that holds this text part (`from <= started_at < to`). The level asks for
+    /// it too, so a span outside it is no answer of the level: D tests only the candidates inside it (P5-NEW-7).
+    pub range: (Option<i64>, Option<i64>),
     /// The call (its search budget holds the kept words).
     pub ask: Arc<crate::fast::Ask>,
     /// The requirements of the part for the streaming scan (scan_stream.rs, gate 6): what scans the candidates.
@@ -74,6 +77,7 @@ impl Clone for Scan {
             fast: self.fast.clone(),
             pattern: self.pattern.clone(),
             cells: self.cells.clone(),
+            range: self.range,
             ask: self.ask.clone(),
             needs: self.needs.clone(),
         }
@@ -96,6 +100,7 @@ impl Query for Scan {
             today: self.today.weight(scoring)?,
             pattern: self.pattern.clone(),
             cells: self.cells.clone(),
+            range: self.range,
             ask: self.ask.clone(),
             which: self.which,
             fields: self.fields,
@@ -115,6 +120,7 @@ struct ScanWeight {
     /// A `contains` or `prefix` of several pieces: its requirements (`expand::walk`). Only it has the word limit.
     pattern: Option<Arc<crate::expand::Pattern>>,
     cells: Option<Arc<crate::pfast::Cells>>,
+    range: (Option<i64>, Option<i64>),
     ask: Arc<crate::fast::Ask>,
     which: usize,
     fields: Fields,
@@ -190,7 +196,8 @@ impl ScanWeight {
         if let Some(w) = self.fast_weight.get() {
             return Ok(Some(w));
         }
-        let w = crate::fast::FastWeight::new(part.clone(), self.which, self.fields, searcher.clone(), self.state.clone())?;
+        let mut w = crate::fast::FastWeight::new(part.clone(), self.which, self.fields, searcher.clone(), self.state.clone())?;
+        w.range = self.range;
         Ok(Some(self.fast_weight.get_or_init(|| w)))
     }
 

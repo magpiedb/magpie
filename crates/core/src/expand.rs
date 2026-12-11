@@ -73,8 +73,13 @@ pub const WALK_NAMES: [&str; WALK_COUNT] = [
     "steps of the matcher made again with fewer candidates",
     // 16: an owner field with no recipe (its spans own pieces) answered from its cell (no walk by today's query)
     "owner fields with no recipe answered from their cell",
+    // 17: an owner field over the word limit whose own words were taken with no limit, for B of the fields that
+    // point into it (its own answer stays the error)
+    "owner fields over the limit matched for B alone",
 ];
-pub const WALK_COUNT: usize = 17;
+pub const WALK_COUNT: usize = 18;
+/// 17: see `WALK_NAMES`.
+pub(crate) const BEYOND: usize = 17;
 const OWN: usize = 0;
 const W: usize = 1;
 pub(crate) const TODAY: usize = 2;
@@ -401,8 +406,9 @@ pub(crate) fn bitset_bytes(max: u32) -> usize {
 }
 
 /// The words of the list `inv` that pattern `i` of `p` takes: their term infos, added to `out` (each reserved before
-/// it is kept). One counted and capped walk (D324). For a list whose words are all words of a text that the count
-/// found legal (the stitches of a field: C), so it never holds more than the limit. Ok(false): no room.
+/// it is kept). One counted and capped walk (D324). For the stitches of a field that the count found legal (C: all
+/// their words are words of its text, so never more than the limit), and for the own list of an owner field over
+/// the limit (B alone, P5-NEW-8: there the room of the call is the bound). Ok(false): no room.
 pub(crate) fn takes(p: &Pattern, i: usize, inv: &InvertedIndexReader, budget: Budget<'_>, lease: &mut Lease, walks: &Walks, out: &mut Vec<TermInfo>) -> tantivy::Result<bool> {
     let steps = std::cell::Cell::new(0u64);
     let cap = cap(walks, inv.terms().num_terms());

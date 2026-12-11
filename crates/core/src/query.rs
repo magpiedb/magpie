@@ -1433,7 +1433,7 @@ impl Store {
                                 _ => None,
                             };
                             let cells = pattern.is_some().then(|| cells.clone());
-                            Box::new(crate::scan::Scan { today, which, fields: *fs, state: self.scan.clone(), every: scan, fast: fast.clone(), pattern, cells, ask: ask.clone(), needs: needs.clone() })
+                            Box::new(crate::scan::Scan { today, which, fields: *fs, state: self.scan.clone(), every: scan, fast: fast.clone(), pattern, cells, range: (fl.from, fl.to), ask: ask.clone(), needs: needs.clone() })
                         }
                         None => today(*fld)?,
                     })

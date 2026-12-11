@@ -107,9 +107,11 @@ pub const FAST_NAMES: [&str; FAST_COUNT] = [
     "fields of a candidate skipped by the bits of the word start (gate 4c, D300)",
     "kept columns of trace ids made (gate 4c, D302)",
     "kept columns of trace ids found (no open, gate 4c, D302)",
+    "times the work of D started again past what it keeps (P5-NEW-6)",
 ];
 /// The number of counts.
-pub const FAST_COUNT: usize = 37;
+pub const FAST_COUNT: usize = 38;
+const WORK_AGAIN: usize = 37;
 const FAST_WORD: usize = 0;
 const FALLBACK: usize = 3;
 pub(crate) const SCAN_SEVERAL: usize = 6;
@@ -875,6 +877,9 @@ pub(crate) struct FastWeight {
     stitches: Option<Box<dyn Weight>>,
     /// `Within`: the pattern of `contains.rs`.
     pattern: Option<Regex>,
+    /// The time range of the filter level of the part (`from <= started_at < to`; scan.rs `Scan::range`): D tests
+    /// only the candidates inside it. The other answers (A, B, C) are whole: they cost no test of a span.
+    pub(crate) range: (Option<i64>, Option<i64>),
 }
 
 /// The cells of one search, with the bytes it holds (6.7 point 3).
@@ -934,7 +939,7 @@ impl FastWeight {
                 pattern = Some(Regex::new(&p).map_err(|e| tantivy::TantivyError::InvalidArgument(format!("RegexQueryError: {e}")))?);
             }
         }
-        Ok(FastWeight { part, which, fs, searcher, state, word, stitches, pattern })
+        Ok(FastWeight { part, which, fs, searcher, state, word, stitches, pattern, range: (None, None) })
     }
 
     fn reader(&self) -> &ReaderState {
@@ -943,7 +948,7 @@ impl FastWeight {
 
     /// The fast search of a part with no weights of its own: for `holds` of the direct path (narrow.rs).
     pub(crate) fn bare(part: Arc<Part>, fs: Fields, searcher: Searcher, state: Arc<crate::store::ScanState>) -> FastWeight {
-        FastWeight { part, which: 0, fs, searcher, state, word: None, stitches: None, pattern: None }
+        FastWeight { part, which: 0, fs, searcher, state, word: None, stitches: None, pattern: None, range: (None, None) }
     }
 
     /// A lease in the direct budget of the call (gate 4b, D191).
@@ -1356,7 +1361,12 @@ impl FastWeight {
         }
         cands.sort_unstable();
         cands.dedup();
-        cands.retain(|d| !found.contains(*d) && !seg.is_deleted(*d) && r.values_for_doc(*d).next().is_some() && !r.values_for_doc(*d).eq(p.values_for_doc(*d)));
+        // A span outside the time range of the level is no answer of the level (every span has a start): it is no
+        // candidate (P5-NEW-7: on real agent runs D tested 1,470 spans of a phrase for 8 in the hour asked for).
+        let Some(cols) = self.cols(seg)? else { return Ok(None) };
+        let (from, to) = self.range;
+        let inside = |d: DocId| self.range == (None, None) || cols.time.first(d).is_some_and(|v| from.is_none_or(|a| v >= a) && to.is_none_or(|b| v < b));
+        cands.retain(|d| !found.contains(*d) && !seg.is_deleted(*d) && inside(*d) && r.values_for_doc(*d).next().is_some() && !r.values_for_doc(*d).eq(p.values_for_doc(*d)));
         for &u in &order[1..] {
             if cands.is_empty() {
                 break;
@@ -1412,7 +1422,6 @@ impl FastWeight {
         self.reader().register(Arc::downgrade(&work) as Weak<dyn Measure>);
         // The anchor: a word of the phrase with few spans in this segment.
         let anchor = (0..self.part.words.len()).min_by_key(|i| (freq[self.part.of[*i]], *i)).expect("a phrase has words");
-        let Some(cols) = self.cols(seg)? else { return Ok(None) };
         let mut w = lock(&work);
         // The id of the trace of each candidate, read once for each trace (`narrow::Ids`, as the direct path reads
         // them): from the kept column of trace ids when the call or the reader state has it, else from a column
@@ -1424,6 +1433,14 @@ impl FastWeight {
         let mut held = Meter::free(self.search_lease());
         let (mut ids, mut recipe): (crate::narrow::Ids, Vec<u64>) = (crate::narrow::Ids::whole(), Vec::new());
         for d in cands {
+            // What the work keeps is for one trace hour (its owners, their places), and the candidates of one trace
+            // lie together: past `WORK_KEEP` it starts again, and its bytes go back (P5-NEW-6: on real agent runs a
+            // candidate in each of 234 traces held 5 MiB for one segment and field, the workers of a count used up
+            // the search budget of the call, and the scan answered).
+            if w.meter.lease.bytes > WORK_KEEP {
+                w.forget(self.search_lease());
+                self.reader().count(WORK_AGAIN, 1);
+            }
             let id = match ids.of(self, seg, d, &mut held)? {
                 Ok("") => continue,
                 Ok(id) => id,
@@ -1822,6 +1839,8 @@ fn table(cap: usize, entry: usize) -> usize {
 /// What a cursor of a word list holds (Tantivy's blocks of documents, frequencies and positions): an estimate,
 /// counted the same way in the reservation and in what is allocated.
 pub(crate) const CURSOR_BYTES: usize = 4096;
+/// The most that the work of D keeps reserved from one candidate to the next (gate 4's D; P5-NEW-6).
+const WORK_KEEP: usize = 1 << 20;
 
 /// How the work of D is counted: its lease (in the search budget of the call for gate 4's D, in its direct budget for
 /// the direct path of gate 4b) and its fuel (free for gate 4's D: `Tank::free`).
@@ -1879,6 +1898,13 @@ pub(crate) struct DWork {
 impl DWork {
     pub(crate) fn new(meter: Meter) -> DWork {
         DWork { meter, maps: HashMap::new(), anchors: HashMap::new(), pieces: HashMap::new(), places: HashMap::new(), cursors: HashMap::new(), key: String::new() }
+    }
+
+    /// Lets go of everything it keeps (each is made again when asked for) and of its reservation; the counts of its
+    /// meter stay.
+    fn forget(&mut self, lease: Lease) {
+        (self.maps, self.anchors, self.pieces, self.places, self.cursors, self.key) = Default::default();
+        self.meter.lease = lease;
     }
 
     /// What its containers allocated: the tables of the maps and the lists in them.
