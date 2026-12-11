@@ -310,6 +310,154 @@ class SpanKey(TypedDict):
     traceId: str
     spanId: str
 
+class _DiffQueryRequired(TypedDict):
+    #: The trace id of the run to compare with (for example the run that worked).
+    a: str
+    #: The trace id of the other run (for example the run that failed).
+    b: str
+
+class DiffThresholds(TypedDict, total=False):
+    """When a time, a token count or a cost of two paired steps differs: the larger is at least the ratio times the
+    smaller, and larger by at least the floor. Each left out: its default. The answer gives every value used."""
+
+    #: Default 2.
+    durationRatio: Optional[float]
+    #: Default 250.
+    durationMs: Optional[int]
+    #: Of input plus output tokens. Default 2.
+    tokenRatio: Optional[float]
+    #: Default 100.
+    tokens: Optional[int]
+    #: Default 2.
+    costRatio: Optional[float]
+    #: US dollars. Default 0.001.
+    cost: Optional[float]
+
+class DiffQuery(_DiffQueryRequired, total=False):
+    """The arguments of `diff_traces` (run diff)."""
+
+    #: Steps read of each run, the first by start time: 1 to 2000. Default 500.
+    maxSteps: Optional[int]
+    #: Characters of each preview of a step's input, output and error: 0 to 1000. Default 200.
+    previewChars: Optional[int]
+    thresholds: Optional[DiffThresholds]
+
+#: A pair with no difference that matters, a pair with one, a step of A with no pair, a step of B with no pair.
+DiffChange = Literal["same", "changed", "onlyA", "onlyB"]
+#: A field of a pair that differs. `name` is compared without the model and tool names; `duration`, `tokens`, `cost`
+#: by the thresholds.
+DiffField = Literal["kind", "name", "tool", "model", "input", "output", "error", "duration", "tokens", "cost"]
+
+class _DiffStepRequired(TypedDict):
+    #: Its place in `steps` (tree order: a parent before its children, siblings by start).
+    index: int
+    spanId: str
+    #: 0 for a top step.
+    depth: int
+    name: str
+    kind: str
+    startedAt: int
+    #: `startedAt` minus the start of the run's first step.
+    offsetMs: int
+    inputPreview: str
+    #: The characters of the whole input.
+    inputChars: int
+    outputPreview: str
+    outputChars: int
+
+class DiffStep(_DiffStepRequired, total=False):
+    """One step (span) of a run of a diff. Fields that are 0, False or not set are left out."""
+
+    parentSpanId: str
+    #: The attribute `gen_ai.tool.name`.
+    tool: str
+    model: str
+    endedAt: int
+    #: Left out when the span has no end.
+    durationMs: int
+    hasError: bool
+    errorPreview: str
+    errorCut: bool
+    inputTokens: int
+    outputTokens: int
+    #: US dollars.
+    cost: float
+    #: The input is longer than its preview.
+    inputCut: bool
+    outputCut: bool
+
+class _DiffRunRequired(TypedDict):
+    traceId: str
+    #: Spans of the trace in the store (each copy of a span id counts).
+    spanCount: int
+    stepCount: int
+    #: Not every span was read (more than maxSteps, or more than 256 MiB of text): the steps are the first by start.
+    truncated: bool
+    durationMs: int
+    #: Steps that failed.
+    errors: int
+    steps: List[DiffStep]
+
+class DiffRun(_DiffRunRequired, total=False):
+    inputTokens: int
+    outputTokens: int
+    #: US dollars: the sum of the costs of the steps that have one.
+    cost: float
+
+class _DiffRowRequired(TypedDict):
+    #: The index of the step in `a["steps"]`; None: a step of B only.
+    a: Optional[int]
+    #: The index of the step in `b["steps"]`; None: a step of A only.
+    b: Optional[int]
+    depth: int
+    change: DiffChange
+
+class DiffRow(_DiffRowRequired, total=False):
+    #: What differs and matters.
+    differs: List[DiffField]
+    #: Texts that differ only in ids and times: not a difference.
+    sameExceptIds: List[DiffField]
+    #: B's time over A's, when the time differs.
+    durationRatio: float
+    tokenRatio: float
+    costRatio: float
+
+class _FirstDifferenceRequired(TypedDict):
+    #: The index of the row in `alignment`.
+    row: int
+    a: Optional[int]
+    b: Optional[int]
+    change: DiffChange
+    at: Literal["start", "end"]
+    #: The difference in words: `A[2] and B[2], tool_call "lookup": failed only in B`. `A[i]` is `a["steps"][i]`.
+    summary: str
+
+class FirstDifference(_FirstDifferenceRequired, total=False):
+    """The first row of the alignment where something that matters differs. What a step starts with (kind, name,
+    tool, model, input; a step of one run only) counts at its row; its result (output, error, time, tokens, cost)
+    after the rows of its children."""
+
+    differs: List[DiffField]
+
+DiffCounts = TypedDict("DiffCounts", {"same": int, "changed": int, "onlyA": int, "onlyB": int})
+
+class TraceDiff(TypedDict):
+    """The answer of `diff_traces`."""
+
+    #: None: the runs do the same steps (as far as they were read).
+    firstDifference: Optional[FirstDifference]
+    #: The first input of each run is the same (ids and times aside): every difference counts for firstDifference in
+    #: order. False: other inputs, so firstDifference looks first at what the runs did (a step of one run only, another
+    #: kind, name, tool or model, a failure of one run only), then at time, tokens and cost, texts last.
+    sameInput: bool
+    counts: DiffCounts
+    a: DiffRun
+    b: DiffRun
+    #: Every step of both runs once, in tree order.
+    alignment: List[DiffRow]
+    #: The thresholds used.
+    thresholds: DiffThresholds
+
 class ExportQuery(TypedDict, total=False):
     #: Every span that matches; left out: every span of the store. A time range is `{"from": a, "to": b}`.
     filter: Optional[Filter]
@@ -990,6 +1138,10 @@ class Store:
     def get_span(self, key: SpanKey) -> Optional[StoredSpan]:
         """One span with all fields. None: no such span. Reads one stored span, not the trace. A span written more
         than once with `write`: the copy that started last."""
+    def diff_traces(self, query: DiffQuery) -> TraceDiff:
+        """Run diff: two traces lined up step by step, what differs at each pair, and the first step where they
+        differ (`firstDifference`, with the reason in words). A trace with no span raises MagpieError
+        (`diff: trace a not found ...`). Reads at most `maxSteps` spans of each run."""
     def export(self, query: Optional[ExportQuery] = None) -> Iterator[str]:
         """Every span that matches, oldest first, as JSON Lines: one span per line, in the shape that `write` takes.
         Each item is a str of whole lines (each ended by "\\n"), at most a few MB; the next one is made when the loop

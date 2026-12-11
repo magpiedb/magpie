@@ -270,6 +270,151 @@ export interface SpanKey {
   spanId: string
 }
 
+/** The arguments of `diffTraces` (run diff). */
+export interface DiffQuery {
+  /** The trace id of the run to compare with (for example the run that worked). */
+  a: string
+  /** The trace id of the other run (for example the run that failed). */
+  b: string
+  /** Steps read of each run, the first by start time: 1 to 2000. Default 500. */
+  maxSteps?: number | null
+  /** Characters of each preview of a step's input, output and error: 0 to 1000. Default 200. The comparison reads the whole texts. */
+  previewChars?: number | null
+  /** When a time, a token count or a cost differs. Each left out: its default. */
+  thresholds?: DiffThresholds | null
+}
+
+/**
+ * When a time, a token count or a cost of two paired steps differs: the larger is at least the ratio times the
+ * smaller, and larger by at least the floor. The answer gives every value used.
+ */
+export interface DiffThresholds {
+  /** Default 2. */
+  durationRatio?: number | null
+  /** Default 250. */
+  durationMs?: number | null
+  /** Of input plus output tokens. Default 2. */
+  tokenRatio?: number | null
+  /** Default 100. */
+  tokens?: number | null
+  /** Default 2. */
+  costRatio?: number | null
+  /** US dollars. Default 0.001. */
+  cost?: number | null
+}
+
+/** A pair with no difference that matters, a pair with one, a step of A with no pair, a step of B with no pair. */
+export type DiffChange = 'same' | 'changed' | 'onlyA' | 'onlyB'
+
+/** A field of a pair that differs. `name` is compared without the model and tool names; `duration`, `tokens`, `cost` by the thresholds. */
+export type DiffField = 'kind' | 'name' | 'tool' | 'model' | 'input' | 'output' | 'error' | 'duration' | 'tokens' | 'cost'
+
+/** One step (span) of a run of a diff, with previews of its texts. Fields that are 0, false or not set are left out. */
+export interface DiffStep {
+  /** Its place in `steps` (tree order: a parent before its children, siblings by start). */
+  index: number
+  spanId: string
+  parentSpanId?: string
+  /** 0 for a top step. */
+  depth: number
+  name: string
+  kind: string
+  /** The attribute `gen_ai.tool.name`. */
+  tool?: string
+  model?: string
+  startedAt: number
+  /** `startedAt` minus the start of the run's first step. */
+  offsetMs: number
+  endedAt?: number
+  /** Left out when the span has no end. */
+  durationMs?: number
+  hasError?: boolean
+  errorPreview?: string
+  errorCut?: boolean
+  inputTokens?: number
+  outputTokens?: number
+  /** US dollars. */
+  cost?: number
+  inputPreview: string
+  /** The characters of the whole input. */
+  inputChars: number
+  /** The input is longer than its preview. */
+  inputCut?: boolean
+  outputPreview: string
+  outputChars: number
+  outputCut?: boolean
+}
+
+/** One run of a diff: its totals over the steps read, and the steps. */
+export interface DiffRun {
+  traceId: string
+  /** Spans of the trace in the store (each copy of a span id counts). */
+  spanCount: number
+  stepCount: number
+  /** Not every span was read (more than maxSteps, or more than 256 MiB of text): the steps are the first by start time. */
+  truncated: boolean
+  durationMs: number
+  /** Steps that failed. */
+  errors: number
+  inputTokens?: number
+  outputTokens?: number
+  /** US dollars: the sum of the costs of the steps that have one. */
+  cost?: number
+  steps: DiffStep[]
+}
+
+/** A row of the alignment: a pair, or a step of one run only (the other index null). */
+export interface DiffRow {
+  /** The index of the step in `a.steps`. */
+  a: number | null
+  /** The index of the step in `b.steps`. */
+  b: number | null
+  depth: number
+  change: DiffChange
+  /** What differs and matters. */
+  differs?: DiffField[]
+  /** Texts that differ only in ids and times: not a difference. */
+  sameExceptIds?: DiffField[]
+  /** B's time over A's, when the time differs. */
+  durationRatio?: number
+  tokenRatio?: number
+  costRatio?: number
+}
+
+/**
+ * The first row of the alignment where something that matters differs. What a step starts with (kind, name, tool,
+ * model, input; a step of one run only) counts at its row; its result (output, error, time, tokens, cost) after the
+ * rows of its children.
+ */
+export interface FirstDifference {
+  /** The index of the row in `alignment`. */
+  row: number
+  a: number | null
+  b: number | null
+  change: DiffChange
+  differs?: DiffField[]
+  at: 'start' | 'end'
+  /** The difference in words: `A[2] and B[2], tool_call "lookup": failed only in B`. `A[i]` is `a.steps[i]`. */
+  summary: string
+}
+
+/** The answer of `diffTraces`. */
+export interface TraceDiff {
+  /** null: the runs do the same steps (as far as they were read). */
+  firstDifference: FirstDifference | null
+  /** The first input of each run is the same (ids and times aside): every difference counts for `firstDifference`
+   *  in order. false: other inputs, so `firstDifference` looks first at what the runs did (a step of one run only,
+   *  another kind, name, tool or model, a failure of one run only), then at time, tokens and cost, texts last. */
+  sameInput: boolean
+  counts: { same: number; changed: number; onlyA: number; onlyB: number }
+  a: DiffRun
+  b: DiffRun
+  /** Every step of both runs once, in tree order. */
+  alignment: DiffRow[]
+  /** The thresholds used. */
+  thresholds: DiffThresholds
+}
+
 export interface ExportQuery {
   /** Every span that matches; left out: every span of the store. A time range is `{ from, to }`. */
   filter?: Filter | null
@@ -972,6 +1117,12 @@ export declare class Store {
    * once with `write`: the copy that started last.
    */
   getSpan(key: SpanKey): Promise<StoredSpan | null>
+  /**
+   * Run diff: two traces lined up step by step, what differs at each pair, and the first step where they differ
+   * (`firstDifference`, with the reason in words). "It worked yesterday, it fails today, why?" in one call. A trace
+   * with no span is an error (`diff: trace a not found ...`). Reads at most `maxSteps` spans of each run.
+   */
+  diffTraces(query: DiffQuery): Promise<TraceDiff>
   /**
    * Every span that matches, oldest first, as JSON Lines: one span per line, in the shape that `write` takes. Each
    * item is a string of whole lines (each ended by '\n'), at most a few MB; the next one is made when the loop asks

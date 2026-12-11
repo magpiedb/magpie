@@ -53,6 +53,8 @@ const ROUTES: &[(&str, &str, Right)] = &[
     ("POST", "/v1/count", Right::Read),
     ("POST", "/v1/traces/find", Right::Read),
     ("POST", "/v1/traces/stats", Right::Read),
+    // Run diff (ANU-110): two traces lined up; a read.
+    ("POST", "/v1/traces/diff", Right::Read),
     ("POST", "/v1/aggregate", Right::Read),
     ("GET", "/v1/traces/{id}", Right::Read),
     ("GET", "/v1/traces/{id}/scores", Right::Read),

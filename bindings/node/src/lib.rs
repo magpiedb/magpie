@@ -149,6 +149,13 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
             out(rows)
         }
         "traceSpans" => out(s.trace_spans(&parse(arg)?).map_err(e)?),
+        "diffTraces" => {
+            let d = s.diff_traces(&parse(arg)?).map_err(e)?;
+            for r in [&d.a, &d.b] {
+                [r.input_tokens, r.output_tokens].into_iter().chain(r.steps.iter().flat_map(|s| [s.input_tokens, s.output_tokens])).try_for_each(exact)?;
+            }
+            out(d)
+        }
         "getSpan" => {
             let k: mc::SpanKey = parse(arg)?;
             out(s.get_span(&k.trace_id, &k.span_id).map_err(e)?)

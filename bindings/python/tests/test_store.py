@@ -278,6 +278,32 @@ class StoreTest(unittest.TestCase):
             self.assertTrue(all("input" not in r and "output" not in r and "attributes" not in r for r in rows))
             self.assertEqual(s.get_span({"traceId": "big", "spanId": "s4999"})["input"], big[4999]["input"])
 
+    def test_diff_traces_lines_up_two_runs_and_names_the_first_difference(self):
+        with filled() as s:
+            d = s.diff_traces({"a": "t1", "b": "t2", "previewChars": 6})
+            # t1: the agent, a model call, a failed lookup; t2: the agent and a model call. The first difference: the
+            # top pair (another name and input); the lookup is only in A.
+            # The two roots got other inputs (sameInput False): the name of the top pair is what the runs did, so it
+            # still comes first.
+            self.assertFalse(d["sameInput"])
+            self.assertEqual(d["counts"], {"same": 0, "changed": 2, "onlyA": 1, "onlyB": 0})
+            self.assertEqual([(r["a"], r["b"], r["change"]) for r in d["alignment"]], [(0, 0, "changed"), (1, 1, "changed"), (2, None, "onlyA")])
+            self.assertEqual(d["alignment"][1]["differs"], ["model", "input", "output", "tokens", "cost"])
+            f = d["firstDifference"]
+            self.assertEqual((f["row"], f["at"], f["differs"]), (0, "start", ["name", "input", "output", "duration"]))
+            self.assertEqual(f["summary"], 'A[0] and B[0], agent_run "chat" / agent_run: name "chat" in A, "" in B; another input; another output; time 4000 ms in A, 1000 ms in B (0.25x)')
+            self.assertEqual(d["a"]["steps"][2], {"index": 2, "spanId": "tl1", "parentSpanId": "r1", "depth": 1, "name": "lookup", "kind": "tool_call",
+                                                  "startedAt": 1700, "offsetMs": 700, "endedAt": 1900, "durationMs": 200, "hasError": True,
+                                                  "errorPreview": "timeou", "errorCut": True, "inputPreview": "lookup", "inputChars": 12, "inputCut": True,
+                                                  "outputPreview": "", "outputChars": 0})
+            self.assertEqual((d["a"]["errors"], d["a"]["inputTokens"], d["a"]["cost"], d["b"]["stepCount"], d["b"]["truncated"]), (1, 100, 0.0015, 2, False))
+            self.assertIsNone(s.diff_traces({"a": "t1", "b": "t1"})["firstDifference"])
+            for bad, why in [({"a": "t1", "b": "nope"}, "diff: trace b not found"), ({"a": "t1"}, "missing field `b`"),
+                             ({"a": "t1", "b": "t2", "maxSteps": 0}, "diff: maxSteps must be from 1 to 2000")]:
+                with self.assertRaises(MagpieError) as cm:
+                    s.diff_traces(bad)
+                self.assertIn(why, str(cm.exception))
+
     def test_export_json_lines_in_chunks_and_the_lines_load_back(self):
         # Text with every character that a line reader can take as a line end, and scripts with and without spaces.
         ls, ps, nel = "\N{LINE SEPARATOR}", "\N{PARAGRAPH SEPARATOR}", "\N{NEXT LINE}"

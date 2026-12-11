@@ -234,6 +234,7 @@ async fn every_shared_example_fits_the_document_both_ways() {
             "aggregateScores" => ("POST", "/v1/scores/aggregate".into(), Some(arg.clone())),
             "writeScores" => ("POST", "/v1/scores".into(), Some(json!({"scores": arg}))),
             "findSessions" => ("POST", "/v1/sessions/find".into(), Some(arg.clone())),
+            "diffTraces" => ("POST", "/v1/traces/diff".into(), Some(arg.clone())),
             "getTrace" => ("GET", format!("/v1/traces/{}", id()), None),
             "getScores" => ("GET", format!("/v1/traces/{}/scores", id()), None),
             "getSessionScores" => ("GET", format!("/v1/sessions/{}/scores", id()), None),
@@ -365,6 +366,11 @@ async fn every_route_answers_as_the_document_says() {
     checked(&api, &app, "POST", "/v1/traces/find", &[JSON], Some(r#"{"filter": {"traceId": "5b8efff798038103d269b633813fc60c"}}"#)).await;
     checked(&api, &app, "POST", "/v1/traces/find", &[JSON], Some(r#"{"steps": [{"as": "r", "span": {"kind": "agent_run"}}, {"span": {"kind": "tool_call"}, "childOf": "r"}]}"#)).await;
     checked(&api, &app, "POST", "/v1/traces/stats", &[JSON], Some("{}")).await;
+    // Run diff: a diff with every kind of row and field (t1 has a failed tool step, t2 has none), and a trace with itself.
+    let a = checked(&api, &app, "POST", "/v1/traces/diff", &[JSON], Some(r#"{"a": "t1", "b": "t2", "previewChars": 5, "thresholds": {"durationMs": 0, "cost": null}}"#)).await;
+    assert_eq!((a.status, &a.json()["counts"]["onlyA"]), (StatusCode::OK, &json!(1)), "{}", a.json());
+    let a = checked(&api, &app, "POST", "/v1/traces/diff", &[JSON], Some(r#"{"a": "t1", "b": "t1"}"#)).await;
+    assert_eq!(a.json()["firstDifference"], Value::Null);
     checked(&api, &app, "POST", "/v1/traces/stats", &[JSON], Some(r#"{"query": {"filter": {"from": 0}}, "bars": 4}"#)).await;
     checked(&api, &app, "POST", "/v1/search", &[JSON], Some(r#"{"q": "refund", "previewChars": 10}"#)).await;
     checked(&api, &app, "POST", "/v1/aggregate", &[JSON], Some(r#"{"groupBy": {"time": {"bucketMs": 1000}}, "thenBy": {"field": "model"}, "metrics": ["costNanos", "inputTokens"], "percentiles": [{"p": 50}, {"p": 99, "of": "costNanos"}]}"#)).await;
@@ -400,6 +406,8 @@ async fn every_route_answers_as_the_document_says() {
         ("POST", "/v1/search", r#"{"limit": 10001}"#),
         ("POST", "/v1/traces/find", r#"{"cursor": "bad"}"#),
         ("POST", "/v1/traces/stats", r#"{"bars": 1}"#),
+        ("POST", "/v1/traces/diff", r#"{"a": "t1"}"#),
+        ("POST", "/v1/traces/diff", r#"{"a": "t1", "b": "t2", "maxSteps": 0}"#),
         ("POST", "/v1/aggregate", r#"{"metrics": ["nope"]}"#),
         ("GET", "/v1/traces/t1/spans?nope=1", ""),
         ("POST", "/v1/traces/delete", r#"{"filter": {}}"#),
@@ -410,6 +418,7 @@ async fn every_route_answers_as_the_document_says() {
     for path in ["/v1/traces/none", "/v1/traces/none/spans/none", "/v1/sessions/none"] {
         assert_eq!(checked(&api, &app, "GET", path, &[], None).await.status, StatusCode::NOT_FOUND);
     }
+    assert_eq!(checked(&api, &app, "POST", "/v1/traces/diff", &[JSON], Some(r#"{"a": "t1", "b": "none"}"#)).await.status, StatusCode::NOT_FOUND);
     assert_eq!(checked(&api, &app, "GET", "/v1/storage", &[("x-magpie-tenant", "acme")], None).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(checked(&api, &app, "POST", "/v1/scores", &[], Some("{}")).await.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(checked(&api, &app, "POST", "/v1/scores", &[JSON], Some(r#"{"scores": [{"value": 1}]}"#)).await.status, StatusCode::BAD_REQUEST);

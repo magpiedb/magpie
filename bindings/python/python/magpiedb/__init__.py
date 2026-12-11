@@ -106,6 +106,9 @@ class Store:
     def get_span(self, key):
         return self._call("get_span", key)
 
+    def diff_traces(self, query):
+        return self._call("diff_traces", query)
+
     def export(self, query=None):
         return _chunks(self._native.export("spans", _dumps(query)))
 

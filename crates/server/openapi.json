@@ -713,6 +713,73 @@
         }
       }
     },
+    "/v1/traces/diff": {
+      "post": {
+        "tags": [
+          "Traces"
+        ],
+        "operationId": "diffTraces",
+        "summary": "Run diff: two traces lined up step by step",
+        "description": "\"It worked yesterday, it fails today, why?\" Give two trace ids: the answer has both runs as steps in tree order, the alignment (pairs, and steps of one run only), what differs at each pair (another name or tool, model, input, output, an error, much more time, tokens or cost), and `firstDifference`: the first step where they differ, with the reason in words. Texts are compared whole (by a hash); texts that differ only in ids and times are `sameExceptIds`. A trace with no span: 404.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DiffRequest"
+              },
+              "example": {
+                "a": "4bf92f3577b34da6a3ce929d0e0e4736",
+                "b": "0af7651916cd43dd8448eb211c80319c"
+              }
+            }
+          },
+          "description": "JSON. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "The diff.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceDiff"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
     "/v1/aggregate": {
       "post": {
         "tags": [
@@ -4729,6 +4796,110 @@
         },
         "additionalProperties": false
       },
+      "DiffRequest": {
+        "type": "object",
+        "description": "Two traces to line up step by step (run diff). The rules: the docs page \"Run diff\".",
+        "required": [
+          "a",
+          "b"
+        ],
+        "properties": {
+          "a": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The trace id of the run to compare with (for example the run that worked)."
+          },
+          "b": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The trace id of the other run (for example the run that failed)."
+          },
+          "maxSteps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 2000,
+            "description": "Steps read of each run, the first by start time. Left out: 500."
+          },
+          "previewChars": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1000,
+            "description": "Characters of each preview of a step's input, output and error. Left out: 200. The comparison reads the whole texts."
+          },
+          "thresholds": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DiffThresholds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "DiffThresholds": {
+        "type": "object",
+        "description": "When a time, a token count or a cost of two paired steps differs: the larger is at least the ratio times the smaller, and larger by at least the floor. In a request, a field left out or null is its default; the answer gives every value used.",
+        "properties": {
+          "durationRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Default 2."
+          },
+          "durationMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Default 250."
+          },
+          "tokenRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Of input plus output tokens. Default 2."
+          },
+          "tokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Default 100."
+          },
+          "costRatio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Default 2."
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "US dollars. Default 0.001."
+          }
+        },
+        "additionalProperties": false
+      },
       "StrField": {
         "type": "string",
         "enum": [
@@ -6972,6 +7143,401 @@
             "items": {
               "$ref": "#/components/schemas/Bucket"
             }
+          }
+        }
+      },
+      "DiffChange": {
+        "type": "string",
+        "enum": [
+          "same",
+          "changed",
+          "onlyA",
+          "onlyB"
+        ],
+        "description": "A pair with no difference that matters, a pair with one, a step of A with no pair, a step of B with no pair."
+      },
+      "DiffField": {
+        "type": "string",
+        "enum": [
+          "kind",
+          "name",
+          "tool",
+          "model",
+          "input",
+          "output",
+          "error",
+          "duration",
+          "tokens",
+          "cost"
+        ],
+        "description": "A field of a pair that differs. `name` is compared without the model and tool names; `error`: one failed and the other did not, or other messages; `duration`, `tokens`, `cost`: by the thresholds (or one step has no end)."
+      },
+      "DiffStep": {
+        "type": "object",
+        "description": "One step (span) of a run, with previews of its texts.",
+        "required": [
+          "index",
+          "spanId",
+          "depth",
+          "name",
+          "kind",
+          "startedAt",
+          "offsetMs",
+          "inputPreview",
+          "inputChars",
+          "outputPreview",
+          "outputChars"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Its place in `steps` (tree order: a parent before its children, siblings by start)."
+          },
+          "spanId": {
+            "type": "string"
+          },
+          "parentSpanId": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "0 for a top step."
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string",
+            "description": "The attribute `gen_ai.tool.name`, when the span has it."
+          },
+          "model": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "offsetMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`startedAt` minus the start of the run's first step."
+          },
+          "endedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Left out when the span has no end."
+          },
+          "hasError": {
+            "type": "boolean",
+            "description": "Left out when false."
+          },
+          "errorPreview": {
+            "type": "string"
+          },
+          "errorCut": {
+            "type": "boolean",
+            "description": "The error is longer than its preview. Left out when false."
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "cost": {
+            "type": "number",
+            "description": "US dollars."
+          },
+          "inputPreview": {
+            "type": "string",
+            "description": "The first previewChars characters of the input."
+          },
+          "inputChars": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The characters of the whole input."
+          },
+          "inputCut": {
+            "type": "boolean",
+            "description": "The input is longer than its preview. Left out when false."
+          },
+          "outputPreview": {
+            "type": "string"
+          },
+          "outputChars": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputCut": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DiffRun": {
+        "type": "object",
+        "description": "One run of a diff: its totals over the steps read, and the steps.",
+        "required": [
+          "traceId",
+          "spanCount",
+          "stepCount",
+          "truncated",
+          "durationMs",
+          "errors",
+          "steps"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string"
+          },
+          "spanCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Spans of the trace in the store (each copy of a span id counts)."
+          },
+          "stepCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Not every span was read (more than maxSteps, or more than 256 MiB of text): the steps are the first by start time."
+          },
+          "durationMs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "errors": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Steps that failed."
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "cost": {
+            "type": "number",
+            "description": "US dollars: the sum of the costs of the steps that have one. Left out when none has."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffStep"
+            }
+          }
+        }
+      },
+      "DiffRow": {
+        "type": "object",
+        "description": "A row of the alignment: a pair, or a step of one run only.",
+        "required": [
+          "a",
+          "b",
+          "depth",
+          "change"
+        ],
+        "properties": {
+          "a": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "The index of the step in `a.steps`; null: a step of B only."
+          },
+          "b": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "The index of the step in `b.steps`; null: a step of A only."
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "change": {
+            "$ref": "#/components/schemas/DiffChange"
+          },
+          "differs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffField"
+            },
+            "description": "What differs and matters. Left out when empty."
+          },
+          "sameExceptIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffField"
+            },
+            "description": "Texts that differ only in ids and times: not a difference. Left out when empty."
+          },
+          "durationRatio": {
+            "type": "number",
+            "description": "B's time over A's, when the time differs."
+          },
+          "tokenRatio": {
+            "type": "number",
+            "description": "B's tokens over A's, when the tokens differ."
+          },
+          "costRatio": {
+            "type": "number",
+            "description": "B's cost over A's, when the cost differs."
+          }
+        }
+      },
+      "DiffCounts": {
+        "type": "object",
+        "description": "The rows of each kind of the alignment.",
+        "required": [
+          "same",
+          "changed",
+          "onlyA",
+          "onlyB"
+        ],
+        "properties": {
+          "same": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "changed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "onlyA": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "onlyB": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "FirstDifference": {
+        "type": "object",
+        "description": "The first row of the alignment where something that matters differs. What a step starts with (kind, name, tool, model, input; a step of one run only) counts at its row; its result (output, error, time, tokens, cost) after the rows of its children. Of runs with other inputs (sameInput false), first only what the runs did (a step of one run only, another kind, name, tool or model, a failure of one run only), then also time, tokens and cost, then everything.",
+        "required": [
+          "row",
+          "a",
+          "b",
+          "change",
+          "at",
+          "summary"
+        ],
+        "properties": {
+          "row": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The index of the row in `alignment`."
+          },
+          "a": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "b": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "change": {
+            "$ref": "#/components/schemas/DiffChange"
+          },
+          "differs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffField"
+            }
+          },
+          "at": {
+            "type": "string",
+            "enum": [
+              "start",
+              "end"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "description": "The difference in words: `A[2] and B[2], tool_call \"lookup\": failed only in B`. `A[i]` is `a.steps[i]`."
+          }
+        }
+      },
+      "TraceDiff": {
+        "type": "object",
+        "description": "Two runs lined up step by step, and the first step where they differ.",
+        "required": [
+          "firstDifference",
+          "sameInput",
+          "counts",
+          "a",
+          "b",
+          "alignment",
+          "thresholds"
+        ],
+        "properties": {
+          "firstDifference": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FirstDifference"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null: the runs do the same steps (as far as they were read)."
+          },
+          "sameInput": {
+            "type": "boolean",
+            "description": "The first input of each run (of the first step in tree order that has one) is the same, ids and times aside, or neither run has one. Then every difference counts for firstDifference in order. Else the runs got other inputs, and firstDifference looks first at what the runs did (a step of one run only, another kind, name, tool or model, a failure of one run only), then at time, tokens and cost, and at the texts last."
+          },
+          "counts": {
+            "$ref": "#/components/schemas/DiffCounts"
+          },
+          "a": {
+            "$ref": "#/components/schemas/DiffRun"
+          },
+          "b": {
+            "$ref": "#/components/schemas/DiffRun"
+          },
+          "alignment": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffRow"
+            },
+            "description": "Every step of both runs once, in tree order."
+          },
+          "thresholds": {
+            "$ref": "#/components/schemas/DiffThresholds"
           }
         }
       },

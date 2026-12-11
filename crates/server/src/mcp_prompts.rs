@@ -179,6 +179,16 @@ fn why_failed(trace: Option<String>, about: Option<String>) -> (String, Vec<Step
         "get_span",
         json!({"traceId": t, "spanId": "<spanId of that model call>", "textChars": 4000}),
     ));
+    steps.push(step(
+        "Find a run of the same agent that worked: the name of this run's root span, and no failed step.",
+        "query",
+        q("findTraces", json!({"filter": {"name": "<name of the root span>", "hasError": false}, "sort": "newest", "limit": 1})),
+    ));
+    steps.push(step(
+        "If there is one, compare the two runs step by step: firstDifference names the first step where this run went another way.",
+        "diff_traces",
+        json!({"a": "<traceId of the run that worked>", "b": t}),
+    ));
     let intro = match &trace {
         Some(_) => "Find out why this agent run failed.".to_string(),
         None => "Find a failed agent run and find out why it failed.".to_string(),

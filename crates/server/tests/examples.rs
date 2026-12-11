@@ -61,6 +61,7 @@ async fn query_examples() {
             "writeScores" => call("POST", "/v1/scores".into(), Some(json!({"scores": arg}))).await,
             "findSessions" => call("POST", "/v1/sessions/find".into(), Some(arg.clone())).await,
             "getSession" => call("GET", format!("/v1/sessions/{}", id()), None).await,
+            "diffTraces" => call("POST", "/v1/traces/diff".into(), Some(arg.clone())).await,
             // Not an HTTP route (spans come in over OTLP): to the store, as the first spans. An error is a 400 here.
             "write" => match serde_json::from_value::<Vec<Span>>(arg.clone()).map_err(|e| e.to_string()).and_then(|spans| store.write(spans).map_err(|e| e.to_string())) {
                 Ok(n) => {
@@ -81,7 +82,9 @@ async fn query_examples() {
             continue;
         }
         if let Some(want) = ex["error"].as_str() {
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {r}");
+            // A diff of a trace with no span: the library fails, the server answers 404 with the same message.
+            let code = if ex["call"] == "diffTraces" && want.contains(" not found") { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST };
+            assert_eq!(status, code, "{name}: {r}");
             let got = r["error"].as_str().unwrap();
             // The server never quotes the request (D262): where the message of the library names a value of the
             // request, the server gives the same message without it, and the hash and length of what it cut out.

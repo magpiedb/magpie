@@ -156,7 +156,7 @@ async fn the_2025_handshake_and_every_tool_on_the_shared_examples() {
     let r = rpc(app, None, "tools/list", json!({})).await;
     let tools = r.body["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["find_traces", "search_spans", "get_trace", "get_span", "find_sessions", "aggregate", "query"]);
+    assert_eq!(names, ["find_traces", "search_spans", "get_trace", "get_span", "diff_traces", "find_sessions", "aggregate", "query"]);
     for t in tools {
         assert_eq!((&t["inputSchema"]["type"], &t["annotations"]["readOnlyHint"]), (&json!("object"), &json!(true)), "{}", t["name"]);
         let d = t["description"].as_str().unwrap();
@@ -217,6 +217,23 @@ async fn the_2025_handshake_and_every_tool_on_the_shared_examples() {
     let v = ok(app, "get_span", json!({"traceId": "t1", "spanId": "r1", "textChars": 5, "textOffset": 7})).await;
     assert_eq!((&v["input"], &v["textLengths"]["input"]), (&json!("refun…[cut: 10 more characters]"), &json!(22)));
 
+    // diff_traces (ANU-110): t1 (a refund run whose lookup failed) against t2 (a short run). The first difference is
+    // the top pair; the rows that differ come with their steps; the numbers are those of the query API.
+    let v = ok(app, "diff_traces", json!({"a": "t1", "b": "t2"})).await;
+    let f = &v["firstDifference"];
+    assert_eq!((&f["row"], &f["change"], &f["at"], &f["differs"]), (&json!(0), &json!("changed"), &json!("start"), &json!(["name", "input", "output", "duration"])), "{v}");
+    assert_eq!((&f["stepA"]["spanId"], &f["stepB"]["spanId"]), (&json!("r1"), &json!("r2")));
+    assert_eq!(v["counts"], json!({"same": 0, "changed": 2, "onlyA": 1, "onlyB": 0}));
+    let rows = v["differences"].as_array().unwrap();
+    assert_eq!(rows.iter().map(|r| (r["row"].as_u64().unwrap(), r["change"].as_str().unwrap())).collect::<Vec<_>>(), [(0, "changed"), (1, "changed"), (2, "onlyA")]);
+    assert_eq!((&rows[2]["stepA"]["spanId"], &rows[2]["stepA"]["errorPreview"], &rows[2]["stepB"]), (&json!("tl1"), &json!("timeout"), &Value::Null));
+    assert!(v["a"].get("steps").is_none() && v["a"]["errors"] == 1 && v["b"]["stepCount"] == 2, "{v}");
+    let full = api(app, "POST", "/v1/traces/diff", Some(json!({"a": "t1", "b": "t2", "maxSteps": 200, "previewChars": 100}))).await;
+    let mut first = f.clone();
+    first.as_object_mut().unwrap().retain(|k, _| k != "stepA" && k != "stepB");
+    assert_eq!((&first, &v["counts"], &v["thresholds"]), (&full["firstDifference"], &full["counts"], &full["thresholds"]));
+    assert_eq!(rows[1]["stepB"], full["b"]["steps"][1]);
+
     // find_sessions: the example "findSessions: every session".
     let v = ok(app, "find_sessions", json!({})).await;
     assert_eq!((&v["count"], &v["sessions"][0]["sessionId"], &v["sessions"][0]["traceCount"], &v["sessions"][0]["firstInput"]), (&json!(1), &json!("s1"), &json!(1), &json!("please refund my order")));
@@ -250,6 +267,11 @@ async fn a_bad_call_is_a_tool_error_that_does_not_quote_it() {
     assert!(e.starts_with("invalid query:") && !e.contains("!!!"), "{e}");
     assert_eq!(tool_error(app, "get_trace", json!({"traceId": "nope"})).await, "no spans with this trace id");
     assert_eq!(tool_error(app, "get_span", json!({"traceId": "t1", "spanId": "nope"})).await, "no span with this trace id and span id");
+    assert_eq!(tool_error(app, "diff_traces", json!({"a": "t1", "b": "nope"})).await, "invalid query: diff: trace b not found: no span has its trace id");
+    assert_eq!(tool_error(app, "diff_traces", json!({"a": "t1", "b": "t2", "previewChars": 1001})).await, "previewChars must be at most 1000");
+    assert_eq!(tool_error(app, "diff_traces", json!({"a": "t1", "b": "t2", "maxSteps": 0})).await, "invalid query: diff: maxSteps must be from 1 to 2000");
+    let e = tool_error(app, "diff_traces", json!({"a": "t1"})).await;
+    assert!(e.starts_with("bad arguments: missing field `b`"), "{e}");
     // A filter deeper than the engine takes (32 levels): its error, not a crash.
     let mut deep = json!({"kind": "x"});
     for _ in 0..40 {
@@ -297,7 +319,7 @@ async fn the_2026_protocol_needs_its_metadata_and_headers() {
     assert_eq!((&res["capabilities"]["tools"], &res["_meta"]["io.modelcontextprotocol/serverInfo"]["name"]), (&json!({"listChanged": false}), &json!("magpie-server")));
     assert_eq!(res["capabilities"]["prompts"], json!({"listChanged": false}));
     let r = send(app, "POST", &modern("tools/list", None), body("tools/list", json!({"_meta": meta()}))).await;
-    assert_eq!((&r.body["result"]["resultType"], r.body["result"]["tools"].as_array().unwrap().len()), (&json!("complete"), 7));
+    assert_eq!((&r.body["result"]["resultType"], r.body["result"]["tools"].as_array().unwrap().len()), (&json!("complete"), 8));
     // Both are CacheableResult (schema 2026-07-28): ttlMs and cacheScope are required. Private: the answer is for the
     // key that asked.
     for result in [res, &r.body["result"]] {

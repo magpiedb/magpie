@@ -37,7 +37,7 @@ const traceFilters = n => [
 // Every call that takes a JSON text, with a text n levels deep: [op, what, text].
 const OPS = ['write', 'upsert', 'writeScores', 'deleteTrace', 'dropBefore', 'deleteTraces', 'search', 'searchPage', 'count',
   'getTrace', 'getScores', 'getSessionScores', 'aggregateScores', 'traceSpans', 'getSpan', 'findTraces', 'findSessions',
-  'getSession', 'aggregate']
+  'getSession', 'aggregate', 'diffTraces']
 function calls(n) {
   const out = OPS.map(op => [op, 'lists as the argument', lists(n)])
   for (const [kind, f] of spanFilters(n)) {

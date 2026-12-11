@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use magpiedb::{
-    AggregateQuery, DeleteReport, DeleteTraces, Error, ExportQuery, Filter, PurgeReport, Score, ScoreAggregateQuery, ScoreExportQuery, SearchQuery, SessionList, SessionQuery,
+    AggregateQuery, DeleteReport, DeleteTraces, DiffQuery, Error, ExportQuery, Filter, PurgeReport, Score, ScoreAggregateQuery, ScoreExportQuery, SearchQuery, SessionList, SessionQuery,
     SessionTraces,
     SpanList, TraceList, TraceQuery, TraceSpanList, TraceSpansQuery, DEFAULT_LIMIT,
 };
@@ -31,6 +31,7 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/count", post(count))
         .route("/v1/traces/find", post(find_traces))
         .route("/v1/traces/stats", post(trace_stats))
+        .route("/v1/traces/diff", post(diff_traces))
         .route("/v1/aggregate", post(aggregate))
         .route("/v1/traces/{id}", get(get_trace))
         .route("/v1/traces/{id}/scores", get(get_scores))
@@ -139,6 +140,7 @@ const EX_STATS: &str = r#"{"query": {"filter": {"from": "24h"}}}"#;
 const EX_SESSIONS: &str = r#"{"userId": "ana", "from": "7d", "limit": 20}"#;
 const EX_SCORES: &str = r#"{"score": {"name": "quality", "from": "7d"}, "groupBy": "all"}"#;
 const EX_EXPORT_SCORES: &str = r#"{"from": "7d"}"#;
+const EX_DIFF: &str = r#"{"a": "4bf92f3577b34da6a3ce929d0e0e4736", "b": "0af7651916cd43dd8448eb211c80319c"}"#;
 
 /// A list answer with the fields a person reads next to the raw numbers (`input::readable`).
 fn readable<T: Serialize>(answer: T) -> Reply<Value> {
@@ -232,6 +234,17 @@ async fn trace_stats(State(srv): State<Server>, h: HeaderMap, Text(body): Text) 
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
     Ok(Json(srv.query(tenant(&h)?, move |s| crate::stats::compute(s, &query, bars, now)).await??))
+}
+
+/// Run diff (ANU-110): two traces lined up step by step, and the first step where they differ
+/// (`magpiedb::Store::diff_traces`). A trace with no span is a 404 that says which (`a` or `b`).
+async fn diff_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<magpiedb::TraceDiff> {
+    let q: DiffQuery = input::read(&body, Shape::Plain, EX_DIFF, srv.caps.items)?;
+    match srv.query(tenant(&h)?, move |s| s.diff_traces(&q)).await? {
+        Ok(d) => Ok(Json(d)),
+        Err(Error::InvalidQuery(m)) if m.starts_with("diff: trace ") && m.contains(" not found") => Err(ApiError(StatusCode::NOT_FOUND, crate::redact::error(&Error::InvalidQuery(m)))),
+        Err(e) => Err(e.into()),
+    }
 }
 
 async fn find_sessions(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {

@@ -100,6 +100,14 @@ const FIXED: &[&str] = &[
     "score: trace_id and name must not be empty (trace \"\"; a score on a session has a session_id and no trace_id)",
     "cursor is for sort newest, the query has sort oldest",
     "cursor is for sort oldest, the query has sort newest",
+    // Run diff (`diff.rs` of the engine, ANU-110): no value of the request in them.
+    "diff: a and b must be trace ids (not empty)",
+    "diff: trace a not found: no span has its trace id",
+    "diff: trace b not found: no span has its trace id",
+    "diff: thresholds.durationRatio must be a number of 1 or more",
+    "diff: thresholds.tokenRatio must be a number of 1 or more",
+    "diff: thresholds.costRatio must be a number of 1 or more",
+    "diff: thresholds.cost must be a number of 0 or more",
 ];
 
 /// The starts of messages of the engine that are fixed to their end (only constants of the engine follow).
@@ -111,6 +119,9 @@ const FIXED_START: &[&str] = &[
     // Step search (`steps.rs`): two bounds, with only the bound and the advice after them.
     "steps: the steps meet more than ",
     "steps: the check of the steps needs more than ",
+    // Run diff: a bound of the engine follows (`MAX_DIFF_STEPS`, `MAX_DIFF_PREVIEW_CHARS`).
+    "diff: maxSteps must be from 1 to ",
+    "diff: previewChars must be at most ",
 ];
 
 /// Messages of the engine with a value of the request in them: their start, and the reason given for them.
@@ -243,6 +254,21 @@ mod tests {
         assert!(out.starts_with("invalid query: steps: two steps have one name (`as`) (detail") && !out.contains("secret"), "{out}");
         let out = q(&format!("steps: more than {} traces meet the other conditions and the span conditions of the steps (987654), and each must be checked. {}", lim.traces, step_narrow!()));
         assert!(out.starts_with(&format!("invalid query: {STEP_TRACES} (detail")) && !out.contains("987654"), "{out}");
+    }
+
+    /// Every refusal of a run diff is shown whole: it holds no value of the request (the engine's own words and
+    /// bounds), and a client needs it to fix the call.
+    #[test]
+    fn diff_messages_are_shown_whole() {
+        let q = |m: &str| error(&Error::InvalidQuery(m.into()));
+        let messages = [
+            format!("diff: maxSteps must be from 1 to {}", magpiedb::MAX_DIFF_STEPS),
+            format!("diff: previewChars must be at most {}", magpiedb::MAX_DIFF_PREVIEW_CHARS),
+        ];
+        for m in FIXED.iter().filter(|m| m.starts_with("diff: ")).map(|m| m.to_string()).chain(messages) {
+            assert_eq!(q(&m), format!("invalid query: {m}"));
+        }
+        assert_eq!(FIXED.iter().filter(|m| m.starts_with("diff: ")).count(), 7);
     }
 
     #[test]

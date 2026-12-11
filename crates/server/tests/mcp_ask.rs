@@ -147,6 +147,24 @@ async fn the_query_tool_answers_every_shared_example() {
             }
             // Reading one trace or one span is get_trace and get_span (tests/mcp.rs).
             "getTrace" | "traceSpans" | "getSpan" => continue,
+            // Comparing two runs is its own tool, diff_traces, with a short answer: its first difference (without the two
+            // steps it adds) and its counts are those of the example.
+            "diffTraces" => {
+                let out = tool(app, "diff_traces", &arg).await;
+                ran += 1;
+                if let Some(want) = ex["error"].as_str() {
+                    let e = out.expect_err(name);
+                    assert!(e.contains(want) || served(want).iter().all(|p| e.contains(p.as_str())), "{name}: {e:?} does not hold {want:?}");
+                    continue;
+                }
+                let mut v = out.unwrap_or_else(|e| panic!("{name}: {e}"));
+                if let Some(f) = v["firstDifference"].as_object_mut() {
+                    f.remove("stepA");
+                    f.remove("stepB");
+                }
+                assert_eq!((&v["firstDifference"], &v["counts"]), (&ex["answer"]["firstDifference"], &ex["answer"]["counts"]), "{name}");
+                continue;
+            }
             "count" => json!({"filter": arg}),
             "getSession" | "getSessionScores" => json!({"sessionId": arg}),
             "getScores" => json!({"traceId": arg}),
@@ -312,7 +330,7 @@ async fn why_did_this_run_fail_finds_the_failed_step() {
     let (app, dir, store) = demo_store("why");
     let app = &app;
     let (text, steps) = plan(app, "why_did_this_run_fail", json!({})).await;
-    assert_eq!(steps.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["query", "get_trace", "query", "get_span", "get_span"], "{text}");
+    assert_eq!(steps.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["query", "get_trace", "query", "get_span", "get_span", "query", "diff_traces"], "{text}");
     let found = run_step(app, &steps, 1, &|_| unreachable!()).await;
     assert_eq!(ids(&found["traces"], "traceId"), ["run-failed"]);
     let trace = |_: &str| json!("run-failed");
@@ -325,6 +343,12 @@ async fn why_did_this_run_fail_finds_the_failed_step() {
     assert_eq!((&v["name"], v["error"].as_str().unwrap().starts_with("timeout after 30 s")), (&json!("cancel_order"), true));
     let v = run_step(app, &steps, 5, &span("s01")).await;
     assert!(v["output"].as_str().unwrap().contains("cancel_order"), "{v}");
+    // A run of the same agent that worked, and the diff of the two (ANU-110): the first difference is the tool.
+    let v = run_step(app, &steps, 6, &|_| json!("support-agent")).await;
+    assert_eq!(ids(&v["traces"], "traceId"), ["run-ok-12"]);
+    let v = run_step(app, &steps, 7, &|p| if p == "<traceId of the run that worked>" { json!("run-ok-12") } else { json!("run-failed") }).await;
+    let f = &v["firstDifference"];
+    assert_eq!((&f["change"], &f["stepA"]["name"], &f["stepB"]["name"], &f["stepB"]["hasError"]), (&json!("changed"), &json!("lookup_order"), &json!("cancel_order"), &json!(true)), "{v}");
 
     // `about` narrows the search; a traceId skips it.
     let (_, steps) = plan(app, "why_did_this_run_fail", json!({"about": "cancel order"})).await;
@@ -332,7 +356,8 @@ async fn why_did_this_run_fail_finds_the_failed_step() {
     let (_, steps) = plan(app, "why_did_this_run_fail", json!({"about": "refund"})).await;
     assert_eq!(run_step(app, &steps, 1, &|_| unreachable!()).await["count"], 0);
     let (_, steps) = plan(app, "why_did_this_run_fail", json!({"traceId": "run-failed"})).await;
-    assert_eq!((steps.len(), steps[0].0.as_str(), &steps[0].1["traceId"]), (4, "get_trace", &json!("run-failed")));
+    assert_eq!((steps.len(), steps[0].0.as_str(), &steps[0].1["traceId"]), (6, "get_trace", &json!("run-failed")));
+    assert_eq!(steps[5].1, json!({"a": "<traceId of the run that worked>", "b": "run-failed"}));
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -564,7 +589,7 @@ fn the_mcp_demo_finds_the_bad_runs_and_reads_only_those() {
     let (out, err) = (std::fs::read_to_string(out).unwrap(), std::fs::read_to_string(err).unwrap());
     assert!(status.success(), "{out}\n{err}");
     for line in [
-        "tools: find_traces, search_spans, get_trace, get_span, find_sessions, aggregate, query",
+        "tools: find_traces, search_spans, get_trace, get_span, diff_traces, find_sessions, aggregate, query",
         "prompts: why_did_this_run_fail, find_silent_failures, cost_spikes",
         "runs in the store: 17",
         "swallowed tool errors (step 1): run-swallowed",

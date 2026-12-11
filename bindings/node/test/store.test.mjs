@@ -275,6 +275,30 @@ async function text(chunks) {
   return { out, chunks: n }
 }
 
+test('diffTraces: two runs lined up, the first difference, and a missing trace', async () => {
+  const s = await filled()
+  const d = await s.diffTraces({ a: 't1', b: 't2', previewChars: 6 })
+  // t1: the agent, a model call, a failed lookup; t2: the agent and a model call. The first difference: the top
+  // pair (another name and input); the lookup is only in A.
+  // The two roots got other inputs (sameInput false): the name of the top pair is what the runs did, so it still comes first.
+  assert.equal(d.sameInput, false)
+  assert.deepEqual(d.counts, { same: 0, changed: 2, onlyA: 1, onlyB: 0 })
+  assert.deepEqual(d.alignment.map(r => [r.a, r.b, r.change]), [[0, 0, 'changed'], [1, 1, 'changed'], [2, null, 'onlyA']])
+  assert.deepEqual(d.alignment[1].differs, ['model', 'input', 'output', 'tokens', 'cost'])
+  const f = d.firstDifference
+  assert.deepEqual([f.row, f.at, f.differs], [0, 'start', ['name', 'input', 'output', 'duration']])
+  assert.equal(f.summary, 'A[0] and B[0], agent_run "chat" / agent_run: name "chat" in A, "" in B; another input; another output; time 4000 ms in A, 1000 ms in B (0.25x)')
+  assert.deepEqual(d.a.steps[2], { index: 2, spanId: 'tl1', parentSpanId: 'r1', depth: 1, name: 'lookup', kind: 'tool_call', startedAt: 1700,
+    offsetMs: 700, endedAt: 1900, durationMs: 200, hasError: true, errorPreview: 'timeou', errorCut: true, inputPreview: 'lookup', inputChars: 12, inputCut: true,
+    outputPreview: '', outputChars: 0 })
+  assert.deepEqual([d.a.errors, d.a.inputTokens, d.a.cost, d.b.stepCount, d.b.truncated], [1, 100, 0.0015, 2, false])
+  assert.equal((await s.diffTraces({ a: 't1', b: 't1' })).firstDifference, null)
+  await assert.rejects(s.diffTraces({ a: 't1', b: 'nope' }), /diff: trace b not found/)
+  await assert.rejects(s.diffTraces({ a: 't1' }), /missing field `b`/)
+  await assert.rejects(s.diffTraces({ a: 't1', b: 't2', maxSteps: 0 }), /diff: maxSteps must be from 1 to 2000/)
+  await s.close()
+})
+
 test('export: JSON lines in chunks, one span per line, and the lines load back with write', async () => {
   const s = await Store.open(newDir(), quiet)
   const all = Array.from({ length: 3000 }, (_, i) => ({

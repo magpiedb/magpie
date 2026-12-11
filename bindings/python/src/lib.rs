@@ -146,6 +146,7 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
         "get_session_scores" => out(s.get_session_scores(&parse::<String>(arg)?).map_err(e)?),
         "aggregate_scores" => out(s.aggregate_scores(&parse(arg)?).map_err(e)?),
         "trace_spans" => out(s.trace_spans(&parse(arg)?).map_err(e)?),
+        "diff_traces" => out(s.diff_traces(&parse(arg)?).map_err(e)?),
         "get_span" => {
             let k: mc::SpanKey = parse(arg)?;
             out(s.get_span(&k.trace_id, &k.span_id).map_err(e)?)
