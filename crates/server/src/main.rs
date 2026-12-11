@@ -243,9 +243,9 @@ struct Args {
     ui: bool,
     /// Serve MCP at `POST /mcp` (`--no-mcp`: no).
     mcp: bool,
-    /// `--cors-origin`: browser apps on these origins may call the API (`cors.rs`, D-NEW-3).
+    /// `--cors-origin`: browser apps on these origins may call the API (`cors.rs`, D420).
     cors_origins: Vec<String>,
-    /// `--cors-allow-no-keys`: `--cors-origin` with no keys, read-only (D-NEW-5).
+    /// `--cors-allow-no-keys`: `--cors-origin` with no keys, read-only (D422).
     cors_no_keys: bool,
 }
 
@@ -758,7 +758,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         }
         _ => {}
     }
-    // CORS (D-NEW-5): a page of an allowed origin acts with the key its code sends. With no keys it would act with
+    // CORS (D422): a page of an allowed origin acts with the key its code sends. With no keys it would act with
     // nothing: refused unless asked for, and then read-only. With a trusted tenant header a page could name any tenant:
     // the proxy that authenticates the callers answers CORS itself.
     match (&a.auth, a.cors_origins.is_empty(), a.cors_no_keys) {

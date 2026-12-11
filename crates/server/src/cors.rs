@@ -1,4 +1,4 @@
-//! Opt-in CORS (`--cors-origin`, D-NEW-3 to D-NEW-6): a browser app on another origin (a company's own dashboard)
+//! Opt-in CORS (`--cors-origin`, D420 to D423): a browser app on another origin (a company's own dashboard)
 //! may call the HTTP API. Off by default: with no `--cors-origin` this layer is not on the router at all, so no
 //! answer has a CORS header, and a page of another site cannot read an answer or send a write (D260), as before.
 //!

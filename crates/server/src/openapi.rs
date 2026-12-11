@@ -1,4 +1,4 @@
-//! The OpenAPI document of the HTTP API (D-NEW-1, D-NEW-2): `crates/server/openapi.json` (OpenAPI 3.1), written by
+//! The OpenAPI document of the HTTP API (D418, D419): `crates/server/openapi.json` (OpenAPI 3.1), written by
 //! hand and served at `GET /v1/openapi.json`, with the right of `/v1/version` (a read key, when the server has keys).
 //!
 //! Written by hand, not made from the types: the request types are the engine's (`crates/core`, no schema derive
@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn the_document_names_this_build() {
         let d = doc();
-        assert!(d["openapi"].as_str().unwrap().starts_with("3.1."), "OpenAPI 3.1 (D-NEW-1)");
+        assert!(d["openapi"].as_str().unwrap().starts_with("3.1."), "OpenAPI 3.1 (D418)");
         assert_eq!(d["info"]["version"], env!("CARGO_PKG_VERSION"), "set info.version of crates/server/openapi.json to the version of the release");
         // Every operation id once.
         let ops = operations(&d);

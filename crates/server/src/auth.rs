@@ -67,7 +67,7 @@ const ROUTES: &[(&str, &str, Right)] = &[
     ("GET", "/v1/storage", Right::Read),
     ("GET", "/v1/mask", Right::Read),
     ("GET", "/v1/version", Right::Read),
-    // The OpenAPI document (`openapi.rs`, D-NEW-2): the right of `/v1/version`, a key of any tenant.
+    // The OpenAPI document (`openapi.rs`, D419): the right of `/v1/version`, a key of any tenant.
     ("GET", "/v1/openapi.json", Right::Read),
     // MCP (`mcp.rs`): read-only tools over the query API.
     ("POST", "/mcp", Right::Read),

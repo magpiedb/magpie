@@ -1,4 +1,4 @@
-//! Opt-in CORS (`--cors-origin`, D-NEW-3 to D-NEW-6): a browser app on an allowed origin may call the API; every
+//! Opt-in CORS (`--cors-origin`, D420 to D423): a browser app on an allowed origin may call the API; every
 //! other origin, and a server with no flag, answers as before (no CORS header; the cross-site rule of D260).
 
 mod common;
@@ -82,7 +82,7 @@ async fn an_allowed_origin_gets_its_preflight_and_its_answer() {
         assert!(allowed.contains(name), "{allowed}");
     }
     assert_eq!(h["access-control-max-age"], "600");
-    assert!(h.get("access-control-allow-credentials").is_none(), "never credentials (D-NEW-4)");
+    assert!(h.get("access-control-allow-credentials").is_none(), "never credentials (D421)");
     assert!(h.get("access-control-allow-private-network").is_none(), "only when the browser asks");
     for v in ["origin", "access-control-request-method", "access-control-request-headers"] {
         assert!(vary(&h).contains(&v.to_string()), "{:?}", vary(&h));
@@ -172,7 +172,7 @@ async fn no_flag_no_cors_header() {
 }
 
 /// With no keys (`--cors-allow-no-keys`) an allowed origin may only read: a route with the write right keeps the
-/// cross-site refusal (D-NEW-5).
+/// cross-site refusal (D422).
 #[tokio::test]
 async fn with_no_keys_an_allowed_origin_may_only_read() {
     let (s, _) = setup();

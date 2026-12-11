@@ -1,4 +1,4 @@
-//! The OpenAPI document (`crates/server/openapi.json`, D-NEW-1) against the code. The routes are checked in
+//! The OpenAPI document (`crates/server/openapi.json`, D418) against the code. The routes are checked in
 //! `src/openapi.rs`; here the shapes:
 //! - the file is valid OpenAPI 3.1 (the official schema of the OpenAPI Initiative, `tests/samples/`);
 //! - every shared example (`testdata/query-examples.json`) is checked against the request schema of its route, both

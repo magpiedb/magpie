@@ -27,7 +27,6 @@ One version line for every package of a release: the Rust crate `magpiedb`, the 
 - A Grafana dashboard for these metrics, `deploy/grafana/magpie-server.json` (ANU-106).
 - `magpie-server demo --dir <dir>` refuses a store that has real traces and never had the samples, and writes nothing. Before, it added its made-up runs to them, and to their sums of cost and tokens. A demo store keeps the traces sent to it when the demo runs again (ANU-95).
 - The data folder `magpie` that the server makes for its default store is for the user alone (mode 700): traces hold prompts (ANU-95).
-
 - `GET /v1/openapi.json`: an OpenAPI 3.1 document of every route of the HTTP port (bodies, answers, errors, the right of each route), also in the repo as `crates/server/openapi.json`. Make TypeScript types with `npx openapi-typescript@7.13.0`. With keys it needs a read key. Tests check that it names every route and that real answers fit it.
 - `--cors-origin <origin>` (again for more): a web app on that exact origin may call the HTTP API from the browser, with the key its code sends. Off by default (no CORS header at all), never `*`, never cookies. With no keys it needs `--cors-allow-no-keys`, and those origins may then only read. Guide: "Build your own UI on Magpie".
 

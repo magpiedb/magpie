@@ -411,7 +411,7 @@ impl Server {
         self
     }
 
-    /// Answer CORS for these origins (`cors.rs`, D-NEW-3): a browser app on one of them may call the API. Left out:
+    /// Answer CORS for these origins (`cors.rs`, D420): a browser app on one of them may call the API. Left out:
     /// no CORS header on any answer, as before.
     pub fn with_cors(mut self, cors: cors::Cors) -> Server {
         self.cors = Some(cors);
@@ -459,7 +459,7 @@ impl Server {
         let routes = if self.ui { routes.merge(ui::routes()) } else { routes };
         let routes = routes.layer(DefaultBodyLimit::max(self.max_body)).layer(axum::middleware::from_fn(same_site));
         // CORS (only with `--cors-origin`): a preflight is answered before the key check and `same_site`, and an
-        // allowed origin is marked for `same_site` (D-NEW-3).
+        // allowed origin is marked for `same_site` (D420).
         let routes = if self.cors.is_some() { routes.layer(axum::middleware::from_fn_with_state(self.clone(), cors::http)) } else { routes };
         // The host first, on every route: a rebound page may not read the viewer or `/healthz` either.
         // Outermost: each request is counted by its route pattern and status code (`metrics::track`).
@@ -569,7 +569,7 @@ async fn healthz(State(srv): State<Server>) -> Response {
 /// answer anyway (no CORS header). The rule of Go's `http.CrossOriginProtection`: `Sec-Fetch-Site` (every browser
 /// since 2023) must be `same-origin` or `none`; without it, an `Origin` must name the host of the request. curl
 /// and the SDKs send neither header, and pass. An origin of `--cors-origin` passes too, when `cors::http` marked the
-/// request (`cors::Allowed`, D-NEW-3).
+/// request (`cors::Allowed`, D420).
 async fn same_site(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     use axum::http::Method;
     if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) || req.extensions().get::<cors::Allowed>().is_some() || from_this_site(req.headers(), authority(&req)) {
