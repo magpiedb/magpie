@@ -47,12 +47,44 @@ For a moment after the start (about 1 s with this small store), queries can stil
 | what goes | Every span that started before the cutoff. A trace with no span left goes with its summary and its scores. A session with no trace left loses its scores. A trace with spans on both sides keeps the newer spans, and its summary is made again from them. Session rows and sums stay exact. |
 | the cutoff | `now - retention` by the server's clock, rounded down to a whole hour |
 | at the latest | 1 hour and 10 minutes after a span got too old, plus the time of the drop |
-| tenants | A closed store drops nothing, so the server opens every tenant's store once an hour. For a tenant with no requests: about 2 hours and 10 minutes. |
+| tenants | A closed store drops nothing, so the server opens the store of every tenant that has a retention once an hour. For a tenant with no requests: about 2 hours and 10 minutes. |
 | imported spans | The same rule: spans older than the limit go when the server opens the store. |
 | without the flag | Nothing is dropped. A server started again without it keeps what is there. |
 | scores with no span | A score on a trace id that has no span, or on a session that never had a trace, is never dropped: nothing says how old it is. Delete it with `{"traceIds": [...]}` or `{"sessionId": ...}` ([deletes](/operations/deletes)). |
 
-One value holds for all stores. How long the hourly round takes with many thousands of tenants is not measured.
+One value holds for all stores, unless a tenant has its own (below). How long the hourly round takes with many thousands of tenants is not measured.
+
+## A retention per tenant
+
+Not in 0.1.0, it comes with the next release. With [tenants](/operations/tenants), each customer can have its own retention. Write a JSON file and name it with `--tenant-settings`:
+
+```json
+{"tenants": {"acme": {"retention": "7d"}, "globex": {"retention": "forever"}}}
+```
+
+```sh
+magpie-server --tenants-dir ./tenants --auth keys --keys-file keys.jsonl --retention 30d --tenant-settings tenant-settings.json
+```
+
+Here `acme` keeps 7 days, `globex` keeps everything, and every other tenant keeps the server's 30 days.
+
+| rule | value |
+|---|---|
+| `"retention"` | A time span as `--retention` takes it (`7d`, `12h`), or `"forever"`: keep everything. |
+| a tenant not in the file | The server's `--retention`. With no `--retention`: everything. |
+| a change of the file | No restart. The server looks at the file every 2 seconds. Open stores get the new value at once; the stores of tenants with no requests are opened right then. |
+| a shorter value | Drops at once. The server asks no question, and dropped spans do not come back. |
+| a tenant taken out of the file | Back at the server's `--retention`. |
+| a wrong file at the start | The server does not start: exit code 1 and one line with the reason. No store is opened. |
+| a wrong file later | One log line, and the settings from before stay in use. The metric `magpie_tenant_settings_last_reload_ok` is 0 until the file is good ([Metrics](/operations/metrics)). |
+| what is wrong | An unknown key, a tenant twice, a name that is no tenant id, a time span that `--retention` would not take. |
+| who can set it | Only someone who can write the file on the server. There is no route: a lower retention deletes data, and no API key has an admin right. No answer to a client holds a value of the file. |
+
+Change the file with a new file and a rename (`mv`), so the server never reads half a file.
+
+<Warning>
+The value is in the file, not in the store. A server started without `--tenant-settings` uses `--retention` for every tenant, and then also drops the old spans of a `"forever"` tenant. Keep the flag in every start.
+</Warning>
 
 <Warning>
 Old data goes as whole files, with no rewrite. The one file that crosses the cutoff keeps its old spans on disk (not in any answer) until all of it is old. If that is more than 7 days away, the file is written again without them when a third of it is old.

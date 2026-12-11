@@ -36,6 +36,7 @@ With no `--dir` (after 0.1.0), the store is `magpie/traces` in the data folder o
 | `--durability` | `disk` | What an accepted export survives. `disk`: a machine crash. `os`: a crash of the server process. `none`: nothing after the last commit. |
 | `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that every store keeps on its volume: under it, new spans and scores are refused. `0`: no reserve. See "A full disk". |
 | `--retention` | (keep everything) | Keep spans this long, in every store: a whole number and `s`, `m`, `h` or `d` (`30d`, `12h`). See "Retention". |
+| `--tenant-settings` | (every tenant has `--retention`) | Not in 0.1.0, it comes with the next release. With `--tenants-dir`: a JSON file with a retention per tenant, over `--retention`. Read again when it changes. See "Retention", "A retention per tenant". |
 | `--prices` | (none; next release: the table in the box) | A price table file (JSON); not in 0.1.0, it comes with the next release: over the table in the box. The cost of a model call that comes with tokens and no cost is computed from it. Read again when it changes. See "Cost". |
 | `--no-builtin-prices` | (off) | Not in 0.1.0, it comes with the next release: no price table in the box: only `--prices`, or no cost is computed. |
 | `--mask` | (nothing is masked) | A mask policy file (JSON). Private data is replaced in every span and score before it is stored. See "Masking". |
@@ -800,6 +801,7 @@ Who may read it (D399):
 | `magpie_store_refused_writes_total` | counter | | One store: writes refused by the reserve of free space (`DISK_FULL`) since the store opened. |
 | `magpie_volume_free_bytes`, `magpie_volume_size_bytes` | gauge | | The volume of `--dir` or `--tenants-dir` (`statvfs`, as the reserve reads it). |
 | `magpie_tenant_stores_open`, `magpie_tenant_stores_open_limit` | gauge | | Tenants: stores open now, and `--max-open-tenants`. |
+| `magpie_tenant_settings_retention_overrides`, `magpie_tenant_settings_last_reload_ok` | gauge | | With `--tenant-settings` (after 0.1.0): tenants with a retention of their own, as the server uses the file now; and 1 when the last read of the file was good, 0 when it was refused (the settings from before stay in use). Alert on 0. |
 | `magpie_threads` | gauge | | Threads of the process. |
 | `magpie_threads_per_store` | gauge | | Threads of one open tenant store: 8. The search pool of the process (up to 8 threads) is not in it: it counts once. |
 | `magpie_thread_limit`, `magpie_thread_limit_used`, `magpie_thread_limit_reserve` | gauge | | The limit of threads with the least room (section "Tenants", ANU-88), what counts against it, and the reserve. Left out where no limit is known. |
@@ -936,10 +938,32 @@ What the server does when the volume of its store gets full, and what to do then
 - What goes: every span with a start before the cutoff. A trace with no span left goes with its summary and its scores. A session with no trace left loses its scores. A trace with spans on both sides of the cutoff keeps the later spans, and its summary is made again from them. Session rows and sums stay exact.
 - What stays: a score on a trace id that has no span, or on a session that never had a trace. Nothing says how old it is, so the retention never drops it. Delete it with `{"traceIds": [..]}` or `{"sessionId": id}` (`POST /v1/traces/delete`).
 - The cutoff is `now - retention` by the server's clock, rounded DOWN to a whole hour. A store looks when it opens and then every 10 minutes. So a span is gone at most 1 hour and 10 minutes after it got too old, plus the time the drop takes.
-- Tenants: a store drops only while it is open, and the store of a tenant with no requests is closed. So the server opens every tenant's store once per hour (at start, then every hour; `--max-open-tenants` still holds, and `--tenant-idle-secs` closes them again). For such a tenant a span is gone at most about 2 hours and 10 minutes after it got too old. Not measured: how long that hourly round takes with many thousands of tenants.
-- One value for all stores today. Each tenant's store is opened with its own options (`Tenants::get` in `src/tenants.rs`), so a retention per tenant is a small change there; where the value comes from (the key file, a config file) is not decided.
+- Tenants: a store drops only while it is open, and the store of a tenant with no requests is closed. So the server opens the store of every tenant that has a retention once per hour (at start, then every hour; `--max-open-tenants` still holds, and `--tenant-idle-secs` closes them again). For such a tenant a span is gone at most about 2 hours and 10 minutes after it got too old. Not measured: how long that hourly round takes with many thousands of tenants.
+- One value for all stores, unless a tenant has its own: "A retention per tenant" below.
 - Old data goes as whole files, with no rewrite. The one file per store that crosses the cutoff keeps its old spans on disk (not in any answer) until all of it is old. If that is more than 7 days away (a store with little traffic), the file is written again without them when a third of it is old. So there is no fixed time by which the bytes of a dropped span have left the disk.
 - Without the flag nothing is dropped. A server started again without the flag keeps what is there.
+
+### A retention per tenant
+
+Not in 0.1.0, it comes with the next release (ANU-121, `src/tenant_settings.rs`; tests: `tests/retention.rs` on the real binary, `tests/tenants.rs`). For a company whose customers have different contracts: `--tenant-settings <file>`, with `--tenants-dir`. The file is JSON:
+
+```json
+{"tenants": {"acme": {"retention": "7d"}, "globex": {"retention": "forever"}}}
+```
+
+```sh
+magpie-server --tenants-dir ./tenants --auth keys --keys-file keys.jsonl --retention 30d --tenant-settings tenant-settings.json
+```
+
+- `"retention"` is a time span as `--retention` takes it (`7d`, `12h`), or `"forever"`: this tenant keeps everything, also when the server has `--retention`. A tenant that is not in the file (or has `{}`) has the server's `--retention`; with no `--retention` it keeps everything. So here `acme` keeps 7 days, `globex` everything, and every other tenant 30 days.
+- It is a file of the operator, not a route. A lower retention deletes data, and no API key has an admin right: a route would let the key of a tenant (or a key that leaked) delete the tenant's history. No answer to a client holds a value of the file; a tenant that must know its retention is told by its operator.
+- The file is read again when it changes (looked at every 2 seconds, as the key file): no restart. The open stores get their new value at once, with no close, and the stores of the tenants with no requests are opened right then (the same round as every hour). A longer value or `"forever"` holds from that moment; what was dropped before does not come back. A shorter value drops at once: the server asks no question. The log has one line for each change: `tenant settings file changed: 3 tenants with a retention of their own; for 1 tenant the spans go sooner than before.`
+- A tenant that is taken out of the file is back at the server's `--retention`. If that is shorter, its older spans go.
+- Strict on purpose, so that a typing error never turns "keep a year" into the server's 30 days: an unknown key, a tenant twice, a name that is no tenant id (1 to 64 of `a-z`, `0-9`, `_`, `-`) or a wrong time span is an error of the whole file. At the start such a file (or no file) stops the server, before any store opens: `magpie-server: tenant settings <file>: tenant "acme": "retention" "7 days" is not a time span: ...`, exit code 1. At a later read it is logged once, with `The settings from before stay in use.`, and `magpie_tenant_settings_last_reload_ok` is 0 until the file is good.
+- Change the file with a new file and a rename (`mv`), as a Kubernetes ConfigMap does. A file that is half written is not JSON and is refused as above, but a rename never shows half a file.
+- A tenant of the file with no data gets no folder. A tenant that keeps everything is not opened by the hourly round.
+- The time by which a span is gone is as above: at most 1 hour and 10 minutes after it got too old for an open store, about 2 hours and 10 minutes for a tenant with no requests; after a change of the file, the first drop starts within seconds.
+- Limits. The value is in the file only, not in the store: a server started without the file uses `--retention` for every tenant, so the old spans of a `"forever"` tenant are then dropped. Keep the flag in every start. One store (`--dir`) has only `--retention`. Not measured: a file with many thousands of tenants (each look reads the whole file).
 
 ## Tenants
 

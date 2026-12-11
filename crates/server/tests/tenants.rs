@@ -284,6 +284,62 @@ async fn retention_reaches_tenants_with_no_requests() {
     e.finish();
 }
 
+/// ANU-121. `--tenant-settings`: each tenant has its own retention over the server's value, also "forever", and
+/// also when the server has none. The round of the server (`visit`) reaches the tenants with no requests, and
+/// opens only the stores that have something to drop. `GET /v1/storage` of each tenant shows what is left, and no
+/// answer holds a value of the file.
+#[tokio::test]
+async fn each_tenant_has_its_own_retention() {
+    let hours = |n: u64| Duration::from_secs(n * 3600);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let ids = ["short", "plain", "forever"];
+    // (the server's retention, the spans left in short, plain, forever, the stores the round opens)
+    for (default, left, opened) in [(Some(hours(24)), [1, 2, 3], 2), (None, [1, 3, 3], 1)] {
+        let dir = std::env::temp_dir().join(format!("magpie-server-tenants-own-retention-{}-{}", default.is_some(), std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let opts = Options { durability: Durability::None, commit_interval: None, ..Options::default() };
+        // Written some time ago by a server with no retention: spans from 30 hours ago, 3 hours ago and now.
+        for id in ids {
+            let st = Store::open(dir.join("t").join(id), opts.clone()).unwrap();
+            st.write([("h30", now - 30 * 3_600_000 - 1), ("h3", now - 3 * 3_600_000 - 1), ("new", now)].map(|(t, at)| magpiedb::Span::new(t, "r", "agent_run", at))).unwrap();
+            st.close().unwrap();
+        }
+        let file = dir.join("settings.json");
+        std::fs::write(&file, r#"{"tenants": {"short": {"retention": "2h"}, "forever": {"retention": "forever"}, "not-there-yet": {"retention": "1h"}}}"#).unwrap();
+        let settings = Arc::new(magpie_server::tenant_settings::Settings::open(file).unwrap());
+        let tenants = Arc::new(Tenants::new(dir.join("t"), Options { retention: default, ..opts }, 1).unwrap().with_settings(settings));
+        let srv = Server::with_tenants(tenants.clone(), 16 << 20);
+        let e = Env { app: srv.http(), srv, tenants, dir };
+        // One store open at a time: as `retention_reaches_tenants_with_no_requests`, until the old spans are gone.
+        let t = std::time::Instant::now();
+        loop {
+            assert_eq!(e.tenants.visit(), opened, "the round opens only the tenants with a retention");
+            let mut seen = Vec::new();
+            for id in ids {
+                let (status, r) = e.get(id, "/v1/storage").await;
+                assert_eq!(status, StatusCode::OK, "{id}: {r}");
+                let text = r.to_string();
+                assert!(!text.contains("2h") && !text.contains("forever") && !text.contains("retention"), "{id}: a value of the settings file is in an answer: {text}");
+                let (status, c) = e.post(id, "/v1/count", json!({})).await;
+                assert_eq!((status, c["count"].as_u64()), (StatusCode::OK, r["spans"].as_u64()), "{id}");
+                seen.push(r["spans"].as_u64().unwrap());
+            }
+            if seen == left {
+                break;
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "the server keeps {default:?}: spans left {seen:?}, expected {left:?}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // The old span of each tenant that is left is the right one.
+        for (id, want) in [("short", 0), ("plain", u64::from(default.is_none())), ("forever", 1)] {
+            let (_, r) = e.get(id, "/v1/traces/h30").await;
+            assert_eq!(r["spans"].as_array().map_or(0, |a| a.len()) as u64, want, "{id}: {r}");
+        }
+        assert!(!e.dir.join("t").join("not-there-yet").exists(), "a tenant of the file with no data gets no folder");
+        e.finish();
+    }
+}
+
 /// ANU-88. A `503` says when to send again (`Retry-After: 1`), as a `429` does: the limit of open stores, the limit
 /// of threads, a store that does not open now. Here: the folder of the tenant is a file, so its store does not open.
 #[tokio::test]

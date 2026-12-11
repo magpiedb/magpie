@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use axum::http::StatusCode;
 use magpiedb::{Health, Options, Store};
 
+use crate::tenant_settings::Settings;
 use crate::threads::{self, Limit};
 use crate::Failure;
 
@@ -35,6 +36,10 @@ pub struct Tenants {
     /// Stores that are open read-only because they did not open for writing (a full disk; `local.rs` has the rule
     /// for one store): not before this time is the open for writing tried again.
     held: Mutex<HashMap<String, Instant>>,
+    /// The settings per tenant (`--tenant-settings`): a tenant's own retention over `opts.retention`.
+    settings: Option<Arc<Settings>>,
+    /// The retention that each open store has now (`Store::set_retention` changes it with no close).
+    kept: Mutex<HashMap<String, Option<Duration>>>,
     /// What the log said last about the health of the stores (`look`).
     said: Mutex<&'static str>,
     /// The limit of threads with the least room (`threads::tightest`; a test gives its own).
@@ -82,7 +87,45 @@ impl Tenants {
         std::fs::create_dir_all(&root)?;
         let opts = threads::tenant_options(opts);
         let per_store = magpiedb::internals::store_threads(&opts) as u64;
-        Ok(Tenants { root, opts, per_store, max_open: max_open.max(1), open: Mutex::new(HashMap::new()), held: Mutex::new(HashMap::new()), said: Mutex::new(crate::local::HEALTHY), threads: Box::new(threads::tightest) })
+        Ok(Tenants { root, opts, per_store, max_open: max_open.max(1), open: Mutex::new(HashMap::new()), held: Mutex::new(HashMap::new()), settings: None, kept: Mutex::new(HashMap::new()), said: Mutex::new(crate::local::HEALTHY), threads: Box::new(threads::tightest) })
+    }
+
+    /// With the settings per tenant (`--tenant-settings`, `tenant_settings.rs`).
+    pub fn with_settings(mut self, settings: Arc<Settings>) -> Tenants {
+        self.settings = Some(settings);
+        self
+    }
+
+    /// How long this tenant keeps its spans now: its own value of the settings file, else the server's
+    /// `--retention`. None: everything.
+    fn keep(&self, id: &str) -> Option<Duration> {
+        match &self.settings {
+            Some(s) => s.retention(id, self.opts.retention),
+            None => self.opts.retention,
+        }
+    }
+
+    /// Gives an open store the retention of its tenant when the settings changed since it got one. With no close:
+    /// a store that requests hold all the time gets the new value too (a store that kept the old one would go on
+    /// dropping what the operator now wants to keep).
+    fn align(&self, id: &str, s: &Store) {
+        if self.settings.is_none() {
+            return;
+        }
+        let now = self.keep(id);
+        let mut kept = self.kept.lock().unwrap();
+        // A store that is open read-only (a full disk) refuses: it drops nothing, and its next open takes the value.
+        if kept.get(id) != Some(&now) && s.set_retention(now).is_ok() {
+            kept.insert(id.to_string(), now);
+        }
+    }
+
+    /// After a reload of the settings file: every open store gets the retention of its tenant now. (A store that
+    /// opens later takes it at its open; the stores of tenants with no requests: `visit`.)
+    pub fn apply_settings(&self) {
+        for (id, (s, _)) in self.open.lock().unwrap().iter() {
+            self.align(id, s);
+        }
     }
 
     /// The tenant's store, opened if needed. `create`: make the store if the tenant has none (writes). Without it, a
@@ -129,6 +172,7 @@ impl Tenants {
                 Health::Ok | Health::LowSpace { .. } => false,
             };
             if !again {
+                self.align(id, s);
                 return Ok(s.clone());
             }
             let (s, _) = open.remove(id).expect("found above");
@@ -162,9 +206,9 @@ impl Tenants {
             let (s, _) = open.remove(&k).expect("found above");
             close(&k, s);
         }
-        // Each tenant's store gets its own `Options` here. Today they are all the same; a value per tenant (its own
-        // retention) is a change of this line.
-        let s = match Store::open(&dir, self.opts.clone()) {
+        // Each tenant's store gets its own `Options` here: its own retention (`keep`); the rest is the same for all.
+        let keep = self.keep(id);
+        let s = match Store::open(&dir, Options { retention: keep, ..self.opts.clone() }) {
             Ok(s) => {
                 // One line for a store that could not write and can again (its failure is in the line of its close).
                 if self.held.lock().unwrap().remove(id).is_some() || reopening {
@@ -209,6 +253,14 @@ impl Tenants {
             }
         };
         let s = Arc::new(s);
+        {
+            // The values of stores that closed go when there are many: the list stays near the open stores.
+            let mut kept = self.kept.lock().unwrap();
+            if kept.len() > open.len() + 64 {
+                kept.retain(|k, _| open.contains_key(k));
+            }
+            kept.insert(id.to_string(), keep);
+        }
         open.insert(id.to_string(), (s.clone(), Instant::now()));
         Ok(s)
     }
@@ -260,6 +312,20 @@ impl Tenants {
         ids.iter().filter(|id| self.get(id, false).is_ok()).count()
     }
 
+    /// The round of the retention (the server: at start, every hour, and after a change of the settings file): opens
+    /// the store of every tenant that has a retention now, as `open_all` does. A tenant that keeps everything is
+    /// not opened: it has nothing to drop. Returns how many stores it asked for.
+    pub fn visit(&self) -> usize {
+        let Ok(dirs) = std::fs::read_dir(&self.root) else { return 0 };
+        let ids: Vec<String> = dirs.flatten().filter(|e| e.path().is_dir()).filter_map(|e| e.file_name().into_string().ok()).collect();
+        ids.iter().filter(|id| check_id(id).is_ok() && self.keep(id).is_some()).filter(|id| self.get(id, false).is_ok()).count()
+    }
+
+    /// The settings per tenant, if the server has a file.
+    pub fn settings(&self) -> Option<&Arc<Settings>> {
+        self.settings.as_ref()
+    }
+
     /// Closes the stores that no request asked for in `idle` and that no request holds. Returns how many it closed.
     pub fn sweep(&self, idle: Duration) -> usize {
         let mut open = self.open.lock().unwrap();
@@ -287,7 +353,7 @@ impl Tenants {
                     let failed = matches!(s.health(), Health::Failed(_));
                     match s.close() {
                         Ok(()) => true,
-                        Err(e) if failed => match Store::open(self.root.join(&k), self.opts.clone()).and_then(Store::close) {
+                        Err(e) if failed => match Store::open(self.root.join(&k), Options { retention: self.keep(&k), ..self.opts.clone() }).and_then(Store::close) {
                             Ok(()) => {
                                 eprintln!("magpie-server: the store of tenant {k:?} could not write ({e}). It was opened again and closed at this stop: its accepted writes are applied, nothing is lost.");
                                 true
@@ -330,6 +396,7 @@ mod tests {
     use magpiedb::{testing, DeleteTraces, Span};
 
     use super::*;
+    use crate::tenant_settings::Settings;
 
     /// The store of a tenant whose writer failed is closed and opened again only when the volume has the room of an
     /// open (`internals::open_room`). With no room (here: a reserve that no volume has) the next request gets the
@@ -457,6 +524,76 @@ mod tests {
         assert!(tenants.close_all(), "the stop is not clean");
         let tenants = Tenants::new(&root, with_log(), 4).unwrap();
         assert_eq!(tenants.get("acme", false).unwrap().span_count(), 2);
+        assert!(tenants.close_all());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn now_ms() -> i64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
+    }
+
+    /// A span that started `hours` ago (and a little more: the cutoff is a whole hour).
+    fn aged(trace: &str, hours: i64) -> Span {
+        Span::new(trace, "s", "agent_run", now_ms() - hours * 3_600_000 - 1)
+    }
+
+    fn settings(dir: &std::path::Path, text: &str) -> Arc<Settings> {
+        std::fs::write(dir.join("settings.json"), text).unwrap();
+        Arc::new(Settings::open(dir.join("settings.json")).unwrap())
+    }
+
+    fn wait_for(store: &Store, spans: u64, what: &str) {
+        let until = Instant::now() + Duration::from_secs(20);
+        while store.span_count() != spans {
+            assert!(Instant::now() < until, "{what}: {} spans, expected {spans}", store.span_count());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// ANU-121. A store that a request holds all the time gets the new retention of its tenant with no close, in
+    /// both directions: at the reload (`apply_settings`) and at a request (`get`). A store that kept its old value
+    /// would go on dropping what the operator now keeps.
+    #[test]
+    fn an_open_store_that_is_in_use_gets_the_new_retention_of_its_tenant() {
+        let root = scratch("retention-held");
+        std::fs::create_dir_all(&root).unwrap();
+        let hours = |n: u64| Duration::from_secs(n * 3600);
+        let file = settings(&root, r#"{"tenants": {"acme": {"retention": "forever"}}}"#);
+        let opts = Options { durability: magpiedb::Durability::None, commit_interval: None, retention: Some(hours(24)), min_free_bytes: Some(0), ..Default::default() };
+        let tenants = Tenants::new(root.join("t"), opts, 4).unwrap().with_settings(file.clone());
+        // Other tests of this process have no retention: the period is theirs to ignore.
+        testing::RETENTION_PERIOD_MS.store(50, std::sync::atomic::Ordering::Relaxed);
+        let held = tenants.get("acme", true).unwrap(); // a request that never ends
+        held.write(vec![aged("h3", 3), aged("h30", 30), aged("now", 0)]).unwrap();
+        held.commit().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(held.span_count(), 3, "forever: nothing goes, though the server keeps 24 h");
+        // No value of its own: the server's 24 hours, at the reload, with no request and no close.
+        std::fs::write(root.join("settings.json"), r#"{"tenants": {}}"#).unwrap();
+        assert_eq!(file.reload(Some(hours(24))), Ok(Some(crate::tenant_settings::Change { own: 0, shorter: 1 })));
+        tenants.apply_settings();
+        wait_for(&held, 2, "the server's 24 h");
+        // 2 hours, seen by the next request for the tenant (no `apply_settings` here).
+        std::fs::write(root.join("settings.json"), r#"{"tenants": {"acme": {"retention": "2h"}}}"#).unwrap();
+        file.reload(Some(hours(24))).unwrap();
+        let second = tenants.get("acme", false).unwrap();
+        assert!(Arc::ptr_eq(&held, &second), "the same open store");
+        wait_for(&held, 1, "2 h");
+        // Forever again: an old span that comes now stays over many rounds of the timer.
+        std::fs::write(root.join("settings.json"), r#"{"tenants": {"acme": {"retention": "forever"}}}"#).unwrap();
+        file.reload(Some(hours(24))).unwrap();
+        tenants.apply_settings();
+        held.write(vec![aged("late", 30)]).unwrap();
+        held.commit().unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(held.span_count(), 2, "forever again");
+        drop((held, second));
+        assert!(tenants.close_all());
+        // The next open takes the value of the file too (forever), not the server's 24 hours.
+        let again = tenants.get("acme", false).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(again.span_count(), 2);
+        drop(again);
         assert!(tenants.close_all());
         std::fs::remove_dir_all(&root).unwrap();
     }

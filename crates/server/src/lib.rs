@@ -31,6 +31,7 @@ pub mod otlp_json;
 pub mod import;
 pub mod local;
 pub mod metrics;
+pub mod tenant_settings;
 pub mod tenants;
 pub mod threads;
 pub mod tls;

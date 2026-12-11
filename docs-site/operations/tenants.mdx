@@ -45,7 +45,7 @@ curl -s -o /dev/null -w '%{http_code}\n' localhost:4318/v1/count -H "authorizati
 | `--max-open-tenants` | `100` | Stores open at once ([Memory and threads](/operations/errors-memory#memory-and-threads)). |
 | `--tenant-idle-secs` | `300` | A store with no request for this long closes. It opens again at the next request. |
 
-A tenant id is 1 to 64 characters of `a-z`, `0-9`, `_` and `-`, lower case only. One mask policy, one price table and one retention hold for all tenants. Tenants do not work with `--s3` ([Limits](/limits#server)).
+A tenant id is 1 to 64 characters of `a-z`, `0-9`, `_` and `-`, lower case only. One mask policy and one price table hold for all tenants. One retention holds for all tenants in 0.1.0; a [retention per tenant](/operations/data-lifecycle#a-retention-per-tenant) comes with the next release. Tenants do not work with `--s3` ([Limits](/limits#server)).
 
 <Warning>
 `--auth trusted-header` trusts the `x-magpie-tenant` header. Use it only behind a proxy or a Collector that authenticates the caller and sets the header.

@@ -1,0 +1,87 @@
+ANU-121, planted bugs. Each bug is planted alone in the code of this commit, the tests are run, the file is put back.
+Server tests: cargo test --release -p magpie-server --lib --test retention --test tenants. Core: cargo test --release -p magpiedb --test smoke retention.
+
+control: no planted bug (server)
+  exit code 0; built: True; passed/failed per test binary: [('126', '0'), ('2', '0'), ('8', '0')]
+  failed tests: none
+
+control: no planted bug (core)
+  exit code 0; built: True; passed/failed per test binary: [('2', '0')]
+  failed tests: none
+
+P1 the settings file is not used: every tenant has the retention of the server
+  exit code 101; built: True; passed/failed per test binary: [('125', '1')]
+  failed tests: ['tenants::tests::an_open_store_that_is_in_use_gets_the_new_retention_of_its_tenant']
+    thread 'tenants::tests::an_open_store_that_is_in_use_gets_the_new_retention_of_its_tenant' (19637540) panicked at crates/server/src/tenants.rs:563:9:
+    assertion `left == right` failed: forever: nothing goes, though the server keeps 24 h
+    left: 2
+    right: 3
+
+P2 an open store keeps the retention it opened with
+  exit code 101; built: True; passed/failed per test binary: [('125', '1')]
+  failed tests: ['tenants::tests::an_open_store_that_is_in_use_gets_the_new_retention_of_its_tenant']
+    thread 'tenants::tests::an_open_store_that_is_in_use_gets_the_new_retention_of_its_tenant' (19666873) panicked at crates/server/src/tenants.rs:541:13:
+
+P3 no round of the tenants with no requests after a change of the file (only every hour)
+  exit code 101; built: True; passed/failed per test binary: [('126', '0'), ('1', '1')]
+  failed tests: ['each_tenant_gets_its_retention_with_no_request_and_a_changed_file_holds_with_no_restart']
+    thread 'each_tenant_gets_its_retention_with_no_request_and_a_changed_file_holds_with_no_restart' (19706652) panicked at crates/server/tests/retention.rs:112:9:
+
+P4 a bad file at a reload empties the settings
+  exit code 101; built: True; passed/failed per test binary: [('125', '1')]
+  failed tests: ['tenant_settings::tests::a_reload_keeps_the_settings_of_before_when_the_file_is_bad']
+    thread 'tenant_settings::tests::a_reload_keeps_the_settings_of_before_when_the_file_is_bad' (19765165) panicked at crates/server/src/tenant_settings.rs:247:13:
+    assertion `left == right` failed
+    left: (Some(2592000s), 0)
+    right: (Some(604800s), 3)
+
+P5 a bad file at the start is logged and the server starts with no settings
+  exit code 101; built: True; passed/failed per test binary: [('126', '0'), ('1', '1')]
+  failed tests: ['a_bad_settings_file_stops_the_start']
+    thread 'a_bad_settings_file_stops_the_start' (19800449) panicked at crates/server/tests/retention.rs:171:9:
+    assertion `left == right` failed: None: magpie-server: tenant settings /var/folders/lm/457y281n1cb5rprsz4smwj6w0000gn/T/.tmpyS8lxP/settings.json: No such file or directory (os error 2)
+    left: Some(0)
+    right: Some(1)
+
+P6 the round opens every tenant, also one that keeps everything
+  exit code 101; built: True; passed/failed per test binary: [('126', '0'), ('1', '1')]
+  failed tests: ['each_tenant_gets_its_retention_with_no_request_and_a_changed_file_holds_with_no_restart']
+    thread 'each_tenant_gets_its_retention_with_no_request_and_a_changed_file_holds_with_no_restart' (20250083) panicked at crates/server/tests/retention.rs:213:5:
+    assertion `left == right` failed
+    left: Some(4.0)
+    right: Some(2.0)
+
+P7 a tenant twice in the file: the last one wins
+  exit code 101; built: True; passed/failed per test binary: [('125', '1')]
+  failed tests: ['tenant_settings::tests::the_file_is_read_strictly']
+    thread 'tenant_settings::tests::the_file_is_read_strictly' (20268103) panicked at crates/server/src/tenant_settings.rs:222:43:
+
+P8 an unknown key of a tenant is ignored
+  exit code 101; built: True; passed/failed per test binary: [('125', '1')]
+  failed tests: ['tenant_settings::tests::the_file_is_read_strictly']
+    thread 'tenant_settings::tests::the_file_is_read_strictly' (20288876) panicked at crates/server/src/tenant_settings.rs:221:43:
+
+P9 the core: set_retention changes nothing
+  exit code 101; built: True; passed/failed per test binary: [('1', '1')]
+  failed tests: ['the_retention_of_an_open_store_changes']
+    thread 'the_retention_of_an_open_store_changes' (20305550) panicked at crates/core/tests/smoke.rs:1239:13:
+
+P10 the core: set_retention sets the value but the timer does not look at once and is not started
+  exit code 101; built: True; passed/failed per test binary: [('1', '1')]
+  failed tests: ['the_retention_of_an_open_store_changes']
+    thread 'the_retention_of_an_open_store_changes' (20330141) panicked at crates/core/tests/smoke.rs:1239:13:
+
+Notes, written by hand after the run:
+- cargo stops at the first test binary that fails, so P1, P2, P4, P7 and P8 show only the unit test; P1 is run again below with --no-fail-fast.
+- P5: the test waited for the planted server, which never ends; the server was stopped by hand after 20 minutes, and the test then failed as shown (exit code 0 where 1 is expected). The test has a limit of 20 s per start since then.
+- The label of P9 had words of another bug in it and was corrected; its result is unchanged.
+
+P1 the settings file is not used: every tenant has the retention of the server (--no-fail-fast)
+  exit code 101; passed/failed per test binary: [('125', '1'), ('1', '1'), ('7', '1')]
+  failed tests: ['each_tenant_gets_its_retention_with_no_request_and_a_changed_file_holds_with_no_restart', 'each_tenant_has_its_own_retention', 'tenants::tests::an_open_store_that_is_in_use_gets_the_new_retention_of_its_tenant']
+
+P5 a bad file at the start is logged and the server starts with no settings (--no-fail-fast)
+  exit code 101; passed/failed per test binary: [('126', '0'), ('1', '1'), ('8', '0')]
+  failed tests: ['a_bad_settings_file_stops_the_start']
+
+END

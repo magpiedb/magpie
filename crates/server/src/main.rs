@@ -50,6 +50,10 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  server has keys, and is not served with tenants (README: Metrics)
   [--durability disk|os|none]    what an accepted export survives (default disk: a machine crash)
   [--retention 30d]              keep spans this long (s, m, h or d), in every store; default: keep everything
+  [--tenant-settings <json file>] with --tenants-dir: a retention per tenant, over --retention:
+                                 {\"tenants\": {\"acme\": {\"retention\": \"7d\"}, \"globex\": {\"retention\": \"forever\"}}}
+                                 Read again when the file changes; a bad file stops the start, and at a later
+                                 read it is logged and the settings before stay (README: Retention)
   [--prices <json file>]         a price table over the one in the box: the cost of a span that comes with tokens
                                  and no cost is computed when the span is written (README: Cost). Read again when
                                  the file changes; a bad file is logged and the table before stays
@@ -215,6 +219,8 @@ struct Args {
     durability: Durability,
     /// Keep spans this long (`Options::retention`), in every store. None: keep everything.
     retention: Option<Duration>,
+    /// `--tenant-settings`: a retention per tenant (`tenant_settings.rs`).
+    tenant_settings: Option<PathBuf>,
     /// A price table file over the table in the box (`pricing.rs`).
     prices: Option<PathBuf>,
     /// `--no-builtin-prices`.
@@ -648,6 +654,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         metrics: None,
         durability: Durability::Disk,
         retention: None,
+        tenant_settings: None,
         prices: None,
         no_builtin_prices: false,
         mask: None,
@@ -707,6 +714,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--max-mapped-bytes" => a.max_mapped = Some(value.parse().ok().filter(|n| *n > 0).ok_or_else(|| bad(&"a whole number above 0"))?),
             "--durability" => a.durability = durability(&value)?,
             "--retention" => a.retention = Some(magpie_server::duration(&value).map_err(|e| bad(&e))?),
+            "--tenant-settings" => a.tenant_settings = Some(PathBuf::from(&value)),
             "--prices" => a.prices = Some(PathBuf::from(&value)),
             "--mask" => a.mask = Some(PathBuf::from(&value)),
             "--pieces" => a.pieces = value == "true",
@@ -742,6 +750,9 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--logins-file" => a.logins_file = Some(PathBuf::from(&value)),
             _ => return Err(format!("unknown flag {flag}")),
         }
+    }
+    if a.tenant_settings.is_some() && !a.tenants {
+        return Err("--tenant-settings is for --tenants-dir: with one store, --retention is its retention".into());
     }
     match (&a.s3, a.read_only) {
         (None, true) => return Err("--read-only needs --s3 <s3://bucket/prefix>: a read-only server reads its store from a bucket".into()),
@@ -1106,7 +1117,20 @@ async fn main() -> ExitCode {
     let mut local = None;
     let (srv, store, tenants) = if a.tenants {
         let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
-        match Tenants::new(&a.dir, opts, a.max_open) {
+        // The settings per tenant: a file that is wrong stops the start, before any store opens (a store that
+        // opens with the wrong retention drops at once).
+        let settings = match a.tenant_settings.clone().map(magpie_server::tenant_settings::Settings::open) {
+            None => None,
+            Some(Ok(s)) => Some(Arc::new(s)),
+            Some(Err(e)) => {
+                eprintln!("magpie-server: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        match Tenants::new(&a.dir, opts, a.max_open).map(|t| match settings {
+            Some(s) => t.with_settings(s),
+            None => t,
+        }) {
             Ok(t) => {
                 // The threads of `--max-open-tenants` open stores against the limit of the system (ANU-88,
                 // `threads.rs`). A warning, not a refusal: the router asks again before every open, and closes
@@ -1336,15 +1360,44 @@ async fn main() -> ExitCode {
             }
         });
     }
-    if let (Some(t), Some(_)) = (&tenants, a.retention) {
+    if let Some(t) = tenants.as_ref().filter(|t| a.retention.is_some() || t.settings().is_some()) {
         // A store drops its old spans while it is open. A tenant with no requests has no open store: open each
-        // one now and then (the idle sweep above closes it again).
-        let t = t.clone();
+        // one that has a retention now and then (the idle sweep above closes it again). With a settings file
+        // also right after the file changed: a retention that got shorter holds for those tenants at once, and
+        // the open stores get their new value with no close.
+        let (t, default) = (t.clone(), a.retention);
         tokio::spawn(async move {
+            let mut visited: Option<std::time::Instant> = None;
             loop {
                 let all = t.clone();
-                let _ = tokio::task::spawn_blocking(move || all.open_all()).await;
-                tokio::time::sleep(RETENTION_VISIT).await;
+                let changed = tokio::task::spawn_blocking(move || {
+                    let changed = match all.settings().map(|s| s.reload(default)) {
+                        Some(Ok(Some(c))) => {
+                            eprintln!(
+                                "magpie-server: tenant settings file changed: {} with a retention of their own; for {} the spans go sooner than before.",
+                                magpie_server::tenant_settings::plural(c.own),
+                                magpie_server::tenant_settings::plural(c.shorter)
+                            );
+                            all.apply_settings();
+                            true
+                        }
+                        Some(Err(e)) => {
+                            eprintln!("magpie-server: {e}. The settings from before stay in use.");
+                            false
+                        }
+                        _ => false,
+                    };
+                    if changed || visited.is_none_or(|v| v.elapsed() >= RETENTION_VISIT) {
+                        all.visit();
+                        return true;
+                    }
+                    false
+                })
+                .await;
+                if changed.unwrap_or(false) {
+                    visited = Some(std::time::Instant::now());
+                }
+                tokio::time::sleep(if t.settings().is_some() { KEYS_RELOAD } else { RETENTION_VISIT }).await;
             }
         });
     }
@@ -1383,7 +1436,10 @@ async fn main() -> ExitCode {
         (Some(s), Some(url)) => format!("store {}, uploaded to {url}, {} spans", a.dir.display(), s.span_count()),
         (Some(s), None) => format!("store {}, {} spans", a.dir.display(), s.span_count()),
         (None, _) if local.is_some() => format!("store {}, {} spans", a.dir.display(), local.as_ref().and_then(|l| l.spans()).unwrap_or(0)),
-        (None, _) => format!("one store per tenant in {}, at most {} open", a.dir.display(), a.max_open),
+        (None, _) => {
+            let own = tenants.as_ref().and_then(|t| t.settings()).map_or(String::new(), |s| format!(", {}", s.describe()));
+            format!("one store per tenant in {}, at most {} open{own}", a.dir.display(), a.max_open)
+        }
     };
     let auth = match (&a.auth, &keys) {
         (_, Some(k)) => {

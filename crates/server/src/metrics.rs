@@ -251,6 +251,8 @@ struct Facts {
     health: &'static str,
     store: Option<StoreFacts>,
     tenants_open: Option<usize>,
+    /// `--tenant-settings`: (tenants with a retention of their own, was the last read of the file good).
+    tenant_settings: Option<(usize, bool)>,
     /// (free, size) of the volume of the data folder.
     volume: Option<(u64, u64)>,
 }
@@ -272,7 +274,11 @@ impl Facts {
             Stores::Tenants(t) => Some(t.open_count()),
             _ => None,
         };
-        Facts { health, store, tenants_open, volume: SETUP.get().and_then(|s| volume(&s.dir)) }
+        let tenant_settings = match &srv.stores {
+            Stores::Tenants(t) => t.settings().map(|s| (s.own(), s.good())),
+            _ => None,
+        };
+        Facts { health, store, tenants_open, tenant_settings, volume: SETUP.get().and_then(|s| volume(&s.dir)) }
     }
 }
 
@@ -380,6 +386,11 @@ pub(crate) async fn render(srv: &Server) -> String {
                 o.one("magpie_tenant_stores_open_limit", "gauge", "The most tenant stores open at once (--max-open-tenants).", max);
             }
         }
+    }
+
+    if let Some((own, good)) = facts.as_ref().and_then(|f| f.tenant_settings) {
+        o.one("magpie_tenant_settings_retention_overrides", "gauge", "Tenants with a retention of their own in the file of --tenant-settings, as the server uses it now.", own);
+        o.one("magpie_tenant_settings_last_reload_ok", "gauge", "1: the last read of the file of --tenant-settings was good. 0: the file cannot be read or is wrong, and the settings from before stay in use (the log says why).", u8::from(good));
     }
 
     if let Some(n) = threads::now() {

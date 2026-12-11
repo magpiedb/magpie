@@ -66,7 +66,7 @@ These limits come from the rules of the engine. "The test file" is [`testdata/qu
 | **Speed of the server is not measured** | The numbers in the root `README.md` are of the engine (`bench/`), not of the HTTP or gRPC path. | [`crates/server/README.md`, "Limits"](/reference/server#limits) |
 | **No rate limit** | API keys have no expiry date and no limits per key. | [`crates/server/README.md`, "Limits"](/reference/server#limits) |
 | **No client certificates (mTLS)** | A new TLS certificate needs a restart. | [`crates/server/README.md`, "TLS"](/reference/tenants-and-keys#tls) |
-| **One value for all tenants** | One mask policy, one price table, one retention. | The server README, "Retention", "Masking", "Limits" |
+| **One value for all tenants** | One mask policy and one price table. One retention in 0.1.0; a retention per tenant (`--tenant-settings`) comes with the next release. | The server README, "Retention", "Masking", "Limits" |
 | **Tenants and S3 do not go together** | `--tenants-dir` with `--s3` is refused. | [`crates/server/README.md`, "Limits of S3"](/reference/server-s3#limits-of-s3) |
 | **A delete and a purge do not touch copies** | Copies outside the store folder (backups, exports, S3) keep the data. A span that arrives after a delete is kept. | The server README, "Query API", item "Deletes for privacy" |
 | **Retention gives no fixed time** | No fixed time by which the bytes of a dropped span leave the disk. For that, use a delete and a purge. | The server README, "Retention" |
