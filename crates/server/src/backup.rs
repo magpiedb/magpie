@@ -17,7 +17,8 @@ Copies a store into a new folder while a server runs on it and takes writes (als
 store's last commit (the server commits every 0.5 s while writes come): a store of its own, that opens with
 `magpie-server --dir <copy>`. Nothing in the store folder is changed. Run it on the machine of the store, as a user
 who can read its folder; it needs no API key. The JSON on stdout: the commit (walSeq), spans, traces, files, bytes.
-A store whose server was killed with writes not yet committed is refused: start the server on it once, then back up.
+A store whose server was killed with writes not yet committed is refused: start the server on it once (with
+--tenants-dir: send one request for that tenant, which opens its store), then back up.
 Exit 0: the copy is whole; 1: no copy (a half copy is deleted; after a kill the folder holds the file
 backup-unfinished, and no store opens it); 2: wrong flags.
   [--dir <store directory>]   the store (default: the default store of magpie-server, as without --dir)
@@ -27,7 +28,8 @@ backup-unfinished, and no store opens it); 2: wrong flags.
   [--tenant <id>]             with --tenants-dir: that tenant only, into <to>
   --to <new folder>           a folder that is not there, or is empty; not inside the store
   [--min-free-mb N]           when <to> is on the volume of the store: the free space that the store keeps there
-                              (give the --min-free-mb of the server; default: 5% of the volume, at most 1 GiB)";
+                              (give the --min-free-mb of the server; default: 5% of the volume, at least
+                              16 MiB, at most 1 GiB)";
 
 /// Where the copy comes from.
 #[derive(Debug)]

@@ -123,7 +123,7 @@ fn all_committed(from: &Path, seq: u64) -> Result<()> {
         n => {
             let (s, is, them) = if n == 1 { ("", "is", "it") } else { ("s", "are", "them") };
             Err(refuse(format!(
-                "{}: {n} accepted write{s} {is} only in the write log: the writer of the store ended (a crash or a kill) before its next commit, and only the next writer applies the log. A backup now would miss {them}. Open the store for writing once (start the server on it: it applies the log at its start), then back it up, or back it up while the server runs. Nothing was copied",
+                "{}: {n} accepted write{s} {is} only in the write log: the writer of the store ended (a crash or a kill) before its next commit, and only the next writer applies the log. A backup now would miss {them}. Open the store for writing once (start the server on it: it applies the log at its start; a server with --tenants-dir opens a tenant at its first request, so send one request for that tenant), then back it up, or back it up while the server runs. Nothing was copied",
                 from.display()
             )))
         }

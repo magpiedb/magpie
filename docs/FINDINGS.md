@@ -8456,3 +8456,25 @@ Every lost try before was `send failed (BrokenPipe)` or `send failed (Connection
 **The suites.** `tests/early_answer.rs` on the code before the fix: 2 failed, 2 passed (`before-b9b2ef21.txt`); after: all passed (`after.txt`). The server suite and `cargo check --workspace --all-targets` pass with this change (the commands of `docs/agents/commands.md`).
 
 **Limits.** One Mac, loopback. A client with no key can now hold a connection until `--body-timeout` (60 s) after its head while it sends up to `--max-body-bytes`, as a client with a key could already; before it could already hold one by sending a request within each `--header-timeout`. A stop does not wait for such a read: it ends at the stop and the connection closes (`a_stop_does_not_wait_for_a_refused_body_that_stalled`; before that fix, one client with no key that stopped sending a refused body held a SIGINT for the whole `--body-timeout`, 60 s, past Kubernetes' 30 s). A body over the limit, slower than `--body-timeout`, or after `Expect: 100-continue` with no read, is not read: such a client can still get a reset (curl asks `Expect: 100-continue` for a body over 1 KiB and got its answer before too). The `Drain`s of D341 and D367 stay; this read only follows them, within its own bounds. Tested over plain HTTP; TLS goes through the same `serve::http`, not tested here.
+
+## F127. The backup of a running store (ANU-114): what the tests prove, the two defects that the review found, and its limits
+
+**In plain words.** `magpie-server backup` copies the last commit of a store while the server takes writes (D425 to D431). The tests below prove the copy; the review of the feature found two defects on a normal path, and both are fixed with a test seen failing first (D431). Its speed was not measured.
+
+**What the tests prove** (`crates/core/tests/backup.rs`, 11 tests, two of them the child halves of crash tests; `crates/server/tests/backup.rs`, 8 tests; macOS, one machine): a backup while another thread writes and commits holds exactly one commit, with every answer of the store for it; a merge that deletes the files during the copy does not change it; a crash after each step of the copy leaves the store as it was and a copy that every open refuses, or a whole one; a full disk (an APFS disk image) refuses before the first byte or deletes the half copy; after a purge the copy holds none of the purged bytes; a backup through the binary while a client sends OTLP answers as the live server did at the commit; SIGKILL at 10 moments of a backup leaves no copy that opens. Planted bugs: 10 of 10 caught (`results/anu114-backup/planted-bugs.txt`, made by `plant.py`; P6 was missed at first, a test was added, then it was caught).
+
+**Defects found by the review, and fixed** (the reviewer's cases and numbers: `results/anu114-backup/review-cases.txt`).
+
+| case (run by the reviewer) | before | after (test) |
+|---|---|---|
+| server: 9 spans committed, 15 more sent, `kill -9`; backup with no server running | exit 0, the copy holds 9 spans; after a restart the store holds 24 | refused, exit 1, nothing made (`a_backup_after_a_killed_writer_does_not_miss_accepted_writes`, core) |
+| a store of more files than the soft limit of open files (`ulimit -n 20`, 12 files) | exit 1, `Too many open files`, no copy | the command raises its soft limit to the hard one; soft limit 24 and more than 24 files: exit 0 (`a_backup_of_more_files_than_the_soft_limit_of_open_files`, server) |
+
+Two more changes of the same review (D431): `--min-free-mb` keeps the store's own reserve (the docs said so; the code took the default), and `--tenant` into the tenants folder is refused (the copy was a new tenant of the server). Each new test failed on the code before the fix (the four failures: in the core test the backup answered `Ok` where a refusal was due, `unwrap_err` panicked; `unknown flag --min-free-mb`; `Too many open files (os error 24)`; exit 0 with the copy made inside the tenants folder).
+
+**Limits** (Linear ANU-81; none can lose an accepted write or damage the store):
+- After a crash, a server with `--tenants-dir` opens a tenant's store at the first request for it: until then a backup of that tenant is refused (the advice says to send one request). Found by the re-check of the fix, run on macOS (`review-cases.txt`).
+- The check of a crash reads the log and, only if it holds records after the commit, asks the writer lock for a moment. A server that stops cleanly in those microseconds gives a false refusal (a second run works); a server that starts in them is refused once as a second writer. Read, not run.
+- Only the open of the files names the limit of open files; a limit just above the file count fails later in the copy with a plain error. Not run.
+- An empty target folder may hold names that start with a dot: a `.managed.json` there fails the backup. A store with `wal/DAMAGED` is copied with no warning. A backup that just fits on the volume of the store leaves little more than the reserve, so a merge soon after can meet it.
+- macOS only for every run above; nothing was run on Linux. The speed of a backup was not measured.

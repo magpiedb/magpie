@@ -48,7 +48,7 @@ magpie-server backup --dir ./store --to "./backups/$(date -u +%Y-%m-%dT%H%M%SZ)"
 
 The JSON on stdout has `walSeq` (the last write in the copy), `spans`, `traces`, `files`, `bytes`, `seconds`, `from` and `to`. Exit code 0: the copy is whole. 1: there is no copy. 2: a wrong flag.
 
-If the server was killed (a crash, `kill -9`) with writes that it had accepted but not committed, those writes are only in its write log. A backup with no server running then copies nothing and ends with exit code 1: `1 accepted write is only in the write log`. Start the server on the store once (it applies the log when it starts), then make the backup.
+If the server was killed (a crash, `kill -9`) with writes that it had accepted but not committed, those writes are only in its write log. A backup with no server running then copies nothing and ends with exit code 1: `1 accepted write is only in the write log`. Start the server on the store once (it applies the log when it starts), then make the backup. With `--tenants-dir`, the server opens a tenant's store only at the first request for that tenant: after the restart, send one request for that tenant (for example a count as that tenant), then make the backup.
 
 The copy holds every write that the store had committed when the backup started, and nothing after. The server commits 0.5 s after a write, so a write accepted just before the backup can be missing from it. A trace that was deleted or purged before that commit is not in the copy.
 

@@ -1,0 +1,8 @@
+ANU-114 (backup of a running store): the cases that the review ran, 2026-12-11, macOS (the reviewing model, Claude Fable 5.2, on the branch before the fix; its raw logs were not kept). The numbers of F127 that come from the review are these.
+
+1. Server up, 9 spans committed, then 15 more spans sent, then kill -9. `magpie-server backup` with no server running: "spans":9, exit 0. After a restart the store had 24. The 15 spans were in wal/00000000000000000004.log; the backup never copies the log.
+2. `ulimit -n 20`, a store of 2 segments (12 files): "Too many open files (os error 24)", exit 1, no copy.
+3. The docs said the backup keeps "the space that the store keeps (--min-free-mb, 5% by default)"; the code always took the default reserve and never read the server's flag (read, not run).
+4. `--tenants-dir T --tenant a --to T/x` made a new tenant x in the live tenants folder (read).
+
+The re-check of the fix (Claude Fable 5.2, same day, macOS, on the binary of the fix): a tenants server that was killed and started again, 3 traces committed for acme, 5 more sent, kill -9, restart, `backup --tenants-dir T --to B1`: exit 1 "5 accepted writes are only in the write log"; after one /v1/count for acme, exit 0 with 8 spans. `ulimit -Sn 24` and 27 files: exit 0.
