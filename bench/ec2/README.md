@@ -73,7 +73,10 @@ bench/ec2/aws.sh fetch && bench/ec2/aws.sh down     # ALWAYS down, also after a 
   `perf record -F 499` (leaf functions by thread) and 60 s with DWARF call graphs (`-F 49`), and a `top -H`; the
   reports are made after the load has ended. The minutes of `perf record` are not quiet: read the commit times of
   those commits apart. `commit_parts` in the result of `magpie-scale run` says where each commit spent its time
-  (`testing::COMMIT_TIMES`).
+  (`testing::COMMIT_TIMES`). It finds the load by its process name (`pgrep -n '^magpie-scale-'`): by the command line it
+  found `/usr/bin/time -v` and every profile of F125 held 0 samples. Test: `bash bench/ec2/test-scale-perf.sh` (a fake
+  `perf`, no AWS). Count the samples of the first profile while the machine runs
+  (`results/anu89-aws-2026-12-11/perf_samples.py`).
 
 ## The fair race on EC2 (`fair.sh`, 2026-12-05)
 

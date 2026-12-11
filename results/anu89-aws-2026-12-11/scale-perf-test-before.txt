@@ -1,0 +1,8 @@
+# bench/ec2/test-scale-perf.sh on the watcher before the fix (PID picked by the command line), macOS, 2026-12-11
+bench/ec2/test-scale-perf.sh: line 42: 62561 Terminated: 15          ( cd "$T/load" && exec bash "$T/bin/timewrap" "$T/bin/magpie-scale-0123456789ab" run )
+ok   the fake load runs as a child of the wrapper (pid 62564)
+ok   perf was called
+FAIL perf got the PID of the load (62564), not of the wrapper (62561): got 62561 
+FAIL the notes name the PID of the load
+ok   the watcher ended after the load
+2 check(s) failed

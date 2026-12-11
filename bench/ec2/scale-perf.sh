@@ -7,11 +7,14 @@
 # load has ended (they cost CPU), niced. Output: /mnt/nvme/out/perf-<label>-<spans>*.
 set -uo pipefail
 label=$1 log=$2; shift 2
-O=/mnt/nvme/out
+O=${SCALE_PERF_OUT:-/mnt/nvme/out}  # another folder only for bench/ec2/test-scale-perf.sh
 note() { echo "$(date -u +%FT%TZ) $*" >> "$O/perf-$label.notes"; }
 command -v perf > /dev/null || dnf install -y -q perf || { note "no perf"; exit 2; }
 pid=""
-for i in $(seq 1 600); do pid=$(pgrep -f 'magpie-scale-[0-9a-f]+ run' | head -1); [ -n "$pid" ] && break; sleep 2; done
+# By the process name (the name of the binary), not the command line: `scale-ab.sh` starts the load under
+# `/usr/bin/time -v`, whose command line holds `magpie-scale-<sha> run` too, and it is the older process. Picked by
+# the command line, every profile of 2026-12-11 recorded `time` (0 samples). bench/ec2/test-scale-perf.sh
+for i in $(seq 1 600); do pid=$(pgrep -n '^magpie-scale-'); [ -n "$pid" ] && break; sleep 2; done
 [ -n "$pid" ] || { note "no load process"; exit 2; }
 note "load pid $pid; profiles at $*"
 done_at=()
