@@ -5,6 +5,9 @@
 //! 2. `Store::open(dir)`, as always.
 //! 3. `Prepared::attach(&store)`: the store's commit hook hands each commit point to the uploader thread.
 //! 4. After the store is closed: `Uploader::finish`, the last upload.
+//!
+//! At any time after 3: `Uploader::wait_uploaded` (or `Status::wait_uploaded`) waits until the store's current
+//! commit point, or a later one, is in a manifest in the bucket (docs/S3.md, "Wait until a commit is in the bucket").
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::File;
@@ -387,6 +390,101 @@ fn claimed(bucket: &Bucket, claim: &Manifest) -> Res<bool> {
     }
 }
 
+/// The answer of `Uploader::wait_uploaded`: the newest manifest of this writer in the bucket when the wait ended.
+/// It holds the commit point that was current at the call, or a later one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InBucket {
+    /// The number of the manifest.
+    pub manifest: u64,
+    /// The last write-log record that it holds.
+    pub wal_seq: u64,
+    /// The commit point that it was made from: 1 is the first point the store handed to the uploader (at
+    /// `attach`), and each later point (a commit, a merge, a purge) is one more. 0: the manifest that took the
+    /// store at the start. Counted in this process only: a number for the order of points, not a name of one.
+    pub point: u64,
+}
+
+/// Why `Uploader::wait_uploaded` returned with the commit point not in the bucket. The point is on the local disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotInBucket {
+    /// Another writer took the store. No later commit of this writer goes into the bucket.
+    Fenced(String),
+    /// The uploader has ended (`finish`, or the store was closed) before the point got into a manifest. The last
+    /// error of an upload, if there was one.
+    Stopped(Option<String>),
+    /// The time of the wait ran out. The uploader goes on trying. The last error of an upload, if there is one now
+    /// (the bucket is slow or away).
+    TimedOut(Option<String>),
+}
+
+impl std::fmt::Display for NotInBucket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let why = |e: &Option<String>| e.as_ref().map_or(String::new(), |e| format!(" The last upload failed: {e}"));
+        match self {
+            NotInBucket::Fenced(m) => write!(f, "the commit is not in the bucket: {m}"),
+            NotInBucket::Stopped(e) => write!(f, "the commit is not in the bucket: the uploader stopped before it was uploaded.{}", why(e)),
+            NotInBucket::TimedOut(e) => write!(f, "the commit is not in the bucket yet: the wait timed out.{}", why(e)),
+        }
+    }
+}
+
+impl std::error::Error for NotInBucket {}
+
+/// The commit points of the store and the newest one that is in the bucket: what `wait_uploaded` waits on.
+///
+/// A record number cannot say this (H5-D-NEW-1): a merge or a purge makes a new point with the record number of
+/// the point before it, and the uploader skips points (only the newest one waits). So each point the store hands
+/// over gets the next number here, and a manifest counts for the point it was made from.
+#[derive(Debug, Default)]
+pub(crate) struct Points {
+    state: Mutex<PointState>,
+    news: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct PointState {
+    /// The newest point the store handed over (0: none yet).
+    handed: u64,
+    /// The newest manifest of this writer that is in the bucket, and the point it was made from.
+    in_bucket: InBucket,
+    /// The uploader thread has ended.
+    ended: bool,
+}
+
+impl Points {
+    /// The store made a new commit point: its number.
+    fn handed_over(&self) -> u64 {
+        let mut s = self.state.lock().unwrap();
+        s.handed += 1;
+        s.handed
+    }
+
+    fn in_bucket(&self, now: InBucket) {
+        let mut s = self.state.lock().unwrap();
+        // A manifest whose answer was lost and that is found later is older than the newest one known: it never
+        // takes the point back.
+        let point = s.in_bucket.point.max(now.point);
+        s.in_bucket = InBucket { point, ..now };
+        self.news.notify_all();
+    }
+
+    /// The uploader thread has ended, or another reason to look again (a fence).
+    fn wake(&self, ended: bool) {
+        let mut s = self.state.lock().unwrap();
+        s.ended |= ended;
+        self.news.notify_all();
+    }
+}
+
+/// Sets "the uploader has ended" when the thread ends, also by a panic: no waiter waits for it in vain.
+struct Ended(Arc<Status>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0.points.wake(true);
+    }
+}
+
 /// What the uploader of a writer did so far. The server shows it (`GET /v1/storage`) and refuses writes when
 /// `fenced` is set.
 ///
@@ -424,6 +522,8 @@ pub struct Status {
     pub(crate) behind: Mutex<VecDeque<(u64, i64)>>,
     /// The requests of this writer's `Bucket` (each try counted).
     pub(crate) wire: Option<Arc<Wire>>,
+    /// The commit points and the newest one in the bucket (`wait_uploaded`).
+    pub(crate) points: Points,
 }
 
 /// The most entries of `Status::behind`.
@@ -434,11 +534,12 @@ impl Status {
         self.fenced.lock().unwrap().clone().filter(|_| !plant("fenced-accepts-writes"))
     }
 
-    /// The store made a commit with last write `seq`.
-    fn handed_over(&self, seq: u64) {
+    /// The store made a commit point with last write `seq`. Returns the number of the point (`InBucket::point`).
+    fn handed_over(&self, seq: u64) -> u64 {
+        let point = self.points.handed_over();
         self.local_wal_seq.fetch_max(seq, Relaxed);
         if seq <= self.wal_seq.load(Relaxed) {
-            return; // the same commit with other files (a merge): no write waits
+            return point; // the same commit with other files (a merge): no write waits
         }
         let mut b = self.behind.lock().unwrap();
         let full = b.len() >= BEHIND;
@@ -447,14 +548,62 @@ impl Status {
             Some(last) if full => last.0 = seq,
             _ => b.push_back((seq, now_ms())),
         }
+        point
     }
 
-    /// Manifest `n` with last write `seq` is in the bucket.
-    fn in_bucket(&self, n: u64, seq: u64) {
+    /// Manifest `n` with last write `seq`, made from commit point `point`, is in the bucket.
+    fn in_bucket(&self, n: u64, seq: u64, point: u64) {
         self.manifest.store(n, Relaxed);
         self.wal_seq.store(seq, Relaxed);
         self.confirmed.set_now();
         self.behind.lock().unwrap().retain(|(s, _)| *s > seq);
+        self.points.in_bucket(InBucket { manifest: n, wal_seq: seq, point });
+    }
+
+    fn fence(&self, why: String) {
+        *self.fenced.lock().unwrap() = Some(why);
+        self.points.wake(false);
+    }
+
+    /// Waits until the commit point of the store that is current now, or a later one, is in a manifest in the
+    /// bucket: the service answered for that manifest, or it was read back (a lost answer is not an upload, F88).
+    /// Returns that manifest (the newest one of this writer when the wait ends).
+    ///
+    /// "Current now": the newest point that the store has handed to the uploader. A commit hands its point over
+    /// before it returns, and so do `purge_deleted`, `delete_traces` and `close`, which commit: call this after
+    /// them. Writes that no commit holds yet are not waited for (commit first). A merge or a purge that changes
+    /// the files with no new write is a new point, and is waited for.
+    ///
+    /// Returns early with the reason when the point cannot get into the bucket any more: another writer took the
+    /// store (`Fenced`), or the uploader has ended (`Stopped`). An upload that fails is tried again by the
+    /// uploader and does not end the wait; at `timeout` the answer is `TimedOut`, with the last error.
+    ///
+    /// Blocks the thread: from async code, call it in `spawn_blocking`.
+    pub fn wait_uploaded(&self, timeout: Duration) -> Result<InBucket, NotInBucket> {
+        let deadline = Instant::now().checked_add(timeout); // None: no end
+        let mut s = self.points.state.lock().unwrap();
+        let point = s.handed;
+        loop {
+            if s.in_bucket.point >= point {
+                return Ok(s.in_bucket);
+            }
+            if let Some(why) = self.fenced() {
+                return Err(NotInBucket::Fenced(why));
+            }
+            if s.ended {
+                return Err(NotInBucket::Stopped(self.last_error.lock().unwrap().clone()));
+            }
+            s = match deadline {
+                None => self.points.news.wait(s).unwrap(),
+                Some(end) => {
+                    let left = end.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(NotInBucket::TimedOut(self.last_error.lock().unwrap().clone()));
+                    }
+                    self.points.news.wait_timeout(s, left).unwrap().0
+                }
+            };
+        }
     }
 
     /// How long the oldest commit that is not in the bucket has waited (ms). None: the bucket has every commit.
@@ -477,9 +626,9 @@ impl Status {
     }
 }
 
-/// A commit point and those of its files that are not in the bucket yet, opened in the hook: a merge may delete a
-/// file right after, but an open file stays readable (on Unix).
-type Opened = (CommitPoint, Vec<(String, File)>);
+/// A commit point, those of its files that are not in the bucket yet, opened in the hook (a merge may delete a
+/// file right after, but an open file stays readable on Unix), and the number of the point (`InBucket::point`).
+type Opened = (CommitPoint, Vec<(String, File)>, u64);
 
 /// The files in the bucket that the newest manifest names: what the hook need not open again.
 type Uploaded = Arc<Mutex<HashMap<String, FileAt>>>;
@@ -543,6 +692,13 @@ impl Uploader {
         self.status.clone()
     }
 
+    /// Waits until the commit point of the store that is current now, or a later one, is in a manifest in the
+    /// bucket, or returns why not: `Status::wait_uploaded`. A waiter on another thread (also while `finish` runs)
+    /// calls it on `status()`.
+    pub fn wait_uploaded(&self, timeout: Duration) -> Result<InBucket, NotInBucket> {
+        self.status.wait_uploaded(timeout)
+    }
+
     /// Call after the store is closed: uploads its last commit and ends the thread. An error: the last commit is
     /// not in the bucket (it is on the local disk).
     pub fn finish(self) -> Res<()> {
@@ -573,19 +729,20 @@ impl Prepared {
         let (dir, known, feed, told) = (self.dir.clone(), uploaded.clone(), Feed(waiting.clone()), status.clone());
         store.on_commit(move |cp| {
             // Short: open what is new, hand it over. A file that does not open is missing from the list, and the
-            // uploader then skips the point (the next point comes with the next commit).
+            // uploader then skips the point (the next point comes with the next commit). The number of the point
+            // first: a point that is not handed over is still the one a waiter after this commit waits for.
+            let point = told.handed_over(cp.wal_seq);
             let Ok(all) = names(cp) else { return };
             let new: Vec<String> = {
                 let known = known.lock().unwrap();
                 all.into_iter().filter(|n| !known.contains_key(n)).collect()
             };
             let opened = new.into_iter().filter_map(|n| Some((File::open(dir.join(&n)).ok()?, n))).map(|(f, n)| (n, f)).collect();
-            told.handed_over(cp.wal_seq);
-            feed.0.put((cp.clone(), opened));
+            feed.0.put((cp.clone(), opened, point));
         })?;
-        let mut up = Up { bucket: self.bucket, dir: self.dir, opts: self.opts, id: self.id, epoch: self.epoch, last: self.last, note: self.note, uploaded, status: status.clone(), gc_files: HashMap::new() };
+        let mut up = Up { bucket: self.bucket, dir: self.dir, opts: self.opts, id: self.id, epoch: self.epoch, last: self.last, last_point: 0, unsure: None, note: self.note, uploaded, status: status.clone(), gc_files: HashMap::new() };
         match &up.last {
-            Some(m) => status.in_bucket(m.n, m.wal_seq),
+            Some(m) => status.in_bucket(m.n, m.wal_seq, 0),
             None => {
                 // The hook has run once already, with the store's current commit.
                 let first = waiting.take(Duration::from_secs(60)).ok().flatten().ok_or("the store gave no commit point")?;
@@ -597,7 +754,11 @@ impl Prepared {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
-        let thread = std::thread::Builder::new().name("magpie-s3-upload".into()).spawn(move || up.run(&waiting, stopping))?;
+        let ended = Ended(status.clone());
+        let thread = std::thread::Builder::new().name("magpie-s3-upload".into()).spawn(move || {
+            let _ended = ended;
+            up.run(&waiting, stopping)
+        })?;
         Ok(Uploader { status, stop, thread, _lock: self._lock })
     }
 }
@@ -623,6 +784,11 @@ struct Up {
     epoch: u64,
     /// The newest manifest, made by this writer.
     last: Option<Manifest>,
+    /// The commit point that `last` was made from (0: the manifest of the start).
+    last_point: u64,
+    /// The last manifest sent with no answer (an error: it may be in the bucket all the same), and its point. At
+    /// most one manifest of this writer is unknown to it (`put`).
+    unsure: Option<(Manifest, u64)>,
     note: Note,
     uploaded: Uploaded,
     status: Arc<Status>,
@@ -669,7 +835,7 @@ impl Up {
                 }
                 Err(Stop::Fenced(m)) => {
                     eprintln!("magpie-server: {m}");
-                    *self.status.fenced.lock().unwrap() = Some(m);
+                    self.status.fence(m);
                     break;
                 }
                 Err(Stop::Failed(e)) => {
@@ -690,7 +856,7 @@ impl Up {
     }
 
     /// Uploads the files of a commit point that are not in the bucket, then its manifest.
-    fn upload(&mut self, (cp, opened): &Opened) -> Result<(), Stop> {
+    fn upload(&mut self, (cp, opened, point): &Opened) -> Result<(), Stop> {
         let need = names(cp)?;
         let known = self.uploaded.lock().unwrap().clone();
         let mut files = BTreeMap::new();
@@ -722,18 +888,18 @@ impl Up {
         };
         let (count, bytes) = (todo.len() as u64, todo.iter().map(|(_, at)| at.size).sum::<u64>());
         // The files first: a manifest must never name an object that is not there.
-        let stored = if !plant("manifest-first") {
+        let (stored, point) = if !plant("manifest-first") {
             self.put_files(todo)?;
-            self.put(m)?
+            self.put(m, *point)?
         } else {
-            let stored = self.put(m)?;
+            let stored = self.put(m, *point)?;
             self.put_files(todo)?;
             stored
         };
         self.status.uploads.fetch_add(1, Relaxed);
         self.status.files.fetch_add(count, Relaxed);
         self.status.bytes.fetch_add(bytes, Relaxed);
-        self.done(stored);
+        self.done(stored, point);
         Ok(())
     }
 
@@ -775,10 +941,20 @@ impl Up {
     /// At most one manifest of this writer can be unknown to it: every try is for the number after the newest
     /// known one, and a number is known as soon as its answer or its content was read. So one step to the next
     /// number is enough; a second one means that another writer is at work, and the next read says so.
-    fn put(&mut self, mut m: Manifest) -> Result<Manifest, Stop> {
+    ///
+    /// `point`: the commit point `m` is made from. A stored manifest counts for the point of the manifest it is
+    /// the same publication as: `m`, the last one sent with no answer (`unsure`), or `last` (a renewal). One that is
+    /// none of them counts for no new point (`last_point`): a waiter then waits for the next manifest, never less.
+    fn put(&mut self, mut m: Manifest, point: u64) -> Result<(Manifest, u64), Stop> {
         for _ in 0..3 {
-            if self.bucket.put_manifest(&m)? {
-                return Ok(m);
+            match self.bucket.put_manifest(&m) {
+                Ok(true) => return Ok((m, point)),
+                Ok(false) => {}
+                Err(e) => {
+                    // No answer: the service may have made it all the same (S01). Kept to know it when it is found.
+                    self.unsure = Some((m, point));
+                    return Err(e.into());
+                }
             }
             // The number is taken. No object under it (a "conflict" answer with nothing made): an upload that
             // failed, tried again later.
@@ -796,14 +972,18 @@ impl Up {
             if stored.same_publication(&m) || plant("own-id-is-enough") {
                 // Our own request, sent twice: the first answer was lost. (The planted bug: any manifest of
                 // this writer counts as this upload.)
-                return Ok(if plant("own-id-is-enough") { m } else { stored });
+                return Ok((if plant("own-id-is-enough") { m } else { stored }, point));
             }
             // An earlier manifest of this writer whose answer was lost. It is what the bucket holds: note it,
-            // then this one under the next number.
+            // then this one under the next number. It counts for ITS point, never for `point` (H5-D-NEW-2).
             let renewal = self.last.as_ref().is_some_and(|last| last.same_publication(&stored));
             (if renewal { &self.status.renewals } else { &self.status.uploads }).fetch_add(1, Relaxed);
+            let its_point = match &self.unsure {
+                Some((sent, p)) if !renewal && sent.same_publication(&stored) => *p,
+                _ => self.last_point,
+            };
             m.n = stored.n + 1;
-            self.done(stored);
+            self.done(stored, its_point);
         }
         Err(format!("manifest {}: three numbers in a row were taken by manifests of this writer that it does not know", m.n).into())
     }
@@ -815,16 +995,18 @@ impl Up {
             return Ok(());
         }
         let m = Manifest { n: last.n + 1, made_at_ms: now_ms(), ..last.clone() };
-        let stored = self.put(m)?;
+        let (stored, point) = self.put(m, self.last_point)?;
         self.status.renewals.fetch_add(1, Relaxed);
-        self.done(stored);
+        self.done(stored, point);
         Ok(())
     }
 
     /// `m` is in the bucket (the service said so, or it was read back), and it is this writer's newest manifest.
-    fn done(&mut self, m: Manifest) {
+    /// It was made from commit point `point` (`put`). The only place that tells a waiter (`wait_uploaded`).
+    fn done(&mut self, m: Manifest, point: u64) {
         *self.uploaded.lock().unwrap() = m.files.clone().into_iter().collect();
-        self.status.in_bucket(m.n, m.wal_seq);
+        self.status.in_bucket(m.n, m.wal_seq, point);
+        (self.last_point, self.unsure) = (point, None);
         self.note.manifest = Some(m.n);
         // For people and for the check at the next start. Not needed for safety: no drive flush.
         if let Err(e) = write_note(&self.dir, &self.note, false) {
@@ -868,5 +1050,68 @@ impl Up {
         self.status.gc_deleted_manifests.fetch_add(old_manifests.len() as u64, Relaxed);
         self.status.gc_deleted_files.fetch_add(old_files.len() as u64, Relaxed);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn handed(st: &Status) -> u64 {
+        st.handed_over(st.local_wal_seq.load(Relaxed))
+    }
+
+    /// The rules of `wait_uploaded` without a bucket: this point or a later one, a manifest of an older point never
+    /// answers, a lost-and-found older manifest never takes the point back, and the reasons why not.
+    #[test]
+    fn a_wait_is_answered_by_this_point_or_a_later_one_and_says_why_not() {
+        let short = Duration::from_millis(20);
+        let st = Arc::new(Status::default());
+        // Nothing handed over yet: the manifest of the start answers at once.
+        st.in_bucket(4, 10, 0);
+        assert_eq!(st.wait_uploaded(short), Ok(InBucket { manifest: 4, wal_seq: 10, point: 0 }));
+        // Points 1 and 2; a wait now is for point 2.
+        handed(&st);
+        let p2 = handed(&st);
+        assert_eq!(p2, 2);
+        assert_eq!(st.wait_uploaded(short), Err(NotInBucket::TimedOut(None)));
+        // A waiter on another thread; the manifest of point 1 does not answer it, the one of point 3 does.
+        let waiter = { let st = st.clone(); std::thread::spawn(move || st.wait_uploaded(Duration::from_secs(60))) };
+        st.in_bucket(5, 11, 1);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!waiter.is_finished(), "a manifest of point 1 answered a wait for point 2");
+        handed(&st);
+        st.in_bucket(6, 11, 3);
+        assert_eq!(waiter.join().unwrap(), Ok(InBucket { manifest: 6, wal_seq: 11, point: 3 }));
+        // An older manifest found later (its answer was lost) is the newest manifest now, but keeps the point.
+        st.in_bucket(7, 11, 2);
+        assert_eq!(st.wait_uploaded(short), Ok(InBucket { manifest: 7, wal_seq: 11, point: 3 }));
+        // The last error goes with a wait that times out.
+        handed(&st);
+        *st.last_error.lock().unwrap() = Some("S3 request failed (PUT manifest): 503".into());
+        assert_eq!(st.wait_uploaded(short), Err(NotInBucket::TimedOut(Some("S3 request failed (PUT manifest): 503".into()))));
+        // Fenced: a waiter returns at once with the reason.
+        let waiter = { let st = st.clone(); std::thread::spawn(move || st.wait_uploaded(Duration::from_secs(60))) };
+        std::thread::sleep(Duration::from_millis(50));
+        st.fence("fenced: another writer took it".into());
+        assert_eq!(waiter.join().unwrap(), Err(NotInBucket::Fenced("fenced: another writer took it".into())));
+    }
+
+    #[test]
+    fn a_wait_returns_when_the_uploader_ends() {
+        let st = Arc::new(Status::default());
+        handed(&st);
+        let waiter = { let st = st.clone(); std::thread::spawn(move || st.wait_uploaded(Duration::from_secs(60))) };
+        std::thread::sleep(Duration::from_millis(50));
+        *st.last_error.lock().unwrap() = Some("the last upload failed".into());
+        let t = Instant::now();
+        drop(Ended(st.clone()));
+        assert_eq!(waiter.join().unwrap(), Err(NotInBucket::Stopped(Some("the last upload failed".into()))));
+        assert!(t.elapsed() < Duration::from_secs(10));
+        // A wait after the end: at once.
+        assert_eq!(st.wait_uploaded(Duration::from_secs(60)), Err(NotInBucket::Stopped(Some("the last upload failed".into()))));
+        // A wait with no end of time (`Duration::MAX`) does not overflow.
+        st.in_bucket(2, 1, 1);
+        assert_eq!(st.wait_uploaded(Duration::MAX).map(|ib| ib.point), Ok(1));
     }
 }

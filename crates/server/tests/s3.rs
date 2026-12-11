@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use magpie_s3::Bucket;
+use magpie_s3::{Bucket, InBucket, NotInBucket};
 use magpie_s3_fault::{Fault, Proxy, Rule, RuleId};
 use serde_json::{json, Value};
 
@@ -2368,6 +2368,282 @@ fn a_big_file_goes_up_in_parts(env: &Env) -> Res<Value> {
     Ok(json!({"textMb": mb, "spans": spans, "filesAbove10MiB": big.len(), "largestFileBytes": big.iter().map(|at| at.size).max(), "storeBytes": m.bytes(), "writerRequests": wire}))
 }
 
+// H5 (ANU-126): `Uploader::wait_uploaded`, "is my commit (my delete, my purge, my import) in the bucket?". It
+// returns when the commit point that was current at the call, or a later one, is in a manifest in the bucket, or
+// with the reason why not.
+
+type Waiter = std::thread::JoinHandle<Result<InBucket, NotInBucket>>;
+
+/// A wait on another thread, as a second caller of the writer makes it.
+fn waiter(status: &Arc<magpie_s3::Status>, secs: u64) -> Waiter {
+    let (st, t) = (status.clone(), Duration::from_secs(secs * scale()));
+    std::thread::spawn(move || st.wait_uploaded(t))
+}
+
+fn joined(h: Waiter, what: &str) -> Res<InBucket> {
+    h.join().map_err(|_| format!("{what}: the waiter panicked"))?.map_err(|e| format!("{what}: {e}"))
+}
+
+/// The manifest of the answer of a wait, read by the test itself (not through the proxy, not by the writer): it
+/// is in the bucket and holds the write that the answer names.
+fn readable(direct: &Bucket, ib: &InBucket) -> Res<magpie_s3::Manifest> {
+    let m = direct.manifest(ib.manifest).map_err(|e| format!("the wait answered with manifest {}, and the bucket does not give it: {e}", ib.manifest))?;
+    ensure!(m.wal_seq == ib.wal_seq, "the wait answered with manifest {} and write {}; that manifest holds write {}", ib.manifest, ib.wal_seq, m.wal_seq);
+    Ok(m)
+}
+
+/// The segments of a `meta.json` that hold deleted documents (their bytes are still in the files).
+fn with_deleted(meta: &str) -> Res<usize> {
+    let m: Value = serde_json::from_str(meta).map_err(s)?;
+    let segments = m["segments"].as_array().ok_or("a meta.json with no list of segments")?;
+    Ok(segments.iter().filter(|seg| seg["deletes"]["num_deleted_docs"].as_u64().unwrap_or(0) > 0).count())
+}
+
+/// A wait returns only when the manifest is in the bucket. The bucket is held (each manifest PUT waits in the
+/// proxy, not passed on yet): a short wait times out, a long one waits. When the proxy lets the manifest go, the
+/// wait returns, and at that moment two readers that are not the writer have the commit: the test's own look at
+/// the bucket, and a read-only server (another process) that starts then.
+fn a_wait_returns_when_the_bucket_has_the_commit(env: &Env) -> Res<Value> {
+    let p = "wait-held";
+    let proxy = env.proxy()?;
+    let direct = env.bucket(p)?;
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p, &env.dir(p), quick())?;
+    let first = w.commit()?;
+    let ib = w.up.wait_uploaded(Duration::from_secs(60 * scale())).map_err(s)?;
+    ensure!(ib.wal_seq == first && readable(&direct, &ib)?.wal_seq == first, "the first wait: {ib:?}");
+    let held = proxy.add(Rule::on("PUT", MANIFEST, Fault::Delay(Duration::from_secs(600))));
+    let a = w.commit()?;
+    let (t, most) = (Instant::now(), Duration::from_millis(1500 * scale()));
+    let short = w.up.wait_uploaded(most);
+    ensure!(matches!(short, Err(NotInBucket::TimedOut(_))) && t.elapsed() >= most, "a wait of {most:?} while the manifest of write {a} is held: {short:?} after {:?}", t.elapsed());
+    ensure!(proxy.fired(held) >= 1, "no manifest was held: the test tested nothing");
+    ensure!(in_bucket(&direct)?.0 < a, "write {a} is in the bucket while its manifest is held");
+    let h = waiter(&w.status, 120);
+    pause(500);
+    ensure!(!h.is_finished(), "a wait returned while the manifest of write {a} was held: {:?}", h.join());
+    proxy.remove(held);
+    let ib = joined(h, "the wait after the bucket came back")?;
+    // At once: the test's own look (no proxy), and a read-only server that starts now.
+    let m = readable(&direct, &ib)?;
+    ensure!(ib.wal_seq == a && m.wal_seq == a, "the wait answered with write {}; the commit was write {a}", ib.wal_seq);
+    let r = Srv::reader(env, "wait-held-r", p, &env.dir("wait-held-cache"), &[])?;
+    let (shown, count) = (r.storage()?["manifest"].as_u64().unwrap_or(0), count_of(&r, json!({}))?);
+    ensure!(shown >= ib.manifest && count == a, "a read-only server that started after the wait shows manifest {shown} with {count} traces; the wait said manifest {} with write {a}", ib.manifest);
+    drop(r);
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    Ok(json!({"timedOutWhileHeld": 1, "answer": ib.manifest, "readerShows": shown}))
+}
+
+/// A purge makes a commit point with NO new write: its record number is the one of the delete before it. A wait
+/// after the purge must wait for the manifest of the purge, whose files hold no deleted document, and not take the
+/// manifest of the delete (which has the same record number) for it. The manifests are held while the purge runs,
+/// so the manifest of the delete is the newest one in the bucket when the wait begins.
+fn a_wait_after_a_purge_waits_for_the_purge(env: &Env) -> Res<Value> {
+    let p = "wait-purge";
+    let proxy = env.proxy()?;
+    let direct = env.bucket(p)?;
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p, &env.dir(p), quick())?;
+    // Five segments (fewer than a merge of the merge rule needs), two traces each: a segment whose only document
+    // is deleted goes whole at the commit, with nothing to purge.
+    for _ in 0..5 {
+        w.write()?;
+        w.commit()?;
+    }
+    // A delete for privacy: a commit of its own.
+    w.store.delete_traces(&magpiedb::DeleteTraces::TraceIds(vec!["lib-3".into()])).map_err(s)?;
+    w.writes += 1; // the delete is a record of the log
+    let d = w.writes;
+    w.uploaded(d)?;
+    let (_, before) = in_bucket(&direct)?;
+    let dead = with_deleted(&direct.manifest(before).map_err(s)?.spans_meta)?;
+    ensure!(dead >= 1, "manifest {before} of the delete names no segment with a deleted span: the test tests nothing");
+    let held = proxy.add(Rule::on("PUT", MANIFEST, Fault::Delay(Duration::from_secs(600))));
+    let report = w.store.purge_deleted().map_err(s)?;
+    ensure!(report.docs_removed >= 1 && report.segments_with_deleted == 0, "the purge: {report:?}");
+    ensure!(w.status.json()["localWalSeq"] == json!(d), "the purge made a new record: {}", w.status.json()["localWalSeq"]);
+    let h = waiter(&w.status, 120);
+    pause(500);
+    ensure!(!h.is_finished(), "the wait after the purge returned while the manifest of the purge was held (manifest {before} of the delete, with write {d} too, has {dead} segments with deleted spans): {:?}", h.join());
+    proxy.remove(held);
+    let ib = joined(h, "the wait after the purge")?;
+    let m = readable(&direct, &ib)?;
+    let left = with_deleted(&m.spans_meta)?;
+    ensure!(ib.wal_seq == d && ib.manifest > before && left == 0, "the wait after the purge answered with manifest {} (write {}), which names {left} segments with deleted spans; the purge left none", ib.manifest, ib.wal_seq);
+    let r = Srv::reader(env, "wait-purge-r", p, &env.dir("wait-purge-cache"), &[])?;
+    ensure!(count_of(&r, json!({"traceId": "lib-3"}))? == 0 && count_of(&r, json!({}))? == 9, "a read-only server after the wait: {}", r.storage()?);
+    drop(r);
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    Ok(json!({"deleteManifest": before, "segmentsWithDeletedSpans": dead, "purgeManifest": ib.manifest}))
+}
+
+/// A writer that another writer took the store from: the wait returns at once with the reason, and so does every
+/// wait after it.
+fn a_fenced_writer_says_why_it_cannot_wait(env: &Env) -> Res<Value> {
+    let p = "wait-fenced";
+    let direct = env.bucket(p)?;
+    let mut w = Lib::start(env, env.endpoint.as_deref(), p, &env.dir("wait-fenced-1"), quick())?;
+    let a = w.commit()?;
+    ensure!(w.up.wait_uploaded(Duration::from_secs(60 * scale())).map_err(s)?.wal_seq == a, "the first wait");
+    // A second writer takes the store (as `--s3-take-over` does).
+    let other = magpie_s3::prepare(&direct, &env.dir("wait-fenced-2"), magpie_s3::WriterOptions { take_over: true, ..quick() }).map_err(s)?;
+    let b = w.commit()?;
+    let r = w.up.wait_uploaded(Duration::from_secs(60 * scale()));
+    let Err(NotInBucket::Fenced(why)) = &r else { return Err(format!("the wait of a writer whose store another writer took: {r:?}")) };
+    ensure!(why.contains("fenced: another writer (epoch") && why.contains("accepts no more writes"), "the reason: {why}");
+    let t = Instant::now();
+    let again = w.up.wait_uploaded(Duration::from_secs(60 * scale()));
+    ensure!(matches!(again, Err(NotInBucket::Fenced(_))) && t.elapsed() < Duration::from_secs(1), "a second wait: {again:?} after {:?}", t.elapsed());
+    ensure!(in_bucket(&direct)?.0 < b, "a write of the fenced writer is in the bucket");
+    drop(other);
+    w.store.close().map_err(s)?;
+    ensure!(w.up.finish().is_err(), "the stop of a fenced writer said that its last commit is in the bucket");
+    Ok(json!({"fenced": 1}))
+}
+
+/// The F88 rule for a wait (S01). The answer to the manifest with commit A is lost (the service made it): a wait
+/// after A does not return Ok while the writer has no answer and no read-back, though manifest n is in the bucket.
+/// Then commit B: its manifest finds number n taken by A. The writer then holds manifest n for its own, but that
+/// manifest holds A, not B: a wait after B must not return with it, only with the manifest of B after it.
+fn a_lost_answer_is_not_in_the_bucket_for_a_wait(env: &Env) -> Res<Value> {
+    let p = "wait-lost";
+    let proxy = env.proxy()?;
+    let direct = env.bucket(p)?;
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p, &env.dir(p), quick())?;
+    let first = w.commit()?;
+    w.uploaded(first)?;
+    let (a, b) = (first + 1, first + 2);
+    let lost = proxy.add(Rule::on("PUT", MANIFEST, Fault::Lose).body_has(&seq(a)).times(1));
+    proxy.add(Rule::on("PUT", MANIFEST, Fault::Cut).body_lacks(&seq(b)));
+    proxy.add(Rule::on("PUT", MANIFEST, Fault::Cut).body_has(&seq(b)).skip(1));
+    ensure!(w.commit()? == a, "the test counts its writes wrong");
+    fired(&proxy, lost, "the manifest with commit A, whose answer is lost")?;
+    let (stored, n) = in_bucket(&direct)?;
+    ensure!(stored == a, "the manifest with commit A is not in the bucket");
+    let most = Duration::from_millis(1500 * scale());
+    let r = w.up.wait_uploaded(most);
+    ensure!(matches!(&r, Err(NotInBucket::TimedOut(Some(_)))), "a wait after commit A, whose manifest {n} is in the bucket with no answer: {r:?}");
+    ensure!(w.commit()? == b, "the test counts its writes wrong");
+    let h = waiter(&w.status, 120);
+    wait_for("the writer to find out what manifest n holds", 60, || Ok(w.manifest() >= n))?;
+    pause(500);
+    ensure!(!h.is_finished(), "the wait after commit B returned when the writer found manifest {n}, which holds commit A: {:?}", h.join());
+    ensure!(manifest_puts(&proxy, b, |s| s.passed_on) == 1, "the test needs exactly one manifest with commit B at the service");
+    // The network is whole again: B goes into the next manifest, and only that one answers the wait.
+    proxy.clear();
+    let ib = joined(h, "the wait after commit B")?;
+    ensure!(ib.wal_seq == b && ib.manifest > n && readable(&direct, &ib)?.wal_seq == b, "the wait after commit B answered with {ib:?}; manifest {n} holds commit A");
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    Ok(json!({"manifestOfTheLostAnswer": n, "answer": ib.manifest}))
+}
+
+/// The uploader skips a point: only the newest one waits, and a newer commit takes its place. A wait after the
+/// skipped point is answered by the manifest of the next one, never by a manifest that was made before the call,
+/// and never waits for the skipped point itself (no manifest is ever made of it).
+fn a_wait_after_a_skipped_point_is_answered_by_the_next_one(env: &Env) -> Res<Value> {
+    let p = "wait-skip";
+    let proxy = env.proxy()?;
+    let direct = env.bucket(p)?;
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p, &env.dir(p), quick())?;
+    let c0 = w.commit()?;
+    w.uploaded(c0)?;
+    let before = w.manifest();
+    // The uploader is held in the upload of commit c1: its files wait in the proxy.
+    let slow = proxy.add(Rule::on("PUT", "/seg/", Fault::Delay(Duration::from_secs(600))));
+    let c1 = w.commit()?;
+    wait_for("the uploader to be in the upload of commit c1", 60, || Ok(proxy.fired(slow) >= 1))?;
+    let c2 = w.commit()?; // waits for the uploader
+    let h = waiter(&w.status, 120);
+    pause(200);
+    let c3 = w.commit()?; // takes the place of c2: c2 is never uploaded
+    ensure!(!h.is_finished(), "a wait after commit {c2} returned while the uploader was held: {:?}", h.join());
+    proxy.remove(slow);
+    let ib = joined(h, &format!("the wait after commit {c2}, which the uploader skips"))?;
+    readable(&direct, &ib)?;
+    ensure!(ib.manifest > before && ib.wal_seq == c3, "the wait after commit {c2} answered with {ib:?}; manifest {before} (write {c0}) was the newest at the call, commit {c3} took the place of {c2}");
+    let mut seqs = BTreeSet::new();
+    for (k, _) in direct.manifests().map_err(s)? {
+        seqs.insert(direct.manifest(k).map_err(s)?.wal_seq);
+    }
+    ensure!(seqs.contains(&c1) && !seqs.contains(&c2), "the test needs a manifest of commit {c1} and none of commit {c2}: the manifests hold writes {seqs:?}");
+    w.store.close().map_err(s)?;
+    w.up.finish().map_err(s)?;
+    Ok(json!({"skipped": c2, "answeredBy": ib.manifest}))
+}
+
+/// Many waits at once, each after its own commit, while every manifest is held; then waits during a stop: one after
+/// the close of the store (its last commit), one while `finish` runs, one after it. Each returns with a manifest
+/// that the bucket gives and that holds its commit. A stop whose last upload cannot go: a wait returns with the
+/// reason when the uploader ends, not at the end of its time.
+fn many_waits_and_waits_during_a_stop(env: &Env) -> Res<Value> {
+    let p = "wait-many";
+    let proxy = env.proxy()?;
+    let direct = env.bucket(p)?;
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p, &env.dir(p), quick())?;
+    let c0 = w.commit()?;
+    w.uploaded(c0)?;
+    let held = proxy.add(Rule::on("PUT", MANIFEST, Fault::Delay(Duration::from_secs(600))));
+    let mut waits = Vec::new();
+    for _ in 0..8 {
+        let c = w.commit()?;
+        for _ in 0..4 {
+            waits.push((c, waiter(&w.status, 120)));
+        }
+    }
+    pause(500);
+    ensure!(waits.iter().all(|(_, h)| !h.is_finished()), "a wait returned while every manifest was held");
+    // One more write that no commit holds: the close of the store commits it.
+    let last = w.write()?;
+    let Lib { store, up, status, .. } = w;
+    store.close().map_err(s)?;
+    let after_close = waiter(&status, 120);
+    let (during, finished) = std::thread::scope(|sc| {
+        let st = status.clone();
+        let during = sc.spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            st.wait_uploaded(Duration::from_secs(120 * scale()))
+        });
+        sc.spawn(|| {
+            std::thread::sleep(Duration::from_millis(600));
+            proxy.remove(held);
+        });
+        let finished = up.finish();
+        (during.join(), finished)
+    });
+    finished.map_err(|e| format!("the stop: {e}"))?;
+    let mut answers = BTreeSet::new();
+    for (c, h) in waits {
+        let ib = joined(h, &format!("a wait after commit {c}"))?;
+        ensure!(ib.wal_seq >= c && readable(&direct, &ib)?.wal_seq >= c, "a wait after commit {c} answered with {ib:?}");
+        answers.insert(ib.manifest);
+    }
+    let close = joined(after_close, "the wait after the close")?;
+    let during = during.map_err(|_| "the wait during the stop panicked")?.map_err(|e| format!("the wait during the stop: {e}"))?;
+    let after = status.wait_uploaded(Duration::from_secs(1)).map_err(|e| format!("a wait after the stop: {e}"))?;
+    for (what, ib) in [("after the close", close), ("during the stop", during), ("after the stop", after)] {
+        ensure!(ib.wal_seq == last && readable(&direct, &ib)?.wal_seq == last, "the wait {what} answered with {ib:?}; the last commit holds write {last}");
+    }
+    // The last upload of a stop cannot go: every manifest is cut.
+    proxy.clear();
+    let p2 = "wait-many-stop";
+    let mut w = Lib::start(env, Some(&proxy.endpoint()), p2, &env.dir(p2), quick())?;
+    let c = w.commit()?;
+    w.uploaded(c)?;
+    proxy.add(Rule::on("PUT", MANIFEST, Fault::Cut));
+    w.write()?;
+    let Lib { store, up, status, .. } = w;
+    store.close().map_err(s)?;
+    let h = waiter(&status, 60);
+    let t = Instant::now();
+    ensure!(up.finish().is_err(), "the stop said that its last commit is in the bucket; every manifest was cut");
+    let r = h.join().map_err(|_| "the wait panicked")?;
+    ensure!(matches!(&r, Err(NotInBucket::Stopped(Some(_)))) && t.elapsed() < Duration::from_secs(30 * scale()), "a wait during a stop whose last upload failed: {r:?} after {:?}", t.elapsed());
+    proxy.clear();
+    Ok(json!({"waits": 32, "manifestsThatAnswered": answers.len(), "stopped": 1}))
+}
+
 /// Where a test can run.
 #[derive(Clone, Copy, PartialEq)]
 enum Needs {
@@ -2404,6 +2680,12 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("a_writer_cut_off_from_the_bucket", a_writer_cut_off_from_the_bucket, Needs::Proxy),
     ("an_error_of_the_service_shows_no_url_and_no_key_id", an_error_of_the_service_shows_no_url_and_no_key_id, Needs::Proxy),
     ("every_request_is_counted", every_request_is_counted, Needs::Proxy),
+    ("a_wait_returns_when_the_bucket_has_the_commit", a_wait_returns_when_the_bucket_has_the_commit, Needs::Proxy),
+    ("a_wait_after_a_purge_waits_for_the_purge", a_wait_after_a_purge_waits_for_the_purge, Needs::Proxy),
+    ("a_fenced_writer_says_why_it_cannot_wait", a_fenced_writer_says_why_it_cannot_wait, Needs::Bucket),
+    ("a_lost_answer_is_not_in_the_bucket_for_a_wait", a_lost_answer_is_not_in_the_bucket_for_a_wait, Needs::Proxy),
+    ("a_wait_after_a_skipped_point_is_answered_by_the_next_one", a_wait_after_a_skipped_point_is_answered_by_the_next_one, Needs::Proxy),
+    ("many_waits_and_waits_during_a_stop", many_waits_and_waits_during_a_stop, Needs::Proxy),
 ];
 
 fn main() {

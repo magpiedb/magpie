@@ -1,0 +1,51 @@
+# ANU-126 (H5) planted bugs against the unit tests of crates/s3 (no bucket): the same plants as planted-minio.txt, one at a time, then
+#   cargo test --release -p magpie-s3 --lib -- writer::tests
+# 2026-12-11. Each must turn at least one test red.
+
+## wal-seq (exit 101)
+test writer::tests::a_wait_is_answered_by_this_point_or_a_later_one_and_says_why_not ... FAILED
+test writer::tests::a_wait_returns_when_the_uploader_ends ... FAILED
+thread 'writer::tests::a_wait_is_answered_by_this_point_or_a_later_one_and_says_why_not' panicked at crates/s3/src/writer.rs:1077:9:
+assertion `left == right` failed
+  left: Ok(InBucket { manifest: 4, wal_seq: 10, point: 0 })
+ right: Err(TimedOut(None))
+thread 'writer::tests::a_wait_returns_when_the_uploader_ends' panicked at crates/s3/src/writer.rs:1109:9:
+assertion `left == right` failed
+  left: Ok(InBucket { manifest: 0, wal_seq: 0, point: 0 })
+ right: Err(Stopped(Some("the last upload failed")))
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.06s
+## exact-point (exit 101)
+test writer::tests::a_wait_returns_when_the_uploader_ends ... ok
+test writer::tests::a_wait_is_answered_by_this_point_or_a_later_one_and_says_why_not has been running for over 60 seconds
+test writer::tests::a_wait_is_answered_by_this_point_or_a_later_one_and_says_why_not ... FAILED
+thread 'writer::tests::a_wait_is_answered_by_this_point_or_a_later_one_and_says_why_not' panicked at crates/s3/src/writer.rs:1085:9:
+assertion `left == right` failed
+  left: Err(TimedOut(None))
+ right: Ok(InBucket { manifest: 6, wal_seq: 11, point: 3 })
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 60.03s
+## newest-manifest (exit 101)
+test writer::tests::a_wait_is_answered_by_this_point_or_a_later_one_and_says_why_not ... FAILED
+test writer::tests::a_wait_returns_when_the_uploader_ends ... ok
+thread 'writer::tests::a_wait_is_answered_by_this_point_or_a_later_one_and_says_why_not' panicked at crates/s3/src/writer.rs:1077:9:
+assertion `left == right` failed
+  left: Ok(InBucket { manifest: 4, wal_seq: 10, point: 0 })
+ right: Err(TimedOut(None))
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.12s
+## no-fenced-check (exit 101)
+test writer::tests::a_wait_returns_when_the_uploader_ends ... ok
+test writer::tests::a_wait_is_answered_by_this_point_or_a_later_one_and_says_why_not has been running for over 60 seconds
+test writer::tests::a_wait_is_answered_by_this_point_or_a_later_one_and_says_why_not ... FAILED
+thread 'writer::tests::a_wait_is_answered_by_this_point_or_a_later_one_and_says_why_not' panicked at crates/s3/src/writer.rs:1094:9:
+assertion `left == right` failed
+  left: Err(TimedOut(Some("S3 request failed (PUT manifest): 503")))
+ right: Err(Fenced("fenced: another writer took it"))
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 60.10s
+## no-end-wake (exit 101)
+test writer::tests::a_wait_is_answered_by_this_point_or_a_later_one_and_says_why_not ... ok
+test writer::tests::a_wait_returns_when_the_uploader_ends has been running for over 60 seconds
+test writer::tests::a_wait_returns_when_the_uploader_ends ... FAILED
+thread 'writer::tests::a_wait_returns_when_the_uploader_ends' panicked at crates/s3/src/writer.rs:1109:9:
+assertion `left == right` failed
+  left: Err(TimedOut(Some("the last upload failed")))
+ right: Err(Stopped(Some("the last upload failed")))
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 60.01s

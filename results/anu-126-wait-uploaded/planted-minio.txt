@@ -1,0 +1,130 @@
+# ANU-126 (H5) planted bugs: each is a wrong version of `wait_uploaded` or of what feeds it, put into crates/s3/src/writer.rs one at a time (results/anu-126-wait-uploaded/plant.py), then
+#   MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --test s3 -- wait
+# 2026-12-11, MinIO RELEASE.2025-10-15T17-29-55Z on localhost, the fault proxy of crates/s3-fault. Each must turn at least one test red; the line names which.
+
+## wal-seq: a wait by the record number only (the status knew nothing else): answered when walSeq of the bucket reaches the local one at the call
+failed: a_wait_after_a_purge_waits_for_the_purge
+test a_wait_returns_when_the_bucket_has_the_commit ... ok {"answer":3,"readerShows":3,"timedOutWhileHeld":1}
+test a_wait_after_a_purge_waits_for_the_purge ... FAILED
+test a_fenced_writer_says_why_it_cannot_wait ... ok {"fenced":1}
+test a_lost_answer_is_not_in_the_bucket_for_a_wait ... ok {"answer":4,"manifestOfTheLostAnswer":3}
+test a_wait_after_a_skipped_point_is_answered_by_the_next_one ... ok {"answeredBy":4,"skipped":3}
+test many_waits_and_waits_during_a_stop ... ok {"manifestsThatAnswered":2,"stopped":1,"waits":32}
+---- a_wait_after_a_purge_waits_for_the_purge ----
+the wait after the purge returned while the manifest of the purge was held (manifest 7 of the delete, with write 11 too, has 1 segments with deleted spans): Ok(Ok(InBucket { manifest: 7, wal_seq: 11, point: 7 }))
+test result: FAILED. 5 passed; 1 failed: a_wait_after_a_purge_waits_for_the_purge
+
+## at-hand-over: a point counts as in the bucket as soon as the store hands it to the uploader
+failed: a_wait_returns_when_the_bucket_has_the_commit, a_wait_after_a_purge_waits_for_the_purge, a_fenced_writer_says_why_it_cannot_wait, a_lost_answer_is_not_in_the_bucket_for_a_wait, a_wait_after_a_skipped_point_is_answered_by_the_next_one, many_waits_and_waits_during_a_stop
+test a_wait_returns_when_the_bucket_has_the_commit ... FAILED
+test a_wait_after_a_purge_waits_for_the_purge ... FAILED
+test a_fenced_writer_says_why_it_cannot_wait ... FAILED
+test a_lost_answer_is_not_in_the_bucket_for_a_wait ... FAILED
+test a_wait_after_a_skipped_point_is_answered_by_the_next_one ... FAILED
+test many_waits_and_waits_during_a_stop ... FAILED
+---- a_wait_returns_when_the_bucket_has_the_commit ----
+the first wait: InBucket { manifest: 1, wal_seq: 0, point: 2 }
+---- a_wait_after_a_purge_waits_for_the_purge ----
+the wait after the purge returned while the manifest of the purge was held (manifest 7 of the delete, with write 11 too, has 1 segments with deleted spans): Ok(Ok(InBucket { manifest: 7, wal_seq: 11, point: 16 }))
+---- a_fenced_writer_says_why_it_cannot_wait ----
+the first wait
+---- a_lost_answer_is_not_in_the_bucket_for_a_wait ----
+a wait after commit A, whose manifest 3 is in the bucket with no answer: Ok(InBucket { manifest: 2, wal_seq: 1, point: 3 })
+---- a_wait_after_a_skipped_point_is_answered_by_the_next_one ----
+a wait after commit 3 returned while the uploader was held: Ok(Ok(InBucket { manifest: 2, wal_seq: 1, point: 4 }))
+---- many_waits_and_waits_during_a_stop ----
+a wait returned while every manifest was held
+test result: FAILED. 0 passed; 6 failed: a_wait_returns_when_the_bucket_has_the_commit, a_wait_after_a_purge_waits_for_the_purge, a_fenced_writer_says_why_it_cannot_wait, a_lost_answer_is_not_in_the_bucket_for_a_wait, a_wait_after_a_skipped_point_is_answered_by_the_next_one, many_waits_and_waits_during_a_stop
+
+## send-is-upload: a point counts as in the bucket when its manifest is SENT, before the answer
+failed: a_wait_returns_when_the_bucket_has_the_commit, a_wait_after_a_purge_waits_for_the_purge, a_fenced_writer_says_why_it_cannot_wait, a_lost_answer_is_not_in_the_bucket_for_a_wait, many_waits_and_waits_during_a_stop
+test a_wait_returns_when_the_bucket_has_the_commit ... FAILED
+test a_wait_after_a_purge_waits_for_the_purge ... FAILED
+test a_fenced_writer_says_why_it_cannot_wait ... FAILED
+test a_lost_answer_is_not_in_the_bucket_for_a_wait ... FAILED
+test a_wait_after_a_skipped_point_is_answered_by_the_next_one ... ok {"answeredBy":4,"skipped":3}
+test many_waits_and_waits_during_a_stop ... FAILED
+---- a_wait_returns_when_the_bucket_has_the_commit ----
+the wait answered with manifest 2, and the bucket does not give it: S3 request failed (GET manifest): no such object, HTTP 404 NoSuchKey
+---- a_wait_after_a_purge_waits_for_the_purge ----
+the wait answered with manifest 9, and the bucket does not give it: S3 request failed (GET manifest): no such object, HTTP 404 NoSuchKey
+---- a_fenced_writer_says_why_it_cannot_wait ----
+the wait of a writer whose store another writer took: Ok(InBucket { manifest: 3, wal_seq: 2, point: 3 })
+---- a_lost_answer_is_not_in_the_bucket_for_a_wait ----
+a wait after commit A, whose manifest 3 is in the bucket with no answer: Ok(InBucket { manifest: 3, wal_seq: 2, point: 3 })
+---- many_waits_and_waits_during_a_stop ----
+a wait returned while every manifest was held
+test result: FAILED. 1 passed; 5 failed: a_wait_returns_when_the_bucket_has_the_commit, a_wait_after_a_purge_waits_for_the_purge, a_fenced_writer_says_why_it_cannot_wait, a_lost_answer_is_not_in_the_bucket_for_a_wait, many_waits_and_waits_during_a_stop
+
+## earlier-counts-for-this: an older manifest of this writer, found under a taken number, counts for the point that is being sent (not for its own)
+failed: a_lost_answer_is_not_in_the_bucket_for_a_wait
+test a_wait_returns_when_the_bucket_has_the_commit ... ok {"answer":3,"readerShows":3,"timedOutWhileHeld":1}
+test a_wait_after_a_purge_waits_for_the_purge ... ok {"deleteManifest":7,"purgeManifest":9,"segmentsWithDeletedSpans":1}
+test a_fenced_writer_says_why_it_cannot_wait ... ok {"fenced":1}
+test a_lost_answer_is_not_in_the_bucket_for_a_wait ... FAILED
+test a_wait_after_a_skipped_point_is_answered_by_the_next_one ... ok {"answeredBy":4,"skipped":3}
+test many_waits_and_waits_during_a_stop ... ok {"manifestsThatAnswered":2,"stopped":1,"waits":32}
+---- a_lost_answer_is_not_in_the_bucket_for_a_wait ----
+the wait after commit B returned when the writer found manifest 3, which holds commit A: Ok(Ok(InBucket { manifest: 3, wal_seq: 2, point: 4 }))
+test result: FAILED. 5 passed; 1 failed: a_lost_answer_is_not_in_the_bucket_for_a_wait
+
+## exact-point: a wait is answered only by a manifest of exactly the point of the call (a skipped point is never answered)
+failed: a_wait_after_a_skipped_point_is_answered_by_the_next_one, many_waits_and_waits_during_a_stop
+test a_wait_returns_when_the_bucket_has_the_commit ... ok {"answer":3,"readerShows":3,"timedOutWhileHeld":1}
+test a_wait_after_a_purge_waits_for_the_purge ... ok {"deleteManifest":7,"purgeManifest":9,"segmentsWithDeletedSpans":1}
+test a_fenced_writer_says_why_it_cannot_wait ... ok {"fenced":1}
+test a_lost_answer_is_not_in_the_bucket_for_a_wait ... ok {"answer":4,"manifestOfTheLostAnswer":3}
+test a_wait_after_a_skipped_point_is_answered_by_the_next_one ... FAILED
+test many_waits_and_waits_during_a_stop ... FAILED
+---- a_wait_after_a_skipped_point_is_answered_by_the_next_one ----
+the wait after commit 3, which the uploader skips: the commit is not in the bucket yet: the wait timed out.
+---- many_waits_and_waits_during_a_stop ----
+a wait after commit 3: the commit is not in the bucket: the uploader stopped before it was uploaded.
+test result: FAILED. 4 passed; 2 failed: a_wait_after_a_skipped_point_is_answered_by_the_next_one, many_waits_and_waits_during_a_stop
+
+## newest-manifest: a wait is answered by the newest manifest, whatever point it was made from
+failed: a_wait_returns_when_the_bucket_has_the_commit, a_wait_after_a_purge_waits_for_the_purge, a_fenced_writer_says_why_it_cannot_wait, a_lost_answer_is_not_in_the_bucket_for_a_wait, a_wait_after_a_skipped_point_is_answered_by_the_next_one, many_waits_and_waits_during_a_stop
+test a_wait_returns_when_the_bucket_has_the_commit ... FAILED
+test a_wait_after_a_purge_waits_for_the_purge ... FAILED
+test a_fenced_writer_says_why_it_cannot_wait ... FAILED
+test a_lost_answer_is_not_in_the_bucket_for_a_wait ... FAILED
+test a_wait_after_a_skipped_point_is_answered_by_the_next_one ... FAILED
+test many_waits_and_waits_during_a_stop ... FAILED
+---- a_wait_returns_when_the_bucket_has_the_commit ----
+the first wait: InBucket { manifest: 1, wal_seq: 0, point: 1 }
+---- a_wait_after_a_purge_waits_for_the_purge ----
+the wait after the purge returned while the manifest of the purge was held (manifest 6 of the delete, with write 11 too, has 1 segments with deleted spans): Ok(Ok(InBucket { manifest: 6, wal_seq: 11, point: 7 }))
+---- a_fenced_writer_says_why_it_cannot_wait ----
+the first wait
+---- a_lost_answer_is_not_in_the_bucket_for_a_wait ----
+a wait after commit A, whose manifest 3 is in the bucket with no answer: Ok(InBucket { manifest: 2, wal_seq: 1, point: 2 })
+---- a_wait_after_a_skipped_point_is_answered_by_the_next_one ----
+a wait after commit 3 returned while the uploader was held: Ok(Ok(InBucket { manifest: 2, wal_seq: 1, point: 2 }))
+---- many_waits_and_waits_during_a_stop ----
+a wait returned while every manifest was held
+test result: FAILED. 0 passed; 6 failed: a_wait_returns_when_the_bucket_has_the_commit, a_wait_after_a_purge_waits_for_the_purge, a_fenced_writer_says_why_it_cannot_wait, a_lost_answer_is_not_in_the_bucket_for_a_wait, a_wait_after_a_skipped_point_is_answered_by_the_next_one, many_waits_and_waits_during_a_stop
+
+## no-fenced-check: a wait does not look at the fence
+failed: a_fenced_writer_says_why_it_cannot_wait
+test a_wait_returns_when_the_bucket_has_the_commit ... ok {"answer":3,"readerShows":3,"timedOutWhileHeld":1}
+test a_wait_after_a_purge_waits_for_the_purge ... ok {"deleteManifest":7,"purgeManifest":9,"segmentsWithDeletedSpans":1}
+test a_fenced_writer_says_why_it_cannot_wait ... FAILED
+test a_lost_answer_is_not_in_the_bucket_for_a_wait ... ok {"answer":4,"manifestOfTheLostAnswer":3}
+test a_wait_after_a_skipped_point_is_answered_by_the_next_one ... ok {"answeredBy":4,"skipped":3}
+test many_waits_and_waits_during_a_stop ... ok {"manifestsThatAnswered":2,"stopped":1,"waits":32}
+---- a_fenced_writer_says_why_it_cannot_wait ----
+the wait of a writer whose store another writer took: Err(Stopped(None))
+test result: FAILED. 5 passed; 1 failed: a_fenced_writer_says_why_it_cannot_wait
+
+## no-end-wake: the end of the uploader thread does not wake the waiters
+failed: many_waits_and_waits_during_a_stop
+test a_wait_returns_when_the_bucket_has_the_commit ... ok {"answer":3,"readerShows":3,"timedOutWhileHeld":1}
+test a_wait_after_a_purge_waits_for_the_purge ... ok {"deleteManifest":7,"purgeManifest":9,"segmentsWithDeletedSpans":1}
+test a_fenced_writer_says_why_it_cannot_wait ... ok {"fenced":1}
+test a_lost_answer_is_not_in_the_bucket_for_a_wait ... ok {"answer":4,"manifestOfTheLostAnswer":3}
+test a_wait_after_a_skipped_point_is_answered_by_the_next_one ... ok {"answeredBy":4,"skipped":3}
+test many_waits_and_waits_during_a_stop ... FAILED
+---- many_waits_and_waits_during_a_stop ----
+a wait during a stop whose last upload failed: Err(TimedOut(Some("S3 request failed (PUT manifest): the connection broke"))) after 60.003393792s
+test result: FAILED. 5 passed; 1 failed: many_waits_and_waits_during_a_stop
+
