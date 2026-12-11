@@ -424,12 +424,13 @@ fn the_reserve_is_an_option_and_health_says_every_state() -> Result<()> {
 #[cfg(target_os = "macos")]
 mod real_disk {
     use std::io::Write;
+    use std::os::unix::process::CommandExt;
     use std::process::{Child, Command, Stdio};
 
     use super::*;
 
-    /// A disk image of `mb` megabytes, mounted. It goes when this is dropped. If the test process is ended before
-    /// that, a helper detaches the image after 15 minutes and ends.
+    /// A disk image of `mb` megabytes, mounted. It goes when this is dropped. If the test process ends before that
+    /// (a kill, an abort, a time limit), a helper detaches the image within about a second and ends.
     struct Disk {
         root: PathBuf,
         mnt: PathBuf,
@@ -447,11 +448,19 @@ mod real_disk {
             };
             run(&["create", "-size", &format!("{mb}m"), "-fs", "APFS", "-volname", "magpie-test", "-quiet", image.to_str().unwrap()]);
             run(&["attach", image.to_str().unwrap(), "-mountpoint", mnt.to_str().unwrap(), "-nobrowse", "-quiet"]);
+            // The helper looks once a second if this process is alive, and detaches the image when it is not. It
+            // runs in its own process group: the drop ends the whole group, the shell and its `sleep` (the old helper
+            // `sleep 900; hdiutil detach ..` had a kill of the shell only, and its `sleep` stayed 15 minutes; test
+            // `a_dropped_disk_leaves_no_process`), and a runner that ends the group of the test does not end the
+            // helper. No pipe whose end it waits for: on macOS another test thread can get a copy of a pipe before
+            // it is close-on-exec (docs/agents/lessons.md), and that end could then never come.
+            let me = std::process::id().to_string();
             let helper = Command::new("sh")
-                .args(["-c", "sleep 900; hdiutil detach \"$1\" -force -quiet", "sh", mnt.to_str().unwrap()])
+                .args(["-c", "while kill -0 \"$2\" 2>/dev/null; do sleep 1; done; exec hdiutil detach \"$1\" -force -quiet", "sh", mnt.to_str().unwrap(), &me])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
+                .process_group(0)
                 .spawn()
                 .expect("the helper");
             Disk { root, mnt, helper }
@@ -479,7 +488,8 @@ mod real_disk {
 
     impl Drop for Disk {
         fn drop(&mut self) {
-            let _ = self.helper.kill(); // the helper of this value: it sleeps
+            // The process group of the helper of this value (its pid): the shell and its `sleep`.
+            unsafe { libc::killpg(self.helper.id() as libc::pid_t, libc::SIGKILL) };
             let _ = self.helper.wait();
             let _ = Command::new("hdiutil").args(["detach", self.mnt.to_str().unwrap(), "-force", "-quiet"]).status();
             let _ = std::fs::remove_dir_all(&self.root);
@@ -621,5 +631,89 @@ mod real_disk {
         st.write(vec![big(10_000, 1_000)])?;
         st.close()?;
         Ok(())
+    }
+
+    /// Every live process (not a zombie) as (pid, parent, process group).
+    fn processes() -> Vec<(u32, u32, u32)> {
+        let out = Command::new("ps").args(["-A", "-o", "pid=,ppid=,pgid=,stat="]).output().expect("ps");
+        let row = |l: &str| {
+            let p: Vec<&str> = l.split_whitespace().collect();
+            match p[..] {
+                [pid, parent, group, stat] if !stat.starts_with('Z') => Some((pid.parse().ok()?, parent.parse().ok()?, group.parse().ok()?)),
+                _ => None,
+            }
+        };
+        String::from_utf8_lossy(&out.stdout).lines().filter_map(row).collect()
+    }
+
+    /// A dropped `Disk` leaves no process behind. Its helper was `sh -c "sleep 900; hdiutil detach .."`: the drop
+    /// ended the shell, and its `sleep` lived 15 more minutes in the process group of the test. The gate 6 runner
+    /// then refused the test binary (`LEFTOVER_PROCESSES`, 2026-12-11).
+    #[test]
+    fn a_dropped_disk_leaves_no_process() {
+        let disk = Disk::new("helper", 40);
+        let helper = disk.helper.id();
+        std::thread::sleep(std::time::Duration::from_millis(500)); // the helper starts what it starts
+        let all = processes();
+        let mut tree = vec![helper];
+        let mut i = 0;
+        while i < tree.len() {
+            for &(pid, parent, _) in &all {
+                if parent == tree[i] && !tree.contains(&pid) {
+                    tree.push(pid);
+                }
+            }
+            i += 1;
+        }
+        drop(disk);
+        let left: Vec<u32> = processes().into_iter().filter(|&(pid, _, group)| tree.contains(&pid) || group == helper).map(|p| p.0).collect();
+        for pid in &left {
+            let _ = Command::new("kill").arg(pid.to_string()).status(); // processes of this test only
+        }
+        assert!(left.is_empty(), "the helper of a dropped disk left {left:?} (its tree {tree:?})");
+    }
+
+    /// When the test process ends without the drop (a kill, an abort, a time limit), the helper detaches the image.
+    /// The child is this test binary again with `MAGPIE_DISK_CHILD` set: it makes a disk, says where, and forgets it.
+    #[test]
+    fn a_disk_goes_when_its_test_process_ends_without_the_drop() {
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "real_disk::a_child_that_forgets_its_disk", "--ignored", "--nocapture", "--test-threads=1"])
+            .env("MAGPIE_DISK_CHILD", "1")
+            .stdin(Stdio::null())
+            .output()
+            .expect("the child");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "the child: {text}");
+        let field = |k: &str| text.lines().find_map(|l| l.split_once(k)).map(|(_, v)| PathBuf::from(v)).unwrap_or_else(|| panic!("no {k} in {text}"));
+        let (root, mnt) = (field("DISK_ROOT="), field("DISK_MNT="));
+        let mounted = || {
+            use std::os::unix::fs::MetadataExt;
+            matches!((std::fs::metadata(&mnt), std::fs::metadata(&root)), (Ok(m), Ok(r)) if m.dev() != r.dev())
+        };
+        let mut gone = false;
+        for _ in 0..600 {
+            if !mounted() {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        if !gone {
+            let _ = Command::new("hdiutil").args(["detach", mnt.to_str().unwrap(), "-force", "-quiet"]).status();
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(gone, "the image of a test process that ended was still mounted after 60 s");
+    }
+
+    #[test]
+    #[ignore = "the child of a_disk_goes_when_its_test_process_ends_without_the_drop"]
+    fn a_child_that_forgets_its_disk() {
+        if std::env::var_os("MAGPIE_DISK_CHILD").is_none() {
+            return;
+        }
+        let disk = Disk::new("child", 40);
+        println!("DISK_ROOT={}\nDISK_MNT={}", disk.root.display(), disk.mnt.display());
+        std::mem::forget(disk);
     }
 }
