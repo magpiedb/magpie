@@ -8378,7 +8378,7 @@ The full suites on the branch: `cargo test --release -p magpie-server -- --test-
 
 **Limits.** The names of the gateways come from their docs, not from captured spans of each gateway. An OpenRouter name sends the provider's list price; what OpenRouter bills can differ, and a cost that a gateway sends with the span is kept as it came. `:nitro` and `:floor` get no price. An Azure OpenAI deployment name is chosen by its user: it needs a `--prices` entry. Audio input tokens of a Gemini text model are priced at its text price (a span does not tell them apart).
 
-## F-NEW-1. A truth for `real-swe-smith-full-history`: gate 6 can check Q1..Q8 on it
+## F124. A truth for `real-swe-smith-full-history`: gate 6 can check Q1..Q8 on it
 
 **Status: BUILT and CHECKED on macOS.** Date: 2026-12-11. No time is a result (untimed checks on a busy machine).
 
