@@ -60,9 +60,13 @@ This example is compiled by `cargo test -p magpiedb --doc` (the docs of `LogSink
 
 The open checks the answer of `start` against its write log before it changes anything. It is refused, with an error that says what to do, and the store and the copy stay as they were:
 
-- **The copy is ahead of the store.** The copy holds a record that the store's log does not have. This happens with `Durability::Os` after the machine stopped: the copy got records that the store's disk then lost. Do not open the store on its own disk: restore it from the copy first (below, with the store folder as it is in step 1). Then open it with the same sink again.
+- **The copy is ahead of the store.** The copy holds a record that the store's log does not have. This happens with `Durability::Os` after the machine stopped: the copy got records that the store's disk then lost. With `Durability::Disk` it can happen too, when `keep` returned before the store's disk flush and the power went. Do not open the store on its own disk: restore it from the copy first (below, with the store folder as it is in step 1). Then open it with the same sink again.
 - **The copy has a gap.** The copy ends before the oldest record that the store's log still has: for example, the store was opened without the sink for a while, and a commit deleted records that the copy never got. Nothing can fill that gap. Make a new backup of the store and start a new, empty copy (`start` returns `Nothing`).
 - **The sink cannot say what it holds.** If `start` returns an `Err` or panics, the open is refused with that error. There is no "I do not know": the store never guesses. Never return `Nothing` for a copy that holds records: the store would give it records again from the oldest one in its log, and the copy would be wrong.
+
+## Purge and the sink
+
+`purge_deleted` commits first, so the write log holds nothing deleted from before the call. With a sink, one log file can stay longer: a file whose later records the sink has not kept yet stays until the sink has them, at the next commit or `close`. If that file holds a span that was deleted, its text stays on the store's disk until then. After a purge for privacy, wait for the writes in flight, then `commit` or `close`. Your copy holds the deleted record too: it is a copy of the write log, so delete or replace old copy files by your own rule.
 
 ## What a write waits for
 
@@ -94,4 +98,4 @@ Do not open a store with `strict_log` after a crash of its own process: the end 
 - A record that `keep` got can be one that no caller was told about (the process died before the answer, or `keep` died before it returned). A restore from the copy can then hold a write that got no success.
 - No time limit for `keep` (above).
 - Tested on one Mac (macOS, Apple silicon), with a sink that writes to a local folder: the tests of `crates/core/tests/log_sink.rs` (with a sink error and a kill while `keep` waits, each followed by a normal open, a new write and a restore from an older backup and the copy; a copy ahead of the log; a copy with a gap; an error of `start`), the case of `crates/core/tests/record_memory.rs` (a record of 40 MB, no allocation above 1 MiB), the model test (`crates/core/tests/model.rs`: crash copies opened from the sink's bytes, and a sink that stops with records it does not have) and the crash test `magpie-stress crash --sink` (`kill -9`; after a kill the store is opened the normal way with the same copy, or its log is replaced by the copy; after each kill a restore from the first backup and the copy alone must equal the store). No test with a bucket or a network, and no test of a machine that stops (a copy ahead of the store is made by hand in the tests).
-- Decisions: `H1-D-NEW-1` to `H1-D-NEW-12` in [`docs/PLAN.md`](../PLAN.md); what the tests prove: `H1-F-NEW-1` and `H1-F-NEW-2` in [`docs/FINDINGS.md`](../FINDINGS.md).
+- Decisions: `D489` to `D500` in [`docs/PLAN.md`](../PLAN.md); what the tests prove: `F132` and `F133` in [`docs/FINDINGS.md`](../FINDINGS.md).

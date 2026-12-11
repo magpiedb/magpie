@@ -50,7 +50,7 @@ A delete removes whole traces: every span, the summary and the scores. The examp
 
 A deleted span is hidden at once, but its text stays in its file until that file is written again. `segmentsWithDeleted` counts those files.
 
-`purgeDeleted()` writes those files again now, and waits for it. It commits first, so the write log holds nothing from before the call. With `segmentsWithDeleted: 0` in its answer, no file of the store holds data that was deleted before the call.
+`purgeDeleted()` writes those files again now, and waits for it. It commits first, so the write log holds nothing from before the call. With `segmentsWithDeleted: 0` in its answer, no file of the store holds data that was deleted before the call. With a log sink (Rust only, `docs/guide/log-sink.md`), a write-log file can stay until the next commit or close while the sink has not kept its later records: commit or close after the purge.
 
 The cost is the live spans of those files (`docsRewritten`). For a user with traces at all times, that is the whole store. So delete all users of one request first, then purge once. The answer: `{ segmentsRewritten, docsRewritten, docsRemoved, segmentsWithDeleted, bytesBefore, bytesAfter }`.
 
