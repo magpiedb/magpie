@@ -8508,3 +8508,30 @@ Also: an unknown refresh token or revoked token never waits for the lock of the 
 - A login used all the time has no absolute end. `--public-url` has no path (no path prefix behind a proxy). Docker with `--logins-file` not run.
 - Read, not run: a reload of the file during a refresh can bring back the older file for up to 2 s (a new token then gets `401` once); a code sent twice at the same moment can try to end a login not written yet; a stopped admin command that holds the lock blocks every change (no time limit); `intent://` and `ms-msdt:` redirect URIs register; direction-changing Unicode in an app name is not removed (the page says the name is not checked); a damaged logins file stops the start of the whole server (fails closed; only a hand edit makes one).
 - macOS only; nothing was run on Linux.
+
+## F-NEW-1. The W of the gate 6 rows F3 and F4: a cache too small for the working set, and a trace that grows over it
+
+**Status: BUILT, counts only (no time).** Date: 2026-12-11. Branch `t3/gate6-budget-and-merge`. Decisions D-NEW-1 to D-NEW-3, G6-D-NEW-1 to G6-D-NEW-3. Raw file: `results/gate6-small-w/counts.json` (`results/gate6-small-w/run.sh` makes it again).
+
+**In plain words.** Gate 6 must measure the store when pieces lose their sharing: after a restart (rows F1, F2), when the writer's cache W is too small for the traces in work (F3), and when one trace grows over W (F4). W is a constant (128 MiB, D357), so F3 and F4 were BLOCKED. A hidden test hook now gives a smaller W to the bench binary only (D-NEW-1). These loads chose the values: F3 = the live load of `small` with W 1 MiB, F4 = the bulk load of `heavy` with W 8 MiB.
+
+**What was run.** `magpie-bench live data/small` and `magpie-bench ingest data/heavy` with pieces on, variant `zstd9-b1048576`, at the constant W and at smaller W (`MAGPIE_BENCH_WRITER_BYTES`). Generated data (`bench/gen.mjs`, macOS word list). "Traces came back": traces evicted for room that were needed again (loaded again, or not loaded: over a limit). "Texts written whole": because the trace does not share, or because its hour is plain.
+
+| Load | W | W high water (bytes) | traces came back | tables stopped | pieces not learned | texts written whole | pointer pieces | store bytes / raw byte |
+|---|---|---|---|---|---|---|---|---|
+| `small`, live | constant (128 MiB) | 101,038,452 | 0 | 0 | 0 | 0 | 353,239 | 0.5087 |
+| `small`, live | 1,024 KiB | 987,552 | 62,090 | 0 | 0 | 248,847 | 276,684 | 0.5146 |
+| `small`, live | 512 KiB | 522,216 | 185,940 | 0 | 0 | 534,417 | 194,751 | 0.5357 |
+| `heavy`, bulk | constant (128 MiB) | 109,629,482 | 0 | 0 | 0 | 0 | 2,762,325 | 0.2128 |
+| `heavy`, bulk | 32,768 KiB | 31,416,328 | 0 | 0 | 0 | 0 | 2,762,325 | 0.2128 |
+| `heavy`, bulk | 8,192 KiB | 8,388,608 | 0 | 56 | 7,413 | 2,931 | 2,681,345 | 0.2178 |
+| `heavy`, bulk | 1,024 KiB | 1,048,576 | 0 | 681 | 122,952 | 170,621 | 6,251 | 0.3422 |
+| `heavy`, bulk | 256 KiB | 262,144 | 0 | 595 | 95,771 | 182,883 | 26 | 0.3414 |
+
+**What it shows.**
+- At the constant W no trace of the live load came back and no table of `heavy` stopped: today's W is not small for these loads. A trace's table stops at `TABLE_LIMIT` (65,536 entries) first: by arithmetic at most about 45 MiB (hashbrown maps grown to twice that count, the pair sizes of D249; not measured), under the 96 MiB where eviction starts. So F4 needs a smaller W.
+- F3 (`small` live, 1 MiB): traces came back and no table stopped: the working set does not fit, each trace does. That is the premise of F3.
+- F4 (`heavy` bulk, 8 MiB): tables stopped (no room in W for what they learn) while most texts were still planned: one trace outgrew W. At 1 MiB and 256 KiB almost every text of `heavy` was written whole: W was too small for one plan, not the case of F4. At 32 MiB nothing stopped.
+- In every run W stayed at or under its limit, and nothing was charged late or forced.
+
+**Limits.** One Mac, other jobs running, one run per value in the file. The counts move from run to run (a first run by hand, not kept, gave other counts with the same premises: not a result): commits and merges come at other moments on a busy machine. So the window checks each premise in every round (the report row "premise", and G6-COVERAGE does not pass when one does not hold). The bytes here are `disk_bytes` of an open writer right after its load, not the at-rest W/L of the window. Generated data only: real data sets were not run with a small W here.

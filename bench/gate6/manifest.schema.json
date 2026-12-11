@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "magpie-gate6-manifest/3",
+  "$id": "magpie-gate6-manifest/4",
   "title": "Gate 6 run manifest (written once by bench/gate6/run.py prepare; read-only; its sha256 is beside it)",
   "type": "object",
   "required": [
@@ -27,7 +27,7 @@
   ],
   "properties": {
     "schema": {
-      "const": "magpie-gate6-manifest/3"
+      "const": "magpie-gate6-manifest/4"
     },
     "run_id": {
       "type": "string",
@@ -118,7 +118,11 @@
         "default_rounds",
         "base_bin_dir",
         "base_commit",
-        "base_dirty"
+        "base_dirty",
+        "f3_writer_bytes",
+        "f4_writer_bytes",
+        "f4_profile",
+        "recorder_profiles"
       ]
     },
     "binaries": {

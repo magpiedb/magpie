@@ -55,7 +55,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
-MANIFEST_SCHEMA = 'magpie-gate6-manifest/3'
+MANIFEST_SCHEMA = 'magpie-gate6-manifest/4'
 BINARIES = ['magpie-bench', 'magpie-scale', 'magpie-stress', 'magpie-server']
 # crates/core/src/store.rs: a library built with any test feature has this mark (all three share the prefix).
 TEST_FEATURE_MARK = b'magpiedb-built-with-test-feature:'
@@ -96,7 +96,14 @@ BASE_FROZEN_FILES = ['bench/fair-disk.mjs']
 PROTOCOL = {'profiles': PROFILES, 'load_rounds': 3, 'query_rounds': 5, 'query_repeats': 7, 'scale_spans': 10_000_000, 'max_load': 2.0,
             'per_kind': 8, 'stress_secs': 120, 'variant': 'zstd9-b1048576', 'cpu_busy_pct': 30.0, 'monitor_seconds': 5.0,
             # row K: five paired rounds against main before gate 6 (60ff0c8)
-            'default_rounds': 5, 'base_commit': '60ff0c8858a3d0032b5e68db0f9453e2ee34ec2f'}
+            'default_rounds': 5, 'base_commit': '60ff0c8858a3d0032b5e68db0f9453e2ee34ec2f',
+            # rows F3 and F4 (G6-D-NEW-3): the byte budget W of the writer's pieces, set through the hidden hook of the
+            # bench binary (MAGPIE_BENCH_WRITER_BYTES, never a user option: D357). F3: the live load of small with a W
+            # its working set does not fit in (each trace still fits); F4: the bulk load of heavy with a W that its
+            # longest traces outgrow. Chosen from untimed counts (bench/gate6/README.md, section 5).
+            'f3_writer_bytes': 1 << 20, 'f4_writer_bytes': 8 << 20, 'f4_profile': 'heavy',
+            # the allocator recorder on real data in verify (G6-BUDGET, G6-D-NEW-1): the data sets of the recorder tests
+            'recorder_profiles': ['small', 'real-lmcache']}
 # Processes that make a timed run wrong (AGENTS.md rule 2): builds, tests, benchmarks, data tools, stores, Docker's VM.
 BUSY_NAMES = {'cargo', 'rustc', 'cc', 'clang', 'ld', 'ld64', 'make', 'ninja', 'maturin', 'pytest', 'xcodebuild', 'swift-build',
               'magpie-bench', 'magpie-scale', 'magpie-stress', 'magpie-server', 'magpie-tenants', 'cargo-nextest', 'qemu-system-aarch64'}
@@ -737,6 +744,28 @@ class Planner:
                         self.rest('rest', store), self.digest(s, small, store, pid)] + \
                     ([self.check_query('check', s, small, store, f'{self.tdir(pid, s)}/check.json')] if st_truth else []) + [self.bench('hours', s, 'hours', store)]
             efg.append(self.pair('F', 'restart-load', pid, r, st2, small, 'restart', side_on))
+        # F3 and F4 (G6-LOST-SHARING; G6-D-NEW-3): the same commands as E1 and B with a small W, through the hidden
+        # hook of the bench binary (MAGPIE_BENCH_WRITER_BYTES). Both sides get it (the off side has no pieces: its W
+        # holds nothing). F3: the live load of small, a W its working set does not fit in; F4: the bulk load of
+        # heavy (its traces repeat inside: they grow), a W that its longest traces outgrow. The premise of each is
+        # checked in the report from the on side's counts.
+        f4p = c['f4_profile'] if c['f4_profile'] in c['profiles'] else small
+        small_w = lambda w: (lambda s: {'pieces': s == 'on', 'writer_bytes': w})
+        for r in range(1, LR + 1):
+            pid = f'F3-{small}-r{r}'
+            def st3(s, pid=pid):
+                store = self.store(pid, s)
+                return [self.bench('live', s, 'live', self.data(small), store, V, timed=True, env={'MAGPIE_BENCH_WRITER_BYTES': str(c['f3_writer_bytes'])}),
+                        self.rest('rest', store), self.digest(s, small, store, pid)] + \
+                    ([self.check_query('check', s, small, store, f'{self.tdir(pid, s)}/check.json')] if st_truth else []) + [self.bench('hours', s, 'hours', store)]
+            efg.append(self.pair('F', 'small-cache', pid, r, st3, small, 'small-w', small_w(c['f3_writer_bytes'])))
+            pid = f'F4-{f4p}-r{r}'
+            def st4(s, pid=pid):
+                store = self.store(pid, s)
+                return [self.bench('ingest', s, 'ingest', self.data(f4p), store, V, timed=True, env={'MAGPIE_BENCH_WRITER_BYTES': str(c['f4_writer_bytes'])}),
+                        self.rest('rest', store), self.digest(s, f4p, store, pid)] + \
+                    ([self.check_query('check', s, f4p, store, f'{self.tdir(pid, s)}/check.json')] if c['truth'][f4p] else []) + [self.bench('hours', s, 'hours', store)]
+            efg.append(self.pair('F', 'trace-over-cache', pid, r, st4, f4p, 'small-w', small_w(c['f4_writer_bytes'])))
         for p in [x for x in ['small', 'real-lmcache'] if x in c['profiles']]:
             for r in range(1, LR + 1):
                 pid = f'G1-{p}-r{r}'
@@ -848,10 +877,6 @@ class Planner:
 
 # Rows of the matrix that cannot run yet, with the specific blocker (docs/gate6/acceptance.md). The report shows them.
 BLOCKED = [
-    {'row': 'F3 small writer cache (lost sharing)', 'stage': 'F', 'blocker': 'no option sets the byte limit of the writer cache W: design step 2 adds it'},
-    {'row': 'F4 a trace that grows over the cache (lost sharing)', 'stage': 'F', 'blocker': 'no option sets the byte limit of the writer cache W: design step 2 adds it'},
-    {'row': 'J first query after a merge', 'stage': 'J', 'blocker': 'no public call forces a merge of a store; needs an integration hook (design step 7)'},
-    {'row': 'W/R/S allocator ledger (G6-BUDGET)', 'stage': 'all', 'blocker': 'the byte-lease primitive and whole-process allocation recorder of design step 1 do not exist yet'},
     {'row': 'J S3 cold requests', 'stage': 'J', 'blocker': 'needs the real S3 account; not certified by this runner'},
 ]
 NO_BASE = {'row': 'K the default path against the base (G6-DEFAULT)', 'stage': 'K',
@@ -959,6 +984,9 @@ def protocol_of(cfg):
         dev.append(f"monitor_seconds {cfg.get('monitor_seconds')} > {PROTOCOL['monitor_seconds']}")
     if cfg['variant'] != PROTOCOL['variant']:
         dev.append(f"variant {cfg['variant']} != {PROTOCOL['variant']}")
+    for k in ['f3_writer_bytes', 'f4_writer_bytes']:
+        if cfg[k] != PROTOCOL[k]:
+            dev.append(f'{k} {cfg[k]} != {PROTOCOL[k]}')
     if sorted(cfg['profiles']) != sorted(PROTOCOL['profiles']):
         dev.append(f"profiles {cfg['profiles']} are not the seven")
     if cfg.get('base_bin_dir'):  # row K is planned (without a base it is a BLOCKED row, not a deviation)
@@ -1071,7 +1099,9 @@ def cmd_prepare(a):
            'per_kind': a.per_kind, 'max_load': a.max_load, 'cpu_busy_pct': a.cpu_busy_pct, 'step_cap_seconds': a.step_cap_seconds, 'dry': dry,
            'slot': None if a.slot == 'none' else (a.slot or default_slot()), 'slots_dir': slots_dir, 'monitor_seconds': a.monitor_seconds,
            'default_rounds': a.default_rounds, 'base_bin_dir': str(Path(a.base_bin_dir).resolve()) if base else None,
-           'base_commit': base['commit'] if base else None, 'base_dirty': base['dirty'] if base else None}
+           'base_commit': base['commit'] if base else None, 'base_dirty': base['dirty'] if base else None,
+           'f3_writer_bytes': a.f3_writer_bytes, 'f4_writer_bytes': a.f4_writer_bytes, 'f4_profile': PROTOCOL['f4_profile'],
+           'recorder_profiles': [x for x in PROTOCOL['recorder_profiles'] if x in profiles] or profiles[:1]}
     # The case files: made here, outside quiet time, from the hashed inputs (private: words and ids of the data).
     cases = {}
     for p in profiles:
@@ -1205,11 +1235,17 @@ def expect_check(m, pair, side, recs, td):
         if not cond:
             problems.append(code)
 
-    if kind in ('load', 'sentinel', 'live', 'restart', 'default-load', 'default-live'):
+    if kind in ('load', 'sentinel', 'live', 'restart', 'small-w', 'default-load', 'default-live'):
         s = jf('store.ingest.json')
         need(s is not None, 'NO_STATE_FILE')
         if s:
             need(s.get('pieces') == want_pieces, 'PIECES_OPTION_MISMATCH')
+            # the hidden W of rows F3 and F4 (G6-D-NEW-3): set where the plan says, read back from the store's own
+            # ledger; nowhere else (the base build of row K writes neither field)
+            wb = want.get('writer_bytes')
+            need(s.get('writer_bytes') == wb, 'WRITER_BYTES_MISMATCH')
+            if wb is not None:
+                need(((s.get('budget') or {}).get('w') or {}).get('limit') == wb, 'WRITER_BYTES_MISMATCH_ledger')
             # the base build of row K does not write the field (prepare refused a binary with a test feature)
             need(s.get('pieces_default_build') is False or (side == BASE and 'pieces_default_build' not in s), 'TEST_FEATURE_BUILD')
             need(isinstance(s.get('snap'), dict) and s['snap'].get('complete') is True, 'NO_COMPLETE_AT_REST_SNAPSHOT')
@@ -1248,6 +1284,12 @@ def expect_check(m, pair, side, recs, td):
             for mode in ['callers_one', 'callers_many']:
                 rs = [r for r in v.get('results', []) if r.get('state') == mode]
                 need(bool(rs) and all(r.get('ok') is True and r.get('calls', 0) > 0 and r.get('wrong_or_error') == 0 for r in rs), f'UNCHECKED_CONCURRENT_CALLS_{mode}')
+            # the first call after a merge (G6-D-NEW-2): the purge wrote a segment again and the reader met it, and
+            # each first call is the writer's answer
+            rs = [r for r in v.get('results', []) if str(r.get('key', '')).startswith('first_after_merge/')]
+            merged = [r for r in rs if r['key'] == 'first_after_merge/merged']
+            calls = [r for r in rs if r['key'] != 'first_after_merge/merged']
+            need(len(merged) == 1 and merged[0].get('ok') is True and bool(calls) and all(r.get('ok') is True for r in calls), 'UNCHECKED_MERGE')
     if kind in ('q8', 'default-q8'):
         q = jf('q.json')
         need(q is not None, 'NO_QUERY_RESULT')
@@ -1305,7 +1347,7 @@ def cross_check(m, pair, side_dirs):
     files = {s: Path(side_dirs[s]) / name for s in SIDES}
     if not all(f.is_file() for f in files.values()):
         return [f'OFF_ON_DIFFER_{name}: a side has no file']
-    ans = {s: {r['key']: r.get('answer') for r in read_json(files[s]).get('results', []) if r['key'].startswith(('first_after_refresh', 'upserts', 'session'))} for s in SIDES}
+    ans = {s: {r['key']: r.get('answer') for r in read_json(files[s]).get('results', []) if r['key'].startswith(('first_after_refresh', 'first_after_merge', 'upserts', 'session'))} for s in SIDES}
     if ans['off'] != ans['on']:
         diff = sorted(k for k in set(ans['off']) | set(ans['on']) if ans['off'].get(k) != ans['on'].get(k))
         return [f'OFF_ON_DIFFER_{name}: {diff[:5]}']
@@ -1316,7 +1358,8 @@ def cross_check(m, pair, side_dirs):
 
 # A pair's problems that are about the answers or the machine stop the window at once (never --keep-going).
 VALIDITY = ('WRONG_ANSWER', 'PIECES_OPTION', 'TEST_FEATURE', 'SPAN_COUNT', 'WORKLOAD', 'MACHINE_NOT_QUIET', 'CASES_CHANGED', 'OFF_ON_DIFFER',
-            'UNCHECKED_CONCURRENT', 'NO_COMPLETE_AT_REST', 'HARNESS_CHANGED', 'INPUT_CHANGED', 'SESSION_FAMILY', 'AGG_WITHOUT_SUMS', 'DEFAULT_PATH')
+            'UNCHECKED_CONCURRENT', 'NO_COMPLETE_AT_REST', 'HARNESS_CHANGED', 'INPUT_CHANGED', 'SESSION_FAMILY', 'AGG_WITHOUT_SUMS', 'DEFAULT_PATH',
+            'WRITER_BYTES', 'UNCHECKED_MERGE')
 
 
 def sides_of(pair):
@@ -1796,13 +1839,99 @@ def cmd_verify(a):
             rec = run_step({'id': 'test-' + Path(exe).name, 'argv': [exe, '--test-threads=2'], 'env': {}, 'measure': False}, work / 'logs', m['config']['step_cap_seconds'], m['config'].get('slot'))
             done.setdefault('tests', []).append({'exe': Path(exe).name, 'sha256': sha256_file(exe), 'code': rec['code']})
             print(f"verify test {Path(exe).name}: {rec['code']}", flush=True)
+        done['recorder'] = recorder(m, tests, done)
     else:
         done['tests'] = 'not run: no --test-build-json (cargo test --release --no-run --message-format=json)'
+        done['recorder'] = 'not run: no --test-build-json'
     write_atomic(vp, done)
     bad = [t for t in done['tests'] if isinstance(t, dict) and t['code'] != 'OK'] if isinstance(done['tests'], list) else []
-    print(json.dumps({'verify': 'done', 'profiles': {p: v['ok'] for p, v in done['profiles'].items()}, 'tests_failed': len(bad)}))
-    if bad:
+    bad_rec = [p for p, r in done['recorder'].items() if not r.get('ok')] if isinstance(done['recorder'], dict) else []
+    print(json.dumps({'verify': 'done', 'profiles': {p: v['ok'] for p, v in done['profiles'].items()}, 'tests_failed': len(bad), 'recorder_failed': bad_rec}))
+    if bad or bad_rec:
         sys.exit(1)
+
+
+# The recorder tests on real data (G6-BUDGET, G6-D-NEW-1): test file -> its ignored test.
+RECORDER_TESTS = {'gate6_writer': 'real_load', 'gate6_scan': 'the_real_stores', 'gate6_load': 'real_data_reopen_and_second_import'}
+
+
+def test_exe(tests, name):
+    """The executable of one test file of the build: cargo names it `<file>-<16 hex digits>`."""
+    return next((e for e in tests if re.fullmatch(re.escape(name) + r'-[0-9a-f]{16}', Path(e).name)), None)
+
+
+def recorder_check(load, pieces):
+    """The problems of one `real_load` result: the writer's pieces over their reservation, W over its limit or
+    charged late or forced (pieces on), the result missing."""
+    if not isinstance(load, dict):
+        return ['no result file']
+    probs = []
+    if load.get('pieces') is not pieces or not load.get('spans'):
+        probs.append(f"the result is not of a load with pieces {'on' if pieces else 'off'}")
+    if pieces:
+        over, w = load.get('phase_writer_over_reserved_bytes'), load.get('w') or {}
+        if not isinstance(over, int) or over > 0:
+            probs.append(f'the writer\'s pieces passed their reservation by {over} bytes')
+        if not isinstance(w.get('high'), int) or not isinstance(w.get('limit'), int) or w['high'] > w['limit']:
+            probs.append(f"W high {w.get('high')} over its limit {w.get('limit')}")
+        if w.get('late') != 0 or w.get('forced') != 0:
+            probs.append(f"W charged late {w.get('late')} or forced {w.get('forced')}")
+    return probs
+
+
+def recorder(m, tests, done):
+    """G6-BUDGET (G6-D-NEW-1): the allocator recorder of the test build on real data, per data set of
+    `recorder_profiles`: a load with pieces and one without (`gate6_writer real_load`: the writer's pieces never over
+    their reservation, W never over its limit, nothing late or forced), the streaming scan on the store with pieces
+    (`gate6_scan the_real_stores`: S holds its budget, the same documents as the scan of reference), and a reopen with
+    a second import (`gate6_load real_data_reopen_and_second_import`: every load holds what it reserved). Untimed.
+    Every file is in private/ (the load writes a sample of words of the data for its compare); verify.json keeps
+    codes and counts only. The stores go after."""
+    work, run_id, cfg = Path(m['work']), m['run_id'], m['config']
+    exes = {n: test_exe(tests, n) for n in RECORDER_TESTS}
+    out = {}
+    for p in cfg['recorder_profiles']:
+        old = (done.get('recorder') or {}) if isinstance(done.get('recorder'), dict) else {}
+        if old.get(p, {}).get('ok'):
+            out[p] = old[p]
+            continue
+        missing = sorted(n for n, e in exes.items() if not e)
+        if missing:
+            out[p] = {'ok': False, 'problems': [f'no test executable {missing} in the test build']}
+            continue
+        base = work / 'private' / 'recorder'
+        if not base.exists():
+            make_owned(base, run_id, work)
+        d = base / p
+        rm_owned(d, run_id, work)
+        make_owned(d, run_id, work)
+        data = str(Path(cfg['data_root']) / p)
+        res = {'steps': {}, 'problems': []}
+
+        def run(sid, exe, test, env):
+            rec = run_step({'id': sid, 'argv': [exe, '--ignored', '--exact', test, '--test-threads=1', '--nocapture'], 'env': env}, d,
+                           cfg['step_cap_seconds'], cfg.get('slot'))
+            res['steps'][sid] = {k: rec.get(k) for k in ['code', 'real_seconds', 'peak_memory_footprint_bytes', 'max_rss_bytes']}
+            print(f"verify recorder {p} {sid}: {rec['code']}", flush=True)
+            if rec['code'] != 'OK':
+                res['problems'].append(f"{sid}: {rec['code']}")
+        for side in ['on', 'off']:
+            run(f'load-{side}', exes['gate6_writer'], 'real_load', {'GATE6_REAL': f'{data}:{side}:{d}/store-{side}:{d}/load-{side}.json'})
+            f = d / f'load-{side}.json'
+            load = read_json(f) if f.is_file() else None
+            res['problems'] += [f'load-{side}: {x}' for x in recorder_check(load, side == 'on')]
+            if load:
+                res[f'load_{side}'] = {k: load.get(k) for k in ['raw_bytes', 'spans', 'phase_writer_peak_bytes', 'phase_writer_over_reserved_bytes',
+                                                                 'phase_load_peak_bytes', 'process_peak_bytes_recorder', 'phys_footprint_lifetime_max', 'w']}
+        run('scan', exes['gate6_scan'], 'the_real_stores', {'GATE6_STORES': f'{p}={d}/store-on', 'GATE6_SCAN_OUT': f'{d}/scan.json'})
+        run('second-import', exes['gate6_load'], 'real_data_reopen_and_second_import', {'MAGPIE_G6_DATA': data})
+        for side in ['on', 'off']:
+            x = d / f'store-{side}'
+            if x.is_dir() and not x.is_symlink() and inside(x, d):  # made by the test inside the runner's own folder
+                shutil.rmtree(x)
+        res['ok'] = not res['problems'] and len(res['steps']) == 4
+        out[p] = res
+    return out
 
 
 def cmd_preflight(a):
@@ -1818,6 +1947,61 @@ def cmd_preflight(a):
 
 
 # ---------- the report ----------
+
+LEDGER_SCHEMA = 'magpie-budget-ledger/1'
+# the gate 6 test files that verify must run (G6-BUDGET): the recorder proofs of W, the loads, R and S
+GATE6_TEST_FILES = ['gate6_alloc', 'gate6_load', 'gate6_scan', 'gate6_writer']
+# the writer counts of a trace that was evicted for room and came back (bench/magpie `writer_counts`; F3's premise)
+CAME_BACK = ['traces loaded from the index (gate 3d: a trace that was not in the cache learns its table again)',
+             'traces not loaded: over a limit (the weighted cache, the table limit, the recipe numbers, the bytes held at once, the own text read), or copies of one span on a pick of the summary']
+
+
+def came_back(state):
+    pieces = (state.get('writer_counts') or {}).get('pieces') or {}
+    return sum(pieces.get(k) or 0 for k in CAME_BACK)
+
+
+def tables_stopped(state):
+    return ((((state.get('budget') or {}).get('w') or {}).get('counts') or {}).get('tables stopped: no room for what they learn')) or 0
+
+
+def ledgers(v, where=''):
+    """Every W/R/S ledger in a result (`testing::ledger`, at any depth): (where, ledger)."""
+    if isinstance(v, dict):
+        if v.get('schema') == LEDGER_SCHEMA:
+            yield where or '.', v
+            return
+        for k, x in v.items():
+            yield from ledgers(x, f'{where}.{k}' if where else k)
+    elif isinstance(v, list):
+        for i, x in enumerate(v):
+            yield from ledgers(x, f'{where}[{i}]')
+
+
+def ledger_problems(led):
+    """G6-BUDGET of one ledger: nothing charged late or forced in W and its sublimits, and no account's high water
+    over its limit. A writer's ledger has W; a read-only store's has none (null)."""
+    probs = []
+    for a in ['w', 'words', 'reload', 'r', 's']:
+        x = led.get(a)
+        if x is None and a in ('w', 'words', 'reload'):
+            continue
+        if not isinstance(x, dict) or not isinstance(x.get('high'), int) or not isinstance(x.get('limit'), int):
+            probs.append(f'{a}: no high water or limit')
+            continue
+        if x['high'] > x['limit']:
+            probs.append(f"{a}: high water {x['high']} over its limit {x['limit']}")
+        if a in ('w', 'words', 'reload') and (x.get('late') != 0 or x.get('forced') != 0):
+            probs.append(f"{a}: charged late {x.get('late')}, forced {x.get('forced')}")
+    return probs
+
+
+def ledger_refusals(led):
+    n = 0
+    for a in ['w', 'words', 'reload']:
+        n += sum(((led.get(a) or {}).get('refusals') or {}).values())
+    return n + sum((led.get(a) or {}).get('refusals') or 0 for a in ['r', 's'])
+
 
 def med(v):
     v = [x for x in v if x is not None]
@@ -1985,7 +2169,7 @@ class Report:
             rr = [r for r in self.rounds(f'D-{prof}-', lambda p, s: next((r['cold_ms'] for r in (self.side_file(p, s, 'reads.json') or {}).get('results', []) if r['key'] == 'export'), None)) if r[0] is not None]
             self.row(f'D {prof} export (complete)', f'D-{prof}-', rr, 'ms')
             # J: reader states
-            for st_name in ['fresh_open', 'warm', 'after_eviction', 'first_after_refresh']:
+            for st_name in ['fresh_open', 'warm', 'after_eviction', 'first_after_refresh', 'first_after_merge']:
                 def stt(p, s, st_name=st_name):
                     v = self.side_file(p, s, 'readers.json')
                     rs = [r for r in (v or {}).get('results', []) if r.get('state') == st_name]
@@ -2015,10 +2199,30 @@ class Report:
                 for name, n in sorted(fell.items()):
                     self.rows.append({'row': f'C {prof} with pieces, {name}', 'value': n, 'rule': 'G6-SCAN (counts over all rounds)'})
         # E, F, G
-        for stem, name, sid in [(f'E1-{small}-', 'E live (small)', 'live'), (f'F1-{small}-', 'F restart in the live load', 'live'), (f'F2-{small}-', 'F restart in the bulk load', 'ingest')]:
+        f4p = c['f4_profile'] if c['f4_profile'] in c['profiles'] else small
+        f3w, f4w = c['f3_writer_bytes'], c['f4_writer_bytes']
+        for stem, name, sid in [(f'E1-{small}-', 'E live (small)', 'live'), (f'F1-{small}-', 'F restart in the live load', 'live'), (f'F2-{small}-', 'F restart in the bulk load', 'ingest'),
+                                (f'F3-{small}-', f'F3 small cache: the live load of {small} with W {f3w:,} bytes', 'live'),
+                                (f'F4-{f4p}-', f'F4 trace over the cache: the bulk load of {f4p} with W {f4w:,} bytes', 'ingest')]:
             self.row(name + ' seconds', stem, self.rounds(stem, lambda p, s: sidecar(p, s).get('ingest_seconds')), 's')
             self.row(name + ' peak footprint', stem, self.rounds(stem, lambda p, s, sid=sid: (self.step(p, s, sid) or {}).get('peak_memory_footprint_bytes')), 'bytes')
-        for stem, name in [(f'F1-{small}-', 'restart in the live load'), (f'F2-{small}-', 'restart in the bulk load')]:
+        # the premises of F3 and F4 (G6-D-NEW-3), from the on side's counts of every valid round: a row whose premise
+        # does not hold measures nothing it names (G6-COVERAGE then does not pass)
+        self.premises_not_met = []
+        for stem, name, test, what in [
+                (f'F3-{small}-', 'F3 small cache', lambda v: came_back(v) > 0 and tables_stopped(v) == 0,
+                 'traces evicted for room came back (loaded again, or not loaded: over a limit), and no table stopped (each trace fits in W)'),
+                (f'F4-{f4p}-', 'F4 trace over the cache', lambda v: tables_stopped(v) > 0, 'a table stopped: no room in W for what it learns (a trace outgrew W)')]:
+            vals = [sidecar(p, 'on') for p in self.pairs(stem) if self.valid(p)]
+            met = bool(vals) and all(test(v) for v in vals)
+            seen = '; '.join(f'round {i + 1}: came back {came_back(v)}, tables stopped {tables_stopped(v)}' for i, v in enumerate(vals))
+            self.rows.append({'row': f'{name}: premise', 'stems': [stem], 'rule': 'G6-LOST-SHARING (G6-D-NEW-3)',
+                              'note': f"{'MET' if met else 'NOT MET' if vals else 'NOT RUN'}: {what} ({seen or 'no valid round'})"})
+            if vals and not met:
+                self.premises_not_met.append(name)
+        for stem, name in [(f'F1-{small}-', 'restart in the live load'), (f'F2-{small}-', 'restart in the bulk load'),
+                           (f'F3-{small}-', f'small cache (W {f3w:,} bytes; the same load at the constant W: E live)'),
+                           (f'F4-{f4p}-', f'trace over the cache (W {f4w:,} bytes; the same load at the constant W: B {f4p})')]:
             bpr = self.rounds(stem, lambda p, s: ratio(((sidecar(p, s).get('snap') or {}).get('folder_file_bytes') or {}).get('bytes'), sidecar(p, s).get('raw_bytes')))
             self.row(f'G6-LOST-SHARING {name}: store bytes per raw byte', stem, bpr, 'bytes/byte', 'G6-LOST-SHARING (measured, no line)')
 
@@ -2088,16 +2292,16 @@ class Report:
                 return v.get(key) if key else (v.get('final_spans', 0) / v['secs'] if v.get('secs') else None)
             self.row(f'I {cmd} throughput (fixed time)', stem, self.rounds(stem, thr), 'upserts/s' if cmd == 'updates' else 'spans/s')
         self.build_default(small, sidecar)
-        # proofs that are not this runner's
-        budget = next(b['blocker'] for b in m['blocked'] if 'G6-BUDGET' in b['row'])
-        self.rules.append({'rule': 'G6-BUDGET', 'scope': 'W/R/S allocator ledger', 'verdict': 'BLOCKED', 'note': budget})
+        self.build_budget(planned)
         # correctness and coverage
         done = [p['pair_id'] for p in planned if self.valid(p)]
         failed = [p['pair_id'] for p in planned if self.ptr.get(p['pair_id']) is not None and not self.valid(p)]
         self.rules.append({'rule': 'G6-CORRECT', 'scope': 'every pair that ran', 'verdict': 'FAIL' if failed else ('PASS' if done else 'NOT RUN'),
                            'note': f'{len(failed)} failed, invalid or stale pair(s): {failed[:10]}'})
-        self.rules.append({'rule': 'G6-COVERAGE', 'scope': 'every planned pair and row', 'verdict': 'PASS' if len(done) == len(planned) and not m['blocked'] else ('BLOCKED' if len(done) == len(planned) else 'NOT RUN'),
-                           'note': f'{len(done)} of {len(planned)} pairs complete and valid; {len(m["blocked"])} row(s) blocked'})
+        short = m['blocked'] or self.premises_not_met
+        self.rules.append({'rule': 'G6-COVERAGE', 'scope': 'every planned pair and row', 'verdict': 'PASS' if len(done) == len(planned) and not short else ('BLOCKED' if len(done) == len(planned) else 'NOT RUN'),
+                           'note': f'{len(done)} of {len(planned)} pairs complete and valid; {len(m["blocked"])} row(s) blocked'
+                                   + (f'; premise not met: {self.premises_not_met}' if self.premises_not_met else '')})
         # a data set with a failed or invalid pair: none of its rules is a verdict, and none shows a value (every rule
         # of a data set names it: B, C, D, J and the absolute rules of G alike; review of 74856ba, finding 7)
         run_invalid = (Path(m['work']) / 'checkpoints' / 'invalid-run.json').is_file()
@@ -2106,6 +2310,65 @@ class Report:
                 r.update({'verdict': 'INVALID', 'rounds': [], 'median_ratio': None, 'off_median': None, 'on_median': None})
                 if run_invalid:
                     r['note'] = 'an input changed during the run (checkpoints/invalid-run.json)'
+
+    def build_budget(self, planned):
+        """G6-BUDGET (G6-D-NEW-1): the W/R/S ledger of every side of this build that ran (every ledger in its result
+        files: W, its word cache and reload sublimit, R, S; nothing charged late or forced, no high water over its
+        limit), the whole-process peaks of its steps beside it, and the allocator recorder of verify (the gate 6 test
+        files, and the recorder on real data). FAIL on any problem; NOT RUN while evidence is missing; else PASS.
+        Not ledgers: the base build of row K (it has no ledger) and the import of G1 (magpie-server; its JSON has
+        none)."""
+        m = self.m
+        problems, missing, n = [], [], 0
+        per_stem = {}
+        for p in planned:
+            rec = self.valid(p)
+            if not rec:
+                continue
+            for side in sides_of(p):
+                if side == BASE or p['kind'] == 'import':
+                    continue
+                d = Path(m['work']) / 'results' / p['pair_id'] / rec['attempt'] / side
+                found = [(f.name, where, l) for f in sorted(d.glob('*.json')) for where, l in ledgers(read_json(f))]
+                if not found:
+                    missing.append(f"{p['pair_id']}/{side}")
+                    continue
+                agg = per_stem.setdefault((p['stem'], side), {'w': 0, 'words': 0, 'reload': 0, 'r': 0, 's': 0, 'refusals': 0, 'footprint': 0, 'rss': 0, 'ledgers': 0})
+                for name, where, l in found:
+                    n += 1
+                    agg['ledgers'] += 1
+                    problems += [f"{p['pair_id']}/{side}/{name}:{where}: {x}" for x in ledger_problems(l)]
+                    for a in ['w', 'words', 'reload', 'r', 's']:
+                        agg[a] = max(agg[a], (l.get(a) or {}).get('high') or 0)
+                    agg['refusals'] = max(agg['refusals'], ledger_refusals(l))
+                for st in rec['sides'].get(side, {}).get('steps', []):
+                    agg['footprint'] = max(agg['footprint'], st.get('peak_memory_footprint_bytes') or 0)
+                    agg['rss'] = max(agg['rss'], st.get('max_rss_bytes') or 0)
+        for stem in sorted({k[0] for k in per_stem}):
+            show = lambda side: (lambda a: None if a is None else f"W {a['w']:,} (words {a['words']:,}, reload {a['reload']:,}), R {a['r']:,}, S {a['s']:,}; refusals {a['refusals']:,}; "
+                                 f"peak footprint {a['footprint']:,}, RSS {a['rss']:,} ({a['ledgers']} ledgers)")(per_stem.get((stem, side)))
+            self.rows.append({'row': f'Budget ledger {stem} (highest high water of each account, the most refusals of one ledger; the steps\' whole-process peaks)',
+                              'stems': [stem], 'off': show('off'), 'on': show('on'), 'unit': 'bytes', 'rule': 'G6-BUDGET (G6-D-NEW-1)'})
+        v = read_json(Path(m['work']) / 'oracles' / 'verify.json') if (Path(m['work']) / 'oracles' / 'verify.json').is_file() else {}
+        tests, rec_ = v.get('tests'), v.get('recorder')
+        if isinstance(tests, list):
+            names = {re.sub(r'-[0-9a-f]{16}$', '', t['exe']) for t in tests}
+            problems += [f"verify test {t['exe']}: {t['code']}" for t in tests if t['code'] != 'OK']
+            missing += [f'verify test {x}' for x in GATE6_TEST_FILES if x not in names]
+        else:
+            missing.append(f'verify tests: {tests or "not run"}')
+        if isinstance(rec_, dict):
+            for prof in m['config']['recorder_profiles']:
+                r = rec_.get(prof)
+                if r is None:
+                    missing.append(f'verify recorder {prof}')
+                elif not r.get('ok'):
+                    problems += [f'verify recorder {prof}: {x}' for x in r.get('problems') or ['failed']]
+        else:
+            missing.append(f'verify recorder: {rec_ or "not run"}')
+        verdict_ = 'FAIL' if problems else 'NOT RUN' if missing or not n else 'PASS'
+        self.rules.append({'rule': 'G6-BUDGET', 'scope': 'the W/R/S ledger of every side of this build, and the allocator recorder of verify', 'verdict': verdict_,
+                           'note': f'{n} ledgers checked; problems {len(problems)}: {problems[:10]}; evidence missing {len(missing)}: {missing[:10]}'})
 
     def build_default(self, small, sidecar):
         """Row K (G6-DEFAULT): the default path, pieces off on both sides, this build over the base build, one ratio
@@ -2248,6 +2511,8 @@ def main(argv=None):
     p.add_argument('--base-bin-dir', default=None, help='row K: the four release binaries of the base commit, built in their own CARGO_TARGET_DIR')
     p.add_argument('--base-checkout', default=None, help='row K: the checkout (worktree) of the base commit they were built from; it must stay until the window is done')
     p.add_argument('--default-rounds', type=int, default=PROTOCOL['default_rounds'], help='row K: paired rounds of each load and query row')
+    p.add_argument('--f3-writer-bytes', type=int, default=PROTOCOL['f3_writer_bytes'], help='row F3: the W of the writer (another value than the protocol is a deviation)')
+    p.add_argument('--f4-writer-bytes', type=int, default=PROTOCOL['f4_writer_bytes'], help='row F4: the W of the writer (another value than the protocol is a deviation)')
     for name in ['verify', 'preflight', 'sentinel', 'measure', 'cleanup']:
         q = sub.add_parser(name)
         q.add_argument('--manifest', required=True)

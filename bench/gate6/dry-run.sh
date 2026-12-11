@@ -6,6 +6,9 @@
 #   With the base build (the four binaries of the base commit, and the worktree they were built from): row K too, the
 #   default path, the base build against this build with pieces off on both sides. Without it row K is BLOCKED.
 #   GATE6_ONLY=<groups of measure> (GATE6_ONLY=K: row K alone): no sentinel; the other rows are not run.
+#   GATE6_TEST_BUILD_JSON=<file of cargo test --release -p magpiedb --no-run --message-format=json>: verify also runs the
+#   test executables and the allocator recorder on real data (here: the dev data under the names small and real-lmcache).
+#   F3 and F4 get the W values that show their premises on the dev data (512 KiB, 16 KiB), not the protocol's.
 #   The whole dry run is ONE heavy job: run it inside one slot of the shared wrapper (this Mac), as above; its steps
 #   then take no slot of their own (GATE6_SLOT=none, the default here). It prints the work folder: delete it when done.
 # Data: the `dev` profile (made in data/dev if missing), copied under each of the seven names of the gate.
@@ -34,8 +37,13 @@ G6="python3 -I bench/gate6/run.py"
 M=$DRY/work/manifest.json
 echo "dry run in $DRY"
 $G6 prepare --dry --slot "${GATE6_SLOT:-none}" --bin-dir "$BIN" --data-root "$DRY/data" --work "$DRY/work" --manifest "$M" \
-  --load-rounds 2 --query-rounds 2 --query-repeats 1 --per-kind 2 --scale-spans 20000 --stress-secs 3 "$@"
-$G6 verify --manifest "$M"
+  --load-rounds 2 --query-rounds 2 --query-repeats 1 --per-kind 2 --scale-spans 20000 --stress-secs 3 \
+  --f3-writer-bytes 524288 --f4-writer-bytes 16384 "$@"
+if [ -n "${GATE6_TEST_BUILD_JSON:-}" ]; then
+  $G6 verify --manifest "$M" --test-build-json "$GATE6_TEST_BUILD_JSON"
+else
+  $G6 verify --manifest "$M"
+fi
 if [ -n "${GATE6_ONLY:-}" ]; then
   # Only these groups, with no sentinel (row K needs none; another row goes on as after a sentinel loss: DIAGNOSTIC).
   rc=0

@@ -1,0 +1,270 @@
+{
+ "what": "Untimed loads with pieces on at the constant W (writer_bytes null) and at smaller W through the hidden hook (G6-D-NEW-3). came_back: traces evicted for room that came back (loaded again, or not loaded: over a limit). Counts and bytes only; generated data (bench/gen.mjs, macOS word list).",
+ "command": "results/gate6-small-w/run.sh <bin dir> <data root> <out.json>",
+ "runs": [
+  {
+   "run": "heavy-ingest-0",
+   "writer_bytes": null,
+   "raw_bytes": 4757883053,
+   "disk_bytes": 1012341135,
+   "spans": 126502,
+   "came_back": 0,
+   "pointer_pieces": 2762325,
+   "new_pieces": 1070829,
+   "texts_whole_trace_does_not_share": 0,
+   "texts_whole_hour_plain": 0,
+   "pieces_not_learned": 0,
+   "w": {
+    "limit": 134217728,
+    "high": 109629482,
+    "late": 0,
+    "forced": 0
+   },
+   "w_counts": {
+    "bytes of the tables evicted": 212453760,
+    "cached traces evicted for room": 6804,
+    "commits asked for room": 0,
+    "loads refused: no room in W or its reload sublimit": 0,
+    "tables stopped: no room for what they learn": 0,
+    "texts own: no room for their words": 0,
+    "texts whole: no room for a new hour": 0,
+    "texts whole: no room for the plan": 0,
+    "trials failed: no room": 0,
+    "word cache emptied: no room": 0
+   },
+   "words_high": 7651362,
+   "reload_high": 0
+  },
+  {
+   "run": "heavy-ingest-1048576",
+   "writer_bytes": 1048576,
+   "raw_bytes": 4757883053,
+   "disk_bytes": 1627977950,
+   "spans": 126502,
+   "came_back": 0,
+   "pointer_pieces": 6251,
+   "new_pieces": 163982,
+   "texts_whole_trace_does_not_share": 0,
+   "texts_whole_hour_plain": 170621,
+   "pieces_not_learned": 122952,
+   "w": {
+    "limit": 1048576,
+    "high": 1048576,
+    "late": 0,
+    "forced": 0
+   },
+   "w_counts": {
+    "bytes of the tables evicted": 50946112,
+    "cached traces evicted for room": 8926,
+    "commits asked for room": 38,
+    "loads refused: no room in W or its reload sublimit": 0,
+    "tables stopped: no room for what they learn": 681,
+    "texts own: no room for their words": 5352,
+    "texts whole: no room for a new hour": 166346,
+    "texts whole: no room for the plan": 4275,
+    "trials failed: no room": 0,
+    "word cache emptied: no room": 560
+   },
+   "words_high": 131064,
+   "reload_high": 0
+  },
+  {
+   "run": "heavy-ingest-262144",
+   "writer_bytes": 262144,
+   "raw_bytes": 4757883053,
+   "disk_bytes": 1624241232,
+   "spans": 126502,
+   "came_back": 0,
+   "pointer_pieces": 26,
+   "new_pieces": 88526,
+   "texts_whole_trace_does_not_share": 0,
+   "texts_whole_hour_plain": 182883,
+   "pieces_not_learned": 95771,
+   "w": {
+    "limit": 262144,
+    "high": 262144,
+    "late": 0,
+    "forced": 0
+   },
+   "w_counts": {
+    "bytes of the tables evicted": 12882688,
+    "cached traces evicted for room": 8872,
+    "commits asked for room": 37,
+    "loads refused: no room in W or its reload sublimit": 0,
+    "tables stopped: no room for what they learn": 595,
+    "texts own: no room for their words": 2393,
+    "texts whole: no room for a new hour": 178534,
+    "texts whole: no room for the plan": 4349,
+    "trials failed: no room": 0,
+    "word cache emptied: no room": 7
+   },
+   "words_high": 32766,
+   "reload_high": 0
+  },
+  {
+   "run": "heavy-ingest-33554432",
+   "writer_bytes": 33554432,
+   "raw_bytes": 4757883053,
+   "disk_bytes": 1012341658,
+   "spans": 126502,
+   "came_back": 0,
+   "pointer_pieces": 2762325,
+   "new_pieces": 1070829,
+   "texts_whole_trace_does_not_share": 0,
+   "texts_whole_hour_plain": 0,
+   "pieces_not_learned": 0,
+   "w": {
+    "limit": 33554432,
+    "high": 31416328,
+    "late": 0,
+    "forced": 0
+   },
+   "w_counts": {
+    "bytes of the tables evicted": 261705856,
+    "cached traces evicted for room": 8375,
+    "commits asked for room": 0,
+    "loads refused: no room in W or its reload sublimit": 0,
+    "tables stopped: no room for what they learn": 0,
+    "texts own: no room for their words": 0,
+    "texts whole: no room for a new hour": 0,
+    "texts whole: no room for the plan": 0,
+    "trials failed: no room": 0,
+    "word cache emptied: no room": 253
+   },
+   "words_high": 4194304,
+   "reload_high": 0
+  },
+  {
+   "run": "heavy-ingest-8388608",
+   "writer_bytes": 8388608,
+   "raw_bytes": 4757883053,
+   "disk_bytes": 1036485893,
+   "spans": 126502,
+   "came_back": 0,
+   "pointer_pieces": 2681345,
+   "new_pieces": 1056582,
+   "texts_whole_trace_does_not_share": 0,
+   "texts_whole_hour_plain": 2931,
+   "pieces_not_learned": 7413,
+   "w": {
+    "limit": 8388608,
+    "high": 8388608,
+    "late": 0,
+    "forced": 0
+   },
+   "w_counts": {
+    "bytes of the tables evicted": 275356288,
+    "cached traces evicted for room": 8828,
+    "commits asked for room": 0,
+    "loads refused: no room in W or its reload sublimit": 0,
+    "tables stopped: no room for what they learn": 56,
+    "texts own: no room for their words": 509,
+    "texts whole: no room for a new hour": 2572,
+    "texts whole: no room for the plan": 359,
+    "trials failed: no room": 0,
+    "word cache emptied: no room": 4339
+   },
+   "words_high": 1048574,
+   "reload_high": 0
+  },
+  {
+   "run": "small-live-0",
+   "writer_bytes": null,
+   "raw_bytes": 1132541551,
+   "disk_bytes": 576087617,
+   "spans": 809982,
+   "came_back": 0,
+   "pointer_pieces": 353239,
+   "new_pieces": 1018985,
+   "texts_whole_trace_does_not_share": 0,
+   "texts_whole_hour_plain": 0,
+   "pieces_not_learned": 0,
+   "w": {
+    "limit": 134217728,
+    "high": 101038452,
+    "late": 0,
+    "forced": 0
+   },
+   "w_counts": {
+    "bytes of the tables evicted": 343086528,
+    "cached traces evicted for room": 71374,
+    "commits asked for room": 0,
+    "loads refused: no room in W or its reload sublimit": 0,
+    "tables stopped: no room for what they learn": 0,
+    "texts own: no room for their words": 0,
+    "texts whole: no room for a new hour": 0,
+    "texts whole: no room for the plan": 0,
+    "trials failed: no room": 0,
+    "word cache emptied: no room": 0
+   },
+   "words_high": 424316,
+   "reload_high": 0
+  },
+  {
+   "run": "small-live-1048576",
+   "writer_bytes": 1048576,
+   "raw_bytes": 1132541551,
+   "disk_bytes": 582782006,
+   "spans": 809982,
+   "came_back": 62090,
+   "pointer_pieces": 276684,
+   "new_pieces": 805370,
+   "texts_whole_trace_does_not_share": 248847,
+   "texts_whole_hour_plain": 0,
+   "pieces_not_learned": 0,
+   "w": {
+    "limit": 1048576,
+    "high": 987552,
+    "late": 0,
+    "forced": 0
+   },
+   "w_counts": {
+    "bytes of the tables evicted": 358953920,
+    "cached traces evicted for room": 89908,
+    "commits asked for room": 455,
+    "loads refused: no room in W or its reload sublimit": 0,
+    "tables stopped: no room for what they learn": 0,
+    "texts own: no room for their words": 0,
+    "texts whole: no room for a new hour": 0,
+    "texts whole: no room for the plan": 0,
+    "trials failed: no room": 0,
+    "word cache emptied: no room": 10932
+   },
+   "words_high": 131072,
+   "reload_high": 0
+  },
+  {
+   "run": "small-live-524288",
+   "writer_bytes": 524288,
+   "raw_bytes": 1132541551,
+   "disk_bytes": 606675150,
+   "spans": 809982,
+   "came_back": 185940,
+   "pointer_pieces": 194751,
+   "new_pieces": 568761,
+   "texts_whole_trace_does_not_share": 534417,
+   "texts_whole_hour_plain": 0,
+   "pieces_not_learned": 0,
+   "w": {
+    "limit": 524288,
+    "high": 522216,
+    "late": 0,
+    "forced": 0
+   },
+   "w_counts": {
+    "bytes of the tables evicted": 279161920,
+    "cached traces evicted for room": 89933,
+    "commits asked for room": 1167,
+    "loads refused: no room in W or its reload sublimit": 0,
+    "tables stopped: no room for what they learn": 0,
+    "texts own: no room for their words": 0,
+    "texts whole: no room for a new hour": 0,
+    "texts whole: no room for the plan": 0,
+    "trials failed: no room": 0,
+    "word cache emptied: no room": 18547
+   },
+   "words_high": 65536,
+   "reload_high": 0
+  }
+ ]
+}

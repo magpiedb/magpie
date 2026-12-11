@@ -110,8 +110,12 @@ def plan_cfg(**kw):
          'scale_spans': 10_000_000, 'scale_min_free_gb': 25, 'scale_conc_secs': 20, 'stress_secs': 120,
          'bigtrace_args': [], 'upserts_args': ['--traces', '2000'], 'per_kind': 8, 'max_load': 2.0, 'cpu_busy_pct': 30.0, 'step_cap_seconds': 14400,
          'dry': False, 'slot': None, 'slots_dir': '/slots', 'monitor_seconds': 5.0,
-         'default_rounds': 5, 'base_bin_dir': '/base-bin', 'base_commit': g6.PROTOCOL['base_commit'], 'base_dirty': False}
+         'default_rounds': 5, 'base_bin_dir': '/base-bin', 'base_commit': g6.PROTOCOL['base_commit'], 'base_dirty': False,
+         'f3_writer_bytes': g6.PROTOCOL['f3_writer_bytes'], 'f4_writer_bytes': g6.PROTOCOL['f4_writer_bytes'], 'f4_profile': g6.PROTOCOL['f4_profile'],
+         'recorder_profiles': g6.PROTOCOL['recorder_profiles']}
     c.update(kw)
+    if 'recorder_profiles' not in kw:  # as prepare: the recorder's data sets that the run has, else its first
+        c['recorder_profiles'] = [x for x in g6.PROTOCOL['recorder_profiles'] if x in c['profiles']] or c['profiles'][:1]
     return c
 
 
@@ -161,6 +165,11 @@ def complete(m, pid, att='a1', ok=True, files=None, source=None, sides=None):
     g6.write_atomic(rp, rec)
     g6.publish_pointer(m, pid, att, rp)
     return rec
+
+
+# The records of the first call after a merge in a readers file (bench/magpie g6-readers, G6-D-NEW-2).
+MERGED = [{'key': 'first_after_merge/merged', 'kind': 'state', 'ok': True, 'code': 'OK', 'answer': {'merged': True}},
+          {'key': 'first_after_merge/word-0/count', 'state': 'first_after_merge', 'ok': True, 'code': 'OK', 'answer': {'count': 3}, 'cold_ms': 1.0}]
 
 
 class Args:
@@ -872,8 +881,42 @@ class SideChecks(unittest.TestCase):
         self.assertIn('UNCHECKED_CONCURRENT_CALLS_callers_many', probs)
         (self.td / 'readers.json').write_text(json.dumps({**base, 'results': [rec('callers_one'), rec('callers_many', ok=False, wrong=1)]}))
         self.assertIn('UNCHECKED_CONCURRENT_CALLS_callers_many', g6.expect_check(self.m, self.pair('readers'), 'on', [], self.td))
-        (self.td / 'readers.json').write_text(json.dumps({**base, 'results': [rec('callers_one'), rec('callers_many')]}))
+        (self.td / 'readers.json').write_text(json.dumps({**base, 'results': [rec('callers_one'), rec('callers_many')] + MERGED}))
         self.assertEqual(g6.expect_check(self.m, self.pair('readers'), 'on', [], self.td), [])
+
+    def test_the_first_call_after_a_merge_must_be_checked(self):
+        base = {'status': 'ok', 'pieces': True, 'pieces_default_build': False, 'cases_sha256': 'c' * 64}
+        calls = [{'key': f'{m}/word-0/count', 'state': m, 'ok': True, 'calls': 7, 'wrong_or_error': 0} for m in ['callers_one', 'callers_many']]
+        check = lambda results: (self.td / 'readers.json').write_text(json.dumps({**base, 'results': calls + results})) and \
+            g6.expect_check(self.m, self.pair('readers'), 'on', [], self.td)
+        self.assertIn('UNCHECKED_MERGE', check([]))                       # the old readers file: no merge at all
+        self.assertIn('UNCHECKED_MERGE', check(MERGED[:1]))               # merged, but no first call checked
+        self.assertIn('UNCHECKED_MERGE', check([{**MERGED[0], 'ok': False, 'code': 'NO_MERGE'}] + MERGED[1:]))   # the purge merged nothing
+        self.assertIn('UNCHECKED_MERGE', check(MERGED[:1] + [{**MERGED[1], 'ok': False}]))
+        self.assertEqual(check(MERGED), [])
+        self.assertTrue(any(c.startswith('UNCHECKED_MERGE') for c in g6.VALIDITY), 'an unchecked merge stops the window')
+
+    def test_the_hidden_w_is_set_only_where_the_plan_says(self):
+        st = {'pieces': True, 'pieces_default_build': False, 'spans': 5, 'snap': {'complete': True}}
+        (self.td / 'digest.json').write_text(json.dumps({'status': 'ok', 'pieces': True}))
+        small_w = {'kind': 'small-w', 'profile': 'small', 'trials': {'on': {'expect': {'pieces': True, 'writer_bytes': 1 << 20}}}}
+        check = lambda state, pair: (self.td / 'stores' / 'store.ingest.json').write_text(json.dumps(state)) and g6.expect_check(self.m, pair, 'on', [], self.td)
+        self.assertIn('WRITER_BYTES_MISMATCH', check(st, small_w))                                             # the variable did not reach the binary
+        self.assertIn('WRITER_BYTES_MISMATCH_ledger', check({**st, 'writer_bytes': 1 << 20, 'budget': {'w': {'limit': 128 << 20}}}, small_w))   # not the store's W
+        self.assertEqual(check({**st, 'writer_bytes': 1 << 20, 'budget': {'w': {'limit': 1 << 20}}}, small_w), [])
+        self.assertIn('WRITER_BYTES_MISMATCH', check({**st, 'writer_bytes': 1 << 20}, self.pair('load')))       # a load of the constant W may not have it
+        self.assertEqual(check(st, self.pair('load')), [])
+        self.assertTrue(any(c.startswith('WRITER_BYTES') for c in g6.VALIDITY))
+
+    def test_off_and_on_must_give_the_same_first_answers_after_a_merge(self):
+        sides = {s: self.tmp / s for s in g6.SIDES}
+        for s, d in sides.items():
+            d.mkdir()
+            n = 3 if s == 'off' else 4
+            (d / 'readers.json').write_text(json.dumps({'results': MERGED[:1] + [{**MERGED[1], 'answer': {'count': n}}]}))
+        self.assertTrue(g6.cross_check(self.m, {'kind': 'readers'}, sides)[0].startswith('OFF_ON_DIFFER_readers.json'))
+        (sides['on'] / 'readers.json').write_text((sides['off'] / 'readers.json').read_text())
+        self.assertEqual(g6.cross_check(self.m, {'kind': 'readers'}, sides), [])
 
     def test_a_measured_load_needs_its_export_digest(self):
         (self.td / 'stores' / 'store.ingest.json').write_text(json.dumps({'pieces': True, 'pieces_default_build': False, 'spans': 5, 'snap': {'complete': True}}))
@@ -1146,12 +1189,168 @@ class ReportRows(unittest.TestCase):
         r.build()
         self.assertTrue(r.rules and all(x['verdict'] == 'INVALID' for x in r.rules if x.get('profile')))
 
+    def test_f3_and_f4_say_if_their_premise_held(self):
+        m = full_manifest(self.work)
+        state = lambda back, stopped: {'store.ingest.json': {'writer_counts': {'pieces': {g6.CAME_BACK[0]: 0, g6.CAME_BACK[1]: back}},
+                                                             'budget': {'w': {'counts': {'tables stopped: no room for what they learn': stopped}}}}}
+        complete(m, 'F3-small-r1', files={'off': state(0, 0), 'on': state(7, 0)})
+        complete(m, 'F4-heavy-r1', files={'off': state(0, 0), 'on': state(0, 0)})
+        r = g6.Report(m)
+        r.build()
+        note = {x['row']: x['note'] for x in r.rows if x['row'].endswith(': premise')}
+        self.assertTrue(note['F3 small cache: premise'].startswith('MET'), note)
+        self.assertTrue(note['F4 trace over the cache: premise'].startswith('NOT MET'), note)
+        self.assertEqual(r.premises_not_met, ['F4 trace over the cache'])
+        cov = next(x for x in r.rules if x['rule'] == 'G6-COVERAGE' and x['scope'] == 'every planned pair and row')
+        self.assertIn('premise not met', cov['note'])
+        # a table stopped in F3: each trace did not fit, so it is not the small cache alone
+        complete(m, 'F3-small-r1', 'a2', files={'off': state(0, 0), 'on': state(7, 2)})
+        complete(m, 'F4-heavy-r1', 'a2', files={'off': state(0, 0), 'on': state(0, 3)})
+        r = g6.Report(m)
+        r.build()
+        self.assertEqual(r.premises_not_met, ['F3 small cache'])
+        self.assertTrue(any(x['row'].startswith('G6-LOST-SHARING trace over the cache') for x in r.rows))
+
+    def test_the_counts_of_the_premises_are_the_engines(self):
+        # the names the premises read are the names the engine writes (a renamed count would make every premise NOT MET)
+        src = (g6.REPO / 'crates/core/src/store.rs').read_text()
+        for name in g6.CAME_BACK:
+            self.assertIn(f'"{name}"', src)
+        self.assertIn('"tables stopped: no room for what they learn"', (g6.REPO / 'crates/core/src/plan/budget.rs').read_text())
+        self.assertIn('"magpie-budget-ledger/1"', src)
+        self.assertEqual(g6.LEDGER_SCHEMA, 'magpie-budget-ledger/1')
+
+    def test_g6_budget_reads_every_ledger_and_the_recorder_of_verify(self):
+        m = full_manifest(self.work, plan_cfg(profiles=['small']))
+        acc = lambda **kw: {'limit': 100, 'reserved': 0, 'high': 50, 'granted': 1, 'refusals': {'table': 0}, 'late': 0, 'forced': 0, **kw}
+        led = lambda **kw: {'schema': g6.LEDGER_SCHEMA, 'w': acc(), 'words': acc(), 'reload': acc(), 'r': {'limit': 100, 'reserved': 0, 'high': 9, 'refusals': 0},
+                            's': {'limit': 100, 'reserved': 0, 'high': 0, 'refusals': 0, 'most_scans_at_once': 0}, **kw}
+        ro = {'schema': g6.LEDGER_SCHEMA, 'w': None, 'words': None, 'reload': None, 'r': {'limit': 100, 'reserved': 0, 'high': 0, 'refusals': 0},
+              's': {'limit': 100, 'reserved': 0, 'high': 0, 'refusals': 0, 'most_scans_at_once': 0}}
+        files = lambda l: {s: {'store.ingest.json': {'budget': l}, 'digest.json': {'budget': ro}, 'upserts.json': {'budget': {'writer': l, 'checker': ro}}} for s in g6.SIDES}
+        verdict = lambda: (lambda r: (r.build(), next(x for x in r.rules if x['rule'] == 'G6-BUDGET'))[1])(g6.Report(m))
+        complete(m, 'B-small-r1', files=files(led()))
+        self.assertEqual(verdict()['verdict'], 'NOT RUN')                 # no verify yet: the recorder is evidence too
+        vj = {'profiles': {}, 'tests': [{'exe': f'{t}-0123456789abcdef', 'sha256': 'x', 'code': 'OK'} for t in g6.GATE6_TEST_FILES],
+              'recorder': {'small': {'ok': True, 'problems': []}}}
+        (self.work / 'oracles' / 'verify.json').write_text(json.dumps(vj))
+        v = verdict()
+        self.assertEqual(v['verdict'], 'PASS', v['note'])
+        self.assertIn('8 ledgers checked', v['note'])                      # two sides, four ledgers each (the read-only ones too)
+        for i, bad in enumerate([led(w=acc(late=8)), led(reload=acc(forced=1)), led(words=acc(high=101)), led(r={'limit': 100, 'reserved': 0, 'high': 101, 'refusals': 0})]):
+            complete(m, 'B-small-r1', f'a{i + 2}', files=files(bad))
+            self.assertEqual(verdict()['verdict'], 'FAIL', bad)
+        complete(m, 'B-small-r1', 'a9', files=files(led()))
+        self.assertEqual(verdict()['verdict'], 'PASS')
+        complete(m, 'B-small-r2', files={s: {'store.ingest.json': {}} for s in g6.SIDES})   # a side of this build with no ledger
+        self.assertEqual(verdict()['verdict'], 'NOT RUN')
+        complete(m, 'B-small-r2', 'a2', files=files(led()))
+        vj['recorder']['small'] = {'ok': False, 'problems': ["load-on: the writer's pieces passed their reservation by 64 bytes"]}
+        (self.work / 'oracles' / 'verify.json').write_text(json.dumps(vj))
+        self.assertEqual(verdict()['verdict'], 'FAIL')
+        vj['recorder']['small'] = {'ok': True, 'problems': []}
+        vj['tests'] = vj['tests'][1:]                                      # a gate 6 test file that verify did not run
+        (self.work / 'oracles' / 'verify.json').write_text(json.dumps(vj))
+        self.assertEqual(verdict()['verdict'], 'NOT RUN')
+        vj['tests'] = [{'exe': f'{t}-0123456789abcdef', 'sha256': 'x', 'code': 'OK'} for t in g6.GATE6_TEST_FILES]
+        (self.work / 'oracles' / 'verify.json').write_text(json.dumps(vj))
+        self.assertEqual(verdict()['verdict'], 'PASS')
+        vj['recorder'] = {}                                                # verify ran, but not the recorder of a planned profile
+        (self.work / 'oracles' / 'verify.json').write_text(json.dumps(vj))
+        self.assertEqual(verdict()['verdict'], 'NOT RUN')
+        self.assertFalse([b for b in m['blocked'] if 'G6-BUDGET' in b['row']])
+
     def test_the_required_kinds_are_the_kinds_of_the_case_generator(self):
         src = (g6.REPO / 'bench/magpie/src/gate6.rs').read_text()
         made = re.findall(r'^\s*\("([a-z0-9_]+)", "', src[src.index('pub const INHERITED'):src.index('pub const SESSION_KINDS')], re.M)
         self.assertEqual(made, g6.REQUIRED_KINDS)
         sess = re.search(r'pub const SESSION_KINDS: \[&str; \d+\] = \[([^\]]*)\]', src).group(1)
         self.assertEqual(re.findall(r'"([a-z0-9_]+)"', sess), g6.SESSION_KINDS)
+
+
+# ---------- the allocator recorder of verify (G6-BUDGET, G6-D-NEW-1) ----------
+
+FAKE_TEST = '''#!/bin/sh
+# a fake test executable of the build: records its arguments, does what the ignored test leaves behind
+echo "$0 $*" >> "$FAKE_LOG"
+case "$(basename "$0")" in
+  gate6_writer-*) IFS=: read -r data side store out <<EOF2
+$GATE6_REAL
+EOF2
+     mkdir "$store"; over=0; [ "$side" = on ] && [ -n "$FAKE_OVER" ] && over=$FAKE_OVER
+     pieces=false; [ "$side" = on ] && pieces=true
+     printf '{"pieces": %s, "spans": 3, "phase_writer_over_reserved_bytes": %s, "w": {"limit": 100, "high": 9, "late": 0, "forced": 0}}' "$pieces" "$over" > "$out"
+     echo "word sample" > "${out%.json}.sample" ;;
+  gate6_scan-*) test -d "${GATE6_STORES#*=}" && echo '{"stores": []}' > "$GATE6_SCAN_OUT" ;;
+  gate6_load-*) test -f "$MAGPIE_G6_DATA/spans.ndjson" ;;
+esac
+'''
+
+
+class Recorder(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='g6-rec-'))
+        self.work = make_work(self.tmp)
+        (self.tmp / 'data' / 'small').mkdir(parents=True)
+        (self.tmp / 'data' / 'small' / 'spans.ndjson').write_text('{}\n')
+        self.bins = self.tmp / 'bins'
+        self.bins.mkdir()
+        self.tests = []
+        for name in ['gate6_writer', 'gate6_scan', 'gate6_load', 'smoke']:
+            f = self.bins / f'{name}-0123456789abcdef'
+            f.write_text(FAKE_TEST)
+            f.chmod(0o755)
+            self.tests.append(str(f))
+        self.log = self.tmp / 'calls.log'
+        self.m = {'work': str(self.work), 'run_id': 'run1', 'config': {'recorder_profiles': ['small'], 'data_root': str(self.tmp / 'data'), 'step_cap_seconds': 60, 'slot': None}}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def run_it(self, **env):
+        old = dict(os.environ)
+        os.environ.update({'FAKE_LOG': str(self.log), **env})
+        g6.ENV_ALLOW.extend(['FAKE_LOG', 'FAKE_OVER'])
+        try:
+            return g6.recorder(self.m, self.tests, {})
+        finally:
+            del g6.ENV_ALLOW[-2:]
+            os.environ.clear()
+            os.environ.update(old)
+
+    def test_each_data_set_runs_the_three_recorder_tests_and_keeps_its_files_private(self):
+        out = self.run_it()
+        self.assertTrue(out['small']['ok'], out)
+        self.assertEqual(sorted(out['small']['steps']), ['load-off', 'load-on', 'scan', 'second-import'])
+        calls = self.log.read_text().splitlines()
+        self.assertEqual([c.split()[0].rsplit('/', 1)[1].split('-')[0] for c in calls], ['gate6_writer', 'gate6_writer', 'gate6_scan', 'gate6_load'])
+        for c, test in zip(calls, ['real_load', 'real_load', 'the_real_stores', 'real_data_reopen_and_second_import']):
+            self.assertIn(f'--ignored --exact {test} --test-threads=1', c)
+        d = self.work / 'private' / 'recorder' / 'small'
+        self.assertTrue((d / 'load-on.sample').is_file())                      # the words of the data stay in private/
+        self.assertFalse((d / 'store-on').exists() or (d / 'store-off').exists())   # the stores go
+        self.assertNotIn('sample', json.dumps(out))
+        self.assertEqual(out['small']['load_on']['phase_writer_over_reserved_bytes'], 0)
+
+    def test_an_allocation_over_its_reservation_fails_verify(self):
+        out = self.run_it(FAKE_OVER='64')
+        self.assertFalse(out['small']['ok'])
+        self.assertIn("load-on: the writer's pieces passed their reservation by 64 bytes", out['small']['problems'])
+
+    def test_a_missing_test_executable_is_named(self):
+        self.tests = [t for t in self.tests if 'gate6_scan' not in t]
+        out = self.run_it()
+        self.assertFalse(out['small']['ok'])
+        self.assertIn('gate6_scan', out['small']['problems'][0])
+
+    def test_the_check_of_one_load(self):
+        good = {'pieces': True, 'spans': 3, 'phase_writer_over_reserved_bytes': -5, 'w': {'limit': 10, 'high': 10, 'late': 0, 'forced': 0}}
+        self.assertEqual(g6.recorder_check(good, True), [])
+        self.assertEqual(len(g6.recorder_check({**good, 'w': {'limit': 10, 'high': 11, 'late': 0, 'forced': 0}}, True)), 1)
+        self.assertEqual(len(g6.recorder_check({**good, 'w': {'limit': 10, 'high': 1, 'late': 2, 'forced': 0}}, True)), 1)
+        self.assertEqual(g6.recorder_check(None, True), ['no result file'])
+        self.assertEqual(len(g6.recorder_check(good, False)), 1)           # a load with pieces is not the load without
+        self.assertEqual(g6.test_exe(['/x/gate6_writer-0123456789abcdef', '/x/gate6_writer_more-0123456789abcdef'], 'gate6_writer'), '/x/gate6_writer-0123456789abcdef')
 
 
 # ---------- the plan ----------
@@ -1208,7 +1407,7 @@ class Plan(unittest.TestCase):
         for p in self.pairs:
             for side in p['sides']:
                 ids = [s['id'] for s in p['trials'][side]['steps']]
-                if p['kind'] in ('load', 'sentinel', 'live', 'restart', 'default-load', 'default-live'):
+                if p['kind'] in ('load', 'sentinel', 'live', 'restart', 'small-w', 'default-load', 'default-live'):
                     self.assertIn('digest', ids, (p['pair_id'], side))
             if p['kind'] == 'reimport':
                 self.assertEqual(p['trials']['on']['steps'][0]['env'].get('MAGPIE_BENCH_DIGEST'), '1')
@@ -1232,6 +1431,38 @@ class Plan(unittest.TestCase):
                 self.assertNotIn('check', [s['id'] for s in p['trials'][side]['steps']])
         m = full_manifest('/work')
         self.assertIn('C1 Q1-Q8 on real-swe-smith-full-history', [b['row'] for b in m['blocked']])
+
+    def test_f3_and_f4_run_the_commands_of_e_and_b_with_the_hidden_w_on_both_sides(self):
+        by = {p['pair_id']: p for p in self.pairs}
+        f3, f4 = [by[f'F3-small-r{r}'] for r in (1, 2, 3)], [by[f'F4-heavy-r{r}'] for r in (1, 2, 3)]
+        for pairs, other, step, w in [(f3, 'E1-small-r1', 'live', g6.PROTOCOL['f3_writer_bytes']), (f4, 'B-heavy-r1', 'ingest', g6.PROTOCOL['f4_writer_bytes'])]:
+            for p in pairs:
+                self.assertEqual((p['stage'], p['kind']), ('F', 'small-w'), p['pair_id'])
+                for side in g6.SIDES:
+                    self.assertEqual(p['trials'][side]['expect'], {'pieces': side == 'on', 'writer_bytes': w})
+                    steps = {s['id']: s for s in p['trials'][side]['steps']}
+                    self.assertEqual(steps[step]['env'].get('MAGPIE_BENCH_WRITER_BYTES'), str(w), (p['pair_id'], side))
+                    self.assertEqual(steps[step]['env'].get('MAGPIE_BENCH_PIECES'), '1' if side == 'on' else '0')
+                    self.assertTrue({'rest', 'digest', 'hours'} <= set(steps), (p['pair_id'], side))
+                    # the same command as the row of the constant W: only the folder differs
+                    o = next(s for s in by[other]['trials'][side]['steps'] if s['id'] == step)
+                    self.assertEqual(steps[step]['argv'][:3], o['argv'][:3])
+                    self.assertEqual(steps[step]['argv'][4:], o['argv'][4:])
+        # nowhere else
+        for p in self.pairs:
+            if p['kind'] != 'small-w':
+                for side in p['sides']:
+                    self.assertFalse([s for s in p['trials'][side]['steps'] if 'MAGPIE_BENCH_WRITER_BYTES' in s['env']], p['pair_id'])
+
+    def test_only_the_s3_row_is_blocked(self):
+        self.assertEqual([b['row'] for b in g6.BLOCKED], ['J S3 cold requests'])
+        m = full_manifest('/work')
+        self.assertEqual(sorted(b['row'] for b in m['blocked']), ['C1 Q1-Q8 on real-swe-smith-full-history', 'J S3 cold requests'])
+
+    def test_another_w_for_f3_or_f4_is_diagnostic(self):
+        self.assertEqual(g6.protocol_of(plan_cfg())['deviations'], [])
+        self.assertIn(f"f3_writer_bytes 524288 != {g6.PROTOCOL['f3_writer_bytes']}", g6.protocol_of(plan_cfg(f3_writer_bytes=524288))['deviations'])
+        self.assertIn(f"f4_writer_bytes 16384 != {g6.PROTOCOL['f4_writer_bytes']}", g6.protocol_of(plan_cfg(f4_writer_bytes=16384))['deviations'])
 
     def test_the_sentinel_uses_its_kinds_and_the_oracle(self):
         a = [p for p in self.pairs if p['stage'] == 'A']

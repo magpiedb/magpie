@@ -110,7 +110,7 @@ PLANTS = {
     'a command the base has not is not refused in row K': ("            if st['id'] != 'digest' and (len(argv) < 2 or argv[1] not in DEFAULT_COMMANDS):", "            if False:"),
     'a third side in a pair of row K is not refused': ("    if sorted(pair['trials']) != sorted(DEFAULT_SIDES) or sorted(sides_of(pair)) != sorted(DEFAULT_SIDES):", "    if False:"),
     'a run with one build for both sides of row K is not refused': ("    if not base or not own or base == own:", "    if not base or not own:"),
-    'a refused pair of row K does not stop the window': ("'SESSION_FAMILY', 'AGG_WITHOUT_SUMS', 'DEFAULT_PATH')", "'SESSION_FAMILY', 'AGG_WITHOUT_SUMS')"),
+    'a refused pair of row K does not stop the window': ("'SESSION_FAMILY', 'AGG_WITHOUT_SUMS', 'DEFAULT_PATH',\n", "'SESSION_FAMILY', 'AGG_WITHOUT_SUMS',\n"),
     'a pair of row K looks for the kept store of the on side': ("        for s in sides_of(pair):\n            sp = Path(work)", "        for s in SIDES:\n            sp = Path(work)"),
     'a changed base binary is accepted': ("    return list(m['binaries'].items()) + [(f'base {b}', rec) for b, rec in ((m.get('base') or {}).get('binaries') or {}).items()]", "    return list(m['binaries'].items())"),
     'a changed script of the base checkout is accepted at a stage': ("        if not path.is_file() or sha256_file(path) != h:\n            die(f'{f} of the base checkout", "        if False:\n            die(f'{f} of the base checkout"),
@@ -147,6 +147,26 @@ PLANTS = {
     'more rounds of row K run in the order of off and on': ("        sides = sides_of(last)\n", "        sides = SIDES\n"),
     'the added rounds of row K run with the other rows': ("if (p['stage'] == 'K') == of_k]", "if True]"),
     'row K keeps no room on the disk for its loads': ("    need = int((4 if base else 2) * sum(raws)", "    need = int(2 * sum(raws)"),
+    # rows F3 and F4: the hidden W (G6-D-NEW-3)
+    'F3 runs without its small W': ("env={'MAGPIE_BENCH_WRITER_BYTES': str(c['f3_writer_bytes'])}", "env={}"),
+    'F4 runs on the data set of F3': ("        f4p = c['f4_profile'] if c['f4_profile'] in c['profiles'] else small\n        small_w", "        f4p = small\n        small_w"),
+    'a store without the planned W passes': ("            need(s.get('writer_bytes') == wb, 'WRITER_BYTES_MISMATCH')", "            pass"),
+    "the store's own W is not read back": ("                need(((s.get('budget') or {}).get('w') or {}).get('limit') == wb, 'WRITER_BYTES_MISMATCH_ledger')", "                pass"),
+    'another W for F3 is an acceptance run': ("        if cfg[k] != PROTOCOL[k]:\n            dev.append(f'{k} {cfg[k]}", "        if False:\n            dev.append(f'{k} {cfg[k]}"),
+    'a premise of F3 or F4 that does not hold is not counted': ("            if vals and not met:\n                self.premises_not_met.append(name)", "            if False:\n                self.premises_not_met.append(name)"),
+    'F3 passes its premise with a stopped table': ("lambda v: came_back(v) > 0 and tables_stopped(v) == 0,", "lambda v: came_back(v) > 0,"),
+    # row J: the first call after a merge (G6-D-NEW-2)
+    'a readers file with no merge passes': ("all(r.get('ok') is True for r in calls), 'UNCHECKED_MERGE')", "True, 'UNCHECKED_MERGE')"),
+    'off and on are not compared after a merge': ("'first_after_refresh', 'first_after_merge', 'upserts', 'session'", "'first_after_refresh', 'upserts', 'session'"),
+    # G6-BUDGET: the ledger and the recorder (G6-D-NEW-1)
+    'a charge late or forced passes the ledger': ("        if a in ('w', 'words', 'reload') and (x.get('late') != 0 or x.get('forced') != 0):", "        if False:"),
+    'a high water over its limit passes the ledger': ("        if x['high'] > x['limit']:\n            probs.append(f\"{a}: high water", "        if False:\n            probs.append(f\"{a}: high water"),
+    'a side of this build with no ledger is not missing evidence': ("                if not found:\n                    missing.append", "                if not found:\n                    continue\n                    missing.append"),
+    'a gate 6 test file that verify did not run is not missing': ("            missing += [f'verify test {x}' for x in GATE6_TEST_FILES if x not in names]", "            pass"),
+    'the recorder of verify is not evidence': ("                    missing.append(f'verify recorder {prof}')", "                    pass"),
+    'a failed recorder run passes': ("                    problems += [f'verify recorder {prof}: {x}' for x in r.get('problems') or ['failed']]", "                    pass"),
+    'an allocation over its reservation passes the recorder': ("        if not isinstance(over, int) or over > 0:", "        if False:"),
+    'the recorder words leave the private folder': ("        d = base / p\n", "        d = Path(m['work']) / 'oracles' / f'recorder-{p}'\n"),
 }
 
 
