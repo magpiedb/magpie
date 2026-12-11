@@ -1,0 +1,51 @@
+{
+  "$schema": "https://raw.githubusercontent.com/grafana/grafana/main/docs/sources/developers/plugins/plugin.schema.json",
+  "type": "datasource",
+  "name": "Magpie",
+  "id": "magpiedb-magpie-datasource",
+  "category": "tracing",
+  "backend": true,
+  "executable": "gpx_magpie",
+  "alerting": true,
+  "metrics": true,
+  "logs": true,
+  "tracing": true,
+  "info": {
+    "description": "Traces of AI agents from Magpie: search prompts, trace tables, trace waterfalls, cost and token metrics, alerts.",
+    "author": {
+      "name": "Magpie",
+      "url": "https://magpiedb.com"
+    },
+    "keywords": ["magpie", "tracing", "traces", "llm", "ai agents", "genai", "opentelemetry", "cost", "tokens"],
+    "logos": {
+      "small": "img/logo.svg",
+      "large": "img/logo.svg"
+    },
+    "links": [
+      { "name": "Documentation", "url": "https://docs.magpiedb.com/guides/grafana" },
+      { "name": "Source", "url": "https://github.com/magpiedb/magpie/tree/main/integrations/grafana-datasource" },
+      {
+        "name": "License",
+        "url": "https://github.com/magpiedb/magpie/blob/main/integrations/grafana-datasource/LICENSE"
+      }
+    ],
+    "screenshots": [
+      { "name": "Agent traces dashboard", "path": "img/screenshots/dashboard.png" },
+      { "name": "Trace view with the tags of a model call", "path": "img/screenshots/trace-view.png" },
+      { "name": "Failed spans in Explore", "path": "img/screenshots/explore-search.png" }
+    ],
+    "version": "%VERSION%",
+    "updated": "%TODAY%"
+  },
+  "includes": [
+    {
+      "type": "dashboard",
+      "name": "Agent traces",
+      "path": "dashboards/agent-traces.json"
+    }
+  ],
+  "dependencies": {
+    "grafanaDependency": ">=12.3.0",
+    "plugins": []
+  }
+}

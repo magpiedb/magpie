@@ -1,0 +1,31 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/aggregate",
+    "body": {
+      "filter": {
+        "and": [
+          {
+            "kind": "model_generation"
+          }
+        ],
+        "from": 1796887000000,
+        "to": 1796898000000
+      },
+      "groupBy": {
+        "time": {
+          "bucketMs": 3600000
+        }
+      },
+      "metrics": [
+        "inputTokens",
+        "outputTokens"
+      ],
+      "thenBy": {
+        "field": "model"
+      }
+    },
+    "status": 200,
+    "answer": "{\"rows\":[{\"count\":3,\"key\":1796886000000,\"key2\":\"model-alpha\",\"sums\":[412,140]},{\"count\":3,\"key\":1796886000000,\"key2\":\"model-beta\",\"sums\":[454,158]},{\"count\":2,\"key\":1796886000000,\"key2\":\"model-gamma\",\"sums\":[289,101]},{\"count\":4,\"key\":1796889600000,\"key2\":\"model-alpha\",\"sums\":[784,288]},{\"count\":3,\"key\":1796889600000,\"key2\":\"model-beta\",\"sums\":[570,210]},{\"count\":3,\"key\":1796889600000,\"key2\":\"model-gamma\",\"sums\":[580,212]},{\"count\":3,\"key\":1796893200000,\"key2\":\"model-alpha\",\"sums\":[738,282]},{\"count\":3,\"key\":1796893200000,\"key2\":\"model-beta\",\"sums\":[748,284]},{\"count\":4,\"key\":1796893200000,\"key2\":\"model-gamma\",\"sums\":[1008,384]},{\"count\":1,\"key\":1796896800000,\"key2\":\"model-beta\",\"sums\":[274,106]},{\"count\":1,\"key\":1796896800000,\"key2\":\"model-gamma\",\"sums\":[281,109]}]}"
+  }
+]

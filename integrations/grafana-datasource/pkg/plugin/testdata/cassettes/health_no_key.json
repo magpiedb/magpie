@@ -1,0 +1,14 @@
+[
+  {
+    "method": "GET",
+    "path": "/healthz",
+    "status": 200,
+    "answer": "ok\n"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/version",
+    "status": 401,
+    "answer": "{\"error\":\"an API key is required: Authorization: Bearer \u003ckey\u003e\"}"
+  }
+]

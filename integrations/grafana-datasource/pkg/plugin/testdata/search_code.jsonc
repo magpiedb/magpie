@@ -1,0 +1,395 @@
+//  🌟 This was machine generated.  Do not edit. 🌟
+//  
+//  Frame[0] {
+//      "type": "log-lines",
+//      "typeVersion": [
+//          0,
+//          0
+//      ],
+//      "preferredVisualisationType": "logs"
+//  }
+//  Name: spans
+//  Dimensions: 18 Fields by 5 Rows
+//  +-----------------------------------+------------------------------------------------------------------------------------------------------------------+----------------+---------------------------------------------------+----------------------------------------------------------------------------------------------------------+----------------------------------+------------------+---------------------------+----------------+----------------+----------------+------------------+-------------------+--------------------+------------------+-----------------------------------------+----------------+-------------------------------+
+//  | Name: timestamp                   | Name: body                                                                                                       | Name: severity | Name: id                                          | Name: labels                                                                                             | Name: traceId                    | Name: spanId     | Name: name                | Name: kind     | Name: model    | Name: service  | Name: duration   | Name: inputTokens | Name: outputTokens | Name: cost       | Name: error                             | Name: input    | Name: output                  |
+//  | Labels:                           | Labels:                                                                                                          | Labels:        | Labels:                                           | Labels:                                                                                                  | Labels:                          | Labels:          | Labels:                   | Labels:        | Labels:        | Labels:        | Labels:          | Labels:           | Labels:            | Labels:          | Labels:                                 | Labels:        | Labels:                       |
+//  | Type: []time.Time                 | Type: []string                                                                                                   | Type: []string | Type: []string                                    | Type: []json.RawMessage                                                                                  | Type: []string                   | Type: []string   | Type: []string            | Type: []string | Type: []string | Type: []string | Type: []*float64 | Type: []uint64    | Type: []uint64     | Type: []*float64 | Type: []string                          | Type: []string | Type: []string                |
+//  +-----------------------------------+------------------------------------------------------------------------------------------------------------------+----------------+---------------------------------------------------+----------------------------------------------------------------------------------------------------------+----------------------------------+------------------+---------------------------+----------------+----------------+----------------+------------------+-------------------+--------------------+------------------+-----------------------------------------+----------------+-------------------------------+
+//  | 2026-12-10 09:50:02.995 +0000 UTC | execute_tool lookup_order: order: 4420 → made-up order store timed out ✗ timeout reading the made-up order store | error          | afa211f1b9601b09f40781b51df71ac5:5d547ae682f882f3 | {"environment":"prod","kind":"tool_call","name":"execute_tool lookup_order","service":"checkout-api"}    | afa211f1b9601b09f40781b51df71ac5 | 5d547ae682f882f3 | execute_tool lookup_order | tool_call      |                | checkout-api   | 2150             | 0                 | 0                  | null             | timeout reading the made-up order store | order: 4420    | made-up order store timed out |
+//  | 2026-12-10 09:12:31.56 +0000 UTC  | execute_tool lookup_order: order: 4415 → made-up order store timed out ✗ timeout reading the made-up order store | error          | f3ada257638ff8c44ab64c5d7f35ed08:583769d33ece6fe7 | {"environment":"staging","kind":"tool_call","name":"execute_tool lookup_order","service":"search-api"}   | f3ada257638ff8c44ab64c5d7f35ed08 | 583769d33ece6fe7 | execute_tool lookup_order | tool_call      |                | search-api     | 3150             | 0                 | 0                  | null             | timeout reading the made-up order store | order: 4415    | made-up order store timed out |
+//  | 2026-12-10 08:35:01.74 +0000 UTC  | execute_tool lookup_order: order: 4410 → made-up order store timed out ✗ timeout reading the made-up order store | error          | f7a332a238704d6ae2e6fd3aed3de234:e756e220c4560977 | {"environment":"staging","kind":"tool_call","name":"execute_tool lookup_order","service":"checkout-api"} | f7a332a238704d6ae2e6fd3aed3de234 | e756e220c4560977 | execute_tool lookup_order | tool_call      |                | checkout-api   | 4150             | 0                 | 0                  | null             | timeout reading the made-up order store | order: 4410    | made-up order store timed out |
+//  | 2026-12-10 07:57:31.92 +0000 UTC  | execute_tool lookup_order: order: 4405 → made-up order store timed out ✗ timeout reading the made-up order store | error          | 23f684047cd28062a8526c3ed652396b:d4ba602eb15f5a18 | {"environment":"prod","kind":"tool_call","name":"execute_tool lookup_order","service":"search-api"}      | 23f684047cd28062a8526c3ed652396b | d4ba602eb15f5a18 | execute_tool lookup_order | tool_call      |                | search-api     | 5150             | 0                 | 0                  | null             | timeout reading the made-up order store | order: 4405    | made-up order store timed out |
+//  | 2026-12-10 07:20:01.915 +0000 UTC | execute_tool lookup_order: order: 4400 → made-up order store timed out ✗ timeout reading the made-up order store | error          | 064fc2546035aac056bb2c625c923414:e9c8871e2ef30b1e | {"environment":"prod","kind":"tool_call","name":"execute_tool lookup_order","service":"checkout-api"}    | 064fc2546035aac056bb2c625c923414 | e9c8871e2ef30b1e | execute_tool lookup_order | tool_call      |                | checkout-api   | 150              | 0                 | 0                  | null             | timeout reading the made-up order store | order: 4400    | made-up order store timed out |
+//  +-----------------------------------+------------------------------------------------------------------------------------------------------------------+----------------+---------------------------------------------------+----------------------------------------------------------------------------------------------------------+----------------------------------+------------------+---------------------------+----------------+----------------+----------------+------------------+-------------------+--------------------+------------------+-----------------------------------------+----------------+-------------------------------+
+//  
+//  
+//  🌟 This was machine generated.  Do not edit. 🌟
+{
+  "status": 200,
+  "frames": [
+    {
+      "schema": {
+        "name": "spans",
+        "meta": {
+          "type": "log-lines",
+          "typeVersion": [
+            0,
+            0
+          ],
+          "preferredVisualisationType": "logs"
+        },
+        "fields": [
+          {
+            "name": "timestamp",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            },
+            "config": {
+              "displayNameFromDS": "Time"
+            }
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Span"
+            }
+          },
+          {
+            "name": "severity",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Level"
+            }
+          },
+          {
+            "name": "id",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            }
+          },
+          {
+            "name": "labels",
+            "type": "other",
+            "typeInfo": {
+              "frame": "json.RawMessage"
+            }
+          },
+          {
+            "name": "traceId",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Trace ID",
+              "links": [
+                {
+                  "title": "Open the trace",
+                  "internal": {
+                    "query": {
+                      "queryType": "trace",
+                      "traceId": "${__value.raw}"
+                    },
+                    "datasourceUid": "magpie-test",
+                    "datasourceName": "Magpie"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "spanId",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Span ID"
+            }
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Name"
+            }
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Kind"
+            }
+          },
+          {
+            "name": "model",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Model"
+            }
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Service"
+            }
+          },
+          {
+            "name": "duration",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Duration",
+              "unit": "ms"
+            }
+          },
+          {
+            "name": "inputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Input tokens",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "outputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Output tokens",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "cost",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Cost",
+              "unit": "currencyUSD",
+              "decimals": 6
+            }
+          },
+          {
+            "name": "error",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Error"
+            }
+          },
+          {
+            "name": "input",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Input"
+            }
+          },
+          {
+            "name": "output",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Output"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796896202995,
+            1796893951560,
+            1796891701740,
+            1796889451920,
+            1796887201915
+          ],
+          [
+            "execute_tool lookup_order: order: 4420 → made-up order store timed out ✗ timeout reading the made-up order store",
+            "execute_tool lookup_order: order: 4415 → made-up order store timed out ✗ timeout reading the made-up order store",
+            "execute_tool lookup_order: order: 4410 → made-up order store timed out ✗ timeout reading the made-up order store",
+            "execute_tool lookup_order: order: 4405 → made-up order store timed out ✗ timeout reading the made-up order store",
+            "execute_tool lookup_order: order: 4400 → made-up order store timed out ✗ timeout reading the made-up order store"
+          ],
+          [
+            "error",
+            "error",
+            "error",
+            "error",
+            "error"
+          ],
+          [
+            "afa211f1b9601b09f40781b51df71ac5:5d547ae682f882f3",
+            "f3ada257638ff8c44ab64c5d7f35ed08:583769d33ece6fe7",
+            "f7a332a238704d6ae2e6fd3aed3de234:e756e220c4560977",
+            "23f684047cd28062a8526c3ed652396b:d4ba602eb15f5a18",
+            "064fc2546035aac056bb2c625c923414:e9c8871e2ef30b1e"
+          ],
+          [
+            {
+              "environment": "prod",
+              "kind": "tool_call",
+              "name": "execute_tool lookup_order",
+              "service": "checkout-api"
+            },
+            {
+              "environment": "staging",
+              "kind": "tool_call",
+              "name": "execute_tool lookup_order",
+              "service": "search-api"
+            },
+            {
+              "environment": "staging",
+              "kind": "tool_call",
+              "name": "execute_tool lookup_order",
+              "service": "checkout-api"
+            },
+            {
+              "environment": "prod",
+              "kind": "tool_call",
+              "name": "execute_tool lookup_order",
+              "service": "search-api"
+            },
+            {
+              "environment": "prod",
+              "kind": "tool_call",
+              "name": "execute_tool lookup_order",
+              "service": "checkout-api"
+            }
+          ],
+          [
+            "afa211f1b9601b09f40781b51df71ac5",
+            "f3ada257638ff8c44ab64c5d7f35ed08",
+            "f7a332a238704d6ae2e6fd3aed3de234",
+            "23f684047cd28062a8526c3ed652396b",
+            "064fc2546035aac056bb2c625c923414"
+          ],
+          [
+            "5d547ae682f882f3",
+            "583769d33ece6fe7",
+            "e756e220c4560977",
+            "d4ba602eb15f5a18",
+            "e9c8871e2ef30b1e"
+          ],
+          [
+            "execute_tool lookup_order",
+            "execute_tool lookup_order",
+            "execute_tool lookup_order",
+            "execute_tool lookup_order",
+            "execute_tool lookup_order"
+          ],
+          [
+            "tool_call",
+            "tool_call",
+            "tool_call",
+            "tool_call",
+            "tool_call"
+          ],
+          [
+            "",
+            "",
+            "",
+            "",
+            ""
+          ],
+          [
+            "checkout-api",
+            "search-api",
+            "checkout-api",
+            "search-api",
+            "checkout-api"
+          ],
+          [
+            2150,
+            3150,
+            4150,
+            5150,
+            150
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          [
+            "timeout reading the made-up order store",
+            "timeout reading the made-up order store",
+            "timeout reading the made-up order store",
+            "timeout reading the made-up order store",
+            "timeout reading the made-up order store"
+          ],
+          [
+            "order: 4420",
+            "order: 4415",
+            "order: 4410",
+            "order: 4405",
+            "order: 4400"
+          ],
+          [
+            "made-up order store timed out",
+            "made-up order store timed out",
+            "made-up order store timed out",
+            "made-up order store timed out",
+            "made-up order store timed out"
+          ]
+        ]
+      }
+    }
+  ]
+}

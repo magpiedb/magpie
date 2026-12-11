@@ -1,0 +1,31 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/aggregate",
+    "body": {
+      "filter": {
+        "and": [
+          {
+            "rootOnly": true
+          }
+        ],
+        "from": 1796887000000,
+        "to": 1796898000000
+      },
+      "groupBy": {
+        "time": {
+          "bucketMs": 3600000
+        }
+      },
+      "percentiles": [
+        {
+          "approx": false,
+          "of": "durationMs",
+          "p": 95
+        }
+      ]
+    },
+    "status": 200,
+    "answer": "{\"rows\":[{\"count\":6,\"key\":1796886000000,\"percentiles\":[6100],\"sums\":[]},{\"count\":8,\"key\":1796889600000,\"percentiles\":[6010],\"sums\":[]},{\"count\":8,\"key\":1796893200000,\"percentiles\":[5920],\"sums\":[]},{\"count\":2,\"key\":1796896800000,\"percentiles\":[5830],\"sums\":[]}]}"
+  }
+]

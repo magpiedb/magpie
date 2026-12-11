@@ -1,0 +1,318 @@
+//  🌟 This was machine generated.  Do not edit. 🌟
+//  
+//  Frame[0] {
+//      "typeVersion": [
+//          0,
+//          0
+//      ],
+//      "preferredVisualisationType": "table"
+//  }
+//  Name: traces
+//  Dimensions: 17 Fields by 2 Rows
+//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+------------------------------------------+---------------------------------------------------------+
+//  | Name: time                    | Name: traceId                    | Name: name                 | Name: service  | Name: environment | Name: models   | Name: duration   | Name: spans    | Name: errors   | Name: status   | Name: inputTokens | Name: outputTokens | Name: cost      | Name: userId   | Name: sessionId | Name: input                              | Name: output                                            |
+//  | Labels:                       | Labels:                          | Labels:                    | Labels:        | Labels:           | Labels:        | Labels:          | Labels:        | Labels:        | Labels:        | Labels:           | Labels:            | Labels:         | Labels:        | Labels:         | Labels:                                  | Labels:                                                 |
+//  | Type: []time.Time             | Type: []string                   | Type: []string             | Type: []string | Type: []string    | Type: []string | Type: []*float64 | Type: []uint64 | Type: []uint64 | Type: []string | Type: []uint64    | Type: []uint64     | Type: []float64 | Type: []string | Type: []string  | Type: []string                           | Type: []string                                          |
+//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+------------------------------------------+---------------------------------------------------------+
+//  | 2026-12-10 07:57:31 +0000 UTC | 23f684047cd28062a8526c3ed652396b | invoke_agent support-agent | search-api     | prod              | model-gamma    | 6100             | 3              | 1              | error          | 155               | 55                 | 0.00129         | user-2         | session-2       | user: please refund the blue teapot      | assistant: the refund for the blue teapot is on its way |
+//  | 2026-12-10 08:42:31 +0000 UTC | 95554df1137df1cbbc85be0991093180 | invoke_agent support-agent | search-api     | staging           | model-gamma    | 6010             | 3              | 0              | ok             | 197               | 73                 | 0.001686        | user-4         | session-5       | user: is the copper kettle back in stock | assistant: the copper kettle is back next week          |
+//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+------------------------------------------+---------------------------------------------------------+
+//  
+//  
+//  🌟 This was machine generated.  Do not edit. 🌟
+{
+  "status": 200,
+  "frames": [
+    {
+      "schema": {
+        "name": "traces",
+        "meta": {
+          "typeVersion": [
+            0,
+            0
+          ],
+          "preferredVisualisationType": "table"
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            },
+            "config": {
+              "displayNameFromDS": "Time"
+            }
+          },
+          {
+            "name": "traceId",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Trace ID",
+              "links": [
+                {
+                  "title": "Open the trace",
+                  "internal": {
+                    "query": {
+                      "queryType": "trace",
+                      "traceId": "${__value.raw}"
+                    },
+                    "datasourceUid": "magpie-test",
+                    "datasourceName": "Magpie"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Name"
+            }
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Service"
+            }
+          },
+          {
+            "name": "environment",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Environment"
+            }
+          },
+          {
+            "name": "models",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Models"
+            }
+          },
+          {
+            "name": "duration",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Duration",
+              "unit": "ms"
+            }
+          },
+          {
+            "name": "spans",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Spans"
+            }
+          },
+          {
+            "name": "errors",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Failed spans"
+            }
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Status",
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "error": {
+                      "text": "error",
+                      "color": "red"
+                    },
+                    "ok": {
+                      "text": "ok",
+                      "color": "green",
+                      "index": 1
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "inputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Input tokens",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "outputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Output tokens",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "cost",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64"
+            },
+            "config": {
+              "displayNameFromDS": "Cost",
+              "unit": "currencyUSD",
+              "decimals": 6
+            }
+          },
+          {
+            "name": "userId",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "User"
+            }
+          },
+          {
+            "name": "sessionId",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Session"
+            }
+          },
+          {
+            "name": "input",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Input"
+            }
+          },
+          {
+            "name": "output",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Output"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796889451000,
+            1796892151000
+          ],
+          [
+            "23f684047cd28062a8526c3ed652396b",
+            "95554df1137df1cbbc85be0991093180"
+          ],
+          [
+            "invoke_agent support-agent",
+            "invoke_agent support-agent"
+          ],
+          [
+            "search-api",
+            "search-api"
+          ],
+          [
+            "prod",
+            "staging"
+          ],
+          [
+            "model-gamma",
+            "model-gamma"
+          ],
+          [
+            6100,
+            6010
+          ],
+          [
+            3,
+            3
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            "error",
+            "ok"
+          ],
+          [
+            155,
+            197
+          ],
+          [
+            55,
+            73
+          ],
+          [
+            0.00129,
+            0.001686
+          ],
+          [
+            "user-2",
+            "user-4"
+          ],
+          [
+            "session-2",
+            "session-5"
+          ],
+          [
+            "user: please refund the blue teapot",
+            "user: is the copper kettle back in stock"
+          ],
+          [
+            "assistant: the refund for the blue teapot is on its way",
+            "assistant: the copper kettle is back next week"
+          ]
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+[
+  {
+    "method": "GET",
+    "path": "/v1/traces/0000000000000000000000000000beef/spans?limit=0",
+    "status": 200,
+    "answer": "{\"count\":0,\"nextCursor\":null,\"spans\":[]}"
+  }
+]

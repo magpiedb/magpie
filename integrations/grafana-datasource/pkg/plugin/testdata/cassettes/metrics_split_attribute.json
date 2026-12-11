@@ -1,0 +1,32 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/aggregate",
+    "body": {
+      "filter": {
+        "and": [
+          {
+            "rootOnly": true
+          }
+        ],
+        "from": 1796887000000,
+        "to": 1796898000000
+      },
+      "groupBy": {
+        "time": {
+          "bucketMs": 3600000
+        }
+      },
+      "limit": 10,
+      "sort": {
+        "by": "count",
+        "order": "desc"
+      },
+      "thenBy": {
+        "attribute": "user.plan"
+      }
+    },
+    "status": 200,
+    "answer": "{\"rows\":[{\"count\":3,\"key\":1796886000000,\"key2\":\"free\",\"sums\":[]},{\"count\":3,\"key\":1796886000000,\"key2\":\"pro\",\"sums\":[]},{\"count\":3,\"key\":1796889600000,\"key2\":\"free\",\"sums\":[]},{\"count\":5,\"key\":1796889600000,\"key2\":\"pro\",\"sums\":[]},{\"count\":4,\"key\":1796893200000,\"key2\":\"free\",\"sums\":[]},{\"count\":4,\"key\":1796893200000,\"key2\":\"pro\",\"sums\":[]},{\"count\":2,\"key\":1796896800000,\"key2\":\"free\",\"sums\":[]}]}"
+  }
+]

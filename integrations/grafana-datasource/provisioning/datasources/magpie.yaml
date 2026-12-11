@@ -1,0 +1,19 @@
+# The Magpie data source, provisioned. Grafana reads the variables from its own environment:
+#   MAGPIE_URL      the HTTP address of magpie-server (port 4318 by default), for example http://magpie:4318
+#   MAGPIE_API_KEY  a key with the read right (magpie-server keygen --rights read); empty for a server with no keys
+# The key goes to secureJsonData: Grafana keeps it encrypted, and only the plugin's backend gets it.
+apiVersion: 1
+
+datasources:
+  - name: Magpie
+    type: magpiedb-magpie-datasource
+    uid: magpie
+    access: proxy
+    url: ${MAGPIE_URL}
+    isDefault: true
+    editable: true
+    jsonData:
+      timeout: 30
+      # tenant: acme   # only for a server with --tenants-dir --auth trusted-header
+    secureJsonData:
+      apiKey: ${MAGPIE_API_KEY}

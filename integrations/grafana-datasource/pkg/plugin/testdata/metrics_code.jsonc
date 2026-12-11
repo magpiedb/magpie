@@ -1,0 +1,673 @@
+//  🌟 This was machine generated.  Do not edit. 🌟
+//  
+//  Frame[0] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: model-alpha
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+---------------------------+
+//  | Name: time                    | Name: count               |
+//  | Labels:                       | Labels: model=model-alpha |
+//  | Type: []time.Time             | Type: []*float64          |
+//  +-------------------------------+---------------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 3                         |
+//  | 2026-12-10 08:00:00 +0000 UTC | 4                         |
+//  | 2026-12-10 09:00:00 +0000 UTC | 3                         |
+//  | 2026-12-10 10:00:00 +0000 UTC | 0                         |
+//  +-------------------------------+---------------------------+
+//  
+//  
+//  
+//  Frame[1] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: model-beta
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+--------------------------+
+//  | Name: time                    | Name: count              |
+//  | Labels:                       | Labels: model=model-beta |
+//  | Type: []time.Time             | Type: []*float64         |
+//  +-------------------------------+--------------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 3                        |
+//  | 2026-12-10 08:00:00 +0000 UTC | 3                        |
+//  | 2026-12-10 09:00:00 +0000 UTC | 3                        |
+//  | 2026-12-10 10:00:00 +0000 UTC | 1                        |
+//  +-------------------------------+--------------------------+
+//  
+//  
+//  
+//  Frame[2] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: model-gamma
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+---------------------------+
+//  | Name: time                    | Name: count               |
+//  | Labels:                       | Labels: model=model-gamma |
+//  | Type: []time.Time             | Type: []*float64          |
+//  +-------------------------------+---------------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 2                         |
+//  | 2026-12-10 08:00:00 +0000 UTC | 3                         |
+//  | 2026-12-10 09:00:00 +0000 UTC | 4                         |
+//  | 2026-12-10 10:00:00 +0000 UTC | 1                         |
+//  +-------------------------------+---------------------------+
+//  
+//  
+//  
+//  Frame[3] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: model-alpha
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+---------------------------+
+//  | Name: time                    | Name: inputTokens         |
+//  | Labels:                       | Labels: model=model-alpha |
+//  | Type: []time.Time             | Type: []*float64          |
+//  +-------------------------------+---------------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 412                       |
+//  | 2026-12-10 08:00:00 +0000 UTC | 784                       |
+//  | 2026-12-10 09:00:00 +0000 UTC | 738                       |
+//  | 2026-12-10 10:00:00 +0000 UTC | 0                         |
+//  +-------------------------------+---------------------------+
+//  
+//  
+//  
+//  Frame[4] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: model-beta
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+--------------------------+
+//  | Name: time                    | Name: inputTokens        |
+//  | Labels:                       | Labels: model=model-beta |
+//  | Type: []time.Time             | Type: []*float64         |
+//  +-------------------------------+--------------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 454                      |
+//  | 2026-12-10 08:00:00 +0000 UTC | 570                      |
+//  | 2026-12-10 09:00:00 +0000 UTC | 748                      |
+//  | 2026-12-10 10:00:00 +0000 UTC | 274                      |
+//  +-------------------------------+--------------------------+
+//  
+//  
+//  
+//  Frame[5] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: model-gamma
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+---------------------------+
+//  | Name: time                    | Name: inputTokens         |
+//  | Labels:                       | Labels: model=model-gamma |
+//  | Type: []time.Time             | Type: []*float64          |
+//  +-------------------------------+---------------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 289                       |
+//  | 2026-12-10 08:00:00 +0000 UTC | 580                       |
+//  | 2026-12-10 09:00:00 +0000 UTC | 1008                      |
+//  | 2026-12-10 10:00:00 +0000 UTC | 281                       |
+//  +-------------------------------+---------------------------+
+//  
+//  
+//  
+//  Frame[6] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: model-alpha
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+---------------------------+
+//  | Name: time                    | Name: outputTokens        |
+//  | Labels:                       | Labels: model=model-alpha |
+//  | Type: []time.Time             | Type: []*float64          |
+//  +-------------------------------+---------------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 140                       |
+//  | 2026-12-10 08:00:00 +0000 UTC | 288                       |
+//  | 2026-12-10 09:00:00 +0000 UTC | 282                       |
+//  | 2026-12-10 10:00:00 +0000 UTC | 0                         |
+//  +-------------------------------+---------------------------+
+//  
+//  
+//  
+//  Frame[7] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: model-beta
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+--------------------------+
+//  | Name: time                    | Name: outputTokens       |
+//  | Labels:                       | Labels: model=model-beta |
+//  | Type: []time.Time             | Type: []*float64         |
+//  +-------------------------------+--------------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 158                      |
+//  | 2026-12-10 08:00:00 +0000 UTC | 210                      |
+//  | 2026-12-10 09:00:00 +0000 UTC | 284                      |
+//  | 2026-12-10 10:00:00 +0000 UTC | 106                      |
+//  +-------------------------------+--------------------------+
+//  
+//  
+//  
+//  Frame[8] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: model-gamma
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+---------------------------+
+//  | Name: time                    | Name: outputTokens        |
+//  | Labels:                       | Labels: model=model-gamma |
+//  | Type: []time.Time             | Type: []*float64          |
+//  +-------------------------------+---------------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 101                       |
+//  | 2026-12-10 08:00:00 +0000 UTC | 212                       |
+//  | 2026-12-10 09:00:00 +0000 UTC | 384                       |
+//  | 2026-12-10 10:00:00 +0000 UTC | 109                       |
+//  +-------------------------------+---------------------------+
+//  
+//  
+//  🌟 This was machine generated.  Do not edit. 🌟
+{
+  "status": 200,
+  "frames": [
+    {
+      "schema": {
+        "name": "model-alpha",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "count",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "model": "model-alpha"
+            },
+            "config": {
+              "displayNameFromDS": "count model-alpha",
+              "unit": "short"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            3,
+            4,
+            3,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "schema": {
+        "name": "model-beta",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "count",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "model": "model-beta"
+            },
+            "config": {
+              "displayNameFromDS": "count model-beta",
+              "unit": "short"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            3,
+            3,
+            3,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "schema": {
+        "name": "model-gamma",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "count",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "model": "model-gamma"
+            },
+            "config": {
+              "displayNameFromDS": "count model-gamma",
+              "unit": "short"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            2,
+            3,
+            4,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "schema": {
+        "name": "model-alpha",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "inputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "model": "model-alpha"
+            },
+            "config": {
+              "displayNameFromDS": "inputTokens model-alpha",
+              "unit": "short"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            412,
+            784,
+            738,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "schema": {
+        "name": "model-beta",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "inputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "model": "model-beta"
+            },
+            "config": {
+              "displayNameFromDS": "inputTokens model-beta",
+              "unit": "short"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            454,
+            570,
+            748,
+            274
+          ]
+        ]
+      }
+    },
+    {
+      "schema": {
+        "name": "model-gamma",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "inputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "model": "model-gamma"
+            },
+            "config": {
+              "displayNameFromDS": "inputTokens model-gamma",
+              "unit": "short"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            289,
+            580,
+            1008,
+            281
+          ]
+        ]
+      }
+    },
+    {
+      "schema": {
+        "name": "model-alpha",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "outputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "model": "model-alpha"
+            },
+            "config": {
+              "displayNameFromDS": "outputTokens model-alpha",
+              "unit": "short"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            140,
+            288,
+            282,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "schema": {
+        "name": "model-beta",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "outputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "model": "model-beta"
+            },
+            "config": {
+              "displayNameFromDS": "outputTokens model-beta",
+              "unit": "short"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            158,
+            210,
+            284,
+            106
+          ]
+        ]
+      }
+    },
+    {
+      "schema": {
+        "name": "model-gamma",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "outputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "model": "model-gamma"
+            },
+            "config": {
+              "displayNameFromDS": "outputTokens model-gamma",
+              "unit": "short"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            101,
+            212,
+            384,
+            109
+          ]
+        ]
+      }
+    }
+  ]
+}

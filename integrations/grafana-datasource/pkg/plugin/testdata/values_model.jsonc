@@ -1,0 +1,57 @@
+//  🌟 This was machine generated.  Do not edit. 🌟
+//  
+//  Frame[0] 
+//  Name: values
+//  Dimensions: 2 Fields by 3 Rows
+//  +----------------+----------------+
+//  | Name: text     | Name: value    |
+//  | Labels:        | Labels:        |
+//  | Type: []string | Type: []string |
+//  +----------------+----------------+
+//  | model-alpha    | model-alpha    |
+//  | model-beta     | model-beta     |
+//  | model-gamma    | model-gamma    |
+//  +----------------+----------------+
+//  
+//  
+//  🌟 This was machine generated.  Do not edit. 🌟
+{
+  "status": 200,
+  "frames": [
+    {
+      "schema": {
+        "name": "values",
+        "fields": [
+          {
+            "name": "text",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            }
+          },
+          {
+            "name": "value",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            "model-alpha",
+            "model-beta",
+            "model-gamma"
+          ],
+          [
+            "model-alpha",
+            "model-beta",
+            "model-gamma"
+          ]
+        ]
+      }
+    }
+  ]
+}

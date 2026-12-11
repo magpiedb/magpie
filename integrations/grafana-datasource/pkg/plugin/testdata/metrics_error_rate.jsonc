@@ -1,0 +1,87 @@
+//  🌟 This was machine generated.  Do not edit. 🌟
+//  
+//  Frame[0] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: error rate
+//  Dimensions: 2 Fields by 7 Rows
+//  +-------------------------------+---------------------+
+//  | Name: time                    | Name: error rate    |
+//  | Labels:                       | Labels:             |
+//  | Type: []time.Time             | Type: []*float64    |
+//  +-------------------------------+---------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 0.14285714285714285 |
+//  | 2026-12-10 07:30:00 +0000 UTC | 0.07692307692307693 |
+//  | 2026-12-10 08:00:00 +0000 UTC | 0                   |
+//  | 2026-12-10 08:30:00 +0000 UTC | 0.07692307692307693 |
+//  | 2026-12-10 09:00:00 +0000 UTC | 0.07692307692307693 |
+//  | 2026-12-10 09:30:00 +0000 UTC | 0.07692307692307693 |
+//  | 2026-12-10 10:00:00 +0000 UTC | 0                   |
+//  +-------------------------------+---------------------+
+//  
+//  
+//  🌟 This was machine generated.  Do not edit. 🌟
+{
+  "status": 200,
+  "frames": [
+    {
+      "schema": {
+        "name": "error rate",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "error rate",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "error rate",
+              "unit": "percentunit"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796887800000,
+            1796889600000,
+            1796891400000,
+            1796893200000,
+            1796895000000,
+            1796896800000
+          ],
+          [
+            0.14285714285714285,
+            0.07692307692307693,
+            0,
+            0.07692307692307693,
+            0.07692307692307693,
+            0.07692307692307693,
+            0
+          ]
+        ]
+      }
+    }
+  ]
+}

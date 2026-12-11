@@ -1,0 +1,36 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/export",
+    "body": {
+      "filter": {
+        "and": [
+          {
+            "from": 1796887000000,
+            "to": 1796898000000
+          }
+        ],
+        "from": 1796892601920,
+        "to": 1796893951051
+      },
+      "q": "kettle model:model-alpha"
+    },
+    "status": 200,
+    "answer": "{\"traceId\":\"ee47cfeed252db1700147645e21bc0cb\",\"spanId\":\"9041eb820a17ef27\",\"parentSpanId\":\"d08ea81550e323bd\",\"name\":\"chat model-alpha\",\"kind\":\"model_generation\",\"model\":\"model-alpha\",\"userId\":\"user-1\",\"sessionId\":null,\"service\":\"checkout-api\",\"environment\":\"prod\",\"tags\":[],\"startedAt\":1796892601920,\"endedAt\":1796892602795,\"inputTokens\":235,\"outputTokens\":87,\"cost\":0.00201,\"status\":\"ok\",\"error\":null,\"input\":\"user: where is my kettle order\",\"output\":\"assistant: your kettle ships tomorrow\",\"attributes\":{\"gen_ai.operation.name\":\"chat\",\"magpie.mapping\":4,\"otel.scope.name\":\"magpie-grafana-e2e\",\"otel.scope.version\":\"1\",\"user.plan\":\"pro\"},\"events\":null}\n{\"traceId\":\"f3ada257638ff8c44ab64c5d7f35ed08\",\"spanId\":\"b94bcd8ebeb9926f\",\"parentSpanId\":\"b811a0af08732d52\",\"name\":\"chat model-alpha\",\"kind\":\"model_generation\",\"model\":\"model-alpha\",\"userId\":\"user-4\",\"sessionId\":null,\"service\":\"search-api\",\"environment\":\"staging\",\"tags\":[],\"startedAt\":1796893951050,\"endedAt\":1796893951540,\"inputTokens\":225,\"outputTokens\":85,\"cost\":0.00195,\"status\":\"ok\",\"error\":null,\"input\":\"user: is the copper kettle back in stock\",\"output\":\"assistant: the copper kettle is back next week\",\"attributes\":{\"gen_ai.operation.name\":\"chat\",\"magpie.mapping\":4,\"otel.scope.name\":\"magpie-grafana-e2e\",\"otel.scope.version\":\"1\",\"user.plan\":\"free\"},\"events\":null}\n"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/search",
+    "body": {
+      "filter": {
+        "from": 1796887000000,
+        "to": 1796898000000
+      },
+      "limit": 2,
+      "q": "kettle model:model-alpha",
+      "sort": "newest"
+    },
+    "status": 200,
+    "answer": "{\"nextCursor\":\"eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MTc5Njg5MjYwMTkyMCwiaWQiOiI5MDQxZWI4MjBhMTdlZjI3IiwiaWQyIjoiZWU0N2NmZWVkMjUyZGIxNzAwMTQ3NjQ1ZTIxYmMwY2IiLCJuIjoxfQ\",\"spans\":[{\"spanId\":\"b94bcd8ebeb9926f\",\"startedAt\":1796893951050,\"startedAtIso\":\"2026-12-10T09:12:31.050Z\",\"traceId\":\"f3ada257638ff8c44ab64c5d7f35ed08\"},{\"spanId\":\"9041eb820a17ef27\",\"startedAt\":1796892601920,\"startedAtIso\":\"2026-12-10T08:50:01.920Z\",\"traceId\":\"ee47cfeed252db1700147645e21bc0cb\"}]}"
+  }
+]

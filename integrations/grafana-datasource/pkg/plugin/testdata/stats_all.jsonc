@@ -1,0 +1,343 @@
+//  🌟 This was machine generated.  Do not edit. 🌟
+//  
+//  Frame[0] 
+//  Name: stats
+//  Dimensions: 8 Fields by 1 Rows
+//  +------------------+------------------+---------------------+-------------------+-------------------+-------------------+--------------------+------------------+
+//  | Name: traces     | Name: failed     | Name: errorRate     | Name: durationP50 | Name: durationP95 | Name: inputTokens | Name: outputTokens | Name: cost       |
+//  | Labels:          | Labels:          | Labels:             | Labels:           | Labels:           | Labels:           | Labels:            | Labels:          |
+//  | Type: []*float64 | Type: []*float64 | Type: []*float64    | Type: []*float64  | Type: []*float64  | Type: []*float64  | Type: []*float64   | Type: []*float64 |
+//  +------------------+------------------+---------------------+-------------------+-------------------+-------------------+--------------------+------------------+
+//  | 24               | 5                | 0.20833333333333334 | 3650              | 6010              | 6138              | 2274               | 0.052524         |
+//  +------------------+------------------+---------------------+-------------------+-------------------+-------------------+--------------------+------------------+
+//  
+//  
+//  
+//  Frame[1] {
+//      "type": "timeseries-wide",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: traces over time
+//  Dimensions: 3 Fields by 37 Rows
+//  +-------------------------------+-----------------+-----------------+
+//  | Name: time                    | Name: traces    | Name: failed    |
+//  | Labels:                       | Labels:         | Labels:         |
+//  | Type: []time.Time             | Type: []float64 | Type: []float64 |
+//  +-------------------------------+-----------------+-----------------+
+//  | 2026-12-10 07:15:00 +0000 UTC | 0               | 0               |
+//  | 2026-12-10 07:20:00 +0000 UTC | 1               | 1               |
+//  | 2026-12-10 07:25:00 +0000 UTC | 1               | 0               |
+//  | 2026-12-10 07:30:00 +0000 UTC | 0               | 0               |
+//  | 2026-12-10 07:35:00 +0000 UTC | 1               | 0               |
+//  | 2026-12-10 07:40:00 +0000 UTC | 1               | 0               |
+//  | 2026-12-10 07:45:00 +0000 UTC | 0               | 0               |
+//  | 2026-12-10 07:50:00 +0000 UTC | 1               | 0               |
+//  | 2026-12-10 07:55:00 +0000 UTC | 1               | 1               |
+//  | ...                           | ...             | ...             |
+//  +-------------------------------+-----------------+-----------------+
+//  
+//  
+//  🌟 This was machine generated.  Do not edit. 🌟
+{
+  "status": 200,
+  "frames": [
+    {
+      "schema": {
+        "name": "stats",
+        "fields": [
+          {
+            "name": "traces",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Traces",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "failed",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Failed traces",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "errorRate",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Error rate",
+              "unit": "percentunit"
+            }
+          },
+          {
+            "name": "durationP50",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Duration p50",
+              "unit": "ms"
+            }
+          },
+          {
+            "name": "durationP95",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Duration p95",
+              "unit": "ms"
+            }
+          },
+          {
+            "name": "inputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Input tokens",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "outputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Output tokens",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "cost",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Cost",
+              "unit": "currencyUSD"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            24
+          ],
+          [
+            5
+          ],
+          [
+            0.20833333333333334
+          ],
+          [
+            3650
+          ],
+          [
+            6010
+          ],
+          [
+            6138
+          ],
+          [
+            2274
+          ],
+          [
+            0.052524
+          ]
+        ]
+      }
+    },
+    {
+      "schema": {
+        "name": "traces over time",
+        "meta": {
+          "type": "timeseries-wide",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "traces",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64"
+            },
+            "config": {
+              "displayNameFromDS": "Traces per bar",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "failed",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64"
+            },
+            "config": {
+              "displayNameFromDS": "Failed traces per bar",
+              "unit": "short"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886900000,
+            1796887200000,
+            1796887500000,
+            1796887800000,
+            1796888100000,
+            1796888400000,
+            1796888700000,
+            1796889000000,
+            1796889300000,
+            1796889600000,
+            1796889900000,
+            1796890200000,
+            1796890500000,
+            1796890800000,
+            1796891100000,
+            1796891400000,
+            1796891700000,
+            1796892000000,
+            1796892300000,
+            1796892600000,
+            1796892900000,
+            1796893200000,
+            1796893500000,
+            1796893800000,
+            1796894100000,
+            1796894400000,
+            1796894700000,
+            1796895000000,
+            1796895300000,
+            1796895600000,
+            1796895900000,
+            1796896200000,
+            1796896500000,
+            1796896800000,
+            1796897100000,
+            1796897400000,
+            1796897700000
+          ],
+          [
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0,
+            1,
+            1,
+            0
+          ],
+          [
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      }
+    }
+  ]
+}

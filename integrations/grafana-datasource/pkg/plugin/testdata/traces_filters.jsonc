@@ -1,0 +1,336 @@
+//  🌟 This was machine generated.  Do not edit. 🌟
+//  
+//  Frame[0] {
+//      "typeVersion": [
+//          0,
+//          0
+//      ],
+//      "preferredVisualisationType": "table"
+//  }
+//  Name: traces
+//  Dimensions: 17 Fields by 3 Rows
+//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
+//  | Name: time                    | Name: traceId                    | Name: name                 | Name: service  | Name: environment | Name: models   | Name: duration   | Name: spans    | Name: errors   | Name: status   | Name: inputTokens | Name: outputTokens | Name: cost      | Name: userId   | Name: sessionId | Name: input                                      | Name: output                                    |
+//  | Labels:                       | Labels:                          | Labels:                    | Labels:        | Labels:           | Labels:        | Labels:          | Labels:        | Labels:        | Labels:        | Labels:           | Labels:            | Labels:         | Labels:        | Labels:         | Labels:                                          | Labels:                                         |
+//  | Type: []time.Time             | Type: []string                   | Type: []string             | Type: []string | Type: []string    | Type: []string | Type: []*float64 | Type: []uint64 | Type: []uint64 | Type: []string | Type: []uint64    | Type: []uint64     | Type: []float64 | Type: []string | Type: []string  | Type: []string                                   | Type: []string                                  |
+//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
+//  | 2026-12-10 09:12:31 +0000 UTC | f3ada257638ff8c44ab64c5d7f35ed08 | invoke_agent support-agent | search-api     | staging           | model-alpha    | 3740             | 3              | 1              | error          | 225               | 85                 | 0.00195         | user-4         | session-7       | user: is the copper kettle back in stock         | assistant: the copper kettle is back next week  |
+//  | 2026-12-10 08:35:01 +0000 UTC | f7a332a238704d6ae2e6fd3aed3de234 | invoke_agent support-agent | checkout-api   | staging           | model-beta     | 4920             | 3              | 1              | error          | 190               | 70                 | 0.00162         | user-3         | session-5       | user: change the delivery address for order 4411 | assistant: the address of order 4411 is changed |
+//  | 2026-12-10 07:20:01 +0000 UTC | 064fc2546035aac056bb2c625c923414 | invoke_agent support-agent | checkout-api   | prod              | model-alpha    | 1095             | 4              | 1              | error          | 271               | 91                 | 0.002178        | user-1         | session-0       | user: where is my kettle order                   | assistant: your kettle ships tomorrow           |
+//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
+//  
+//  
+//  🌟 This was machine generated.  Do not edit. 🌟
+{
+  "status": 200,
+  "frames": [
+    {
+      "schema": {
+        "name": "traces",
+        "meta": {
+          "typeVersion": [
+            0,
+            0
+          ],
+          "preferredVisualisationType": "table"
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            },
+            "config": {
+              "displayNameFromDS": "Time"
+            }
+          },
+          {
+            "name": "traceId",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Trace ID",
+              "links": [
+                {
+                  "title": "Open the trace",
+                  "internal": {
+                    "query": {
+                      "queryType": "trace",
+                      "traceId": "${__value.raw}"
+                    },
+                    "datasourceUid": "magpie-test",
+                    "datasourceName": "Magpie"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Name"
+            }
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Service"
+            }
+          },
+          {
+            "name": "environment",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Environment"
+            }
+          },
+          {
+            "name": "models",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Models"
+            }
+          },
+          {
+            "name": "duration",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Duration",
+              "unit": "ms"
+            }
+          },
+          {
+            "name": "spans",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Spans"
+            }
+          },
+          {
+            "name": "errors",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Failed spans"
+            }
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Status",
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "error": {
+                      "text": "error",
+                      "color": "red"
+                    },
+                    "ok": {
+                      "text": "ok",
+                      "color": "green",
+                      "index": 1
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "inputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Input tokens",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "outputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Output tokens",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "cost",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64"
+            },
+            "config": {
+              "displayNameFromDS": "Cost",
+              "unit": "currencyUSD",
+              "decimals": 6
+            }
+          },
+          {
+            "name": "userId",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "User"
+            }
+          },
+          {
+            "name": "sessionId",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Session"
+            }
+          },
+          {
+            "name": "input",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Input"
+            }
+          },
+          {
+            "name": "output",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Output"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796893951000,
+            1796891701000,
+            1796887201000
+          ],
+          [
+            "f3ada257638ff8c44ab64c5d7f35ed08",
+            "f7a332a238704d6ae2e6fd3aed3de234",
+            "064fc2546035aac056bb2c625c923414"
+          ],
+          [
+            "invoke_agent support-agent",
+            "invoke_agent support-agent",
+            "invoke_agent support-agent"
+          ],
+          [
+            "search-api",
+            "checkout-api",
+            "checkout-api"
+          ],
+          [
+            "staging",
+            "staging",
+            "prod"
+          ],
+          [
+            "model-alpha",
+            "model-beta",
+            "model-alpha"
+          ],
+          [
+            3740,
+            4920,
+            1095
+          ],
+          [
+            3,
+            3,
+            4
+          ],
+          [
+            1,
+            1,
+            1
+          ],
+          [
+            "error",
+            "error",
+            "error"
+          ],
+          [
+            225,
+            190,
+            271
+          ],
+          [
+            85,
+            70,
+            91
+          ],
+          [
+            0.00195,
+            0.00162,
+            0.002178
+          ],
+          [
+            "user-4",
+            "user-3",
+            "user-1"
+          ],
+          [
+            "session-7",
+            "session-5",
+            "session-0"
+          ],
+          [
+            "user: is the copper kettle back in stock",
+            "user: change the delivery address for order 4411",
+            "user: where is my kettle order"
+          ],
+          [
+            "assistant: the copper kettle is back next week",
+            "assistant: the address of order 4411 is changed",
+            "assistant: your kettle ships tomorrow"
+          ]
+        ]
+      }
+    }
+  ]
+}

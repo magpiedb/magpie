@@ -1,0 +1,22 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/aggregate",
+    "body": {
+      "filter": {
+        "from": 1796887000000,
+        "to": 1796898000000
+      },
+      "groupBy": {
+        "attribute": "user.plan"
+      },
+      "limit": 1000,
+      "sort": {
+        "by": "count",
+        "order": "desc"
+      }
+    },
+    "status": 200,
+    "answer": "{\"rows\":[{\"count\":28,\"key\":\"pro\",\"sums\":[]},{\"count\":26,\"key\":\"free\",\"sums\":[]},{\"count\":24,\"key\":null,\"sums\":[]}]}"
+  }
+]

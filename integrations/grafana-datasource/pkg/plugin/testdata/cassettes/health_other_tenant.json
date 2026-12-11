@@ -1,0 +1,14 @@
+[
+  {
+    "method": "GET",
+    "path": "/healthz",
+    "status": 200,
+    "answer": "ok\n"
+  },
+  {
+    "method": "GET",
+    "path": "/v1/version",
+    "status": 403,
+    "answer": "{\"error\":\"x-magpie-tenant is not the tenant of this API key\"}"
+  }
+]

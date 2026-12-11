@@ -1,0 +1,162 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/aggregate",
+    "body": {
+      "filter": {
+        "model": "model-alpha",
+        "or": [
+          {
+            "traceId": "ca5b58e47868a3bbcc37146d95062051"
+          },
+          {
+            "traceId": "afa211f1b9601b09f40781b51df71ac5"
+          },
+          {
+            "traceId": "7b2c819271b649ba9e024f22828b5cb4"
+          },
+          {
+            "traceId": "f59ab4d6c30a7dccb3c15853348d448d"
+          }
+        ]
+      },
+      "groupBy": {
+        "field": "traceId"
+      }
+    },
+    "status": 200,
+    "answer": "{\"rows\":[{\"count\":1,\"key\":\"7b2c819271b649ba9e024f22828b5cb4\",\"sums\":[]}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/aggregate",
+    "body": {
+      "filter": {
+        "model": "model-beta",
+        "or": [
+          {
+            "traceId": "ca5b58e47868a3bbcc37146d95062051"
+          },
+          {
+            "traceId": "afa211f1b9601b09f40781b51df71ac5"
+          },
+          {
+            "traceId": "7b2c819271b649ba9e024f22828b5cb4"
+          },
+          {
+            "traceId": "f59ab4d6c30a7dccb3c15853348d448d"
+          }
+        ]
+      },
+      "groupBy": {
+        "field": "traceId"
+      }
+    },
+    "status": 200,
+    "answer": "{\"rows\":[{\"count\":1,\"key\":\"ca5b58e47868a3bbcc37146d95062051\",\"sums\":[]},{\"count\":2,\"key\":\"f59ab4d6c30a7dccb3c15853348d448d\",\"sums\":[]}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/aggregate",
+    "body": {
+      "filter": {
+        "model": "model-gamma",
+        "or": [
+          {
+            "traceId": "ca5b58e47868a3bbcc37146d95062051"
+          },
+          {
+            "traceId": "afa211f1b9601b09f40781b51df71ac5"
+          },
+          {
+            "traceId": "7b2c819271b649ba9e024f22828b5cb4"
+          },
+          {
+            "traceId": "f59ab4d6c30a7dccb3c15853348d448d"
+          }
+        ]
+      },
+      "groupBy": {
+        "field": "traceId"
+      }
+    },
+    "status": 200,
+    "answer": "{\"rows\":[{\"count\":2,\"key\":\"afa211f1b9601b09f40781b51df71ac5\",\"sums\":[]}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/aggregate",
+    "body": {
+      "filter": {
+        "or": [
+          {
+            "traceId": "ca5b58e47868a3bbcc37146d95062051"
+          },
+          {
+            "traceId": "afa211f1b9601b09f40781b51df71ac5"
+          },
+          {
+            "traceId": "7b2c819271b649ba9e024f22828b5cb4"
+          },
+          {
+            "traceId": "f59ab4d6c30a7dccb3c15853348d448d"
+          }
+        ]
+      },
+      "groupBy": {
+        "field": "model"
+      },
+      "limit": 50,
+      "sort": {
+        "by": "count"
+      }
+    },
+    "status": 200,
+    "answer": "{\"rows\":[{\"count\":8,\"key\":null,\"sums\":[]},{\"count\":3,\"key\":\"model-beta\",\"sums\":[]},{\"count\":2,\"key\":\"model-gamma\",\"sums\":[]},{\"count\":1,\"key\":\"model-alpha\",\"sums\":[]}]}"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/export",
+    "body": {
+      "filter": {
+        "or": [
+          {
+            "traceId": "ca5b58e47868a3bbcc37146d95062051"
+          },
+          {
+            "traceId": "afa211f1b9601b09f40781b51df71ac5"
+          },
+          {
+            "traceId": "7b2c819271b649ba9e024f22828b5cb4"
+          },
+          {
+            "traceId": "f59ab4d6c30a7dccb3c15853348d448d"
+          }
+        ],
+        "rootOnly": true
+      }
+    },
+    "status": 200,
+    "answer": "{\"traceId\":\"f59ab4d6c30a7dccb3c15853348d448d\",\"spanId\":\"0ca5f271e172071d\",\"parentSpanId\":null,\"name\":\"invoke_agent support-agent\",\"kind\":\"agent_run\",\"model\":null,\"userId\":\"user-1\",\"sessionId\":\"session-8\",\"service\":\"checkout-api\",\"environment\":\"prod\",\"tags\":[],\"startedAt\":1796894401000,\"endedAt\":1796894406455,\"inputTokens\":0,\"outputTokens\":0,\"cost\":null,\"status\":\"ok\",\"error\":null,\"input\":\"user: where is my kettle order\",\"output\":\"assistant: your kettle ships tomorrow\",\"attributes\":{\"gen_ai.agent.name\":\"support-agent\",\"gen_ai.operation.name\":\"invoke_agent\",\"magpie.mapping\":4,\"otel.scope.name\":\"magpie-grafana-e2e\",\"otel.scope.version\":\"1\",\"user.plan\":\"free\"},\"events\":null}\n{\"traceId\":\"7b2c819271b649ba9e024f22828b5cb4\",\"spanId\":\"f8742a781809c384\",\"parentSpanId\":null,\"name\":\"invoke_agent support-agent\",\"kind\":\"agent_run\",\"model\":null,\"userId\":\"user-3\",\"sessionId\":\"session-9\",\"service\":\"checkout-api\",\"environment\":\"staging\",\"tags\":[],\"startedAt\":1796895301000,\"endedAt\":1796895302010,\"inputTokens\":0,\"outputTokens\":0,\"cost\":null,\"status\":\"ok\",\"error\":null,\"input\":\"user: change the delivery address for order 4411\",\"output\":\"assistant: the address of order 4411 is changed\",\"attributes\":{\"gen_ai.agent.name\":\"support-agent\",\"gen_ai.operation.name\":\"invoke_agent\",\"magpie.mapping\":4,\"otel.scope.name\":\"magpie-grafana-e2e\",\"otel.scope.version\":\"1\",\"user.plan\":\"pro\"},\"events\":null}\n{\"traceId\":\"afa211f1b9601b09f40781b51df71ac5\",\"spanId\":\"8649fa55998191c3\",\"parentSpanId\":null,\"name\":\"invoke_agent support-agent\",\"kind\":\"agent_run\",\"model\":null,\"userId\":\"user-1\",\"sessionId\":\"session-10\",\"service\":\"checkout-api\",\"environment\":\"prod\",\"tags\":[],\"startedAt\":1796896201000,\"endedAt\":1796896205175,\"inputTokens\":0,\"outputTokens\":0,\"cost\":null,\"status\":\"ok\",\"error\":null,\"input\":\"user: where is my kettle order\",\"output\":\"assistant: your kettle ships tomorrow\",\"attributes\":{\"gen_ai.agent.name\":\"support-agent\",\"gen_ai.operation.name\":\"invoke_agent\",\"magpie.mapping\":4,\"otel.scope.name\":\"magpie-grafana-e2e\",\"otel.scope.version\":\"1\",\"user.plan\":\"pro\"},\"events\":null}\n{\"traceId\":\"ca5b58e47868a3bbcc37146d95062051\",\"spanId\":\"866632740e20b6b0\",\"parentSpanId\":null,\"name\":\"invoke_agent support-agent\",\"kind\":\"agent_run\",\"model\":null,\"userId\":\"user-3\",\"sessionId\":\"session-11\",\"service\":\"checkout-api\",\"environment\":\"staging\",\"tags\":[],\"startedAt\":1796897101000,\"endedAt\":1796897105740,\"inputTokens\":0,\"outputTokens\":0,\"cost\":null,\"status\":\"ok\",\"error\":null,\"input\":\"user: change the delivery address for order 4411\",\"output\":\"assistant: the address of order 4411 is changed\",\"attributes\":{\"gen_ai.agent.name\":\"support-agent\",\"gen_ai.operation.name\":\"invoke_agent\",\"magpie.mapping\":4,\"otel.scope.name\":\"magpie-grafana-e2e\",\"otel.scope.version\":\"1\",\"user.plan\":\"free\"},\"events\":null}\n"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/traces/find",
+    "body": {
+      "filter": {
+        "and": [
+          {
+            "service": "checkout-api"
+          }
+        ],
+        "from": 1796887000000,
+        "to": 1796898000000
+      },
+      "limit": 4,
+      "previewChars": 200,
+      "sort": "newest"
+    },
+    "status": 200,
+    "answer": "{\"count\":12,\"nextCursor\":\"eyJsaXN0IjoidHJhY2VzIiwic29ydCI6Im5ld2VzdCIsInRpbWUiOjE3OTY4OTQ0MDEwMDAsImlkIjoiZjU5YWI0ZDZjMzBhN2RjY2IzYzE1ODUzMzQ4ZDQ0OGQiLCJpZDIiOiIiLCJuIjoxfQ\",\"traces\":[{\"costNanos\":2412000,\"costUsd\":0.002412,\"endedAt\":1796897105740,\"endedAtIso\":\"2026-12-10T10:05:05.740Z\",\"errorCount\":0,\"inputPreview\":\"user: change the delivery address for order 4411\",\"inputTokens\":274,\"name\":\"invoke_agent support-agent\",\"outputPreview\":\"assistant: the address of order 4411 is changed\",\"outputTokens\":106,\"rootSpanId\":\"866632740e20b6b0\",\"sessionId\":\"session-11\",\"spanCount\":3,\"startedAt\":1796897101000,\"startedAtIso\":\"2026-12-10T10:05:01.000Z\",\"traceId\":\"ca5b58e47868a3bbcc37146d95062051\",\"userId\":\"user-3\"},{\"costNanos\":4818000,\"costUsd\":0.004818,\"endedAt\":1796896205175,\"endedAtIso\":\"2026-12-10T09:50:05.175Z\",\"errorCount\":1,\"inputPreview\":\"user: where is my kettle order\",\"inputTokens\":551,\"name\":\"invoke_agent support-agent\",\"outputPreview\":\"assistant: your kettle ships tomorrow\",\"outputTokens\":211,\"rootSpanId\":\"8649fa55998191c3\",\"sessionId\":\"session-10\",\"spanCount\":4,\"startedAt\":1796896201000,\"startedAtIso\":\"2026-12-10T09:50:01.000Z\",\"traceId\":\"afa211f1b9601b09f40781b51df71ac5\",\"userId\":\"user-1\"},{\"costNanos\":2148000,\"costUsd\":0.002148,\"endedAt\":1796895302010,\"endedAtIso\":\"2026-12-10T09:35:02.010Z\",\"errorCount\":0,\"inputPreview\":\"user: change the delivery address for order 4411\",\"inputTokens\":246,\"name\":\"invoke_agent support-agent\",\"outputPreview\":\"assistant: the address of order 4411 is changed\",\"outputTokens\":94,\"rootSpanId\":\"f8742a781809c384\",\"sessionId\":\"session-9\",\"spanCount\":3,\"startedAt\":1796895301000,\"startedAtIso\":\"2026-12-10T09:35:01.000Z\",\"traceId\":\"7b2c819271b649ba9e024f22828b5cb4\",\"userId\":\"user-3\"},{\"costNanos\":4290000,\"costUsd\":0.00429,\"endedAt\":1796894406455,\"endedAtIso\":\"2026-12-10T09:20:06.455Z\",\"errorCount\":0,\"inputPreview\":\"user: where is my kettle order\",\"inputTokens\":495,\"name\":\"invoke_agent support-agent\",\"outputPreview\":\"assistant: your kettle ships tomorrow\",\"outputTokens\":187,\"rootSpanId\":\"0ca5f271e172071d\",\"sessionId\":\"session-8\",\"spanCount\":4,\"startedAt\":1796894401000,\"startedAtIso\":\"2026-12-10T09:20:01.000Z\",\"traceId\":\"f59ab4d6c30a7dccb3c15853348d448d\",\"userId\":\"user-1\"}]}"
+  }
+]

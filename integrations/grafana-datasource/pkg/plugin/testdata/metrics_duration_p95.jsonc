@@ -1,0 +1,78 @@
+//  🌟 This was machine generated.  Do not edit. 🌟
+//  
+//  Frame[0] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: p95 duration
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+--------------------+
+//  | Name: time                    | Name: p95 duration |
+//  | Labels:                       | Labels:            |
+//  | Type: []time.Time             | Type: []*float64   |
+//  +-------------------------------+--------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 6100               |
+//  | 2026-12-10 08:00:00 +0000 UTC | 6010               |
+//  | 2026-12-10 09:00:00 +0000 UTC | 5920               |
+//  | 2026-12-10 10:00:00 +0000 UTC | 5830               |
+//  +-------------------------------+--------------------+
+//  
+//  
+//  🌟 This was machine generated.  Do not edit. 🌟
+{
+  "status": 200,
+  "frames": [
+    {
+      "schema": {
+        "name": "p95 duration",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "p95 duration",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "p95 duration",
+              "unit": "ms"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            6100,
+            6010,
+            5920,
+            5830
+          ]
+        ]
+      }
+    }
+  ]
+}

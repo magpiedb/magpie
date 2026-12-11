@@ -1,0 +1,366 @@
+//  🌟 This was machine generated.  Do not edit. 🌟
+//  
+//  Frame[0] {
+//      "typeVersion": [
+//          0,
+//          0
+//      ],
+//      "notices": [
+//          {
+//              "severity": "info",
+//              "text": "12 traces match: the table shows 4. Raise the limit or narrow the query."
+//          }
+//      ],
+//      "preferredVisualisationType": "table"
+//  }
+//  Name: traces
+//  Dimensions: 17 Fields by 4 Rows
+//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
+//  | Name: time                    | Name: traceId                    | Name: name                 | Name: service  | Name: environment | Name: models   | Name: duration   | Name: spans    | Name: errors   | Name: status   | Name: inputTokens | Name: outputTokens | Name: cost      | Name: userId   | Name: sessionId | Name: input                                      | Name: output                                    |
+//  | Labels:                       | Labels:                          | Labels:                    | Labels:        | Labels:           | Labels:        | Labels:          | Labels:        | Labels:        | Labels:        | Labels:           | Labels:            | Labels:         | Labels:        | Labels:         | Labels:                                          | Labels:                                         |
+//  | Type: []time.Time             | Type: []string                   | Type: []string             | Type: []string | Type: []string    | Type: []string | Type: []*float64 | Type: []uint64 | Type: []uint64 | Type: []string | Type: []uint64    | Type: []uint64     | Type: []float64 | Type: []string | Type: []string  | Type: []string                                   | Type: []string                                  |
+//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
+//  | 2026-12-10 10:05:01 +0000 UTC | ca5b58e47868a3bbcc37146d95062051 | invoke_agent support-agent | checkout-api   | staging           | model-beta     | 4740             | 3              | 0              | ok             | 274               | 106                | 0.002412        | user-3         | session-11      | user: change the delivery address for order 4411 | assistant: the address of order 4411 is changed |
+//  | 2026-12-10 09:50:01 +0000 UTC | afa211f1b9601b09f40781b51df71ac5 | invoke_agent support-agent | checkout-api   | prod              | model-gamma    | 4175             | 4              | 1              | error          | 551               | 211                | 0.004818        | user-1         | session-10      | user: where is my kettle order                   | assistant: your kettle ships tomorrow           |
+//  | 2026-12-10 09:35:01 +0000 UTC | 7b2c819271b649ba9e024f22828b5cb4 | invoke_agent support-agent | checkout-api   | staging           | model-alpha    | 1010             | 3              | 0              | ok             | 246               | 94                 | 0.002148        | user-3         | session-9       | user: change the delivery address for order 4411 | assistant: the address of order 4411 is changed |
+//  | 2026-12-10 09:20:01 +0000 UTC | f59ab4d6c30a7dccb3c15853348d448d | invoke_agent support-agent | checkout-api   | prod              | model-beta     | 5455             | 4              | 0              | ok             | 495               | 187                | 0.00429         | user-1         | session-8       | user: where is my kettle order                   | assistant: your kettle ships tomorrow           |
+//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
+//  
+//  
+//  🌟 This was machine generated.  Do not edit. 🌟
+{
+  "status": 200,
+  "frames": [
+    {
+      "schema": {
+        "name": "traces",
+        "meta": {
+          "typeVersion": [
+            0,
+            0
+          ],
+          "notices": [
+            {
+              "severity": "info",
+              "text": "12 traces match: the table shows 4. Raise the limit or narrow the query."
+            }
+          ],
+          "preferredVisualisationType": "table"
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            },
+            "config": {
+              "displayNameFromDS": "Time"
+            }
+          },
+          {
+            "name": "traceId",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Trace ID",
+              "links": [
+                {
+                  "title": "Open the trace",
+                  "internal": {
+                    "query": {
+                      "queryType": "trace",
+                      "traceId": "${__value.raw}"
+                    },
+                    "datasourceUid": "magpie-test",
+                    "datasourceName": "Magpie"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Name"
+            }
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Service"
+            }
+          },
+          {
+            "name": "environment",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Environment"
+            }
+          },
+          {
+            "name": "models",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Models"
+            }
+          },
+          {
+            "name": "duration",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Duration",
+              "unit": "ms"
+            }
+          },
+          {
+            "name": "spans",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Spans"
+            }
+          },
+          {
+            "name": "errors",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Failed spans"
+            }
+          },
+          {
+            "name": "status",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Status",
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "error": {
+                      "text": "error",
+                      "color": "red"
+                    },
+                    "ok": {
+                      "text": "ok",
+                      "color": "green",
+                      "index": 1
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "inputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Input tokens",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "outputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Output tokens",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "cost",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64"
+            },
+            "config": {
+              "displayNameFromDS": "Cost",
+              "unit": "currencyUSD",
+              "decimals": 6
+            }
+          },
+          {
+            "name": "userId",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "User"
+            }
+          },
+          {
+            "name": "sessionId",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Session"
+            }
+          },
+          {
+            "name": "input",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Input"
+            }
+          },
+          {
+            "name": "output",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Output"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796897101000,
+            1796896201000,
+            1796895301000,
+            1796894401000
+          ],
+          [
+            "ca5b58e47868a3bbcc37146d95062051",
+            "afa211f1b9601b09f40781b51df71ac5",
+            "7b2c819271b649ba9e024f22828b5cb4",
+            "f59ab4d6c30a7dccb3c15853348d448d"
+          ],
+          [
+            "invoke_agent support-agent",
+            "invoke_agent support-agent",
+            "invoke_agent support-agent",
+            "invoke_agent support-agent"
+          ],
+          [
+            "checkout-api",
+            "checkout-api",
+            "checkout-api",
+            "checkout-api"
+          ],
+          [
+            "staging",
+            "prod",
+            "staging",
+            "prod"
+          ],
+          [
+            "model-beta",
+            "model-gamma",
+            "model-alpha",
+            "model-beta"
+          ],
+          [
+            4740,
+            4175,
+            1010,
+            5455
+          ],
+          [
+            3,
+            4,
+            3,
+            4
+          ],
+          [
+            0,
+            1,
+            0,
+            0
+          ],
+          [
+            "ok",
+            "error",
+            "ok",
+            "ok"
+          ],
+          [
+            274,
+            551,
+            246,
+            495
+          ],
+          [
+            106,
+            211,
+            94,
+            187
+          ],
+          [
+            0.002412,
+            0.004818,
+            0.002148,
+            0.00429
+          ],
+          [
+            "user-3",
+            "user-1",
+            "user-3",
+            "user-1"
+          ],
+          [
+            "session-11",
+            "session-10",
+            "session-9",
+            "session-8"
+          ],
+          [
+            "user: change the delivery address for order 4411",
+            "user: where is my kettle order",
+            "user: change the delivery address for order 4411",
+            "user: where is my kettle order"
+          ],
+          [
+            "assistant: the address of order 4411 is changed",
+            "assistant: your kettle ships tomorrow",
+            "assistant: the address of order 4411 is changed",
+            "assistant: your kettle ships tomorrow"
+          ]
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+# Magpie data source for Grafana
+
+See the traces of your AI agents in Grafana: search prompts and answers, list traces with their cost and tokens, open a trace as a waterfall, and graph and alert on cost, tokens, errors and duration. The data comes from [Magpie](https://github.com/magpiedb/magpie), a trace store for AI agents (`magpie-server`).
+
+Plugin id `magpiedb-magpie-datasource`. A backend plugin: queries run on Grafana's server, so the API key never reaches a browser, and alert rules work.
+
+![The dashboard Agent traces](https://raw.githubusercontent.com/magpiedb/magpie/main/integrations/grafana-datasource/src/img/screenshots/dashboard.png)
+
+## What you can do
+
+| query type | what you get | panel |
+|---|---|---|
+| Search | The spans that match, newest first: input, output, model, tokens, cost, error. Each row links to its trace. | Logs (Explore), table |
+| Traces | One row per trace: time, root name, service, models, duration, tokens, cost in USD, error. The trace ID opens the trace view. Sort: newest, oldest, slowest. | Table |
+| Trace | One trace as Grafana's waterfall. Each span has its model, tokens, cost, input and output as tags. | Trace (Explore, trace panel) |
+| Metrics | A number over time: spans, cost, input/output tokens, failed spans, error rate, a percentile of duration, time to first token, cost or tokens of a span. Optional split by model, kind, name, user, session, tag, trace or an attribute: one series per value, and a `(none)` series for the spans with no value (left out when it is 0 everywhere). The bucket follows Grafana's interval. | Time series, alert rules |
+| Stats | Totals of the traces in the range: traces, failed traces, error rate, duration p50 and p95, tokens, cost; and traces per bar over time. | Stat |
+
+Every query type takes the filter builder (service, model, environment, kind, errors only; under "More filters": name, user, session, tag, text in the input or output, attributes, root spans only) and Grafana's time range. Search, Traces, Metrics and Stats also have a code mode: the raw JSON body of the Magpie API, started from the builder's body.
+
+The plugin also has:
+
+- Template variables: the values of a field or an attribute (model, kind, name, user, session, tag, trace, or `user.plan`), most spans first.
+- The dashboard "Agent traces": cost per model per hour, tokens, error rate, p95 duration of runs, runs and failed spans, the slowest and the failed traces with trace links, and a search panel.
+- "Save & test" that says what is wrong: nothing listens, a TLS error, a refused or missing key, a tenant problem, or a server that is not `magpie-server`.
+
+## Requirements
+
+- Grafana 12.3.0 or newer (tested on 12.3.0 and 13.4.0).
+- `magpie-server` 0.1.0 or newer. The search words box (`q`, the syntax of the Magpie viewer such as `refund model:gpt-4o is:error`) is not in 0.1.0: it comes with the next release. With 0.1.0 use the filters; a query with search words gets an error that says so.
+
+## Install
+
+The plugin is not signed and not in the Grafana catalog yet, so Grafana must be told to load it.
+
+1. Build it (Node 24, Go 1.27 and [mage](https://magefile.org)):
+
+   ```sh
+   cd integrations/grafana-datasource
+   npm ci && npm run build && mage -v
+   ```
+
+2. Copy `dist/` to Grafana's plugin folder as `magpiedb-magpie-datasource` (in the Grafana image: `/var/lib/grafana/plugins/magpiedb-magpie-datasource`).
+
+3. Allow the unsigned plugin, in `grafana.ini`:
+
+   ```ini
+   [plugins]
+   allow_loading_unsigned_plugins = magpiedb-magpie-datasource
+   ```
+
+   or with the variable `GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=magpiedb-magpie-datasource`. Restart Grafana.
+
+With Docker:
+
+```sh
+docker run -d -p 3000:3000 \
+  -e GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=magpiedb-magpie-datasource \
+  -v "$PWD/dist:/var/lib/grafana/plugins/magpiedb-magpie-datasource:ro" \
+  grafana/grafana:13.4.0
+```
+
+## Configure
+
+Connections, Data sources, Add data source, Magpie:
+
+| setting | what to put |
+|---|---|
+| URL | The HTTP address of `magpie-server` (port 4318 by default, not the gRPC port 4317). From Grafana in Docker, the host machine is `host.docker.internal`, not `127.0.0.1`: start the server with `--allowed-host host.docker.internal` too. |
+| API key | For a server with `--auth keys`: a key with the `read` right, `magpie-server keygen --rights read`. Kept encrypted. |
+| Tenant | Only for `--tenants-dir --auth trusted-header`: the tenant to read (lower case). With keys leave it empty: the key decides the tenant. |
+| With CA certificate | For `https://` with a certificate of your own CA: paste the CA (PEM). |
+| Timeout | Seconds to wait for an answer (default 30). |
+
+Provisioning: [`provisioning/datasources/magpie.yaml`](https://github.com/magpiedb/magpie/blob/main/integrations/grafana-datasource/provisioning/datasources/magpie.yaml) (the key from the variable `MAGPIE_API_KEY`) and [`provisioning/dashboards/magpie.yaml`](https://github.com/magpiedb/magpie/blob/main/integrations/grafana-datasource/provisioning/dashboards/magpie.yaml) (the dashboard from the plugin's folder).
+
+## Examples
+
+- Cost per model per hour: Metrics, metric Cost (USD), kind `model_generation`, split by Model, panel option "Min interval" `1h`.
+- Failed tool calls in the last day: Search, kind `tool_call`, Errors only.
+- The slowest runs of a service: Traces, service `checkout-api`, sort Slowest.
+- An alert when runs fail: Metrics, metric Failed spans (the default of a new alert rule), then Grafana's reduce (sum) and threshold (above 0) expressions.
+- A variable of models: a query variable, "Values of" Model. Turn on "Include All option" and set the custom all value to `*`: the plugin reads `*` as "any value", so All also keeps the spans with no model.
+
+## Limits
+
+| limit | value |
+|---|---|
+| Rows of Search and of Traces | 1000 at most (default 100 and 50) |
+| Traces sorted Slowest | the traces above the p95 duration of the range, at most 1000 read, slowest first |
+| A trace in the trace view | up to 5000 spans with input, output, attributes and events; above that each span without them (a warning says so), at most 50,000 spans |
+| Buckets of a Metrics query | at most 11,000 in the range (a wider bucket is used) |
+| Series of a split | 10 by default, at most 100 (the largest first) |
+| Values of a variable | 1000 by default |
+| Split or variable by service or environment | not possible yet: `magpie-server` groups by model, kind, name, user, session, tag, trace or an attribute |
+| Stats with search words | not possible: `POST /v1/traces/stats` takes no `q` |
+
+The Traces table asks the server more than once: one `POST /v1/traces/find`, one export of the root spans for the service and environment, and one sum per model for the models of each trace (2 + the number of models requests).
+
+## Development
+
+```sh
+npm ci
+npm run typecheck && npm run lint && npm run test:ci   # the editors (Jest)
+go test ./pkg/...                                      # every query type: request body and frame (recorded answers)
+mage -v                                                # the backend for every platform
+npm run build                                          # the frontend
+e2e/run.sh                                             # end to end: magpie-server + Grafana 13.4.0 and 12.3.0 in Docker
+```
+
+`e2e/run.sh` builds `magpie-server` from this checkout and the plugin, sends made-up traces, starts Grafana in Docker with the plugin loaded unsigned, checks every query type through `/api/ds/query` against the Magpie API, "Save & test" with a right and a wrong key, an alert rule, the dashboard, and runs the Playwright tests in `tests/`. Containers are removed at the end.
+
+The Go tests replay answers of a real `magpie-server` (`pkg/plugin/testdata/cassettes`). Record them again: start a server with API keys, send it `e2e/traffic.py --now-ms 1796898000000` (the tests' time range), then `MAGPIE_RECORD_URL=http://127.0.0.1:<port> MAGPIE_RECORD_KEY=<read key> go test ./pkg/... -run . -update`.
+
+## License
+
+Apache-2.0.

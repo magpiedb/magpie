@@ -1,0 +1,229 @@
+//  🌟 This was machine generated.  Do not edit. 🌟
+//  
+//  Frame[0] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: model-gamma
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+---------------------------+
+//  | Name: time                    | Name: cost                |
+//  | Labels:                       | Labels: model=model-gamma |
+//  | Type: []time.Time             | Type: []*float64          |
+//  +-------------------------------+---------------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 0.002382                  |
+//  | 2026-12-10 08:00:00 +0000 UTC | 0.00492                   |
+//  | 2026-12-10 09:00:00 +0000 UTC | 0.008784                  |
+//  | 2026-12-10 10:00:00 +0000 UTC | 0.002478                  |
+//  +-------------------------------+---------------------------+
+//  
+//  
+//  
+//  Frame[1] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: model-beta
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+--------------------------+
+//  | Name: time                    | Name: cost               |
+//  | Labels:                       | Labels: model=model-beta |
+//  | Type: []time.Time             | Type: []*float64         |
+//  +-------------------------------+--------------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 0.003732                 |
+//  | 2026-12-10 08:00:00 +0000 UTC | 0.00486                  |
+//  | 2026-12-10 09:00:00 +0000 UTC | 0.006504                 |
+//  | 2026-12-10 10:00:00 +0000 UTC | 0.002412                 |
+//  +-------------------------------+--------------------------+
+//  
+//  
+//  
+//  Frame[2] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: model-alpha
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+---------------------------+
+//  | Name: time                    | Name: cost                |
+//  | Labels:                       | Labels: model=model-alpha |
+//  | Type: []time.Time             | Type: []*float64          |
+//  +-------------------------------+---------------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 0.003336                  |
+//  | 2026-12-10 08:00:00 +0000 UTC | 0.006672                  |
+//  | 2026-12-10 09:00:00 +0000 UTC | 0.006444                  |
+//  | 2026-12-10 10:00:00 +0000 UTC | 0                         |
+//  +-------------------------------+---------------------------+
+//  
+//  
+//  🌟 This was machine generated.  Do not edit. 🌟
+{
+  "status": 200,
+  "frames": [
+    {
+      "schema": {
+        "name": "model-gamma",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "cost",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "model": "model-gamma"
+            },
+            "config": {
+              "displayNameFromDS": "model-gamma",
+              "unit": "currencyUSD"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            0.002382,
+            0.00492,
+            0.008784,
+            0.002478
+          ]
+        ]
+      }
+    },
+    {
+      "schema": {
+        "name": "model-beta",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "cost",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "model": "model-beta"
+            },
+            "config": {
+              "displayNameFromDS": "model-beta",
+              "unit": "currencyUSD"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            0.003732,
+            0.00486,
+            0.006504,
+            0.002412
+          ]
+        ]
+      }
+    },
+    {
+      "schema": {
+        "name": "model-alpha",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "cost",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "model": "model-alpha"
+            },
+            "config": {
+              "displayNameFromDS": "model-alpha",
+              "unit": "currencyUSD"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            0.003336,
+            0.006672,
+            0.006444,
+            0
+          ]
+        ]
+      }
+    }
+  ]
+}

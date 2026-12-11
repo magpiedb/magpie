@@ -1,0 +1,339 @@
+//  🌟 This was machine generated.  Do not edit. 🌟
+//  
+//  Frame[0] {
+//      "type": "log-lines",
+//      "typeVersion": [
+//          0,
+//          0
+//      ],
+//      "notices": [
+//          {
+//              "severity": "info",
+//              "text": "More spans match than the limit of this query: raise the limit or narrow the search."
+//          }
+//      ],
+//      "preferredVisualisationType": "logs"
+//  }
+//  Name: spans
+//  Dimensions: 18 Fields by 2 Rows
+//  +----------------------------------+-------------------------------------------------------------------------------------------------------------+----------------+---------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------+----------------------------------+------------------+------------------+------------------+----------------+----------------+------------------+-------------------+--------------------+------------------+----------------+------------------------------------------+------------------------------------------------+
+//  | Name: timestamp                  | Name: body                                                                                                  | Name: severity | Name: id                                          | Name: labels                                                                                                                                 | Name: traceId                    | Name: spanId     | Name: name       | Name: kind       | Name: model    | Name: service  | Name: duration   | Name: inputTokens | Name: outputTokens | Name: cost       | Name: error    | Name: input                              | Name: output                                   |
+//  | Labels:                          | Labels:                                                                                                     | Labels:        | Labels:                                           | Labels:                                                                                                                                      | Labels:                          | Labels:          | Labels:          | Labels:          | Labels:        | Labels:        | Labels:          | Labels:           | Labels:            | Labels:          | Labels:        | Labels:                                  | Labels:                                        |
+//  | Type: []time.Time                | Type: []string                                                                                              | Type: []string | Type: []string                                    | Type: []json.RawMessage                                                                                                                      | Type: []string                   | Type: []string   | Type: []string   | Type: []string   | Type: []string | Type: []string | Type: []*float64 | Type: []uint64    | Type: []uint64     | Type: []*float64 | Type: []string | Type: []string                           | Type: []string                                 |
+//  +----------------------------------+-------------------------------------------------------------------------------------------------------------+----------------+---------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------+----------------------------------+------------------+------------------+------------------+----------------+----------------+------------------+-------------------+--------------------+------------------+----------------+------------------------------------------+------------------------------------------------+
+//  | 2026-12-10 09:12:31.05 +0000 UTC | chat model-alpha: user: is the copper kettle back in stock → assistant: the copper kettle is back next week | info           | f3ada257638ff8c44ab64c5d7f35ed08:b94bcd8ebeb9926f | {"environment":"staging","kind":"model_generation","model":"model-alpha","name":"chat model-alpha","service":"search-api","userId":"user-4"} | f3ada257638ff8c44ab64c5d7f35ed08 | b94bcd8ebeb9926f | chat model-alpha | model_generation | model-alpha    | search-api     | 490              | 225               | 85                 | 0.00195          |                | user: is the copper kettle back in stock | assistant: the copper kettle is back next week |
+//  | 2026-12-10 08:50:01.92 +0000 UTC | chat model-alpha: user: where is my kettle order → assistant: your kettle ships tomorrow                    | info           | ee47cfeed252db1700147645e21bc0cb:9041eb820a17ef27 | {"environment":"prod","kind":"model_generation","model":"model-alpha","name":"chat model-alpha","service":"checkout-api","userId":"user-1"}  | ee47cfeed252db1700147645e21bc0cb | 9041eb820a17ef27 | chat model-alpha | model_generation | model-alpha    | checkout-api   | 875              | 235               | 87                 | 0.00201          |                | user: where is my kettle order           | assistant: your kettle ships tomorrow          |
+//  +----------------------------------+-------------------------------------------------------------------------------------------------------------+----------------+---------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------+----------------------------------+------------------+------------------+------------------+----------------+----------------+------------------+-------------------+--------------------+------------------+----------------+------------------------------------------+------------------------------------------------+
+//  
+//  
+//  🌟 This was machine generated.  Do not edit. 🌟
+{
+  "status": 200,
+  "frames": [
+    {
+      "schema": {
+        "name": "spans",
+        "meta": {
+          "type": "log-lines",
+          "typeVersion": [
+            0,
+            0
+          ],
+          "notices": [
+            {
+              "severity": "info",
+              "text": "More spans match than the limit of this query: raise the limit or narrow the search."
+            }
+          ],
+          "preferredVisualisationType": "logs"
+        },
+        "fields": [
+          {
+            "name": "timestamp",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            },
+            "config": {
+              "displayNameFromDS": "Time"
+            }
+          },
+          {
+            "name": "body",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Span"
+            }
+          },
+          {
+            "name": "severity",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Level"
+            }
+          },
+          {
+            "name": "id",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            }
+          },
+          {
+            "name": "labels",
+            "type": "other",
+            "typeInfo": {
+              "frame": "json.RawMessage"
+            }
+          },
+          {
+            "name": "traceId",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Trace ID",
+              "links": [
+                {
+                  "title": "Open the trace",
+                  "internal": {
+                    "query": {
+                      "queryType": "trace",
+                      "traceId": "${__value.raw}"
+                    },
+                    "datasourceUid": "magpie-test",
+                    "datasourceName": "Magpie"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "spanId",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Span ID"
+            }
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Name"
+            }
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Kind"
+            }
+          },
+          {
+            "name": "model",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Model"
+            }
+          },
+          {
+            "name": "service",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Service"
+            }
+          },
+          {
+            "name": "duration",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Duration",
+              "unit": "ms"
+            }
+          },
+          {
+            "name": "inputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Input tokens",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "outputTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "uint64"
+            },
+            "config": {
+              "displayNameFromDS": "Output tokens",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "cost",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Cost",
+              "unit": "currencyUSD",
+              "decimals": 6
+            }
+          },
+          {
+            "name": "error",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Error"
+            }
+          },
+          {
+            "name": "input",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Input"
+            }
+          },
+          {
+            "name": "output",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Output"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796893951050,
+            1796892601920
+          ],
+          [
+            "chat model-alpha: user: is the copper kettle back in stock → assistant: the copper kettle is back next week",
+            "chat model-alpha: user: where is my kettle order → assistant: your kettle ships tomorrow"
+          ],
+          [
+            "info",
+            "info"
+          ],
+          [
+            "f3ada257638ff8c44ab64c5d7f35ed08:b94bcd8ebeb9926f",
+            "ee47cfeed252db1700147645e21bc0cb:9041eb820a17ef27"
+          ],
+          [
+            {
+              "environment": "staging",
+              "kind": "model_generation",
+              "model": "model-alpha",
+              "name": "chat model-alpha",
+              "service": "search-api",
+              "userId": "user-4"
+            },
+            {
+              "environment": "prod",
+              "kind": "model_generation",
+              "model": "model-alpha",
+              "name": "chat model-alpha",
+              "service": "checkout-api",
+              "userId": "user-1"
+            }
+          ],
+          [
+            "f3ada257638ff8c44ab64c5d7f35ed08",
+            "ee47cfeed252db1700147645e21bc0cb"
+          ],
+          [
+            "b94bcd8ebeb9926f",
+            "9041eb820a17ef27"
+          ],
+          [
+            "chat model-alpha",
+            "chat model-alpha"
+          ],
+          [
+            "model_generation",
+            "model_generation"
+          ],
+          [
+            "model-alpha",
+            "model-alpha"
+          ],
+          [
+            "search-api",
+            "checkout-api"
+          ],
+          [
+            490,
+            875
+          ],
+          [
+            225,
+            235
+          ],
+          [
+            85,
+            87
+          ],
+          [
+            0.00195,
+            0.00201
+          ],
+          [
+            "",
+            ""
+          ],
+          [
+            "user: is the copper kettle back in stock",
+            "user: where is my kettle order"
+          ],
+          [
+            "assistant: the copper kettle is back next week",
+            "assistant: your kettle ships tomorrow"
+          ]
+        ]
+      }
+    }
+  ]
+}

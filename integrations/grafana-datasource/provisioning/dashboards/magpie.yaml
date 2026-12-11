@@ -1,0 +1,12 @@
+# The dashboard "Agent traces" that comes in the plugin, provisioned from the plugin's own folder (the default plugin
+# folder of the Grafana image; change the path if your plugins are elsewhere). It reads the default Magpie data source.
+apiVersion: 1
+
+providers:
+  - name: Magpie
+    folder: Magpie
+    type: file
+    disableDeletion: false
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/plugins/magpiedb-magpie-datasource/dashboards

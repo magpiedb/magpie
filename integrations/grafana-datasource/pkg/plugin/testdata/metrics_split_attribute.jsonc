@@ -1,0 +1,155 @@
+//  🌟 This was machine generated.  Do not edit. 🌟
+//  
+//  Frame[0] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: free
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+------------------------+
+//  | Name: time                    | Name: spans            |
+//  | Labels:                       | Labels: user.plan=free |
+//  | Type: []time.Time             | Type: []*float64       |
+//  +-------------------------------+------------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 3                      |
+//  | 2026-12-10 08:00:00 +0000 UTC | 3                      |
+//  | 2026-12-10 09:00:00 +0000 UTC | 4                      |
+//  | 2026-12-10 10:00:00 +0000 UTC | 2                      |
+//  +-------------------------------+------------------------+
+//  
+//  
+//  
+//  Frame[1] {
+//      "type": "timeseries-multi",
+//      "typeVersion": [
+//          0,
+//          1
+//      ]
+//  }
+//  Name: pro
+//  Dimensions: 2 Fields by 4 Rows
+//  +-------------------------------+-----------------------+
+//  | Name: time                    | Name: spans           |
+//  | Labels:                       | Labels: user.plan=pro |
+//  | Type: []time.Time             | Type: []*float64      |
+//  +-------------------------------+-----------------------+
+//  | 2026-12-10 07:00:00 +0000 UTC | 3                     |
+//  | 2026-12-10 08:00:00 +0000 UTC | 5                     |
+//  | 2026-12-10 09:00:00 +0000 UTC | 4                     |
+//  | 2026-12-10 10:00:00 +0000 UTC | 0                     |
+//  +-------------------------------+-----------------------+
+//  
+//  
+//  🌟 This was machine generated.  Do not edit. 🌟
+{
+  "status": 200,
+  "frames": [
+    {
+      "schema": {
+        "name": "free",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "spans",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "user.plan": "free"
+            },
+            "config": {
+              "displayNameFromDS": "free",
+              "unit": "short"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            3,
+            3,
+            4,
+            2
+          ]
+        ]
+      }
+    },
+    {
+      "schema": {
+        "name": "pro",
+        "meta": {
+          "type": "timeseries-multi",
+          "typeVersion": [
+            0,
+            1
+          ]
+        },
+        "fields": [
+          {
+            "name": "time",
+            "type": "time",
+            "typeInfo": {
+              "frame": "time.Time"
+            }
+          },
+          {
+            "name": "spans",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "labels": {
+              "user.plan": "pro"
+            },
+            "config": {
+              "displayNameFromDS": "pro",
+              "unit": "short"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            1796886000000,
+            1796889600000,
+            1796893200000,
+            1796896800000
+          ],
+          [
+            3,
+            5,
+            4,
+            0
+          ]
+        ]
+      }
+    }
+  ]
+}

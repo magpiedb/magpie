@@ -1,0 +1,457 @@
+//  🌟 This was machine generated.  Do not edit. 🌟
+//  
+//  Frame[0] {
+//      "typeVersion": [
+//          0,
+//          0
+//      ],
+//      "preferredVisualisationType": "trace"
+//  }
+//  Name: Trace
+//  Dimensions: 14 Fields by 4 Rows
+//  +----------------------------------+------------------+--------------------+----------------------------+-------------------+------------------+------------------+-----------------------------------------+------------------------------------------------------------------------------------------------------+--------------------+-----------------+-------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+-------------------------+
+//  | Name: traceID                    | Name: spanID     | Name: parentSpanID | Name: operationName        | Name: serviceName | Name: kind       | Name: statusCode | Name: statusMessage                     | Name: serviceTags                                                                                    | Name: startTime    | Name: duration  | Name: logs              | Name: tags                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Name: warnings          |
+//  | Labels:                          | Labels:          | Labels:            | Labels:                    | Labels:           | Labels:          | Labels:          | Labels:                                 | Labels:                                                                                              | Labels:            | Labels:         | Labels:                 | Labels:                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Labels:                 |
+//  | Type: []string                   | Type: []string   | Type: []string     | Type: []string             | Type: []string    | Type: []string   | Type: []int64    | Type: []string                          | Type: []json.RawMessage                                                                              | Type: []float64    | Type: []float64 | Type: []json.RawMessage | Type: []json.RawMessage                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Type: []json.RawMessage |
+//  +----------------------------------+------------------+--------------------+----------------------------+-------------------+------------------+------------------+-----------------------------------------+------------------------------------------------------------------------------------------------------+--------------------+-----------------+-------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+-------------------------+
+//  | 064fc2546035aac056bb2c625c923414 | ce4655c982507b29 |                    | invoke_agent support-agent | checkout-api      | agent_run        | 1                |                                         | [{"key":"service.name","value":"checkout-api"},{"key":"deployment.environment.name","value":"prod"}] | 1.796887201e+12    | 1095            | []                      | [{"key":"magpie.kind","value":"agent_run"},{"key":"user.id","value":"user-1"},{"key":"session.id","value":"session-0"},{"key":"input","value":"user: where is my kettle order"},{"key":"output","value":"assistant: your kettle ships tomorrow"},{"key":"gen_ai.agent.name","value":"support-agent"},{"key":"gen_ai.operation.name","value":"invoke_agent"},{"key":"magpie.mapping","value":"4"},{"key":"otel.scope.name","value":"magpie-grafana-e2e"},{"key":"otel.scope.version","value":"1"},{"key":"user.plan","value":"pro"}]                                                     | null                    |
+//  | 064fc2546035aac056bb2c625c923414 | e93d6c1e31176f6d | ce4655c982507b29   | chat model-alpha           | checkout-api      | model_generation | 1                |                                         | [{"key":"service.name","value":"checkout-api"},{"key":"deployment.environment.name","value":"prod"}] | 1.79688720105e+12  | 400             | []                      | [{"key":"magpie.kind","value":"model_generation"},{"key":"model","value":"model-alpha"},{"key":"tokens.input","value":120},{"key":"tokens.output","value":40},{"key":"cost.usd","value":"0.00096"},{"key":"user.id","value":"user-1"},{"key":"input","value":"user: where is my kettle order"},{"key":"output","value":"assistant: your kettle ships tomorrow"},{"key":"gen_ai.operation.name","value":"chat"},{"key":"magpie.mapping","value":"4"},{"key":"otel.scope.name","value":"magpie-grafana-e2e"},{"key":"otel.scope.version","value":"1"},{"key":"user.plan","value":"pro"}]  | null                    |
+//  | 064fc2546035aac056bb2c625c923414 | ca3d4dac94a5d216 | ce4655c982507b29   | chat model-alpha           | checkout-api      | model_generation | 1                |                                         | [{"key":"service.name","value":"checkout-api"},{"key":"deployment.environment.name","value":"prod"}] | 1.79688720147e+12  | 425             | []                      | [{"key":"magpie.kind","value":"model_generation"},{"key":"model","value":"model-alpha"},{"key":"tokens.input","value":151},{"key":"tokens.output","value":51},{"key":"cost.usd","value":"0.001218"},{"key":"user.id","value":"user-1"},{"key":"input","value":"user: where is my kettle order"},{"key":"output","value":"assistant: your kettle ships tomorrow"},{"key":"gen_ai.operation.name","value":"chat"},{"key":"magpie.mapping","value":"4"},{"key":"otel.scope.name","value":"magpie-grafana-e2e"},{"key":"otel.scope.version","value":"1"},{"key":"user.plan","value":"pro"}] | null                    |
+//  | 064fc2546035aac056bb2c625c923414 | e9c8871e2ef30b1e | ce4655c982507b29   | execute_tool lookup_order  | checkout-api      | tool_call        | 2                | timeout reading the made-up order store | [{"key":"service.name","value":"checkout-api"},{"key":"deployment.environment.name","value":"prod"}] | 1.796887201915e+12 | 150             | []                      | [{"key":"magpie.kind","value":"tool_call"},{"key":"error","value":true},{"key":"error.message","value":"timeout reading the made-up order store"},{"key":"input","value":"order: 4400"},{"key":"output","value":"made-up order store timed out"},{"key":"gen_ai.operation.name","value":"execute_tool"},{"key":"gen_ai.tool.name","value":"lookup_order"},{"key":"magpie.mapping","value":"4"},{"key":"otel.scope.name","value":"magpie-grafana-e2e"},{"key":"otel.scope.version","value":"1"}]                                                                                         | null                    |
+//  +----------------------------------+------------------+--------------------+----------------------------+-------------------+------------------+------------------+-----------------------------------------+------------------------------------------------------------------------------------------------------+--------------------+-----------------+-------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+-------------------------+
+//  
+//  
+//  🌟 This was machine generated.  Do not edit. 🌟
+{
+  "status": 200,
+  "frames": [
+    {
+      "schema": {
+        "name": "Trace",
+        "meta": {
+          "typeVersion": [
+            0,
+            0
+          ],
+          "preferredVisualisationType": "trace"
+        },
+        "fields": [
+          {
+            "name": "traceID",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            }
+          },
+          {
+            "name": "spanID",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            }
+          },
+          {
+            "name": "parentSpanID",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            }
+          },
+          {
+            "name": "operationName",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            }
+          },
+          {
+            "name": "serviceName",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            }
+          },
+          {
+            "name": "statusCode",
+            "type": "number",
+            "typeInfo": {
+              "frame": "int64"
+            }
+          },
+          {
+            "name": "statusMessage",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            }
+          },
+          {
+            "name": "serviceTags",
+            "type": "other",
+            "typeInfo": {
+              "frame": "json.RawMessage"
+            }
+          },
+          {
+            "name": "startTime",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64"
+            }
+          },
+          {
+            "name": "duration",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64"
+            }
+          },
+          {
+            "name": "logs",
+            "type": "other",
+            "typeInfo": {
+              "frame": "json.RawMessage"
+            }
+          },
+          {
+            "name": "tags",
+            "type": "other",
+            "typeInfo": {
+              "frame": "json.RawMessage"
+            }
+          },
+          {
+            "name": "warnings",
+            "type": "other",
+            "typeInfo": {
+              "frame": "json.RawMessage"
+            }
+          }
+        ]
+      },
+      "data": {
+        "values": [
+          [
+            "064fc2546035aac056bb2c625c923414",
+            "064fc2546035aac056bb2c625c923414",
+            "064fc2546035aac056bb2c625c923414",
+            "064fc2546035aac056bb2c625c923414"
+          ],
+          [
+            "ce4655c982507b29",
+            "e93d6c1e31176f6d",
+            "ca3d4dac94a5d216",
+            "e9c8871e2ef30b1e"
+          ],
+          [
+            "",
+            "ce4655c982507b29",
+            "ce4655c982507b29",
+            "ce4655c982507b29"
+          ],
+          [
+            "invoke_agent support-agent",
+            "chat model-alpha",
+            "chat model-alpha",
+            "execute_tool lookup_order"
+          ],
+          [
+            "checkout-api",
+            "checkout-api",
+            "checkout-api",
+            "checkout-api"
+          ],
+          [
+            "agent_run",
+            "model_generation",
+            "model_generation",
+            "tool_call"
+          ],
+          [
+            1,
+            1,
+            1,
+            2
+          ],
+          [
+            "",
+            "",
+            "",
+            "timeout reading the made-up order store"
+          ],
+          [
+            [
+              {
+                "key": "service.name",
+                "value": "checkout-api"
+              },
+              {
+                "key": "deployment.environment.name",
+                "value": "prod"
+              }
+            ],
+            [
+              {
+                "key": "service.name",
+                "value": "checkout-api"
+              },
+              {
+                "key": "deployment.environment.name",
+                "value": "prod"
+              }
+            ],
+            [
+              {
+                "key": "service.name",
+                "value": "checkout-api"
+              },
+              {
+                "key": "deployment.environment.name",
+                "value": "prod"
+              }
+            ],
+            [
+              {
+                "key": "service.name",
+                "value": "checkout-api"
+              },
+              {
+                "key": "deployment.environment.name",
+                "value": "prod"
+              }
+            ]
+          ],
+          [
+            1796887201000,
+            1796887201050,
+            1796887201470,
+            1796887201915
+          ],
+          [
+            1095,
+            400,
+            425,
+            150
+          ],
+          [
+            [],
+            [],
+            [],
+            []
+          ],
+          [
+            [
+              {
+                "key": "magpie.kind",
+                "value": "agent_run"
+              },
+              {
+                "key": "user.id",
+                "value": "user-1"
+              },
+              {
+                "key": "session.id",
+                "value": "session-0"
+              },
+              {
+                "key": "input",
+                "value": "user: where is my kettle order"
+              },
+              {
+                "key": "output",
+                "value": "assistant: your kettle ships tomorrow"
+              },
+              {
+                "key": "gen_ai.agent.name",
+                "value": "support-agent"
+              },
+              {
+                "key": "gen_ai.operation.name",
+                "value": "invoke_agent"
+              },
+              {
+                "key": "magpie.mapping",
+                "value": "4"
+              },
+              {
+                "key": "otel.scope.name",
+                "value": "magpie-grafana-e2e"
+              },
+              {
+                "key": "otel.scope.version",
+                "value": "1"
+              },
+              {
+                "key": "user.plan",
+                "value": "pro"
+              }
+            ],
+            [
+              {
+                "key": "magpie.kind",
+                "value": "model_generation"
+              },
+              {
+                "key": "model",
+                "value": "model-alpha"
+              },
+              {
+                "key": "tokens.input",
+                "value": 120
+              },
+              {
+                "key": "tokens.output",
+                "value": 40
+              },
+              {
+                "key": "cost.usd",
+                "value": "0.00096"
+              },
+              {
+                "key": "user.id",
+                "value": "user-1"
+              },
+              {
+                "key": "input",
+                "value": "user: where is my kettle order"
+              },
+              {
+                "key": "output",
+                "value": "assistant: your kettle ships tomorrow"
+              },
+              {
+                "key": "gen_ai.operation.name",
+                "value": "chat"
+              },
+              {
+                "key": "magpie.mapping",
+                "value": "4"
+              },
+              {
+                "key": "otel.scope.name",
+                "value": "magpie-grafana-e2e"
+              },
+              {
+                "key": "otel.scope.version",
+                "value": "1"
+              },
+              {
+                "key": "user.plan",
+                "value": "pro"
+              }
+            ],
+            [
+              {
+                "key": "magpie.kind",
+                "value": "model_generation"
+              },
+              {
+                "key": "model",
+                "value": "model-alpha"
+              },
+              {
+                "key": "tokens.input",
+                "value": 151
+              },
+              {
+                "key": "tokens.output",
+                "value": 51
+              },
+              {
+                "key": "cost.usd",
+                "value": "0.001218"
+              },
+              {
+                "key": "user.id",
+                "value": "user-1"
+              },
+              {
+                "key": "input",
+                "value": "user: where is my kettle order"
+              },
+              {
+                "key": "output",
+                "value": "assistant: your kettle ships tomorrow"
+              },
+              {
+                "key": "gen_ai.operation.name",
+                "value": "chat"
+              },
+              {
+                "key": "magpie.mapping",
+                "value": "4"
+              },
+              {
+                "key": "otel.scope.name",
+                "value": "magpie-grafana-e2e"
+              },
+              {
+                "key": "otel.scope.version",
+                "value": "1"
+              },
+              {
+                "key": "user.plan",
+                "value": "pro"
+              }
+            ],
+            [
+              {
+                "key": "magpie.kind",
+                "value": "tool_call"
+              },
+              {
+                "key": "error",
+                "value": true
+              },
+              {
+                "key": "error.message",
+                "value": "timeout reading the made-up order store"
+              },
+              {
+                "key": "input",
+                "value": "order: 4400"
+              },
+              {
+                "key": "output",
+                "value": "made-up order store timed out"
+              },
+              {
+                "key": "gen_ai.operation.name",
+                "value": "execute_tool"
+              },
+              {
+                "key": "gen_ai.tool.name",
+                "value": "lookup_order"
+              },
+              {
+                "key": "magpie.mapping",
+                "value": "4"
+              },
+              {
+                "key": "otel.scope.name",
+                "value": "magpie-grafana-e2e"
+              },
+              {
+                "key": "otel.scope.version",
+                "value": "1"
+              }
+            ]
+          ],
+          [
+            null,
+            null,
+            null,
+            null
+          ]
+        ]
+      }
+    }
+  ]
+}
