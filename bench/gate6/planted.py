@@ -169,6 +169,8 @@ PLANTS = {
     # G6-BUDGET: the ledger and the recorder (G6-D-NEW-1)
     'a charge late or forced passes the ledger': ("        if a in ('w', 'words', 'reload') and (x.get('late') != 0 or x.get('forced') != 0):", "        if False:"),
     'a high water over its limit passes the ledger': ("        if x['high'] > x['limit']:\n            probs.append(f\"{a}: high water", "        if False:\n            probs.append(f\"{a}: high water"),
+    'a W key that is not in the ledger passes it': ("        if a not in led:\n            probs.append(f'{a}: not in the ledger')\n            continue\n        x = led[a]", "        x = led.get(a)"),
+    "a writer's result with W null in every ledger passes": ("                    if writes(v) and not any(", "                    if False and not any("),
     'a side of this build with no ledger is not missing evidence': ("                if not found:\n                    missing.append", "                if not found:\n                    continue\n                    missing.append"),
     'a gate 6 test file that verify did not run is not missing': ("            missing += [f'verify test {x}' for x in GATE6_TEST_FILES if x not in names]", "            pass"),
     'the recorder of verify is not evidence': ("                    missing.append(f'verify recorder {prof}')", "                    pass"),

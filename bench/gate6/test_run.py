@@ -1314,6 +1314,39 @@ class ReportRows(unittest.TestCase):
         self.assertEqual(verdict()['verdict'], 'NOT RUN')
         self.assertFalse([b for b in m['blocked'] if 'G6-BUDGET' in b['row']])
 
+    def test_g6_budget_fails_a_writer_ledger_with_no_w(self):
+        # Re-check of the review: the only ledger check that can fail is on W, its words and reload. A key that is not
+        # in the ledger, or a writer's result whose every ledger has W null, checked nothing on W and passed. Only an
+        # explicit null, in a read-only store's ledger, is "no W"; a writer's result (writer_bytes or writer_counts)
+        # needs a ledger with W.
+        m = full_manifest(self.work, plan_cfg(profiles=['small']))
+        acc = lambda **kw: {'limit': 100, 'reserved': 0, 'high': 50, 'granted': 1, 'refusals': {'table': 0}, 'late': 0, 'forced': 0, **kw}
+        led = lambda **kw: {'schema': g6.LEDGER_SCHEMA, 'w': acc(), 'words': acc(), 'reload': acc(), 'r': {'limit': 100, 'reserved': 0, 'high': 9, 'refusals': 0},
+                            's': {'limit': 100, 'reserved': 0, 'high': 0, 'refusals': 0, 'most_scans_at_once': 0}, **kw}
+        ro = {'schema': g6.LEDGER_SCHEMA, 'w': None, 'words': None, 'reload': None, 'r': {'limit': 100, 'reserved': 0, 'high': 0, 'refusals': 0},
+              's': {'limit': 100, 'reserved': 0, 'high': 0, 'refusals': 0, 'most_scans_at_once': 0}}
+        vj = {'profiles': {}, 'tests': [{'exe': f'{t}-0123456789abcdef', 'sha256': 'x', 'code': 'OK'} for t in g6.GATE6_TEST_FILES],
+              'recorder': {'small': {'ok': True, 'problems': []}}}
+        (self.work / 'oracles' / 'verify.json').write_text(json.dumps(vj))
+        verdict = lambda: (lambda r: (r.build(), next(x for x in r.rules if x['rule'] == 'G6-BUDGET'))[1])(g6.Report(m))
+        files = lambda load: {s: {'store.ingest.json': load, 'digest.json': {'budget': ro}} for s in g6.SIDES}
+        complete(m, 'B-small-r1', files=files({'writer_bytes': 1 << 27, 'budget': led()}))
+        self.assertEqual(verdict()['verdict'], 'PASS')
+        for i, k in enumerate(['w', 'words', 'reload']):
+            bad = led()
+            del bad[k]
+            self.assertIn(f'{k}: not in the ledger', g6.ledger_problems(bad))
+            complete(m, 'B-small-r1', f'a{i + 2}', files=files({'writer_bytes': 1 << 27, 'budget': bad}))
+            self.assertEqual(verdict()['verdict'], 'FAIL', k)
+        self.assertEqual(g6.ledger_problems(ro), [])                       # a read-only store: W null on purpose
+        for i, load in enumerate([{'writer_bytes': 1 << 27, 'budget': ro}, {'writer_counts': {}, 'budget': {'writer': ro, 'checker': ro}}]):
+            complete(m, 'B-small-r1', f'a{i + 5}', files=files(load))
+            v = verdict()
+            self.assertEqual(v['verdict'], 'FAIL', load)
+            self.assertIn('a writer with no ledger that has W', v['note'])
+        complete(m, 'B-small-r1', 'a7', files=files({'writer_counts': {}, 'budget': {'writer': led(), 'checker': ro}}))
+        self.assertEqual(verdict()['verdict'], 'PASS')
+
     def test_the_required_kinds_are_the_kinds_of_the_case_generator(self):
         src = (g6.REPO / 'bench/magpie/src/gate6.rs').read_text()
         made = re.findall(r'^\s*\("([a-z0-9_]+)", "', src[src.index('pub const INHERITED'):src.index('pub const SESSION_KINDS')], re.M)

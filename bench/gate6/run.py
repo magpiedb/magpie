@@ -2038,11 +2038,15 @@ def ledgers(v, where=''):
 def ledger_problems(led):
     """G6-BUDGET of one ledger: nothing charged late or forced in W and its sublimits (the check that can fail), and
     no account's high water over its limit (a record: each account refuses a grant over its limit, so W is over only
-    by a forced charge, already counted, and R and S never are; G6-D-NEW-1). A writer's ledger has W; a read-only
-    store's has none (null). "No uncharged gap" is the recorder of verify, not this."""
+    by a late or forced charge, already counted, and R and S never are; G6-D-NEW-1). A writer's ledger has W; a read-only
+    store's has none (an explicit null; a key that is not there is a problem: re-check of the review, a renamed key
+    checked nothing on W). "No uncharged gap" is the recorder of verify, not this."""
     probs = []
     for a in ['w', 'words', 'reload', 'r', 's']:
-        x = led.get(a)
+        if a not in led:
+            probs.append(f'{a}: not in the ledger')
+            continue
+        x = led[a]
         if x is None and a in ('w', 'words', 'reload'):
             continue
         if not isinstance(x, dict) or not isinstance(x.get('high'), int) or not isinstance(x.get('limit'), int):
@@ -2053,6 +2057,14 @@ def ledger_problems(led):
         if a in ('w', 'words', 'reload') and (x.get('late') != 0 or x.get('forced') != 0):
             probs.append(f"{a}: charged late {x.get('late')}, forced {x.get('forced')}")
     return probs
+
+
+def writes(v):
+    """A writer's result: it says what its writer did (`writer_bytes` or `writer_counts`, not null, at any depth).
+    Each needs a ledger with W (`build_budget`): a writer's result with W null in every ledger checked nothing on W."""
+    if isinstance(v, dict):
+        return v.get('writer_bytes') is not None or v.get('writer_counts') is not None or any(writes(x) for x in v.values())
+    return isinstance(v, list) and any(writes(x) for x in v)
 
 
 def ledger_refusals(led):
@@ -2406,7 +2418,13 @@ class Report:
                 if side == BASE or p['kind'] == 'import':
                     continue
                 d = Path(m['work']) / 'results' / p['pair_id'] / rec['attempt'] / side
-                found = [(f.name, where, l) for f in sorted(d.glob('*.json')) for where, l in ledgers(read_json(f))]
+                found = []
+                for f in sorted(d.glob('*.json')):
+                    v = read_json(f)
+                    ls = [(f.name, where, l) for where, l in ledgers(v)]
+                    if writes(v) and not any(isinstance(l.get('w'), dict) for _, _, l in ls):
+                        problems.append(f"{p['pair_id']}/{side}/{f.name}: a writer with no ledger that has W")
+                    found += ls
                 if not found:
                     missing.append(f"{p['pair_id']}/{side}")
                     continue
