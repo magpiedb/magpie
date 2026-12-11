@@ -1,0 +1,35 @@
+   Compiling magpiedb v0.1.0 (/private/tmp/anu122/plant/crates/core)
+warning: field `0` is never read
+   --> crates/core/tests/log_sink.rs:698:26
+    |
+698 |     struct NotUnwindSafe(std::cell::UnsafeCell<u8>);
+    |            ------------- ^^^^^^^^^^^^^^^^^^^^^^^^^
+    |            |
+    |            field in this struct
+    |
+    = help: consider removing this field
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (test "log_sink") generated 1 warning
+    Finished `release` profile [optimized] target(s) in 15.50s
+     Running tests/log_sink.rs (/tmp/anu122/plant-target/release/deps/log_sink-1ce9bec842876d40)
+
+running 1 test
+test the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits has been running for over 60 seconds
+test the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits ... FAILED
+
+failures:
+
+---- the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits stdout ----
+
+thread 'the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits' (23466834) panicked at crates/core/tests/log_sink.rs:93:13:
+no keep call was given record 2 in 60 s (given up to 0)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 60.49s
+
+error: test failed, to rerun pass `-p magpiedb --test log_sink`

@@ -1,0 +1,45 @@
+   Compiling magpiedb v0.1.0 (/private/tmp/anu122/plant/crates/core)
+warning: field `max_bytes` is never read
+   --> crates/core/src/sink.rs:157:5
+    |
+149 | pub(crate) struct Queue {
+    |                   ----- field in this struct
+...
+157 |     max_bytes: usize,
+    |     ^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `reserve` is never used
+   --> crates/core/src/sink.rs:192:12
+    |
+177 | impl Queue {
+    | ---------- method in this implementation
+...
+192 |     pub fn reserve(&self, bytes: usize) -> crate::Result<()> {
+    |            ^^^^^^^
+
+warning: `magpiedb` (lib) generated 2 warnings
+    Finished `release` profile [optimized] target(s) in 23.68s
+     Running tests/log_sink.rs (/tmp/anu122/plant-target/release/deps/log_sink-1ce9bec842876d40)
+
+running 1 test
+test a_write_waits_while_the_sink_holds_max_sink_bytes ... FAILED
+
+failures:
+
+---- a_write_waits_while_the_sink_holds_max_sink_bytes stdout ----
+
+thread 'a_write_waits_while_the_sink_holds_max_sink_bytes' (24248852) panicked at crates/core/tests/log_sink.rs:515:9:
+assertion `left == right` failed: a write went into the log while the sink held max_sink_bytes
+  left: 2
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_write_waits_while_the_sink_holds_max_sink_bytes
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 2.02s
+
+error: test failed, to rerun pass `-p magpiedb --test log_sink`

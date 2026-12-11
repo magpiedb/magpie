@@ -1,0 +1,12 @@
+slot.sh: waiting for a free heavy-job slot (load 19, limit 16, 5 slots)
+   Compiling magpiedb v0.1.0 (/private/tmp/anu122/plant/crates/core)
+    Finished `release` profile [optimized] target(s) in 0.67s
+     Running tests/record_memory.rs (/tmp/anu122/plant-target/release/deps/record_memory-c475187d8f594c9c)
+
+running 3 tests
+test the_block_size_is_set_only_in_a_build_with_the_test_feature ... ok
+test a_record_of_40_mb_reaches_the_sink_in_blocks_of_at_most_one_mib ... ok
+test a_record_asks_for_blocks_of_one_size_and_not_for_one_buffer ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.53s
+

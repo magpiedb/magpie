@@ -506,6 +506,8 @@ A restart replays the write log. The crash tests (`kill -9` in the middle of wri
 
 On macOS, `disk` flushes with `F_FULLFSYNC`. It is slow, and it slows every other writer on the machine.
 
+To survive the loss of the disk too, an app that uses the Rust library can give every record of the write log to a second place before a write returns (a log sink; not in 0.1.0, it comes with the next release): [log-sink.md](log-sink.md).
+
 ## Upgrades and the store version
 
 A store has a format version. The file `store.json` in the folder holds it, and so does each commit. Every build checks it before it changes a byte (the "door"). A build opens only a store of its own version. It refuses an older or a newer one, and says what to do:

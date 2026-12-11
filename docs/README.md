@@ -4,6 +4,7 @@
 
 - [Guide](guide/README.md): [quick start](guide/quick-start.md), [OpenTelemetry](guide/opentelemetry.md), [queries](guide/queries.md), [operations](guide/operations.md), [limits](guide/limits.md)
 - [S3 storage](S3.md) (tested on a local MinIO only)
+- [A copy of the write log](guide/log-sink.md) (Rust library only; not in 0.1.0, it comes with the next release)
 - [A 10-minute demo](DEMO.md)
 
 ## How it works

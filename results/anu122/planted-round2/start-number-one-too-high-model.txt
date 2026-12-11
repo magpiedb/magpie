@@ -1,0 +1,34 @@
+   Compiling magpiedb v0.1.0 (/private/tmp/anu122/plant/crates/core)
+    Finished `release` profile [optimized] target(s) in 31.08s
+     Running tests/model.rs (/tmp/anu122/plant-target/release/deps/model-a02109c9e4779ea8)
+
+running 1 test
+test model_small ... FAILED
+
+failures:
+
+---- model_small stdout ----
+
+thread '<unnamed>' (24303894) panicked at crates/core/tests/model.rs:3863:13:
+seed 3 cfg Cfg { big_numbers: true, drop_pct: 0, delete_pct: 6, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 16000000, indexing_threads: 1, merge_threads: None, compression: Zstd(1), docstore_block_bytes: 16384, cluster_by_trace: false, final_segment_bytes: 1073741824, trace_cache_spans: 3, read_only: false, retention: None, prices: None, mask: None, pieces: false, min_free_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 1 spans, commit 6 crash: THE LOG SINK GOT A WRONG CALL: keep(1, 1) of 1 records, the next record is 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (24303892) panicked at crates/core/tests/model.rs:3863:13:
+seed 2 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 0, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 1, writer_heap_bytes: 16000000, indexing_threads: 1, merge_threads: None, compression: Zstd(1), docstore_block_bytes: 16384, cluster_by_trace: true, final_segment_bytes: 1, trace_cache_spans: 3, read_only: false, retention: None, prices: Some(Prices({"claude": [Period { from: -9223372036854775808, base: Price { input: 1, output: 250000, cache_read: 1, cache_write: 1 }, above: None }], "gpt-4o": [Period { from: -9223372036854775808, base: Price { input: 2500000, output: 10000000, cache_read: 1250000, cache_write: 3125000 }, above: None }]}, {"gpt-4o": "gpt-4o", "claude": "claude"})), mask: None, pieces: false, min_free_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 1 spans, commit 7 the log sink at the end: THE LOG SINK GOT A WRONG CALL: keep(1, 1) of 1 records, the next record is 2
+
+thread '<unnamed>' (24303893) panicked at crates/core/tests/model.rs:3863:13:
+seed 1 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 6, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1, writer_heap_bytes: 61000000, indexing_threads: 4, merge_threads: None, compression: Zstd(1), docstore_block_bytes: 16384, cluster_by_trace: true, final_segment_bytes: 1, trace_cache_spans: 0, read_only: false, retention: None, prices: None, mask: None, pieces: false, min_free_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 1 spans, commit 6 the log sink at the end: THE LOG SINK GOT A WRONG CALL: keep(1, 1) of 1 records, the next record is 2
+
+thread '<unnamed>' (24303891) panicked at crates/core/tests/model.rs:3863:13:
+seed 4 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 0, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 16000000, indexing_threads: 1, merge_threads: None, compression: Zstd(1), docstore_block_bytes: 16384, cluster_by_trace: true, final_segment_bytes: 1073741824, trace_cache_spans: 50, read_only: false, retention: None, prices: Some(Prices({"claude": [Period { from: -9223372036854775808, base: Price { input: 1, output: 250000, cache_read: 1, cache_write: 1 }, above: None }], "gpt-4o": [Period { from: -9223372036854775808, base: Price { input: 2500000, output: 10000000, cache_read: 1250000, cache_write: 3125000 }, above: None }]}, {"claude": "claude", "gpt-4o": "gpt-4o"})), mask: None, pieces: false, min_free_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 6 spans, commit 9 the log sink at the end: THE LOG SINK GOT A WRONG CALL: keep(1, 1) of 1 records, the next record is 2
+
+thread 'model_small' (24303890) panicked at crates/core/tests/model.rs:5057:5:
+a scoped thread panicked
+
+
+failures:
+    model_small
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 57.81s
+
+error: test failed, to rerun pass `-p magpiedb --test model`

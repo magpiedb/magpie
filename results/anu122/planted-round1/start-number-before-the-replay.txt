@@ -1,0 +1,48 @@
+   Compiling magpiedb v0.1.0 (/private/tmp/anu122/plant/crates/core)
+warning: method `next_seq` is never used
+   --> crates/core/src/wal.rs:740:12
+    |
+605 | impl Wal {
+    | -------- method in this implementation
+...
+740 |     pub fn next_seq(&self) -> u64 {
+    |            ^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (lib) generated 1 warning
+warning: field `0` is never read
+   --> crates/core/tests/log_sink.rs:698:26
+    |
+698 |     struct NotUnwindSafe(std::cell::UnsafeCell<u8>);
+    |            ------------- ^^^^^^^^^^^^^^^^^^^^^^^^^
+    |            |
+    |            field in this struct
+    |
+    = help: consider removing this field
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (test "log_sink") generated 1 warning
+    Finished `release` profile [optimized] target(s) in 15.89s
+     Running tests/log_sink.rs (/tmp/anu122/plant-target/release/deps/log_sink-1ce9bec842876d40)
+
+running 1 test
+test start_gets_the_number_of_the_next_record ... FAILED
+
+failures:
+
+---- start_gets_the_number_of_the_next_record stdout ----
+
+thread 'start_gets_the_number_of_the_next_record' (23459040) panicked at crates/core/tests/log_sink.rs:443:5:
+assertion `left == right` failed: after a replay of 4 records
+  left: [1]
+ right: [5]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    start_gets_the_number_of_the_next_record
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.64s
+
+error: test failed, to rerun pass `-p magpiedb --test log_sink`

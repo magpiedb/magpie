@@ -8658,3 +8658,22 @@ The decisions are D449 to D457 in `docs/PLAN.md`; the raw files of `results/` (`
 - The walk (pages of 50, previews of 300 characters; every page equal to the oracle): `small` 1,149 s off, 1,609 s on (code 2d2395bb); `heavy` 548 s off, 636 s on (code 69db8c97). Seconds of one run each, in `/tmp` only (not kept): a direction. `real-lmcache` and `real-swe-smith` were not walked again: OPEN.
 
 **Limits and what is OPEN.** One Mac, busy, no timed run. Not built (D453): `contains` and `prefix` of 10 positions or more are still scanned (no case of gate 6 has one); the count still walks W (a `contains` of several pieces was 0.9 to 2.9 times pieces off in the two runs, the highest on `real-wildchat` and `real-swe-smith`). The second cause of the walk on `heavy` that gate 6 named (previews of 300 characters past the stored 200) was not examined: the walk of `heavy` is 1.16 times pieces off here, untimed. The reason for `contains_word_trace`, `_hour`, `_user` at 8 to 9 times on `small` in gate 6 was not found: here they are 0.8 to 1.8. D320's refusal where an AND goes on by deleted documents alone has no test for the hits of B.
+
+## H1-F-NEW-1. The log sink (ANU-122): what the tests, the model test, the crash test and the planted bugs prove
+
+The log sink (`Options::log_sink`, decisions H1-D-NEW-1 to 8 in `docs/PLAN.md`, user page `docs/guide/log-sink.md`) gives a copy of every record of the write log to the user's code, and a write returns only after that code has it. These are checks of answers, not times: no timed run (gate 6 runs on this machine), so the cost of a sink for a write is not measured.
+
+**The crash test with the sink** (`magpie-stress crash --sink`, 20 kills each; `results/anu122/stress-crash-sink-os.json`, `-disk.json`). After each `kill -9` the store's own log is deleted and the files of the sink's copy are put in its place; the store opens with `strict_log` and the model check compares every span.
+
+| durability | kills | acknowledged writes | lost | records of the log equal to the copy, byte for byte | files of the copy put in place of the log | kills where the in-flight write was in the store |
+|---|---|---|---|---|---|---|
+| `os` | 20 | 254 | 0 | 184 | 258 | 13 |
+| `disk` | 20 | 392 | 0 | 145 | 391 | 15 |
+
+**The model test** (`model_small`, `results/anu122/model-small.txt`): every store of a case with a write log has a sink that copies to a second folder (`CopySink`). 16 crash copies opened with the sink's files as their log (`strict_log`) held every accepted write; 783 records were given to the sinks; 19 records of a crash copy's log were compared with the sink's bytes, all equal.
+
+**The tests** (`crates/core/tests/log_sink.rs`, 12 tests; `record_memory.rs`): each write kind waits for `keep` with `Os` and `Disk`; the retention drop reaches the sink and nobody waits; 403 records reach the sink once, in order, with the bytes of the log; 9 callers share 2 calls; an error and a panic of `keep` fail the store; `start` after a replay; `Durability::None` refused; writes wait at `max_sink_bytes`; a store made from the sink's files holds the accepted writes; the strict open refuses a step back (files 100..110, 105..150, 111..160), a missing file, a gap after the commit, a cut record, a cut header and a bad checksum, and changes nothing; a commit while `keep` waits loses nothing. A record of about 40 MB reaches the sink with no allocation above 1 MiB, on the sink thread and on the caller's thread.
+
+**Planted bugs** (`results/anu122/plant.py`, outputs in `results/anu122/planted-round1/` and `planted-round2/`). Round 1: 14 bugs, 14 caught by the tests of their rule. Two of them (no room reserved, the retention drop waits for the sink) were caught only by the timeout of 1,500 s: a failed assert while the test sink held `keep` left the test waiting for its threads. The tests got a guard that lets the sink go (`TestSink::free_at_end`); in round 2 the two fail in 26 s and 82 s. Round 2 also planted two bugs of the sink into the reference copies: a lost record (every 50th) and a start number one too high. `model_small` failed on both ("THE LOG SINK GOT A WRONG CALL"), and the crash test failed on both (the child's store failed at the first record the sink refused). Baselines passed in both rounds.
+
+**Limits.** One Mac (macOS, Apple silicon), other jobs running. Every sink in the tests writes to a local folder: no bucket and no network. The crash test kills the process; it does not cut the power (its sink does not flush to the disk). No timed numbers.

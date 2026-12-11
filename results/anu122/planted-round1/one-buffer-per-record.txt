@@ -1,0 +1,22 @@
+   Compiling magpiedb v0.1.0 (/private/tmp/anu122/plant/crates/core)
+    Finished `release` profile [optimized] target(s) in 14.86s
+     Running tests/record_memory.rs (/tmp/anu122/plant-target/release/deps/record_memory-c475187d8f594c9c)
+
+running 1 test
+test a_record_of_40_mb_reaches_the_sink_in_blocks_of_at_most_one_mib ... FAILED
+
+failures:
+
+---- a_record_of_40_mb_reaches_the_sink_in_blocks_of_at_most_one_mib stdout ----
+
+thread 'a_record_of_40_mb_reaches_the_sink_in_blocks_of_at_most_one_mib' (23462618) panicked at crates/core/tests/record_memory.rs:210:5:
+the thread of the sink asked for a block of 67108864 bytes for a record of 52319063
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_record_of_40_mb_reaches_the_sink_in_blocks_of_at_most_one_mib
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 2.52s
+
+error: test failed, to rerun pass `-p magpiedb --test record_memory`

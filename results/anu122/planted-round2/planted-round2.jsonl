@@ -1,0 +1,9 @@
+{"plant": "none (baseline)", "test_file": "log_sink", "filter": "a_write_waits_while_the_sink_holds_max_sink_bytes the_drop_of_the_retention_timer", "exit": 0, "tests": 2, "failed": []}
+{"plant": "none (baseline)", "test_file": "model", "filter": "model_small", "exit": 0, "tests": 1, "failed": []}
+{"plant": "none (baseline)", "test_file": "crash", "filter": "", "exit": 0, "tests": 0, "failed": []}
+{"plant": "no-sink-room", "file": "crates/core/src/store.rs", "test_file": "log_sink", "filter": "a_write_waits_while_the_sink_holds_max_sink_bytes", "exit": 101, "failed_tests": ["a_write_waits_while_the_sink_holds_max_sink_bytes"], "caught": true, "seconds": 26}
+{"plant": "retention-drop-waits", "file": "crates/core/src/sink.rs", "test_file": "log_sink", "filter": "the_drop_of_the_retention_timer", "exit": 101, "failed_tests": ["the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits"], "caught": true, "seconds": 82}
+{"plant": "every-50th-record-lost", "file": "crates/core/src/sink.rs", "test_file": "model", "filter": "model_small", "exit": 101, "failed_tests": ["model_small"], "caught": true, "seconds": 134}
+{"plant": "start-number-one-too-high", "file": "crates/core/src/store.rs", "test_file": "model", "filter": "model_small", "exit": 101, "failed_tests": ["model_small"], "caught": true, "seconds": 89}
+{"plant": "every-50th-record-lost", "file": "crates/core/src/sink.rs", "test_file": "crash", "filter": "", "exit": 1, "failed_tests": [], "caught": true, "seconds": 27}
+{"plant": "start-number-one-too-high", "file": "crates/core/src/store.rs", "test_file": "crash", "filter": "", "exit": 1, "failed_tests": [], "caught": true, "seconds": 29}

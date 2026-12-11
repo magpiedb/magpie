@@ -1,0 +1,46 @@
+   Compiling magpiedb v0.1.0 (/private/tmp/anu122/plant/crates/core)
+warning: field `on_fail` is never read
+   --> crates/core/src/sink.rs:129:5
+    |
+119 | pub(crate) struct Queue {
+    |                   ----- field in this struct
+...
+129 |     on_fail: Box<dyn Fn(&str) + Send + Sync>,
+    |     ^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (lib) generated 1 warning
+warning: field `0` is never read
+   --> crates/core/tests/log_sink.rs:698:26
+    |
+698 |     struct NotUnwindSafe(std::cell::UnsafeCell<u8>);
+    |            ------------- ^^^^^^^^^^^^^^^^^^^^^^^^^
+    |            |
+    |            field in this struct
+    |
+    = help: consider removing this field
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (test "log_sink") generated 1 warning
+    Finished `release` profile [optimized] target(s) in 16.57s
+     Running tests/log_sink.rs (/tmp/anu122/plant-target/release/deps/log_sink-1ce9bec842876d40)
+
+running 1 test
+test an_error_of_the_sink_fails_the_store ... FAILED
+
+failures:
+
+---- an_error_of_the_sink_fails_the_store stdout ----
+
+thread 'an_error_of_the_sink_fails_the_store' (23455249) panicked at crates/core/tests/log_sink.rs:372:9:
+Ok
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    an_error_of_the_sink_fails_the_store
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.23s
+
+error: test failed, to rerun pass `-p magpiedb --test log_sink`

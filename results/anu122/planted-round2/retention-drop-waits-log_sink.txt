@@ -1,0 +1,23 @@
+   Compiling magpiedb v0.1.0 (/private/tmp/anu122/plant/crates/core)
+    Finished `release` profile [optimized] target(s) in 19.09s
+     Running tests/log_sink.rs (/tmp/anu122/plant-target/release/deps/log_sink-1ce9bec842876d40)
+
+running 1 test
+test the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits has been running for over 60 seconds
+test the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits ... FAILED
+
+failures:
+
+---- the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits stdout ----
+
+thread 'the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits' (24254207) panicked at crates/core/tests/log_sink.rs:266:9:
+the drop of the retention timer waited for the sink (or did not run)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 62.11s
+
+error: test failed, to rerun pass `-p magpiedb --test log_sink`

@@ -1,0 +1,10 @@
+   Compiling magpiedb v0.1.0 (/private/tmp/anu122/plant/crates/core)
+    Finished `release` profile [optimized] target(s) in 21.83s
+     Running tests/log_sink.rs (/tmp/anu122/plant-target/release/deps/log_sink-1ce9bec842876d40)
+
+running 2 tests
+test a_write_waits_while_the_sink_holds_max_sink_bytes ... ok
+test the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 2.71s
+
