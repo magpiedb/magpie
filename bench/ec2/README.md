@@ -15,6 +15,12 @@ node bench/ec2/summary.mjs $NOTES/out $NOTES/state.env > summary.json
 ```
 
 - `user-data.sh`: the first boot (dead-man switch `shutdown -h +240`, NVMe disk, Node 24, rustup stable, the build, the data set).
+- `pack-out.sh`: the machine packs `/mnt/nvme/out` into `deploy/<run>/out/out.tar.gz` by itself, every 20 minutes and
+  at its shutdown (the dead-man switch, a stop, `down`), cleaned of the account id, host names and addresses first. A
+  login of `aws login` lasts 12 hours at most: when it ends during a run, the results are still in the bucket, and
+  `fetch` after the next login downloads the last copy (it says its time). `aws.sh` puts the script into the user
+  data of both kinds (`@PACK_OUT@`). Test without AWS: `docker run --rm -v "$PWD/bench/ec2:/t:ro" debian:stable-slim
+  bash /t/test-pack-out.sh`.
 - The traffic and the checks are in `crates/server/e2e/`: `replay.mjs` (the OTel JS SDK and its three exporters; agent
   runs, and a data set of `bench/gen.mjs`), `check.mjs` (the count, the 8 queries against `truth.json`, every span of
   `/v1/export` against the data), `mapping.mjs` (what the GenAI mapping makes of a data span).
