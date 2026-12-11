@@ -285,7 +285,7 @@ def dashboard(uid, title, desc, panels, refresh=""):
              "current": {"text": ["All"], "value": ["$__all"]}, "options": [], "hide": 0, "regex": "",
              "description": "Runs that called this model. All keeps the spans with no model too (the custom all value * means any value)."},
             {"name": "environment", "label": "Environment", "type": "textbox", "query": "", "current": {"text": "", "value": ""}, "hide": 0,
-             "description": "deployment.environment.name; empty for every environment. A text box: magpie-server cannot list environments yet."},
+             "description": "deployment.environment.name; empty for every environment. Commas give a list. A text box: magpie-server cannot list environments yet."},
             {"name": "search", "label": "Search", "type": "textbox", "query": "", "current": {"text": "", "value": ""}, "hide": 0,
              "description": "Words in prompts: runs with a span whose input or output has every word (on step and model panels: the span itself)."},
         ]},

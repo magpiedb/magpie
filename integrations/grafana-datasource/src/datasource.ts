@@ -25,11 +25,21 @@ import {
 /** The custom "All" value of a variable that means "any value": the filter is left out. */
 export const ANY_VALUE = '*';
 
+/** "a, b" -> ["a", "b"]; the empty parts are dropped. */
+function commaList(s: string): string[] {
+  return s
+    .split(',')
+    .map((p) => p.trim())
+    .filter((p) => p !== '');
+}
+
 /**
  * A filter value after template variables: a multi-value variable gives a list (the backend makes an `or` of it).
  * `$model` with gpt-4o and gpt-5 selected is ["gpt-4o", "gpt-5"]; text around a variable keeps the plain form.
  * A variable whose value is `*` (its custom "All" value) gives no filter: "All" then also keeps the spans with no
- * value (a list of every value would leave them out).
+ * value (a list of every value would leave them out). A variable of one value (a text box: Service, Environment of
+ * the dashboards) is split on commas, as a typed field of the editor; an empty one gives no filter. The values of a
+ * multi-value variable are not split.
  */
 export function interpolateList(
   v: string | string[] | undefined,
@@ -49,9 +59,9 @@ export function interpolateList(
     let vals: string[];
     try {
       const parsed: unknown = JSON.parse(json);
-      vals = Array.isArray(parsed) ? parsed.map(String) : [String(parsed)];
+      vals = Array.isArray(parsed) ? parsed.map(String) : commaList(String(parsed));
     } catch {
-      vals = [srv.replace(one, scopedVars)];
+      vals = commaList(srv.replace(one, scopedVars));
     }
     if (vals.includes(ANY_VALUE)) {
       return undefined;

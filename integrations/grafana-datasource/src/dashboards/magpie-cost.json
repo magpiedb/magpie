@@ -115,7 +115,7 @@
           "value": ""
         },
         "hide": 0,
-        "description": "deployment.environment.name; empty for every environment. A text box: magpie-server cannot list environments yet."
+        "description": "deployment.environment.name; empty for every environment. Commas give a list. A text box: magpie-server cannot list environments yet."
       },
       {
         "name": "search",

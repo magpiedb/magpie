@@ -12,6 +12,9 @@ const VARS: Record<string, string[]> = {
   svc: ['checkout-api'],
   quote: ['say "hi" \\ now'],
   shift: ['1d'],
+  // A text box variable (the Service and Environment of the dashboards) with two values typed, and one left empty.
+  typed: ['checkout-api, search-api'],
+  empty: [''],
 };
 
 function replace(target: string, _scoped?: ScopedVars, format?: string | ((v: string | string[]) => string)): string {
@@ -68,6 +71,18 @@ describe('interpolateList', () => {
   it('the custom All value * gives no filter (so spans with no value stay in)', () => {
     expect(interpolateList('$all', {})).toBeUndefined();
     expect(interpolateList(['a', '$all'], {})).toBeUndefined();
+  });
+  it('a text box variable with commas gives a list, as a typed field of the editor; an empty one no filter', () => {
+    expect(interpolateList('$typed', {})).toEqual(['checkout-api', 'search-api']);
+    expect(interpolateList('$empty', {})).toBeUndefined();
+  });
+  it('a value of a multi-value variable is not split on its commas', () => {
+    VARS.comma = ['a,b', 'c'];
+    try {
+      expect(interpolateList('$comma', {})).toEqual(['a,b', 'c']);
+    } finally {
+      delete VARS.comma;
+    }
   });
   it('no value stays no value', () => {
     expect(interpolateList(undefined, {})).toBeUndefined();

@@ -13,17 +13,27 @@ test('metrics: cost split by model gives one series per model', async ({ panelEd
   await page.getByRole('option', { name: /^Cost \(USD\)/ }).click();
   await row.getByRole('combobox', { name: 'Split by' }).click();
   // The choice runs the query (a click on Refresh while it runs can cancel it): wait for the answer of the split query.
-  const answer = page.waitForResponse(
-    (r) =>
-      /\/api\/ds\/query|\/apis\/query\.grafana\.app\//.test(r.url()) &&
-      /"metric":"cost"/.test(r.request().postData() ?? '') &&
-      /"splitBy":"model"/.test(r.request().postData() ?? '')
-  );
+  // Its body is read when it arrives: Chromium drops it when the page moves on (seen once on Grafana 12.3.0), and
+  // then the next run of the same query counts.
+  let body:
+    | { results: { A: { frames: Array<{ schema: { fields: Array<{ labels?: Record<string, string> }> } }> } } }
+    | undefined;
+  const answer = page.waitForResponse(async (r) => {
+    const sent = r.request().postData() ?? '';
+    if (
+      !/\/api\/ds\/query|\/apis\/query\.grafana\.app\//.test(r.url()) ||
+      !/"metric":"cost"/.test(sent) ||
+      !/"splitBy":"model"/.test(sent)
+    ) {
+      return false;
+    }
+    body = await r.json().catch(() => undefined);
+    return body !== undefined;
+  });
   await page.getByRole('option', { name: 'Model', exact: true }).click();
   const res = await answer;
   expect(res.ok()).toBe(true);
-  const body = await res.json();
-  const names = body.results.A.frames.map(
+  const names = body!.results.A.frames.map(
     (f: { schema: { fields: Array<{ labels?: Record<string, string> }> } }) => f.schema.fields[1].labels?.model
   );
   expect(names.sort()).toEqual(Object.keys(summary.byModel).sort());

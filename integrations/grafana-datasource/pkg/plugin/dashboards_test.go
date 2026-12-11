@@ -357,10 +357,18 @@ func TestTracesMostExpensive(t *testing.T) {
 		want     []float64
 		maxCalls int
 		notice   bool
+		says     string // a part of the notice
 	}{
-		{"few traces: one read", 30, func(i int) uint64 { return uint64((i*7)%30+1) * 1000 }, []float64{30e-6, 29e-6, 28e-6, 27e-6, 26e-6}, 1, false},
-		{"2500 traces", 2500, func(i int) uint64 { return uint64((i*7919)%2500+1) * 1000 }, []float64{2500e-6, 2499e-6, 2498e-6, 2497e-6, 2496e-6}, 70, false},
-		{"1500 traces of one cost", 1500, func(int) uint64 { return 5000 }, []float64{5e-6, 5e-6, 5e-6, 5e-6, 5e-6}, 70, true},
+		{"few traces: one read", 30, func(i int) uint64 { return uint64((i*7)%30+1) * 1000 }, []float64{30e-6, 29e-6, 28e-6, 27e-6, 26e-6}, 1, false, ""},
+		{"2500 traces", 2500, func(i int) uint64 { return uint64((i*7919)%2500+1) * 1000 }, []float64{2500e-6, 2499e-6, 2498e-6, 2497e-6, 2496e-6}, 70, false, ""},
+		{"1500 traces of one cost", 1500, func(int) uint64 { return 5000 }, []float64{5e-6, 5e-6, 5e-6, 5e-6, 5e-6}, 70, true, "1500 traces cost exactly $0.000005 and 0 cost more"},
+		// Fewer than `limit` traces above a cost that more than 1000 traces have: those first, then the newest at that
+		// cost. The three expensive traces are the oldest: the newest 1000 do not hold them.
+		{"3000 traces, the 3 oldest cost $1, the others $0", 3000, func(i int) uint64 { return map[bool]uint64{true: 1e9}[i < 3] },
+			[]float64{1, 1, 1, 0, 0}, 70, true, "2997 traces cost exactly $0 and 3 cost more"},
+		{"3000 traces, the 3 oldest cost $1, the others one same cost", 3000, func(i int) uint64 {
+			return map[bool]uint64{true: 1e9, false: 5000}[i < 3]
+		}, []float64{1, 1, 1, 5e-6, 5e-6}, 70, true, "2997 traces cost exactly $0.000005 and 3 cost more"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			routes := noDetails()
@@ -380,6 +388,9 @@ func TestTracesMostExpensive(t *testing.T) {
 			hasNotice := r.Frames[0].Meta != nil && len(r.Frames[0].Meta.Notices) > 0
 			if hasNotice != c.notice {
 				t.Errorf("notice %v, want %v", hasNotice, c.notice)
+			}
+			if hasNotice && !strings.Contains(r.Frames[0].Meta.Notices[0].Text, c.says) {
+				t.Errorf("notice %q, want a part %q", r.Frames[0].Meta.Notices[0].Text, c.says)
 			}
 		})
 	}

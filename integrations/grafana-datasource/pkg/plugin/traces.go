@@ -132,7 +132,9 @@ func (d *Datasource) runTraces(ctx context.Context, c *Client, q Query, tr TimeR
 // mostExpensive: the most expensive traces that match, exactly: POST /v1/traces/find sorts by time only. When at most
 // slowestRead traces match, it reads them all; else it looks for a cost that at least `limit` and at most
 // slowestRead traces reach (counts with limit 0: a range of a total reads one column of the trace summaries), and
-// reads those. The answer is sorted by cost, the most expensive first (ties: the newest first).
+// reads those. When no such cost exists (more than slowestRead traces of one cost), it reads the traces that cost
+// more (fewer than `limit`), then the newest at that cost. The answer is sorted by cost, the most expensive first
+// (ties: the newest first).
 func mostExpensive(ctx context.Context, c *Client, body map[string]any, limit int) (TraceList, string, error) {
 	f := body["filter"].(map[string]any)
 	base := asList(f["and"])
@@ -169,8 +171,8 @@ func mostExpensive(ctx context.Context, c *Client, body map[string]any, limit in
 		return l.Count, err
 	}
 	want := uint64(limit)
-	// lo: a cost that more than slowestRead traces reach; hi: one that fewer than `limit` reach.
-	lo, hi := uint64(0), uint64(1_000_000)
+	// lo: a cost that more than slowestRead traces reach (loCount); hi: one that fewer than `limit` reach.
+	lo, hi, loCount := uint64(0), uint64(1_000_000), all.Count
 	for steps := 0; ; steps++ {
 		n, err := count(hi)
 		if err != nil {
@@ -187,7 +189,7 @@ func mostExpensive(ctx context.Context, c *Client, body map[string]any, limit in
 			hi = math.MaxUint64
 			break
 		}
-		lo, hi = hi, hi*2
+		lo, hi, loCount = hi, hi*2, n
 	}
 	for steps := 0; hi-lo > 1 && steps < 64; steps++ {
 		mid := lo + (hi-lo)/2
@@ -202,11 +204,32 @@ func mostExpensive(ctx context.Context, c *Client, body map[string]any, limit in
 			l, err := from(mid, slowestRead)
 			return sorted(l), "", err
 		default:
-			lo = mid
+			lo, loCount = mid, n
 		}
 	}
-	l, err := from(lo, slowestRead)
-	return sorted(l), fmt.Sprintf("More than %d traces cost %s or more: these are the newest %d of them.", slowestRead, usdText(lo), len(l.Traces)), err
+	// hi = lo+1 (costs are whole nanos): fewer than `limit` traces cost more than lo, and more than slowestRead
+	// cost lo or more. The ones that cost more first: the newest at lo may not hold them (ANU-115 review).
+	above, err := from(hi, limit)
+	if err != nil {
+		return TraceList{}, "", err
+	}
+	at, err := from(lo, slowestRead)
+	if err != nil {
+		return TraceList{}, "", err
+	}
+	seen := make(map[string]bool, len(above.Traces))
+	for _, t := range above.Traces {
+		seen[t.TraceID] = true
+	}
+	for _, t := range at.Traces {
+		if !seen[t.TraceID] {
+			above.Traces = append(above.Traces, t)
+		}
+	}
+	above.Count = loCount
+	note := fmt.Sprintf("%d traces cost exactly %s and %d cost more: the table shows the %d first, then the newest at %s.",
+		loCount-uint64(len(seen)), usdText(lo), len(seen), len(seen), usdText(lo))
+	return sorted(above), note, nil
 }
 
 func usdText(nanos uint64) string {

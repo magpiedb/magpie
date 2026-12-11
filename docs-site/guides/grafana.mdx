@@ -92,8 +92,8 @@ The plugin includes three dashboards. Import them from the data source's Dashboa
 
 An agent is the name of the root span of a run. With the OpenTelemetry GenAI names that is `invoke_agent <agent>`; the tables show the part after `invoke_agent `. A step is a span with a parent: the On-call dashboard shows `execute_tool <tool>` as `tool: <tool>` and `chat <model>` as `llm: <model>`. Every number comes from the Magpie query API.
 
-- Service and environment are text boxes: `magpie-server` cannot list their values yet.
-- The alert line is a threshold of the dashboard (5% on Overview, 3% on On-call): set it to the threshold of your alert rule. No alert rule comes with the plugin. Link one to the error rate panel and Grafana draws its state changes there.
+- Service and environment are text boxes: `magpie-server` cannot list their values yet. Commas give a list: `checkout-api, search-api` shows both services.
+- The alert line is a fixed threshold of the dashboard (5% on Overview, 3% on On-call). No alert rule comes with the plugin. The error rate panels show a Stats query: failed runs divided by runs, where a run fails when one of its spans failed. An alert rule takes a Metrics query, and no Metrics query gives that number: metric Error rate is failed spans divided by spans. For an alert on runs, use Metrics, metric Error rate, Root spans only (failed root spans divided by root spans). It is the number of the panel when your agent marks the root span failed when a step fails; else it is lower. Set the dashed line (Edit, Thresholds) to the threshold of that rule, and link the rule to the panel: Grafana then draws its state changes there.
 - Panels about steps (spans with a parent) and the run time chart do not use the model filter: a tool step and a root span have no model.
 
 <img src="/images/grafana/dashboard-oncall.png" alt="The dashboard Magpie — On-call: failed runs and error rate of the last 15 minutes, the failed runs with their failed step and error, failures by step, slowest steps" />
@@ -104,11 +104,14 @@ An agent is the name of the root span of a run. With the OpenTelemetry GenAI nam
 |---|---|
 | Rows of Search and Traces | at most 1000 (default 100 and 50) |
 | Traces sorted Slowest | traces above the p95 duration of the range, at most 1000 read |
-| Traces sorted Most expensive | exact: with more than 1000 matches the plugin counts traces above a cost until at most 1000 are left, then sorts them |
-| Stats split by name | 10 names by default (the most runs), at most 100; one request per name |
+| Traces sorted Most expensive | exact: with more than 1000 matches the plugin counts traces above a cost until at most 1000 are left, then sorts them. When more than 1000 traces have one cost, the ones that cost more come first, then the newest at that cost (a notice says so) |
+| Stats (Runs, Spend in range, Runs per minute and the other numbers) | of the newest 100,000 traces of the range when more match: `magpie-server` reads at most 100,000 per call. A notice says so |
+| An answer of `magpie-server` | at most 64 MiB: a larger answer is an error, not a cut table |
+| Stats split by name (Cost by agent) | 10 names by default, at most 100; one request per name. The names with the most runs, chosen before the model and search filters: an agent with a high cost and few runs can be missing, and with a model filter the table can be empty |
 | Spans in the trace view | 5000 with text and attributes; above that, spans without them, at most 50,000 |
 | Buckets of a Metrics query | at most 11,000 in the range |
-| Series of a split | 10 by default, at most 100 |
+| Series of a split | 10 by default, at most 100. In an alert rule the same: the 10 largest series only (Error rate: the 10 with the most failed spans) |
+| Failed step in the Traces table | from at most 20,000 failed spans of the traces of the table, with no notice above that |
 | Split or variable by service or environment | not possible yet |
 | Search words in Stats | not possible: the stats route takes none |
 
