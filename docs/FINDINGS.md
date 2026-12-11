@@ -8576,3 +8576,40 @@ Also: an unknown refresh token or revoked token never waits for the lock of the 
 - Not tested: the reopen of `close_all` with the tenant's value, and the clean-up of the table of values (both read).
 - The Helm chart has no value for the file. Node and Python do not expose `set_retention` (only the server needs it).
 - macOS only.
+
+## F-G5-NEW-1. Gate 5 step 3 (ANU-72): why `contains` and `prefix` of several pieces and long phrases were slow with pieces on, what was built, and the untimed direction (the timed run of gate 6 is OPEN)
+
+The id is a placeholder (the decisions are P5-NEW-1 to P5-NEW-9 in `docs/PLAN.md`). Code: branch `t3/gate5-next`. **Every time here is UNTIMED: other jobs ran on the Mac (load 10 to 20). A ratio is a direction, never a result. The counts (texts read, spans tested) and the answers are exact.**
+
+**What gate 6 found** (the verify run of 2026-12-11, cold plus warm, pieces on over pieces off; its files are outside this repo): `contains_words` 15 to 2,006 times, `prefix_words` up to 623 times, long phrases on `real-lmcache-new` 12 to 19 times, and the walk of `real-lmcache` did not end in 4 hours.
+
+**The causes, each with a count of my runs** (`results/anu72-step3/gate5-step3-causes.json`; case ids only, no text of a data set):
+1. Every `contains` of several pieces was answered by the scan: every text with a pointer read for each call. The walk has the same cause (a scan for each page). After step 3 the scan reads 0 texts in every kind of gate 6 on all six data sets (the three result files below).
+2. `prefix_words` (pfast existed, D325): the lease of a segment's answer kept the reservation of every match pass (C and each owner field) until the answer ended; a broad last piece used up the 16 MiB of the call and the scan answered. Seen as a way back with the call's budget full; not kept as a file.
+3. Long phrases, `real-lmcache-new`: the work of D of each worker kept every trace hour; `phrase_two_cuts-6`: 18 cells dropped for room, 6 fields scanned, 22,461 texts read in 3 runs. `phrase_cut_10_20_hour-0`: D tested 1,470 spans (3 runs) for a count of 8, because it tested the spans outside the hour too.
+4. `real-wildchat`: 3 of the 8 `contains_words` cases end in the error of the word limit (with pieces off too). Before the error came, the fields that point into the refused owner field were scanned: 75,726 texts in 3 runs, 1.7 to 5.7 s a count against 0.12 to 0.14 s.
+5. `real-lmcache` (traces of thousands of spans): a first form of the cap of D's work let the owners go at each candidate: `phrase_two_cuts-0` 59,895 restarts for 59,922 tests, 9.7 to 10.9 s against 0.7 s. Fixed in the same step (the work starts again only at a new trace hour): 1,683 restarts.
+6. `real-lmcache-new`, `phrase_two_cuts`: a profile (macOS `sample`, 6 s, not kept): 1,776 of 3,775 samples of D were the open of a cursor, and the cursors (1.4 MiB) counted in the cap, so the work started again at 2,208 of 2,220 candidates.
+
+**What was built**: `docs/DESIGN-PIECES.md`, gate 5, step 3 (nine points). Tests seen failing first: `the_limit_is_the_targets_alone` (3 texts read by the scan, 2 fields fell back; 0 and 0 after). The planted bugs: `results/planted-bugs-anu72-step3.jsonl`, `"step": "gate 5 step 3"` (script `results/anu72-step3/plant-gate5-step3.py`): 18 bugs, all caught in the end; M2 and D5 were not caught at first, each got a test and was planted again (M2 by the script, D5 by hand); two more (a hit pushed to a deleted span, no check of the stitch slot) change no answer and are recorded as variants that must pass, with V1.
+
+**The untimed direction** (pieces on over pieces off; for each kind the cold time plus the mean of 3 warm times of each call, added over its calls). Two whole runs of all 32 kinds on six data sets: `gate5-step3-untimed-final2.json` (code 69db8c97, before P5-NEW-9) and `gate5-step3-untimed-final3.json` (code 09b5700d, the final code; the machine was busier: load about 20). In both: 192 rows, 0 wrong answers (each call against the oracle of gate 6), 0 texts read by the scan with pieces on. First number run 2, second run 3:
+
+| kind | small | real-lmcache-new | real-wildchat | real-swe-smith | heavy | real-lmcache |
+|---|---|---|---|---|---|---|
+| `contains_words` | 1.55 / 2.29 | 0.93 / 1.18 | 1.39 / 2.93 | 2.29 / 2.51 | 1.25 / 0.58 | 0.91 / 1.54 |
+| `prefix_words` | 0.87 / 0.64 | 2.16 / 0.73 | 1.00 / 0.69 | 0.99 / 0.80 | 0.47 / 0.21 | 0.63 / 0.63 |
+| `contains_word_trace` | 0.81 / 1.84 | 1.42 / 1.29 | 0.79 / 1.69 | 0.79 / 0.82 | 1.12 / 0.69 | 2.04 / 3.16 |
+| `contains_word_hour` | 1.45 / 1.21 | 1.69 / 1.11 | 1.03 / 0.85 | 0.88 / 0.82 | 0.95 / 0.38 | 1.42 / 1.38 |
+| `contains_word_user` | 1.07 / 1.58 | 1.42 / 1.01 | 1.08 / 1.18 | 0.84 / 0.90 | 0.75 / 0.36 | 1.74 / 2.03 |
+| `phrase_cut_10_20_hour` | 0.91 / 1.44 | 1.45 / 1.24 | 0.91 / 1.74 | 0.92 / 1.17 | 0.36 / 0.38 | 0.15 / 0.22 |
+| `phrase_two_cuts` | 1.12 / 1.06 | 3.88 / 4.69 | 0.98 / 1.07 | 0.83 / 1.63 | 0.37 / 0.41 | 0.55 / 0.36 |
+| `word` | 1.25 / 1.64 | 2.32 / 2.04 | 1.11 / 2.05 | 1.58 / 3.77 | 0.85 / 0.88 | 1.17 / 1.60 |
+| `phrase_in_2_4` | 1.48 / 0.93 | 2.04 / 3.12 | 1.11 / 1.35 | 1.67 / 3.47 | 0.84 / 0.46 | 0.66 / 0.99 |
+| `word_trace` | 1.17 / 0.23 | 0.90 / 1.02 | 0.70 / 3.44 | 0.72 / 4.38 | 0.77 / 0.51 | 0.76 / 3.04 |
+
+- Over 3 in run 2: `real-lmcache-new` `phrase_two_cuts` 3.88. P5-NEW-9 was built for it; back to back after it (`gate5-step3-untimed-phrases-lmcache-new.json`): 1.85.
+- Over 3 in run 3: `real-lmcache-new` `phrase_cut_10_20` 3.14, `real-lmcache-new` `phrase_in_10_20` 3.33, `real-lmcache-new` `phrase_in_2_4` 3.12, `real-lmcache-new` `phrase_two_cuts` 4.69, `real-lmcache` `contains_word_trace` 3.16, `real-lmcache` `phrase_cut_2_6_other_trace` 3.32, `real-lmcache` `word_trace` 3.04, `real-swe-smith` `phrase_in_2_4` 3.47, `real-swe-smith` `word_trace` 4.38, `real-swe-smith` `word` 3.77, `real-wildchat` `word_trace` 3.44. Most of these are kinds of one word or of gate 4 that step 3 did not change, and they were under 2.4 in run 2: the two runs differ by more than the line of the gate. **So these runs cannot say that a kind passes; they say where the scan is gone and that no kind is far over.** The timed run on a quiet machine decides (OPEN).
+- The walk (pages of 50, previews of 300 characters; every page equal to the oracle): `small` 1,149 s off, 1,609 s on (code 2d2395bb); `heavy` 548 s off, 636 s on (code 69db8c97). Seconds of one run each, in `/tmp` only (not kept): a direction. `real-lmcache` and `real-swe-smith` were not walked again: OPEN.
+
+**Limits and what is OPEN.** One Mac, busy, no timed run. Not built (P5-NEW-5): `contains` and `prefix` of 10 positions or more are still scanned (no case of gate 6 has one); the count still walks W (a `contains` of several pieces was 0.9 to 2.9 times pieces off in the two runs, the highest on `real-wildchat` and `real-swe-smith`). The second cause of the walk on `heavy` that gate 6 named (previews of 300 characters past the stored 200) was not examined: the walk of `heavy` is 1.16 times pieces off here, untimed. The reason for `contains_word_trace`, `_hour`, `_user` at 8 to 9 times on `small` in gate 6 was not found: here they are 0.8 to 1.8. D320's refusal where an AND goes on by deleted documents alone has no test for the hits of B.

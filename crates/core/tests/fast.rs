@@ -905,3 +905,29 @@ fn the_work_of_d_starts_again_past_what_it_keeps() -> Result<()> {
     assert!(!work.is_empty() && work.iter().all(|p| p.1 >= p.2 && p.1 <= (1 << 20) + (64 << 10) + (200 << 10)), "the work of D holds at most what it keeps, one trace more and its cursors (20 words, 8 KiB each): {parts:?}");
     close(stores, dirs)
 }
+
+/// D reads the owners of a later candidate that lie BEFORE its cursors (P5-NEW-9): the owner of trace `b` is the
+/// first document of its segment and the owner of trace `a` the second; the span of `a` is tested first (its owner
+/// moves the cursors of every word of the phrase to the second document), then the span of `b`, whose owner is
+/// before them: each cursor starts again from its kept copy. Both spans are answers (a cursor that stayed where it
+/// was finds no place in the first owner, and the span of `b` is lost).
+#[test]
+fn d_finds_an_owner_before_its_cursors() -> Result<()> {
+    let (stores, dirs) = two_by_hand("d-rewind")?;
+    let a = words("a", 40);
+    let b = words("b", 20);
+    put_hand(&stores, &[(sp("b", "O", 1_000, &a, ""), Some(lay(1, &[(None, &a)]).1)), (sp("a", "O", 1_001, &a, ""), Some(lay(101, &[(None, &a)]).1))], false)?;
+    put_hand(
+        &stores,
+        &[
+            (sp("a", "P", 1_100, &format!("{a}{b}"), ""), Some(lay(110, &[(Some(101), &a), (None, &b)]).1)),
+            (sp("b", "P", 1_101, &format!("{a}{b}"), ""), Some(lay(10, &[(Some(1), &a), (None, &b)]).1)),
+        ],
+        false,
+    )?;
+    let before = testing::fast_counts(&stores[0]);
+    assert_eq!(same(&stores[0], &stores[1], &text(Text::phrase(&format!("{} {}", run("a", 28, 12), run("b", 0, 8))))), 2);
+    let n = fast_since(&stores[0], before);
+    assert!(n[11] >= 4 && n[12] >= 4 && n[38] > 0 && n[4] == 0, "D tested and found both spans, and cursors started again: {n:?}");
+    close(stores, dirs)
+}
