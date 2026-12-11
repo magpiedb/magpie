@@ -1,0 +1,343 @@
+{
+ "what": "gate 5 step 3: the causes, from the counts of single cases of my runs (g6-kinds, pieces on next to pieces off)",
+ "label": "UNTIMED, busy machine: the times are a direction only; the counts are exact",
+ "note": "case ids are the ids of the private case files of gate 6; no text of a data set is here",
+ "steps": [
+  {
+   "code": "5cef1ff0 (the cells are built; D as on main)",
+   "profile": "real-lmcache-new",
+   "finding": "D's work of each worker uses up the search budget: cells dropped, fields scanned (P5-NEW-6); D tests every candidate of the segment for a filter of one hour (P5-NEW-7)",
+   "cases": [
+    {
+     "case": "phrase_two_cuts-6/count",
+     "answer": {
+      "count": 1110
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      102.4,
+      99.3
+     ],
+     "on_warm_ms": [
+      991.0,
+      1227.8
+     ],
+     "texts_read_by_the_scan_all_runs": 22461,
+     "cells_dropped_for_room": 18,
+     "fields_that_fell_back_to_the_scan": 6,
+     "fields_answered_by_the_scan_of_several_words": 0,
+     "spans_tested_by_D": 1179,
+     "work_of_D_started_again": 0
+    },
+    {
+     "case": "phrase_two_cuts-6/threaded_count",
+     "answer": {
+      "count": 1110
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      30.5,
+      28.4
+     ],
+     "on_warm_ms": [
+      1155.3,
+      837.8
+     ],
+     "texts_read_by_the_scan_all_runs": 24577,
+     "cells_dropped_for_room": 22,
+     "fields_that_fell_back_to_the_scan": 7,
+     "fields_answered_by_the_scan_of_several_words": 0,
+     "spans_tested_by_D": 817,
+     "work_of_D_started_again": 0
+    },
+    {
+     "case": "phrase_cut_10_20_hour-0/count",
+     "answer": {
+      "count": 8
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      1.6,
+      1.5
+     ],
+     "on_warm_ms": [
+      79.8,
+      85.2
+     ],
+     "texts_read_by_the_scan_all_runs": 0,
+     "cells_dropped_for_room": 0,
+     "fields_that_fell_back_to_the_scan": 0,
+     "fields_answered_by_the_scan_of_several_words": 0,
+     "spans_tested_by_D": 1470,
+     "work_of_D_started_again": 0
+    },
+    {
+     "case": "phrase_cut_10_20_hour-0/threaded_count",
+     "answer": {
+      "count": 8
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      1.8,
+      2.3
+     ],
+     "on_warm_ms": [
+      369.9,
+      452.1
+     ],
+     "texts_read_by_the_scan_all_runs": 11394,
+     "cells_dropped_for_room": 12,
+     "fields_that_fell_back_to_the_scan": 3,
+     "fields_answered_by_the_scan_of_several_words": 0,
+     "spans_tested_by_D": 1054,
+     "work_of_D_started_again": 0
+    }
+   ]
+  },
+  {
+   "code": "5cef1ff0 with P5-NEW-6 and P5-NEW-7 (not committed alone)",
+   "profile": "real-lmcache-new",
+   "finding": "no field falls back; the hour case tests few spans",
+   "cases": [
+    {
+     "case": "phrase_two_cuts-6/count",
+     "answer": {
+      "count": 1110
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      30.7,
+      30.4
+     ],
+     "on_warm_ms": [
+      78.0,
+      83.5
+     ],
+     "texts_read_by_the_scan_all_runs": 0,
+     "cells_dropped_for_room": 0,
+     "fields_that_fell_back_to_the_scan": 0,
+     "fields_answered_by_the_scan_of_several_words": 0,
+     "spans_tested_by_D": 1665,
+     "work_of_D_started_again": 78
+    },
+    {
+     "case": "phrase_cut_10_20_hour-0/count",
+     "answer": {
+      "count": 8
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      1.6,
+      0.9
+     ],
+     "on_warm_ms": [
+      1.7,
+      1.8
+     ],
+     "texts_read_by_the_scan_all_runs": 0,
+     "cells_dropped_for_room": 0,
+     "fields_that_fell_back_to_the_scan": 0,
+     "fields_answered_by_the_scan_of_several_words": 0,
+     "spans_tested_by_D": 12,
+     "work_of_D_started_again": 0
+    }
+   ]
+  },
+  {
+   "code": "5cef1ff0 with P5-NEW-6 and P5-NEW-7",
+   "profile": "real-wildchat",
+   "finding": "a contains that ends in the error of the limit: the fields that point into the refused owner field are scanned first (P5-NEW-8)",
+   "cases": [
+    {
+     "case": "contains_words-1/count",
+     "answer": {
+      "error_len": 185
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      131.6,
+      140.4
+     ],
+     "on_warm_ms": [
+      1853.6,
+      1677.7
+     ],
+     "texts_read_by_the_scan_all_runs": 75726,
+     "cells_dropped_for_room": 0,
+     "fields_that_fell_back_to_the_scan": 0,
+     "fields_answered_by_the_scan_of_several_words": 3,
+     "spans_tested_by_D": 0,
+     "work_of_D_started_again": 0
+    },
+    {
+     "case": "contains_words-3/count",
+     "answer": {
+      "error_len": 185
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      124.6,
+      118.2
+     ],
+     "on_warm_ms": [
+      5694.0,
+      4142.0
+     ],
+     "texts_read_by_the_scan_all_runs": 75726,
+     "cells_dropped_for_room": 0,
+     "fields_that_fell_back_to_the_scan": 0,
+     "fields_answered_by_the_scan_of_several_words": 3,
+     "spans_tested_by_D": 0,
+     "work_of_D_started_again": 0
+    },
+    {
+     "case": "contains_words-5/count",
+     "answer": {
+      "error_len": 185
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      25.7,
+      27.3
+     ],
+     "on_warm_ms": [
+      32.7,
+      32.7
+     ],
+     "texts_read_by_the_scan_all_runs": 0,
+     "cells_dropped_for_room": 0,
+     "fields_that_fell_back_to_the_scan": 0,
+     "fields_answered_by_the_scan_of_several_words": 0,
+     "spans_tested_by_D": 0,
+     "work_of_D_started_again": 0
+    }
+   ]
+  },
+  {
+   "code": "2d2395bb (P5-NEW-8 built)",
+   "profile": "real-wildchat",
+   "finding": "the same cases read no text",
+   "cases": [
+    {
+     "case": "contains_words-1/count",
+     "answer": {
+      "error_len": 185
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      179.9,
+      181.3
+     ],
+     "on_warm_ms": [
+      481.8,
+      449.5
+     ],
+     "texts_read_by_the_scan_all_runs": 0,
+     "cells_dropped_for_room": 0,
+     "fields_that_fell_back_to_the_scan": 0,
+     "fields_answered_by_the_scan_of_several_words": 0,
+     "spans_tested_by_D": 0,
+     "work_of_D_started_again": 0
+    },
+    {
+     "case": "contains_words-3/count",
+     "answer": {
+      "error_len": 185
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      168.9,
+      172.1
+     ],
+     "on_warm_ms": [
+      248.1,
+      260.0
+     ],
+     "texts_read_by_the_scan_all_runs": 0,
+     "cells_dropped_for_room": 0,
+     "fields_that_fell_back_to_the_scan": 0,
+     "fields_answered_by_the_scan_of_several_words": 0,
+     "spans_tested_by_D": 0,
+     "work_of_D_started_again": 0
+    },
+    {
+     "case": "contains_words-5/count",
+     "answer": {
+      "error_len": 185
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      36.7,
+      42.5
+     ],
+     "on_warm_ms": [
+      55.6,
+      53.3
+     ],
+     "texts_read_by_the_scan_all_runs": 0,
+     "cells_dropped_for_room": 0,
+     "fields_that_fell_back_to_the_scan": 0,
+     "fields_answered_by_the_scan_of_several_words": 0,
+     "spans_tested_by_D": 0,
+     "work_of_D_started_again": 0
+    }
+   ]
+  },
+  {
+   "code": "2d2395bb (the work of D starts again past 1 MiB, also inside one trace)",
+   "profile": "real-lmcache",
+   "finding": "a trace of thousands of spans: the work started again for nearly each candidate",
+   "cases": [
+    {
+     "case": "phrase_two_cuts-0/count",
+     "answer": {
+      "count": 20797
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      724.7,
+      739.4
+     ],
+     "on_warm_ms": [
+      9723.9,
+      10932.3
+     ],
+     "texts_read_by_the_scan_all_runs": 0,
+     "cells_dropped_for_room": 0,
+     "fields_that_fell_back_to_the_scan": 0,
+     "fields_answered_by_the_scan_of_several_words": 0,
+     "spans_tested_by_D": 59922,
+     "work_of_D_started_again": 59895
+    }
+   ]
+  },
+  {
+   "code": "07e30f5a (it starts again only at a new trace hour)",
+   "profile": "real-lmcache",
+   "finding": "the same case",
+   "cases": [
+    {
+     "case": "phrase_two_cuts-0/count",
+     "answer": {
+      "count": 20797
+     },
+     "runs_counted": 3,
+     "off_warm_ms": [
+      547.0,
+      617.2
+     ],
+     "on_warm_ms": [
+      2867.0,
+      3965.9
+     ],
+     "texts_read_by_the_scan_all_runs": 0,
+     "cells_dropped_for_room": 0,
+     "fields_that_fell_back_to_the_scan": 0,
+     "fields_answered_by_the_scan_of_several_words": 0,
+     "spans_tested_by_D": 59922,
+     "work_of_D_started_again": 1683
+    }
+   ]
+  }
+ ]
+}
