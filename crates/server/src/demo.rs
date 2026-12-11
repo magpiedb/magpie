@@ -38,6 +38,26 @@ pub fn data_dir_of(os: &str, env: impl Fn(&str) -> Option<OsString>) -> Option<P
     Some(base.join("magpie"))
 }
 
+/// Makes the data folder of a default store (its parent, `magpie`) when it is not there yet, for this user alone
+/// (mode 700 on Unix): traces hold prompts and answers, and on Linux a home folder is often readable by others. A
+/// folder that is there already keeps its mode (its owner chose it).
+pub fn make_data_dir(store: &Path) -> std::io::Result<()> {
+    let Some(data) = store.parent() else { return Ok(()) };
+    if data.exists() {
+        return Ok(());
+    }
+    if let Some(up) = data.parent() {
+        std::fs::create_dir_all(up)?;
+    }
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    match b.create(data) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        r => r,
+    }
+}
+
 /// The store of `magpie-server` with no `--dir`.
 pub fn default_store() -> Option<PathBuf> {
     data_dir().map(|d| d.join("traces"))
@@ -47,6 +67,9 @@ pub fn default_store() -> Option<PathBuf> {
 pub fn demo_store() -> Option<PathBuf> {
     data_dir().map(|d| d.join("demo"))
 }
+
+/// The environment of every sample span: how `prepare` tells samples from real traces.
+const DEMO_ENV: &str = "demo";
 
 /// What `write` wrote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +107,25 @@ pub fn prepare(dir: &Path, opts: magpiedb::Options, now: i64) -> Result<Written,
             format!("demo: cannot open the store {}: {e}", dir.display())
         }
     })?;
+    // A store with real traces (`--dir` of a real store): the made-up runs would mix with them, and with their sums
+    // of cost and tokens. Every sample has the environment `demo`.
+    let real = magpiedb::Filter { not: Some(Box::new(magpiedb::Filter { environment: Some(DEMO_ENV.into()), ..Default::default() })), ..Default::default() };
+    let real = match store.count(&real) {
+        Ok(n) => n,
+        Err(e) => {
+            let _ = store.close();
+            return Err(format!("demo: cannot read the store {}: {e}", dir.display()));
+        }
+    };
+    if real > 0 {
+        let _ = store.close();
+        let (s, are) = if real == 1 { ("", "is") } else { ("s", "are") };
+        return Err(format!(
+            "demo: {} has {real} span{s} that {are} not a demo sample. The demo writes made-up agent runs and does not mix \
+             them with real traces: leave out --dir (the demo has its own folder), or give an empty folder",
+            dir.display()
+        ));
+    }
     let w = write(&store, now).map_err(|e| format!("demo: cannot write the samples into {}: {e}", dir.display()));
     let closed = store.close().map_err(|e| format!("demo: cannot close the store {}: {e}", dir.display()));
     let w = w?;
@@ -162,7 +204,7 @@ impl Run {
         s.name = name.to_owned();
         s.ended_at = Some(self.t + ms);
         s.service = Some(self.service.to_owned());
-        s.environment = Some("demo".into());
+        s.environment = Some(DEMO_ENV.into());
         s.user_id = self.user.clone();
         s.session_id = self.session.clone();
         s.status = Status::Ok;

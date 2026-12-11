@@ -191,8 +191,18 @@ fn a_server_with_no_keys_passes_every_check() {
 /// skipped, exit code 1, no test span.
 #[test]
 fn a_server_that_is_down_fails_the_first_check() {
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // closed again at once
-    let (code, r, _) = doctor(&["--url", &format!("http://127.0.0.1:{port}")], &[]);
+    // A port bound and closed again, so nothing listens there. Another test can take it before the doctor connects
+    // (seen once: "Connection reset by peer" instead of "refused", ANU-76); then the port is not free after the run,
+    // and the run counts for nothing: again on a new port, at most 5 times. (A socket bound and never listening is
+    // no way out: macOS drops the connection with no answer, and the doctor waits for its deadline.)
+    let ((code, r, _), (code2, out, _)) = (0..5)
+        .find_map(|_| {
+            let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            let url = format!("http://127.0.0.1:{port}");
+            let runs = (doctor(&["--url", &url], &[]), run(&["--url", &url], &[]));
+            TcpListener::bind(("127.0.0.1", port)).is_ok().then_some(runs)
+        })
+        .expect("5 closed ports were each taken by another process during the runs");
     assert_eq!(code, Some(1));
     assert_eq!(statuses(&r), ["server: fail", "auth: skip", "version: skip", "send: skip", "query: skip"]);
     let server = check(&r, "server");
@@ -200,8 +210,7 @@ fn a_server_that_is_down_fails_the_first_check() {
     assert!(server["fix"].as_str().unwrap().contains("magpie-server --dir"), "{server}");
     assert!(r["testSpan"].is_null() && r["server"].is_null() && r["ok"] == false);
 
-    let (code, out, _) = run(&["--url", &format!("http://127.0.0.1:{port}")], &[]);
-    assert_eq!(code, Some(1));
+    assert_eq!(code2, Some(1));
     assert!(out.contains("FAIL  server") && out.contains("fix: nothing listens there") && out.contains("1 of 5 checks failed, 4 skipped."), "{out}");
 }
 

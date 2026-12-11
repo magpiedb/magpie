@@ -25,6 +25,14 @@ One version line for every package of a release: the Rust crate `magpiedb`, the 
 - `GET /metrics` for Prometheus: health, store size, the free space of the volume, writes refused and waiting, request counts and times by route, tenant stores open, threads and their limit (ANU-106). With keys it needs a read key; with tenants, and for a scraper with no key, it is served only on the new `--metrics-addr` (D399). The text holds no tenant id, key or span text.
 - A Helm chart, `deploy/helm/magpie-server`: one pod with a volume, API keys and TLS from Secrets, tenants, and an optional `ServiceMonitor` (ANU-106, `docs-site/operations/kubernetes.mdx`). It runs the image 0.1.0; its metrics need the next image.
 - A Grafana dashboard for these metrics, `deploy/grafana/magpie-server.json` (ANU-106).
+- `magpie-server demo --dir <dir>` refuses a store that has real traces, and writes nothing. Before, it added its made-up runs to them, and their sums of cost and tokens (ANU-95).
+- The data folder `magpie` that the server makes for its default store is for the user alone (mode 700): traces hold prompts (ANU-95).
+
+### Install script (`scripts/install.sh`)
+
+- The script is one function, called on its last line: a download cut in the middle runs nothing (ANU-95).
+- Linux: the script asks glibc for its version (`getconf GNU_LIBC_VERSION`) and needs 2.17 or newer. Before, a glibc system with musl installed too was refused as Alpine, and a glibc older than 2.17 got a program that could not run (ANU-95).
+- When another `magpie-server` comes first on the `PATH` (an older install), the script names it and its version, and gives the full path of the new one (ANU-95).
 
 ## 0.1.0 (2026-12-06)
 

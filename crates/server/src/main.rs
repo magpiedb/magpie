@@ -757,7 +757,9 @@ fn default_dir(a: &Args, demo: bool) -> Result<PathBuf, String> {
         return Err("--dir is required with --s3 (the local copy of the store)".into());
     }
     let dir = if demo { demo::demo_store() } else { demo::default_store() };
-    dir.ok_or_else(|| "--dir or --tenants-dir is required: no home folder is known for the default store (HOME is not set)".into())
+    let dir: PathBuf = dir.ok_or("--dir or --tenants-dir is required: no home folder is known for the default store (HOME is not set)")?;
+    demo::make_data_dir(&dir).map_err(|e| format!("cannot make the data folder of {}: {e}", dir.display()))?;
+    Ok(dir)
 }
 
 /// `magpie-server demo`: writes the samples into the store of `a`, with the options the server opens it with.

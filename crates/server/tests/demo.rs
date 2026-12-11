@@ -131,6 +131,14 @@ fn the_server_with_no_dir_uses_the_data_folder_of_the_user() {
     run.stop();
     assert!(store.join("store.json").is_file(), "the store is in {}", store.display());
     assert_eq!(std::fs::read_dir(cwd.path()).unwrap().count(), 0, "nothing where the server started");
+    // Traces hold prompts: the data folder the server made is for this user alone (on Linux a home folder is often
+    // readable by others).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(data_dir(home.path())).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "the data folder is {mode:o}");
+    }
 
     let out = server().env_remove("HOME").env_remove("XDG_DATA_HOME").env_remove("LOCALAPPDATA").stdin(Stdio::null()).output().unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
@@ -158,6 +166,52 @@ fn the_demo_refuses_what_it_cannot_show() {
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(err.contains("is open in another magpie-server"), "{err}");
     run.stop();
+}
+
+/// `demo --dir` on a store that has real traces: refused, and nothing is written (the made-up runs would mix with
+/// the real ones, and sums of cost and tokens would be wrong).
+#[test]
+fn the_demo_does_not_write_into_a_store_with_real_traces() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().join("real");
+    {
+        let store = magpiedb::Store::open(&d, magpiedb::Options::default()).unwrap();
+        let mut s = magpiedb::Span::new("aa11", "bb22", "model_generation", 1_700_000_000_000);
+        s.input = "a real prompt".into();
+        store.upsert(vec![s]).unwrap();
+        store.commit().unwrap();
+        store.close().unwrap();
+    }
+    // Before the fix the demo wrote its samples and served: a child that still runs after 60 s is killed and fails.
+    let mut child = server()
+        .args(["demo", "--dir", d.to_str().unwrap(), "--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stderr.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        let mut s = String::new();
+        let _ = pipe.read_to_string(&mut s);
+        s
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let code = loop {
+        if let Some(st) = child.try_wait().unwrap() {
+            break st.code();
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the demo started on a store with real traces: {}", reader.join().unwrap());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let err = reader.join().unwrap();
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("demo:") && err.contains("1 span that is not a demo sample"), "{err}");
+    let store = magpiedb::Store::open(&d, magpiedb::Options { read_only: true, ..Default::default() }).unwrap();
+    assert_eq!(store.count(&magpiedb::Filter::default()).unwrap(), 1, "no sample was written");
 }
 
 /// Port 4318 in use (another server): the demo takes free ports and says so; the normal server does not.

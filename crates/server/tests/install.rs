@@ -115,3 +115,81 @@ fn a_wrong_checksum_installs_nothing() {
     assert!(err.contains("cannot download") && err.contains("v1.2.3"), "{err}");
     assert!(!dest.join("magpie-server").exists());
 }
+
+/// A folder of fake programs (`name`, shell body) to put first on the PATH.
+fn fakes(root: &Path, progs: &[(&str, &str)]) -> PathBuf {
+    let dir = root.join("fake-bin");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, body) in progs {
+        let p = dir.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        assert!(Command::new("chmod").arg("755").arg(&p).status().unwrap().success());
+    }
+    dir
+}
+
+/// A download cut in the middle (`curl | sh` runs what came so far) runs nothing: the script is one function
+/// called on its last line.
+#[test]
+fn a_script_cut_in_the_middle_runs_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    release(root.path(), "9.9.9", true, false);
+    let dest = root.path().join("bin");
+    let text = std::fs::read_to_string(script()).unwrap();
+    let cut = text.find("mkdir -p \"$dest\"").expect("the line that makes the folder") + "mkdir -p \"$dest\"\n".len();
+    let half = root.path().join("half.sh");
+    std::fs::write(&half, &text[..cut]).unwrap();
+    let out = Command::new("sh")
+        .arg(&half)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", root.path())
+        .env("MAGPIE_DOWNLOAD_URL", format!("file://{}", root.path().display()))
+        .env("MAGPIE_VERSION", "9.9.9")
+        .env("MAGPIE_INSTALL_DIR", &dest)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_ne!(out.status.code(), Some(0), "{err}");
+    assert!(!dest.exists(), "a cut script made {}: {err}", dest.display());
+}
+
+/// Another `magpie-server` before the install folder on the PATH (an older install): the shell runs that one, so
+/// the script says so and gives the full path.
+#[test]
+fn an_older_program_first_on_the_path_is_named() {
+    let root = tempfile::tempdir().unwrap();
+    release(root.path(), "9.9.9", true, false);
+    let dest = root.path().join("bin");
+    let old = fakes(root.path(), &[("magpie-server", "echo 'magpie-server 0.0.1 (old)'")]);
+    let (code, err) = install(root.path(), &dest, "9.9.9", &format!("{}:{}:/usr/bin:/bin", old.display(), dest.display()));
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.contains(&format!("{}/magpie-server comes first on your PATH", old.display())) && err.contains("0.0.1 (old)"), "{err}");
+    assert!(err.contains(&format!("next: {}/magpie-server demo", dest.display())), "{err}");
+}
+
+/// Linux: the release needs glibc 2.17 or newer. A glibc Linux that also has musl installs; a Linux with no glibc
+/// (Alpine) or an older glibc is refused before the download. `uname` and `getconf` are fakes on the PATH.
+#[test]
+fn linux_is_judged_by_its_glibc() {
+    let root = tempfile::tempdir().unwrap();
+    release(root.path(), "9.9.9", true, false);
+    let uname = "case \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; esac";
+    for (getconf, ok, want) in [
+        ("[ \"$1\" = GNU_LIBC_VERSION ] && echo 'glibc 2.35' || exit 1", true, "installed magpie-server 9.9.9"),
+        ("[ \"$1\" = GNU_LIBC_VERSION ] && echo 'glibc 2.17' || exit 1", true, "installed magpie-server 9.9.9"),
+        ("[ \"$1\" = GNU_LIBC_VERSION ] && echo 'glibc 2.12' || exit 1", false, "glibc 2.12 is older than 2.17"),
+        ("echo 'getconf: GNU_LIBC_VERSION: unknown variable' >&2; exit 1", false, "no glibc"),
+    ] {
+        let case = tempfile::tempdir_in(root.path()).unwrap();
+        let bin = fakes(case.path(), &[("uname", uname), ("getconf", getconf)]);
+        let dest = case.path().join("bin");
+        let (code, err) = install(root.path(), &dest, "9.9.9", &format!("{}:/usr/bin:/bin", bin.display()));
+        assert_eq!(code, Some(if ok { 0 } else { 1 }), "{getconf}: {err}");
+        assert!(err.contains(want), "{getconf}: {err}");
+        assert_eq!(dest.join("magpie-server").exists(), ok, "{getconf}: {err}");
+        if ok {
+            assert!(err.contains("magpie-server-9.9.9-linux-x64.tar.gz"), "{err}");
+        }
+    }
+}
