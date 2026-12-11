@@ -144,9 +144,9 @@
         "x": 0,
         "y": 0,
         "w": 4,
-        "h": 4
+        "h": 5
       },
-      "description": "Runs (traces) that started in the time range, with the filters of the dashboard.",
+      "description": "Runs (traces) that started in the time range, with the filters of the dashboard. The line: runs per bar.",
       "targets": [
         {
           "refId": "A",
@@ -165,16 +165,19 @@
       "options": {
         "reduceOptions": {
           "values": false,
-          "calcs": ["lastNotNull"],
-          "fields": "/^Traces$/"
+          "calcs": ["sum"],
+          "fields": "/^Traces per bar$/"
         },
         "orientation": "auto",
         "textMode": "value",
         "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "graphMode": "area",
+        "justifyMode": "center",
+        "wideLayout": false,
+        "showPercentChange": false,
+        "text": {
+          "valueSize": 44
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -190,7 +193,9 @@
                 "value": null
               }
             ]
-          }
+          },
+          "fieldMinMax": true,
+          "min": 0
         },
         "overrides": []
       }
@@ -207,9 +212,9 @@
         "x": 4,
         "y": 0,
         "w": 4,
-        "h": 4
+        "h": 5
       },
-      "description": "Runs with a failed span.",
+      "description": "Runs with a failed span. The line: failed runs per bar.",
       "targets": [
         {
           "refId": "A",
@@ -228,16 +233,19 @@
       "options": {
         "reduceOptions": {
           "values": false,
-          "calcs": ["lastNotNull"],
-          "fields": "/^Failed traces$/"
+          "calcs": ["sum"],
+          "fields": "/^Failed traces per bar$/"
         },
         "orientation": "auto",
         "textMode": "value",
         "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "graphMode": "area",
+        "justifyMode": "center",
+        "wideLayout": false,
+        "showPercentChange": false,
+        "text": {
+          "valueSize": 44
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -257,7 +265,9 @@
                 "value": 1
               }
             ]
-          }
+          },
+          "fieldMinMax": true,
+          "min": 0
         },
         "overrides": []
       }
@@ -274,7 +284,7 @@
         "x": 8,
         "y": 0,
         "w": 4,
-        "h": 4
+        "h": 5
       },
       "description": "Failed runs divided by runs. Orange from 1%, red from 5%.",
       "targets": [
@@ -302,9 +312,12 @@
         "textMode": "value",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "justifyMode": "center",
+        "wideLayout": false,
+        "showPercentChange": false,
+        "text": {
+          "valueSize": 44
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -346,7 +359,7 @@
         "x": 12,
         "y": 0,
         "w": 4,
-        "h": 4
+        "h": 5
       },
       "description": "95% of the runs took this long or less (the end of the last span minus the start of the first).",
       "targets": [
@@ -374,9 +387,12 @@
         "textMode": "value",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "justifyMode": "center",
+        "wideLayout": false,
+        "showPercentChange": false,
+        "text": {
+          "valueSize": 44
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -409,9 +425,9 @@
         "x": 16,
         "y": 0,
         "w": 4,
-        "h": 4
+        "h": 5
       },
-      "description": "Input and output tokens of the runs.",
+      "description": "Input and output tokens of the runs. The line: tokens per bar.",
       "targets": [
         {
           "refId": "A",
@@ -430,16 +446,19 @@
       "options": {
         "reduceOptions": {
           "values": false,
-          "calcs": ["lastNotNull"],
-          "fields": "/^Tokens$/"
+          "calcs": ["sum"],
+          "fields": "/^Tokens per bar$/"
         },
         "orientation": "auto",
         "textMode": "value",
         "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "graphMode": "area",
+        "justifyMode": "center",
+        "wideLayout": false,
+        "showPercentChange": false,
+        "text": {
+          "valueSize": 44
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -455,7 +474,9 @@
                 "value": null
               }
             ]
-          }
+          },
+          "fieldMinMax": true,
+          "min": 0
         },
         "overrides": []
       }
@@ -472,9 +493,9 @@
         "x": 20,
         "y": 0,
         "w": 4,
-        "h": 4
+        "h": 5
       },
-      "description": "The cost of the runs.",
+      "description": "The cost of the runs. The line: cost per bar.",
       "targets": [
         {
           "refId": "A",
@@ -493,16 +514,19 @@
       "options": {
         "reduceOptions": {
           "values": false,
-          "calcs": ["lastNotNull"],
-          "fields": "/^Cost$/"
+          "calcs": ["sum"],
+          "fields": "/^Cost per bar$/"
         },
         "orientation": "auto",
         "textMode": "value",
         "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "graphMode": "area",
+        "justifyMode": "center",
+        "wideLayout": false,
+        "showPercentChange": false,
+        "text": {
+          "valueSize": 44
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -514,12 +538,13 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "text",
                 "value": null
               }
             ]
           },
-          "decimals": 2
+          "fieldMinMax": true,
+          "min": 0
         },
         "overrides": []
       }
@@ -534,7 +559,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 5,
         "w": 10,
         "h": 9
       },
@@ -596,7 +621,7 @@
       },
       "gridPos": {
         "x": 10,
-        "y": 4,
+        "y": 5,
         "w": 7,
         "h": 9
       },
@@ -701,7 +726,7 @@
       },
       "gridPos": {
         "x": 17,
-        "y": 4,
+        "y": 5,
         "w": 7,
         "h": 9
       },
@@ -813,7 +838,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 13,
+        "y": 14,
         "w": 12,
         "h": 8
       },
@@ -944,7 +969,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 13,
+        "y": 14,
         "w": 12,
         "h": 8
       },

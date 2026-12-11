@@ -341,7 +341,18 @@ func TestStats(t *testing.T) {
 		t.Errorf("tokens %v, cost per trace %v, per 1k tokens %v, traces per minute %v", get("totalTokens"), get("costPerTrace"), get("costPer1kTokens"), get("tracesPerMinute"))
 	}
 	if len(r.Frames) != 2 || r.Frames[1].Rows() == 0 {
-		t.Errorf("the bars frame is missing")
+		t.Fatalf("the bars frame is missing")
+	}
+	// The tiles sum the bars (lit tiles): from a real magpie-server they add up to what was sent.
+	sum := func(n string) float64 {
+		s := 0.0
+		for i, fl := 0, field(t, r.Frames[1], n); i < fl.Len(); i++ {
+			s += fl.At(i).(float64)
+		}
+		return s
+	}
+	if sum("traces") != float64(sent.traces) || sum("failed") != float64(sent.failed) || sum("tokens") != tokens || !near(sum("cost"), sent.cost) {
+		t.Errorf("bars: traces %v failed %v tokens %v cost %v", sum("traces"), sum("failed"), sum("tokens"), sum("cost"))
 	}
 }
 

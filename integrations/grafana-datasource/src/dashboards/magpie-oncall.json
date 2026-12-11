@@ -144,9 +144,9 @@
         "x": 0,
         "y": 0,
         "w": 6,
-        "h": 4
+        "h": 5
       },
-      "description": "Runs of the last 15 minutes with a failed span. Red from 1.",
+      "description": "Runs of the last 15 minutes with a failed span, and their line. Red from 1.",
       "targets": [
         {
           "refId": "A",
@@ -165,16 +165,19 @@
       "options": {
         "reduceOptions": {
           "values": false,
-          "calcs": ["lastNotNull"],
-          "fields": "/^Failed traces$/"
+          "calcs": ["sum"],
+          "fields": "/^Failed traces per bar$/"
         },
         "orientation": "auto",
         "textMode": "value",
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "wideLayout": false,
+        "showPercentChange": false,
+        "text": {
+          "valueSize": 44
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -186,7 +189,7 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "transparent",
+                "color": "text",
                 "value": null
               },
               {
@@ -194,7 +197,9 @@
                 "value": 1
               }
             ]
-          }
+          },
+          "fieldMinMax": true,
+          "min": 0
         },
         "overrides": []
       },
@@ -213,9 +218,9 @@
         "x": 6,
         "y": 0,
         "w": 6,
-        "h": 4
+        "h": 5
       },
-      "description": "Failed runs divided by runs, in the last 15 minutes. Orange from 3% (the alert line), red from 10%.",
+      "description": "Failed runs divided by runs, in the last 15 minutes. Orange from 3% (the alert line), red from 10%. No line: a rate is not a sum of bars.",
       "targets": [
         {
           "refId": "A",
@@ -239,11 +244,14 @@
         },
         "orientation": "auto",
         "textMode": "value",
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "justifyMode": "center",
+        "wideLayout": false,
+        "showPercentChange": false,
+        "text": {
+          "valueSize": 44
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -255,7 +263,7 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "transparent",
+                "color": "text",
                 "value": null
               },
               {
@@ -287,7 +295,7 @@
         "x": 12,
         "y": 0,
         "w": 6,
-        "h": 4
+        "h": 5
       },
       "description": "95% of the runs of the time range took this long or less.",
       "targets": [
@@ -315,9 +323,12 @@
         "textMode": "value",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "justifyMode": "center",
+        "wideLayout": false,
+        "showPercentChange": false,
+        "text": {
+          "valueSize": 44
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -350,7 +361,7 @@
         "x": 18,
         "y": 0,
         "w": 6,
-        "h": 4
+        "h": 5
       },
       "description": "Runs of the time range divided by its minutes.",
       "targets": [
@@ -378,9 +389,12 @@
         "textMode": "value",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true,
-        "showPercentChange": false
+        "justifyMode": "center",
+        "wideLayout": false,
+        "showPercentChange": false,
+        "text": {
+          "valueSize": 44
+        }
       },
       "fieldConfig": {
         "defaults": {
@@ -412,7 +426,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 4,
+        "y": 5,
         "w": 24,
         "h": 8
       },
@@ -638,7 +652,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 12,
+        "y": 13,
         "w": 9,
         "h": 8
       },
@@ -743,7 +757,7 @@
       },
       "gridPos": {
         "x": 9,
-        "y": 12,
+        "y": 13,
         "w": 7,
         "h": 8
       },
@@ -865,7 +879,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 12,
+        "y": 13,
         "w": 8,
         "h": 8
       },

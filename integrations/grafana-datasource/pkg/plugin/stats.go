@@ -162,7 +162,32 @@ func (d *Datasource) runStats(ctx context.Context, c *Client, q Query, tr TimeRa
 		data.NewField("errorRate", nil, rates).SetConfig(&data.FieldConfig{DisplayNameFromDS: "Error rate per bar", Unit: "percentunit"}),
 	)
 	bars.SetMeta(&data.FrameMeta{Type: data.FrameTypeTimeSeriesWide, TypeVersion: data.FrameTypeVersion{0, 1}})
-	return data.Frames{one, bars}, nil
+	// Tokens and cost per bar: a tile sums them and draws them as its line (Grafana draws a stat panel's line from
+	// the field whose reduce is its number). Every read trace is in one bar, so the bars add up to the row. A server
+	// with no sums per bar (0.1.0): one value for the whole range, the same total, and no line.
+	tokenBars, costBars := make([]float64, n), make([]float64, n)
+	perBar := true
+	for i, b := range st.Buckets {
+		if b.InputTokens == nil || b.OutputTokens == nil || b.CostNanos == nil {
+			perBar = false
+			break
+		}
+		tokenBars[i], costBars[i] = float64(*b.InputTokens+*b.OutputTokens), nanosToUSD(*b.CostNanos)
+	}
+	tokenField := func(v []float64) *data.Field {
+		return data.NewField("tokens", nil, v).SetConfig(&data.FieldConfig{DisplayNameFromDS: "Tokens per bar", Unit: "short"})
+	}
+	costField := func(v []float64) *data.Field {
+		return data.NewField("cost", nil, v).SetConfig(&data.FieldConfig{DisplayNameFromDS: "Cost per bar", Unit: "currencyUSD"})
+	}
+	if perBar {
+		bars.Fields = append(bars.Fields, tokenField(tokenBars), costField(costBars))
+		return data.Frames{one, bars}, nil
+	}
+	whole := data.NewFrame("the whole range", tokenField([]float64{tokens}), costField([]float64{cost}))
+	whole.AppendNotices(data.Notice{Severity: data.NoticeSeverityInfo,
+		Text: "This magpie-server gives no tokens and cost per bar (they come after 0.1.0): the tokens and the cost are of the whole range, with no line."})
+	return data.Frames{one, bars, whole}, nil
 }
 
 // parseShift reads a duration as Grafana writes it: a whole number above 0 and s, m, h, d (24 h) or w (7 d).

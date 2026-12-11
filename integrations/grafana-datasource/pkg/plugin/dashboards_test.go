@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -514,4 +516,226 @@ func TestStepsOnly(t *testing.T) {
 	if _, err := (&Query{StepsOnly: true}).TraceFilter(); err == nil {
 		t.Errorf("steps only on traces: want an error")
 	}
+}
+
+// The tiles with a line (lit tiles, D-NEW): Grafana draws a stat panel's line from the field whose reduce is its number
+// (fieldDisplay.ts: `y: field`), so such a tile sums a field of bars. The bars of traces, failed traces, tokens and
+// cost add up to the numbers of the stats row. A magpie-server with no tokens and cost per bar (0.1.0) gets them as
+// one value for the whole range: the same number, no line (Grafana draws a line only for more than one value), and a
+// notice.
+func TestStatsBarsAddUp(t *testing.T) {
+	bucket := func(i int, count, failed, in, out, cost uint64) map[string]any {
+		return map[string]any{"at": t0 + int64(i)*600_000, "count": count, "failed": failed, "inputTokens": in, "outputTokens": out, "costNanos": cost}
+	}
+	perBar := stats(7, 3, 600, 160, 3_000_000_123)
+	perBar["buckets"] = []any{bucket(0, 4, 1, 400, 100, 1_000_000_001), bucket(1, 0, 0, 0, 0, 0), bucket(2, 3, 2, 200, 60, 2_000_000_122)}
+	old := stats(7, 3, 600, 160, 3_000_000_123, [2]uint64{4, 1}, [2]uint64{0, 0}, [2]uint64{3, 2})
+	for _, c := range []struct {
+		name   string
+		answer map[string]any
+		perBar bool
+	}{{"tokens and cost per bar", perBar, true}, {"0.1.0: no tokens and cost per bar", old, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			_, srv := newFakeAPI(t, map[string]func(map[string]any) any{"/v1/traces/stats": func(map[string]any) any { return c.answer }})
+			d := newDS(t, srv.URL, "mgp_test", "")
+			r := askRange(t, d, `{"queryType":"stats"}`, t0, t0+30*60_000)
+			if r.Error != nil {
+				t.Fatal(r.Error)
+			}
+			// The frame (after the stats row) that has the field: the sum of its values, how many, and if it has time.
+			bars := func(name string) (sum float64, n int, timed bool) {
+				for _, f := range r.Frames[1:] {
+					for _, fl := range f.Fields {
+						if fl.Config == nil || fl.Config.DisplayNameFromDS != name {
+							continue
+						}
+						for i := 0; i < fl.Len(); i++ {
+							if v, ok := fl.ConcreteAt(i); ok {
+								sum += v.(float64)
+							}
+						}
+						for _, g := range f.Fields {
+							timed = timed || g.Type() == data.FieldTypeTime
+						}
+						return sum, fl.Len(), timed
+					}
+				}
+				t.Fatalf("no frame has the field %q", name)
+				return
+			}
+			for line, total := range map[string]string{"Traces per bar": "Traces", "Failed traces per bar": "Failed traces", "Tokens per bar": "Tokens", "Cost per bar": "Cost"} {
+				sum, n, timed := bars(line)
+				want := fieldAt(t, r.Frames[0], total, 0).(float64)
+				if d := sum - want; d > 1e-12*want || -d > 1e-12*want {
+					t.Errorf("%s adds up to %v, %s is %v", line, sum, total, want)
+				}
+				every := c.perBar || line == "Traces per bar" || line == "Failed traces per bar"
+				if every && (n != 3 || !timed) {
+					t.Errorf("%s: %d values (timed %v), want the 3 bars", line, n, timed)
+				}
+				if !every && (n != 1 || timed) {
+					t.Errorf("%s: %d values (timed %v), want one value for the whole range, with no time", line, n, timed)
+				}
+			}
+			noticed := false
+			for _, f := range r.Frames {
+				if f.Meta != nil {
+					for _, n := range f.Meta.Notices {
+						noticed = noticed || strings.Contains(n.Text, "per bar")
+					}
+				}
+			}
+			if noticed == c.perBar {
+				t.Errorf("a notice about the bars: %v, want %v", noticed, !c.perBar)
+			}
+		})
+	}
+}
+
+// The rules of the number tiles of the three dashboards (lit number + line, D-NEW): the tile stays dark (no colour
+// mode background), and a tile has a line only when its number is the sum of a field of bars that adds up to it
+// exactly (TestStatsBarsAddUp); every other number (a rate, a percentile, a ratio) has no line, since Grafana draws
+// the line from the field it reduces. A total that has such bars uses them.
+func TestDashboardTiles(t *testing.T) {
+	lines := map[string]string{"Traces": "Traces per bar", "Failed traces": "Failed traces per bar", "Tokens": "Tokens per bar", "Cost": "Cost per bar"}
+	allowed := map[string]bool{}
+	for _, l := range lines {
+		allowed["/^"+l+"$/"] = true
+	}
+	files, _ := filepath.Glob("../../src/dashboards/*.json")
+	if len(files) != 3 {
+		t.Fatalf("dashboards: %v", files)
+	}
+	tiles := 0
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d struct {
+			Panels []struct {
+				Title       string `json:"title"`
+				Type        string `json:"type"`
+				FieldConfig struct {
+					Defaults struct {
+						FieldMinMax bool `json:"fieldMinMax"`
+						Decimals    *int `json:"decimals"`
+						tileColours
+					} `json:"defaults"`
+					Overrides []struct {
+						Matcher struct {
+							Options string `json:"options"`
+						} `json:"matcher"`
+						Properties []struct {
+							ID    string          `json:"id"`
+							Value json.RawMessage `json:"value"`
+						} `json:"properties"`
+					} `json:"overrides"`
+				} `json:"fieldConfig"`
+				Options struct {
+					ColorMode     string `json:"colorMode"`
+					GraphMode     string `json:"graphMode"`
+					ReduceOptions struct {
+						Calcs  []string `json:"calcs"`
+						Fields string   `json:"fields"`
+					} `json:"reduceOptions"`
+				} `json:"options"`
+			} `json:"panels"`
+		}
+		if err := json.Unmarshal(raw, &d); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range d.Panels {
+			if p.Type != "stat" {
+				continue
+			}
+			tiles++
+			o, where := p.Options, fmt.Sprintf("%s, %q", filepath.Base(file), p.Title)
+			if o.ColorMode == "background" || o.ColorMode == "background_solid" {
+				t.Errorf("%s: colorMode %s (the tile stays dark: only the number and its line take the colour)", where, o.ColorMode)
+			}
+			sum := reflect.DeepEqual(o.ReduceOptions.Calcs, []string{"sum"})
+			if o.GraphMode != "none" && !(allowed[o.ReduceOptions.Fields] && sum) {
+				t.Errorf("%s: a line (graphMode %q) on %s %v: a line only on the sum of a field of bars", where, o.GraphMode, o.ReduceOptions.Fields, o.ReduceOptions.Calcs)
+			}
+			// Grafana scales a line to one min and max over every number of the
+			// query (StatPanel.tsx getValues, fieldOverrides.ts calculateRange)
+			// unless fieldMinMax is on: then 3 runs per bar next to 8k tokens
+			// is a flat line at the bottom.
+			if o.GraphMode != "none" && !p.FieldConfig.Defaults.FieldMinMax {
+				t.Errorf("%s: a line with no fieldMinMax: it is scaled to every number of the query and shows flat", where)
+			}
+			// The line's min and max are rounded to the field's decimals
+			// (Sparkline getYRange): with 2, bars of at most $0.0049 round to
+			// $0.00 and Grafana draws them on a 0 to 1 scale, flat.
+			if o.GraphMode != "none" && p.FieldConfig.Defaults.Decimals != nil {
+				t.Errorf("%s: a line with decimals %d: Grafana rounds the line's range to them and small bars draw flat", where, *p.FieldConfig.Defaults.Decimals)
+			}
+			// A missing value takes the first colour of the thresholds
+			// (displayProcessor.ts: scaleFunc(-Infinity)) unless a special
+			// null mapping gives one: "no runs" is not a change, it stays neutral.
+			if c := p.FieldConfig.Defaults.noValueColour(); c != "text" {
+				t.Errorf("%s: no value shows in %q, want text", where, c)
+			}
+			for _, ov := range p.FieldConfig.Overrides {
+				c := p.FieldConfig.Defaults.tileColours
+				for _, pr := range ov.Properties {
+					var err error
+					switch pr.ID {
+					case "thresholds":
+						err = json.Unmarshal(pr.Value, &c.Thresholds)
+					case "mappings":
+						err = json.Unmarshal(pr.Value, &c.Mappings)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				if got := c.noValueColour(); got != "text" {
+					t.Errorf("%s, field %s: no value shows in %q, want text", where, ov.Matcher.Options, got)
+				}
+			}
+			if allowed[o.ReduceOptions.Fields] && !sum {
+				t.Errorf("%s: %s reduced by %v: its number is the sum of the bars", where, o.ReduceOptions.Fields, o.ReduceOptions.Calcs)
+			}
+			for total, l := range lines {
+				if o.ReduceOptions.Fields == "/^"+total+"$/" {
+					t.Errorf("%s: shows %s with no line: use the sum of %q", where, total, l)
+				}
+			}
+		}
+	}
+	if tiles != 12 {
+		t.Errorf("%d number tiles, want 12 (6 Overview, 2 Cost, 4 On-call)", tiles)
+	}
+}
+
+// tileColours is what gives a stat tile's value its colour when it has none.
+type tileColours struct {
+	Thresholds struct {
+		Steps []struct {
+			Color string `json:"color"`
+		} `json:"steps"`
+	} `json:"thresholds"`
+	Mappings []struct {
+		Type    string `json:"type"`
+		Options struct {
+			Match  string `json:"match"`
+			Result struct {
+				Color string `json:"color"`
+			} `json:"result"`
+		} `json:"options"`
+	} `json:"mappings"`
+}
+
+func (c tileColours) noValueColour() string {
+	for _, m := range c.Mappings {
+		if m.Type == "special" && (m.Options.Match == "null" || m.Options.Match == "null+nan") && m.Options.Result.Color != "" {
+			return m.Options.Result.Color
+		}
+	}
+	if len(c.Thresholds.Steps) == 0 {
+		return "text"
+	}
+	return c.Thresholds.Steps[0].Color
 }

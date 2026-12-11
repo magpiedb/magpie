@@ -129,6 +129,10 @@ type Stats struct {
 		At     int64  `json:"at"`
 		Count  uint64 `json:"count"`
 		Failed uint64 `json:"failed"`
+		// The sums of the bar: not in magpie-server 0.1.0 (nil there).
+		InputTokens  *uint64 `json:"inputTokens"`
+		OutputTokens *uint64 `json:"outputTokens"`
+		CostNanos    *uint64 `json:"costNanos"`
 	} `json:"buckets"`
 }
 

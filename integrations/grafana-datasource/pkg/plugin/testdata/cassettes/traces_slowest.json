@@ -116,6 +116,6 @@
       }
     },
     "status": 200,
-    "answer": "{\"count\":24,\"scanned\":24,\"complete\":true,\"failed\":8,\"ended\":24,\"durationP50Ms\":3650,\"durationP95Ms\":6010,\"inputTokens\":6138,\"outputTokens\":2274,\"costNanos\":52524000,\"bucketMs\":10800000,\"from\":1796887000000,\"to\":1796898000000,\"buckets\":[{\"at\":1796882400000,\"count\":14,\"failed\":4},{\"at\":1796893200000,\"count\":10,\"failed\":4}]}"
+    "answer": "{\"count\":24,\"scanned\":24,\"complete\":true,\"failed\":8,\"ended\":24,\"durationP50Ms\":3650,\"durationP95Ms\":6010,\"inputTokens\":6138,\"outputTokens\":2274,\"costNanos\":52524000,\"bucketMs\":10800000,\"from\":1796887000000,\"to\":1796898000000,\"buckets\":[{\"at\":1796882400000,\"count\":14,\"failed\":4,\"inputTokens\":3089,\"outputTokens\":1109,\"costNanos\":25902000},{\"at\":1796893200000,\"count\":10,\"failed\":4,\"inputTokens\":3049,\"outputTokens\":1165,\"costNanos\":26622000}]}"
   }
 ]

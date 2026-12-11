@@ -146,7 +146,7 @@
         "w": 6,
         "h": 5
       },
-      "description": "The cost of the runs that started in the time range.",
+      "description": "The cost of the runs that started in the time range. The line: cost per bar.",
       "targets": [
         {
           "refId": "A",
@@ -165,15 +165,15 @@
       "options": {
         "reduceOptions": {
           "values": false,
-          "calcs": ["lastNotNull"],
-          "fields": "/^Cost$/"
+          "calcs": ["sum"],
+          "fields": "/^Cost per bar$/"
         },
         "orientation": "auto",
         "textMode": "value",
         "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true,
+        "graphMode": "area",
+        "justifyMode": "center",
+        "wideLayout": false,
         "showPercentChange": false,
         "text": {
           "valueSize": 56
@@ -189,19 +189,20 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "text",
                 "value": null
               }
             ]
           },
-          "decimals": 2
+          "fieldMinMax": true,
+          "min": 0
         },
         "overrides": []
       }
     },
     {
       "id": 2,
-      "title": "Per run, per 1k tokens, vs yesterday",
+      "title": "Unit cost, vs yesterday",
       "type": "stat",
       "datasource": {
         "type": "magpiedb-magpie-datasource",
@@ -311,6 +312,22 @@
               {
                 "id": "noValue",
                 "value": "no runs"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null+nan",
+                      "result": {
+                        "text": "no runs",
+                        "color": "text",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
               },
               {
                 "id": "thresholds",

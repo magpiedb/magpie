@@ -519,6 +519,10 @@ def panel_query(t):
     return q
 
 
+# The fields of bars that a tile sums and draws as its line, and the number each adds up to (TestDashboardTiles).
+LINES = {"Traces per bar": "Traces", "Failed traces per bar": "Failed traces", "Tokens per bar": "Tokens", "Cost per bar": "Cost"}
+
+
 def judge(panel, ref, frames, frm, to):
     """(ok, detail) of the frames of one panel query against the sent traces; None when the panel has no rule here."""
     title, kind = panel["title"], panel["type"]
@@ -533,7 +537,14 @@ def judge(panel, ref, frames, frm, to):
         if title.startswith("Per run"):
             # No traces a day before the sent ones in this store: the earlier range cost nothing, so no change.
             ok = ok and same(one("Cost of the earlier range"), 0) and one("Cost change") is None
-        return ok, f"{len(trs)} runs: got {got}, want {want}"
+        # A tile with a line shows the sum of a field of bars (lit tiles, D-NEW): each such field adds up to the sent
+        # number, and the server of this checkout gives them per bar (more than one value: a line).
+        bars = {}
+        for fr in frames[1:]:
+            bars.update(by_display(fr))
+        sums = {line: sum(v or 0 for v in bars.get(line, [])) for line in LINES}
+        ok = ok and all(len(bars.get(line, [])) > 1 and same(sums[line], want[total]) for line, total in LINES.items())
+        return ok, f"{len(trs)} runs: got {got}, bars {sums} of {len(bars.get('Tokens per bar', []))}, want {want}"
     if kind == "timeseries" and title in ("Error rate", "Error rate, with the alert line"):
         bars = by_display(frames[1]) if len(frames) > 1 else {}
         c, f, r = bars.get("Traces per bar", []), bars.get("Failed traces per bar", []), bars.get("Error rate per bar", [])
