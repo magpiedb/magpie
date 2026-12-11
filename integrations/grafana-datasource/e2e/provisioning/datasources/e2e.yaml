@@ -1,0 +1,25 @@
+# More data sources for the end-to-end checks (e2e/run.sh): the "Save & test" messages and a tenant.
+apiVersion: 1
+
+datasources:
+  - name: E2E wrong key
+    type: magpiedb-magpie-datasource
+    uid: magpie-wrong-key
+    url: ${MAGPIE_URL}
+    secureJsonData:
+      apiKey: mgp_this_key_is_not_in_the_key_file
+  - name: E2E no key
+    type: magpiedb-magpie-datasource
+    uid: magpie-no-key
+    url: ${MAGPIE_URL}
+  - name: E2E not magpie
+    type: magpiedb-magpie-datasource
+    uid: magpie-not-magpie
+    # Grafana's own HTTP port answers, but it is not magpie-server.
+    url: http://127.0.0.1:3000
+  - name: E2E tenant acme
+    type: magpiedb-magpie-datasource
+    uid: magpie-acme
+    url: ${MAGPIE_TENANTS_URL}
+    jsonData:
+      tenant: acme
