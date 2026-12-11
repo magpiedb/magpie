@@ -139,6 +139,50 @@ async fn the_numbers_are_those_of_the_matching_traces() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// Every read trace is in exactly one bar, so the bars add up to the totals: traces, failed, tokens and cost. For
+/// windows that start and end on a trace start and next to one, for 2 to 200 bars, and over the cap (the bars are of
+/// the read traces, as every number). A Grafana tile sums the bars and draws them as its line (D-NEW: lit tiles).
+#[tokio::test]
+async fn the_bars_add_up_to_the_totals() {
+    let dir = temp("sums");
+    let store = store(&dir);
+    let app = Server::new(store.clone(), 1 << 20).http();
+    let sums = |v: &Value| -> [u64; 5] {
+        let b = v["buckets"].as_array().unwrap();
+        let s = |k: &str| b.iter().map(|x| x[k].as_u64().unwrap_or_else(|| panic!("a bucket with no {k}: {x}"))).sum::<u64>();
+        [s("count"), s("failed"), s("inputTokens"), s("outputTokens"), s("costNanos")]
+    };
+    // Trace i starts at T0 + 7i minutes.
+    let start = |i: i64| T0 + i * 7 * MIN;
+    for from in [start(1) - 1, start(1), start(1) + 1] {
+        for to in [start(30) - 1, start(30), start(30) + 1] {
+            for bars in [2u32, 7, 48, 200] {
+                let body = json!({"query": {"filter": {"from": from, "to": to}}, "bars": bars});
+                let (status, v) = post(&app, "/v1/traces/stats", &body.to_string(), None).await;
+                assert_eq!(status, StatusCode::OK, "{v}");
+                let q: TraceQuery = serde_json::from_value(body["query"].clone()).unwrap();
+                let (n, failed, _, _, input, output, cost, _) = expected(&store, &q);
+                assert_eq!(n, (0..40).filter(|&i| start(i) >= from && start(i) < to).count() as u64, "the window is [from, to)");
+                assert_eq!((v["scanned"].as_u64(), v["complete"].as_bool()), (Some(n), Some(true)));
+                assert_eq!(sums(&v), [n, failed, input, output, cost], "from {from} to {to}, {bars} bars: {v}");
+            }
+        }
+    }
+    // Over the cap the numbers are of the newest read traces, and so are the bars: a window, and no window.
+    let window: TraceQuery = serde_json::from_value(json!({"filter": {"from": T0, "to": start(40)}})).unwrap();
+    for q in [&window, &TraceQuery::default()] {
+        for max in [1, 15, 39] {
+            let s = stats::compute_with(&store, q, 48, 0, max).unwrap();
+            assert_eq!((s.scanned, s.complete), (max as u64, false));
+            let v = serde_json::to_value(&s).unwrap();
+            assert_eq!(sums(&v), [s.scanned, s.failed, s.input_tokens, s.output_tokens, s.cost_nanos], "cap {max}: {v}");
+        }
+    }
+    drop(app);
+    Arc::try_unwrap(store).ok().unwrap().close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// More matching traces than the cap: the numbers are of the newest ones, and the answer says so.
 #[test]
 fn over_the_cap_the_newest_traces_count() {

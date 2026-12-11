@@ -7029,7 +7029,10 @@
         "required": [
           "at",
           "count",
-          "failed"
+          "failed",
+          "inputTokens",
+          "outputTokens",
+          "costNanos"
         ],
         "properties": {
           "at": {
@@ -7039,11 +7042,28 @@
           },
           "count": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Traces that start in the bucket."
           },
           "failed": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Of these, the traces with a failed span."
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The input tokens of these traces (not in 0.1.0)."
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The output tokens of these traces (not in 0.1.0)."
+          },
+          "costNanos": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The cost of these traces, in billionths of a dollar (not in 0.1.0)."
           }
         }
       },

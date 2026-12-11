@@ -1,6 +1,6 @@
 //! `POST /v1/traces/stats`: the numbers of the viewer's summary strip (D-ui-4). For the traces of a trace query:
-//! how many failed, the typical and the slow duration, the tokens and the cost, and the count of traces (and of
-//! failed ones) per time bucket; and how many match, when all of them were read. Read-only, and made from
+//! how many failed, the typical and the slow duration, the tokens and the cost, and per time bucket the count of
+//! traces (and of failed ones), their tokens and their cost; and how many match, when all of them were read. Read-only, and made from
 //! `Store::find_traces` alone: the engine has no sum per trace, so this reads the summaries of the newest matching
 //! traces, at most `MAX_TRACES`.
 //!
@@ -61,7 +61,10 @@ pub struct Stats {
     pub output_tokens: u64,
     pub cost_nanos: u64,
     /// The chart: buckets of trace start times, `bucket_ms` wide, aligned to the Unix epoch, from the bucket of
-    /// `from` to the bucket of `to - 1`, every bucket (zeros too), oldest first, at most the bars asked for. `from`
+    /// `from` to the bucket of `to - 1`, every bucket (zeros too), oldest first, at most the bars asked for. A read
+    /// trace that starts in `[from, to)` is in exactly one bucket, so with a `to` in the query (or no `from`) the
+    /// buckets add up to `scanned`, `failed`, the tokens and the cost (the Grafana tiles sum them and draw them as
+    /// their line); with a `from` and no `to`, a trace that starts after now is in none. `from`
     /// is the query's `filter.from`, else the oldest read trace; `to` the query's `filter.to`, else now when
     /// `filter.from` is set, else just after the newest read trace. No window (no trace and no `from`): no buckets.
     pub bucket_ms: Option<i64>,
@@ -71,11 +74,25 @@ pub struct Stats {
 }
 
 #[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Bucket {
     /// The start of the bucket, ms.
     pub at: i64,
     pub count: u64,
     pub failed: u64,
+    /// The sums of the traces of the bucket (saturating), as the sums of the whole answer.
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_nanos: u64,
+}
+
+/// What a bucket needs of a read trace.
+struct Read {
+    at: i64,
+    failed: bool,
+    input: u64,
+    output: u64,
+    cost: u64,
 }
 
 /// What the reading cost the engine, for the tests: the calls of `find_traces`, and the sum of their `count` (the
@@ -164,8 +181,8 @@ pub fn compute_with(store: &Store, query: &TraceQuery, bars: u32, now: i64, max:
 
 pub fn compute_counted(store: &Store, query: &TraceQuery, bars: u32, now: i64, max: usize) -> Result<(Stats, Work), Error> {
     let mut work = Work::default();
-    // (start, failed) of every read trace, and the durations of the ended ones.
-    let mut starts: Vec<(i64, bool)> = Vec::new();
+    // Every read trace (start, failed, tokens, cost), and the durations of the ended ones.
+    let mut starts: Vec<Read> = Vec::new();
     let mut durations: Vec<u64> = Vec::new();
     let (mut failed, mut input, mut output, mut cost) = (0u64, 0u64, 0u64, 0u64);
     // No trace starts before the oldest trace of the store: one summary of a column, no condition, no join.
@@ -222,7 +239,7 @@ pub fn compute_counted(store: &Store, query: &TraceQuery, bars: u32, now: i64, m
                     if let Some(end) = t.ended_at {
                         durations.push(end.saturating_sub(t.started_at).max(0) as u64);
                     }
-                    starts.push((t.started_at, bad));
+                    starts.push(Read { at: t.started_at, failed: bad, input: t.input_tokens, output: t.output_tokens, cost: t.cost_nanos });
                 }
                 match page.next_cursor {
                     Some(c) if !page.traces.is_empty() => q.cursor = Some(c),
@@ -244,20 +261,25 @@ pub fn compute_counted(store: &Store, query: &TraceQuery, bars: u32, now: i64, m
     durations.sort_unstable();
     let scanned = starts.len() as u64;
 
-    let from = lo.or_else(|| starts.iter().map(|s| s.0).min());
-    let to = hi.or_else(|| if lo.is_some() { Some(now) } else { starts.iter().map(|s| s.0.saturating_add(1)).max() });
+    let from = lo.or_else(|| starts.iter().map(|s| s.at).min());
+    let to = hi.or_else(|| if lo.is_some() { Some(now) } else { starts.iter().map(|s| s.at.saturating_add(1)).max() });
     let (mut bucket_ms, mut buckets) = (None, Vec::new());
     if let (Some(f), Some(t)) = (from, to) {
         if t > f {
             let w = bucket_width(f, t, bars.max(1) as i64);
             let (first, n) = aligned(f, t, w);
-            buckets = (0..n).map(|i| Bucket { at: first.saturating_add(i.saturating_mul(w)), count: 0, failed: 0 }).collect();
+            buckets = (0..n)
+                .map(|i| Bucket { at: first.saturating_add(i.saturating_mul(w)), count: 0, failed: 0, input_tokens: 0, output_tokens: 0, cost_nanos: 0 })
+                .collect();
             let end = first as i128 + n as i128 * w as i128;
-            for &(at, bad) in &starts {
-                if at >= first && (at as i128) < end {
-                    let b = &mut buckets[((at - first) / w) as usize];
+            for r in &starts {
+                if r.at >= first && (r.at as i128) < end {
+                    let b = &mut buckets[((r.at - first) / w) as usize];
                     b.count += 1;
-                    b.failed += bad as u64;
+                    b.failed += r.failed as u64;
+                    b.input_tokens = b.input_tokens.saturating_add(r.input);
+                    b.output_tokens = b.output_tokens.saturating_add(r.output);
+                    b.cost_nanos = b.cost_nanos.saturating_add(r.cost);
                 }
             }
             bucket_ms = Some(w);
