@@ -48,6 +48,7 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/storage", get(storage))
         .route("/v1/mask", get(mask_counts))
         .route("/v1/version", get(version))
+        .route(crate::openapi::PATH, get(crate::openapi::serve))
 }
 
 pub(crate) struct ApiError(pub(crate) StatusCode, pub(crate) String);

@@ -59,6 +59,10 @@ serde_json = { workspace = true, features = ["raw_value"] }
 magpie-s3-fault = { path = "../s3-fault" }
 # A test folder with a random name, removed when the test ends (docs/agents/lessons.md). In Cargo.lock for tantivy.
 tempfile = "3"
+# The OpenAPI drift tests (`tests/openapi.rs`): requests and answers checked against the schemas of
+# `openapi.json` (JSON Schema 2020-12, the dialect of OpenAPI 3.1). No default features: no HTTP or file lookups of
+# a `$ref`, no TLS crate.
+jsonschema = { version = "0.65", default-features = false }
 
 # The S3 tests start a MinIO and servers as processes, one test after another, and say SKIPPED when there is no
 # MinIO binary: they have their own `main`.

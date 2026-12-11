@@ -1,0 +1,6549 @@
+{
+  "openapi": "3.1.2",
+  "info": {
+    "title": "magpie-server HTTP API",
+    "version": "0.1.0",
+    "summary": "Store and query the traces of AI agents: OTLP in, a JSON query API out.",
+    "description": "The HTTP API of `magpie-server`, for a program or a dashboard of your own. Times are Unix milliseconds (`startedAt`), with an ISO text next to them (`startedAtIso`). Cost is in nano-dollars (`costNanos`, 1e-9 US dollars), with US dollars next to it (`costUsd`, left out when 0). Lists come in pages: give `nextCursor` back as `cursor`. Errors are `{\"error\": \"...\"}`. Request bodies refuse unknown fields; answers may get new fields in a later version.\n\nAuth: a server started with `--auth keys` needs `Authorization: Bearer <key>` on every route but `/healthz` and the viewer. A key has the right `read`, `write` or both, and one tenant. A server with no keys needs none.\n\nThis file is checked against the code by tests (`crates/server/src/openapi.rs`, `crates/server/tests/openapi.rs`).",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    }
+  },
+  "externalDocs": {
+    "description": "The server's README: every route, flag and limit.",
+    "url": "https://github.com/magpiedb/magpie/blob/main/crates/server/README.md"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:4318",
+      "description": "The default address of a server on this computer."
+    }
+  ],
+  "security": [
+    {
+      "apiKey": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Traces",
+      "description": "Lists of traces, one trace, its spans."
+    },
+    {
+      "name": "Spans",
+      "description": "Search and count spans."
+    },
+    {
+      "name": "Sums",
+      "description": "Counts, sums and percentiles per group."
+    },
+    {
+      "name": "Sessions",
+      "description": "Sessions of a user or a chat."
+    },
+    {
+      "name": "Scores",
+      "description": "Write and read scores."
+    },
+    {
+      "name": "Export",
+      "description": "Every span or score as JSON lines."
+    },
+    {
+      "name": "Deletes",
+      "description": "Deletes for privacy."
+    },
+    {
+      "name": "Server",
+      "description": "Health, version, store, this document."
+    },
+    {
+      "name": "OTLP",
+      "description": "Traces in, from OpenTelemetry."
+    },
+    {
+      "name": "MCP",
+      "description": "Tools for AI agents."
+    },
+    {
+      "name": "Viewer",
+      "description": "The built-in web viewer."
+    }
+  ],
+  "paths": {
+    "/v1/traces": {
+      "post": {
+        "tags": [
+          "OTLP"
+        ],
+        "operationId": "otlpTraces",
+        "summary": "Send traces (OTLP/HTTP)",
+        "description": "OTLP/HTTP traces (protobuf or JSON, gzip or not), as an OpenTelemetry exporter sends them. A batch sent again replaces the spans with the same ids. `GET /v1/traces` does not list traces: it answers 405 with a hint (list traces with `POST /v1/traces/find`).",
+        "x-magpie-right": "write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "name": "Content-Encoding",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "gzip",
+                "identity"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-protobuf": {
+              "schema": {
+                "description": "The OTLP export request in protobuf."
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtlpJsonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Taken. A refused part is in `partialSuccess`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtlpTracesAnswer"
+                }
+              },
+              "application/x-protobuf": {
+                "schema": {
+                  "description": "The OTLP export response in protobuf."
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "403": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "405": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "408": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "413": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "415": {
+            "$ref": "#/components/responses/OtlpUnsupported"
+          },
+          "429": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "500": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OtlpError"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "basicKey": []
+          }
+        ]
+      }
+    },
+    "/api/public/otel/v1/traces": {
+      "post": {
+        "tags": [
+          "OTLP"
+        ],
+        "operationId": "otlpTracesLangfusePath",
+        "summary": "Send traces on the Langfuse SDK's path",
+        "description": "The same as `POST /v1/traces`, on the path where the Langfuse SDK sends its OTLP spans.",
+        "x-magpie-right": "write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "name": "Content-Encoding",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "gzip",
+                "identity"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-protobuf": {
+              "schema": {
+                "description": "The OTLP export request in protobuf."
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtlpJsonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Taken. A refused part is in `partialSuccess`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtlpTracesAnswer"
+                }
+              },
+              "application/x-protobuf": {
+                "schema": {
+                  "description": "The OTLP export response in protobuf."
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "403": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "405": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "408": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "413": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "415": {
+            "$ref": "#/components/responses/OtlpUnsupported"
+          },
+          "429": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "500": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OtlpError"
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "basicKey": []
+          }
+        ]
+      }
+    },
+    "/v1/metrics": {
+      "post": {
+        "tags": [
+          "OTLP"
+        ],
+        "operationId": "otlpMetrics",
+        "summary": "OTLP metrics (not stored)",
+        "description": "Magpie stores traces only: every data point is answered as rejected (`partialSuccess`), never stored.",
+        "x-magpie-right": "write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "name": "Content-Encoding",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "gzip",
+                "identity"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-protobuf": {
+              "schema": {
+                "description": "The OTLP export request in protobuf."
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtlpJsonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Taken. A refused part is in `partialSuccess`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtlpMetricsAnswer"
+                }
+              },
+              "application/x-protobuf": {
+                "schema": {
+                  "description": "The OTLP export response in protobuf."
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "403": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "405": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "408": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "413": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "415": {
+            "$ref": "#/components/responses/OtlpUnsupported"
+          },
+          "429": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "500": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OtlpError"
+          }
+        }
+      }
+    },
+    "/v1/logs": {
+      "post": {
+        "tags": [
+          "OTLP"
+        ],
+        "operationId": "otlpLogs",
+        "summary": "OTLP logs (GenAI events stored)",
+        "description": "The `gen_ai.*` events of a span are stored as one span, `gen_ai.evaluation.result` as a score; every other log record is answered as rejected.",
+        "x-magpie-right": "write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "name": "Content-Encoding",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "gzip",
+                "identity"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-protobuf": {
+              "schema": {
+                "description": "The OTLP export request in protobuf."
+              }
+            },
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtlpJsonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Taken. A refused part is in `partialSuccess`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtlpLogsAnswer"
+                }
+              },
+              "application/x-protobuf": {
+                "schema": {
+                  "description": "The OTLP export response in protobuf."
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "401": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "403": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "405": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "408": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "413": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "415": {
+            "$ref": "#/components/responses/OtlpUnsupported"
+          },
+          "429": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "500": {
+            "$ref": "#/components/responses/OtlpError"
+          },
+          "503": {
+            "$ref": "#/components/responses/OtlpError"
+          }
+        }
+      }
+    },
+    "/v1/search": {
+      "post": {
+        "tags": [
+          "Spans"
+        ],
+        "operationId": "searchSpans",
+        "summary": "Find spans",
+        "description": "Spans that match a filter, one page, newest first (or oldest). Ids come back, and previews when asked.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              },
+              "example": {
+                "q": "refund model:gpt-4o",
+                "from": "1h",
+                "limit": 20
+              }
+            }
+          },
+          "description": "JSON. An empty body is `{}`. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "A page of spans.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpanList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/count": {
+      "post": {
+        "tags": [
+          "Spans"
+        ],
+        "operationId": "countSpans",
+        "summary": "Count spans",
+        "description": "The number of spans that match a filter.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CountRequest"
+              },
+              "example": {
+                "q": "refund is:error",
+                "from": "24h"
+              }
+            }
+          },
+          "description": "JSON. An empty body is `{}`. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "The count.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CountAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/traces/find": {
+      "post": {
+        "tags": [
+          "Traces"
+        ],
+        "operationId": "findTraces",
+        "summary": "Find traces",
+        "description": "Traces that match, one page, with a summary each (tokens, cost, errors, time). The main list of a dashboard.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindTracesRequest"
+              },
+              "example": {
+                "q": "refund is:error",
+                "from": "24h",
+                "limit": 20
+              }
+            }
+          },
+          "description": "JSON. An empty body is `{}`. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "A page of traces.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/traces/stats": {
+      "post": {
+        "tags": [
+          "Traces"
+        ],
+        "operationId": "traceStats",
+        "summary": "Summary numbers of a trace query",
+        "description": "How many failed, the median and p95 duration, tokens, cost, and a time chart of the traces of a trace query (the newest 100,000 at most).",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatsRequest"
+              },
+              "example": {
+                "query": {
+                  "filter": {
+                    "from": "24h"
+                  }
+                }
+              }
+            }
+          },
+          "description": "JSON. An empty body is `{}`. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "The numbers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stats"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/aggregate": {
+      "post": {
+        "tags": [
+          "Sums"
+        ],
+        "operationId": "aggregateSpans",
+        "summary": "Sums per group",
+        "description": "Counts, sums and percentiles of the spans that match, per group (a field, an attribute, a time bucket).",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AggregateRequest"
+              },
+              "example": {
+                "q": "kind:model_generation",
+                "from": "7d",
+                "groupBy": {
+                  "field": "model"
+                },
+                "metrics": [
+                  "costNanos"
+                ]
+              }
+            }
+          },
+          "description": "JSON. An empty body is `{}`. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "One row per group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/traces/{traceId}": {
+      "get": {
+        "tags": [
+          "Traces"
+        ],
+        "operationId": "getTrace",
+        "summary": "Get a trace",
+        "description": "Every span of a trace, with its text.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The spans of the trace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpansAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/traces/{traceId}/scores": {
+      "get": {
+        "tags": [
+          "Scores"
+        ],
+        "operationId": "getTraceScores",
+        "summary": "Scores of a trace",
+        "description": "The scores on a trace and on its spans.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The scores.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoresAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/traces/{traceId}/spans": {
+      "get": {
+        "tags": [
+          "Traces"
+        ],
+        "operationId": "listTraceSpans",
+        "summary": "The spans of a trace, without text",
+        "description": "A light page of the spans of a trace: enough to draw the tree and the timeline of a big trace. Read the text of one span with `GET /v1/traces/{traceId}/spans/{spanId}`.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/Tenant"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`nextCursor` of the page before. It needs no escaping."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of spans.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceSpanList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/traces/{traceId}/spans/{spanId}": {
+      "get": {
+        "tags": [
+          "Traces"
+        ],
+        "operationId": "getSpan",
+        "summary": "Get a span",
+        "description": "One span with its text.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TraceId"
+          },
+          {
+            "$ref": "#/components/parameters/SpanId"
+          },
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The span.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadableSpan"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/export": {
+      "post": {
+        "tags": [
+          "Export"
+        ],
+        "operationId": "exportSpans",
+        "summary": "Export spans",
+        "description": "Every span that matches, as JSON lines (`application/x-ndjson`, one `Span` per line), sent while it is made. An error after the first line ends the connection without the end of the body.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportRequest"
+              }
+            }
+          },
+          "description": "JSON. An empty body is `{}`. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON lines: one `Span` per line.",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string",
+                  "description": "JSON lines: one JSON object per line."
+                },
+                "x-magpie-item-schema": {
+                  "$ref": "#/components/schemas/Span"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/export/scores": {
+      "post": {
+        "tags": [
+          "Export"
+        ],
+        "operationId": "exportScores",
+        "summary": "Export scores",
+        "description": "Every score in the time range, as JSON lines (one `Score` per line).",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScoreExportRequest"
+              }
+            }
+          },
+          "description": "JSON. An empty body is `{}`. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON lines: one `Score` per line.",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string",
+                  "description": "JSON lines: one JSON object per line."
+                },
+                "x-magpie-item-schema": {
+                  "$ref": "#/components/schemas/Score"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/scores": {
+      "post": {
+        "tags": [
+          "Scores"
+        ],
+        "operationId": "writeScores",
+        "summary": "Write scores",
+        "description": "Writes scores (an eval result, feedback). A write: `Content-Type: application/json` is required.",
+        "x-magpie-right": "write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScoresRequest"
+              },
+              "example": {
+                "scores": [
+                  {
+                    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+                    "name": "quality",
+                    "value": 0.9,
+                    "source": "llm-judge"
+                  }
+                ]
+              }
+            }
+          },
+          "description": "JSON. An empty body is `{}`. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "How many were written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrittenAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/scores/aggregate": {
+      "post": {
+        "tags": [
+          "Scores"
+        ],
+        "operationId": "aggregateScores",
+        "summary": "Sums of scores",
+        "description": "Count, average, percentiles and labels of the scores with one name, per group.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScoreAggregateRequest"
+              },
+              "example": {
+                "score": {
+                  "name": "quality",
+                  "from": "7d"
+                },
+                "groupBy": "all"
+              }
+            }
+          },
+          "description": "JSON. An empty body is `{}`. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "One row per group.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoreAggregateAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/sessions/find": {
+      "post": {
+        "tags": [
+          "Sessions"
+        ],
+        "operationId": "findSessions",
+        "summary": "Find sessions",
+        "description": "Sessions that match, one page, with a summary each.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindSessionsRequest"
+              },
+              "example": {
+                "userId": "ana",
+                "from": "7d",
+                "limit": 20
+              }
+            }
+          },
+          "description": "JSON. An empty body is `{}`. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "A page of sessions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{sessionId}": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "operationId": "getSession",
+        "summary": "Get a session",
+        "description": "A session and all its traces, oldest first.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionTraces"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/sessions/{sessionId}/scores": {
+      "get": {
+        "tags": [
+          "Scores"
+        ],
+        "operationId": "getSessionScores",
+        "summary": "Scores of a session",
+        "description": "The scores on the session itself (not on its traces).",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SessionId"
+          },
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The scores.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScoresAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/traces/delete": {
+      "post": {
+        "tags": [
+          "Deletes"
+        ],
+        "operationId": "deleteTraces",
+        "summary": "Delete traces",
+        "description": "Deletes whole traces for privacy. The answer comes after the commit. A write: `Content-Type: application/json` is required. This body is read strictly: times in milliseconds, texts as `Text` objects, no `q`.",
+        "x-magpie-right": "write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteRequest"
+              }
+            }
+          },
+          "description": "JSON. An empty body is `{}`. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "What was deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/purge": {
+      "post": {
+        "tags": [
+          "Deletes"
+        ],
+        "operationId": "purgeDeleted",
+        "summary": "Purge deleted data",
+        "description": "Takes the bytes of deleted data off the disk. Answers when it is done (minutes on a large store). Send `Content-Type: application/json`; the body is not read.",
+        "x-magpie-right": "write",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurgeRequest"
+              }
+            }
+          },
+          "description": "Not read: send `Content-Type: application/json` with an empty body."
+        },
+        "responses": {
+          "200": {
+            "description": "What the purge did.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/storage": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "operationId": "getStorage",
+        "summary": "Store size and place",
+        "description": "Where the store is (local disk, a bucket) and its size: spans, traces, bytes on disk.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The store.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Storage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/mask": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "operationId": "getMaskCounts",
+        "summary": "Mask counts",
+        "description": "What the mask policy replaced since the store opened: counts per rule, never a value.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaskCounts"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/v1/version": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "operationId": "getVersion",
+        "summary": "Server version",
+        "description": "The build of the server, as `magpie-server --version` prints it. No store is opened.",
+        "x-magpie-right": "read",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The build.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Version"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/v1/openapi.json": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "operationId": "getOpenApi",
+        "summary": "This OpenAPI document",
+        "description": "This document (OpenAPI 3.1), the same for every server of this version. With API keys it needs a key with the `read` right, as `/v1/version`. The file is also in the repository: `crates/server/openapi.json`.",
+        "x-magpie-right": "read",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The OpenAPI document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "description": "An OpenAPI 3.1 document."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "operationId": "health",
+        "summary": "Health",
+        "security": [],
+        "description": "Public: no key, no data. 200 `ok` while the server takes writes (or is read-only by its settings); 503 when the disk is nearly full or the store cannot write.",
+        "responses": {
+          "200": {
+            "description": "`ok`",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A host name this server does not answer to (`HOST_NOT_ALLOWED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Writes are refused: the disk is nearly full, or the store cannot write.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "operationId": "metrics",
+        "summary": "Prometheus metrics",
+        "description": "Prometheus text. With API keys it needs a key with the `read` right (its own check, not the route table); with tenants it is not served on this port (403): use `--metrics-addr`. No tenant id, key or span text is in it.",
+        "responses": {
+          "200": {
+            "description": "Prometheus text format 0.0.4.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/mcp": {
+      "post": {
+        "tags": [
+          "MCP"
+        ],
+        "operationId": "mcp",
+        "summary": "MCP (Model Context Protocol)",
+        "x-magpie-right": "read",
+        "description": "Read-only tools over the query API for AI agents: one JSON-RPC 2.0 message per POST (Streamable HTTP, no session). Not a REST route: see the README of the server, section MCP. Off with `--no-mcp`.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "A JSON-RPC 2.0 message."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A JSON-RPC 2.0 answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A notification was taken."
+          },
+          "400": {
+            "description": "Not a JSON-RPC message.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB, or a list is too long.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`Content-Type: application/json` is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/": {
+      "get": {
+        "tags": [
+          "Viewer"
+        ],
+        "operationId": "viewer",
+        "summary": "The web viewer",
+        "security": [],
+        "description": "The page of the read-only web viewer (its scripts and styles are under `/ui/`). Public: it holds no data; it calls the API with the user's key. Off with `--no-ui`.",
+        "responses": {
+          "200": {
+            "description": "The page.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "apiKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "An API key of the server (`magpie-server keygen`), only when the server runs with `--auth keys`. A browser app must hold only a key with the `read` right."
+      },
+      "basicKey": {
+        "type": "http",
+        "scheme": "basic",
+        "description": "Only on the OTLP trace routes: the key as the password of Basic auth (the user name is not read), for the Langfuse SDK."
+      }
+    },
+    "parameters": {
+      "Tenant": {
+        "name": "x-magpie-tenant",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string"
+        },
+        "description": "The tenant. With API keys, leave it out (the key decides) or name the key's tenant. With `--auth trusted-header`, required. A server with one store refuses it."
+      },
+      "TraceId": {
+        "name": "traceId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "SpanId": {
+        "name": "spanId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "SessionId": {
+        "name": "sessionId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "The request is not right: the body (the message says what to write instead), a parameter, the tenant header.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "With API keys: no key, an unknown key or an expired key.",
+        "headers": {
+          "WWW-Authenticate": {
+            "schema": {
+              "type": "string",
+              "const": "Bearer"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The key has no right for this route, or `x-magpie-tenant` is not the key's tenant; or the request came from a page of another site (`CROSS_SITE`), or to a host name this server does not answer to (`HOST_NOT_ALLOWED`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "No such trace, span or session.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RequestTimeout": {
+        "description": "The body did not arrive within `--body-timeout`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "PayloadTooLarge": {
+        "description": "The body is larger than `--max-body-bytes`, or a list is longer than `--max-list-items`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "UnsupportedMediaType": {
+        "description": "A write needs `Content-Type: application/json`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "TooManyRequests": {
+        "description": "Too many writes at once: send it again later (`Retry-After`).",
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "The store failed to answer.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "The store cannot take the request now (too many open stores or threads, a full disk, a writer that restarts): send it again later (`Retry-After`).",
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "MethodNotAllowed": {
+        "description": "This server is read-only (it reads its store from a bucket): send writes to the writer.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "OtlpUnsupported": {
+        "description": "A content type that is not OTLP (`text/plain`: the server cannot know the request's encoding), or a `Content-Encoding` other than gzip (`google.rpc.Status` in the request's encoding).",
+        "content": {
+          "text/plain": {
+            "schema": {
+              "type": "string"
+            }
+          },
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/OtlpStatus"
+            }
+          },
+          "application/x-protobuf": {
+            "schema": {
+              "description": "`google.rpc.Status` in protobuf."
+            }
+          }
+        }
+      },
+      "OtlpError": {
+        "description": "An OTLP error: `google.rpc.Status`, in the request's encoding. 429 and 503 have `Retry-After`: send it again.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/OtlpStatus"
+            }
+          },
+          "application/x-protobuf": {
+            "schema": {
+              "description": "`google.rpc.Status` in protobuf."
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "description": "The body of every error of the query API.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "What went wrong, in plain words. It never quotes the request."
+          }
+        }
+      },
+      "OtlpStatus": {
+        "type": "object",
+        "description": "The JSON body of an error of an OTLP route (`google.rpc.Status`). A protobuf request gets the same in protobuf.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "description": "A gRPC status code: 3 INVALID_ARGUMENT, 8 RESOURCE_EXHAUSTED, 13 INTERNAL, 14 UNAVAILABLE (send again later)."
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "Text": {
+        "description": "A text condition: exactly one of `words` (every word, anywhere in input or output), `phrase` (the words next to each other), `contains` (a part of a word, like SQL `LIKE '%...%'`) or `prefix` (the last word may be the start of a longer word).",
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "words"
+            ],
+            "properties": {
+              "words": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "phrase"
+            ],
+            "properties": {
+              "phrase": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "contains"
+            ],
+            "properties": {
+              "contains": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "prefix"
+            ],
+            "properties": {
+              "prefix": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "TextQuery": {
+        "description": "A text condition: a `Text` object, or a plain string, which is short for `{\"words\": \"...\"}`.",
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "Short for `{\"words\": \"...\"}`."
+          },
+          {
+            "$ref": "#/components/schemas/Text"
+          }
+        ]
+      },
+      "Time": {
+        "type": [
+          "integer",
+          "string"
+        ],
+        "description": "A time. A number is Unix time in milliseconds. A string is one of: `now`; a time back from now (`30s`, `15m`, `1h`, `7d`, `2w`, also `1h ago`, `now-1h`); a day or a day and time in UTC or with an offset (`2026-12-10`, `2026-12-10T09:30:00Z`, `2026-12-10T15:00:00+05:30`); or milliseconds as a string.",
+        "examples": [
+          1796895000000,
+          "24h",
+          "2026-12-10T09:30:00Z"
+        ]
+      },
+      "AttributeValue": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
+      "Attributes": {
+        "description": "Exact match on attribute values: `{\"user.plan\": \"pro\"}` or `[[\"user.plan\", \"pro\"]]`. A path `user.plan` matches `{\"user\": {\"plan\": \"pro\"}}` and the flat key `user.plan`.",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AttributeValue"
+            }
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/AttributeValue"
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        ]
+      },
+      "Filter": {
+        "type": "object",
+        "description": "Conditions on one span. All set conditions must hold; `{}` matches every span. `and`, `or` and `not` hold filters of the same shape. `from` is inclusive, `to` exclusive (span start).",
+        "properties": {
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorText": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The span has this tag."
+          },
+          "hasError": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Failed spans (`status` is `error` or `error` is set), or spans that did not fail."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rootOnly": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only spans with no parent."
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attributes"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "and": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "or": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "StrictFilter": {
+        "type": "object",
+        "description": "Conditions on one span. All set conditions must hold; `{}` matches every span. `and`, `or` and `not` hold filters of the same shape. `from` is inclusive, `to` exclusive (span start). The strict form of a delete: times are milliseconds and texts are `Text` objects.",
+        "properties": {
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Text"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorText": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Text"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The span has this tag."
+          },
+          "hasError": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Failed spans (`status` is `error` or `error` is set), or spans that did not fail."
+          },
+          "from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "rootOnly": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only spans with no parent."
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attributes"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "and": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/StrictFilter"
+            }
+          },
+          "or": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/StrictFilter"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrictFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NumRange": {
+        "type": "object",
+        "description": "`min <= value <= max`; each end may be left out.",
+        "properties": {
+          "min": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "ScoreFilter": {
+        "type": "object",
+        "description": "Conditions on a score; `name` is required. `from` and `to` are the time of the score.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "min": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "max": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "authorId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evalId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "StrictScoreFilter": {
+        "type": "object",
+        "description": "`ScoreFilter` in the strict form of a delete (times in milliseconds).",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "min": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "max": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "authorId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evalId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          }
+        },
+        "additionalProperties": false
+      },
+      "TraceFilter": {
+        "type": "object",
+        "description": "Conditions on a whole trace. All set conditions must hold; `{}` matches every trace. A trace starts when its earliest span starts. Cost is in nano-dollars: one dollar is `{\"min\": 1000000000}`.",
+        "properties": {
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user of the trace: of the root span, or else of the earliest span that has one."
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the root span."
+          },
+          "hasError": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Traces with a failed span, or traces with none."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "spanCount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorCount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inputTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outputTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totalTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "costNanos": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "root": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "anySpan": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            },
+            "description": "For each entry, a span of the trace meets it."
+          },
+          "anyScore": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ScoreFilter"
+            },
+            "description": "For each entry, a score of the trace meets it."
+          },
+          "and": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TraceFilter"
+            }
+          },
+          "or": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TraceFilter"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "StrictTraceFilter": {
+        "type": "object",
+        "description": "Conditions on a whole trace. All set conditions must hold; `{}` matches every trace. A trace starts when its earliest span starts. Cost is in nano-dollars: one dollar is `{\"min\": 1000000000}`. The strict form of a delete: times are milliseconds and texts are `Text` objects.",
+        "properties": {
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user of the trace: of the root span, or else of the earliest span that has one."
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the root span."
+          },
+          "hasError": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Traces with a failed span, or traces with none."
+          },
+          "from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "spanCount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorCount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inputTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outputTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totalTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "costNanos": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "root": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrictFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "anySpan": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/StrictFilter"
+            },
+            "description": "For each entry, a span of the trace meets it."
+          },
+          "anyScore": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/StrictScoreFilter"
+            },
+            "description": "For each entry, a score of the trace meets it."
+          },
+          "and": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/StrictTraceFilter"
+            }
+          },
+          "or": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/StrictTraceFilter"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StrictTraceFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SessionFilter": {
+        "type": "object",
+        "description": "Conditions on a session. A session starts when its earliest trace starts.",
+        "properties": {
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "Sort": {
+        "type": "string",
+        "enum": [
+          "newest",
+          "oldest"
+        ],
+        "description": "By start time. Default `newest`."
+      },
+      "SameField": {
+        "type": "string",
+        "enum": [
+          "name",
+          "kind",
+          "model",
+          "userId",
+          "sessionId",
+          "service",
+          "environment"
+        ]
+      },
+      "Step": {
+        "type": "object",
+        "description": "One step of a step search (`steps` of a trace query): spans of the trace that meet the steps in order, in the tree and in counts.",
+        "properties": {
+          "as": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A name of the step, for the relations of the steps below it."
+          },
+          "span": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "childOf": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parentOf": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "descendantOf": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ancestorOf": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "same": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SameField"
+            }
+          },
+          "count": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "none": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "TraceQuery": {
+        "type": "object",
+        "description": "A trace query: traces that match `filter`, whose root span matches `root`, with a span for each entry of `anySpan`, a score for each entry of `anyScore`, and the `steps`.",
+        "properties": {
+          "filter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "root": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "anySpan": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "anyScore": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ScoreFilter"
+            }
+          },
+          "steps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "maxItems": 16
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Sort"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Rows of one page, at most 10000. Left out: 50. 0: only the count."
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`nextCursor` of the page before: this page starts right after it. Opaque."
+          },
+          "previewChars": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Give each row the first this many characters of its input and output."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SearchRequest": {
+        "type": "object",
+        "description": "Spans that match, newest first. A condition of the span filter may also be at the top of the body (`{\"model\": \"gpt-4o\", \"from\": \"1h\"}`): it is added to `filter`.",
+        "properties": {
+          "filter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Sort"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Rows of one page, at most 10000. Left out: 50. 0: only the count."
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`nextCursor` of the page before: this page starts right after it. Opaque."
+          },
+          "previewChars": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Give each row the first this many characters of its input and output."
+          },
+          "q": {
+            "type": "string",
+            "description": "The search syntax of the web viewer: words, `\"a phrase\"`, `word*`, `*part*`, `model:`, `kind:`, `user:`, `session:`, `name:`, `service:`, `env:`, `tag:`, `trace:`, `is:error`. Its conditions are added to `filter`."
+          },
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorText": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The span has this tag."
+          },
+          "hasError": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Failed spans (`status` is `error` or `error` is set), or spans that did not fail."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rootOnly": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only spans with no parent."
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attributes"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "and": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "or": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CountRequest": {
+        "type": "object",
+        "description": "The number of spans that match. A condition of the span filter may also be at the top of the body (`{\"model\": \"gpt-4o\", \"from\": \"1h\"}`): it is added to `filter`.",
+        "properties": {
+          "filter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "q": {
+            "type": "string",
+            "description": "The search syntax of the web viewer: words, `\"a phrase\"`, `word*`, `*part*`, `model:`, `kind:`, `user:`, `session:`, `name:`, `service:`, `env:`, `tag:`, `trace:`, `is:error`. Its conditions are added to `filter`."
+          },
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorText": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The span has this tag."
+          },
+          "hasError": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Failed spans (`status` is `error` or `error` is set), or spans that did not fail."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rootOnly": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only spans with no parent."
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attributes"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "and": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "or": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "FindTracesRequest": {
+        "type": "object",
+        "description": "A trace query: traces that match `filter`, whose root span matches `root`, with a span for each entry of `anySpan`, a score for each entry of `anyScore`, and the `steps`. A condition of the trace filter may also be at the top of the body (it is added to `filter`); a condition of one span there (`text`, `model`, `kind`, ...) becomes one entry of `anySpan`.",
+        "properties": {
+          "filter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "root": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "anySpan": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "anyScore": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ScoreFilter"
+            }
+          },
+          "steps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "maxItems": 16
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Sort"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Rows of one page, at most 10000. Left out: 50. 0: only the count."
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`nextCursor` of the page before: this page starts right after it. Opaque."
+          },
+          "previewChars": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Give each row the first this many characters of its input and output."
+          },
+          "q": {
+            "type": "string",
+            "description": "The search syntax of the web viewer: words, `\"a phrase\"`, `word*`, `*part*`, `model:`, `kind:`, `user:`, `session:`, `name:`, `service:`, `env:`, `tag:`, `trace:`, `is:error`. Its conditions are added to `filter`."
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user of the trace: of the root span, or else of the earliest span that has one."
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the root span."
+          },
+          "hasError": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Traces with a failed span, or traces with none."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "spanCount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorCount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inputTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outputTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totalTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "costNanos": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "and": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TraceFilter"
+            }
+          },
+          "or": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TraceFilter"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorText": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rootOnly": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only spans with no parent."
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attributes"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "StatsRequest": {
+        "type": "object",
+        "description": "The numbers of a summary strip for the traces of a trace query (`limit`, `cursor`, `sort` and `previewChars` of the query are not used).",
+        "properties": {
+          "query": {
+            "$ref": "#/components/schemas/TraceQuery"
+          },
+          "bars": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 2,
+            "maximum": 200,
+            "description": "Bars of the time chart. Left out: 48."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StrField": {
+        "type": "string",
+        "enum": [
+          "traceId",
+          "kind",
+          "model",
+          "userId",
+          "sessionId",
+          "name",
+          "tag"
+        ]
+      },
+      "GroupBy": {
+        "description": "`\"all\"` (one group), `{\"field\": \"model\"}`, `{\"attribute\": \"user.plan\"}` or `{\"time\": {\"bucketMs\": 3600000}}` (buckets of start time, aligned to the Unix epoch).",
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "all"
+          },
+          {
+            "type": "object",
+            "required": [
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "$ref": "#/components/schemas/StrField"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "attribute"
+            ],
+            "properties": {
+              "attribute": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "time"
+            ],
+            "properties": {
+              "time": {
+                "type": "object",
+                "required": [
+                  "bucketMs"
+                ],
+                "properties": {
+                  "bucketMs": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Metric": {
+        "type": "string",
+        "enum": [
+          "inputTokens",
+          "outputTokens",
+          "totalTokens",
+          "costNanos",
+          "durationMs",
+          "cacheReadTokens",
+          "cacheWriteTokens",
+          "reasoningTokens",
+          "inputCostNanos",
+          "outputCostNanos",
+          "timeToFirstTokenMs",
+          "errorCount"
+        ],
+        "description": "A sum per group. Cost is in nano-dollars (1e-9 US dollars), an exact integer sum."
+      },
+      "Percentile": {
+        "type": "object",
+        "description": "A percentile of the duration (or of the metric `of`) of the spans of a group. Exact by the nearest-rank rule; `approx`: at most 1% off.",
+        "required": [
+          "p"
+        ],
+        "properties": {
+          "p": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "0 to 100, at most 4 decimals."
+          },
+          "approx": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "of": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Metric"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "GroupSort": {
+        "type": "object",
+        "required": [
+          "by"
+        ],
+        "properties": {
+          "by": {
+            "oneOf": [
+              {
+                "type": "string",
+                "const": "count"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "sum"
+                ],
+                "properties": {
+                  "sum": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "percentile"
+                ],
+                "properties": {
+                  "percentile": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              }
+            ],
+            "description": "`\"count\"`, `{\"sum\": i}` (the row's `sums[i]`) or `{\"percentile\": i}`."
+          },
+          "order": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "desc",
+              "asc",
+              null
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "AggregateRequest": {
+        "type": "object",
+        "description": "Sums per group of the spans that match. `thenBy` with a time bucket in `groupBy` gives a time series per value. A condition of the span filter may also be at the top of the body (`{\"model\": \"gpt-4o\", \"from\": \"1h\"}`): it is added to `filter`.",
+        "properties": {
+          "filter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "groupBy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thenBy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "metrics": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Metric"
+            }
+          },
+          "percentiles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Percentile"
+            }
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroupSort"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "q": {
+            "type": "string",
+            "description": "The search syntax of the web viewer: words, `\"a phrase\"`, `word*`, `*part*`, `model:`, `kind:`, `user:`, `session:`, `name:`, `service:`, `env:`, `tag:`, `trace:`, `is:error`. Its conditions are added to `filter`."
+          },
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorText": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The span has this tag."
+          },
+          "hasError": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Failed spans (`status` is `error` or `error` is set), or spans that did not fail."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rootOnly": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only spans with no parent."
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attributes"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "and": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "or": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExportRequest": {
+        "type": "object",
+        "description": "Every span that matches, as JSON lines. `{}` is every span. A condition of the span filter may also be at the top of the body (`{\"model\": \"gpt-4o\", \"from\": \"1h\"}`): it is added to `filter`.",
+        "properties": {
+          "filter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "q": {
+            "type": "string",
+            "description": "The search syntax of the web viewer: words, `\"a phrase\"`, `word*`, `*part*`, `model:`, `kind:`, `user:`, `session:`, `name:`, `service:`, `env:`, `tag:`, `trace:`, `is:error`. Its conditions are added to `filter`."
+          },
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorText": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The span has this tag."
+          },
+          "hasError": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Failed spans (`status` is `error` or `error` is set), or spans that did not fail."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rootOnly": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only spans with no parent."
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attributes"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "and": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "or": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ScoreExportRequest": {
+        "type": "object",
+        "description": "Every score whose own time is in the range, as JSON lines. `{}` is every score.",
+        "properties": {
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "TraceField": {
+        "type": "string",
+        "enum": [
+          "model",
+          "userId",
+          "sessionId",
+          "name",
+          "tag",
+          "environment",
+          "service"
+        ]
+      },
+      "ScoreGroupBy": {
+        "description": "`\"all\"`, `{\"time\": {\"bucketMs\": 86400000}}` (the score's own time), `{\"traceField\": \"model\"}` or `{\"rootAttribute\": \"prompt.version\"}`.",
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "all"
+          },
+          {
+            "type": "object",
+            "required": [
+              "time"
+            ],
+            "properties": {
+              "time": {
+                "type": "object",
+                "required": [
+                  "bucketMs"
+                ],
+                "properties": {
+                  "bucketMs": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "traceField"
+            ],
+            "properties": {
+              "traceField": {
+                "$ref": "#/components/schemas/TraceField"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "rootAttribute"
+            ],
+            "properties": {
+              "rootAttribute": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ScoreSort": {
+        "type": "object",
+        "required": [
+          "by"
+        ],
+        "properties": {
+          "by": {
+            "type": "string",
+            "enum": [
+              "count",
+              "avg"
+            ]
+          },
+          "order": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "desc",
+              "asc",
+              null
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ScoreAggregateRequest": {
+        "type": "object",
+        "description": "Count, average, percentiles and counts per label of the scores with one name (`score.name` is required), per group.",
+        "properties": {
+          "score": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScoreFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "traces": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "groupBy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScoreGroupBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thenBy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScoreGroupBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "percentiles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            }
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScoreSort"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "FindSessionsRequest": {
+        "type": "object",
+        "description": "Sessions that match, newest first. `userId`, `from` and `to` may also be at the top of the body.",
+        "properties": {
+          "filter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Sort"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Rows of one page, at most 10000. Left out: 50. 0: only the count."
+          },
+          "cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`nextCursor` of the page before: this page starts right after it. Opaque."
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ScoreIn": {
+        "type": "object",
+        "description": "A score on a trace, a span or a session. Scores with the same target, name, source, author and eval id replace each other.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The trace of the score. Leave out for a score on a session."
+          },
+          "spanId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A span of the trace. Left out: the score is on the whole trace."
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A session, with no `traceId`."
+          },
+          "name": {
+            "type": "string",
+            "description": "`helpfulness`, `hallucination`, ..."
+          },
+          "value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "A finite number. A category may have none."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a category (`pass`, `fail`)."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The kind of giver: `human`, `llm-judge`, `code`, ..."
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "number",
+              "boolean",
+              "category",
+              null
+            ]
+          },
+          "authorId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evalId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds. Left out: the time the server receives it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ScoresRequest": {
+        "type": "object",
+        "required": [
+          "scores"
+        ],
+        "properties": {
+          "scores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScoreIn"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "DeleteRequest": {
+        "description": "Which traces to delete, exactly one of: `userId` (every trace with a span of this user), `sessionId` (every trace of the session, and the scores on the session), `traceIds`, or `filter` (every trace that `POST /v1/traces/find` gives for it; a filter with no condition is refused). The strict form: times in milliseconds, texts as `Text` objects.",
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "userId"
+            ],
+            "properties": {
+              "userId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "sessionId"
+            ],
+            "properties": {
+              "sessionId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "traceIds"
+            ],
+            "properties": {
+              "traceIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "filter"
+            ],
+            "properties": {
+              "filter": {
+                "$ref": "#/components/schemas/StrictTraceFilter"
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "SpanRef": {
+        "type": "object",
+        "required": [
+          "traceId",
+          "spanId",
+          "startedAt",
+          "startedAtIso"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string"
+          },
+          "spanId": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "startedAtIso": {
+            "type": "string",
+            "description": "The same time as an ISO 8601 text in UTC, for a person."
+          },
+          "inputPreview": {
+            "type": "string",
+            "description": "Only when the query asks for previews."
+          },
+          "outputPreview": {
+            "type": "string"
+          }
+        }
+      },
+      "SpanList": {
+        "type": "object",
+        "required": [
+          "spans",
+          "nextCursor"
+        ],
+        "properties": {
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpanRef"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Give it back as `cursor` for the next page. null: no row after this page."
+          }
+        }
+      },
+      "TraceRef": {
+        "type": "object",
+        "description": "A trace and its summary.",
+        "required": [
+          "traceId",
+          "rootSpanId",
+          "startedAt",
+          "endedAt",
+          "name",
+          "userId",
+          "sessionId",
+          "spanCount",
+          "errorCount",
+          "inputTokens",
+          "outputTokens",
+          "costNanos",
+          "startedAtIso"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string"
+          },
+          "rootSpanId": {
+            "type": "string",
+            "description": "The span with no parent; if none, the earliest span."
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "endedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "spanCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errorCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "costNanos": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Cost in nano-dollars (1e-9 US dollars). 0: no cost known."
+          },
+          "cacheReadTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "cacheWriteTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "reasoningTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "inputCostNanos": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "outputCostNanos": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "timeToFirstTokenMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when no span has one."
+          },
+          "inputPreview": {
+            "type": "string",
+            "description": "Only when the query asks for previews."
+          },
+          "outputPreview": {
+            "type": "string"
+          },
+          "stepSpans": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Only when the query has `steps`: for each step, the span ids of the match."
+          },
+          "startedAtIso": {
+            "type": "string",
+            "description": "The same time as an ISO 8601 text in UTC, for a person."
+          },
+          "endedAtIso": {
+            "type": "string",
+            "description": "`endedAt` as an ISO 8601 text. Left out while not ended."
+          },
+          "costUsd": {
+            "type": "number",
+            "description": "`costNanos` in US dollars, for a person. Left out when 0."
+          },
+          "inputCostUsd": {
+            "type": "number",
+            "description": "`inputCostNanos` in US dollars, for a person. Left out when 0."
+          },
+          "outputCostUsd": {
+            "type": "number",
+            "description": "`outputCostNanos` in US dollars, for a person. Left out when 0."
+          }
+        }
+      },
+      "TraceList": {
+        "type": "object",
+        "required": [
+          "count",
+          "traces",
+          "nextCursor"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Every matching trace, not only this page."
+          },
+          "traces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TraceRef"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Give it back as `cursor` for the next page. null: no trace after this page."
+          }
+        }
+      },
+      "Span": {
+        "type": "object",
+        "description": "A stored span, as `POST /v1/export` writes it (one per line).",
+        "required": [
+          "traceId",
+          "spanId",
+          "parentSpanId",
+          "name",
+          "kind",
+          "model",
+          "userId",
+          "sessionId",
+          "service",
+          "environment",
+          "tags",
+          "startedAt",
+          "endedAt",
+          "inputTokens",
+          "outputTokens",
+          "cost",
+          "status",
+          "error",
+          "input",
+          "output",
+          "attributes",
+          "events"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string"
+          },
+          "spanId": {
+            "type": "string"
+          },
+          "parentSpanId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "null: a root span."
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`agent_run`, `model_generation`, `tool_call`, ..."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "endedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "US dollars."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "unset",
+              "ok",
+              "error"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The error message."
+          },
+          "input": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "attributes": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Free JSON of the span."
+          },
+          "events": {
+            "description": "The span events (exceptions, logs) as free JSON, or null."
+          },
+          "cacheReadTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "cacheWriteTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "reasoningTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "timeToFirstTokenMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when not known."
+          },
+          "inputCost": {
+            "type": "number",
+            "description": "US dollars. Left out when not known."
+          },
+          "outputCost": {
+            "type": "number",
+            "description": "US dollars. Left out when not known."
+          },
+          "costComputed": {
+            "type": "boolean",
+            "description": "The cost was computed from a price table. Left out when false."
+          }
+        }
+      },
+      "ReadableSpan": {
+        "type": "object",
+        "description": "A stored span with `startedAtIso` and `endedAtIso`.",
+        "required": [
+          "traceId",
+          "spanId",
+          "parentSpanId",
+          "name",
+          "kind",
+          "model",
+          "userId",
+          "sessionId",
+          "service",
+          "environment",
+          "tags",
+          "startedAt",
+          "endedAt",
+          "inputTokens",
+          "outputTokens",
+          "cost",
+          "status",
+          "error",
+          "input",
+          "output",
+          "attributes",
+          "events",
+          "startedAtIso"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string"
+          },
+          "spanId": {
+            "type": "string"
+          },
+          "parentSpanId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "null: a root span."
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`agent_run`, `model_generation`, `tool_call`, ..."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "endedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "US dollars."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "unset",
+              "ok",
+              "error"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The error message."
+          },
+          "input": {
+            "type": "string"
+          },
+          "output": {
+            "type": "string"
+          },
+          "attributes": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Free JSON of the span."
+          },
+          "events": {
+            "description": "The span events (exceptions, logs) as free JSON, or null."
+          },
+          "cacheReadTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "cacheWriteTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "reasoningTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "timeToFirstTokenMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when not known."
+          },
+          "inputCost": {
+            "type": "number",
+            "description": "US dollars. Left out when not known."
+          },
+          "outputCost": {
+            "type": "number",
+            "description": "US dollars. Left out when not known."
+          },
+          "costComputed": {
+            "type": "boolean",
+            "description": "The cost was computed from a price table. Left out when false."
+          },
+          "startedAtIso": {
+            "type": "string",
+            "description": "The same time as an ISO 8601 text in UTC, for a person."
+          },
+          "endedAtIso": {
+            "type": "string",
+            "description": "`endedAt` as an ISO 8601 text. Left out while not ended."
+          }
+        }
+      },
+      "TraceSpan": {
+        "type": "object",
+        "description": "One span of a trace without its text: enough to draw the tree and the timeline.",
+        "required": [
+          "spanId",
+          "parentSpanId",
+          "name",
+          "kind",
+          "model",
+          "startedAt",
+          "endedAt",
+          "hasError",
+          "inputTokens",
+          "outputTokens",
+          "cost",
+          "startedAtIso"
+        ],
+        "properties": {
+          "spanId": {
+            "type": "string"
+          },
+          "parentSpanId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "endedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "hasError": {
+            "type": "boolean"
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cost": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "US dollars."
+          },
+          "cacheReadTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "cacheWriteTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "reasoningTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "timeToFirstTokenMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when not known."
+          },
+          "inputCost": {
+            "type": "number"
+          },
+          "outputCost": {
+            "type": "number"
+          },
+          "startedAtIso": {
+            "type": "string",
+            "description": "The same time as an ISO 8601 text in UTC, for a person."
+          },
+          "endedAtIso": {
+            "type": "string",
+            "description": "`endedAt` as an ISO 8601 text. Left out while not ended."
+          }
+        }
+      },
+      "TraceSpanList": {
+        "type": "object",
+        "required": [
+          "count",
+          "spans",
+          "nextCursor"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Every span of the trace."
+          },
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TraceSpan"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SpansAnswer": {
+        "type": "object",
+        "required": [
+          "spans"
+        ],
+        "properties": {
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReadableSpan"
+            }
+          }
+        }
+      },
+      "Score": {
+        "type": "object",
+        "required": [
+          "name",
+          "value",
+          "spanId",
+          "label",
+          "source",
+          "comment",
+          "at"
+        ],
+        "properties": {
+          "traceId": {
+            "type": "string",
+            "description": "Left out for a score on a session."
+          },
+          "spanId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "Only for a score on a session."
+          },
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "number",
+              "boolean",
+              "category"
+            ]
+          },
+          "authorId": {
+            "type": "string"
+          },
+          "evalId": {
+            "type": "string"
+          },
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          }
+        }
+      },
+      "ScoresAnswer": {
+        "type": "object",
+        "required": [
+          "scores"
+        ],
+        "properties": {
+          "scores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Score"
+            }
+          }
+        }
+      },
+      "CountAnswer": {
+        "type": "object",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "GroupKey": {
+        "type": [
+          "string",
+          "number",
+          "boolean",
+          "null"
+        ],
+        "description": "The value of the group (for a time bucket: its start, ms); null for `all` and for spans with no value."
+      },
+      "GroupRow": {
+        "type": "object",
+        "required": [
+          "key",
+          "count",
+          "sums"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/GroupKey"
+          },
+          "key2": {
+            "$ref": "#/components/schemas/GroupKey",
+            "description": "The value of `thenBy`; left out with no `thenBy`."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sums": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "One sum per metric, in the order asked."
+          },
+          "percentiles": {
+            "type": "array",
+            "items": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "description": "One per percentile asked; null when no span of the group has a value. Left out when none is asked."
+          }
+        }
+      },
+      "AggregateAnswer": {
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupRow"
+            }
+          }
+        }
+      },
+      "ScoreRow": {
+        "type": "object",
+        "required": [
+          "key",
+          "count",
+          "avg",
+          "labels"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/GroupKey"
+          },
+          "key2": {
+            "$ref": "#/components/schemas/GroupKey"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "avg": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "percentiles": {
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Scores per label."
+          }
+        }
+      },
+      "ScoreAggregateAnswer": {
+        "type": "object",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScoreRow"
+            }
+          }
+        }
+      },
+      "SessionRef": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "userId",
+          "startedAt",
+          "endedAt",
+          "traceCount",
+          "spanCount",
+          "errorCount",
+          "inputTokens",
+          "outputTokens",
+          "costNanos",
+          "firstTraceId",
+          "lastTraceId",
+          "firstInput",
+          "lastOutput",
+          "startedAtIso"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "endedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "traceCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "spanCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "errorCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "costNanos": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nano-dollars."
+          },
+          "cacheReadTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "cacheWriteTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "reasoningTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "inputCostNanos": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "outputCostNanos": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Left out when 0."
+          },
+          "firstTraceId": {
+            "type": "string"
+          },
+          "lastTraceId": {
+            "type": "string"
+          },
+          "firstInput": {
+            "type": "string",
+            "description": "The first 200 characters of the input of the first trace."
+          },
+          "lastOutput": {
+            "type": "string",
+            "description": "The first 200 characters of the output of the last trace."
+          },
+          "startedAtIso": {
+            "type": "string",
+            "description": "The same time as an ISO 8601 text in UTC, for a person."
+          },
+          "endedAtIso": {
+            "type": "string",
+            "description": "`endedAt` as an ISO 8601 text. Left out while not ended."
+          },
+          "costUsd": {
+            "type": "number",
+            "description": "`costNanos` in US dollars, for a person. Left out when 0."
+          },
+          "inputCostUsd": {
+            "type": "number",
+            "description": "`inputCostNanos` in US dollars, for a person. Left out when 0."
+          },
+          "outputCostUsd": {
+            "type": "number",
+            "description": "`outputCostNanos` in US dollars, for a person. Left out when 0."
+          }
+        }
+      },
+      "SessionList": {
+        "type": "object",
+        "required": [
+          "count",
+          "sessions",
+          "nextCursor"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionRef"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SessionTraces": {
+        "type": "object",
+        "required": [
+          "session",
+          "traces"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/SessionRef"
+          },
+          "traces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TraceRef"
+            },
+            "description": "Oldest first."
+          }
+        }
+      },
+      "Bucket": {
+        "type": "object",
+        "required": [
+          "at",
+          "count",
+          "failed"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "Stats": {
+        "type": "object",
+        "required": [
+          "count",
+          "scanned",
+          "complete",
+          "failed",
+          "ended",
+          "durationP50Ms",
+          "durationP95Ms",
+          "inputTokens",
+          "outputTokens",
+          "costNanos",
+          "bucketMs",
+          "from",
+          "to",
+          "buckets"
+        ],
+        "properties": {
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Every matching trace, when all were read; null when the reading stopped at 100,000."
+          },
+          "scanned": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The newest matching traces that were read: every number below is of these."
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ended": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "durationP50Ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "durationP95Ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "inputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "costNanos": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "bucketMs": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "from": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "to": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix time in milliseconds."
+          },
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Bucket"
+            }
+          }
+        }
+      },
+      "DeleteReport": {
+        "type": "object",
+        "description": "What the delete did. It is committed when this answer comes: from then on no query gives the data.",
+        "required": [
+          "tracesDeleted",
+          "spansDeleted",
+          "scoresDeleted",
+          "segmentsTouched",
+          "segmentsWithDeleted"
+        ],
+        "properties": {
+          "tracesDeleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "spansDeleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "scoresDeleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "segmentsTouched": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "segmentsWithDeleted": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "PurgeReport": {
+        "type": "object",
+        "required": [
+          "segmentsRewritten",
+          "docsRewritten",
+          "docsRemoved",
+          "segmentsWithDeleted",
+          "bytesBefore",
+          "bytesAfter"
+        ],
+        "properties": {
+          "segmentsRewritten": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "docsRewritten": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "docsRemoved": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "segmentsWithDeleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "bytesBefore": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "bytesAfter": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "WrittenAnswer": {
+        "type": "object",
+        "required": [
+          "written"
+        ],
+        "properties": {
+          "written": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "Storage": {
+        "type": "object",
+        "required": [
+          "mode",
+          "spans",
+          "traces",
+          "diskBytes"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "local",
+              "s3-writer",
+              "s3-reader"
+            ]
+          },
+          "spans": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "traces": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "diskBytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": true,
+        "description": "Where the store is and its size. With `--s3`, more fields about the bucket (README, section S3)."
+      },
+      "MaskCounts": {
+        "type": "object",
+        "description": "What the mask policy replaced since the store opened: counts only, never a value.",
+        "required": [
+          "enabled",
+          "rules",
+          "droppedAttributes"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "The server has a mask policy (`--mask`)."
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "masked"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "masked": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "droppedAttributes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "Version": {
+        "type": "object",
+        "required": [
+          "name",
+          "version",
+          "storeFormat",
+          "genaiMapping"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "const": "magpie-server"
+          },
+          "version": {
+            "type": "string"
+          },
+          "storeFormat": {
+            "type": "integer"
+          },
+          "genaiMapping": {
+            "type": "integer"
+          }
+        }
+      },
+      "OtlpJsonRequest": {
+        "type": "object",
+        "description": "An OTLP export request in OTLP/JSON (`ExportTraceServiceRequest`, `ExportMetricsServiceRequest` or `ExportLogsServiceRequest`).",
+        "properties": {
+          "resourceSpans": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "resourceMetrics": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "resourceLogs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "OtlpTracesAnswer": {
+        "type": "object",
+        "description": "`{}` when everything was taken; else `partialSuccess` with the count refused and why.",
+        "properties": {
+          "partialSuccess": {
+            "type": "object",
+            "required": [
+              "rejectedSpans",
+              "errorMessage"
+            ],
+            "properties": {
+              "rejectedSpans": {
+                "type": "string",
+                "description": "A count (a 64-bit integer written as a string, as proto3 JSON does)."
+              },
+              "errorMessage": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "OtlpMetricsAnswer": {
+        "type": "object",
+        "description": "`{}` when everything was taken; else `partialSuccess` with the count refused and why.",
+        "properties": {
+          "partialSuccess": {
+            "type": "object",
+            "required": [
+              "rejectedDataPoints",
+              "errorMessage"
+            ],
+            "properties": {
+              "rejectedDataPoints": {
+                "type": "string",
+                "description": "A count (a 64-bit integer written as a string, as proto3 JSON does)."
+              },
+              "errorMessage": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "OtlpLogsAnswer": {
+        "type": "object",
+        "description": "`{}` when everything was taken; else `partialSuccess` with the count refused and why.",
+        "properties": {
+          "partialSuccess": {
+            "type": "object",
+            "required": [
+              "rejectedLogRecords",
+              "errorMessage"
+            ],
+            "properties": {
+              "rejectedLogRecords": {
+                "type": "string",
+                "description": "A count (a 64-bit integer written as a string, as proto3 JSON does)."
+              },
+              "errorMessage": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "PurgeRequest": {
+        "description": "Not read."
+      }
+    }
+  }
+}

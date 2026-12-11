@@ -71,6 +71,10 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  more. With no keys on a loopback address the server answers only to localhost and
                                  IP addresses; with no keys this flag turns that check on for any address. With
                                  keys there is no check (README: Host names)
+  [--cors-origin <origin>]       a browser app on this origin (https://dashboard.example.com, exact: scheme, host,
+                                 port) may call the HTTP API (CORS); again for more. Not *. Needs --auth keys
+                                 (README: CORS)
+  [--cors-allow-no-keys]         --cors-origin on a server with no keys: those origins may only read
   [--ingest-memory-mb 512]       what the decodes of the writes in flight may take at once; a request that
                                  alone would take more: 413 / RESOURCE_EXHAUSTED (README: Limits)
   [--max-list-items 10000]       most items of one list of a request (OTLP attributes, events, links, values; a
@@ -239,13 +243,17 @@ struct Args {
     ui: bool,
     /// Serve MCP at `POST /mcp` (`--no-mcp`: no).
     mcp: bool,
+    /// `--cors-origin`: browser apps on these origins may call the API (`cors.rs`, D-NEW-3).
+    cors_origins: Vec<String>,
+    /// `--cors-allow-no-keys`: `--cors-origin` with no keys, read-only (D-NEW-5).
+    cors_no_keys: bool,
 }
 
 /// What `--http-addr` and `--grpc-addr` take (a host name is not looked up).
 const ADDR: &str = "must be an IP address and a port, such as 127.0.0.1:4318 or 0.0.0.0:4318 (not a host name)";
 
 /// Flags that take no value.
-const SWITCHES: [&str; 6] = ["--read-only", "--s3-take-over", "--pieces", "--no-ui", "--no-mcp", "--no-builtin-prices"];
+const SWITCHES: [&str; 7] = ["--read-only", "--s3-take-over", "--pieces", "--no-ui", "--no-mcp", "--no-builtin-prices", "--cors-allow-no-keys"];
 
 /// The time span of an S3 flag: as `--retention`, and also milliseconds (`500ms`).
 fn span(s: &str) -> Result<Duration, String> {
@@ -651,6 +659,8 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         refresh: Duration::from_secs(5),
         ui: true,
         mcp: true,
+        cors_origins: Vec::new(),
+        cors_no_keys: false,
     };
     let (mut cert, mut key) = (None, None);
     for (flag, value) in flags(std::env::args().skip(if demo { 2 } else { 1 }))? {
@@ -708,6 +718,8 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--s3-refresh" => a.refresh = span(&value).map_err(|e| bad(&e))?,
             "--no-ui" => a.ui = value != "true",
             "--no-mcp" => a.mcp = value != "true",
+            "--cors-origin" => a.cors_origins.push(magpie_server::cors::origin(&value)?),
+            "--cors-allow-no-keys" => a.cors_no_keys = value == "true",
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
@@ -744,6 +756,20 @@ fn parse_args(demo: bool) -> Result<Args, String> {
                 `--auth trusted-header` (x-magpie-tenant is trusted: only behind a proxy that authenticates callers and sets it)"
                 .into())
         }
+        _ => {}
+    }
+    // CORS (D-NEW-5): a page of an allowed origin acts with the key its code sends. With no keys it would act with
+    // nothing: refused unless asked for, and then read-only. With a trusted tenant header a page could name any tenant:
+    // the proxy that authenticates the callers answers CORS itself.
+    match (&a.auth, a.cors_origins.is_empty(), a.cors_no_keys) {
+        (_, true, true) => return Err("--cors-allow-no-keys is for --cors-origin".into()),
+        (AuthMode::TrustedHeader, false, _) => {
+            return Err("--cors-origin does not work with --auth trusted-header: the proxy that authenticates the callers and sets x-magpie-tenant must answer CORS itself".into())
+        }
+        (AuthMode::None, false, false) => {
+            return Err("--cors-origin needs --auth keys: with no keys, a page of that origin could read every trace (and the server would take no key to tell its callers apart). Start with --auth keys --keys-file keys.jsonl, and give the page a key with the read right only. For a server on this computer only, add --cors-allow-no-keys: those origins may then only read".into())
+        }
+        (AuthMode::Keys, false, true) => return Err("--cors-allow-no-keys is for a server with no keys: this one has --auth keys".into()),
         _ => {}
     }
     a.tls = match (cert, key) {
@@ -1099,6 +1125,17 @@ async fn main() -> ExitCode {
     };
     let srv = if a.ui { srv.with_ui() } else { srv };
     let srv = if a.mcp { srv.with_mcp() } else { srv };
+    let srv = if a.cors_origins.is_empty() {
+        srv
+    } else {
+        match magpie_server::cors::Cors::new(&a.cors_origins, keys.is_some()) {
+            Ok(c) => srv.with_cors(c),
+            Err(e) => {
+                eprintln!("magpie-server: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    };
     // DNS rebinding (D266, D274): with no keys, on a loopback address or with --allowed-host, only localhost, IP
     // addresses and the names of --allowed-host. With keys, no check: a rebound page has no key.
     let checked = |addr: SocketAddr| keys.is_none() && (addr.ip().is_loopback() || !a.allowed_hosts.is_empty());
@@ -1285,6 +1322,11 @@ async fn main() -> ExitCode {
     let bound = [http.local_addr().unwrap_or(a.http), grpc.local_addr().unwrap_or(a.grpc)];
     if let Some(w) = auth::open_warning(&bound, keys.is_some(), matches!(a.auth, AuthMode::TrustedHeader)) {
         eprintln!("magpie-server: {w}");
+    }
+    if !a.cors_origins.is_empty() {
+        // After the start line (tests read the ports from it): which pages may call the API, and how.
+        let how = if keys.is_some() { "with the key their code sends" } else { "with no key: they may only read (--cors-allow-no-keys)" };
+        eprintln!("magpie-server: CORS: pages of {} may call the HTTP API, {how}", a.cors_origins.join(", "));
     }
 
     // Either server ending, or a signal, stops both. Then the store is closed: everything accepted is committed.

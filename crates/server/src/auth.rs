@@ -67,9 +67,23 @@ const ROUTES: &[(&str, &str, Right)] = &[
     ("GET", "/v1/storage", Right::Read),
     ("GET", "/v1/mask", Right::Read),
     ("GET", "/v1/version", Right::Read),
+    // The OpenAPI document (`openapi.rs`, D-NEW-2): the right of `/v1/version`, a key of any tenant.
+    ("GET", "/v1/openapi.json", Right::Read),
     // MCP (`mcp.rs`): read-only tools over the query API.
     ("POST", "/mcp", Right::Read),
 ];
+
+/// Whether a route of `ROUTES` writes (`Some(true)`), reads (`Some(false)`), or is not there (`None`). `method` is
+/// upper case, `path` the route's pattern (`MatchedPath`).
+pub(crate) fn writes(method: &str, path: &str) -> Option<bool> {
+    ROUTES.iter().find(|(m, p, _)| *m == method && *p == path).map(|(_, _, r)| *r == Right::Write)
+}
+
+/// Every route of `ROUTES`: method, pattern, and whether it writes (the OpenAPI drift test, `openapi.rs`).
+#[cfg(test)]
+pub(crate) fn routes() -> impl Iterator<Item = (&'static str, &'static str, bool)> {
+    ROUTES.iter().map(|(m, p, r)| (*m, *p, *r == Right::Write))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]

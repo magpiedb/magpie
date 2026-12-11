@@ -3,7 +3,9 @@
 //! this is that writer. API keys: `auth.rs`; TLS: `tls.rs`. See README.md.
 
 mod api;
+pub mod cors;
 mod input;
+pub mod openapi;
 pub mod pricing;
 pub mod query_cli;
 pub mod auth;
@@ -145,6 +147,8 @@ pub struct Server {
     ui: bool,
     /// Serve MCP at `POST /mcp` (`mcp.rs`).
     mcp: bool,
+    /// `--cors-origin`: the origins of browser apps that may call the API (`cors.rs`). None: no CORS, as before.
+    cors: Option<cors::Cors>,
 }
 
 /// The places of writes (D263): at most `INGEST_SLOTS` run, at most `INGEST_QUEUE` more wait, and the rest get 429
@@ -279,19 +283,19 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false }
+        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None }
     }
 
     /// One store on local disk that the server can open again: a writer that failed (a full disk) is closed and
     /// opened by `Local::look`, and `/healthz` says when it takes no writes (`local.rs`).
     pub fn local(store: Arc<local::Local>, max_body: usize) -> Server {
-        Server { stores: Stores::Local(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false }
+        Server { stores: Stores::Local(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None }
     }
 
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false }
+        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None }
     }
 
     /// At most `max_spans` spans in one OTLP request, and at most `max_mapped_bytes` bytes copied by its mapping
@@ -407,6 +411,13 @@ impl Server {
         self
     }
 
+    /// Answer CORS for these origins (`cors.rs`, D-NEW-3): a browser app on one of them may call the API. Left out:
+    /// no CORS header on any answer, as before.
+    pub fn with_cors(mut self, cors: cors::Cors) -> Server {
+        self.cors = Some(cors);
+        self
+    }
+
     /// Why this server takes no writes now, if it does not.
     fn no_writes(&self) -> Result<(), Failure> {
         match &self.storage {
@@ -447,6 +458,9 @@ impl Server {
         let routes = routes.route("/healthz", get(healthz)).route("/metrics", get(metrics::http));
         let routes = if self.ui { routes.merge(ui::routes()) } else { routes };
         let routes = routes.layer(DefaultBodyLimit::max(self.max_body)).layer(axum::middleware::from_fn(same_site));
+        // CORS (only with `--cors-origin`): a preflight is answered before the key check and `same_site`, and an
+        // allowed origin is marked for `same_site` (D-NEW-3).
+        let routes = if self.cors.is_some() { routes.layer(axum::middleware::from_fn_with_state(self.clone(), cors::http)) } else { routes };
         // The host first, on every route: a rebound page may not read the viewer or `/healthz` either.
         // Outermost: each request is counted by its route pattern and status code (`metrics::track`).
         routes.layer(axum::middleware::from_fn_with_state(self.clone(), known_host)).layer(axum::middleware::from_fn(metrics::track)).with_state(self.clone())
@@ -554,10 +568,11 @@ async fn healthz(State(srv): State<Server>) -> Response {
 /// OPTIONS pass, so a link from another site still opens the viewer, and a page of another site cannot read an
 /// answer anyway (no CORS header). The rule of Go's `http.CrossOriginProtection`: `Sec-Fetch-Site` (every browser
 /// since 2023) must be `same-origin` or `none`; without it, an `Origin` must name the host of the request. curl
-/// and the SDKs send neither header, and pass.
+/// and the SDKs send neither header, and pass. An origin of `--cors-origin` passes too, when `cors::http` marked the
+/// request (`cors::Allowed`, D-NEW-3).
 async fn same_site(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     use axum::http::Method;
-    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) || from_this_site(req.headers(), authority(&req)) {
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) || req.extensions().get::<cors::Allowed>().is_some() || from_this_site(req.headers(), authority(&req)) {
         return next.run(req).await;
     }
     api::ApiError(StatusCode::FORBIDDEN, CROSS_SITE.into()).into_response()
