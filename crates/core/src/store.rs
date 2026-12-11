@@ -1703,19 +1703,26 @@ pub mod testing {
         /// file that no commit names, in both index folders, and one file in `spool/`). Code that joins a file name
         /// onto the store folder, and not onto the live folder (door.rs `live`), then reads or changes the decoy:
         /// the answers are of other content, and the decoy is compared with its source at every close of a writer
-        /// (`check_decoy`, `DECOY_CHANGED`). The start value of a thread: `MAGPIE_TESTING_GEN_LAYOUT=1`. ONLY in a
-        /// build with the test feature `test-gen-layout` (`GEN_LAYOUT_SWITCH`): an ordinary build reads no variable.
-        pub static GEN_LAYOUT: std::cell::Cell<bool> = std::cell::Cell::new(GEN_LAYOUT_SWITCH && std::env::var("MAGPIE_TESTING_GEN_LAYOUT").is_ok_and(|v| v == "1"));
+        /// (`check_decoy`, `DECOY_CHANGED`). 0: off. 1: as above. 2: the generation and NO decoy: the store folder holds
+        /// the record, the lock and the generation only, as after `--finalize` (code that asks the store folder for a
+        /// file of the store then finds none). The start value of a thread: `MAGPIE_TESTING_GEN_LAYOUT=1` (or `2`).
+        /// ONLY in a build with the test feature `test-gen-layout` (`GEN_LAYOUT_SWITCH`): an ordinary build reads no
+        /// variable.
+        pub static GEN_LAYOUT: std::cell::Cell<u8> = std::cell::Cell::new(if GEN_LAYOUT_SWITCH { std::env::var("MAGPIE_TESTING_GEN_LAYOUT").ok().and_then(|v| v.parse().ok()).filter(|v| *v <= 2).unwrap_or(0) } else { 0 });
     }
     /// Checks of a decoy that found it changed, in this process.
     pub static DECOY_CHANGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    /// Is `GEN_LAYOUT` on for this thread? Always false in an ordinary build.
-    pub(crate) fn gen_layout() -> bool {
+    /// `GEN_LAYOUT` of this thread. Always 0 in an ordinary build.
+    pub(crate) fn gen_layout() -> u8 {
         #[cfg(feature = "test-gen-layout")]
         if std::hint::black_box(GEN_LAYOUT_MARK).is_empty() {
-            return false;
+            return 0;
         }
-        GEN_LAYOUT_SWITCH && GEN_LAYOUT.get()
+        if GEN_LAYOUT_SWITCH {
+            GEN_LAYOUT.get()
+        } else {
+            0
+        }
     }
     /// The folder of the live files of the store in `dir`, for a test that looks into the files of a store (its
     /// `meta.json`, `traces/`, `wal/`, `spool/`, a segment file): the store folder, or its generation (door.rs
@@ -4642,7 +4649,7 @@ impl Store {
             crate::door::Look::Empty => {
                 crate::wal::refuse_damaged(&root)?;
                 crate::wal::empty_spool(&root)?;
-                if testing::gen_layout() {
+                if testing::gen_layout() != 0 {
                     testing::new_store_in_a_generation(&root)?
                 } else {
                     crate::door::write_record(&root)?;
@@ -4651,7 +4658,7 @@ impl Store {
             }
         };
         // The test switch of the generation layout: the old store in the store folder must stay as it is.
-        if testing::gen_layout() && path != root {
+        if testing::gen_layout() == 1 && path != root {
             lock.decoy = Some(testing::decoy(&root)?);
         }
         let tpath = path.join(TRACES_DIR);

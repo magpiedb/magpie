@@ -209,7 +209,7 @@ fn with_user(mut s: Span, user: &str) -> Span {
 #[test]
 fn damaged_child() -> Result<()> {
     let Ok(d) = std::env::var("MAGPIE_FIXTURE_CHILD") else { return Ok(()) };
-    magpiedb::testing::GEN_LAYOUT.set(false); // as `make`
+    magpiedb::testing::GEN_LAYOUT.set(0); // as `make`
     write_all(Store::open(&d, opts())?, true)
 }
 
@@ -249,7 +249,7 @@ fn bytes(d: &Path) -> u64 {
 fn make(out: &Path) -> Result<()> {
     // A fixture is a store as a release makes it: its files in its own folder, also in a run of the suite in the
     // generation layout (MAGPIE_TESTING_GEN_LAYOUT=1).
-    magpiedb::testing::GEN_LAYOUT.set(false);
+    magpiedb::testing::GEN_LAYOUT.set(0);
     assert!(!out.exists(), "{} is there: the maker writes only into a new folder", out.display());
     let at = |case: &str| out.join(format!("{RELEASE}-{case}"));
     // clean

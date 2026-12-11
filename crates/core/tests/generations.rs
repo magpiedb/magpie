@@ -136,7 +136,7 @@ fn file_bytes(d: &Path) -> u64 {
 /// changed. The numbers that a tool reads from the files are the same too (the room of an open, the bytes).
 #[test]
 fn a_store_in_a_generation_answers_as_in_the_root() -> Result<()> {
-    testing::GEN_LAYOUT.set(false); // made by hand here, with an old store of our own
+    testing::GEN_LAYOUT.set(0); // made by hand here, with an old store of our own
     let (base, old) = (store_with_a_tail("answers-base")?, other_store("answers-old")?);
     let (root, gen) = (dir("answers-root"), dir("answers-gen"));
     copy_dir(&base, &root);
@@ -203,7 +203,7 @@ fn a_store_in_a_generation_answers_as_in_the_root() -> Result<()> {
 /// byte for byte. A read-only open and a refused open remove nothing.
 #[test]
 fn leftovers_above_the_live_generation_go_and_the_old_copy_stays() -> Result<()> {
-    testing::GEN_LAYOUT.set(false);
+    testing::GEN_LAYOUT.set(0);
     let (base, old) = (store_with_a_tail("left-base")?, other_store("left-old")?);
     let leftover = |d: &Path, g: u64| {
         std::fs::create_dir_all(d.join(gen_name(g)).join("traces")).unwrap();
@@ -261,7 +261,7 @@ fn leftovers_above_the_live_generation_go_and_the_old_copy_stays() -> Result<()>
 #[test]
 fn a_leftover_that_cannot_be_removed_stops_the_open() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    testing::GEN_LAYOUT.set(false);
+    testing::GEN_LAYOUT.set(0);
     let base = store_with_a_tail("stuck-base")?;
     let stuck = base.join(gen_name(2));
     std::fs::create_dir_all(&stuck)?;
@@ -289,7 +289,7 @@ fn a_leftover_that_cannot_be_removed_stops_the_open() -> Result<()> {
 /// check for writes that are only in the log reads the log of the live files.
 #[test]
 fn a_backup_of_a_generation_is_a_root_store() -> Result<()> {
-    testing::GEN_LAYOUT.set(false);
+    testing::GEN_LAYOUT.set(0);
     let (base, old) = (store_with_a_tail("backup-base")?, other_store("backup-old")?);
     let gen = dir("backup-gen");
     into_generation(&base, &old, &gen, 2);
@@ -332,7 +332,7 @@ fn a_backup_of_a_generation_is_a_root_store() -> Result<()> {
 /// proven: a decoy with a file gone, changed or new is reported.
 #[test]
 fn the_decoy_is_untouched() -> Result<()> {
-    testing::GEN_LAYOUT.set(true);
+    testing::GEN_LAYOUT.set(1);
     let (d, to) = (dir("decoy"), dir("decoy-copy"));
     let st = Store::open(&d, manual())?;
     assert_eq!(std::fs::read_to_string(d.join("store.json"))?, gen_record(2));
@@ -377,7 +377,7 @@ fn the_decoy_is_untouched() -> Result<()> {
     std::fs::write(d.join("meta.json"), meta)?;
     std::fs::remove_file(d.join("wal").join("00000000000000000042.log"))?;
     assert_eq!(testing::decoy_changes(&d)?, Vec::<String>::new());
-    testing::GEN_LAYOUT.set(false);
+    testing::GEN_LAYOUT.set(0);
     for x in [d, to] {
         std::fs::remove_dir_all(x)?;
     }
@@ -388,7 +388,7 @@ fn the_decoy_is_untouched() -> Result<()> {
 /// refused with the name of the store folder, and makes no file (no lock, no record) in the generation folder.
 #[test]
 fn a_generation_folder_is_not_a_store_folder() -> Result<()> {
-    testing::GEN_LAYOUT.set(false);
+    testing::GEN_LAYOUT.set(0);
     let (base, old) = (store_with_a_tail("notstore-base")?, other_store("notstore-old")?);
     let gen = dir("notstore-gen");
     into_generation(&base, &old, &gen, 2);
@@ -419,7 +419,7 @@ fn a_generation_folder_is_not_a_store_folder() -> Result<()> {
 /// generation next to a generation folder: the store is the store folder, and the folder is a leftover.
 #[test]
 fn a_build_of_14_and_a_folder_of_a_later_layout() -> Result<()> {
-    testing::GEN_LAYOUT.set(false);
+    testing::GEN_LAYOUT.set(0);
     let (base, old) = (store_with_a_tail("later-base")?, other_store("later-old")?);
     // The record names generation 2; the store folder holds a whole (old) store and no generation folder.
     let lost = dir("later-lost");
