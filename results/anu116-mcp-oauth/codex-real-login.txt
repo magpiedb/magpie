@@ -1,0 +1,26 @@
+ANU-116: the MCP browser login with the real Codex CLI (codex-cli 0.164.0), 2026-12-11, macOS, loopback.
+Server: the magpie-server binary of commit 788d838f (ANU-116 on main d1b137b8, the code that was merged), --tenants-dir --auth keys --keys-file keys.jsonl --public-url http://127.0.0.1:47318.
+Codex in a separate CODEX_HOME with mcp_oauth_credentials_store = "file". The browser steps were done by curl, as a user does them (open the link, paste a read key of tenant acme, click Allow). Script: codex-check.sh (in the notes of the author); keys, tokens and codes are replaced by <hidden>, ports of the app by <port>.
+Command: codex mcp add magpie --url http://127.0.0.1:47318/mcp (Codex found the login by itself: dynamic registration, PKCE S256, resource).
+
+link: response_type=code code_challenge_method=S256 redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>%2Fcallback scope=read resource=http%3A%2F%2F127.0.0.1%3A<port>%2Fmcp 
+url: http://127.0.0.1:47318/oauth/authorize
+step1 title: <h1>Log in to Magpie for Codex</h1>
+step2 title: <h1>Allow Codex to read the traces of acme?</h1>
+step3 redirect to: http://127.0.0.1:54669/callback (has code: 1)
+callback status 200
+Successfully logged in.
+add exit=0
+token stored by Codex: yes
+POST /mcp initialize: 200
+tools/list: "name":"find_traces" "name":"search_spans" "name":"get_trace" "name":"get_span" "name":"find_sessions" 
+POST /v1/count with it: 401
+magpie http://127.0.0.1:47318/mcp - enabled OAuth
+ID	TENANT	APP	SENDS TO	APPROVED BY	MADE	LAST USED	ENDS IF UNUSED
+ml_c49a2c987a9d0c63	acme	Codex	127.0.0.1	key sha256:<key hash>	2026-12-11T09:28:01Z	2026-12-11T09:28:01Z	2027-01-10T09:28:01Z
+revoke: 1 MCP login(s) taken back. A running server ends them within about 2 s; the agents must log in again.
+POST /mcp 3 s later: 401
+server log: key-like strings 0, errors 0
+commit 788d838f, codex 0.164.0, done
+
+Not run: Claude Code, Cursor, VS Code (an interactive /mcp step); a real browser (curl did its steps; Codex opened the system browser too).
