@@ -2329,7 +2329,7 @@ fn child_bigtrace(a: &[String]) -> R<()> {
             }
             out = json!({"spans_in_trace": n, "span_versions_written": calls, "batches": batches, "commits": commits, "other_traces": batches, "other_spans": batches * 4,
                 "text_bytes_of_trace": text, "segments_before_close": st.segment_count(), "pieces": pieces(), "workload": workload().name(),
-                "writer_counts": writer_counts(&st)});
+                "writer_counts": writer_counts(&st), "budget": testing::ledger(&st)});
             st.close()?;
             let st = Store::open(dir, read_only)?;
             out["segments"] = st.segment_count().into();
@@ -2547,7 +2547,7 @@ fn child_bigtrace(a: &[String]) -> R<()> {
                 st.upsert(vec![if seq == 7 { span(seq, big_len, tail) } else { span(seq, 1024, "") }])?;
             }
             st.commit()?;
-            out = json!({"spans": 10, "big_span_bytes": span(7, big_len, tail).input.len(), "segments": st.segment_count()});
+            out = json!({"spans": 10, "big_span_bytes": span(7, big_len, tail).input.len(), "segments": st.segment_count(), "budget": testing::ledger(&st)});
             st.close()?;
             out["disk_mb"] = mb(Store::open(dir, read_only)?.disk_bytes()?).into();
         }
@@ -2797,7 +2797,8 @@ fn soak(a: &[String]) -> R<()> {
     let max_rss = rss.iter().cloned().fold(0.0, f64::max);
     let v = json!({"pass": fails.is_empty() && bounded && max_rss < 3000.0, "secs": secs, "bounded": bounded, "unbounded_reasons": why,
         "max_rss_mb": max_rss, "max_segments": seg.iter().cloned().fold(0.0, f64::max), "final_disk_mb": mb(st.disk_bytes()?),
-        "final_spans": st.span_count(), "failures": fails, "notes": notes, "samples": samples, "pieces": pieces(), "writer_counts": writer_counts(&st)});
+        "final_spans": st.span_count(), "failures": fails, "notes": notes, "samples": samples, "pieces": pieces(), "writer_counts": writer_counts(&st),
+        "budget": testing::ledger(&st)});
     drop(st);
     finish("soak", v, &dir)
 }
@@ -3164,6 +3165,7 @@ fn updates(a: &[String]) -> R<()> {
     let final_commit = st.commit().map(|_| c0.elapsed().as_millis() as u64);
     let (segs_end, disk_end) = (st.segment_count(), st.disk_bytes()?);
     let counts = writer_counts(&st);
+    let budget = testing::ledger(&st); // gate 6 (G6-BUDGET): the byte budgets of the writer, before its close
     let c0 = Instant::now();
     st.close()?;
     let close_ms = c0.elapsed().as_millis() as u64;
@@ -3249,7 +3251,7 @@ fn updates(a: &[String]) -> R<()> {
         "final_commit_ms": final_commit.ok(), "close_ms": close_ms, "reopen_ms": reopen_ms, "verify_s": verify_s,
         "note": "other processes ran on the same machine: timings are noisy"});
     let mut v = v;
-    (v["pieces"], v["writer_counts"]) = (pieces().into(), counts);
+    (v["pieces"], v["writer_counts"], v["budget"]) = (pieces().into(), counts, budget);
     drop(st);
     finish(&name, v, &dir)
 }

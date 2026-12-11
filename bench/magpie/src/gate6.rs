@@ -574,6 +574,7 @@ fn kinds(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], op
         "modes": "count = Store::count; newest50 = Store::search_query newest, limit 50, no preview; threaded_count = testing::count_on_threads (a pool of `threads` per call, made inside the clock); join: Store::find_traces any_span (count: limit 0; newest50: limit 50); rows: Store::aggregate by model",
         "timing": "cold_ms = first run of the call in this process (other calls ran before it in the round); warm_ms = the next `repeats` runs; the answer is made and hashed after the clock stops",
         "reader_state_bytes_at_the_end": magpiedb::testing::state_used(&st),
+        "budget": magpiedb::testing::ledger(&st),
         "results": results}))
 }
 
@@ -635,6 +636,7 @@ fn walk(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], opt
     }
     finish(out, json!({"schema": "g6-walk/1", "variant": variant, "pieces": opts(variant, false).pieces, "cases_sha256": file_sha(cases_p),
         "what": "every page of 50 of every case (spans: previews of 300 characters; joins: trace rows), each page's rows and cursor hashed in order; the rows equal the count",
+        "budget": magpiedb::testing::ledger(&st),
         "results": results}))
 }
 
@@ -667,7 +669,7 @@ fn digest(dir: &Path, variant: &str, out: &Path, a: &[String], opts: &dyn Fn(&st
     let ok = got["lines"] == want["lines"] && got["multiset"] == want["multiset"] && !want["multiset"].is_null();
     let r = json!({"key": "digest", "kind": "export_digest", "cold_ms": ms(t), "answer": got, "ok": ok, "code": if ok { "OK" } else { "EXPORT_DIFFERS" },
         "checked_against": "the export of the off store of verify (lines and multiset digest)"});
-    finish(out, json!({"schema": "g6-digest/1", "variant": variant, "pieces": opts(variant, false).pieces, "results": [r]}))
+    finish(out, json!({"schema": "g6-digest/1", "variant": variant, "pieces": opts(variant, false).pieces, "budget": magpiedb::testing::ledger(&st), "results": [r]}))
 }
 
 // ---------- reads (row D) ----------
@@ -712,7 +714,8 @@ fn reads(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], op
     }
     finish(out, json!({"schema": "g6-reads/2", "variant": variant, "pieces": opts(variant, false).pieces, "repeats": repeats, "export_repeats": export_repeats,
         "open_ms": open_ms, "cases_sha256": file_sha(cases_p),
-        "timing": "cold_ms = first run in this process; export: the stream read and hashed inside the clock (both sides)", "results": results}))
+        "timing": "cold_ms = first run in this process; export: the stream read and hashed inside the clock (both sides)",
+        "budget": magpiedb::testing::ledger(&st), "results": results}))
 }
 
 // ---------- upserts and synthetic sessions (row E) ----------
@@ -900,6 +903,7 @@ fn upserts(dir: &Path, variant: &str, out: &Path, a: &[String], opts: &dyn Fn(&s
     }
     commit(&st, &mut commit_ms)?;
     let counts = super_counts(&st);
+    let budget = magpiedb::testing::ledger(&st);
     let t = Instant::now();
     st.close()?;
     let close_ms = ms(t);
@@ -973,7 +977,7 @@ fn upserts(dir: &Path, variant: &str, out: &Path, a: &[String], opts: &dyn Fn(&s
         "seconds": {"total_open_to_close": total_ms / 1000.0, "bulk_upsert_calls": write_ms / 1000.0, "commits": commit_ms.iter().sum::<f64>() / 1000.0,
             "single_span_calls": single_ms.iter().sum::<f64>() / 1000.0, "close": close_ms / 1000.0},
         "single_span_call_ms": {"p50": pct(0.5), "p99": pct(0.99), "max": pct(1.0)}, "commits": commit_ms.len(),
-        "writer_counts": counts, "results": results});
+        "writer_counts": counts, "budget": {"writer": budget, "checker": magpiedb::testing::ledger(&ro)}, "results": results});
     finish(out, v)
 }
 
@@ -988,7 +992,7 @@ fn super_counts(st: &Store) -> Value {
 fn readers(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], opts: &dyn Fn(&str, bool) -> Options) -> R<()> {
     let (repeats, callers) = (num(a, "--repeats", 7) as usize, num(a, "--callers", 4) as usize);
     let oracle = oracle_map(a);
-    let (_, list) = load_cases(cases_p);
+    let (case_file, list) = load_cases(cases_p);
     // One case of each family: reader states, not the kind table.
     let pick: Vec<Case> = ["word", "phrase_cut_2_6", "phrase_cut_10_20", "phrase_cut_2_6_trace", "contains_word", "prefix_words"].iter()
         .filter_map(|k| list.iter().find(|x| x.kind == *k).cloned()).collect();
@@ -1090,12 +1094,57 @@ fn readers(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], 
         r["checked_against"] = "the writer of the same store after its commit".into();
     }
     results.extend(after);
+    // The first call after a merge (the design of gate 6, 4.2 and row J; docs/gate6/acceptance.md, decision of the
+    // runner G6-D-NEW-2): the store's own merge path, through public calls only: the writer deletes the tiny trace
+    // of the case file and purges (`Store::purge_deleted`, also `POST /v1/purge` of the server: the segments with a
+    // deleted document, and their neighbours in time, are written again into new segments by the store's merge
+    // code, and it waits until that is done). The reader, warm on the old segments, refreshes and meets the new
+    // segments cold: the first call of each case then. Its answer is the writer's answer of the same call after the
+    // purge (the tiny trace may have matched it), and the runner compares it between the off and the on side.
+    let ids = |st: &Store| -> R<std::collections::BTreeSet<String>> { Ok(st.segments()?.into_iter().map(|s| format!("{}/{}", s.index, s.id)).collect()) };
+    let tiny = case_file["traces"]["tiny"]["trace_id"].as_str().map(str::to_string);
+    let seen_before = ids(&reader)?;
+    let used_before_merge = magpiedb::testing::state_used(&reader);
+    let mut merge = json!({"ran": false});
+    if let Some(tiny) = &tiny {
+        writer.delete_trace(tiny)?;
+        let t = Instant::now();
+        let purged = writer.purge_deleted()?;
+        let purge_ms = ms(t);
+        reader.refresh()?;
+        let seen_after = ids(&reader)?;
+        let new_segments = seen_after.difference(&seen_before).count();
+        merge = json!({"ran": true, "purge_ms": purge_ms, "segments_rewritten": purged.segments_rewritten, "docs_rewritten": purged.docs_rewritten,
+            "docs_removed": purged.docs_removed, "segments_with_deleted_after": purged.segments_with_deleted,
+            "segments_new_to_the_reader": new_segments, "segments_gone_from_the_reader": seen_before.difference(&seen_after).count(),
+            "reader_state_bytes_before": used_before_merge});
+        let merged = purged.segments_rewritten > 0 && new_segments > 0;
+        results.push(json!({"key": "first_after_merge/merged", "kind": "state", "ok": merged, "code": if merged { "OK" } else { "NO_MERGE" },
+            "answer": {"merged": merged}, "checked_against": "the purge wrote at least one segment again and the reader met a new segment"}));
+        let mut first = Vec::new();
+        state("first_after_merge", &reader, &mut first, false, &mut HashMap::new());
+        for r in &mut first {
+            let key = r["key"].as_str().unwrap().to_string();
+            let f = &pick.iter().find(|p| key.contains(&format!("/{}/", p.id))).unwrap().filter;
+            let w = writer.count(f).map_or_else(err_answer, |n| json!({"count": n}));
+            let ok = r["answer"] == w;
+            r["ok"] = ok.into();
+            r["code"] = if ok { "OK" } else { "MERGE_MISMATCH" }.into();
+            r["checked_against"] = "the writer of the same store after its purge".into();
+        }
+        results.extend(first);
+        merge["reader_state_bytes_after_the_first_calls"] = magpiedb::testing::state_used(&reader).into();
+    } else {
+        results.push(json!({"key": "first_after_merge/merged", "kind": "state", "ok": false, "code": "NO_TINY_TRACE", "answer": {"merged": false},
+            "checked_against": "the case file names no tiny trace to delete"}));
+    }
+    let budget = json!({"reader": magpiedb::testing::ledger(&reader), "writer": magpiedb::testing::ledger(&writer)});
     writer.close()?;
-    finish(out, json!({"schema": "g6-readers/2", "variant": variant, "pieces": opts(variant, false).pieces, "repeats": repeats, "callers": callers,
+    finish(out, json!({"schema": "g6-readers/3", "variant": variant, "pieces": opts(variant, false).pieces, "repeats": repeats, "callers": callers,
         "open_ms": open_ms, "commit_of_100_spans_ms": commit_ms, "cases_sha256": file_sha(cases_p),
         "callers_one": {"calls": one.len(), "wall_ms": one_wall, "median_call_ms": med(&times(&one)), "calls_per_s": one.len() as f64 / (one_wall / 1000.0)},
         "callers_many": {"callers": callers, "calls": all_many.len(), "wall_ms": many_wall, "median_call_ms": med(&times(&all_many)), "calls_per_s": all_many.len() as f64 / (many_wall / 1000.0)},
         "reader_state_bytes": {"warm": used_warm, "after_eviction": used_evicted, "after_the_calls_after_eviction": used_after},
-        "blocked": {"first_after_merge": "no public call forces a merge of a store: needs an integration hook (docs/gate6/acceptance.md J)"},
+        "first_after_merge": merge, "budget": budget,
         "results": results}))
 }

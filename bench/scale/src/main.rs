@@ -553,6 +553,9 @@ fn cmd_run(cli: Cli) -> i32 {
         let (truth, all) = producer.join().unwrap();
         // What the pointer writer did (counts; gate 6: a run with --pieces that made no pointer measures nothing of it).
         res["writer_counts"] = magpiedb::testing::PIECE_NAMES.iter().zip(magpiedb::testing::piece_counts(&store)).map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<String, Value>>().into();
+        // Gate 6 (G6-BUDGET): the byte budgets of the writer of the load (W and its sublimits, R, S), read before
+        // its close, outside every clock that matters (the load's seconds include the close).
+        res["budget"] = magpiedb::testing::ledger(&store);
         if let Err(e) = store.close() {
             cleanup(false);
             return fail(&format!("close: {e}"));

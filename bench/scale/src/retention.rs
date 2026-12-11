@@ -168,9 +168,10 @@ pub fn run(dir: &Path, keep_share: f64, steps: u64, rewrite_dead: bool) -> Resul
     let n = st.span_count();
     let pass = old_left == 0 && n == spans_before - dropped && from_rows == n && in_summaries == n && traces_of_spans == summaries && summaries == st.trace_count();
     let after = state(&st, dir)?;
+    let budget = magpiedb::testing::ledger(&st); // gate 6 (G6-BUDGET): the byte budgets of the last writer
     st.close().map_err(e)?;
     Ok(json!({
-        "store": dir, "keep_share": keep_share, "steps": steps,
+        "store": dir, "keep_share": keep_share, "steps": steps, "budget": budget,
         "rule": if rewrite_dead { "write the crossing segment again when a third of it is dead (--rewrite-dead; not the store's rule)" } else { "the store's rule: the crossing segment keeps its dead documents" },
         "time_range": {"from": lo, "to": hi, "last_cutoff": cutoff},
         "before": before, "after": after,

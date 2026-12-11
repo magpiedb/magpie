@@ -161,6 +161,27 @@ fn pieces() -> bool {
     }
 }
 
+/// MAGPIE_BENCH_WRITER_BYTES=<bytes> (the gate 6 window, rows F3 and F4; bench/gate6/README.md): the byte budget W of
+/// the writer's pieces of every store this process opens, through the hidden hook `magpiedb::testing::WRITER_BYTES`
+/// (D357: W has no option at launch; this is a measurement of a writer cache too small for its traces, never a setting
+/// of a store). Unset: the constant (128 MiB). Strict: a value that is not a whole number above 0 stops the process.
+fn writer_bytes() -> Option<usize> {
+    match std::env::var("MAGPIE_BENCH_WRITER_BYTES") {
+        Err(std::env::VarError::NotPresent) => None,
+        Ok(v) => match v.parse::<usize>() {
+            Ok(n) if n > 0 => Some(n),
+            _ => panic!("MAGPIE_BENCH_WRITER_BYTES must be a number of bytes above 0, not {v:?}"),
+        },
+        Err(e) => panic!("MAGPIE_BENCH_WRITER_BYTES: {e}"),
+    }
+}
+
+/// The ledger of the byte budgets of a store (gate 6, G6-BUDGET; `magpiedb::testing::ledger`): W and its sublimits,
+/// R and S, each with its limit, high water, refusals, `late` and `forced`. Read after the work, outside every clock.
+fn ledger(store: &Store) -> Value {
+    magpiedb::testing::ledger(store)
+}
+
 /// MAGPIE_MASK=<file>: the mask policy of the loads (`bench/magpie/run.sh` sets it from `MASK`). Not set: no mask.
 fn mask_policy() -> Option<magpiedb::MaskPolicy> {
     let file = std::env::var("MAGPIE_MASK").ok().filter(|f| !f.is_empty())?;
@@ -285,6 +306,7 @@ fn reimport(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
         }
         store.commit()?;
         let counts = writer_counts(&store);
+        let budget = ledger(&store);
         store.close()?;
         // Direction only (other work shares the machine): the open, every upsert, the commit, the close.
         let seconds = t0.elapsed().as_secs_f64();
@@ -298,10 +320,10 @@ fn reimport(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
         // Gate 6 (MAGPIE_BENCH_DIGEST=1): the export of each pass as a digest (lines and a multiset digest, any
         // order), outside the pass's clock; bench/gate6/run.py compares it with the export of the off store of verify.
         let digest = if std::env::var("MAGPIE_BENCH_DIGEST").as_deref() == Ok("1") { gate6::export_digest(&ro)? } else { Value::Null };
-        passes.push(json!({"writer_counts": counts, "disk_bytes": ro.disk_bytes()?, "spans": ro.span_count(), "segments": ro.segment_count(), "seconds": seconds,
+        passes.push(json!({"writer_counts": counts, "budget": budget, "disk_bytes": ro.disk_bytes()?, "spans": ro.span_count(), "segments": ro.segment_count(), "seconds": seconds,
             "segment_files": {"spans": of("spans"), "traces": of("traces")}, "export_digest": digest}));
     }
-    let stats = json!({"reimport": true, "spans": spans.len(), "text_bytes": text_bytes, "pieces": pieces(), "passes": passes});
+    let stats = json!({"reimport": true, "spans": spans.len(), "text_bytes": text_bytes, "pieces": pieces(), "writer_bytes": writer_bytes(), "passes": passes});
     println!("reimport {stats}");
     fs::write(dir.with_extension("reimport.json"), stats.to_string())?;
     Ok(())
@@ -357,7 +379,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
             if before_reopen.is_none() && reopen_at.is_some_and(|n| spans >= n) {
                 store.commit()?;
                 (commits, uncommitted) = (commits + 1, 0);
-                before_reopen = Some(json!({"at_spans": spans, "writer_counts": writer_counts(&store)}));
+                before_reopen = Some(json!({"at_spans": spans, "writer_counts": writer_counts(&store), "budget": ledger(&store)}));
                 store.close()?;
                 store = Store::open(dir, opts(variant, false))?;
             }
@@ -368,6 +390,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     commits += 1;
     let masked = store.mask_counts(); // with MAGPIE_MASK: what the policy replaced in this load
     let counts = writer_counts(&store);
+    let budget = ledger(&store);
     store.close()?; // waits for merges
     let secs = t0.elapsed().as_secs_f64();
     let rss = peak_rss_bytes();
@@ -381,6 +404,7 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
         "commits": commits, "writer_heap_bytes": heap, "peak_rss_bytes": rss, "mask": masked, "pieces": pieces(),
         "writer_counts": counts, "one_segment": one, "durability": durability, "rest": rest, "load_pid": std::process::id(),
         "reopened": before_reopen, "pieces_default_build": magpiedb::testing::PIECES_DEFAULT,
+        "writer_bytes": writer_bytes(), "budget": budget,
     });
     println!("ingest {stats}");
     fs::write(dir.with_extension("ingest.json"), stats.to_string())?;
@@ -424,6 +448,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
     // opens again. The counts of the writer before it are kept apart (a store counts from its open).
     let reopen_at: Option<u64> = std::env::var("MAGPIE_BENCH_REOPEN_AT").ok().and_then(|v| v.parse().ok());
     let mut before_reopen: Option<Value> = None;
+    let mut budget_before_reopen: Option<Value> = None;
     let mut r = BufReader::with_capacity(8 << 20, File::open(data.join("spans.ndjson"))?);
     // read the next whole trace (the file keeps the spans of a trace together)
     let mut peeked: Option<In> = None;
@@ -498,6 +523,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
             commit(&store, &mut commit_ms)?;
             since_commit = 0;
             before_reopen = Some(writer_counts(&store));
+            budget_before_reopen = Some(ledger(&store));
             store.close()?;
             store = Store::open(dir, opts(variant, false))?;
             hook(&store)?;
@@ -513,6 +539,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
     commit(&store, &mut commit_ms)?;
     let masked = store.mask_counts();
     let counts = writer_counts(&store);
+    let budget = ledger(&store);
     store.close()?;
     let secs = t0.elapsed().as_secs_f64();
     let rss = peak_rss_bytes();
@@ -537,6 +564,7 @@ fn live(data: &Path, dir: &Path, variant: &str, window: usize, commit_every: u64
         "window": window, "commit_every": commit_every, "scores": finals, "mask": masked, "pieces": pieces(),
         "writer_counts": counts, "one_segment": one, "reopened_at_upserts": reopen_at, "writer_counts_before_the_reopen": before_reopen,
         "pieces_default_build": magpiedb::testing::PIECES_DEFAULT,
+        "writer_bytes": writer_bytes(), "budget": budget, "budget_before_the_reopen": budget_before_reopen,
         "commit_ms": { "first_quarter_avg": avg(&commit_ms[..q.max(1)]), "last_quarter_avg": avg(&commit_ms[commit_ms.len() - q.max(1)..]),
                        "max": commit_ms.iter().cloned().fold(0.0, f64::max), "all": commit_ms },
     });
@@ -605,6 +633,7 @@ fn extra(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let masked = store.mask_counts();
     // What the writer did in the extra load (the store was opened for it): the upserts of spans of committed traces.
     let counts = writer_counts(&store);
+    let budget = ledger(&store);
     store.close()?;
     let secs = t0.elapsed().as_secs_f64();
     let one = merge_to_one(dir, variant)?;
@@ -612,7 +641,7 @@ fn extra(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let stats = json!({
         "extra_seconds": secs, "span_upserts": n_spans, "scores": n_scores, "raw_bytes": raw_bytes, "commits": commits + 1,
         "spans": ro.span_count(), "traces": ro.trace_count(), "disk_bytes": ro.disk_bytes()?, "segments": ro.segment_count(),
-        "mask": masked, "pieces": pieces(), "writer_counts": counts, "one_segment": one,
+        "mask": masked, "pieces": pieces(), "writer_counts": counts, "one_segment": one, "writer_bytes": writer_bytes(), "budget": budget,
     });
     println!("extra {stats}");
     fs::write(dir.with_extension("extra.json"), stats.to_string())?;
@@ -895,6 +924,9 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
         // true: the stores were opened with `Options::pieces` (PIECES=1): a repeated piece of a long text is kept once.
         "pieces": ing["pieces"],
         "writer_counts": ing["writer_counts"],
+        // gate 6 (G6-BUDGET): the byte budgets of the load (its ledger, from the state file) and of this query process
+        "budget_of_the_load": ing["budget"],
+        "budget": ledger(&store),
         // The test switch of ANU-72 build step 2 (CUT=1) is gone: always false, kept for the readers of old files.
         "cut_texts": false,
         // the run this result belongs to (bench/fair-manifest.mjs checks it: review B4)
@@ -1197,9 +1229,11 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
         "raw_bytes": ext["raw_bytes"], "disk_bytes": ext["disk_bytes"], "segments": ext["segments"],
         "mask": ext["mask"], // as "mask" of the first load: null, or the counts per rule of this load
         "pieces": ext["pieces"],
+        "budget_of_the_load": ext["budget"],
         "cut_texts": false, // the test switch of build step 2 is gone (as in the result above)
         "settings": "extra.ndjson after the queries Q1..Q8, into the same store: span lines with Store::upsert, score lines with Store::write_scores, batches of 1000 in file order, one commit per 64 MiB + a final one, Store::close inside the timer. Q12..Q23 in a new read-only process after that.",
     });
+    result["budget_of_the_extra_queries"] = ledger(&store);
     set_status(result["queries"].as_object_mut().unwrap()); // the extra records too
     fs::write(out, serde_json::to_string_pretty(&result).unwrap())?;
     let mut bad = false;
@@ -1218,6 +1252,11 @@ fn query_extra(data: &Path, dir: &Path, variant: &str, out: &Path) -> magpiedb::
 
 fn main() -> magpiedb::Result<()> {
     let a: Vec<String> = std::env::args().collect();
+    // Every store of this process opens on this thread: the hidden W of the gate 6 window (rows F3, F4) is taken
+    // from it at each open.
+    if let Some(w) = writer_bytes() {
+        magpiedb::testing::WRITER_BYTES.set(w);
+    }
     match a.get(1).map(String::as_str) {
         Some("ingest") => ingest(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("live") => live(Path::new(&a[2]), Path::new(&a[3]), &a[4], 200, 2000),

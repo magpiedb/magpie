@@ -166,9 +166,10 @@ pub fn run(dir: &Path, user: &str) -> Result<Value, String> {
         && dead_left == 0
         && purge.segments_with_deleted == 0
         && depth_before == depth_after;
+    let budget = magpiedb::testing::ledger(&st); // gate 6 (G6-BUDGET): the byte budgets of the last writer
     st.close().map_err(e)?;
     Ok(json!({
-        "store": dir, "user": user, "power": power(),
+        "store": dir, "user": user, "power": power(), "budget": budget,
         "before": before,
         "delete": {
             "report": report, "delete_ms": delete_ms, "most_memory_mb": delete_peak_mb,
