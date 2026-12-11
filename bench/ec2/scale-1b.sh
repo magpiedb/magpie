@@ -58,7 +58,7 @@ for i in 1 2 3; do
   if $PACK >> "$NOTE" 2>&1; then packed=1; break; fi
   sleep 30
 done
-note "pack at the end: ${packed:+ok}${packed:-FAILED}"
+note "pack at the end: $([ -n "$packed" ] && echo ok || echo FAILED)"
 if [ "${SHUTDOWN:-0}" = 1 ] && [ -n "$packed" ]; then
   note "shutdown now (the run is done; the shutdown packs once more)"
   shutdown -h now
