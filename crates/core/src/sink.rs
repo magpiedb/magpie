@@ -13,47 +13,76 @@
 //! (`run`) takes everything that waits, gives it to `LogSink::keep` in one call, and moves `kept`. A caller waits
 //! for `kept` to reach its number (`Queue::wait_kept`): many callers share one call, as many share one disk flush
 //! (`wal::Flusher`). A record that no caller waits for (the retention timer) goes in its place all the same.
+//!
+//! The open (the review of H1): the sink says first what it holds (`LogSink::start`). A record can be in the local
+//! log and not in the copy: its `keep` failed, or the process died while `keep` waited. The open gives the sink
+//! every such record (`Wal::give_to_sink`) before it returns, and the log keeps each of its files until the sink has
+//! all its records (`Wal::committed` deletes up to the lesser of the commit and `Queue::kept`). A copy that holds a
+//! record the local log does not (it is ahead: the machine lost the end of its log) refuses the open (`Wal::open`).
 
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 use crate::wal::Bytes;
 
+/// What a log sink holds when a store opens: the answer of `LogSink::start`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SinkHolds {
+    /// No record: a new copy. The store gives it every record that its write log still has, from the oldest one,
+    /// then every new record. A restore needs a backup that holds the records before the first one it got.
+    Nothing,
+    /// Every record from the first one it holds up to and with this number, with no gap, and none after it.
+    UpTo(u64),
+}
+
 /// Where a copy of the write log goes: `Options::log_sink`.
 ///
-/// The store calls `start` once, at `Store::open`, after it applied the log again, and then `keep` with every record
-/// it appends to its write log: in order of their numbers, with no gap, each record once, one call at a time (from
-/// one thread of the store). A write call (`write`, `upsert`, `write_scores`, `delete_trace`, `delete_traces`,
-/// `drop_before`) returns success only after `keep` returned `Ok` for its record. A sink that wants to try again
-/// after an error does so inside `keep`: an `Err` fails the store (`Health::Failed`), and no later write is
-/// accepted until the store is opened again.
+/// The store calls `start` once, at `Store::open`, before it reads its write log, and then `keep`: first with every
+/// record of its log after the last one that `start` said (records the copy lacks), before the open returns; then
+/// with every record it appends to its write log. In order of their numbers, with no gap, each record once, one call
+/// at a time (from one thread of the store). A write call (`write`, `upsert`, `write_scores`, `delete_trace`,
+/// `delete_traces`, `drop_before`) returns success only after `keep` returned `Ok` for its record. A sink that wants
+/// to try again after an error does so inside `keep`: an `Err` fails the store (`Health::Failed`), and no later write
+/// is accepted until the store is opened again. There is no time limit: a `keep` that never returns holds every
+/// write, and `close`, for good.
 ///
 /// A record that `keep` got can still be lost with the machine when no caller was answered yet, and a record whose
-/// call got an error can still be in the local log: at the next open the store applies its own log, as always. The
-/// sink is a second home for the accepted writes, not the judge of them.
+/// call got an error can still be in the local log: at the next open the store applies its own log, as always, and
+/// gives the sink that record too.
 ///
-/// A sink that keeps each call as a file of the write log in a folder on a second disk (the example of
-/// `docs/guide/log-sink.md`):
+/// A sink that keeps each call as a file of the write log in a folder on a second disk, and the number of its last
+/// record in a file of its own (the example of `docs/guide/log-sink.md`):
 ///
 /// ```no_run
-/// use std::{fs, io::Write, path::PathBuf, sync::Arc};
-/// use magpiedb::{Durability, LogRecords, LogSink, Options, Store};
+/// use std::{fs, io::Write, path::{Path, PathBuf}, sync::Arc};
+/// use magpiedb::{Durability, LogRecords, LogSink, Options, SinkHolds, Store};
 ///
 /// struct SecondDisk(PathBuf);
 ///
+/// /// A new file, whole or not at all: a temporary file, flushed, renamed, and the folder flushed.
+/// fn write_new(dir: &Path, name: &str, fill: impl FnOnce(&mut fs::File) -> std::io::Result<()>) -> std::io::Result<()> {
+///     let tmp = dir.join(format!("{name}.tmp"));
+///     let mut f = fs::File::create(&tmp)?;
+///     fill(&mut f)?;
+///     f.sync_all()?;
+///     fs::rename(&tmp, dir.join(name))?;
+///     fs::File::open(dir)?.sync_all()
+/// }
+///
 /// impl LogSink for SecondDisk {
-///     fn start(&self, _next_seq: u64) -> std::io::Result<()> {
-///         fs::create_dir_all(&self.0)
-///     }
-///     fn keep(&self, first: u64, _last: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
-///         let (tmp, name) = (self.0.join(format!("{first:020}.tmp")), self.0.join(format!("{first:020}.log")));
-///         let mut f = fs::File::create(&tmp)?;
-///         for block in records.blocks() {
-///             f.write_all(block)?; // at most 1 MiB each: never one buffer per record
+///     fn start(&self) -> std::io::Result<SinkHolds> {
+///         fs::create_dir_all(&self.0)?;
+///         match fs::read_to_string(self.0.join("last")) {
+///             Ok(n) => Ok(SinkHolds::UpTo(n.trim().parse().map_err(std::io::Error::other)?)),
+///             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SinkHolds::Nothing),
+///             Err(e) => Err(e), // cannot tell what it holds: the open is refused
 ///         }
-///         f.sync_all()?;
-///         fs::rename(&tmp, &name)?;
-///         fs::File::open(&self.0)?.sync_all() // the new name too
+///     }
+///     fn keep(&self, first: u64, last: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
+///         write_new(&self.0, &format!("{first:020}.log"), |f| {
+///             records.blocks().try_for_each(|block| f.write_all(block)) // at most 1 MiB each
+///         })?;
+///         write_new(&self.0, "last", |f| write!(f, "{last}"))
 ///     }
 /// }
 ///
@@ -62,10 +91,17 @@ use crate::wal::Bytes;
 /// # Ok::<(), magpiedb::Error>(())
 /// ```
 pub trait LogSink: Send + Sync {
-    /// Called once by `Store::open`, after the replay of the write log and before any record: `next_seq` is the
-    /// number of the first record that `keep` will get. An `Err` fails the open. A sink that holds a copy already
-    /// can check here that the numbers go on (a store that was opened on another folder gives another number).
-    fn start(&self, next_seq: u64) -> std::io::Result<()>;
+    /// Called once by `Store::open`, before it reads its write log: what this sink holds. `UpTo(n)`: every record up
+    /// to n. `Nothing`: a new copy. The store then gives `keep` every record of its log after that one, and the open
+    /// returns only after `keep` returned `Ok` for all of them.
+    ///
+    /// The open is refused, before it changes anything, when the copy is AHEAD of the store's log (it holds a record
+    /// that the log does not: the machine lost the end of its log; restore the store from the copy first), and when
+    /// the copy ends before the oldest record that the log still has (a gap that nothing can fill). There is no "I do
+    /// not know": a sink that cannot tell what it holds returns an `Err`, and the open is refused with it, as with a
+    /// panic. Never answer `Nothing` for a copy that holds records: the store would give it records again from the
+    /// oldest one its log has.
+    fn start(&self) -> std::io::Result<SinkHolds>;
 
     /// Keep these records: `first_seq` to `last_seq`, every number between them, in order. `records` gives the
     /// bytes of each record exactly as they are in the log file: written one after the other into a file named
@@ -175,10 +211,26 @@ struct State {
 }
 
 impl Queue {
-    /// `next_seq`: the number of the first record (`LogSink::start` got it).
-    pub fn new(sink: Arc<dyn LogSink>, next_seq: u64, max_bytes: usize, on_fail: Box<dyn Fn(&str) + Send + Sync>) -> Arc<Queue> {
-        let state = State { kept: next_seq.saturating_sub(1), ..Default::default() };
+    /// `kept`: the sink has every record up to this number already (`LogSink::start`, `Wal::sink_from`).
+    pub fn new(sink: Arc<dyn LogSink>, kept: u64, max_bytes: usize, on_fail: Box<dyn Fn(&str) + Send + Sync>) -> Arc<Queue> {
+        let state = State { kept, ..Default::default() };
         Arc::new(Queue { sink, state: Mutex::new(state), came: Condvar::new(), moved: Condvar::new(), max_bytes, on_fail })
+    }
+
+    /// Every record up to this number is with the sink. The log deletes no file with a later record
+    /// (`Wal::committed`).
+    pub fn kept(&self) -> u64 {
+        self.state.lock().unwrap().kept
+    }
+
+    /// A record of the local log that the sink lacks, given at the open (`Wal::give_to_sink`): in the queue in the
+    /// order of the numbers, with room as a caller's record (`max_sink_bytes`).
+    pub fn give(&self, seq: u64, bytes: Bytes) -> crate::Result<()> {
+        let n = bytes.len();
+        self.reserve(n)?;
+        self.push(seq, bytes);
+        self.release(n);
+        Ok(())
     }
 
     fn refused(why: &str) -> crate::Error {

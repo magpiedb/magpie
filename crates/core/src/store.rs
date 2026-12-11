@@ -158,9 +158,12 @@ pub struct Options {
     /// it appends to its log, in order, with no gap, and `write`, `upsert`, `write_scores`, `delete_trace`,
     /// `delete_traces` and `drop_before` return success only after the sink has their record (with `Os` and `Disk`
     /// alike; the deletes and the drop after their commit too). A drop of the retention timer goes to the sink in its
-    /// place, and nobody waits for it. An error of the sink fails the store (`Health::Failed`). Needs a log: an open
-    /// with `Durability::None` and a sink is refused (with no log, some writes have no record). One more thread per
-    /// store while it is open. A read-only open calls no sink. None (the default): no sink, no extra work.
+    /// place, and nobody waits for it. An error of the sink fails the store (`Health::Failed`). At the open the sink
+    /// says what it holds (`LogSink::start`), and the open gives it every record of the log that it lacks before it
+    /// returns; each log file stays until the sink has its records. A sink ahead of the log, or one with a gap before
+    /// the oldest record of the log, refuses the open. Needs a log: an open with `Durability::None` and a sink is
+    /// refused (with no log, some writes have no record). One more thread per store while it is open. A read-only
+    /// open calls no sink. None (the default): no sink, no extra work.
     pub log_sink: Option<Arc<dyn crate::LogSink>>,
     /// The bytes of records that wait for the log sink (appended, and `LogSink::keep` has not returned for them):
     /// at this many a new write waits, as it waits for `max_queued_bytes`. A record larger than this goes in alone.
@@ -177,8 +180,9 @@ pub struct Options {
 
 // `Options` was `UnwindSafe` and `RefUnwindSafe` before it held a sink, and callers depend on it (`catch_unwind`
 // around `Store::open`, bench/tenants). A `dyn LogSink` is neither, by itself. The store never lets a panic of the
-// sink cross into its own state: the thread of the sink catches it, and the store fails (sink.rs). So the options
-// stay both, and a sink needs no `RefUnwindSafe` (a client of a bucket often is not).
+// sink cross into its own state: a panic of `keep` is caught on the thread of the sink, and the store fails (sink.rs);
+// a panic of `start` is caught on the thread of the caller of `Store::open`, and the open fails (`sink_start`), before
+// the log is read. So the options stay both, and a sink needs no `RefUnwindSafe` (a client of a bucket often is not).
 impl std::panic::UnwindSafe for Options {}
 impl std::panic::RefUnwindSafe for Options {}
 
@@ -3382,7 +3386,9 @@ impl Writer {
                     let res = match failed(&shared) {
                         Some(e) => Err(e),
                         None if self.dirty => self.commit().inspect_err(|e| fail(&shared, e)),
-                        None => Ok(self.last_opstamp),
+                        // Nothing new: with a log sink, the files that a commit kept for the sink go when the sink
+                        // has their records now (`Wal::tidy`; it does nothing with no sink).
+                        None => self.wal.lock().unwrap().tidy().map(|()| self.last_opstamp).inspect_err(|e| fail(&shared, e)),
                     };
                     deadline = None;
                     shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
@@ -4133,6 +4139,12 @@ struct Front {
     _lock: WriterLock,
 }
 
+/// `LogSink::start` on the thread of the caller of `Store::open`: a panic of it is an error of the open (the caller's
+/// thread must not unwind through the open with a half-made store).
+fn sink_start(sink: &dyn crate::LogSink) -> std::io::Result<crate::SinkHolds> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink.start())).unwrap_or_else(|_| Err(std::io::Error::other("it panicked")))
+}
+
 /// Room that a caller reserved for its record in the queue of the log sink (`Options::max_sink_bytes`), given back
 /// when this goes: after the append (the record then counts in the queue) or on any return before it.
 struct SinkRoom<'a>(Option<(&'a crate::sink::Queue, usize)>);
@@ -4511,7 +4523,14 @@ impl Store {
             check = testing::READ_BACK.get();
             let next_piece = next_piece.max(testing::NEXT_PIECE.get());
             refs = cut || next_piece > 0 || check || testing::DIRTY.get() != 0;
-            let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk, refs, refs && opts.durability == Durability::None, opts.strict_log)?;
+            // The log sink (sink.rs) says what it holds before the log is read: `Wal::open` refuses a copy ahead of
+            // the log, or one with a gap, before it changes anything. A panic of `start` is an error of the open.
+            let holds = match &opts.log_sink {
+                Some(s) if apply_log => Some(sink_start(s.as_ref()).map_err(|e| refuse(format!("{}: the log sink cannot tell what it holds (LogSink::start), and the open is refused: {e}", path.display())))?),
+                _ => None,
+            };
+            let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk, refs, refs && opts.durability == Durability::None, opts.strict_log, holds)?;
+            let sink_from = wal.sink_from();
             let back = refs.then(|| wal.read_back());
             let wal = Arc::new(Mutex::new(wal));
             let tx: Queue = Arc::new(Mutex::new(None));
@@ -4524,6 +4543,23 @@ impl Store {
             // The reserve of free space (space.rs), and what the callers and the writer thread share: both merge
             // rules look at them before they start a merge (`merge_room`).
             let shared = Arc::new(Shared::default());
+            // The queue of the log sink, on the log before the replay and its commit: from here no file of the log
+            // goes before the sink has its records (`Wal::committed`).
+            let sink = match &opts.log_sink {
+                Some(s) if apply_log => {
+                    let failing = shared.clone();
+                    let on_fail = Box::new(move |why: &str| {
+                        failing.failed.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| format!("the log sink failed: {why}"));
+                        // With the lock of the callers' wait for room, so that none misses the call (`Writer::run`).
+                        let _queued = failing.queued.lock().unwrap_or_else(|e| e.into_inner());
+                        failing.space.notify_all();
+                    });
+                    let q = crate::sink::Queue::new(s.clone(), sink_from - 1, opts.max_sink_bytes, on_fail);
+                    wal.lock().unwrap().set_sink(q.clone());
+                    Some(q)
+                }
+                _ => None,
+            };
             let space = Arc::new(crate::space::Space::new(&path, opts.min_free_bytes, testing::FREE_BYTES.get()));
             let trace_rule = CappedMerges::new(Cap::Share(8), segment_times(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()), never).with_room(crate::merge::segment_bytes(tpath.clone(), 26), merge_room(&space, &shared, 1));
             traces.set_merge_policy(Box::new(trace_rule.clone()));
@@ -4678,25 +4714,23 @@ impl Store {
                 testing::NO_THREAD_AT_OPEN.set(left - 1);
                 return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock).into());
             }
-            // The log sink (sink.rs): told the number of its first record, after the replay and its commit and before
-            // anything can append (a caller, or the retention timer of the writer thread, which looks at once).
-            let sink = match &opts.log_sink {
-                Some(s) if apply_log => {
-                    let next = wal.lock().unwrap().next_seq();
-                    s.start(next).map_err(|e| refuse(format!("{}: the log sink refused to start at record {next}: {e}", path.display())))?;
-                    let failing = shared.clone();
-                    let on_fail = Box::new(move |why: &str| {
-                        failing.failed.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| format!("the log sink failed: {why}"));
-                        // With the lock of the callers' wait for room, so that none misses the call (`Writer::run`).
-                        let _queued = failing.queued.lock().unwrap_or_else(|e| e.into_inner());
-                        failing.space.notify_all();
-                    });
-                    let q = crate::sink::Queue::new(s.clone(), next, opts.max_sink_bytes, on_fail);
-                    wal.lock().unwrap().set_sink(q.clone());
+            // The log sink (sink.rs): after the replay and its commit, and before anything can append (a caller, or
+            // the retention timer of the writer thread, which looks at once), it gets every record of the log that it
+            // lacks (the review of H1: its `keep` failed, or the process died while it waited), and the open returns
+            // only when it has them. Its own thread gives them, as every record.
+            let sink = match sink {
+                Some(q) => {
                     let thread = q.spawn()?;
+                    let to = wal.lock().unwrap().next_seq() - 1;
+                    let caught_up = wal.lock().unwrap().give_to_sink(sink_from, to).and_then(|()| q.wait_kept(to));
+                    if let Err(e) = caught_up {
+                        q.close();
+                        let _ = thread.join();
+                        return Err(refuse(format!("{}: the log sink did not take the records {sink_from} to {to} of the write log, which it lacks: {e}", path.display())));
+                    }
                     Some((q, thread))
                 }
-                _ => None,
+                None => None,
             };
             let thread = match std::thread::Builder::new().name("magpie-writer".into()).spawn(move || w.run(rx, for_thread)) {
                 Ok(t) => t,
@@ -5144,7 +5178,8 @@ impl Store {
         }
         match q.failed() {
             Some(why) => Err(refuse(format!("the log sink failed: {why}"))),
-            None => Ok(()),
+            // The sink has every record now: the files of the log that the last commit holds too go.
+            None => f.wal.lock().unwrap().tidy(),
         }
     }
 

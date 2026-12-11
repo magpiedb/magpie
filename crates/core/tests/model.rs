@@ -3869,6 +3869,15 @@ impl CopySink {
         sink_records_of(&self.dir.0).into_iter().collect()
     }
 
+    /// Records that this sink holds already, as one file of its folder (a sink that stopped before the records after
+    /// them).
+    fn fill(&self, recs: &[(u64, Vec<u8>)]) {
+        if let Some((first, _)) = recs.first() {
+            let all: Vec<u8> = recs.iter().flat_map(|r| r.1.iter().copied()).collect();
+            std::fs::write(self.dir.0.join(format!("{first:020}.log")), all).unwrap();
+        }
+    }
+
     /// The sink's files, written into the `wal/` of a store folder in place of what it has there.
     fn put_log(&self, store: &Path) {
         for e in std::fs::read_dir(store.join("wal")).unwrap().flatten() {
@@ -3883,19 +3892,28 @@ impl CopySink {
 }
 
 impl LogSink for CopySink {
-    fn start(&self, next_seq: u64) -> std::io::Result<()> {
-        let mut next = self.next.lock().unwrap();
-        if *next != 0 && *next != next_seq {
-            self.wrong.lock().unwrap().get_or_insert(format!("start({next_seq}) after the records before {}", *next));
+    /// What its folder holds: the run of records from its first one. A sink of this case that kept records before
+    /// (a reopen) must hold exactly those.
+    fn start(&self) -> std::io::Result<SinkHolds> {
+        let mut last: Option<u64> = None;
+        for (q, _) in sink_records_of(&self.dir.0) {
+            if last.is_some_and(|l| q != l + 1) {
+                self.wrong.lock().unwrap().get_or_insert(format!("its folder has record {q} after {last:?}"));
+            }
+            last = Some(q);
         }
-        *next = next_seq;
-        Ok(())
+        let mut next = self.next.lock().unwrap();
+        if *next != 0 && *next != u64::MAX && last.is_none_or(|l| l + 1 != *next) {
+            self.wrong.lock().unwrap().get_or_insert(format!("start: the folder holds the records up to {last:?}, and the sink kept the records before {}", *next));
+        }
+        *next = last.map_or(u64::MAX, |l| l + 1); // u64::MAX: a new copy takes the first record the store gives
+        Ok(last.map_or(SinkHolds::Nothing, SinkHolds::UpTo))
     }
 
     fn keep(&self, first: u64, last: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
         let mut next = self.next.lock().unwrap();
         let mut all = Vec::new();
-        let mut wrong = (first != *next || last + 1 - first != records.len() as u64).then(|| format!("keep({first}, {last}) of {} records, the next record is {}", records.len(), *next));
+        let mut wrong = ((*next != u64::MAX && first != *next) || last + 1 - first != records.len() as u64).then(|| format!("keep({first}, {last}) of {} records, the next record is {}", records.len(), *next));
         for (i, r) in records.iter().enumerate() {
             let at = all.len();
             r.blocks().for_each(|b| all.extend_from_slice(b));
@@ -3937,8 +3955,9 @@ fn sink_records_of(dir: &Path) -> Vec<(u64, Vec<u8>)> {
 }
 
 /// The log sink in the model runs: crash checks that opened the crash copy with the log of the sink, records given
-/// to the sinks, records of a crash copy's log compared byte for byte with the sink's.
-static SINK_COUNTS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+/// to the sinks, records of a crash copy's log compared byte for byte with the sink's, restores after a normal open
+/// with a sink that lacked the records of the local log.
+static SINK_COUNTS: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
 
 fn opts_for(seed: u64) -> Options {
     let threads = if seed % 4 == 1 { 4 } else { 1 };
@@ -4093,6 +4112,27 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
         verify(&format!("{ctx} crash copy with the log of the sink (every accepted write)"), &c, all, &tids, &[]);
         c.close().unwrap();
         SINK_COUNTS[0].fetch_add(1, Ordering::Relaxed);
+        // The sink stopped with records that it does not have (the review of H1: a kill while `keep` waited, or an
+        // error of `keep`): a sink over a copy that lacks every record of the crash copy's local log. The crash copy
+        // opens the normal way with it; then a restore from the crash copy's commit and that copy alone (the disk of
+        // the store lost) must hold every accepted write. Before the fix the open applied those records and the copy
+        // never got them.
+        let local = sink_records_of(&copy.0.join("wal"));
+        if let Some(&(first_local, _)) = local.first() {
+            let lag = CopySink::new("lag");
+            lag.fill(&kept.range(..first_local).map(|(q, b)| (*q, b.clone())).collect::<Vec<_>>());
+            let (opened, base) = (TempDir::new("lag-open"), TempDir::new("lag-base"));
+            copy_dir(&copy.0, &opened.0);
+            copy_dir(&copy.0, &base.0);
+            let c = Store::open(&opened.0, Options { log_sink: Some(lag.clone()), ..manual.clone() }).unwrap_or_else(|e| panic!("{ctx}: the crash copy with a sink that lacks the records of its log does not open: {e}"));
+            c.close().unwrap();
+            lag.check(ctx);
+            lag.put_log(&base.0);
+            let r = Store::open(&base.0, Options { strict_log: true, ..manual.clone() }).unwrap_or_else(|e| panic!("{ctx}: a restore from the crash copy's commit and the copy of a sink that had lacked the records of the local log does not open: {e}"));
+            verify(&format!("{ctx} restore from the commit and the copy of a sink that had stopped with records it lacked (every accepted write)"), &r, all, &tids, &[]);
+            r.close().unwrap();
+            SINK_COUNTS[3].fetch_add(1, Ordering::Relaxed);
+        }
     }
     let torn = TempDir::new("torn");
     copy_dir(&copy.0, &torn.0);
@@ -5115,8 +5155,8 @@ fn model_small() {
         assert!(errs_hit >= 25, "the generator makes too few error_text queries that match: {errs_hit} of {errs}");
     }
     let sunk = SINK_COUNTS.each_ref().map(|n| n.load(Ordering::Relaxed));
-    eprintln!("the log sink (ANU-122): {} crash copies opened with the log of the sink, {} records given to sinks, {} records of a crash copy compared with the sink's bytes", sunk[0], sunk[1], sunk[2]);
-    assert!(std::env::var_os("MODEL_SEED").is_some() || (sunk[0] >= SINK_FLOOR && sunk[2] >= SINK_FLOOR), "too few crash checks with the log sink: {sunk:?}");
+    eprintln!("the log sink (ANU-122): {} crash copies opened with the log of the sink, {} records given to sinks, {} records of a crash copy compared with the sink's bytes, {} restores after a normal open with a sink that lacked the records of the local log", sunk[0], sunk[1], sunk[2], sunk[3]);
+    assert!(std::env::var_os("MODEL_SEED").is_some() || (sunk[0] >= SINK_FLOOR && sunk[2] >= SINK_FLOOR && sunk[3] >= SINK_FLOOR), "too few crash checks with the log sink: {sunk:?}");
     eprintln!("model_small done; contains and prefix queries made by the model runs of this process so far: {}", inside_made());
 }
 

@@ -63,7 +63,12 @@ struct TestSink {
     records: Mutex<BTreeMap<u64, Vec<u8>>>,
     /// (first, last, records) of each call, in order.
     calls: Mutex<Vec<(u64, u64, usize)>>,
-    starts: Mutex<Vec<u64>>,
+    /// The answers of `start`.
+    starts: Mutex<Vec<SinkHolds>>,
+    /// The record that the first `keep` must begin with, after `start` said `UpTo` (a sink made again on a copy).
+    expect: Mutex<Option<u64>>,
+    /// The first record of the first `keep` call (given before it waits).
+    first_given: Mutex<Option<u64>>,
     /// The last record that a `keep` call was given (before it returned).
     given: AtomicU64,
     hold: Mutex<bool>,
@@ -100,6 +105,17 @@ impl TestSink {
             std::thread::sleep(Duration::from_millis(2));
         }
     }
+    /// Waits (at most 60 s) for the first `keep` call: its first record.
+    fn first_given(&self) -> u64 {
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(q) = *self.first_given.lock().unwrap() {
+                return q;
+            }
+            assert!(Instant::now() < until, "no keep call in 60 s");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
     fn has(&self, seq: u64) -> bool {
         self.records.lock().unwrap().contains_key(&seq)
     }
@@ -121,13 +137,44 @@ impl Drop for Free<'_> {
     }
 }
 
+/// What a copy in a folder holds (the files `<first>.log` of a sink): the last record of the run from its first one,
+/// or an error when the records do not go on by 1.
+fn holds_of(dir: &Path) -> std::io::Result<SinkHolds> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect();
+    files.sort();
+    let mut last: Option<u64> = None;
+    for f in files {
+        for (q, _) in split(&std::fs::read(f)?) {
+            if last.is_some_and(|l| q != l + 1) {
+                return Err(std::io::Error::other(format!("the copy has record {q} after {last:?}")));
+            }
+            last = Some(q);
+        }
+    }
+    Ok(last.map_or(SinkHolds::Nothing, SinkHolds::UpTo))
+}
+
 impl LogSink for TestSink {
-    fn start(&self, next_seq: u64) -> std::io::Result<()> {
-        self.starts.lock().unwrap().push(next_seq);
-        Ok(())
+    fn start(&self) -> std::io::Result<SinkHolds> {
+        let holds = match &self.dir {
+            Some(d) => holds_of(d)?,
+            None => self.records.lock().unwrap().keys().next_back().map_or(SinkHolds::Nothing, |l| SinkHolds::UpTo(*l)),
+        };
+        *self.expect.lock().unwrap() = match holds {
+            SinkHolds::UpTo(l) => Some(l + 1),
+            SinkHolds::Nothing => None,
+        };
+        self.starts.lock().unwrap().push(holds);
+        Ok(holds)
     }
 
     fn keep(&self, first: u64, last: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
+        self.first_given.lock().unwrap().get_or_insert(first);
+        if let Some(e) = self.expect.lock().unwrap().take() {
+            if first != e {
+                self.wrong.lock().unwrap().get_or_insert(format!("the first call begins with {first}, and start said the sink holds the records up to {}", e - 1));
+            }
+        }
         self.given.store(last, Ordering::SeqCst);
         let mut held = self.hold.lock().unwrap();
         while *held {
@@ -209,7 +256,7 @@ fn every_kind_of_write_waits_for_the_sink() -> Result<()> {
         let dir = Dir::new("kinds");
         let sink = TestSink::new();
         let st = Store::open(&dir.0, opts(durability, &sink))?;
-        assert_eq!(*sink.starts.lock().unwrap(), vec![1], "a new store: the first record is 1");
+        assert_eq!(*sink.starts.lock().unwrap(), vec![SinkHolds::Nothing], "a new sink");
         st.write(vec![span("b", "s", now_ms()), span("c", "s", now_ms())])?;
         for (name, call) in &calls {
             let seq = sink.last() + 1;
@@ -258,8 +305,7 @@ fn the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits() -> Result
     sink.hold(true);
     let st = Store::open(&dir.0, Options { retention: Some(Duration::from_secs(3600)), ..opts(Durability::Os, &sink) })?;
     let _free = sink.free_at_end();
-    let first = sink.starts.lock().unwrap()[0];
-    sink.wait_given(first);
+    let first = sink.first_given();
     // The drop commits while keep still waits for its record: nobody waits for the sink there.
     let until = Instant::now() + Duration::from_secs(60);
     while st.span_count() > 0 {
@@ -411,8 +457,8 @@ static CALLS: AtomicUsize = AtomicUsize::new(0);
 struct Panics;
 
 impl LogSink for Panics {
-    fn start(&self, _: u64) -> std::io::Result<()> {
-        Ok(())
+    fn start(&self) -> std::io::Result<SinkHolds> {
+        Ok(SinkHolds::Nothing)
     }
     fn keep(&self, _: u64, _: u64, _: &LogRecords<'_>) -> std::io::Result<()> {
         CALLS.fetch_add(1, Ordering::SeqCst);
@@ -442,10 +488,11 @@ fn copy_store(from: &Path, to: &Path) {
     }
 }
 
-/// `start` gets the number of the first record that `keep` will get: after a replay of records that no commit
-/// held, the number after them; after a clean close, the number after the last record.
+/// The open gives a sink every record of the log after the last one it holds: a new sink (`Nothing`) gets the records
+/// that no commit held (after a crash), then the new ones; after a clean close, a sink that holds them all gets none
+/// again, and a new sink starts after them.
 #[test]
-fn start_gets_the_number_of_the_next_record() -> Result<()> {
+fn the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds() -> Result<()> {
     let dir = Dir::new("start");
     let (a, copy) = (dir.join("a"), dir.join("copy"));
     let st = Store::open(&a, Options { durability: Durability::Os, commit_interval: None, ..Default::default() })?;
@@ -457,15 +504,23 @@ fn start_gets_the_number_of_the_next_record() -> Result<()> {
     st.close()?;
     let sink = TestSink::new();
     let c = Store::open(&copy, opts(Durability::Os, &sink))?;
-    assert_eq!(*sink.starts.lock().unwrap(), vec![5], "after a replay of 4 records");
+    assert_eq!(*sink.calls.lock().unwrap(), vec![(1, 4, 4)], "a new sink gets the 4 records of the log at the open");
     assert_eq!(c.span_count(), 1, "the test is wrong: the replay");
     c.write(vec![span("x", "2", now_ms())])?;
-    assert_eq!(*sink.calls.lock().unwrap(), vec![(5, 5, 1)]);
+    assert_eq!(*sink.calls.lock().unwrap(), vec![(1, 4, 4), (5, 5, 1)]);
+    c.close()?;
+    assert!(log_records(&copy).is_empty(), "a clean close left log files that the commit and the sink both hold");
+    let c = Store::open(&copy, opts(Durability::Os, &sink))?;
+    assert_eq!(*sink.starts.lock().unwrap(), vec![SinkHolds::Nothing, SinkHolds::UpTo(5)]);
+    assert_eq!(sink.calls.lock().unwrap().len(), 2, "a sink that holds every record got a call at the open");
     c.close()?;
     let sink = TestSink::new();
     let c = Store::open(&copy, opts(Durability::Os, &sink))?;
-    assert_eq!(*sink.starts.lock().unwrap(), vec![6], "after a clean close");
-    c.close()
+    c.write(vec![span("x", "3", now_ms())])?;
+    assert_eq!(*sink.calls.lock().unwrap(), vec![(6, 6, 1)], "a new sink after a clean close starts after the last record");
+    c.close()?;
+    sink.check();
+    Ok(())
 }
 
 /// A sink needs a log: an open with `Durability::None` and a sink is refused before it makes anything. A read-only
@@ -682,8 +737,8 @@ fn a_strict_open_refuses_a_log_that_does_not_go_on_by_one() -> Result<()> {
     st.close()
 }
 
-/// A commit that covers a record while `keep` still waits for it loses nothing of the record: the commit deletes the
-/// log file at once, and the sink still gets the bytes that the file held.
+/// A commit that covers a record while `keep` still waits for it loses nothing of the record: the log file stays until
+/// the sink has the record (the review of H1), the sink gets the bytes of the file, and the next commit deletes it.
 #[test]
 fn a_commit_while_keep_waits_loses_nothing_of_the_record() -> Result<()> {
     let dir = Dir::new("commit");
@@ -699,10 +754,12 @@ fn a_commit_while_keep_waits_loses_nothing_of_the_record() -> Result<()> {
         let in_file = log_records(&dir.0);
         assert_eq!(in_file.len(), 1, "the test is wrong");
         st.commit()?; // does not wait for the sink
-        assert!(log_records(&dir.0).is_empty(), "the test is wrong: the commit did not delete the log file");
+        assert_eq!(log_records(&dir.0), in_file, "the commit deleted the log file while the sink did not have its record");
         sink.hold(false);
         w.join().unwrap()?;
-        assert_eq!(sink.records.lock().unwrap().get(&1), Some(&in_file[0].1), "the sink did not get the bytes that the deleted file held");
+        assert_eq!(sink.records.lock().unwrap().get(&1), Some(&in_file[0].1), "the sink did not get the bytes of the log file");
+        st.commit()?;
+        assert!(log_records(&dir.0).is_empty(), "the log file stayed after the sink and a commit both had its record");
         Ok(())
     })?;
     assert_eq!(st.span_count(), 1);
@@ -717,8 +774,8 @@ fn the_options_stay_unwind_safe() {
     struct NotUnwindSafe(#[allow(dead_code)] std::cell::UnsafeCell<u8>);
     unsafe impl Sync for NotUnwindSafe {}
     impl LogSink for NotUnwindSafe {
-        fn start(&self, _: u64) -> std::io::Result<()> {
-            Ok(())
+        fn start(&self) -> std::io::Result<SinkHolds> {
+            Ok(SinkHolds::Nothing)
         }
         fn keep(&self, _: u64, _: u64, _: &LogRecords<'_>) -> std::io::Result<()> {
             Ok(())
@@ -727,4 +784,252 @@ fn the_options_stay_unwind_safe() {
     let o = Options { log_sink: Some(Arc::new(NotUnwindSafe(std::cell::UnsafeCell::new(0)))), ..Default::default() };
     all(&o);
     let _ = std::panic::catch_unwind(|| o.clone());
+}
+
+/// The files of a folder (not `wal/`): name -> bytes.
+fn files_in(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    std::fs::read_dir(dir).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().to_string(), std::fs::read(e.path()).unwrap())).collect()
+}
+
+/// A restore after the loss of the store's disk: a copy of the older backup `base` whose `wal/` holds the log files of
+/// the sink's copy (and nothing else), opened with and without `strict_log`. Each must hold `want`.
+fn restores_hold(dir: &Dir, base: &Path, copy: &Path, want: &[(String, Vec<Span>, Vec<String>)]) {
+    let mut wrong = Vec::new();
+    for strict in [true, false] {
+        let to = dir.join(&format!("restore-{strict}"));
+        copy_store(base, &to);
+        for e in std::fs::read_dir(to.join("wal")).unwrap().flatten() {
+            std::fs::remove_file(e.path()).unwrap();
+        }
+        for e in std::fs::read_dir(copy).unwrap().flatten() {
+            if e.path().extension().is_some_and(|x| x == "log") {
+                std::fs::copy(e.path(), to.join("wal").join(e.file_name())).unwrap();
+            }
+        }
+        match Store::open(&to, Options { durability: Durability::Os, strict_log: strict, ..Default::default() }) {
+            Err(e) => wrong.push(format!("strict_log {strict}: the restore from the older backup and the copy does not open: {e}")),
+            Ok(st) => {
+                let got = contents(&st).unwrap();
+                if got != want {
+                    let ids = |c: &[(String, Vec<Span>, Vec<String>)]| c.iter().map(|t| t.0.clone()).collect::<Vec<_>>();
+                    wrong.push(format!("strict_log {strict}: the restore opens with no error and holds the traces {:?}, the store held {:?}", ids(&got), ids(want)));
+                }
+                st.close().unwrap();
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "a restore from the older backup and the copy of the sink:\n{}", wrong.join("\n"));
+}
+
+/// The review of H1: record 2 is in the local log and not in the copy, because `keep` failed (the caller got the
+/// error). The store opens again the normal way with a sink on the same copy, and takes t3. Its disk is then lost: a
+/// restore from an older backup and the copy must hold every write of the store, strict and plain. Before the fix
+/// the open applied record 2 and told the sink to start at 3: the copy had a gap after record 1 (a strict restore was
+/// refused, a plain one had no t3, and no error).
+#[test]
+fn a_record_that_the_sink_lacks_after_an_error_reaches_it_at_the_next_open() -> Result<()> {
+    let dir = Dir::new("lack-error");
+    let (a, base, copy) = (dir.join("a"), dir.join("base"), dir.join("copy"));
+    Store::open(&a, Options { durability: Durability::Os, ..Default::default() })?.close()?;
+    copy_store(&a, &base); // the older backup: no write yet
+    let sink = TestSink::to(&copy);
+    let st = Store::open(&a, opts(Durability::Os, &sink))?;
+    st.write(vec![span("t1", "s", now_ms())])?;
+    sink.fail.store(true, Ordering::SeqCst);
+    assert!(st.write(vec![span("t2", "s", now_ms())]).is_err(), "the test is wrong: the write of t2 did not fail");
+    let _ = st.close();
+    assert!(log_records(&a).iter().any(|(q, _)| *q == 2), "the test is wrong: record 2 is not in the local log");
+    let sink = TestSink::to(&copy);
+    let st = Store::open(&a, opts(Durability::Os, &sink))?;
+    st.write(vec![span("t3", "s", now_ms())])?;
+    st.commit()?;
+    let want = contents(&st)?;
+    assert_eq!(want.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["t1", "t2", "t3"], "the test is wrong: t1, t2 (applied again from the local log) and t3");
+    st.close()?;
+    sink.check();
+    restores_hold(&dir, &base, &copy, &want);
+    Ok(())
+}
+
+/// The child of `a_record_that_the_sink_lacks_after_a_kill_reaches_it_at_the_next_open` (and, with
+/// `MAGPIE_SINK_KILL_COMMIT`, of `a_commit_while_keep_waits_keeps_the_log_file_for_the_sink`): writes t1, then t2 while
+/// `keep` holds record 2 (and commits then), says so, and waits to be killed. Does nothing as a test of its own.
+#[test]
+fn child_writes_while_keep_waits() -> Result<()> {
+    let Some(dir) = std::env::var_os("MAGPIE_SINK_KILL_CHILD") else { return Ok(()) };
+    let dir = PathBuf::from(dir);
+    let sink = TestSink::to(&dir.join("copy"));
+    let st = Store::open(dir.join("a"), opts(Durability::Os, &sink))?;
+    st.write(vec![span("t1", "s", now_ms())])?;
+    sink.hold(true);
+    std::thread::scope(|s| {
+        s.spawn(|| st.write(vec![span("t2", "s", now_ms())]));
+        sink.wait_given(2);
+        if std::env::var_os("MAGPIE_SINK_KILL_COMMIT").is_some() {
+            st.commit().unwrap(); // the commit holds record 2; keep still waits for it
+        }
+        println!("KEEP WAITS FOR RECORD 2");
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    })
+}
+
+/// The same with a kill: the process is killed (`SIGKILL`) while `keep` waits for record 2, so record 2 is in the
+/// local log and not in the copy.
+#[test]
+fn a_record_that_the_sink_lacks_after_a_kill_reaches_it_at_the_next_open() -> Result<()> {
+    killed_while_keep_waits("lack-kill", false)
+}
+
+/// The same, with a commit while `keep` waits for record 2: the commit holds the record, and the store must keep its
+/// log file until the sink has it (before the fix the commit deleted the file at once: after the kill only the commit
+/// had record 2, and the copy never got it).
+#[test]
+fn a_commit_while_keep_waits_keeps_the_log_file_for_the_sink() -> Result<()> {
+    killed_while_keep_waits("lack-commit", true)
+}
+
+fn killed_while_keep_waits(tag: &str, commit: bool) -> Result<()> {
+    use std::io::BufRead;
+    let dir = Dir::new(tag);
+    let (a, base, copy) = (dir.join("a"), dir.join("base"), dir.join("copy"));
+    Store::open(&a, Options { durability: Durability::Os, ..Default::default() })?.close()?;
+    copy_store(&a, &base);
+    let mut child = std::process::Command::new(std::env::current_exe()?)
+        .args(["child_writes_while_keep_waits", "--exact", "--nocapture", "--test-threads=1"])
+        .env("MAGPIE_SINK_KILL_CHILD", &dir.0)
+        .envs(commit.then_some(("MAGPIE_SINK_KILL_COMMIT", "1")))
+        .stdout(std::process::Stdio::piped())
+        .spawn()?;
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    loop {
+        match lines.next() {
+            Some(Ok(l)) if l.contains("KEEP WAITS FOR RECORD 2") => break,
+            Some(_) => continue,
+            None => panic!("the child ended before keep waited for record 2: {:?}", child.wait()),
+        }
+    }
+    child.kill()?;
+    child.wait()?;
+    assert!(commit || log_records(&a).iter().any(|(q, _)| *q == 2), "the test is wrong: record 2 is not in the local log");
+    assert!(!files_in(&copy).values().flat_map(|b| split(b)).any(|(q, _)| q == 2), "the test is wrong: record 2 is in the copy");
+    let sink = TestSink::to(&copy);
+    let st = Store::open(&a, opts(Durability::Os, &sink))?;
+    st.write(vec![span("t3", "s", now_ms())])?;
+    st.commit()?;
+    let want = contents(&st)?;
+    assert_eq!(want.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["t1", "t2", "t3"], "the test is wrong: t1, t2 (applied again from the local log) and t3; the local log had {:?}", log_records(&a).iter().map(|r| r.0).collect::<Vec<_>>());
+    st.close()?;
+    sink.check();
+    restores_hold(&dir, &base, &copy, &want);
+    Ok(())
+}
+
+/// The copy is AHEAD of the local log: with `Durability::Os` the machine was lost after the copy had record 2, and
+/// its disk came back with the commit of record 1 only. An open with a sink on that copy must be refused (restore
+/// from the copy first), and change nothing: never write new records over or next to the copy's records.
+#[test]
+fn an_open_refuses_a_copy_that_is_ahead_of_the_log() -> Result<()> {
+    let dir = Dir::new("ahead");
+    let (a, lost, copy) = (dir.join("a"), dir.join("lost"), dir.join("copy"));
+    let sink = TestSink::to(&copy);
+    let st = Store::open(&a, opts(Durability::Os, &sink))?;
+    st.write(vec![span("t1", "s", now_ms())])?;
+    st.commit()?;
+    copy_store(&a, &lost); // the disk as the loss of the machine left it: the commit of record 1, and no record 2
+    st.write(vec![span("t2", "s", now_ms())])?;
+    st.close()?;
+    let (log_before, copy_before) = (files_of(&lost), files_in(&copy));
+    let sink = TestSink::to(&copy);
+    let err = match Store::open(&lost, opts(Durability::Os, &sink)) {
+        Ok(st) => {
+            let _ = st.close();
+            panic!("an open with a sink whose copy is ahead of the local log was not refused");
+        }
+        Err(e) => e.to_string(),
+    };
+    assert!(err.contains("ahead") && err.to_lowercase().contains("restore"), "the error does not say what to do: {err}");
+    assert_eq!(files_of(&lost), log_before, "the refused open changed the local log");
+    assert_eq!(files_in(&copy), copy_before, "the refused open changed the copy");
+    Ok(())
+}
+
+/// A panic of the sink at the open is an error of the open, not a panic of the caller.
+#[test]
+fn a_panic_of_the_sink_at_the_open_is_an_error_of_the_open() {
+    struct PanicsAtStart;
+    impl LogSink for PanicsAtStart {
+        fn start(&self) -> std::io::Result<SinkHolds> {
+            panic!("the sink panics at its start");
+        }
+        fn keep(&self, _: u64, _: u64, _: &LogRecords<'_>) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let dir = Dir::new("start-panic");
+    let o = Options { durability: Durability::Os, log_sink: Some(Arc::new(PanicsAtStart)), ..Default::default() };
+    let r = std::panic::catch_unwind(|| Store::open(dir.join("a"), o.clone()).map(drop));
+    assert!(matches!(r, Ok(Err(_))), "a panic of the sink at the open: {}", match r { Ok(Ok(())) => "the open passed".into(), Ok(Err(_)) => String::new(), Err(_) => "the caller's thread panicked".to_string() });
+}
+
+/// The store was opened without its sink for a while: the copy holds record 1, the log no longer has record 2 (its
+/// commit deleted the file). An open with the sink on that copy must be refused (the copy cannot go on with no gap),
+/// and change nothing. Accepted, the copy would hold 1 and 3, and a restore from it would lose record 2.
+#[test]
+fn an_open_refuses_a_copy_that_lacks_records_the_log_has_deleted() -> Result<()> {
+    let dir = Dir::new("gap");
+    let (a, copy) = (dir.join("a"), dir.join("copy"));
+    let st = Store::open(&a, opts(Durability::Os, &TestSink::to(&copy)))?;
+    st.write(vec![span("t1", "s", now_ms())])?;
+    st.close()?;
+    let st = Store::open(&a, Options { durability: Durability::Os, commit_interval: None, ..Default::default() })?;
+    st.write(vec![span("t2", "s", now_ms())])?;
+    st.commit()?;
+    st.close()?;
+    assert!(log_records(&a).is_empty(), "the test is wrong: the log still has records");
+    let (log_before, copy_before) = (files_of(&a), files_in(&copy));
+    let err = match Store::open(&a, opts(Durability::Os, &TestSink::to(&copy))) {
+        Ok(st) => {
+            let _ = st.close();
+            panic!("an open with a sink whose copy has a gap after it was not refused");
+        }
+        Err(e) => e.to_string(),
+    };
+    assert!(err.contains("no longer has record 2") && err.contains("new copy"), "the error does not say what is wrong and what to do: {err}");
+    assert_eq!(files_of(&a), log_before, "the refused open changed the local log");
+    assert_eq!(files_in(&copy), copy_before, "the refused open changed the copy");
+    Ok(())
+}
+
+/// A sink that cannot say what it holds (`start` returns an error) refuses the open: the store never guesses, and
+/// changes nothing (the safe default; it does not take the error for "the sink holds nothing").
+#[test]
+fn an_error_of_start_refuses_the_open() -> Result<()> {
+    struct CannotTell;
+    impl LogSink for CannotTell {
+        fn start(&self) -> std::io::Result<SinkHolds> {
+            Err(std::io::Error::other("the copy cannot be read"))
+        }
+        fn keep(&self, _: u64, _: u64, _: &LogRecords<'_>) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let dir = Dir::new("start-error");
+    let a = dir.join("a");
+    let st = Store::open(&a, Options { durability: Durability::Os, commit_interval: None, ..Default::default() })?;
+    st.write(vec![span("t1", "s", now_ms())])?;
+    drop(st); // record 1 in the log, not committed
+    let before = files_of(&a);
+    let o = Options { durability: Durability::Os, log_sink: Some(Arc::new(CannotTell)), ..Default::default() };
+    let err = match Store::open(&a, o) {
+        Ok(st) => {
+            let _ = st.close();
+            panic!("an open with a sink whose start fails was not refused");
+        }
+        Err(e) => e.to_string(),
+    };
+    assert!(err.contains("cannot tell what it holds") && err.contains("the copy cannot be read"), "the error: {err}");
+    assert_eq!(files_of(&a), before, "the refused open changed the store");
+    Ok(())
 }

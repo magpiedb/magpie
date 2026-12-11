@@ -165,8 +165,8 @@ struct Blocks {
 }
 
 impl LogSink for Blocks {
-    fn start(&self, _: u64) -> std::io::Result<()> {
-        Ok(())
+    fn start(&self) -> std::io::Result<SinkHolds> {
+        Ok(SinkHolds::Nothing)
     }
     fn keep(&self, _: u64, _: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
         let (mut bytes, mut largest) = (0u64, 0usize);
