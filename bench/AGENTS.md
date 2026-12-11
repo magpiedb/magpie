@@ -64,6 +64,7 @@ bench/chdb/         ClickHouse as a library (Python chdb, pinned in requirements
 - `real-lmcache` is the data set where a model call holds its whole message list as recorded (96% of its text is a repeat); `real-lmcache-new` is the same runs with new messages only. The same spans are in both: results on them are not two independent measurements. The data set selects long runs, so do not read its repeat share as the average trace (F47).
 - In the LMCache data the reply text is not a field: it is the assistant message in a later call's input. 2,548 of 24,880 calls have no output, and every root span output is empty. Its dates are made up and its file is not in time order.
 - `convert.mjs` writes one or more data sets per run through `sink`/`emit`. After a change there, run the two old modes and compare the md5 of their four files with the ones on disk.
+- `real-swe-smith-full-history` (spans from `results/anu72-step3/full-history.py`) gets its truth from `bench/real/truth-from-spans.mjs`, which copies the truth rules of `convert.mjs`. After a change of those rules in either file, run it on the four other real data sets: it must write their `truth.json` again byte for byte (bench/real/README.md "Truth from the spans").
 
 ## Disk measurements
 

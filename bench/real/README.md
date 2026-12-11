@@ -123,6 +123,50 @@ WildChat has no tool calls, so Q7 and Q8 are 0 there: they only check that an en
 `bench/magpie/run.sh real-swe-smith zstd` and `... real-wildchat zstd` passed all 8 checks on 2026-11-29. Those
 runs were on a busy machine, so their times are not results and the result files were deleted.
 
+## Truth from the spans (`real-swe-smith-full-history`)
+
+`real-swe-smith-full-history` is `real-swe-smith` with the input of each model call made the whole context before it
+(`results/anu72-step3/full-history.py`): the same 341,370 spans, ids, times, tokens, outputs and tool spans; only the
+model inputs are longer (12,645,921,903 bytes). It had no `truth.json`, because `convert.mjs` computes a truth while
+it writes the spans, and this file is not written by `convert.mjs`.
+
+`bench/real/truth-from-spans.mjs` computes a truth from a `spans.ndjson` alone, streaming (one line at a time; 91 s and
+538 MB of memory on this file), with copies of the rules of `convert.mjs`. From the base truth it takes only what the
+spans cannot say: `source`, `convert`, and `params.END`. A truth of another profile gets a `derived` key (the base,
+the sha256 and bytes of the spans file).
+
+```sh
+node bench/real/truth-from-spans.mjs data/real-swe-smith-full-history/spans.ndjson data/real-swe-smith/truth.json \
+  data/real-swe-smith-full-history/truth.json real-swe-smith-full-history
+node bench/q4-ref.mjs real-swe-smith-full-history
+node bench/real/truth-from-spans-test.mjs     # hand-made file with known answers, and the refusals
+```
+
+How it was checked (2026-12-11):
+
+1. **Same rules as `convert.mjs`**: run on the spans of each of the four other real data sets with its own truth as
+   the base, it writes that `truth.json` again byte for byte (same md5: `real-swe-smith`
+   `3f7155fd38679ea4847c9e280e19d037`, `real-wildchat` `d94f143fec53bb46cbc84e4b46ace6cd`, `real-lmcache`
+   `9e9ddd3ae37a08cc61dd7f8c1819f21c`, `real-lmcache-new` `46deddabb76bc55181179c398529fdaa`).
+2. **A second computation**, in Python with another method (no tokenizer: each needle word found by a search and kept
+   when no letter, digit or mark touches it; a phrase = the three words with only other characters between them). It
+   gives the same values for all 17 keys of the truth on all five data sets. On the full-history file it also checked
+   that each of its 341,370 lines equals the full-history transform of the `real-swe-smith` line (0 differ). The script
+   and its logs are kept outside the repo (the work notes of 2026-12-11).
+3. **The store**: `MAGPIE_BENCH_RUNS=1 RESULTS=<a folder outside results/> bench/magpie/run.sh
+   real-swe-smith-full-history zstd9-b1048576` passed all 8 checks with `PIECES=0` and with `PIECES=1` (untimed; other
+   jobs ran on the machine, so no time of these runs is a result, and the result files are not in `results/`).
+
+| truth | real-swe-smith | real-swe-smith-full-history |
+|---|---|---|
+| q1_rare_spans | 21 | 295 |
+| q2_common_spans | 5,052 | 51,719 |
+| q3_phrase_spans | 87 | 1,070 |
+| q5, q6, q7 (1,119 traces), q8 (373 spans) | | the same as `real-swe-smith` |
+
+A needle in an output or a tool result is also in every later model input of its trace, so the text counts grow.
+spans.ndjson sha256 `db8ba8d008cf404e519ab76177a89387b61bbf88ce53feee7fa6e27a4345492d`.
+
 ## Text stats
 
 From `node bench/real/stats.mjs data/<profile>` on the produced `spans.ndjson`. Span bytes = UTF-8 bytes of the line.

@@ -8377,3 +8377,26 @@ The full suites on the branch: `cargo test --release -p magpie-server -- --test-
 **The second check of the prices** (2026-12-10, a Fable review of `48232033`): 200 price values of the 34 changed rows (all 32 OpenAI rows, the 2 new Gemini rows) against the official pages fetched that day: 0 differences. Name matching against 474 OpenRouter ids, 7,488 LiteLLM names and about 125 near names: one wrong match. `gpt-4o-2024-05-13` found `gpt-4o` by the date rule and got $2.50 / $10; the snapshot is $5 / $15 on the gateways that still sell it, and OpenAI shut it down on 2026-10-23 (its deprecations page) and prices it on no page now. Fixed: `NOT_THE_FAMILY` in `prices.rs`, a dated name that no page prices and whose price is not its family's gets no price; a `--prices` file that names it still prices it. Tests: `pricing.rs` `the_models_of_the_source_pages_and_their_neighbours` (`gpt-4o-2024-05-13`, `openai/` and `azure/` forms: None; it failed first with `Some("gpt-4o")`) and `prices.rs` `names_that_gateways_send` (a file with the snapshot prices it). Also from that check: with keys, `GET /v1/traces` answered 405 with no body; now the same help as without keys (`tests/auth.rs` `a_wrong_method_is_405_with_keys_too`, failed first).
 
 **Limits.** The names of the gateways come from their docs, not from captured spans of each gateway. An OpenRouter name sends the provider's list price; what OpenRouter bills can differ, and a cost that a gateway sends with the span is kept as it came. `:nitro` and `:floor` get no price. An Azure OpenAI deployment name is chosen by its user: it needs a `--prices` entry. Audio input tokens of a Gemini text model are priced at its text price (a span does not tell them apart).
+
+## F-NEW-1. A truth for `real-swe-smith-full-history`: gate 6 can check Q1..Q8 on it
+
+**Status: BUILT and CHECKED on macOS.** Date: 2026-12-11. No time is a result (untimed checks on a busy machine).
+
+**In plain words.** The seventh data set of gate 6 had only `spans.ndjson`, so its Q1..Q8 row was BLOCKED (G6-D13). The truth of the other real data sets is made by `bench/real/convert.mjs` while it writes the spans; this data set is made later, from `real-swe-smith`, by `results/anu72-step3/full-history.py`, so no step made its truth. `bench/real/truth-from-spans.mjs` now makes a truth from a spans file alone, streaming, with the rules of `convert.mjs` (91 s, 538 MB of memory on the 12.6 GB file).
+
+**Checked three ways** (bench/real/README.md "Truth from the spans"):
+
+1. On the four other real data sets it writes their `truth.json` again byte for byte (same md5): the rules are the same.
+2. A second computation in Python, with another method (no tokenizer), gives the same 17 truth keys on all five data sets, and shows that each of the 341,370 lines of the file is the full-history transform of the `real-swe-smith` line (0 differ).
+3. `bench/magpie/run.sh real-swe-smith-full-history zstd9-b1048576` with `MAGPIE_BENCH_RUNS=1`: 8 of 8 checks pass with `PIECES=0` and with `PIECES=1`.
+
+| truth | real-swe-smith | real-swe-smith-full-history |
+|---|---|---|
+| q1_rare_spans | 21 | 295 |
+| q2_common_spans | 5,052 | 51,719 |
+| q3_phrase_spans | 87 | 1,070 |
+| q5, q6, q7, q8 | | equal to `real-swe-smith` (same spans, only model inputs differ) |
+
+Input: `spans.ndjson` sha256 `db8ba8d008cf404e519ab76177a89387b61bbf88ce53feee7fa6e27a4345492d` (12,645,921,903 bytes); base `real-swe-smith/spans.ndjson` sha256 `c213dccdf46cc3a9292864462c94f4641149e32d8d9b2961e921104610dd5dc7`. Output: `truth.json` sha256 `13c504bf62058b4f8b0c2778c38523cbe3b19ca030cca3be3fb72c0cd7fad130`, `q4-ref.ndjson` sha256 `05ec02c635d286da04bb936747ecdf9c2e985af6e45342fcf7e4412021645dfe`. They are not in git (`data/` is not): copy them into `data/real-swe-smith-full-history/`.
+
+**Limits.** One Mac. The Python method finds the needle words by search, not by the store's tokenizer; it agrees with the tokenizer rule for these words (no needle word touched a letter, digit or mark in any of the five files: 0 of 77,313 hits on the full-history file). The truth is right for this file only: another full-history file needs its own run.
