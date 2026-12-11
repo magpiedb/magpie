@@ -98,7 +98,7 @@ impl Space {
     /// `min_free`: `Options::min_free_bytes`. `None`: 5% of the volume, at least 16 MiB and at most 1 GiB. A volume
     /// whose size cannot be read has no reserve.
     pub fn new(dir: &Path, min_free: Option<u64>, pretend: Option<u64>) -> Space {
-        let min = min_free.unwrap_or_else(|| volume(dir).map_or(0, |(_, total)| (total / SHARE).clamp(LEAST, MOST)));
+        let min = min_free.unwrap_or_else(|| volume(dir).map_or(0, |(_, total)| default_reserve(total)));
         Space { dir: dir.to_path_buf(), min, free: AtomicU64::new(u64::MAX), at: AtomicU64::new(u64::MAX), start: Instant::now(), pretend: Arc::new(AtomicU64::new(pretend.unwrap_or(REAL))), refused: AtomicU64::new(0), margin: AtomicU64::new(0) }
     }
 
@@ -161,6 +161,12 @@ impl Space {
     pub fn merge_room(&self, pending: u64, bytes: u64) -> bool {
         self.min == 0 || self.free() >= self.min.saturating_add(pending).saturating_add(bytes)
     }
+}
+
+/// The default reserve of a store on a volume of `total` bytes (`Options::min_free_bytes` None): 5%, at least 16 MiB
+/// and at most 1 GiB. A backup onto the volume of a store leaves it free too (backup.rs).
+pub(crate) fn default_reserve(total: u64) -> u64 {
+    (total / SHARE).clamp(LEAST, MOST)
 }
 
 /// The text of the error of `Space::room`. It starts with `DISK_FULL:` (a caller can look for that).

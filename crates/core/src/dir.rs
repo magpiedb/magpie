@@ -58,7 +58,7 @@ impl IndexDir {
 }
 
 /// Moves a file's data to the disk. On macOS without flushing the drive's cache (`fsync`, not `F_FULLFSYNC`).
-fn to_disk(f: &File) -> io::Result<()> {
+pub(crate) fn to_disk(f: &File) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     {
         use std::os::fd::AsRawFd;
@@ -101,7 +101,7 @@ impl TerminatingWrite for FileWriter {
 /// crash between the two changes leaves a file one byte longer that no commit names, which no reader opens and the
 /// next writer open deletes (`store::remove_unfinished`). An error of either change fails `terminate`, so Tantivy
 /// does not publish the segment. macOS only: the slack was measured on APFS; other systems are not measured.
-fn release_slack(f: &File) -> io::Result<()> {
+pub(crate) fn release_slack(f: &File) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     {
         let len = f.metadata()?.len();

@@ -61,6 +61,14 @@ pub(crate) fn version_error(what: &str, n: u64) -> Error {
     refuse(format!("{what}: format version {n}, and this build of magpiedb reads format version {r} only. {todo} Nothing was changed."))
 }
 
+/// The error for a folder with the mark of a backup that did not finish (`backup::UNFINISHED_BACKUP`).
+pub(crate) fn unfinished_backup(what: &str) -> Error {
+    refuse(format!(
+        "{what}: a backup into this folder did not finish (the file {} is there): it is not a whole store. Delete the folder, and make the backup again. Nothing was changed.",
+        crate::backup::UNFINISHED_BACKUP
+    ))
+}
+
 /// The number in a record. Refuses a record that this build does not know.
 pub(crate) fn record_number(bytes: &[u8], what: &str) -> Result<u32> {
     let r: Record = serde_json::from_slice(bytes).map_err(|e| {
@@ -96,6 +104,11 @@ pub(crate) fn look(path: &Path, download_ok: bool) -> Result<Look> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Look::Empty),
         Err(e) => return Err(e.into()),
     };
+    // A backup that did not finish (backup.rs): never a store, whatever else is in the folder, also for the S3 writer
+    // (`download_ok`).
+    if names.iter().any(|n| n == crate::backup::UNFINISHED_BACKUP) {
+        return Err(unfinished_backup(&path.display().to_string()));
+    }
     let restoring = names.iter().any(|n| n == UNFINISHED_DOWNLOAD);
     if restoring && !download_ok {
         return Err(refuse(format!(

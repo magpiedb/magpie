@@ -1,0 +1,463 @@
+//! A backup of a store while its writer runs (ANU-114; docs/PLAN.md B-NEW-1 to B-NEW-6).
+//!
+//! The copy is the last commit of the store: both `meta.json` at one write-log number, and the segment files that
+//! they name. Those files never change once a `meta.json` names them (`CommitPoint::files`), so a copy of them is a
+//! whole store as of that commit, whatever the writer does meanwhile. Nothing else of the folder is copied: not the
+//! write log (every record up to the commit is in the indexes, and the records after it are not part of the
+//! backup), not the spool, the locks, the mark of a damaged log, or the note and the lock of an S3 writer.
+//!
+//! The one race: a merge of the writer, or the clean-up after a commit, deletes the files of an older `meta.json`
+//! (Tantivy's garbage collection, which always keeps the files of the `meta.json` on disk). So the backup reads
+//! both `meta.json`, then OPENS every file they name, and copies from the open files: on Unix a deleted file stays
+//! readable while it is open. A file that is gone before its open means that the writer moved on: the backup reads
+//! the new `meta.json` and opens again (as a read-only store does, `Follow::open`). It takes no lock and writes
+//! nothing in the store folder, so it cannot block or damage the live store, also when it is killed.
+//!
+//! The copy goes into a new or empty folder. Its order (as the S3 download, D254): the mark `backup-unfinished` and
+//! the folder are flushed before the first byte; each file; both `.managed.json` and `meta.json` (the span index's
+//! last); `traces/` and the folder are flushed; the record `store.json`; then the mark goes and the folder is
+//! flushed. Every open refuses a folder with the mark (door.rs), and a folder with files and no record. On an error
+//! (a full disk, a read that fails) the backup deletes what it made, and only that. At the end it opens the copy
+//! read-only and counts its spans and traces: a copy that does not open is deleted and is an error.
+
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read as _, Write as _};
+use std::path::{Component, Path, PathBuf};
+use std::time::Instant;
+
+use crate::store::{commit_seq, read_wait, testing, CommitPoint, TRACES_DIR};
+use crate::{Error, Options, Result, Store};
+
+/// The mark of a backup that did not finish, in the folder of the copy. A folder with it is not a store: every open
+/// refuses it (door.rs). The backup makes it before the first byte of the copy and removes it as its last step.
+pub const UNFINISHED_BACKUP: &str = "backup-unfinished";
+
+/// What a backup copied (`magpiedb::backup`, `Store::backup`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupReport {
+    /// The last write-log record that the copy holds: the commit it is a copy of. Every write that the store had
+    /// committed then is in the copy, and none after it.
+    pub wal_seq: u64,
+    /// Spans and traces of the copy, counted by a read-only open of the copy.
+    pub spans: u64,
+    pub traces: u64,
+    /// Files copied (the segment files of both indexes, and both `meta.json`), and their bytes as on disk.
+    pub files: usize,
+    pub bytes: u64,
+}
+
+fn refuse(msg: String) -> Error {
+    Error::Io(io::Error::other(msg))
+}
+
+/// Copies the store in `from` into `to`, a folder that is not there or is empty (names that start with a dot
+/// excepted), while a writer may run on `from` (in this process or another). See the module docs. The copy is a
+/// store: it opens for writing, read-only, and with `magpie-server --dir`.
+///
+/// The copy holds the store's last commit when the backup read it. A writer commits on its own timer
+/// (`Options::commit_interval`); `Store::backup` on a writer commits first, so that every write accepted before the
+/// call is in the copy.
+///
+/// Refused: a folder that is no store of this build (the door), a store with no commit yet, a store whose two
+/// indexes stay at two commits (a writer that stopped between them: open it for writing once), a target folder
+/// that is not empty or lies inside the store folder, and a target volume with too little room (`DISK_FULL:`;
+/// on the volume of the store also the reserve that a store keeps free there, `Options::min_free_bytes` by default).
+/// Unix only (elsewhere an error): the copy reads files that a merge may have deleted.
+pub fn backup(from: impl AsRef<Path>, to: impl AsRef<Path>) -> Result<BackupReport> {
+    let (from, to) = (from.as_ref(), to.as_ref());
+    if cfg!(not(unix)) {
+        // A file that a merge deletes must stay readable while it is open: proven on Unix only.
+        return Err(refuse("a backup of a running store works on Unix only (Linux, macOS). Stop the writer, and copy the folder".into()));
+    }
+    let mut steps = Steps(0);
+    // The door first: a store of another build, a download or a backup that did not finish, a folder with files and
+    // no record. It only reads.
+    if let crate::door::Look::Empty = crate::door::look(from, false)? {
+        return Err(Error::Io(io::Error::new(io::ErrorKind::NotFound, format!("no store at {}", from.display()))));
+    }
+    inside(from, to)?;
+    let snap = snapshot(from)?;
+    steps.step("snapshot");
+    let bytes = snap.files.iter().map(|h| h.len).sum::<u64>() + (snap.point.spans_meta.len() + snap.point.traces_meta.len()) as u64;
+    room(from, to, bytes)?;
+    let target = Target::claim(to, &mut steps)?;
+    let mut guard = Unfinished(Some(&target));
+    let copied = copy(&snap, to, &mut steps)?;
+    let report = (|| -> Result<BackupReport> {
+        // The copy is a store now. A read-only open counts it: a copy that does not open is not a backup.
+        let st = Store::open(to, Options { read_only: true, ..Default::default() })?;
+        let report = BackupReport { wal_seq: snap.point.wal_seq, spans: st.span_count(), traces: st.trace_count(), files: copied, bytes };
+        drop(st);
+        Ok(report)
+    })()
+    .map_err(|e| refuse(format!("{}: the copy does not open, so it was deleted: {e}", to.display())))?;
+    steps.step("verified");
+    guard.0 = None;
+    Ok(report)
+}
+
+/// Refuses a target folder inside the store folder (the copy would be files of the store's folder).
+fn inside(from: &Path, to: &Path) -> Result<()> {
+    let from = fs::canonicalize(from)?;
+    if absolute(to)?.starts_with(&from) {
+        return Err(refuse(format!("{}: the backup folder is inside the store folder {}: give a folder outside it", to.display(), from.display())));
+    }
+    Ok(())
+}
+
+/// The path with its nearest folder that is there made canonical (links, `..`), and the rest added as it is.
+fn absolute(p: &Path) -> Result<PathBuf> {
+    let p = if p.is_absolute() { p.to_path_buf() } else { std::env::current_dir()?.join(p) };
+    let mut rest = vec![];
+    let mut at = p.as_path();
+    loop {
+        match fs::canonicalize(at) {
+            Ok(mut real) => {
+                for c in rest.iter().rev() {
+                    real.push(c);
+                }
+                return Ok(real);
+            }
+            Err(_) => match (at.parent(), at.components().next_back()) {
+                (Some(up), Some(Component::Normal(name))) => {
+                    rest.push(name.to_os_string());
+                    at = up;
+                }
+                // `..` or `.` at the end of a path that is not there: as it is.
+                _ => return Ok(p),
+            },
+        }
+    }
+}
+
+/// The steps of one backup, for the tests of a crash in the middle (`testing::BACKUP_ABORT_AT`,
+/// `testing::BACKUP_STEPS`).
+struct Steps(u64);
+
+impl Steps {
+    fn step(&mut self, name: &str) {
+        self.0 += 1;
+        testing::BACKUP_STEPS.with_borrow_mut(|s| {
+            if let Some(s) = s {
+                s.push(name.to_string());
+            }
+        });
+        if testing::BACKUP_ABORT_AT.load(std::sync::atomic::Ordering::Relaxed) == self.0 {
+            std::process::abort();
+        }
+    }
+}
+
+/// A file of the commit, open (relative to the store folder), and its length when it was opened.
+struct Held {
+    rel: PathBuf,
+    file: File,
+    len: u64,
+}
+
+/// The commit to copy, and every file it names, open.
+struct Snapshot {
+    point: CommitPoint,
+    files: Vec<Held>,
+}
+
+/// Both `meta.json` at one commit, and every file they name, open. Waits up to `read_wait()` (10 s) while the
+/// writer is between its two commits, or while its merges delete files faster than they can be opened.
+fn snapshot(from: &Path) -> Result<Snapshot> {
+    let what = from.display().to_string();
+    let deadline = Instant::now() + read_wait();
+    loop {
+        // Spans first: the traces index commits first, so it is then at the same commit or ahead (`Follow::newest`).
+        let spans = fs::read(from.join("meta.json"))?;
+        let traces = fs::read(from.join(TRACES_DIR).join("meta.json"))?;
+        let why = match (commit_seq(&spans, &what)?, commit_seq(&traces, &what)?) {
+            (Some(a), Some(b)) if a == b => {
+                let point = CommitPoint { wal_seq: a, spans_meta: spans, traces_meta: traces };
+                match open_all(from, &point)? {
+                    Some(files) => return Ok(Snapshot { point, files }),
+                    None => "a merge of the writer deleted files of each commit before the backup could open them",
+                }
+            }
+            (Some(_), Some(_)) => "the two indexes are at different commits: a writer is between its two commits, or stopped there (opening the store for writing repairs it)",
+            _ => return Err(refuse(format!("{what}: the store has no commit yet: open it for writing once, then back it up"))),
+        };
+        if Instant::now() >= deadline {
+            return Err(refuse(format!("{what}: no whole commit to copy in {:?}: {why}", read_wait())));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// Opens every file of the commit. None: one is gone (a merge or the clean-up of a later commit deleted it).
+fn open_all(from: &Path, point: &CommitPoint) -> Result<Option<Vec<Held>>> {
+    let mut out = vec![];
+    for rel in point.files()? {
+        match File::open(from.join(&rel)) {
+            Ok(file) => {
+                let len = file.metadata()?.len();
+                out.push(Held { rel, file, len });
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(refuse(format!("{}: {e}", from.join(&rel).display()))),
+        }
+    }
+    Ok(Some(out))
+}
+
+/// The bytes that a copy of `bytes` bytes needs on its volume: the bytes, a part more for the blocks of the file
+/// system, and 1 MiB.
+fn needs(bytes: u64) -> u64 {
+    bytes.saturating_add(bytes / 16).saturating_add(1 << 20)
+}
+
+/// Refuses a backup whose volume has not the room for it (`DISK_FULL:`, an error of the kind `StorageFull`). On the
+/// volume of the store, the default reserve of a store stays free too (`space::default_reserve`): the copy must not
+/// make the live store refuse writes. A volume that gives no numbers is not looked at (the copy then fails by
+/// itself, or not).
+fn room(from: &Path, to: &Path, bytes: u64) -> Result<()> {
+    let to = absolute(to)?;
+    let Some(there) = to.ancestors().find(|p| p.exists()) else { return Ok(()) };
+    let Ok((free, total)) = crate::space::volume(there) else { return Ok(()) };
+    let same = same_volume(from, there);
+    let reserve = if same { crate::space::default_reserve(total) } else { 0 };
+    let need = needs(bytes).saturating_add(reserve);
+    if free < need {
+        let mb = |b: u64| b.div_ceil(1 << 20);
+        let why = if same {
+            format!(" (the copy, and the {} MB that a store keeps free on its volume: the backup is on the volume of the store)", mb(reserve))
+        } else {
+            String::new()
+        };
+        return Err(Error::Io(io::Error::new(
+            io::ErrorKind::StorageFull,
+            format!("DISK_FULL: the backup needs {} MB on the volume of {}{why}, and it has {} MB free. Nothing was copied; the store was not changed", mb(need), to.display(), mb(free)),
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn same_volume(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    matches!((fs::metadata(a), fs::metadata(b)), (Ok(x), Ok(y)) if x.dev() == y.dev())
+}
+
+#[cfg(not(unix))]
+fn same_volume(_: &Path, _: &Path) -> bool {
+    true
+}
+
+/// The folder of the copy, taken for this backup.
+struct Target {
+    dir: PathBuf,
+    /// This backup made the folder (else it was there, empty).
+    made: bool,
+    /// The names that were in the folder before (names with a dot): what a clean-up keeps.
+    before: HashSet<OsString>,
+}
+
+impl Target {
+    /// Makes the folder, or takes an empty one, and makes the mark in it (`create_new`: a second backup into the same
+    /// folder at the same time is refused here). The mark and the folder are flushed before the first byte.
+    fn claim(to: &Path, steps: &mut Steps) -> Result<Target> {
+        let (made, before) = match fs::read_dir(to) {
+            Ok(list) => {
+                let names: HashSet<OsString> = list.map(|e| e.map(|e| e.file_name())).collect::<io::Result<_>>()?;
+                if names.contains(std::ffi::OsStr::new(UNFINISHED_BACKUP)) {
+                    return Err(refuse(format!(
+                        "{}: holds a backup that did not finish (the file {UNFINISHED_BACKUP} is there): delete the folder, or give another one",
+                        to.display()
+                    )));
+                }
+                if let Some(n) = names.iter().find(|n| !n.to_string_lossy().starts_with('.')) {
+                    return Err(refuse(format!("{}: the folder is not empty ({:?} is there): a backup goes into a new folder or an empty one", to.display(), n)));
+                }
+                (false, names)
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if let Some(up) = to.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    fs::create_dir_all(up)?;
+                }
+                fs::create_dir(to).map_err(|e| refuse(format!("{}: cannot make the folder of the backup: {e}", to.display())))?;
+                (true, HashSet::new())
+            }
+            Err(e) => return Err(refuse(format!("{}: {e}", to.display()))),
+        };
+        let target = Target { dir: to.to_path_buf(), made, before };
+        let mut guard = Unfinished(Some(&target));
+        steps.step("folder");
+        let mut mark = OpenOptions::new().write(true).create_new(true).open(to.join(UNFINISHED_BACKUP)).map_err(|e| match e.kind() {
+            io::ErrorKind::AlreadyExists => refuse(format!("{}: another backup into this folder started at the same time", to.display())),
+            _ => refuse(format!("{}: {e}", to.join(UNFINISHED_BACKUP).display())),
+        })?;
+        mark.write_all(b"A backup of a Magpie store into this folder did not finish: the folder is not a whole store. Delete it, and make the backup again.\n")?;
+        mark.sync_all()?; // on macOS: F_FULLFSYNC
+        drop(mark);
+        flush_folder(to)?;
+        if made {
+            if let Some(up) = to.parent().filter(|p| !p.as_os_str().is_empty()) {
+                flush_folder(up)?;
+            }
+        }
+        steps.step("mark");
+        guard.0 = None;
+        drop(guard);
+        Ok(target)
+    }
+
+    /// Deletes what this backup made in the folder, and the folder if it made it.
+    fn remove(&self) -> io::Result<()> {
+        if self.made {
+            return fs::remove_dir_all(&self.dir);
+        }
+        for e in fs::read_dir(&self.dir)? {
+            let e = e?;
+            if self.before.contains(&e.file_name()) {
+                continue;
+            }
+            match e.file_type()?.is_dir() {
+                true => fs::remove_dir_all(e.path())?,
+                false => fs::remove_file(e.path())?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Deletes the copy when the backup ends with an error (or a panic), unless it is taken away.
+struct Unfinished<'a>(Option<&'a Target>);
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        if let Some(t) = self.0 {
+            if let Err(e) = t.remove() {
+                eprintln!("magpiedb: the unfinished backup in {} could not be deleted ({e}): delete it by hand", t.dir.display());
+            }
+        }
+    }
+}
+
+/// A flush of a folder: the names in it are on stable storage (on macOS a full flush of the drive, `F_FULLFSYNC`,
+/// which puts every file that was written before with a plain `fsync` there too).
+fn flush_folder(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+
+/// The bytes of a read and a write of the copy.
+const CHUNK: usize = 1 << 20;
+
+/// Copies the files of the snapshot, then the lists of managed files and both `meta.json`, then the record, then
+/// removes the mark. Returns the count of files copied (both `meta.json` included).
+fn copy(snap: &Snapshot, to: &Path, steps: &mut Steps) -> Result<usize> {
+    fs::create_dir(to.join(TRACES_DIR)).map_err(|e| full(e, to))?;
+    let mut buf = vec![0u8; CHUNK];
+    let mut copied = 0usize;
+    for h in &snap.files {
+        copy_file(h, &to.join(&h.rel), &mut buf).map_err(|e| full(e, to))?;
+        copied += 1;
+        testing::BACKUP_HOLD.with_borrow_mut(|hold| {
+            if hold.as_ref().is_some_and(|(after, _)| *after == copied) {
+                if let Some((_, h)) = hold.take() {
+                    h.wait();
+                }
+            }
+        });
+        steps.step("file");
+    }
+    // Tantivy deletes only files that its list names (`.managed.json`): without it, the files of a segment that is
+    // merged away later would stay on the disk until the next open of a writer. Then `meta.json`: the span index's
+    // last, as the S3 download (a folder with it and the record is whole).
+    for (sub, meta) in [(Path::new(TRACES_DIR), &snap.point.traces_meta), (Path::new(""), &snap.point.spans_meta)] {
+        let mut managed: Vec<String> = snap.files.iter().filter_map(|h| h.rel.strip_prefix(sub).ok().filter(|r| r.components().count() == 1)).map(|r| r.to_string_lossy().into_owned()).collect();
+        managed.push("meta.json".into());
+        let mut list = serde_json::to_vec(&managed).map_err(io::Error::other)?;
+        list.push(b'\n');
+        write_new(&to.join(sub).join(".managed.json"), &list).map_err(|e| full(e, to))?;
+        steps.step("managed");
+        write_new(&to.join(sub).join("meta.json"), meta).map_err(|e| full(e, to))?;
+        copied += 1;
+        steps.step("meta");
+    }
+    flush_folder(&to.join(TRACES_DIR))?;
+    flush_folder(to)?;
+    steps.step("flush");
+    crate::door::write_record(to).map_err(|e| match e {
+        Error::Io(e) => full(e, to),
+        e => e,
+    })?;
+    steps.step("record");
+    fs::remove_file(to.join(UNFINISHED_BACKUP))?;
+    steps.step("unmark");
+    flush_folder(to)?;
+    if let Some(up) = to.parent().filter(|p| !p.as_os_str().is_empty()) {
+        flush_folder(up)?;
+    }
+    steps.step("flush folder");
+    Ok(copied)
+}
+
+/// An error of a write of the copy; a full disk says `DISK_FULL:`.
+fn full(e: io::Error, to: &Path) -> Error {
+    if matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded) {
+        return Error::Io(io::Error::new(
+            e.kind(),
+            format!("DISK_FULL: the volume of {} is full ({e}): the backup stopped and deleted what it had copied. The store was not changed", to.display()),
+        ));
+    }
+    Error::Io(e)
+}
+
+/// Copies one open file of the store into a new file, checks its length, gives back the blocks past its end (on
+/// APFS, as a segment file of the store does: dir.rs `release_slack`) and moves its data to the disk.
+fn copy_file(h: &Held, to: &Path, buf: &mut [u8]) -> io::Result<()> {
+    let mut out = OpenOptions::new().write(true).create_new(true).open(to)?;
+    let (mut src, mut n) = (&h.file, 0u64);
+    loop {
+        let k = match src.read(buf) {
+            Ok(0) => break,
+            Ok(k) => k,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(io::Error::new(e.kind(), format!("{}: a read of the store's file failed: {e}", h.rel.display()))),
+        };
+        out.write_all(&buf[..k])?;
+        n += k as u64;
+    }
+    if n != h.len {
+        return Err(io::Error::other(format!("{}: {n} bytes copied, the file had {} when it was opened", h.rel.display(), h.len)));
+    }
+    crate::dir::release_slack(&out)?;
+    crate::dir::to_disk(&out)
+}
+
+/// A new file with these bytes, moved to the disk.
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut f = OpenOptions::new().write(true).create_new(true).open(path)?;
+    f.write_all(bytes)?;
+    crate::dir::to_disk(&f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_made_absolute_through_the_folders_that_are_there() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("magpie-backup-absolute-{}-{nanos}", std::process::id()));
+        fs::create_dir(&d).unwrap();
+        let real = fs::canonicalize(&d).unwrap();
+        assert_eq!(absolute(&d.join("a/b")).unwrap(), real.join("a/b"));
+        fs::create_dir(d.join("x")).unwrap();
+        assert_eq!(absolute(&d.join("x/../y")).unwrap(), real.join("y"));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_room_of_a_copy_has_a_margin() {
+        assert_eq!(needs(0), 1 << 20);
+        assert_eq!(needs(16 << 20), (17 << 20) + (1 << 20));
+    }
+}

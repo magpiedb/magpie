@@ -25,6 +25,7 @@ compile_error!("the feature `test-record-blocks` of magpiedb is for the tests of
 #[cfg(all(feature = "test-pieces-by-hand", not(magpiedb_repo)))]
 compile_error!("the feature `test-pieces-by-hand` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
 
+mod backup;
 mod contains;
 mod cut;
 mod dir;
@@ -67,6 +68,7 @@ mod tokenizer;
 mod trace;
 mod wal;
 
+pub use backup::{backup, BackupReport, UNFINISHED_BACKUP};
 pub use json::{MAX_FILTER_DEPTH, MAX_JSON_DEPTH};
 pub use export::{Export, ExportQuery, ScoreExportQuery, SpanKey, TraceSpan, TraceSpanList, TraceSpansQuery};
 pub use query::{

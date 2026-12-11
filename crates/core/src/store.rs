@@ -1581,6 +1581,16 @@ pub mod testing {
         /// the lock of the write log.
         pub static HOLD: std::cell::RefCell<Option<(u8, std::sync::Arc<Hold>)>> = const { std::cell::RefCell::new(None) };
     }
+    /// Every backup of this process (backup.rs) stops the process (`abort`, no clean-up) right after its step with
+    /// this number (1: the first; the names: `BACKUP_STEPS`). 0: never. For the tests of a crash in the middle of a
+    /// backup: the store must stay as it was, and the copy must be refused or whole.
+    pub static BACKUP_ABORT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    thread_local! {
+        /// When Some, the backups that this thread makes write the name of each of their steps here, in order.
+        pub static BACKUP_STEPS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+        /// The next backup that this thread makes waits on the `Hold` after it copied this many files (once).
+        pub static BACKUP_HOLD: std::cell::RefCell<Option<(usize, std::sync::Arc<Hold>)>> = const { std::cell::RefCell::new(None) };
+    }
     /// With this on, each commit counts what the cache of span facts holds (a pass over the cache): `CACHE_HELD`.
     pub static MEASURE_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// Spans in the cache, and the bytes they hold there: the structs, their strings and the tables, by capacity.
@@ -3754,7 +3764,7 @@ struct Follow {
     what: String,
 }
 
-fn read_wait() -> Duration {
+pub(crate) fn read_wait() -> Duration {
     Duration::from_millis(testing::READ_WAIT_MS.load(Relaxed))
 }
 
@@ -4565,6 +4575,10 @@ impl Store {
         if spans.exists(Path::new(UNFINISHED_DOWNLOAD)).unwrap_or(false) {
             return Err(refuse(format!("{what}: a download of this store from a bucket did not finish (the file {UNFINISHED_DOWNLOAD} is there)")));
         }
+        // And the mark of a backup that did not finish (backup.rs): a path was asked at the door already.
+        if spans.exists(Path::new(crate::backup::UNFINISHED_BACKUP)).unwrap_or(false) {
+            return Err(crate::door::unfinished_backup(&what));
+        }
         // The record, when the span folder has one (a folder of a bucket has none: there both payloads are the
         // door, in `Follow::open`, before Tantivy opens an index).
         let record = Path::new(crate::door::RECORD);
@@ -4706,6 +4720,21 @@ impl Store {
             Some(f) => f.space.room(f.pending(), (bytes as u64).saturating_mul(1 + COMMIT_ROOM)),
             None => Ok(()),
         }
+    }
+
+    /// Copies the store into `to`, a new or empty folder, while it takes writes (`magpiedb::backup`, backup.rs). A
+    /// writer commits first, so the copy holds every write that was accepted before the call (and maybe some that
+    /// came during it); a read-only store copies the newest commit of its folder. The copy is a store of its own:
+    /// it opens for writing and read-only. A store opened on folders (`open_on`, a bucket) has no folder to copy:
+    /// refused. The answer says which commit the copy holds (`wal_seq`) and counts its spans and traces.
+    pub fn backup(&self, to: impl AsRef<Path>) -> Result<crate::BackupReport> {
+        let Some(path) = &self.path else {
+            return Err(refuse("a store opened on folders (open_on, a bucket) has no store folder to back up: back up the bucket".into()));
+        };
+        if self.front.is_some() {
+            self.commit()?;
+        }
+        crate::backup::backup(path, to)
     }
 
     /// Can the store take writes? It reads memory and the free space of the volume (one `statvfs`, at most every
