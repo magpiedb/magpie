@@ -544,7 +544,11 @@ def judge(panel, ref, frames, frm, to):
             bars.update(by_display(fr))
         sums = {line: sum(v or 0 for v in bars.get(line, [])) for line in LINES}
         ok = ok and all(len(bars.get(line, [])) > 1 and same(sums[line], want[total]) for line, total in LINES.items())
-        return ok, f"{len(trs)} runs: got {got}, bars {sums} of {len(bars.get('Tokens per bar', []))}, want {want}"
+        # A tile with a line asks for at most its Max data points of bars (statsBars): the server gives no more.
+        n = len(bars.get("Traces per bar", []))
+        if panel.get("options", {}).get("graphMode", "none") != "none":
+            ok = ok and 1 < n <= panel["maxDataPoints"]
+        return ok, f"{len(trs)} runs: got {got}, bars {sums} of {n} (max data points {panel.get('maxDataPoints')}), want {want}"
     if kind == "timeseries" and title in ("Error rate", "Error rate, with the alert line"):
         bars = by_display(frames[1]) if len(frames) > 1 else {}
         c, f, r = bars.get("Traces per bar", []), bars.get("Failed traces per bar", []), bars.get("Error rate per bar", [])
@@ -632,7 +636,8 @@ def dashboards():
                 interval = 3_600_000 if p.get("interval") == "1h" else 300_000
                 label = f"dashboard {name}: {p['title']} [{t['refId']}]"
                 try:
-                    fr = ds_query(panel_query(t), interval_ms=interval, frm=frm, to=to)
+                    # Grafana sends the panel's Max data points (a number tile with a line sets 25: its bars).
+                    fr = ds_query({**panel_query(t), "maxDataPoints": p.get("maxDataPoints", 2000)}, interval_ms=interval, frm=frm, to=to)
                     verdict = judge(p, t["refId"], fr, frm, to)
                     if verdict is None:
                         check(label + " has no rule in checks.py", False)

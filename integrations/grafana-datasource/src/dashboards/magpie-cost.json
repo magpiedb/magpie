@@ -199,7 +199,8 @@
           "min": 0
         },
         "overrides": []
-      }
+      },
+      "maxDataPoints": 25
     },
     {
       "id": 2,

@@ -203,6 +203,7 @@
         },
         "overrides": []
       },
+      "maxDataPoints": 25,
       "timeFrom": "15m",
       "hideTimeOverride": true
     },

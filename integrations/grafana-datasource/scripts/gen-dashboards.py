@@ -52,6 +52,11 @@ def by_name(name, *props):
 # is not a sum of bars: no line (a mean of rates would be a wrong number). pkg/plugin TestDashboardTiles checks it.
 LINE = {"Traces": "Traces per bar", "Failed traces": "Failed traces per bar", "Tokens": "Tokens per bar", "Cost": "Cost per bar"}
 VALUE_SIZE = 44
+# The bars of a line (Max data points of the tile, statsBars in pkg/plugin/stats.go): about 25 wide bars draw a calmer
+# line than 48 thin spikes. The server picks a round width with at most that many bars: over 6 hours, 25 bars of 15
+# minutes (24 would give 13 bars of 30 minutes); over the 15 minutes of On-call, 16 bars of 1 minute (30 seconds needs
+# 31). The number does not change: every read trace is in one bar.
+TILE_BARS = 25
 # The tiles are 5 rows of the grid high: Grafana draws the line only when the number area is taller than 100 px
 # (BigValueLayout buildLayout); 5 rows (182 px, less the 40 px header and 2 x 8 px of padding of 13.4.0) leave 126 px,
 # 4 rows left 88 px and no line.
@@ -80,6 +85,8 @@ def stat(id, title, x, y, w, h, target, field, unit, desc, steps=None, decimals=
                      "orientation": "auto", "textMode": "value", "colorMode": "value", "graphMode": "area" if line else "none",
                      "justifyMode": "center", "wideLayout": False, "showPercentChange": False, "text": {"valueSize": size}},
          "fieldConfig": {"defaults": defaults, "overrides": []}}
+    if line:
+        p["maxDataPoints"] = TILE_BARS
     if time_from:
         p["timeFrom"] = time_from
         p["hideTimeOverride"] = True

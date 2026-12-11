@@ -123,6 +123,10 @@ type Query struct {
 	// Values (template variables, the editor's lists): a field or an attribute.
 	Field     string `json:"field"`
 	Attribute string `json:"attribute"`
+
+	// MaxDataPoints: Grafana's Max data points of the panel (backend.DataQuery), not a field of the query JSON. The
+	// stats query takes it as its number of bars when it is under 48 (statsBars).
+	MaxDataPoints int64 `json:"-"`
 }
 
 // percentile: the one asked for, 95 when none (0 is a percentile: the smallest value).

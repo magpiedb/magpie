@@ -32,7 +32,7 @@ func statsBody(q Query, tr TimeRange) (map[string]any, error) {
 		inner["filter"] = withTime(inner["filter"], tr)
 		raw["query"] = inner
 		if _, ok := raw["bars"]; !ok {
-			raw["bars"] = 48
+			raw["bars"] = statsBars(q)
 		}
 		return raw, nil
 	}
@@ -43,7 +43,18 @@ func statsBody(q Query, tr TimeRange) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"query": map[string]any{"filter": withTime(f, tr)}, "bars": 48}, nil
+	return map[string]any{"query": map[string]any{"filter": withTime(f, tr)}, "bars": statsBars(q)}, nil
+}
+
+// statsBars: the bars of the time chart of a stats query. 48, or Grafana's Max data points of the panel when it is
+// under 48 (at least 2): a number tile sets about 25 for a calmer line of wider bars. Grafana sets Max data points
+// from the panel width when the panel has none, so other panels keep 48. The server picks the round width that
+// gives at most that many bars; every read trace is in one bar, so the bars add up to the totals at any number.
+func statsBars(q Query) int64 {
+	if q.MaxDataPoints > 0 && q.MaxDataPoints < 48 {
+		return max(q.MaxDataPoints, 2)
+	}
+	return 48
 }
 
 // runStats: the numbers of the viewer's summary strip for the traces that match, as one row (for stat panels), and

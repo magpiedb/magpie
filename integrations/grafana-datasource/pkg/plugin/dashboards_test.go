@@ -614,9 +614,10 @@ func TestDashboardTiles(t *testing.T) {
 		}
 		var d struct {
 			Panels []struct {
-				Title       string `json:"title"`
-				Type        string `json:"type"`
-				FieldConfig struct {
+				Title         string `json:"title"`
+				Type          string `json:"type"`
+				MaxDataPoints int    `json:"maxDataPoints"`
+				FieldConfig   struct {
 					Defaults struct {
 						FieldMinMax bool `json:"fieldMinMax"`
 						Decimals    *int `json:"decimals"`
@@ -664,6 +665,11 @@ func TestDashboardTiles(t *testing.T) {
 			// is a flat line at the bottom.
 			if o.GraphMode != "none" && !p.FieldConfig.Defaults.FieldMinMax {
 				t.Errorf("%s: a line with no fieldMinMax: it is scaled to every number of the query and shows flat", where)
+			}
+			// A calm line: about 25 wide bars (Max data points, statsBars), not 48
+			// thin spikes. The number does not change: the bars add up to it.
+			if o.GraphMode != "none" && (p.MaxDataPoints < 20 || p.MaxDataPoints > 30) {
+				t.Errorf("%s: a line of maxDataPoints %d bars, want 20 to 30", where, p.MaxDataPoints)
 			}
 			// A cost shows cents: a company spends dollars, and with no decimals
 			// Grafana keeps about 3 digits ($45.67 shows $45.7, $999.99 $1000).
@@ -754,4 +760,49 @@ func fmtDecimals(d *int) string {
 		return "none"
 	}
 	return fmt.Sprint(*d)
+}
+
+// The bars of a stats query: Grafana's Max data points of the panel when it is under 48 (a number tile asks for
+// about 25 wide bars, a calmer line), else 48. Grafana sets it from the panel width when the panel has none, so
+// other panels keep 48. A code-mode body with its own bars keeps them. The totals do not depend on it: every read
+// trace is in one bar (the_bars_add_up_to_the_totals in crates/server/tests/stats.rs).
+func TestStatsBarsFromMaxDataPoints(t *testing.T) {
+	for _, c := range []struct {
+		query string
+		max   int64
+		want  string
+	}{
+		{`{"queryType":"stats"}`, 1000, "48"},
+		{`{"queryType":"stats"}`, 0, "48"},
+		{`{"queryType":"stats"}`, 48, "48"},
+		{`{"queryType":"stats"}`, 25, "25"},
+		{`{"queryType":"stats"}`, 1, "2"},
+		{`{"queryType":"stats","compareTo":"1d"}`, 25, "25"},
+		{`{"queryType":"stats","editorMode":"code","rawBody":"{\"query\":{}}"}`, 25, "25"},
+		{`{"queryType":"stats","editorMode":"code","rawBody":"{\"query\":{},\"bars\":10}"}`, 25, "10"},
+	} {
+		f, srv := newFakeAPI(t, map[string]func(map[string]any) any{"/v1/traces/stats": func(map[string]any) any { return stats(7, 3, 600, 160, 3_000_000_123) }})
+		d := newDS(t, srv.URL, "mgp_test", "")
+		res, err := d.QueryData(context.Background(), &backend.QueryDataRequest{Queries: []backend.DataQuery{{
+			RefID: "A", QueryType: "stats", JSON: json.RawMessage(c.query), Interval: time.Minute, MaxDataPoints: c.max,
+			TimeRange: backend.TimeRange{From: time.UnixMilli(t0), To: time.UnixMilli(t0 + 6*3_600_000)},
+		}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := res.Responses["A"]; r.Error != nil {
+			t.Fatalf("%s: %v", c.query, r.Error)
+		}
+		f.mu.Lock()
+		bodies := f.bodies["/v1/traces/stats"]
+		f.mu.Unlock()
+		if len(bodies) == 0 {
+			t.Fatalf("%s: no stats call", c.query)
+		}
+		for _, b := range bodies {
+			if got := fmt.Sprint(b["bars"]); got != c.want {
+				t.Errorf("%s with Max data points %d: bars %s, want %s", c.query, c.max, got, c.want)
+			}
+		}
+	}
 }

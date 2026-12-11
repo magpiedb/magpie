@@ -107,6 +107,7 @@ func (d *Datasource) query(ctx context.Context, dq backend.DataQuery, alert bool
 	if err != nil {
 		return backend.ErrDataResponseWithSource(backend.StatusBadRequest, backend.ErrorSourceDownstream, err.Error())
 	}
+	q.MaxDataPoints = dq.MaxDataPoints
 	tr := NewTimeRange(dq.TimeRange.From, dq.TimeRange.To)
 	frames, err := d.run(ctx, q, tr, dq.Interval, alert)
 	if err != nil {

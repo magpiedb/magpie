@@ -198,7 +198,8 @@
           "min": 0
         },
         "overrides": []
-      }
+      },
+      "maxDataPoints": 25
     },
     {
       "id": 2,
@@ -270,7 +271,8 @@
           "min": 0
         },
         "overrides": []
-      }
+      },
+      "maxDataPoints": 25
     },
     {
       "id": 3,
@@ -479,7 +481,8 @@
           "min": 0
         },
         "overrides": []
-      }
+      },
+      "maxDataPoints": 25
     },
     {
       "id": 6,
@@ -548,7 +551,8 @@
           "min": 0
         },
         "overrides": []
-      }
+      },
+      "maxDataPoints": 25
     },
     {
       "id": 7,
