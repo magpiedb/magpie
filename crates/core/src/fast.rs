@@ -1433,20 +1433,21 @@ impl FastWeight {
         let mut held = Meter::free(self.search_lease());
         let (mut ids, mut recipe): (crate::narrow::Ids, Vec<u64>) = (crate::narrow::Ids::whole(), Vec::new());
         for d in cands {
-            // What the work keeps is for one trace hour (its owners, their places), and the candidates of one trace
-            // lie together: past `WORK_KEEP` it starts again, and its bytes go back (P5-NEW-6: on real agent runs a
-            // candidate in each of 234 traces held 5 MiB for one segment and field, the workers of a count used up
-            // the search budget of the call, and the scan answered).
-            if w.meter.lease.bytes > WORK_KEEP {
-                w.forget(self.search_lease());
-                self.reader().count(WORK_AGAIN, 1);
-            }
             let id = match ids.of(self, seg, d, &mut held)? {
                 Ok("") => continue,
                 Ok(id) => id,
                 Err(_) => return Ok(None),
             };
             let hour = cols.time.first(d).unwrap_or_default().div_euclid(HOUR_MS);
+            // What the work keeps is for one trace hour (its owners, their places), and the candidates of one trace
+            // lie together: past `WORK_KEEP`, at the first candidate of another trace hour, it starts again and its
+            // bytes go back (P5-NEW-6: on real agent runs with a candidate in each of many traces the works of the
+            // workers of one count used up the search budget of the call, and the scan answered). Never inside one
+            // trace hour: its candidates need the same owners (a trace of thousands of spans made them again for each).
+            if w.meter.lease.bytes > WORK_KEEP && (w.key != id || w.hour != hour) {
+                w.forget(self.search_lease());
+                self.reader().count(WORK_AGAIN, 1);
+            }
             recipe.clear();
             if !room_in(self, &mut w.meter, &mut recipe, r.index.value_row_ids(d).len()) {
                 return Ok(None);
@@ -1485,6 +1486,7 @@ impl FastWeight {
         }
         w.key.clear();
         w.key.push_str(id);
+        w.hour = hour;
         let key = (std::mem::take(&mut w.key), hour);
         if !w.maps.contains_key(&key) {
             let Some(map) = self.owner_map(w, id, hour)? else { return Ok(None) };
@@ -1891,13 +1893,15 @@ pub(crate) struct DWork {
     pieces: HashMap<(u32, DocId, u8), Vec<(u32, u32)>>,
     places: HashMap<(u32, DocId, u8, u16), Vec<u32>>,
     cursors: HashMap<(u32, u8, u16), Option<crate::prim::Cursor>>,
-    /// The key of the trace hour being looked up (reused; it grows only after its room is reserved).
+    /// The key of the trace hour being looked up (reused; it grows only after its room is reserved), and after a
+    /// look-up the trace id and the hour of the last one.
     key: String,
+    hour: i64,
 }
 
 impl DWork {
     pub(crate) fn new(meter: Meter) -> DWork {
-        DWork { meter, maps: HashMap::new(), anchors: HashMap::new(), pieces: HashMap::new(), places: HashMap::new(), cursors: HashMap::new(), key: String::new() }
+        DWork { meter, maps: HashMap::new(), anchors: HashMap::new(), pieces: HashMap::new(), places: HashMap::new(), cursors: HashMap::new(), key: String::new(), hour: 0 }
     }
 
     /// Lets go of everything it keeps (each is made again when asked for) and of its reservation; the counts of its

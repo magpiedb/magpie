@@ -65,7 +65,7 @@ BUGS = [
     ("D2", "the time range of D takes its end in (`v <= to`)", ["fast"], [
         (F, "let inside = |d: DocId| self.range == (None, None) || cols.time.first(d).is_some_and(|v| from.is_none_or(|a| v >= a) && to.is_none_or(|b| v < b));", "let inside = |d: DocId| self.range == (None, None) || cols.time.first(d).is_some_and(|v| from.is_none_or(|a| v >= a) && to.is_none_or(|b| v <= b));")]),
     ("D3", "the work of D never starts again (the rule of P5-NEW-6 off)", ["fast"], [
-        (F, "            if w.meter.lease.bytes > WORK_KEEP {", "            if false && w.meter.lease.bytes > WORK_KEEP {")]),
+        (F, "            if w.meter.lease.bytes > WORK_KEEP && (w.key != id || w.hour != hour) {", "            if false && w.meter.lease.bytes > WORK_KEEP && (w.key != id || w.hour != hour) {")]),
     ("D4", "the range of the level is applied to the cell of A too (a span outside it is lost for B)", ["fast"], [
         (F, "            cell.docs.insert(d);\n            if !pieces || !p.index.has_value(d) {", "            if self.range != (None, None) && d % 2 == 0 {\n                return true;\n            }\n            cell.docs.insert(d);\n            if !pieces || !p.index.has_value(d) {")]),
     # --- an owner field over the limit (pfast.rs)

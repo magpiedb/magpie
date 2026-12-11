@@ -1531,13 +1531,11 @@ fn pointer_only_refund_policy() -> Result<()> {
     assert_eq!(count(Text::prefix(format!("refund pol {}", long_word()))), 3);
     // 7 cut texts: each query with one part read each once, the one with two parts twice, with the switch on; the
     // output of "out" is the input of "in" (a text of pointers since change 3b-2): with the switch off the fast
-    // search answers it (gate 4), but for the 5 queries of `contains` and `prefix` with several words (gate 5),
-    // which the scan answers. But `prefix("refunded pol")` reads no output: `refunded` is in no output of the
-    // segment (own words or W), so the word limit, asked first, says no output can match (gate 5 step 1, D321): 3
-    // cut outputs with the switch on, the pointer text with it off. And with the switch off, `prefix("refund pol")`
-    // and `prefix("refund pol <long word>")` (2 positions) are answered by the fast search of a prefix (gate 5 step 2,
-    // D325): they read no text
-    assert_eq!(testing::scan_read(&st)[0] - read, 7 * 14 + 5 - 4 - 2);
+    // search answers it (gate 4), and since gate 5 step 3 also for the 5 queries of `contains` and `prefix` with
+    // several words (cells, pfast.rs: at most 9 positions): no text is read with the switch off. And
+    // `prefix("refunded pol")` reads no output with the switch on: `refunded` is in no output of the segment (own
+    // words or W), so the word limit, asked first, says no output can match (gate 5 step 1, D321): 3 cut outputs.
+    assert_eq!(testing::scan_read(&st)[0] - read, 7 * 14 - 3);
     st.close()?;
     std::fs::remove_dir_all(&d)?;
     Ok(())
