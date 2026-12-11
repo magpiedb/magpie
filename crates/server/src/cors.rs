@@ -13,8 +13,9 @@
 //! - An allowed origin passes the cross-site rule of D260 (`same_site`): with keys, the key decides what the
 //!   request may do. With no keys (only with `--cors-allow-no-keys`) it may only read: a route with the `write`
 //!   right of `auth::ROUTES` keeps the `403 CROSS_SITE`.
-//! - `Vary: Origin` on every answer while the flag is on: an answer differs by origin, so a cache must not give the
-//!   answer for one origin to another.
+//! - `Vary: Origin` on every answer of the router while the flag is on: an answer differs by origin, so a cache
+//!   must not give the answer for one origin to another. (The `403 HOST_NOT_ALLOWED` of the host check comes before
+//!   this layer and is the same for every origin.)
 
 use std::sync::Arc;
 
@@ -26,8 +27,8 @@ use axum::response::{IntoResponse, Response};
 use crate::Server;
 
 /// The request headers a page may send: the key, the JSON type, the tenant header (with keys it must name the key's
-/// tenant or be left out, `auth.rs`).
-const ALLOW_HEADERS: &str = "authorization, content-type, x-magpie-tenant";
+/// tenant or be left out, `auth.rs`), and the version header an MCP client sends after `initialize` (`mcp.rs`).
+const ALLOW_HEADERS: &str = "authorization, content-type, x-magpie-tenant, mcp-protocol-version";
 /// Every method of the API (`HEAD` with `GET`).
 const ALLOW_METHODS: &str = "GET, HEAD, POST";
 /// Answer headers a page may read besides the safe ones (`Content-Type`, `Content-Length`, ...): when to send again
@@ -101,23 +102,31 @@ pub fn origin(s: &str) -> Result<String, String> {
     let (host, port) = match rest.strip_prefix('[') {
         Some(v6) => {
             let Some((h, after)) = v6.split_once(']') else { return bad("an IPv6 address needs its closing ]") };
-            if h.parse::<std::net::Ipv6Addr>().is_err() {
-                return bad("not an IPv6 address");
+            let Ok(ip) = h.parse::<std::net::Ipv6Addr>() else { return bad("not an IPv6 address") };
+            if !after.is_empty() && !after.starts_with(':') {
+                return bad("only a port may come after the IPv6 address");
             }
-            (format!("[{h}]"), after.strip_prefix(':'))
+            // Written as a browser writes it (the short form), or it would never match `Origin`.
+            (format!("[{ip}]"), after.strip_prefix(':'))
         }
-        None => match rest.split_once(':') {
-            Some((h, p)) => (h.to_string(), Some(p)),
-            None => (rest.to_string(), None),
-        },
+        None => {
+            let (h, p) = match rest.split_once(':') {
+                Some((h, p)) => (h, Some(p)),
+                None => (rest, None),
+            };
+            if !h.is_ascii() {
+                return bad("write a host name with other letters than a-z in its xn-- form (as the browser sends it)");
+            }
+            if h.is_empty() || h.ends_with('.') || !h.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')) {
+                return bad("not a host name or an IP address");
+            }
+            (h.to_string(), p)
+        }
     };
-    if host.is_empty() || host.ends_with('.') || !host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'[' | b']' | b':')) {
-        return bad("not a host name or an IP address");
-    }
     let port = match port {
         None => None,
         Some(p) => match p.parse::<u16>() {
-            Ok(n) if n > 0 && !p.starts_with('0') => Some(n),
+            Ok(n) if n > 0 && !p.starts_with('0') && p.bytes().all(|b| b.is_ascii_digit()) => Some(n),
             _ => return bad("the port must be a number from 1 to 65535"),
         },
     };
@@ -141,7 +150,8 @@ pub(crate) async fn http(State(srv): State<Server>, mut req: Request, next: Next
         return preflight(&origin, req.headers());
     }
     // With keys the key decides; with none, only a route that reads (`auth::ROUTES`; a GET passes `same_site` anyway).
-    let pass = !cors.read_only || {
+    // The server's own keys count, whatever `Cors::new` was told: a server with no keys is read-only here.
+    let pass = !(cors.read_only || srv.keys.is_none()) || {
         let method = if req.method() == Method::HEAD { "GET" } else { req.method().as_str() };
         let path = req.extensions().get::<MatchedPath>().map_or("", MatchedPath::as_str);
         crate::auth::writes(method, path) == Some(false)
@@ -196,6 +206,9 @@ mod tests {
             ("https://dash.example.com:8443", "https://dash.example.com:8443"),
             ("http://127.0.0.1:3000", "http://127.0.0.1:3000"),
             ("http://[::1]:3000", "http://[::1]:3000"),
+            ("http://[0:0:0:0:0:0:0:1]:3000", "http://[::1]:3000"),
+            ("http://[2001:DB8::1]", "http://[2001:db8::1]"),
+            ("http://my_host.local:8080", "http://my_host.local:8080"),
             (" https://a-b.example ", "https://a-b.example"),
         ] {
             assert_eq!(origin(given).as_deref(), Ok(want), "{given}");
@@ -213,6 +226,11 @@ mod tests {
             "https://dash.example.com:0",
             "https://dash.example.com:65536",
             "https://dash.example.com:08",
+            "http://[::1]garbage",
+            "https://a.example:+8443",
+            "http://a[b",
+            "http://a]b:80",
+            "https://bücher.example",
             "https://dash.example.com:x",
             "http://[::1",
             "http://[nope]:1",

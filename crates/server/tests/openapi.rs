@@ -348,6 +348,15 @@ async fn every_route_answers_as_the_document_says() {
     assert!(a.json()["partialSuccess"]["rejectedLogRecords"].is_string(), "{}", a.json());
     store.commit().unwrap();
 
+    // A running trace (its root has no end yet): a row of a list has `endedAt: null` and no `endedAtIso`.
+    let mut running = Span::new("running-1", "run1", "agent_run", 1_796_895_000_000);
+    running.input = "still at work".into();
+    store.write(vec![running]).unwrap();
+    store.commit().unwrap();
+    let a = checked(&api, &app, "POST", "/v1/traces/find", &[JSON], Some(r#"{"filter": {"traceId": "running-1"}}"#)).await;
+    let row = &a.json()["traces"][0];
+    assert!(row["endedAt"].is_null() && row.get("endedAtIso").is_none(), "{row}");
+
     // Reads.
     let a = checked(&api, &app, "POST", "/v1/traces/find", &[JSON], Some(r#"{"q": "refund", "limit": 1, "previewChars": 20}"#)).await;
     assert!(a.json()["nextCursor"].is_string());

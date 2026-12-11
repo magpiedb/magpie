@@ -147,7 +147,7 @@ Not in 0.1.0, it comes with the next release. With no flag the server sends no C
 | `--cors-origin` | none | A web app on this origin may call the HTTP API from the browser. One exact origin: scheme, host and port (`https://dashboard.example.com`, `http://localhost:5173`). Give it again for more. Not `*` and not a pattern. Needs `--auth keys`. |
 | `--cors-allow-no-keys` | off | Allow `--cors-origin` on a server with no keys, for a server on your own computer. Those origins may then only read. |
 
-An allowed origin gets its preflight answered before the key check (`204`, methods `GET, HEAD, POST`, headers `authorization, content-type, x-magpie-tenant`, max age 600 s), and `Vary: Origin` on every answer. The server never sends `Access-Control-Allow-Credentials`. An allowed origin passes the [cross-site rule](/reference/api/errors#why-was-my-request-refused-as-cross-site); other origins are refused as before. The gRPC port has no CORS.
+An allowed origin gets its preflight answered before the key check (`204`, methods `GET, HEAD, POST`, headers `authorization, content-type, x-magpie-tenant, mcp-protocol-version`, max age 600 s), and `Vary: Origin` on every answer. The server never sends `Access-Control-Allow-Credentials`. An allowed origin passes the [cross-site rule](/reference/api/errors#why-was-my-request-refused-as-cross-site); other origins are refused as before. The gRPC port has no CORS.
 
 | flags | the server says |
 |---|---|

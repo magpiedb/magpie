@@ -78,7 +78,8 @@ async fn an_allowed_origin_gets_its_preflight_and_its_answer() {
     assert_eq!(h["access-control-allow-origin"], APP);
     assert_eq!(h["access-control-allow-methods"], "GET, HEAD, POST");
     let allowed = h["access-control-allow-headers"].to_str().unwrap();
-    for name in ["authorization", "content-type", "x-magpie-tenant"] {
+    // `mcp-protocol-version`: a browser MCP client sends it after `initialize` (the MCP route is on the list).
+    for name in ["authorization", "content-type", "x-magpie-tenant", "mcp-protocol-version"] {
         assert!(allowed.contains(name), "{allowed}");
     }
     assert_eq!(h["access-control-max-age"], "600");
@@ -176,7 +177,14 @@ async fn no_flag_no_cors_header() {
 #[tokio::test]
 async fn with_no_keys_an_allowed_origin_may_only_read() {
     let (s, _) = setup();
-    let app = Server::new(s.store.clone(), 1 << 20).with_cors(Cors::new(&[APP.into()], false).unwrap()).http();
+    // Also when the caller of the library says "keys" to `Cors::new` (the binary passes the truth): the server's own
+    // keys count.
+    for told_keys in [false, true] {
+        only_reads(&s, Server::new(s.store.clone(), 1 << 20).with_cors(Cors::new(&[APP.into()], told_keys).unwrap()).http()).await;
+    }
+}
+
+async fn only_reads(s: &Setup, app: axum::Router) {
     let page = [("origin", APP), ("sec-fetch-site", "cross-site"), ("content-type", "application/json")];
     let (status, h, body) = send(&app, "POST", "/v1/traces/find", &page, "{}").await;
     assert_eq!((status, h["access-control-allow-origin"].to_str().unwrap()), (StatusCode::OK, APP), "{body}");
