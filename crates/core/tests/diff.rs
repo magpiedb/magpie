@@ -598,6 +598,8 @@ fn tools_that_start_in_the_same_millisecond_are_paired_by_what_they_are() {
     let d = fx.diff("a", "e");
     let f = d.first_difference.clone().expect("a step only in B");
     assert_eq!((f.change, names(&d, f.row)), (Change::OnlyB, (None, Some("e-s3".into()))), "{d:#?}");
+    // Its row is where it ran in B: after the plan, before the two tools (it ended first).
+    assert_eq!(f.row, 2, "{d:#?}");
     assert_eq!(d.counts, DiffCounts { same: 5, changed: 0, only_a: 0, only_b: 1 });
 }
 
@@ -733,4 +735,73 @@ fn a_cut_run_has_no_false_difference_at_the_cut_and_says_it_was_cut() {
     assert_eq!((d.a.truncated, d.b.truncated), (false, true));
     let f = d.first_difference.expect("a failure");
     assert_eq!(f.summary, "A[3] and B[3], tool_call \"execute_tool step\": failed only in B; B was cut: 43 of 44 spans read; a step after the cut is not compared");
+}
+
+// ---- a same call keeps the order of the steps around it (re-check of the review, ANU-110) ----
+
+/// Steps one after the other, 100 ms apart, under one root: each `(tool, input)` is a tool call with that input and
+/// the output `ok <input>`. Span ids are `k0`, `k1`, ... in order.
+fn in_order(trace: &str, steps: &[(&str, &str)]) -> Vec<Span> {
+    let mut v = vec![sp(trace, "r", None, "agent_run", "agent", 0, 1000, "go", "done")];
+    for (k, (name, input)) in steps.iter().enumerate() {
+        let at = 100 * (k as i64 + 1);
+        v.push(tool(sp(trace, &format!("k{k}"), Some("r"), "tool_call", &format!("execute_tool {name}"), at, at + 50, input, &format!("ok {input}")), name));
+    }
+    v
+}
+
+/// The six runs of the three cases below, in one store.
+fn anchor_fixture() -> Fixture {
+    let mut spans = in_order("c1a", &[("x", "alpha"), ("s", "same"), ("x", "beta")]);
+    spans.extend(in_order("c1b", &[("s", "same"), ("x", "gamma")]));
+    spans.extend(in_order("c2a", &[("s", "same"), ("x", "beta")]));
+    spans.extend(in_order("c2b", &[("x", "zeta"), ("s", "same"), ("x", "gamma")]));
+    spans.extend(in_order("c3a", &[("x", "alpha"), ("s", "same")]));
+    spans.extend(in_order("c3b", &[("s", "same"), ("x", "gamma")]));
+    Fixture::new("anchor", spans)
+}
+
+/// Case 1 of the re-check: x(alpha) ran before s in A, and B has no step before s. x(beta) and x(gamma) are the pair
+/// after s; x(alpha) is not paired with x(gamma) across s.
+#[test]
+fn a_step_before_a_same_call_in_a_is_not_paired_with_a_step_after_it_in_b() {
+    let d = anchor_fixture().diff("c1a", "c1b");
+    let f = d.first_difference.clone().expect("a step only in A");
+    assert_eq!((f.change, names(&d, f.row)), (Change::OnlyA, (Some("c1a-k0".into()), None)), "{d:#?}");
+    assert_eq!(f.summary, "A[1] (tool_call \"execute_tool x\") has no step like it in B");
+    assert_eq!(d.counts, DiffCounts { same: 2, changed: 1, only_a: 1, only_b: 0 });
+}
+
+/// Case 2 of the re-check, the mirror: x(zeta) ran before s in B only.
+#[test]
+fn a_step_before_a_same_call_in_b_is_not_paired_with_a_step_after_it_in_a() {
+    let d = anchor_fixture().diff("c2a", "c2b");
+    let f = d.first_difference.clone().expect("a step only in B");
+    assert_eq!((f.change, names(&d, f.row)), (Change::OnlyB, (None, Some("c2b-k0".into()))), "{d:#?}");
+    assert_eq!(f.summary, "B[1] (tool_call \"execute_tool x\") has no step like it in A");
+    assert_eq!(d.counts, DiffCounts { same: 2, changed: 1, only_a: 0, only_b: 1 });
+}
+
+/// x before s in A, x after s in B: s ran between them in both runs, so the two are not a pair (also not as steps
+/// left at the end, pass 3).
+#[test]
+fn steps_on_two_sides_of_a_same_call_are_not_a_pair() {
+    let d = anchor_fixture().diff("c3a", "c3b");
+    let f = d.first_difference.clone().expect("a step only in A");
+    assert_eq!((f.change, names(&d, f.row)), (Change::OnlyA, (Some("c3a-k0".into()), None)), "{d:#?}");
+    assert_eq!(d.counts, DiffCounts { same: 2, changed: 0, only_a: 1, only_b: 1 });
+}
+
+/// Two tools changed in a row, one after the other (another tool and another input each): between two anchors, steps
+/// of one kind are paired in their order (pass 2), even when a crossed pair would have the same inputs.
+#[test]
+fn steps_of_one_kind_between_two_pairs_are_paired_in_order() {
+    let mut spans = in_order("g1a", &[("p", "one"), ("q", "two")]);
+    spans.extend(in_order("g1b", &[("r", "two"), ("w", "one")]));
+    let fx = Fixture::new("in-order", spans);
+    let d = fx.diff("g1a", "g1b");
+    let pairs: Vec<_> = d.alignment.iter().skip(1).map(|r| (r.a.map(|i| d.a.steps[i].span_id.clone()), r.b.map(|j| d.b.steps[j].span_id.clone()))).collect();
+    assert_eq!(pairs, vec![(Some("g1a-k0".to_string()), Some("g1b-k0".to_string())), (Some("g1a-k1".into()), Some("g1b-k1".into()))], "{d:#?}");
+    let f = d.first_difference.expect("another tool");
+    assert_eq!((f.row, f.differs, f.at), (1, vec![DiffField::Tool, DiffField::Input, DiffField::Output], Moment::Start));
 }

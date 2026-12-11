@@ -11,10 +11,13 @@
 //!   changed name: another tool). When each run has one top step, the two are a pair. A step with no pair, and every
 //!   step inside it, is only in A or only in B.
 //! - Siblings that ran in parallel can start in another order in each run (times are whole milliseconds, span ids
-//!   are random), so before those passes the same call is paired wherever it is among its siblings: one kind, name
-//!   and tool and one input (ids and times aside; not empty), the exact input and the same result first. After them,
-//!   a step left only in A and one left only in B with one kind, name and tool are a pair too. The order of two such
-//!   steps is not compared.
+//!   are random), so first the same call is paired wherever it is among its siblings: one kind, name and tool and
+//!   one input (ids and times aside; not empty), the exact input and the same result first. In the passes above,
+//!   such a step is equal only to its partner, so it stays an anchor of the order: a step before it in A is not
+//!   paired with a step after its partner in B. A pair of the same call that crossed another pair is kept. Last, a
+//!   step left only in A and one left only in B with one kind, name and tool (else one kind) are a pair when no
+//!   pair ran between them (strictly after one in its run and strictly before the other; steps that started in one
+//!   millisecond have no order). The order of two same calls is not compared.
 //! - A name is compared without the step's model and tool names, word by word (`chat gpt-4o` and `chat gpt-5` have
 //!   one name; their models differ).
 //! - Texts (input, output, error) are compared by a 64-bit hash of the exact text, and by a hash of the text with
@@ -862,17 +865,33 @@ impl<'r> Sides<'r> {
             + u32::from(self.model_a[i] == self.model_b[j])
     }
 
-    /// The steps of two lists of siblings lined up (rows in the order of A): (0) the same call, wherever it is in the
-    /// lists (`same_calls`); then on the rest, in order, (1) pairs with one kind, name and tool and (2) between two of
-    /// those, pairs with one kind (`ordered`); (3) a step left in A and one left in B with one kind, name and tool,
-    /// wherever they are (`crossed`). Passes 0 and 3 are for siblings that ran in parallel: their order by start (and
-    /// by span id, which is random) can be another in each run. `top`: the lists are the top steps (one and one are
-    /// a pair).
+    /// The steps of two lists of siblings lined up (rows in the order of A): (0) the pairs of the same call, wherever
+    /// it is in the lists (`same_calls`); then on the whole lists, in order (`ordered`), (1) pairs with one kind, name
+    /// and tool and (2) between two of those, pairs with one kind, where a step of (0) is equal only to its partner;
+    /// a pair of (0) that the ordered passes do not take (it crossed another pair) is put in by `merge`; (3) a step
+    /// left in A and one left in B with one kind, name and tool (else one kind), when no pair ran between them
+    /// (`crossed`). Passes 0 and 3 are for siblings that ran in parallel: their order by start (and by span id, which
+    /// is random) can be another in each run. The steps of (0) stay anchors of the order: a step before one of them
+    /// in A is never paired in (1) or (2) with a step after its partner in B. `top`: the lists are the top steps (one
+    /// and one are a pair).
     fn ops(&self, la: &[usize], lb: &[usize], top: bool) -> Vec<Op> {
-        let (calls, ra, rb) = self.same_calls(la, lb);
-        let mut ops = self.ordered(&ra, &rb);
+        let calls = self.same_calls(la, lb);
+        let mut ops = self.ordered(la, lb, &calls);
+        let mut left = Vec::new();
+        if !calls.is_empty() {
+            // A pair of pass 0 that the ordered passes did not take: its two steps are left (only in A, only in B).
+            let taken: HashSet<(usize, usize)> = ops.iter().filter_map(|op| if let Op::Pair(i, j) = *op { Some((i, j)) } else { None }).collect();
+            left = calls.into_iter().filter(|p| !taken.contains(p)).collect();
+            let in_a: HashSet<usize> = left.iter().map(|p| p.0).collect();
+            let in_b: HashSet<usize> = left.iter().map(|p| p.1).collect();
+            ops.retain(|op| match *op {
+                Op::A(i) => !in_a.contains(&i),
+                Op::B(j) => !in_b.contains(&j),
+                Op::Pair(..) => true,
+            });
+        }
+        let mut ops = merge(ops, left);
         self.crossed(&mut ops);
-        let ops = merge(ops, calls);
         if top && la.len() == 1 && lb.len() == 1 && ops.len() == 2 {
             return vec![Op::Pair(la[0], lb[0])];
         }
@@ -881,8 +900,8 @@ impl<'r> Sides<'r> {
 
     /// Pass 0 of `ops`, the same call: steps with one kind, name and tool and one input (ids and times aside; not
     /// empty). Of the calls of one input, a call of A takes the first call of B left with, in turn: the exact input
-    /// and the same result, the exact input, the same result, any. The pairs (rising in A), and the steps left.
-    fn same_calls(&self, la: &[usize], lb: &[usize]) -> (Vec<(usize, usize)>, Vec<usize>, Vec<usize>) {
+    /// and the same result, the exact input, the same result, any. The pairs, rising in A.
+    fn same_calls(&self, la: &[usize], lb: &[usize]) -> Vec<(usize, usize)> {
         let (a, b) = (self.a, self.b);
         let mut groups: HashMap<(u32, u64), (Vec<usize>, Vec<usize>)> = HashMap::new();
         for &j in lb {
@@ -914,15 +933,8 @@ impl<'r> Sides<'r> {
                 }
             }
         }
-        if pairs.is_empty() {
-            return (pairs, la.to_vec(), lb.to_vec());
-        }
         pairs.sort_unstable();
-        let paired_a: HashSet<usize> = pairs.iter().map(|p| p.0).collect();
-        let paired_b: HashSet<usize> = pairs.iter().map(|p| p.1).collect();
-        let rest_a = la.iter().copied().filter(|i| !paired_a.contains(i)).collect();
-        let rest_b = lb.iter().copied().filter(|j| !paired_b.contains(j)).collect();
-        (pairs, rest_a, rest_b)
+        pairs
     }
 
     /// Two steps ended alike: failed or not, the error and the output (ids and times aside), the model.
@@ -934,32 +946,46 @@ impl<'r> Sides<'r> {
             && self.model_a[i] == self.model_b[j]
     }
 
-    /// Pass 3 of `ops`: a step left only in A and one left only in B with one kind, name and tool are a pair, wherever
-    /// they are (siblings that crossed). A step of A takes, of the steps of B left with its key, the one with the
-    /// exact input, then the input ids and times aside, then the most alike (`bonus`), then the first. The pair takes
-    /// the place of the step of A.
+    /// Pass 3 of `ops`: a step left only in A and one left only in B are a pair, first those with one kind, name and
+    /// tool, then those with one kind, when no pair of the ops ran between them: none started strictly before one in
+    /// its run and strictly after the other in its run (steps that started in one millisecond have no order). So
+    /// siblings that ran in parallel and crossed are paired, and a pair of steps one after the other stays an anchor.
+    /// A step of A takes, of the steps of B left, the one with the exact input, then the input ids and times aside,
+    /// then the most alike (`bonus`), then the first. The pair takes the place of the step of A.
     fn crossed(&self, ops: &mut Vec<Op>) {
-        let mut left_b: HashMap<u32, Vec<(usize, usize)>> = HashMap::new();
-        for (k, op) in ops.iter().enumerate() {
-            if let Op::B(j) = *op {
-                left_b.entry(self.key_b[j]).or_default().push((k, j));
-            }
-        }
-        if left_b.is_empty() {
+        let left_b: Vec<(usize, usize)> = ops.iter().enumerate().filter_map(|(k, op)| if let Op::B(j) = *op { Some((k, j)) } else { None }).collect();
+        if left_b.is_empty() || !ops.iter().any(|op| matches!(op, Op::A(_))) {
             return;
         }
+        let (a, b) = (self.a, self.b);
+        // The pairs by start in A, with the latest start in B of those before and the earliest of those after.
+        let mut anchors: Vec<(i64, i64)> = ops.iter().filter_map(|op| if let Op::Pair(i, j) = *op { Some((a.steps[i].started_at, b.steps[j].started_at)) } else { None }).collect();
+        anchors.sort_unstable();
+        let mut latest = vec![i64::MIN; anchors.len() + 1];
+        for (k, &(_, sb)) in anchors.iter().enumerate() {
+            latest[k + 1] = latest[k].max(sb);
+        }
+        let mut earliest = vec![i64::MAX; anchors.len() + 1];
+        for k in (0..anchors.len()).rev() {
+            earliest[k] = earliest[k + 1].min(anchors[k].1);
+        }
+        let apart = |i: usize, j: usize| {
+            let (sa, sb) = (a.steps[i].started_at, b.steps[j].started_at);
+            latest[anchors.partition_point(|&(x, _)| x < sa)] > sb || earliest[anchors.partition_point(|&(x, _)| x <= sa)] < sb
+        };
         let mut gone = vec![false; ops.len()];
-        for k in 0..ops.len() {
-            let Op::A(i) = ops[k] else { continue };
-            let Some(left) = left_b.get_mut(&self.key_a[i]) else { continue };
-            let (a, b) = (self.a, self.b);
-            let best = left.iter().enumerate().max_by_key(|&(n, &(_, j))| {
-                (a.input[i].exact == b.input[j].exact, a.input[i].loose == b.input[j].loose, self.bonus(i, j), std::cmp::Reverse(n))
-            });
-            if let Some((n, _)) = best {
-                let (place, j) = left.remove(n);
-                gone[place] = true;
-                ops[k] = Op::Pair(i, j);
+        for by_kind in [false, true] {
+            for k in 0..ops.len() {
+                let Op::A(i) = ops[k] else { continue };
+                let best = left_b
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &(place, j))| !gone[place] && if by_kind { self.kind_a[i] == self.kind_b[j] } else { self.key_a[i] == self.key_b[j] } && !apart(i, j))
+                    .max_by_key(|&(n, &(_, j))| (a.input[i].exact == b.input[j].exact, a.input[i].loose == b.input[j].loose, self.bonus(i, j), std::cmp::Reverse(n)));
+                if let Some((_, &(place, j))) = best {
+                    gone[place] = true;
+                    ops[k] = Op::Pair(i, j);
+                }
             }
         }
         let mut k = 0;
@@ -970,14 +996,31 @@ impl<'r> Sides<'r> {
     }
 
     /// Passes 1 and 2 of `ops`, in order: pairs with one kind, name and tool; then, between two of those, pairs with
-    /// one kind.
-    fn ordered(&self, la: &[usize], lb: &[usize]) -> Vec<Op> {
-        let firsts = lcs(la.len(), lb.len(), |x, y| self.key_a[la[x]] == self.key_b[lb[y]], |x, y| self.bonus(la[x], lb[y]));
+    /// one kind. A step of a pair of `calls` (pass 0) is equal only to its partner, with the most bonus.
+    fn ordered(&self, la: &[usize], lb: &[usize], calls: &[(usize, usize)]) -> Vec<Op> {
+        // The place of each step's partner of pass 0 in the other list.
+        let (mut pa, mut pb) = (vec![None; la.len()], vec![None; lb.len()]);
+        if !calls.is_empty() {
+            let place_a: HashMap<usize, usize> = la.iter().enumerate().map(|(x, &i)| (i, x)).collect();
+            let place_b: HashMap<usize, usize> = lb.iter().enumerate().map(|(y, &j)| (j, y)).collect();
+            for (i, j) in calls {
+                let (x, y) = (place_a[i], place_b[j]);
+                (pa[x], pb[y]) = (Some(y), Some(x));
+            }
+        }
+        let alike = |x: usize, y: usize, same: &dyn Fn(usize, usize) -> bool| match (pa[x], pb[y]) {
+            (None, None) => same(la[x], lb[y]),
+            (p, _) => p == Some(y),
+        };
+        let bonus = |x: usize, y: usize| if pa[x] == Some(y) { MAX_BONUS } else { self.bonus(la[x], lb[y]) };
+        let key = |i: usize, j: usize| self.key_a[i] == self.key_b[j];
+        let kind = |i: usize, j: usize| self.kind_a[i] == self.kind_b[j];
+        let firsts = lcs(la.len(), lb.len(), |x, y| alike(x, y, &key), bonus);
         let mut ops = Vec::with_capacity(la.len() + lb.len());
         let (mut x0, mut y0) = (0, 0);
         for (x, y) in firsts.into_iter().chain(std::iter::once((la.len(), lb.len()))) {
             let (ga, gb) = (&la[x0..x], &lb[y0..y]);
-            let seconds = lcs(ga.len(), gb.len(), |u, v| self.kind_a[ga[u]] == self.kind_b[gb[v]], |u, v| self.bonus(ga[u], gb[v]));
+            let seconds = lcs(ga.len(), gb.len(), |u, v| alike(x0 + u, y0 + v, &kind), |u, v| bonus(x0 + u, y0 + v));
             let (mut u0, mut v0) = (0, 0);
             for (u, v) in seconds {
                 ops.extend(ga[u0..u].iter().map(|&i| Op::A(i)));
