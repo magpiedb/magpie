@@ -1,0 +1,146 @@
+---
+title: "Build your own UI on Magpie"
+sidebarTitle: "Build your own UI"
+description: "Call magpie-server from your own dashboard in the browser: a read-only key, --cors-origin, a fetch example, TypeScript types from the OpenAPI document, cursors, cost and time fields."
+icon: "chart-line"
+---
+
+Not in 0.1.0, it comes with the next release.
+
+Your dashboard calls the [query API](/reference/http-api) of `magpie-server` with `fetch`. Make a key that can only read, and name the origin of your app:
+
+```sh
+magpie-server keygen --rights read >> keys.jsonl 2> read-key.txt
+magpie-server --dir ./traces --auth keys --keys-file keys.jsonl --cors-origin http://localhost:5173
+```
+
+`read-key.txt` holds the key (`mgp_` and 64 hex characters). The key file holds only its hash. After its start line, the server prints one line that names the origin:
+
+```text
+magpie-server: CORS: pages of http://localhost:5173 may call the HTTP API, with the key their code sends
+```
+
+<Warning>
+Never put a key with the `write` right in a browser. Every script of the page, and every person who opens it, can read the key. A read key reads every trace of its tenant: give the page only to people who may read those traces, or call Magpie from your own backend.
+</Warning>
+
+## Allow your app's origin
+
+`--cors-origin` takes one exact origin: scheme, host and port, as the browser's address bar shows it. Give the flag again for each origin (your development port and your real site). With no flag, the server sends no CORS header, and a browser page of another origin cannot read its answers.
+
+| You give | The server |
+|---|---|
+| `https://dashboard.example.com` | allows that origin |
+| `http://localhost:5173` | allows your development server |
+| `*` or `https://*.example.com` | refuses to start (exit code 2): only exact origins |
+| `--cors-origin` with no `--auth keys` | refuses to start. Add `--cors-allow-no-keys` for a server on your own computer: those origins may then only read |
+| `--cors-origin` with `--auth trusted-header` | refuses to start: your proxy answers CORS |
+
+Check it with a preflight, the request the browser sends before the real one:
+
+```sh
+curl -si -X OPTIONS http://127.0.0.1:4318/v1/traces/find \
+  -H 'Origin: http://localhost:5173' \
+  -H 'Access-Control-Request-Method: POST' \
+  -H 'Access-Control-Request-Headers: authorization, content-type'
+```
+
+```text
+HTTP/1.1 204 No Content
+access-control-allow-origin: http://localhost:5173
+access-control-allow-methods: GET, HEAD, POST
+access-control-allow-headers: authorization, content-type, x-magpie-tenant
+access-control-max-age: 600
+vary: origin, access-control-request-method, access-control-request-headers
+allow: POST
+date: Fri, 11 Dec 2026 03:42:51 GMT
+```
+
+An origin that is not on the list gets `405` and no `access-control-allow-origin` header, so the browser stops the request. If your app and the server are behind one proxy on the same origin, you need no `--cors-origin` at all.
+
+## List, find and read traces
+
+This code lists the newest traces, reads the next page, finds traces by text, and reads one trace. It runs in Node 18 or later, and in a module script of a page when your app sets `KEY`:
+
+```js magpie.mjs
+const BASE = "http://127.0.0.1:4318";
+const KEY = process.env.MAGPIE_READ_KEY; // in a page: the read key your app gives it
+
+async function call(path, body) {
+  const res = await fetch(BASE + path, {
+    method: body ? "POST" : "GET",
+    headers: { authorization: `Bearer ${KEY}`, ...(body && { "content-type": "application/json" }) },
+    body: body && JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`${res.status} ${(await res.json().catch(() => ({}))).error ?? ""}`);
+  return res.json();
+}
+
+// The newest traces, 20 to a page
+const page = await call("/v1/traces/find", { limit: 20 });
+console.log(page.count, "traces");
+for (const t of page.traces) console.log(t.startedAtIso, t.traceId, t.name, t.costUsd ?? 0);
+
+// The next page: give nextCursor back as cursor
+if (page.nextCursor) {
+  const next = await call("/v1/traces/find", { limit: 20, cursor: page.nextCursor });
+  console.log("next page:", next.traces.length, "traces");
+}
+
+// Traces that say "refund", in the last 7 days
+const hits = await call("/v1/traces/find", { q: "refund", from: "7d" });
+
+// One trace, with every span
+const { spans } = await call(`/v1/traces/${hits.traces[0].traceId}`);
+for (const s of spans) console.log(s.startedAtIso, s.kind, s.name, s.model ?? "", s.cost ?? 0);
+```
+
+```sh
+MAGPIE_READ_KEY=$(tail -n 1 read-key.txt) node magpie.mjs
+```
+
+`q` takes the search syntax of the [viewer](/reference/viewer): `refund model:gpt-4o is:error`. `from` and `to` take `"1h"`, `"7d"` or a date. Every route and field: [HTTP API](/reference/http-api).
+
+## Get TypeScript types
+
+The server serves an [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html) document of every route at `GET /v1/openapi.json`. It needs the `read` right. Make types from it with [openapi-typescript](https://openapi-ts.dev):
+
+```sh
+curl -s -H "authorization: Bearer $(tail -n 1 read-key.txt)" http://127.0.0.1:4318/v1/openapi.json -o magpie-openapi.json
+npx -y openapi-typescript@7.13.0 magpie-openapi.json -o magpie.d.ts
+```
+
+```ts cost.ts
+import type { components } from "./magpie";
+
+type TraceList = components["schemas"]["TraceList"]; // the answer of /v1/traces/find
+type Span = components["schemas"]["ReadableSpan"]; // a span of GET /v1/traces/{traceId}
+
+export const costOfPage = (page: TraceList) => page.traces.reduce((sum, t) => sum + (t.costUsd ?? 0), 0);
+export const failed = (spans: Span[]) => spans.filter((s) => s.status === "error");
+```
+
+The document is also in the repo: [`crates/server/openapi.json`](https://github.com/magpiedb/magpie/blob/main/crates/server/openapi.json). Tests check that it names every route, and that the real answers fit it.
+
+## Cursors, cost, time and limits
+
+| Field or rule | What it means |
+|---|---|
+| `nextCursor` | Give it back as `cursor` for the next page. `null` on the last page. A cursor is a place in the sort order, not a saved result: see [Lists and cursors](/reference/api/pagination) |
+| `count` | All matches, not only the rows of one answer |
+| `limit` | Rows per page: 50 by default, at most 10,000 (more: `400`) |
+| `startedAt`, `endedAt` | Milliseconds since 1970, UTC. `endedAt` is `null` while a trace runs |
+| `startedAtIso`, `endedAtIso` | The same times as text, such as `2026-12-11T09:30:00.000Z` |
+| `costNanos` | The cost of a trace in nano-dollars (1 dollar is 1,000,000,000) |
+| `costUsd` | The same cost in US dollars. Left out when it is 0 |
+| `cost` (a span) | The cost of one span, in US dollars. `null` when it has none |
+| errors | `{"error": "message"}`. `401`: no key or a wrong key. `403`: the key may not read, or another tenant. `400`: the body is wrong, and the message says how |
+
+<Columns cols={2}>
+  <Card title="Queries" icon="magnifying-glass" href="/queries/overview">
+    Filters, whole-trace questions and sums, with examples.
+  </Card>
+  <Card title="API keys" icon="key" href="/operations/keys-tls">
+    Rights, tenants, end dates and TLS.
+  </Card>
+</Columns>

@@ -57,7 +57,7 @@ Only query routes: `/v1/traces/find`, `/v1/traces/stats`, `/v1/aggregate` (the m
 | public files | Like `/healthz`, the files hold no data. Every `/v1` route keeps its rules ([API keys](/reference/tenants-and-keys#api-keys)). |
 | `--auth keys` | On a `401` the page asks for a key with the `read` right, keeps it in the tab's `sessionStorage` (not in a URL, not in a cookie) and sends it as `Authorization: Bearer`. A key without the `read` right shows `403: this API key may not read`: click "Forget key" to give another. "Forget key" drops the key and every answer of it, and asks for a key again. A script in the page could read the key: the CSP and the text-only rule stop such a script. |
 | `--auth trusted-header` | The proxy in front sets `x-magpie-tenant`, as for any client. |
-| other sites | A page of another site cannot make the browser send a write (`CROSS_SITE`, see [Errors](/reference/api/errors)). The viewer is on the same origin, so its requests pass. |
+| other sites | A page of another site cannot make the browser send a write (`CROSS_SITE`, see [Errors](/reference/api/errors)). The viewer is on the same origin, so its requests pass. A dashboard of your own on another origin needs `--cors-origin` ([Build your own UI](/guides/build-your-own-ui); not in 0.1.0, it comes with the next release). |
 
 ## How it is built
 

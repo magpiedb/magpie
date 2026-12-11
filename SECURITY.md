@@ -29,6 +29,7 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 ## What the server does with requests from outside
 
 - A page of another site cannot make a browser send a write (`403`), on the HTTP port and on the gRPC port; the routes that write take `application/json` only, and the gRPC port `application/grpc` only (`crates/server/README.md`, "Query API").
+- CORS is off by default (after 0.1.0): `--cors-origin` allows exact origins only (never `*`), needs API keys (or `--cors-allow-no-keys`, read-only), and never sends `Access-Control-Allow-Credentials` (`crates/server/README.md`, "CORS").
 - With no keys on a loopback address (the default), or with no keys and `--allowed-host`, the server answers only to `localhost`, IP addresses and the names of `--allowed-host`: a page of a host name that its owner points at `127.0.0.1` (DNS rebinding) is refused (README "Host names"). With keys there is no host check: a rebound page has no key.
 - An error never quotes the request: no value, number, name, key or header comes back, also not in the report of an `import`. A message whose shape the server does not know gives a fixed reason. A hash and a length of what was left out do come back.
 - A write takes one of 16 places before its body is read (64 more wait; then `429`). With keys, the key is checked first, on both ports.

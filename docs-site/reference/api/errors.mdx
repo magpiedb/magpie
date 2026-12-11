@@ -89,6 +89,8 @@ A page of another site cannot send a request to the server (`403`, `CROSS_SITE`)
 
 Browsers send these headers, and a page cannot change them. curl, the OpenTelemetry SDKs and other programs send neither, so they pass.
 
+Not in 0.1.0, it comes with the next release: a page of an origin that `--cors-origin` names passes too, and its key decides the request ([Build your own UI](/guides/build-your-own-ui)).
+
 <Accordion title="Why the rule exists, and where it applies">
 - Without keys, a page of any site that a person on this machine opens could send a `POST` to `127.0.0.1:4318/v1/traces/delete`. Before this rule, that request got `200`. With keys, a browser does not send the key by itself, but the rule holds the same.
 - The rule is the one of Go's `http.CrossOriginProtection`.

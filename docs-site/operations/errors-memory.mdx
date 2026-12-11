@@ -19,7 +19,7 @@ The message never quotes the request, so a prompt or an email in a filter does n
 |---|---|---|---|
 | `400` | `INVALID_ARGUMENT`, `INTERNAL` | A bad request: unknown field, wrong type, a filter deeper than 32 levels, a body that is not OTLP. | Fix the request; do not retry. |
 | `401` | `UNAUTHENTICATED` | No API key, or a key that is not in the file. | Send `authorization: Bearer <key>`. |
-| `403` | `PERMISSION_DENIED` | The key has no right for this route; another tenant's header; a request from a page of another site (`CROSS_SITE`); a host name that is not allowed (`HOST_NOT_ALLOWED`). | Use the right key; see [`--allowed-host`](/reference/server#host-names). |
+| `403` | `PERMISSION_DENIED` | The key has no right for this route; another tenant's header; a request from a page of another site (`CROSS_SITE`); a host name that is not allowed (`HOST_NOT_ALLOWED`). | Use the right key; see [`--allowed-host`](/reference/server#host-names). Your own web app on another origin: [`--cors-origin`](/guides/build-your-own-ui). |
 | `404` | | No such trace, span or session; a tenant with no store yet. | |
 | `405` | `FAILED_PRECONDITION` | A write to a read-only server (S3 reader); a wrong method on a path of the API (the `Allow` header names the right one). | Write to the writer; use the method of the route. |
 | `408` | | The body did not arrive within `--body-timeout` (60 s). OTLP over HTTP gets `503` with `Retry-After` instead, gRPC `DEADLINE_EXCEEDED`. | |

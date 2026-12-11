@@ -53,7 +53,7 @@ gh run list --branch main --limit 5                 # the last run of `ci` on th
 cargo test --release -p magpiedb --test fixtures    # the release fixtures fit this build (D255)
 ```
 
-- Version: one line for every package. For 0.1.0 nothing changes. For a later version: `version` in `[workspace.package]` of the root `Cargo.toml` (the crate, the server and the Python package take it from there), `version` in `bindings/node/package.json`, then `(cd bindings/node && npx napi version)` (the four `npm/*/package.json`), then `cargo check --workspace` (`Cargo.lock`). Check: `grep -rn '"version"' bindings/node/package.json bindings/node/npm/*/package.json` shows one number.
+- Version: one line for every package. For 0.1.0 nothing changes. For a later version: `version` in `[workspace.package]` of the root `Cargo.toml` (the crate, the server and the Python package take it from there), `version` in `bindings/node/package.json`, then `(cd bindings/node && npx napi version)` (the four `npm/*/package.json`), then `info.version` in `crates/server/openapi.json` (`cargo test -p magpie-server` checks it: `openapi::tests::the_document_names_this_build`), then `cargo check --workspace` (`Cargo.lock`). Check: `grep -rn '"version"' bindings/node/package.json bindings/node/npm/*/package.json` shows one number.
 - `CHANGELOG.md`: the date, and what merged since it was written.
 - Release fixtures (D255): `testdata/stores/` must hold `v<SCHEMA_VERSION>-*` (`SCHEMA_VERSION` in `crates/core/src/span.rs`). If the format changed since, make them again first, by a decision in `docs/PLAN.md` (command in `crates/core/tests/fixtures.rs`). After release 1 they never change.
 - Commit, merge to `main`, wait for `ci` to pass. Then the tag:

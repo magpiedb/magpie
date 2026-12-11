@@ -100,7 +100,7 @@ A bad argument, a value over a limit, or a trace that is not there gives a tool 
     - With `--auth keys`, `/mcp` needs a key with the `read` right: `401` with no key or an unknown key, `403` for a key with only `write`.
     - With tenants, the tools read the key's tenant.
     - Nothing the tools do writes. `/mcp` gives a key only what the query API on the same port gives it.
-    - A request from a web page of another site is refused (`403`). Clients in a browser page are not supported. Use a client that is a program.
+    - A request from a web page of another site is refused (`403`). Use a client that is a program. Not in 0.1.0, it comes with the next release: a page of an origin that `--cors-origin` names may call `/mcp` with its key ([Build your own UI](/guides/build-your-own-ui)).
     - To turn MCP off, start the server with `--no-mcp`.
   </Accordion>
   <Accordion title="Protocol">

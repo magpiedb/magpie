@@ -106,6 +106,7 @@
               "queries/sums",
               "queries/sessions-scores",
               "queries/read-export",
+              "guides/build-your-own-ui",
               "queries/library"
             ]
           },
