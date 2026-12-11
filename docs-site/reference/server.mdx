@@ -29,6 +29,7 @@ A flag takes `--flag value` or `--flag=value`. A time is a whole number and a un
 | `magpie-server backup [--dir <dir> \| --tenants-dir <dir> [--tenant <id>]] --to <new folder> [--min-free-mb N]` | Not in 0.1.0, it comes with the next release. Copy a store while the server runs on it and takes writes: its last commit, into a new folder that opens as a store. It reads the folder and needs no API key. See [Backup](/operations/backup-import#the-backup-command). |
 | `magpie-server doctor [--url http://127.0.0.1:4318] [--json]` | Check a running server: it answers, the API key, the version, and one test span sent and found again. Flags: [doctor](/reference/doctor-setup). |
 | `magpie-server setup [--dir .] [--json]` | Print how the app in a folder sends its traces, by its language and agent framework. Writes no file. See [setup](/reference/doctor-setup). |
+| `magpie-server mcp login-code --tenant <id> \| logins \| revoke ... --keys-file <file>` | The MCP browser login of a server with `--public-url`: a one-time login code for a person with no key, the list of logins, take logins back. Not in 0.1.0, it comes with the next release. See [For the admin](/guides/mcp#for-the-admin). |
 | `magpie-server mask-test --mask <file>` | Read a text on stdin. Print it masked (stdout) and the matches per rule (stderr, JSON). Stores nothing. |
 | `magpie-server --version` (`-V`) | Print the build, the store format and the GenAI mapping: `magpie-server 0.1.0 (store format 14, GenAI mapping v3)`. |
 | `magpie-server --help` (`-h`) | Print every flag. |
@@ -56,6 +57,8 @@ The default addresses accept local connections only. Before you accept traces fr
 |---|---|---|
 | `--auth` | none | `keys`: every request needs an API key. `trusted-header`: the server trusts `x-magpie-tenant` (tenants only). With `--tenants-dir`, one of the two is required. |
 | `--keys-file` | none | The key file (JSON Lines), with `--auth keys`. The server reads it again every 2 s. See [the key file](/reference/tenants-and-keys#api-keys). |
+| `--public-url` | none | With `--auth keys`: the MCP browser login. The address your agents use (`https://...`; `http://` only for `127.0.0.1`, `[::1]` or `localhost`; no path). An agent then connects to `<url>/mcp` by its URL alone. Not in 0.1.0, it comes with the next release. See [Log in from the browser](/guides/mcp#log-in-from-the-browser). |
+| `--logins-file` | `mcp-logins.json` next to `--keys-file` | Where the MCP logins are kept: hashes only, mode 600. Only with `--public-url`. Not in 0.1.0, it comes with the next release. |
 | `--tls-cert`, `--tls-key` | none | TLS on both ports: the certificate chain (PEM, the server's certificate first) and its private key (PEM). Give both. When the server's own certificate is not valid now, the server does not start. See [TLS](/reference/tenants-and-keys#tls). |
 | `--max-open-tenants` | `100` | Tenant stores open at once. The one used longest ago closes first. |
 | `--tenant-idle-secs` | `300` | A tenant store that no request used for this long closes. |
@@ -71,6 +74,10 @@ The default addresses accept local connections only. Before you accept traces fr
 | `--tenants-dir` with no `--auth` | `--tenants-dir needs --auth: ...` |
 | only one of `--tls-cert` and `--tls-key` | `give both --tls-cert and --tls-key` |
 | both `--dir` and `--tenants-dir` | `give one of --dir and --tenants-dir` |
+| `--public-url` with `--auth trusted-header` | `--public-url (the MCP browser login) does not work with --auth trusted-header: ...` |
+| `--public-url` with no `--auth keys` | `--public-url (the MCP browser login) needs --auth keys --keys-file <path>: ...` |
+| `--public-url` with `--no-mcp` | `--public-url is the MCP browser login: it does not work with --no-mcp` |
+| `--logins-file` with no `--public-url` | `--logins-file is for --public-url (the MCP browser login)` |
 
 </Accordion>
 

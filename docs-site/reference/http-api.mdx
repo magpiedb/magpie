@@ -41,12 +41,16 @@ The answers on the API pages come from the [sample data](/queries/overview#the-s
 | `GET` | `/v1/openapi.json` | `read` | The OpenAPI 3.1 document of every route: bodies, answers, errors and the right of each route (`x-magpie-right`). Not in 0.1.0, it comes with the next release. See [Build your own UI](/guides/build-your-own-ui#get-typescript-types). |
 | `POST` | `/mcp` | `read` | [Read-only tools for AI agents (MCP)](/guides/mcp). `--no-mcp` turns it off. |
 | `GET` | `/healthz` | none | [Health check](/reference/api/storage-health#check-health) |
+| `GET` | `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server` | none | The metadata of the MCP browser login (RFC 9728, RFC 8414). Only with `--public-url`. Not in 0.1.0, it comes with the next release. See [Log in from the browser](/guides/mcp#log-in-from-the-browser). |
+| `POST` | `/oauth/register` | none | An agent registers itself (RFC 7591). Only with `--public-url`. Not in 0.1.0. |
+| `GET`, `POST` | `/oauth/authorize` | none | The consent page and its form. Only with `--public-url`. Not in 0.1.0. |
+| `POST` | `/oauth/token`, `/oauth/revoke` | none | Tokens for an approved agent, and the end of a login (RFC 6749, RFC 7009). Only with `--public-url`. Not in 0.1.0. |
 
 The rights apply only with API keys (`--auth keys`).
 
 ## API keys and rights
 
-Start the server with `--auth keys --keys-file keys.jsonl`. Then every request needs a key, except `GET /healthz`.
+Start the server with `--auth keys --keys-file keys.jsonl`. Then every request needs a key, except `GET /healthz` and the routes of the MCP browser login (with `--public-url`; not in 0.1.0). `POST /mcp` also takes the token of a browser login; no other route does.
 
 <ParamField header="Authorization" type="string">
   `Bearer <key>`. Over gRPC: the metadata `authorization: Bearer <key>`. The OpenTelemetry SDKs send it from `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20<key>"`.

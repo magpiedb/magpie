@@ -1,7 +1,7 @@
 ---
 title: "Query traces from an AI agent (MCP)"
 sidebarTitle: "MCP for agents"
-description: "Connect Claude Code, Cursor or Codex to magpie-server over MCP. The agent gets read-only tools: find traces, search spans, read a trace or a span, sessions and sums (the next release adds any query and three ready-made prompts)."
+description: "Connect Claude Code, Cursor, Codex or VS Code to magpie-server over MCP, with a key or a login from the browser. The agent gets read-only tools: find traces, search spans, read a trace or a span, sessions and sums (the next release adds any query and three ready-made prompts)."
 icon: "plug"
 ---
 
@@ -46,6 +46,16 @@ export MAGPIE_KEY=$(tail -n 1 key.txt)
     bearer_token_env_var = "MAGPIE_KEY"
     ```
   </Tab>
+  <Tab title="VS Code">
+    In `.vscode/mcp.json` of the project. VS Code asks for the key once and keeps it:
+
+    ```json
+    {
+      "inputs": [{"type": "promptString", "id": "magpie-key", "description": "Magpie read key", "password": true}],
+      "servers": {"magpie": {"type": "http", "url": "http://127.0.0.1:4318/mcp", "headers": {"Authorization": "Bearer ${input:magpie-key}"}}}
+    }
+    ```
+  </Tab>
 </Tabs>
 
 With TLS, use `https://`. With tenants and `--auth trusted-header`, the client sends the header `x-magpie-tenant` (without it, each tool answers `x-magpie-tenant is required`):
@@ -57,6 +67,79 @@ With TLS, use `https://`. With tenants and `--auth trusted-header`, the client s
 | Codex | `http_headers = { "x-magpie-tenant" = "acme" }` under `[mcp_servers.magpie]` |
 
 Then ask the agent a question, for example: "Find the runs of the last hour with a failed tool call, and tell me why the tool failed."
+
+## Log in from the browser
+
+Not in 0.1.0, it comes with the next release. Start the server with `--auth keys` and `--public-url`, the address your agents use. Then an agent needs only the URL: no key in its config. The first time, the agent opens a Magpie page in the browser. You type a key with the `read` right, or a login code from your admin, and you allow the agent. The agent then gets its own token: read-only, for your tenant, and only for MCP.
+
+```sh
+magpie-server --tenants-dir ./tenants --auth keys --keys-file /etc/magpie/keys.jsonl --public-url https://magpie.acme.com --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:443
+```
+
+<Tabs>
+  <Tab title="Claude Code">
+    ```sh
+    claude mcp add --transport http magpie https://magpie.acme.com/mcp
+    ```
+
+    In a session, run `/mcp`, pick `magpie` and choose "Authenticate". The browser opens.
+  </Tab>
+  <Tab title="Codex">
+    ```sh
+    codex mcp add magpie --url https://magpie.acme.com/mcp
+    codex mcp login magpie
+    ```
+
+    The browser opens. Codex keeps the token for the next sessions.
+  </Tab>
+  <Tab title="Cursor">
+    In `.cursor/mcp.json` of the project, or `~/.cursor/mcp.json`:
+
+    ```json
+    {"mcpServers": {"magpie": {"url": "https://magpie.acme.com/mcp"}}}
+    ```
+
+    Cursor marks `magpie` as needing a login in its MCP settings. Log in there; the browser opens.
+  </Tab>
+  <Tab title="VS Code">
+    In `.vscode/mcp.json` of the project:
+
+    ```json
+    {"servers": {"magpie": {"type": "http", "url": "https://magpie.acme.com/mcp"}}}
+    ```
+
+    VS Code asks you to allow the login, then opens the browser.
+  </Tab>
+</Tabs>
+
+`magpie-server mcp configure --url https://magpie.acme.com` with no `--key-env` writes these entries for Claude Code, Codex and Cursor.
+
+The page asks "Allow Claude Code to read the traces of acme?". You type the key or code into the page; it is not put in any URL. Allow sends the agent back a one-time code, and the agent trades it for a token (1 hour) and a refresh token (30 days, a new one at each use).
+
+### For the admin
+
+```sh
+magpie-server mcp login-code --tenant acme --keys-file /etc/magpie/keys.jsonl    # a one-time code for a person with no key
+magpie-server mcp logins --keys-file /etc/magpie/keys.jsonl                      # every login: tenant, app, who approved it, last use
+magpie-server mcp revoke ml_0123456789abcdef --keys-file /etc/magpie/keys.jsonl  # take one back (or --tenant acme, --all)
+```
+
+- A login code works once, for 10 minutes (`--valid` from `1m` to `24h`). It is printed only then.
+- A running server sees a new code or a revocation within about 2 s. The agent must then log in again.
+- Remove the key that approved a login from the key file, and that login ends at its next request.
+- The logins are in `mcp-logins.json` next to the key file, or in `--logins-file`. It holds hashes of the tokens and codes only, and is mode 600: run the commands as the user of the server. In Docker, give `--logins-file` on a volume the server can write ([Docker](/operations/docker)).
+
+<AccordionGroup>
+  <Accordion title="Rules of the browser login">
+    - Only with `--auth keys`. With no keys nothing changes. With `--auth trusted-header`, the proxy in front of Magpie must log the agents in: `--public-url` does not start there.
+    - `--public-url` must be `https://`, or `http://` for `127.0.0.1`, `[::1]` or `localhost` only. No path. Behind a proxy it is the proxy's address, and the proxy must keep the `Host` header.
+    - A token of this login only reads, and only on `/mcp`. Other routes answer `401`. A token of tenant `acme` never reads another tenant.
+    - The redirect address must be one the agent registered (a loopback address on any port). PKCE is required. The page has no script, a CSRF token and `frame-ancestors 'none'`.
+    - A code works once. A refresh token that was replaced and is used again ends its login.
+    - Wrong keys, codes and token requests are limited for the whole server (`429`). Tokens, codes and keys are never logged.
+    - Tested with the official MCP TypeScript client and a real Chromium on the page. Not tested with a real Claude Code, Codex, Cursor or VS Code.
+  </Accordion>
+</AccordionGroup>
 
 ## The tools
 
@@ -97,7 +180,7 @@ A bad argument, a value over a limit, or a trace that is not there gives a tool 
 
 <AccordionGroup>
   <Accordion title="Keys, tenants and safety">
-    - With `--auth keys`, `/mcp` needs a key with the `read` right: `401` with no key or an unknown key, `403` for a key with only `write`.
+    - With `--auth keys`, `/mcp` needs a key with the `read` right (or, not in 0.1.0, the token of a [browser login](#log-in-from-the-browser)): `401` with no key or an unknown key, `403` for a key with only `write`.
     - With tenants, the tools read the key's tenant.
     - Nothing the tools do writes. `/mcp` gives a key only what the query API on the same port gives it.
     - A request from a web page of another site is refused (`403`). Use a client that is a program. Not in 0.1.0, it comes with the next release: a page of an origin that `--cors-origin` names may call `/mcp` with its key ([Build your own UI](/guides/build-your-own-ui)).
@@ -107,7 +190,7 @@ A bad argument, a value over a limit, or a trace that is not there gives a tool 
     - Streamable HTTP with no session. Each POST is one JSON-RPC message and gets one JSON answer.
     - Both protocol eras on one endpoint: 2025 clients (`initialize`; 2025-03-26, 2025-06-18, 2025-11-25) and 2026-07-28 clients.
     - A request body is at most 1 MiB. A batch (a JSON array) is refused with `400`.
-    - OAuth is not built: the clients above send a fixed key in a header.
+    - OAuth: not in 0.1.0, it comes with the next release. With `--public-url`, the `401` of `/mcp` points to the metadata of the MCP authorization spec, and the server is its own authorization server ([Log in from the browser](#log-in-from-the-browser)). Without it, the clients send a fixed key in a header.
   </Accordion>
 </AccordionGroup>
 

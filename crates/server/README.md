@@ -54,6 +54,8 @@ With no `--dir` (after 0.1.0), the store is `magpie/traces` in the data folder o
 | `--max-mapped-bytes` | 2 x `--max-body-bytes` (128 MiB) | OTLP: the most bytes of one request's spans, each with a copy of its resource and scope. More: `413` (gRPC `RESOURCE_EXHAUSTED`), before any copy is made. See "Limits". |
 | `--auth` | (none) | `keys`: every request needs an API key (`--keys-file`). `trusted-header`: tenants only, `x-magpie-tenant` is trusted. With `--tenants-dir`, one of the two is required. See "API keys". |
 | `--keys-file` | | The key file, with `--auth keys`. |
+| `--public-url` | (none: no browser login) | Not in 0.1.0, it comes with the next release. With `--auth keys`: the MCP browser login (OAuth), so an agent connects to `<url>/mcp` by its URL alone and a person approves it once in the browser. The address the agents use: `https://...`, or `http://` only for `127.0.0.1`, `[::1]` or `localhost`; no path. See "MCP", "Log in from the browser". |
+| `--logins-file` | `mcp-logins.json` next to `--keys-file` | Not in 0.1.0, it comes with the next release. Where the MCP logins are kept (hashes only, mode 600). Only with `--public-url`. |
 | `--tls-cert`, `--tls-key` | (none) | TLS on both ports: the certificate chain (PEM, the server's certificate first) and its private key (PEM). When the server's own certificate (the first) is not valid now, the server does not start; when it ends soon, or another certificate of the file is not valid, a warning. See "TLS". |
 | `--no-ui` | (the viewer is on) | Do not serve the read-only web viewer at `/` and `/ui/*`. See "Viewer". |
 | `--no-mcp` | (MCP is on) | Do not serve MCP at `POST /mcp` (read-only tools for AI agents). See "MCP". |
@@ -663,6 +665,64 @@ url = "http://127.0.0.1:4318/mcp"
 bearer_token_env_var = "MAGPIE_KEY"
 ```
 
+### Log in from the browser
+
+Not in 0.1.0, it comes with the next release (ANU-116, `src/oauth.rs`; tests: `tests/oauth.rs`, `e2e/mcp-oauth.mjs`). With `--auth keys` and `--public-url` (the address the agents use), an agent connects by the URL alone: no key in its config. A person approves it once in the browser, and the agent gets its own token: read-only, for one tenant, only for `/mcp`.
+
+```sh
+magpie-server --tenants-dir ./tenants --auth keys --keys-file /etc/magpie/keys.jsonl --public-url https://magpie.acme.com --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:443
+```
+
+The agents (no header, no key):
+
+```sh
+claude mcp add --transport http magpie https://magpie.acme.com/mcp    # Claude Code; then /mcp in a session, "Authenticate"
+codex mcp add magpie --url https://magpie.acme.com/mcp                 # Codex; then: codex mcp login magpie
+```
+
+Cursor (`~/.cursor/mcp.json`; then log in to it in Cursor's MCP settings): `{"mcpServers": {"magpie": {"url": "https://magpie.acme.com/mcp"}}}`. VS Code (`.vscode/mcp.json`): `{"servers": {"magpie": {"type": "http", "url": "https://magpie.acme.com/mcp"}}}`. With a key instead (no `--public-url`), VS Code asks for it once: `{"inputs": [{"type": "promptString", "id": "magpie-key", "description": "Magpie read key", "password": true}], "servers": {"magpie": {"type": "http", "url": "http://127.0.0.1:4318/mcp", "headers": {"Authorization": "Bearer ${input:magpie-key}"}}}}`. `magpie-server mcp configure --url https://magpie.acme.com` with no `--key-env` writes the entries of Claude Code, Codex and Cursor with no header.
+
+What happens:
+
+1. The agent calls `/mcp` with no key and gets `401` with `WWW-Authenticate: Bearer resource_metadata="https://magpie.acme.com/.well-known/oauth-protected-resource/mcp", scope="read"`.
+2. It reads that document and `/.well-known/oauth-authorization-server`, registers itself (`POST /oauth/register`), and opens the browser on `/oauth/authorize` with PKCE.
+3. The page asks for an API key with the `read` right, or a login code from the admin. It is typed into the page (a password field), never put in a URL.
+4. The page then asks "Allow <app> to read the traces of <tenant>?". Allow sends a one-time code back to the agent (a program on this computer, or the page of the app).
+5. The agent trades the code for an access token (1 hour) and a refresh token (30 days; a new one at each use), and calls `/mcp` with it.
+
+The routes (public: no key; only with `--public-url`; in `openapi.json` under the tag "MCP login"):
+
+| route | what |
+|---|---|
+| `GET /.well-known/oauth-protected-resource/mcp` | RFC 9728 metadata of `/mcp`: its resource (`<public-url>/mcp`) and its authorization server (`<public-url>`). The `401` of `/mcp` points here. `GET /.well-known/oauth-protected-resource`: the same for the whole server |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata: the endpoints below, `S256`, `none` (public clients), `authorization_response_iss_parameter_supported` |
+| `POST /oauth/register` | RFC 7591: an app registers its name and redirect URIs (JSON, at most 16 KiB); `201` with its `client_id` |
+| `GET /oauth/authorize` | The consent page (`response_type=code`, PKCE, `state`, `resource`); `POST`: its form (not for programs) |
+| `POST /oauth/token` | `authorization_code` (with `code_verifier`) or `refresh_token`: `{"access_token", "token_type": "Bearer", "expires_in": 3600, "refresh_token", "scope": "read"}`, `Cache-Control: no-store`; errors as RFC 6749 (`invalid_grant`, ...) |
+| `POST /oauth/revoke` | RFC 7009: a token of a login ends the whole login; always `200` |
+
+The admin (as the user of the server: the file is mode 600):
+
+```sh
+magpie-server mcp login-code --tenant acme --keys-file /etc/magpie/keys.jsonl    # a one-time code for a person with no key (10 minutes; --valid 1m to 24h)
+magpie-server mcp logins --keys-file /etc/magpie/keys.jsonl                      # id, tenant, app, where it sent the browser, approved by, made, last used, end
+magpie-server mcp revoke ml_0123456789abcdef --keys-file /etc/magpie/keys.jsonl  # or --tenant acme, --key-sha256 <the sha256 of a key line>, --all
+```
+
+The code is printed on stdout (once; the file keeps its hash). `--logins-file <path>` instead of `--keys-file` when the server has one. A running server sees a code or a revocation within about 2 s. Taking the approving API key out of the key file (or its end date) ends its logins at their next request.
+
+Rules:
+
+- Only with `--auth keys`. With no keys nothing changes: `/mcp` needs no key and the login routes are `404`. Keys with no `--public-url`: as before (`401` with `WWW-Authenticate: Bearer`, no metadata). `--public-url` with `--auth trusted-header`, with no `--auth` or with `--no-mcp` stops the start: behind a trusted proxy, the proxy logs the agents in (O-NEW-1).
+- `--public-url` is the issuer and the audience (RFC 8707) of every token: behind a proxy, the proxy's address. A new value ends the old logins (their audience is another one). `https://` only, but `http://` on `127.0.0.1`, `[::1]` and `localhost` for a test (MCP spec, Communication Security). No path: a path prefix behind a proxy is not supported (OPEN). A proxy must keep the `Host` header: a browser with no `Sec-Fetch-Site` is checked by `Origin` against `Host` (the cross-site rule).
+- The token is read-only and works only on `POST /mcp`: every other route answers `401`, as for an unknown key (O-NEW-4). It reads the tenant of the key or code that approved it; an `x-magpie-tenant` of another tenant is `403`. A server with one store (`--dir`) takes a login code of tenant `default` only.
+- The file: `mcp-logins.json` next to the key file, or `--logins-file` (O-NEW-3). It holds SHA-256 hashes of tokens and codes, never one in clear, is mode 600, and is written to a new file and renamed under a lock, so the server and the admin commands can change it at once. Not in the store folder: the engine and S3 own it. In Docker the key file is mounted read-only: give `--logins-file` on a volume the server can write. Ended codes and logins are removed at each write; an app with no login is forgotten after 30 days; at most 10,000 apps, 10,000 logins and 1,000 codes.
+- Security: a redirect URI must be one the app registered, exactly, but for the port of a loopback one (RFC 8252); https, loopback http or an app's own scheme (`cursor://...`). An unknown app or redirect URI gets a page, never a redirect. PKCE with S256 is required (RFC 7636); `state` and `iss` (RFC 9207) go back to the app. The page has no script, a cookie and a CSRF token of its own, `Content-Security-Policy` with `frame-ancestors 'none'` and a `form-action` of this server and the app's address. A code works once, for 2 minutes; a second use ends the login made with it. A refresh token that was replaced and is sent again later than 30 s ends its login (RFC 9700). Failed tries are limited for the whole server: 60 registrations, 300 pages, 30 wrong keys or codes (5 per page) and 120 failed token requests a minute (`429`). Tokens, codes and keys are compared in constant time and never logged; an error never quotes the request.
+- The apps register with Dynamic Client Registration (RFC 7591), which Claude Code, Codex, Cursor and VS Code use. Client ID Metadata Documents are not served, so the server never fetches a URL of a client (O-NEW-2).
+- Checked with the official MCP TypeScript client (`@modelcontextprotocol/client`, its OAuth provider) and a real Chromium on the page (`e2e/mcp-oauth.mjs`). Not run against a real Claude Code, Codex, Cursor or VS Code.
+
+Why it is made this way (2026-12-11): the [MCP authorization spec](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) (2025-11-25; the same in 2026-07-28) makes `/mcp` an OAuth 2.1 resource server that points to its authorization server with RFC 9728; an authorization server in the same process, on the same port, needs no other service. The consent page asks for the read key a person already has, so no user database is needed; a login code covers a person with no key.
+
 With tenants and `--auth trusted-header`, the client sends the header `x-magpie-tenant` (without it, each tool answers `x-magpie-tenant is required`):
 
 | client | add |
@@ -697,7 +757,7 @@ The protocol:
 
 - Streamable HTTP with no session. Every POST is one JSON-RPC message; a request gets one `application/json` answer, never an SSE stream; a notification gets `202`. `GET` and `DELETE` are `405`. `Content-Type: application/json` is required (`415`). With no `--cors-origin`, a client in a browser page (such as the web UI of the MCP Inspector in direct mode) is refused, as its preflight `OPTIONS` gets `405`; use a client that is a program (Claude Code, Cursor, Codex, the Inspector's `--cli`). A page of an origin of `--cors-origin` may call `/mcp` with its key, as the query API (section "CORS"; not in 0.1.0, it comes with the next release).
 - Both eras of the protocol on the one endpoint. A 2025 client (2025-03-26, 2025-06-18, 2025-11-25) sends `initialize` first and gets the version it asked for (else 2025-11-25); no `Mcp-Session-Id` is made. A 2026-07-28 client has no `initialize`: each request names its version and capabilities in `params._meta`, and sends the headers `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `Mcp-Name` (plain or `=?base64?...?=`). A header that is missing or that is not the value of the body: `400`, `-32020`. Another version: `400`, `-32022`, with the versions served. A method this server does not have: `404`, `-32601`. Results have `resultType` and `serverInfo` in `_meta`; those of `server/discover` and `tools/list` also have `ttlMs` (one hour: the list changes only with another build) and `cacheScope: "private"` (with keys, the answer is for a key that may read). `server/discover` gives the version, the capabilities and the instructions. The methods: `initialize`, `server/discover`, `ping`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get` (with `Mcp-Name`, as `tools/call`; `prompts/list` is cacheable as `tools/list`).
-- Auth: with `--auth keys`, `/mcp` needs a key with the `read` right, as the query routes do: `401` with `WWW-Authenticate: Bearer` with no key or an unknown one, `403` for a key with only `write` or a header that names another tenant. With tenants, the tools read the key's tenant (with `--auth trusted-header`: `x-magpie-tenant`, required). The OAuth flow of the spec (protected resource metadata) is not built: the spec makes authorization optional, and these clients send a fixed key in a header.
+- Auth: with `--auth keys`, `/mcp` needs a key with the `read` right, as the query routes do: `401` with `WWW-Authenticate: Bearer` with no key or an unknown one, `403` for a key with only `write` or a header that names another tenant. With tenants, the tools read the key's tenant (with `--auth trusted-header`: `x-magpie-tenant`, required). With `--public-url`, `/mcp` also takes the token of a browser login, and its `401` points to the metadata of the OAuth flow of the spec ("Log in from the browser" above; not in 0.1.0, it comes with the next release).
 - The host check and the cross-site rule of the server hold for `/mcp` (sections "Host names" and "Query API"): a request of a page of another site (`Origin` or `Sec-Fetch-Site`) is `403`, as the spec asks, unless `--cors-origin` names its origin.
 - On by default: `/mcp` gives a key only what the query API on the same port gives it, behind the same rules, so it adds no data and no way around a key. Turn it off with `--no-mcp` where agents must not read traces.
 
@@ -1018,7 +1078,7 @@ To see what a query costs: read the route before and after it. `results/s3-cold-
 
 ## API keys
 
-`--auth keys --keys-file keys.jsonl` (ANU-52, `src/auth.rs`). Every request needs a key, except `GET /healthz` and the files of the viewer (`/`, `/ui/...`), which hold no data.
+`--auth keys --keys-file keys.jsonl` (ANU-52, `src/auth.rs`). Every request needs a key, except `GET /healthz` and the files of the viewer (`/`, `/ui/...`), which hold no data, and the routes of the MCP browser login (`/.well-known/oauth-*`, `/oauth/*`, only with `--public-url`: public, as OAuth needs; section "MCP").
 
 - Send it as `Authorization: Bearer <key>` (HTTP), or as the gRPC metadata `authorization: Bearer <key>`. The OpenTelemetry SDKs send it from `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20<key>"`.
 - A key belongs to one tenant and has the right `read` (queries: search, count, find, aggregate, get a trace, its span list, one span, get scores, sums of scores, the two exports, MCP at `/mcp`, `GET /v1/version`, `GET /v1/openapi.json`), `write` (OTLP exports, `POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/purge`), or both. An app that only sends traces needs `write`; a dashboard needs `read`.

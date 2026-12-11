@@ -42,6 +42,15 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 </Accordion>
 </AccordionGroup>
 
+## AI agents that log in from the browser
+
+Not in 0.1.0, it comes with the next release. With `--auth keys --public-url`, an AI agent connects to `/mcp` by its URL and a person approves it once in the browser, with a read key or a login code ([Log in from the browser](/guides/mcp#log-in-from-the-browser)). What it changes:
+
+- New public routes: `/.well-known/oauth-*` and `/oauth/*`. They hold no data. Any program may register as an app; only a person with a read key or a login code can approve it, for that key's tenant.
+- The agent's token only reads, only on `/mcp`, and only its tenant. It lasts 1 hour; its refresh token 30 days. Removing the approving key from the key file ends the login.
+- The consent page has no script, a CSRF token, `frame-ancestors 'none'`, and redirects only to an address the app registered. PKCE is required.
+- The logins file holds hashes only (mode 600). Failed tries are limited for the whole server, not per address: many wrong tries from one place can make others wait a minute.
+
 ## Single sign-on through a proxy
 
 Magpie has no single sign-on (SSO) of its own. To let people log in with your company accounts, put an auth proxy such as [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/) in front of it:

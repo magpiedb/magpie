@@ -12,6 +12,7 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 
 - Data of one tenant that another tenant can read or change (`magpie-server --tenants-dir`).
 - A request that runs without a valid API key when keys are on, or that does more than the rights of its key.
+- After 0.1.0, the MCP browser login (`--public-url`): a token of it that writes, reads another tenant or works on a route other than `/mcp`; a login approved with no valid read key or login code; a code, token or key that leaves the server in a URL or a log line.
 - A request, a span or a file that makes the server or the library crash, hang or use memory without limit.
 - Accepted writes that are lost or changed.
 - Deleted data that is still readable after `purge_deleted` reports that it is gone.
@@ -21,6 +22,7 @@ We answer as soon as we can. Magpie is a small project with no paid support, so 
 - Without `--auth keys` the server has no authentication. It then listens on `127.0.0.1` only by default. Do not put it on a public address without keys and TLS.
 - `--auth trusted-header` trusts the `x-magpie-tenant` header. Use it only behind a proxy that authenticates the caller.
 - API keys are stored as hashes in the key file. The key itself is shown once, by `keygen`.
+- After 0.1.0, `--auth keys --public-url` turns on the MCP browser login (`crates/server/README.md`, "Log in from the browser"): new public routes (`/.well-known/oauth-*`, `/oauth/*`) with no data; any program may register as an app, and only a person with a read API key or a one-time login code of the admin can approve it, for that tenant. The token it gets is read-only, works only on `/mcp`, and ends when the approving key leaves the key file. The login file holds hashes only (mode 600). The rate limits of failed tries are for the whole server, not per client address.
 - The store is not encrypted on disk. Use an encrypted disk or bucket if you need that.
 - Prompts and replies are stored as they arrive, unless a mask policy (`--mask`) replaces private data first (`crates/server/README.md`, "Masking").
 - A store is one folder. Anyone who can read the folder can read all of its data.
