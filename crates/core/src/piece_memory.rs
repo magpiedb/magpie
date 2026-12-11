@@ -257,6 +257,10 @@ impl Account {
     pub fn note(&self, i: usize, n: u64) {
         self.notes[i].fetch_add(n, Relaxed);
     }
+    /// Raises the owner's note `i` to `v` when it is higher (a highest value, not a count).
+    pub fn note_max(&self, i: usize, v: u64) {
+        self.notes[i].fetch_max(v, Relaxed);
+    }
     pub fn notes(&self) -> [u64; NOTES] {
         std::array::from_fn(|i| self.notes[i].load(Relaxed))
     }

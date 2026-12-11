@@ -592,6 +592,68 @@ fn the_hidden_w_of_the_window_and_its_ledger() -> Result<()> {
     Ok(())
 }
 
+/// The count of W that row F4 of the window needs (G6-D-NEW-3): a table that stopped because its trace ALONE did
+/// not fit in W (its own tables and the growth it was refused are more than W), not because many traces filled W
+/// together. The review of the gate 6 branch (2026-12-11): "tables stopped" also counts the second case, and the
+/// bulk load of `heavy` at 8 MiB had 56 stops with no trace near 8 MiB.
+const STOPPED_ALONE: &str = "tables stopped: the trace alone did not fit in W (its tables and the growth it was refused)";
+
+/// Span `i` of one long trace: the message of span i - 1 again (a pointer), then a new message of its own (its
+/// pieces are new: the trace's table grows with every span).
+fn grow(trace: &str, i: usize) -> Span {
+    let msg = |k: usize| words(&format!("{trace}m{k}x"), 200);
+    let input = if i == 0 { msg(0) } else { format!("{}{}", msg(i - 1), msg(i)) };
+    sp(trace, &format!("s{i:05}"), 10_000 + i as i64, &input, "ok")
+}
+
+/// Row F4's premise told from F3's: one trace that grows (each batch holds it, so no eviction takes it) stops its
+/// table because it alone outgrows W; many traces in one batch fill W together and stop tables that are small, and
+/// that is not counted as alone. The ledger gives the count and the largest tables of one trace (at a stop, and
+/// after any text).
+#[test]
+fn a_trace_that_alone_outgrows_w_is_told_from_many_that_fill_it() -> Result<()> {
+    let _one = one();
+    let ledger_of = |tag: &str, w: usize, write: &dyn Fn(&Store) -> Result<()>| -> Result<serde_json::Value> {
+        let d = dir(tag);
+        testing::WRITER_BYTES.set(w);
+        let got = open(&d, manual(true));
+        testing::WRITER_BYTES.set(0);
+        let (st, _) = got?;
+        write(&st)?;
+        st.commit()?;
+        let l = testing::ledger(&st);
+        eprintln!("{tag} (W {w}): counts {} tables {}", l["w"]["counts"], l["w"]["tables"]);
+        for a in ["w", "words", "reload"] {
+            assert_eq!((l[a]["late"].as_u64(), l[a]["forced"].as_u64()), (Some(0), Some(0)), "{tag} {a}: nothing late or forced");
+        }
+        st.close()?;
+        std::fs::remove_dir_all(&d)?;
+        Ok(l)
+    };
+    let count = |l: &serde_json::Value, name: &str| l["w"]["counts"][name].as_u64().unwrap_or_else(|| panic!("no count {name:?} in {}", l["w"]["counts"]));
+    let tables = |l: &serde_json::Value, name: &str| l["w"]["tables"][name].as_u64().unwrap_or_else(|| panic!("no {name:?} in {}", l["w"]["tables"]));
+    // One trace of 3,000 spans, 20 to a batch, no commit asked.
+    let one_w = 512 << 10;
+    let one = ledger_of("alone", one_w, &|st| {
+        for b in 0..150 {
+            st.write((b * 20..(b + 1) * 20).map(|i| grow("long", i)).collect::<Vec<Span>>())?;
+        }
+        Ok(())
+    })?;
+    assert!(count(&one, STOPPED_ALONE) >= 1, "one trace that grows over W stops its table alone: {}", one["w"]["counts"]);
+    assert!(tables(&one, "largest_at_a_stop") > (one_w / 4) as u64 && tables(&one, "largest") >= tables(&one, "largest_at_a_stop"));
+    // 400 traces of 4 calls in ONE batch: they fill W together; each table is small.
+    let many_w = 256 << 10;
+    let many = ledger_of("many", many_w, &|st| {
+        st.write((0..400).flat_map(|t| chat(&format!("m{t}"), 20_000 + t as i64 * 10, 4, 40)).collect::<Vec<Span>>())?;
+        Ok(())
+    })?;
+    assert!(count(&many, "tables stopped: no room for what they learn") > 0, "many traces filled W: {}", many["w"]["counts"]);
+    assert_eq!(count(&many, STOPPED_ALONE), 0, "no trace of the many outgrew W alone");
+    assert!(tables(&many, "largest_at_a_stop") < (many_w / 8) as u64, "the tables that stopped were small: {}", many["w"]["tables"]);
+    Ok(())
+}
+
 /// The design (2.2): "force pressure at every reserve point". The workload with W refusing its k-th admission
 /// (once; and, at one place in four, from there on): the first 40 admissions and one in 97 after them by default,
 /// the first 120 and one in 29 with `GATE6_EVERY=sample`, every one with `GATE6_EVERY=all` (half an hour on a busy

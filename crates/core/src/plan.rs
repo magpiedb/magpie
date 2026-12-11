@@ -573,14 +573,18 @@ pub(crate) fn plan(tables: &mut Tables, hour: i64, cut: &CutText, here: &Here, n
     if learnable > 0 {
         let new_ids = is.iter().filter(|x| matches!(x, Is::New | Is::Alone)).take(learnable).filter(|x| **x == Is::New).count();
         let texts = (learnable == own_count) as usize;
-        let Some(Hour::Table(t)) = tables.hours.get_mut(&hour) else { unreachable!("made above") };
-        let room = t.entries.room(learnable, Why::Table).and_then(|_| t.by_id.room(new_ids, Why::Table)).and_then(|_| t.texts.room(texts, Why::Table));
-        if room.is_err() {
+        let room = {
+            let Some(Hour::Table(t)) = tables.hours.get_mut(&hour) else { unreachable!("made above") };
+            t.entries.room(learnable, Why::Table).and_then(|_| t.by_id.room(new_ids, Why::Table)).and_then(|_| t.texts.room(texts, Why::Table))
+        };
+        if let Err(refused) = room {
             let first_own = (0..n).find(|i| matches!(is[*i], Is::New | Is::Alone)).map(|i| number[i]);
             tables.stop = tables.stop.or(first_own);
-            bw.budget().count(3, 1);
+            bw.budget().table_stopped(tables.charged(), refused.asked);
         }
     }
+    // The tables of this trace with the room made above (the largest of one trace: the ledger of the window).
+    bw.budget().tables_of_a_trace(tables.charged());
     // The changes, which cannot fail from here on.
     let first = *next;
     *next = to;

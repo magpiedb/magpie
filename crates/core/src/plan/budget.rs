@@ -52,7 +52,7 @@ pub(super) const STITCH: u32 = 8;
 
 /// The counts of the budget, on the account W (`Account::notes`, by these numbers; the store adds 6 to 9).
 #[allow(dead_code)] // the names, for a reader of `Account::notes` (the tests read the numbers)
-pub const COUNT_NAMES: [&str; 10] = [
+pub const COUNT_NAMES: [&str; 11] = [
     "texts whole: no room for the plan",
     "texts whole: no room for a new hour",
     "texts own: no room for their words",
@@ -63,7 +63,16 @@ pub const COUNT_NAMES: [&str; 10] = [
     "cached traces evicted for room",
     "bytes of the tables evicted",
     "commits asked for room",
+    // Gate 6, row F4 of the window (G6-D-NEW-3): of the tables stopped (3), those whose trace ALONE did not fit in
+    // W: its own tables and the growth it was refused are more than W, so no eviction of other traces could have
+    // made the room. (The others stopped because many traces held W together.)
+    "tables stopped: the trace alone did not fit in W (its tables and the growth it was refused)",
 ];
+
+/// Gate 6, row F4: two notes of W that are highest values, not counts (`Account::note_max`): the largest tables of
+/// one trace after a text it planned or a load it published, and the largest tables of a trace when they stopped.
+pub const LARGEST_TABLES: usize = 11;
+pub const LARGEST_TABLES_AT_A_STOP: usize = 12;
 
 /// The accounts of one writer: W, and inside it the word cache and the reload sublimit (of the phase `Load`: its
 /// blocks are a load's own, `piece_memory::Account::sub_as`). The counts are on W (`COUNT_NAMES`).
@@ -106,6 +115,19 @@ impl Budget {
     }
     pub fn count(&self, i: usize, n: u64) {
         self.w.note(i, n);
+    }
+    /// The tables of one trace hold `bytes` now (the largest of one trace: `LARGEST_TABLES`).
+    pub fn tables_of_a_trace(&self, bytes: usize) {
+        self.w.note_max(LARGEST_TABLES, bytes as u64);
+    }
+    /// A table stopped learning (count 3): its trace's tables held `own` bytes and the growth refused asked for
+    /// `asked`. When the two are more than W, the trace alone did not fit (count 10).
+    pub fn table_stopped(&self, own: usize, asked: usize) {
+        self.count(3, 1);
+        self.w.note_max(LARGEST_TABLES_AT_A_STOP, own as u64);
+        if own.saturating_add(asked) > self.w.limit() {
+            self.count(10, 1);
+        }
     }
     #[cfg(test)]
     pub fn counts(&self) -> Vec<u64> {

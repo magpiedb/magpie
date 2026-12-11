@@ -1420,14 +1420,15 @@ pub mod testing {
         store.accounts.as_ref().map_or([0; 4], |b| [b.w().reserved(), b.w().high(), b.reload().reserved(), b.reload().high()])
     }
     /// Gate 6: the counts of the budget of a writer store (`plan::budget::COUNT_NAMES`: what it did for room).
-    pub fn budget_counts(store: &super::Store) -> [u64; 10] {
-        store.accounts.as_ref().map_or([0; 10], |b| std::array::from_fn(|i| b.w().notes()[i]))
+    pub fn budget_counts(store: &super::Store) -> [u64; 11] {
+        store.accounts.as_ref().map_or([0; 11], |b| std::array::from_fn(|i| b.w().notes()[i]))
     }
     /// Gate 6 (the ledger of the window, rule G6-BUDGET; the design of gate 6, 2.6 (a) and (c)): the three byte
     /// budgets of one store as JSON, read when it is called. W and its two sublimits (`words`, `reload`; null for a
     /// read-only store, which has no writer): limit, reserved now, high water, admissions, refusals by reason,
     /// `late` (a buffer larger than its charge) and `forced` (a charge past the limit): both 0 in a correct build;
-    /// W's counts by name (`plan::budget::COUNT_NAMES`). R, the reader state of the fast search, and S, the scan
+    /// W's counts by name (`plan::budget::COUNT_NAMES`), and `w.tables`: the largest tables of one trace (after a text
+    /// it planned or a load it published) and the largest at a stop (row F4). R, the reader state of the fast search, and S, the scan
     /// workspace: limit, reserved now, high water, refusals. Counts and bytes only, no text. The whole process's
     /// peak (`phys_footprint`, resident size) is the caller's (`/usr/bin/time -l` in the window).
     pub fn ledger(store: &super::Store) -> serde_json::Value {
@@ -1443,6 +1444,9 @@ pub mod testing {
                 let mut w = account(b.w());
                 let notes = b.w().notes();
                 w["counts"] = crate::plan::budget::COUNT_NAMES.iter().zip(notes).map(|(n, v)| (n.to_string(), json!(v))).collect::<serde_json::Map<_, _>>().into();
+                // Row F4 of the window: the largest tables of one trace (after a text or a load), and at a stop.
+                use crate::plan::budget::{LARGEST_TABLES, LARGEST_TABLES_AT_A_STOP};
+                w["tables"] = json!({"largest": notes[LARGEST_TABLES], "largest_at_a_stop": notes[LARGEST_TABLES_AT_A_STOP]});
                 (w, account(b.words()), account(b.reload()))
             }
             None => (serde_json::Value::Null, serde_json::Value::Null, serde_json::Value::Null),
@@ -2433,6 +2437,7 @@ impl Writer {
                 // Published whole (D347): the tables hold their bytes in W since they were made, and the facts
                 // go to the cache. Nothing here asks an account, so nothing here can be refused.
                 let (facts, tables, bytes) = publish(l, self.big_from);
+                budget.tables_of_a_trace(tables.charged());
                 self.count_piece(24, 1);
                 let p = self.pending.get_mut(trace_id).expect("numbered before the load");
                 p.tables = Some(tables);
