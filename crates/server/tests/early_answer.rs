@@ -1,5 +1,5 @@
 //! An answer sent before the body was read (ANU-113). Most clients send the whole body and only then read the answer
-//! (Python `urllib` and `requests`, so the OpenTelemetry Python exporter). The server refuses some requests from
+//! (such as Python's `urllib`). The server refuses some requests from
 //! their head (a wrong or expired key, a key with no write right, a cross-site page, another tenant, a content type,
 //! a body over the limit, an unknown path, a method) and does not read their body. Before: hyper read no more of the
 //! body, closed the connection after the answer, and the system answered the bytes that still came with a reset, so
@@ -32,7 +32,9 @@ struct Bin {
 
 impl Drop for Bin {
     fn drop(&mut self) {
-        let _ = Command::new("kill").args(["-INT", &self.child.id().to_string()]).status();
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = Command::new("kill").args(["-INT", &self.child.id().to_string()]).status();
+        }
         let t = Instant::now();
         while matches!(self.child.try_wait(), Ok(None)) && t.elapsed() < Duration::from_secs(30) {
             std::thread::sleep(Duration::from_millis(50));
@@ -308,4 +310,31 @@ impl tonic::codec::Decoder for Raw {
         buf.advance(v.len());
         Ok(Some(v))
     }
+}
+
+/// A stop does not wait for a refused body that a client stopped sending. The client sends the head of a long body and
+/// a part of it, gets its early answer, and sends nothing more: the read of the rest waits for `--body-timeout`
+/// (60 s). A stop (SIGINT) must not wait that long: an orchestrator kills a server that is slow to stop (Kubernetes
+/// after 30 s), and the store is closed only after the HTTP connections end. The read ends at the stop and the
+/// connection closes (its answer was sent).
+#[test]
+fn a_stop_does_not_wait_for_a_refused_body_that_stalled() {
+    let (mut bin, _keys) = start_with(false, &[]);
+    let mut s = connect(bin.http);
+    s.write_all(head("POST", "/v1/nothing", MB, &[]).as_bytes()).unwrap();
+    s.write_all(&vec![b'x'; 1000]).unwrap();
+    let (h, _) = read_answer(&mut s).expect("the early answer");
+    assert_eq!(status(&h), 404, "{h}");
+    // The read of the rest of the body is waiting now; the client keeps its connection open and sends nothing.
+    std::thread::sleep(Duration::from_millis(300));
+    Command::new("kill").args(["-INT", &bin.child.id().to_string()]).status().unwrap();
+    let t = Instant::now();
+    while matches!(bin.child.try_wait(), Ok(None)) && t.elapsed() < Duration::from_secs(15) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let took = t.elapsed();
+    let exited = bin.child.try_wait().unwrap();
+    assert!(exited.is_some(), "the server did not stop within {took:?} of SIGINT: it waits for the stalled body");
+    assert!(took < Duration::from_secs(10), "the stop took {took:?}");
+    drop(s);
 }

@@ -141,7 +141,10 @@ pub async fn http<L: axum::serve::Listener>(mut listener: L, router: Router, lim
         };
         let svc = {
             let inner = hyper_util::service::TowerToHyperService::new(router.clone());
-            hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| hyper::service::Service::call(&inner, Watched::request(req, limits)))
+            let stop = stop_rx.clone();
+            hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+                hyper::service::Service::call(&inner, Watched::request(req, limits, stop.clone()))
+            })
         };
         let (mut stop_rx, done) = (stop_rx.clone(), done_rx.clone());
         tokio::spawn(async move {
@@ -168,14 +171,15 @@ pub async fn http<L: axum::serve::Listener>(mut listener: L, router: Router, lim
 /// The body of an HTTP/1 request, watched (D-NEW-1). A request refused from its head (a wrong or expired key, no
 /// right, cross-site, another tenant, a content type, an unknown path or method, a full server) is answered without
 /// its body. hyper then reads no more of that body and closes the connection after the answer; the bytes that still
-/// arrive make the system answer with a reset, and a client that sends its whole body before it reads (Python
-/// `urllib`, `requests`, the OpenTelemetry Python exporter) got `Connection reset by peer` or `Broken pipe` and never
-/// the answer (ANU-113: 10 of 10 at 1, 4 and 20 MB). So a body dropped before its end is read and dropped in its own
+/// arrive make the system answer with a reset, and a client that sends its whole body before it reads (Python's
+/// `urllib`) got `Connection reset by peer` or `Broken pipe` and never the answer (ANU-113: 10 of 10 at 1, 4 and
+/// 20 MB; Python `requests` read the answer after its failed send). So a body dropped before its end is read and dropped in its own
 /// task, as nginx's `lingering_close` does and as RFC 9112 section 9.6 asks: hyper goes on reading it, the client sends
 /// it all and reads its answer, and the connection stays usable. Bounded as a body is: at most `--max-body-bytes` of
 /// it in all (a body that says it is longer is not read: the connection closes as before), and only until
 /// `--body-timeout` from the head. A request with `Expect: 100-continue` whose body nobody read is not read: its client
-/// waits for `100 Continue` and sends no body.
+/// waits for `100 Continue` and sends no body. The read ends at the server's stop too: a client that stopped sending
+/// must not hold a stop for `--body-timeout` (its answer was sent; the connection then closes).
 struct Watched {
     body: Option<hyper::body::Incoming>,
     /// Bytes of the body read so far, by the handler and its `Drain` (`lib.rs`).
@@ -186,15 +190,17 @@ struct Watched {
     length: Option<u64>,
     max: u64,
     deadline: tokio::time::Instant,
+    /// `true` once the server stops (`http`).
+    stop: watch::Receiver<bool>,
 }
 
 impl Watched {
-    fn request(req: hyper::Request<hyper::body::Incoming>, limits: Limits) -> hyper::Request<Watched> {
+    fn request(req: hyper::Request<hyper::body::Incoming>, limits: Limits, stop: watch::Receiver<bool>) -> hyper::Request<Watched> {
         let headers = req.headers();
         let expects_continue = headers.get(axum::http::header::EXPECT).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"100-continue"));
         let length = headers.get(axum::http::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
         let deadline = tokio::time::Instant::now() + limits.body_timeout;
-        req.map(|body| Watched { body: Some(body), read: 0, polled: false, expects_continue, length, max: limits.max_body, deadline })
+        req.map(|body| Watched { body: Some(body), read: 0, polled: false, expects_continue, length, max: limits.max_body, deadline, stop })
     }
 }
 
@@ -229,19 +235,27 @@ impl Drop for Watched {
         let left = self.max.saturating_sub(self.read);
         let declared_too_long = self.length.is_some_and(|n| n > self.max);
         let never_sent = self.expects_continue && !self.polled;
-        if body.is_end_stream() || declared_too_long || never_sent || left == 0 || tokio::time::Instant::now() >= self.deadline {
+        let stopping = *self.stop.borrow();
+        if body.is_end_stream() || declared_too_long || never_sent || left == 0 || stopping || tokio::time::Instant::now() >= self.deadline {
             return;
         }
         // Outside a runtime (it is ending) nothing can read: the body goes, as before.
         let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
-        let deadline = self.deadline;
+        let (deadline, mut stop) = (self.deadline, self.stop.clone());
         rt.spawn(tokio::time::timeout_at(deadline, async move {
-            let mut read = 0u64;
-            while let Some(Ok(frame)) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
-                read += frame.data_ref().map_or(0, |d| d.len() as u64);
-                if read > left {
-                    return; // over the limit: dropped here, and hyper closes the connection
+            let drain = async {
+                let mut read = 0u64;
+                while let Some(Ok(frame)) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+                    read += frame.data_ref().map_or(0, |d| d.len() as u64);
+                    if read > left {
+                        return; // over the limit: dropped here, and hyper closes the connection
+                    }
                 }
+            };
+            tokio::select! {
+                () = drain => {}
+                // The server stops: the body is dropped and hyper closes the connection, so the stop does not wait.
+                _ = stop.wait_for(|s| *s) => {}
             }
         }));
     }
