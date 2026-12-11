@@ -8661,7 +8661,7 @@ The decisions are D449 to D457 in `docs/PLAN.md`; the raw files of `results/` (`
 
 ## H1-F-NEW-1. The log sink (ANU-122): what the tests, the model test, the crash test and the planted bugs prove
 
-The log sink (`Options::log_sink`, decisions H1-D-NEW-1 to 8 in `docs/PLAN.md`, user page `docs/guide/log-sink.md`) gives a copy of every record of the write log to the user's code, and a write returns only after that code has it. These are checks of answers, not times: no timed run (gate 6 runs on this machine), so the cost of a sink for a write is not measured.
+(The review of H1 found that a record in the local log and not in the copy was lost to the copy at the next open: H1-F-NEW-2, which also replaces the `start` and the crash flow written here.) The log sink (`Options::log_sink`, decisions H1-D-NEW-1 to 8 in `docs/PLAN.md`, user page `docs/guide/log-sink.md`) gives a copy of every record of the write log to the user's code, and a write returns only after that code has it. These are checks of answers, not times: no timed run (gate 6 runs on this machine), so the cost of a sink for a write is not measured.
 
 **The crash test with the sink** (`magpie-stress crash --sink`, 20 kills each; `results/anu122/stress-crash-sink-os.json`, `-disk.json`). After each `kill -9` the store's own log is deleted and the files of the sink's copy are put in its place; the store opens with `strict_log` and the model check compares every span.
 
@@ -8679,3 +8679,46 @@ The crash runs and the model run above are of the branch after its rebase on ANU
 **Planted bugs** (`results/anu122/plant.py`, made on the branch before that rebase; outputs in `results/anu122/planted-round1/` and `planted-round2/`). Round 1: 14 bugs, 14 caught by the tests of their rule. Two of them (no room reserved, the retention drop waits for the sink) were caught only by the timeout of 1,500 s: a failed assert while the test sink held `keep` left the test waiting for its threads. The tests got a guard that lets the sink go (`TestSink::free_at_end`); in round 2 the two fail in 26 s and 82 s. Round 2 also planted two bugs of the sink into the reference copies: a lost record (every 50th) and a start number one too high. `model_small` failed on both ("THE LOG SINK GOT A WRONG CALL"), and the crash test failed on both (the child's store failed at the first record the sink refused). Baselines passed in both rounds.
 
 **Limits.** One Mac (macOS, Apple silicon), other jobs running. Every sink in the tests writes to a local folder: no bucket and no network. The crash test kills the process; it does not cut the power (its sink does not flush to the disk). No timed numbers.
+
+## H1-F-NEW-2. The log sink after the review of H1: a record that the copy lacks reaches it at the next open
+
+**The defect** (the review of H1, a must-fix: it can lose acknowledged writes on a normal path). A record can be in the local log and not in the copy: its `keep` returned an error, or the process was killed while `keep` waited (the caller got no success). The open before the fix applied the record from the local log, committed, and told the sink to start at the next number: the sink never got it. After one more acknowledged write the copy had a gap. A restore from an older backup and the copy was then refused with `strict_log` (a gap after record 1), and a plain open opened with no error and without the later write. The reverse had the same root: with `Durability::Os` and a machine loss the copy could be ahead of the local log, and the open wrote new records next to the copy's records.
+
+**First, tests that fail on the code before the fix** (commit `e299f01f` with the new tests; `results/anu122/h1-review/`):
+
+| check | on the code before the fix | file |
+|---|---|---|
+| `keep` fails on record 2; normal open with the same sink; write t3; restore from an older backup + the copy | strict: refused, "record 3 comes after record 1: a gap"; plain: opens with t1 only, the store had t1, t2, t3 | `fail-first-log_sink.txt` |
+| the same with a kill while `keep` waits for record 2 (a child process, `SIGKILL`) | the same two failures | `fail-first-log_sink.txt` |
+| the same with a commit of record 2 while `keep` waits, then the kill | the same two failures (the commit had deleted the file of record 2) | `fail-first-log_sink.txt` |
+| the copy ahead of the local log | the open was not refused | `fail-first-log_sink.txt` |
+| a panic of `start` | the caller's thread panicked | `fail-first-log_sink.txt` |
+| `model_small`, `CopySink` stops with records it does not have (H1 change of the reference copy) | 4 seeds failed the restore from the commit and the copy | `fail-first-model_small.txt` |
+| `magpie-stress crash --sink --durability os`, even kills opened the normal way with the same copy | failed at the first kill: the restore from the first backup and the copy was not the store | `fail-first-stress-crash-sink-os.json` |
+
+**The fix** (H1-D-NEW-9 to 12 in `docs/PLAN.md`): `start` says what the copy holds (`SinkHolds::Nothing` or `UpTo(n)`) before the log is read; the open gives the sink every record of the log after n and returns only when the sink has them; a log file stays until the commit and the sink both hold its records; a copy ahead of the log, or with a gap, refuses the open before anything changes; an `Err` or a panic of `start` refuses the open.
+
+**After the fix**, the same checks, all passed:
+
+- `crates/core/tests/log_sink.rs`: 20 tests, 20 passed (12 of before, 7 new for this review: the 5 above, the gap refusal and an error of `start`, and the child process of the kill tests); `record_memory.rs`: 3 passed.
+- `model_small` (`results/anu122/h1-review/model-small.txt`): passed; 16 crash copies opened with the log of the sink, 793 records given to sinks, 15 records of a crash copy compared with the sink's bytes, 5 restores after a normal open with a sink that lacked records of the local log, each equal to the model.
+- `magpie-stress crash --sink`, 20 kills each (`results/anu122/h1-review/stress-crash-sink-os.json`, `-disk.json`). Odd kills: the log replaced by the copy, strict open. Even kills: the child's `keep` is slow (20 ms), and the parent opens the normal way with a sink on the same copy. After every kill, a store made from the first backup and the copy alone must equal the store.
+
+| durability | kills | acknowledged writes | lost | normal opens with the same copy | of them with records the copy lacked | restores from the backup and the copy equal to the store |
+|---|---|---|---|---|---|---|
+| `os` | 20 | 144 | 0 | 10 | 4 | 20 |
+| `disk` | 20 | 209 | 0 | 10 | 5 | 20 |
+
+**Planted bugs, round 3** (`results/anu122/plant.py` with `ROUND=3`, on commit `5fadf7ee`, in a scratch worktree; outputs in `results/anu122/h1-review/planted-round3/`; local paths in them replaced by `<checkout>`, `<scratch>` and `$TMP`). The baselines passed: `log_sink` (20 tests), `model_small`, and the crash test (`--sink --durability os`, 20 kills). 5 bugs, planted 9 times, 9 caught:
+
+| planted bug | `log_sink` | `model_small` | crash test (20 kills, os) |
+|---|---|---|---|
+| `no-catch-up-at-open` (the code before the fix: the sink starts after the replay) | 4 tests fail (the two loss paths, the commit while `keep` waits, the catch-up) | fails: the restore from the commit and the copy lacks writes | fails at the first kill: the restore from the backup and the copy has 29 of 30 traces |
+| `log-file-goes-before-the-sink-has-it` (a commit deletes a file that the sink lacks) | 5 tests fail | fails: the open refuses, the log no longer has records the sink lacks | fails at the first kill: the reopen is refused for the same reason |
+| `ahead-accepted` | `an_open_refuses_a_copy_that_is_ahead_of_the_log` fails | not planted | not planted |
+| `gap-not-refused-at-the-check` | `an_open_refuses_a_copy_that_lacks_records_the_log_has_deleted` fails: the open is still refused, but later, by the catch-up, after the replay and its commit changed the store | not planted | not planted |
+| `start-error-taken-as-nothing` | `an_error_of_start_refuses_the_open` and `a_panic_of_the_sink_at_the_open_is_an_error_of_the_open` fail | not planted | not planted |
+
+Also run again on the fix (commit `5fadf7ee`): `cargo test --release -p magpiedb -- --test-threads=4`, 615 passed, 0 failed, 38 ignored (`results/anu122/h1-review/core-tests.txt`; the compiled example of `LogSink` passed); `cargo test --release -p magpie-server` with MinIO, 411 passed, 0 failed, 3 ignored, 0 skipped; `cargo check --workspace --all-targets` passed; `bench/magpie/run.sh dev zstd9-b1048576` (22 answers right of 22) and `... live` (12 of 12), exit 0, untimed (gate 6 runs on this machine).
+
+**Limits.** One Mac (macOS, Apple silicon), other jobs running; no timed numbers. Every sink in the tests writes to a local folder. No test of a machine that stops: the copy ahead of the store is made by hand (a copy of the store folder before the last record). Not tested: a drop or delete cut between its two commits, with the end of the log lost with the machine; the open then refuses at the catch-up (the record is in no file) with the advice to start a new copy (H1-D-NEW-11). No time limit for `keep`: a `keep` that never returns holds every write and `close` for good; said in the guide, on the list ANU-81, no code.

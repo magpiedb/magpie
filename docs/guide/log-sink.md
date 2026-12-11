@@ -9,24 +9,35 @@ The copy is opaque bytes for a replay. The form of a record is not an API, and t
 ## Turn it on
 
 ```rust
-use std::{fs, io::Write, path::PathBuf, sync::Arc};
-use magpiedb::{Durability, LogRecords, LogSink, Options, Store};
+use std::{fs, io::Write, path::{Path, PathBuf}, sync::Arc};
+use magpiedb::{Durability, LogRecords, LogSink, Options, SinkHolds, Store};
 
 struct SecondDisk(PathBuf);
 
+/// A new file, whole or not at all: a temporary file, flushed, renamed, and the folder flushed.
+fn write_new(dir: &Path, name: &str, fill: impl FnOnce(&mut fs::File) -> std::io::Result<()>) -> std::io::Result<()> {
+    let tmp = dir.join(format!("{name}.tmp"));
+    let mut f = fs::File::create(&tmp)?;
+    fill(&mut f)?;
+    f.sync_all()?;
+    fs::rename(&tmp, dir.join(name))?;
+    fs::File::open(dir)?.sync_all()
+}
+
 impl LogSink for SecondDisk {
-    fn start(&self, _next_seq: u64) -> std::io::Result<()> {
-        fs::create_dir_all(&self.0)
-    }
-    fn keep(&self, first: u64, _last: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
-        let (tmp, name) = (self.0.join(format!("{first:020}.tmp")), self.0.join(format!("{first:020}.log")));
-        let mut f = fs::File::create(&tmp)?;
-        for block in records.blocks() {
-            f.write_all(block)?; // at most 1 MiB each: never one buffer per record
+    fn start(&self) -> std::io::Result<SinkHolds> {
+        fs::create_dir_all(&self.0)?;
+        match fs::read_to_string(self.0.join("last")) {
+            Ok(n) => Ok(SinkHolds::UpTo(n.trim().parse().map_err(std::io::Error::other)?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(SinkHolds::Nothing),
+            Err(e) => Err(e), // cannot tell what it holds: the open is refused
         }
-        f.sync_all()?;
-        fs::rename(&tmp, &name)?;
-        fs::File::open(&self.0)?.sync_all() // the new name too
+    }
+    fn keep(&self, first: u64, last: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
+        write_new(&self.0, &format!("{first:020}.log"), |f| {
+            records.blocks().try_for_each(|block| f.write_all(block)) // at most 1 MiB each
+        })?;
+        write_new(&self.0, "last", |f| write!(f, "{last}"))
     }
 }
 
@@ -34,14 +45,24 @@ let sink: Arc<dyn LogSink> = Arc::new(SecondDisk("/mnt/second-disk/log-copy".int
 let store = Store::open("./store", Options { durability: Durability::Disk, log_sink: Some(sink), ..Default::default() })?;
 ```
 
-This example is compiled by `cargo test -p magpiedb --doc` (the docs of `LogSink` in `crates/core/src/sink.rs`).
+This example is compiled by `cargo test -p magpiedb --doc` (the docs of `LogSink` in `crates/core/src/sink.rs`). It writes each call to a file `<first>.log`, then the number of the last record to the file `last`. The file `last` is the true end of the copy: if the process dies between the two, the next open gives the sink those records again, and the new `<first>.log` takes the place of the old one.
 
 ## What the store promises your sink
 
-- `start(next_seq)` is called once, by `Store::open`, after the store applied its own log again. `next_seq` is the number of the first record that `keep` will get. A read-only open never calls it.
-- `keep(first_seq, last_seq, records)` gets every record the store writes to its log: in order, with no gap, each record once, one call at a time. The bytes are the bytes of the log file. Written one after the other into a file named `<first_seq as 20 digits>.log`, they are a file of the write log.
+- `start()` is called once, by `Store::open`, before the store reads its write log. It returns what the copy holds: `SinkHolds::Nothing` (a new copy) or `SinkHolds::UpTo(n)` (every record up to `n`, with no gap). A read-only open never calls it.
+- Before the open returns, the store gives `keep` every record of its log after `n`: the records the copy lacks because a `keep` failed, or because the process died while `keep` waited. For a new copy (`Nothing`), that is every record the log still has, from the oldest one. Then come the new records.
+- The store keeps each file of its write log until the last commit AND the sink hold all its records. So a record that the sink did not get yet is never deleted.
+- `keep(first_seq, last_seq, records)` gets every record: in order, with no gap, each record once, one call at a time. The bytes are the bytes of the log file. Written one after the other into a file named `<first_seq as 20 digits>.log`, they are a file of the write log.
 - The bytes come in blocks of at most 1 MiB (`records.blocks()`, or `record.blocks()` for one record). A record can be tens of MB: do not copy it into one buffer.
 - One call can hold the records of many callers: they share it, as they share one disk flush.
+
+## When the open is refused
+
+The open checks the answer of `start` against its write log before it changes anything. It is refused, with an error that says what to do, and the store and the copy stay as they were:
+
+- **The copy is ahead of the store.** The copy holds a record that the store's log does not have. This happens with `Durability::Os` after the machine stopped: the copy got records that the store's disk then lost. Do not open the store on its own disk: restore it from the copy first (below, with the store folder as it is in step 1). Then open it with the same sink again.
+- **The copy has a gap.** The copy ends before the oldest record that the store's log still has: for example, the store was opened without the sink for a while, and a commit deleted records that the copy never got. Nothing can fill that gap. Make a new backup of the store and start a new, empty copy (`start` returns `Nothing`).
+- **The sink cannot say what it holds.** If `start` returns an `Err` or panics, the open is refused with that error. There is no "I do not know": the store never guesses. Never return `Nothing` for a copy that holds records: the store would give it records again from the oldest one in its log, and the copy would be wrong.
 
 ## What a write waits for
 
@@ -49,26 +70,28 @@ These calls return success only after `keep` returned `Ok` for their record, wit
 
 So a slow `keep` makes every write slow. A sink that wants to try again after an error does it inside `keep`.
 
-- **An error fails the store.** An `Err` (or a panic) of `keep` puts the store in `Health::Failed`: the call that waits gets an error, no later write is accepted, and `close` returns the error. Open the store again to go on. The record of a call that got an error can still be in the local log: the next open applies the local log, as always.
-- **Memory.** The records stay in memory until `keep` returns. `Options::max_sink_bytes` (default 256 MiB) is the limit: at the limit a new write waits. A record larger than the limit waits until the sink holds nothing, then goes in alone.
+- **No time limit.** The store has no time limit for `keep`. A `keep` that never returns holds every write, and `close`, for good. If you need a limit, put it inside `keep` and return an `Err` when it runs out.
+- **An error fails the store.** An `Err` (or a panic) of `keep` puts the store in `Health::Failed`: the call that waits gets an error, no later write is accepted, and `close` returns the error. Open the store again (with the same sink) to go on: the open gives the sink the records it lacks.
+- **Memory.** The records stay in memory until `keep` returns. `Options::max_sink_bytes` (default 256 MiB) is the limit: at the limit a new write waits. A record larger than the limit waits until the sink holds nothing, then goes in alone. The open gives the records the copy lacks with the same limit.
 - **No sink without a log.** `Durability::None` has no write log: a sink with it is refused at open.
 
 ## Get the writes back
 
 1. Take the last backup of the store (`Store::backup` or `magpiedb::backup`; `BackupReport::wal_seq` is the last record it holds). Or take the store folder as it is.
-2. Put the files of the copy into its `wal/` folder, in place of the files there.
-3. Open it with `Options { strict_log: true, .. }`.
+2. Put the `*.log` files of the copy into its `wal/` folder, in place of the files there. Only the `*.log` files (the example's file `last` stays out).
+3. Open it with `Options { strict_log: true, .. }`. You can give it the same sink: the copy then goes on from its last record.
 
-The copy must hold every record after the commit of the folder (after `wal_seq` of the backup). So delete a file of the copy only when a backup holds all its records.
+The copy must hold every record after the commit of the folder (after `wal_seq` of the backup). So delete a file of the copy only when a backup holds all its records. A new copy starts with the oldest record that the store's log still has: take a backup after you start a new copy, and use that backup or a later one with it.
 
 `strict_log` (off by default) makes the open refuse a log it would cut short: above the last commit, a record whose number is not the last number plus 1 (a gap or a step back, also from file to file), and any cut record or bad checksum. The error names the file, and the open changes nothing. Without it, the open works as before: a damaged record ends its file, and a number out of order ends the replay, in silence. That is right for the torn end of a crash, and wrong for a copy, where it would hide a lost file. A strict open cannot know of records after the last one of the copy.
 
-Do not open a store with `strict_log` after a crash of its own process: the end of its local log can be cut, and the open then stops.
+Do not open a store with `strict_log` after a crash of its own process: the end of its local log can be cut, and the open then stops. Open it the normal way, with the same sink.
 
 ## Limits
 
 - Rust only. The server, Node and Python have no sink.
 - The store does not make your copy durable: your `keep` must (the example flushes each file and its folder).
-- A record that `keep` got can be one that no caller was told about (the process died before the answer).
-- Tested on one Mac (macOS, Apple silicon), with a sink that writes to a local folder: the tests of `crates/core/tests/log_sink.rs`, the case of `crates/core/tests/record_memory.rs` (a record of 40 MB, no allocation above 1 MiB), the model test (`crates/core/tests/model.rs`: crash copies opened from the sink's bytes) and the crash test `magpie-stress crash --sink` (`kill -9`, the store's log replaced by the copy). No test with a bucket or a network.
-- Decisions: `H1-D-NEW-1` to `H1-D-NEW-8` in [`docs/PLAN.md`](../PLAN.md); what the tests prove: `H1-F-NEW-1` in [`docs/FINDINGS.md`](../FINDINGS.md).
+- A record that `keep` got can be one that no caller was told about (the process died before the answer, or `keep` died before it returned). A restore from the copy can then hold a write that got no success.
+- No time limit for `keep` (above).
+- Tested on one Mac (macOS, Apple silicon), with a sink that writes to a local folder: the tests of `crates/core/tests/log_sink.rs` (with a sink error and a kill while `keep` waits, each followed by a normal open, a new write and a restore from an older backup and the copy; a copy ahead of the log; a copy with a gap; an error of `start`), the case of `crates/core/tests/record_memory.rs` (a record of 40 MB, no allocation above 1 MiB), the model test (`crates/core/tests/model.rs`: crash copies opened from the sink's bytes, and a sink that stops with records it does not have) and the crash test `magpie-stress crash --sink` (`kill -9`; after a kill the store is opened the normal way with the same copy, or its log is replaced by the copy; after each kill a restore from the first backup and the copy alone must equal the store). No test with a bucket or a network, and no test of a machine that stops (a copy ahead of the store is made by hand in the tests).
+- Decisions: `H1-D-NEW-1` to `H1-D-NEW-12` in [`docs/PLAN.md`](../PLAN.md); what the tests prove: `H1-F-NEW-1` and `H1-F-NEW-2` in [`docs/FINDINGS.md`](../FINDINGS.md).
