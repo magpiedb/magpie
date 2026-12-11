@@ -17,6 +17,7 @@ The library takes the same queries as the server: the JSON body of each route is
 | `GET /v1/traces/:id` | `getTrace(id)` (the spans) | `get_trace(id)` | `get_trace(id)` |
 | `GET /v1/traces/:id/spans` | `traceSpans({ traceId, limit, cursor })` | `trace_spans({...})` | `trace_spans(&q)` |
 | `GET /v1/traces/:id/spans/:spanId` | `getSpan({ traceId, spanId })` | `get_span({...})` | `get_span(trace_id, span_id)` |
+| `POST /v1/traces/diff` (not in 0.1.0) | `diffTraces(q)` | `diff_traces(q)` | `diff_traces(&q)` |
 | `POST /v1/sessions/find` | `findSessions(q)` | `find_sessions(q)` | `find_sessions(&q)` |
 | `GET /v1/sessions/:id` | `getSession(id)` | `get_session(id)` | `get_session(id)` |
 | `POST /v1/scores` | `writeScores(scores)` | `write_scores(scores)` | `write_scores(scores)` |

@@ -1,0 +1,382 @@
+---
+title: "Run diff"
+description: "Compare two runs of an agent step by step: which steps changed, and the first step where the run that failed went another way."
+---
+
+Not in 0.1.0, it comes with the next release. `POST /v1/traces/diff` lines up two runs (traces) step by step. Give the run that worked as `a` and the run that failed as `b`:
+
+```sh
+curl -s localhost:4318/v1/traces/diff -d '{"a": "4bf92f3577b34da6a3ce929d0e0e4736", "b": "0af7651916cd43dd8448eb211c80319c"}' | jq '.firstDifference'
+```
+
+```json
+{
+  "row": 2,
+  "a": 2,
+  "b": 2,
+  "change": "changed",
+  "differs": [
+    "output",
+    "error",
+    "duration"
+  ],
+  "at": "end",
+  "summary": "A[2] and B[2], tool_call \"execute_tool lookup_order\": another output; failed only in B; time 200 ms in A, 7300 ms in B (36.5x)"
+}
+```
+
+The two runs are made up: a support agent with a model call, the tool `lookup_order` and a last model call, sent over OTLP. `A[2]` is `a.steps[2]`. In both runs the agent called the tool `lookup_order`. In `b` the call failed after 7.3 s, so the agent then answered another way. The diff names the tool, not the agent's answer, because the tool came first.
+
+To make the two runs yourself, run `python3 scripts/diff-example.py path/to/magpie-server` in a copy of the repository. It starts a server on a new folder, sends the runs, prints this answer, and deletes the folder.
+
+## Read the whole answer
+
+| Field | What it holds |
+|---|---|
+| `firstDifference` | The first row where something differs: `row`, `a`, `b`, `change`, `differs`, `at` (`start` or `end`) and `summary`, the reason in words. `null` when the runs do the same steps. |
+| `sameInput` | `true` when both runs got the same first input, ids and times aside (see below). |
+| `counts` | Rows of each kind: `same`, `changed`, `onlyA`, `onlyB`. |
+| `a`, `b` | Each run: `spanCount`, `stepCount`, `truncated`, `durationMs`, `errors`, the tokens, `cost`, and its `steps`. |
+| `alignment` | Every step of both runs once: a pair (`a` and `b` are indexes into the two `steps` lists), or a step only in A or only in B. Each row has `change`, `differs`, `sameExceptIds` and the ratios B over A (`durationRatio`, `tokenRatio`, `costRatio`). |
+| `thresholds` | The thresholds used. |
+
+A step has `index`, `spanId`, `parentSpanId`, `depth`, `name`, `kind`, `tool`, `model`, `startedAt`, `offsetMs` (from the run's first start), `endedAt`, `durationMs`, `hasError`, `errorPreview`, the tokens and `cost`. Its texts come as previews: `inputPreview` has the first `previewChars` characters, `inputChars` the length of the whole input, and `inputCut` is `true` when the preview is shorter. The same holds for the output, and for the error with `errorPreview` and `errorCut`.
+
+The alignment of the example, with `jq -c '.alignment[]'`. The agent's run took 2.25 times as long, and its second model call answered another way:
+
+```json
+{"a":0,"b":0,"depth":0,"change":"changed","differs":["duration"],"durationRatio":2.25}
+{"a":1,"b":1,"depth":1,"change":"same"}
+{"a":2,"b":2,"depth":1,"change":"changed","differs":["output","error","duration"],"durationRatio":36.5}
+{"a":3,"b":3,"depth":1,"change":"changed","differs":["output"]}
+```
+
+<Accordion title="The whole answer of the example">
+
+```json
+{
+  "firstDifference": {
+    "row": 2,
+    "a": 2,
+    "b": 2,
+    "change": "changed",
+    "differs": [
+      "output",
+      "error",
+      "duration"
+    ],
+    "at": "end",
+    "summary": "A[2] and B[2], tool_call \"execute_tool lookup_order\": another output; failed only in B; time 200 ms in A, 7300 ms in B (36.5x)"
+  },
+  "sameInput": true,
+  "counts": {
+    "same": 1,
+    "changed": 3,
+    "onlyA": 0,
+    "onlyB": 0
+  },
+  "a": {
+    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "spanCount": 4,
+    "stepCount": 4,
+    "truncated": false,
+    "durationMs": 4000,
+    "errors": 0,
+    "inputTokens": 460,
+    "outputTokens": 50,
+    "cost": 0.00165,
+    "steps": [
+      {
+        "index": 0,
+        "spanId": "014bf92f3577b34d",
+        "depth": 0,
+        "name": "invoke_agent support",
+        "kind": "agent_run",
+        "startedAt": 1796895000000,
+        "offsetMs": 0,
+        "endedAt": 1796895004000,
+        "durationMs": 4000,
+        "inputPreview": "",
+        "inputChars": 0,
+        "outputPreview": "",
+        "outputChars": 0
+      },
+      {
+        "index": 1,
+        "spanId": "024bf92f3577b34d",
+        "parentSpanId": "014bf92f3577b34d",
+        "depth": 1,
+        "name": "chat gpt-4o",
+        "kind": "model_generation",
+        "model": "gpt-4o",
+        "startedAt": 1796895000100,
+        "offsetMs": 100,
+        "endedAt": 1796895000600,
+        "durationMs": 500,
+        "inputTokens": 200,
+        "outputTokens": 20,
+        "cost": 0.0007,
+        "inputPreview": "",
+        "inputChars": 0,
+        "outputPreview": "",
+        "outputChars": 0
+      },
+      {
+        "index": 2,
+        "spanId": "034bf92f3577b34d",
+        "parentSpanId": "014bf92f3577b34d",
+        "depth": 1,
+        "name": "execute_tool lookup_order",
+        "kind": "tool_call",
+        "tool": "lookup_order",
+        "startedAt": 1796895000700,
+        "offsetMs": 700,
+        "endedAt": 1796895000900,
+        "durationMs": 200,
+        "inputPreview": "order_id: A-17",
+        "inputChars": 14,
+        "outputPreview": "shipped on monday",
+        "outputChars": 17
+      },
+      {
+        "index": 3,
+        "spanId": "044bf92f3577b34d",
+        "parentSpanId": "014bf92f3577b34d",
+        "depth": 1,
+        "name": "chat gpt-4o",
+        "kind": "model_generation",
+        "model": "gpt-4o",
+        "startedAt": 1796895001000,
+        "offsetMs": 1000,
+        "endedAt": 1796895001500,
+        "durationMs": 500,
+        "inputTokens": 260,
+        "outputTokens": 30,
+        "cost": 0.00095,
+        "inputPreview": "",
+        "inputChars": 0,
+        "outputPreview": "your order shipped on monday",
+        "outputChars": 28
+      }
+    ]
+  },
+  "b": {
+    "traceId": "0af7651916cd43dd8448eb211c80319c",
+    "spanCount": 4,
+    "stepCount": 4,
+    "truncated": false,
+    "durationMs": 9000,
+    "errors": 1,
+    "inputTokens": 460,
+    "outputTokens": 50,
+    "cost": 0.00165,
+    "steps": [
+      {
+        "index": 0,
+        "spanId": "010af7651916cd43",
+        "depth": 0,
+        "name": "invoke_agent support",
+        "kind": "agent_run",
+        "startedAt": 1796895000000,
+        "offsetMs": 0,
+        "endedAt": 1796895009000,
+        "durationMs": 9000,
+        "inputPreview": "",
+        "inputChars": 0,
+        "outputPreview": "",
+        "outputChars": 0
+      },
+      {
+        "index": 1,
+        "spanId": "020af7651916cd43",
+        "parentSpanId": "010af7651916cd43",
+        "depth": 1,
+        "name": "chat gpt-4o",
+        "kind": "model_generation",
+        "model": "gpt-4o",
+        "startedAt": 1796895000100,
+        "offsetMs": 100,
+        "endedAt": 1796895000600,
+        "durationMs": 500,
+        "inputTokens": 200,
+        "outputTokens": 20,
+        "cost": 0.0007,
+        "inputPreview": "",
+        "inputChars": 0,
+        "outputPreview": "",
+        "outputChars": 0
+      },
+      {
+        "index": 2,
+        "spanId": "030af7651916cd43",
+        "parentSpanId": "010af7651916cd43",
+        "depth": 1,
+        "name": "execute_tool lookup_order",
+        "kind": "tool_call",
+        "tool": "lookup_order",
+        "startedAt": 1796895000700,
+        "offsetMs": 700,
+        "endedAt": 1796895008000,
+        "durationMs": 7300,
+        "hasError": true,
+        "errorPreview": "lookup timed out",
+        "inputPreview": "order_id: A-17",
+        "inputChars": 14,
+        "outputPreview": "",
+        "outputChars": 0
+      },
+      {
+        "index": 3,
+        "spanId": "040af7651916cd43",
+        "parentSpanId": "010af7651916cd43",
+        "depth": 1,
+        "name": "chat gpt-4o",
+        "kind": "model_generation",
+        "model": "gpt-4o",
+        "startedAt": 1796895008100,
+        "offsetMs": 8100,
+        "endedAt": 1796895008600,
+        "durationMs": 500,
+        "inputTokens": 260,
+        "outputTokens": 30,
+        "cost": 0.00095,
+        "inputPreview": "",
+        "inputChars": 0,
+        "outputPreview": "sorry, I could not look it up",
+        "outputChars": 29
+      }
+    ]
+  },
+  "alignment": [
+    {
+      "a": 0,
+      "b": 0,
+      "depth": 0,
+      "change": "changed",
+      "differs": [
+        "duration"
+      ],
+      "durationRatio": 2.25
+    },
+    {
+      "a": 1,
+      "b": 1,
+      "depth": 1,
+      "change": "same"
+    },
+    {
+      "a": 2,
+      "b": 2,
+      "depth": 1,
+      "change": "changed",
+      "differs": [
+        "output",
+        "error",
+        "duration"
+      ],
+      "durationRatio": 36.5
+    },
+    {
+      "a": 3,
+      "b": 3,
+      "depth": 1,
+      "change": "changed",
+      "differs": [
+        "output"
+      ]
+    }
+  ],
+  "thresholds": {
+    "durationRatio": 2.0,
+    "durationMs": 250,
+    "tokenRatio": 2.0,
+    "tokens": 100,
+    "costRatio": 2.0,
+    "cost": 0.001
+  }
+}
+```
+
+</Accordion>
+
+## How the steps are lined up
+
+A run is its spans as steps in tree order: a parent before its children, and siblings by start time. Steps are lined up level by level, as a diff tool lines up lines: first the top steps of both runs, then the children of each pair.
+
+- On each level, the most steps are paired with the same kind, name and tool. Of those choices, the pairs that are most alike win (failed or not, input, output, model). So an extra retry in `b` is the attempt that is only in B.
+- Between two such pairs, steps of the same kind are paired too. Another tool at step 3 is then one changed pair, with `tool` in `differs`.
+- When each run has one top step, the two are a pair. A step with no pair is only in A or only in B, and so is every step inside it.
+
+## What counts as a difference
+
+| Field | Differs when |
+|---|---|
+| `kind` | Only for the pair of the two top steps: the kinds are not equal. |
+| `name` | The names differ without their model and tool words: `chat gpt-4o` and `chat gpt-5` have one name. |
+| `tool`, `model` | The attribute `gen_ai.tool.name`, or the model, is not equal. |
+| `input`, `output` | The texts differ. A text that differs only in ids and times is in `sameExceptIds` instead: a UUID, an ISO date or time, 10 or more digits in a row, or 16 or more letters and digits with a digit in them. |
+| `error` | One step failed and the other did not, or both failed with other errors. |
+| `duration`, `tokens`, `cost` | The larger is at least the ratio times the smaller, and larger by at least the floor (table below). Tokens are input plus output. Cost counts only when both steps have one. |
+
+`firstDifference` reads the rows in order. What a step starts with counts at its row (`at: "start"`): kind, name, tool, model, input, or a step of one run only. Its result counts after the rows of its children (`at: "end"`): output, error, time, tokens, cost. A parent's answer is made from what its children returned, so the cause inside comes first.
+
+Two runs often answer two different questions. `sameInput` is `false` when the first input of each run differs (the input of the first step that has one), ids and times aside. Then every text differs anyway, so `firstDifference` looks first at what the runs did: a step of one run only, another kind, name, tool or model, or a failure in one run only. With none of those, it looks at time, tokens and cost, and at the texts last.
+
+## Ask from an agent
+
+The MCP tool `diff_traces` takes the same body. Its answer is shorter for an agent's context: `firstDifference` with both of its steps (`stepA`, `stepB`), `counts`, the totals of each run without the steps, and at most 20 rows that differ, each with its steps. It reads 200 steps of each run and 100 characters of each preview by default. The prompt `why_did_this_run_fail` ends with it: it finds a run of the same agent that worked and compares the two. See [MCP for agents](/guides/mcp).
+
+## Call it from the library
+
+<CodeGroup>
+
+```js Node.js
+const d = await store.diffTraces({ a: 'run-that-worked', b: 'run-that-failed' })
+console.log(d.firstDifference?.summary)
+```
+
+```python Python
+d = store.diff_traces({"a": "run-that-worked", "b": "run-that-failed"})
+print(d["firstDifference"] and d["firstDifference"]["summary"])
+```
+
+```rust Rust
+let d = store.diff_traces(&DiffQuery { a: "run-that-worked".into(), b: "run-that-failed".into(), ..Default::default() })?;
+println!("{:?}", d.first_difference.map(|f| f.summary));
+```
+
+</CodeGroup>
+
+## Options and limits
+
+| Field | Default | Limit | What it does |
+|---|---|---|---|
+| `a`, `b` | | | The two trace ids. A trace with no span is a `404` (in the library, an error). |
+| `maxSteps` | 500 | 1 to 2,000 | Steps read of each run, the first by start time. |
+| `previewChars` | 200 | 1,000 | Characters of each preview. The diff always compares the whole texts. |
+| `thresholds.durationRatio`, `thresholds.durationMs` | 2, 250 | ratio 1 or more | When a time differs. |
+| `thresholds.tokenRatio`, `thresholds.tokens` | 2, 100 | ratio 1 or more | When the tokens differ. |
+| `thresholds.costRatio`, `thresholds.cost` | 2, 0.001 (dollars) | ratio 1 or more, cost 0 or more | When the cost differs. |
+
+A run with more steps than `maxSteps`, or with more than 256 MiB of text, has `truncated: true`. The steps after the cut are not in the answer.
+
+<AccordionGroup>
+  <Accordion title="Steps that ran in parallel">
+    Siblings are in order of their start time. When two steps ran at the same time and started in another order in `b`, one of them is a pair and the other shows as only in A and only in B.
+  </Accordion>
+  <Accordion title="A span written two times">
+    A span id written two times with `write` (copies) is one step: the copy that `GET /v1/traces/:id/spans/:spanId` gives.
+  </Accordion>
+  <Accordion title="Masked text">
+    The diff compares the text that the store holds. A mask rule writes one fixed text in place of each match, so two texts that differ only in masked parts are the same.
+  </Accordion>
+</AccordionGroup>
+
+<Columns cols={2}>
+  <Card title="Step search" icon="list-ol" href="/queries/steps">
+    Find the runs where things happened in an order.
+  </Card>
+  <Card title="MCP for agents" icon="robot" href="/guides/mcp">
+    Let your coding agent read and compare runs.
+  </Card>
+</Columns>

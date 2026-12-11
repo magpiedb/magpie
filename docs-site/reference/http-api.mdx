@@ -21,6 +21,7 @@ The answers on the API pages come from the [sample data](/queries/overview#the-s
 | `POST` | `/v1/count` | `read` | [Count spans](/reference/api/count) |
 | `POST` | `/v1/traces/find` | `read` | [Find traces](/reference/api/traces-find) |
 | `POST` | `/v1/traces/stats` | `read` | [Summary numbers of a trace query](/reference/api/traces-stats) |
+| `POST` | `/v1/traces/diff` | `read` | [Two runs lined up step by step](/queries/diff). Not in 0.1.0, it comes with the next release. |
 | `POST` | `/v1/aggregate` | `read` | [Sums, top N and percentiles of spans](/reference/api/aggregate) |
 | `GET` | `/v1/traces/:id` | `read` | [Every span of a trace, with text](/reference/api/read-trace#get-every-span-of-a-trace) |
 | `GET` | `/v1/traces/:id/spans` | `read` | [The spans of a trace without text, in pages](/reference/api/read-trace#list-the-spans-of-a-trace-in-pages) |

@@ -28,7 +28,7 @@ Fetch https://docs.magpiedb.com/agent-setup.md and follow its steps in order. It
 
 ## Job 2: find why an agent run failed
 
-If the user connected the Magpie MCP server (tools `find_traces`, `search_spans`, `get_trace`, `get_span`, `find_sessions`, `aggregate`; https://docs.magpiedb.com/guides/mcp.md), use those tools: `find_traces`, `search_spans`, `find_sessions` and `aggregate` take the same JSON bodies as the routes below. Else use `curl` as below.
+If the user connected the Magpie MCP server (tools `find_traces`, `search_spans`, `get_trace`, `get_span`, `find_sessions`, `aggregate`; https://docs.magpiedb.com/guides/mcp.md), use those tools: `find_traces`, `search_spans`, `find_sessions` and `aggregate` take the same JSON bodies as the routes below. Else use `curl` as below. From the next release (not in 0.1.0): to compare the failed run with a run of the same agent that worked, call the tool `diff_traces` (or `POST /v1/traces/diff`) with `{"a": "<traceId that worked>", "b": "<traceId that failed>"}`: `firstDifference.summary` names the first step where they differ.
 
 All queries are `POST` with a JSON body, except the `GET` routes to read a trace. A new span can be found after the next commit (about 1 s).
 

@@ -149,6 +149,7 @@ magpie-server mcp revoke ml_0123456789abcdef --keys-file /etc/magpie/keys.jsonl 
 | `search_spans` | Finds spans by text (`words`, `phrase`, `contains`, `prefix`) and filters. | `POST /v1/search` |
 | `get_trace` | One run: its spans in start order, the first characters of each text, and its scores. | `GET /v1/traces/:id/spans` |
 | `get_span` | One span, with its full texts read in parts (`textChars`, `textOffset`). | `GET /v1/traces/:id/spans/:spanId` |
+| `diff_traces` | Not in 0.1.0, it comes with the next release. Two runs lined up step by step: the first step where they differ and why, with both steps, and the rows that differ ([Run diff](/queries/diff)). | `POST /v1/traces/diff` |
 | `find_sessions` | Sessions of a user or a time range. | `POST /v1/sessions/find` |
 | `aggregate` | Sums: tokens, cost, counts, percentiles, by a field. | `POST /v1/aggregate` |
 | `query` | Not in 0.1.0, it comes with the next release. Any read query as JSON: `call` (`search`, `count`, `findTraces`, `aggregate`, `findSessions`, `getSession`, `getScores`, `getSessionScores`, `aggregateScores`) and `query`, its body. | the route of the call |
@@ -172,6 +173,9 @@ The limits keep each answer small enough for an agent's context.
 | Preview characters (`previewChars`) | 200 | 1,000 |
 | Text characters of `get_trace` | 500 | 5,000 |
 | Text characters of `get_span` | 10,000 | 40,000 |
+| Steps of each run of `diff_traces` | 200 | 2,000 |
+| Preview characters of `diff_traces` | 100 | 1,000 |
+| Rows that differ in a `diff_traces` answer | | 20 |
 | One answer | | 40,000 characters of JSON |
 
 When an answer would be longer, long texts are cut and end with `…[cut: N more characters]`. The field `cut` says what to ask for to get less. Ids and cursors are never cut, and every row comes.

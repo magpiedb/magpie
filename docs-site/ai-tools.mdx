@@ -10,7 +10,7 @@ Your AI coding tool can read your traces and these docs. To let an agent set up 
 
 Your coding agent (Claude Code, Codex, Cursor) can read your traces through the MCP server of `magpie-server`. The traces stay on your machine, and no AI service of ours reads them.
 
-Not in 0.1.0, it comes with the next release: the command `magpie-server mcp configure`, the tool `query` and the prompts below. With 0.1.0, connect your agent by hand and use the six tools of [MCP for agents](/guides/mcp).
+Not in 0.1.0, it comes with the next release: the command `magpie-server mcp configure`, the tools `query` and `diff_traces`, and the prompts below. With 0.1.0, connect your agent by hand and use the six tools of [MCP for agents](/guides/mcp).
 
 One command connects the agents it finds:
 
@@ -36,7 +36,7 @@ Then ask in your own words, or use a ready-made prompt. Each prompt is a plan: s
 
 | Prompt | What the agent finds |
 |---|---|
-| `why_did_this_run_fail` | The first step that went wrong in a failed run, its error, and the model call before it. |
+| `why_did_this_run_fail` | The first step that went wrong in a failed run, its error, and the model call before it. Then a run of the same agent that worked, and the first step where the two runs differ (`diff_traces`). |
 | `find_silent_failures` | Runs that ended without an error but did the wrong thing: a tool error the agent swallowed, an empty answer, a loop of one tool call. |
 | `cost_spikes` | The most expensive hours, and the model, user and runs that made each spike. |
 

@@ -601,6 +601,7 @@ The Node and Python packages take the same JSON as the server.
 | `GET /v1/traces/:id` | `store.getTrace(id)` (the spans) | `store.get_trace(id)` |
 | `GET /v1/traces/:id/spans` | `store.traceSpans({traceId, limit, cursor})` | `store.trace_spans({...})` |
 | `GET /v1/traces/:id/spans/:spanId` | `store.getSpan({traceId, spanId})` | `store.get_span({...})` |
+| `POST /v1/traces/diff` (not in 0.1.0) | `store.diffTraces(q)` | `store.diff_traces(q)` |
 | `POST /v1/sessions/find`, `GET /v1/sessions/:id` | `store.findSessions(q)`, `store.getSession(id)` | `store.find_sessions(q)`, `store.get_session(id)` |
 | `POST /v1/scores` | `store.writeScores(scores)` | `store.write_scores(scores)` |
 | `GET /v1/traces/:id/scores` | `store.getScores(id)` | `store.get_scores(id)` |

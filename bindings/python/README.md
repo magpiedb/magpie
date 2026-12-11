@@ -65,6 +65,7 @@ Every call blocks until the engine is done, and releases the GIL while the engin
 | `aggregate_scores({"score", "traces", "groupBy", "thenBy", "percentiles", "sort", "limit"})` | `[{key, key2, count, avg, percentiles, labels}]`: sums of the scores with one name |
 | `trace_spans({"traceId", "limit", "cursor"})` | `{count, spans: [lightSpan], nextCursor}`: the spans of a trace without their text, oldest first |
 | `get_span({"traceId", "spanId"})` | one span with every key, or `None` |
+| `diff_traces({"a", "b", "maxSteps", "previewChars", "thresholds"})` | `{firstDifference, counts, a, b, alignment, thresholds}`: two runs (trace ids) lined up step by step, what differs at each pair, and the first step where they differ. Not in 0.1.0, it comes with the next release. The rules: `POST /v1/traces/diff` in the `magpie-server` README. A trace with no span raises `MagpieError` (`diff: trace b not found ...`). |
 | `export({"filter"})` | an iterator of `str`: JSON Lines, one span per line, oldest first |
 | `export_scores({"from", "to"})` | an iterator of `str`: JSON Lines, one score per line |
 | `find_traces({"filter", "root", "anySpan", "anyScore", "sort", "limit", "cursor", "previewChars"})` | `{count, traces: [summary], nextCursor}` |

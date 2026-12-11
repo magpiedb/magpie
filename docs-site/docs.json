@@ -104,6 +104,7 @@
               "queries/filters",
               "queries/traces",
               "queries/steps",
+              "queries/diff",
               "queries/sums",
               "queries/sessions-scores",
               "queries/read-export",
