@@ -8400,3 +8400,25 @@ The full suites on the branch: `cargo test --release -p magpie-server -- --test-
 Input: `spans.ndjson` sha256 `db8ba8d008cf404e519ab76177a89387b61bbf88ce53feee7fa6e27a4345492d` (12,645,921,903 bytes); base `real-swe-smith/spans.ndjson` sha256 `c213dccdf46cc3a9292864462c94f4641149e32d8d9b2961e921104610dd5dc7`. Output: `truth.json` sha256 `13c504bf62058b4f8b0c2778c38523cbe3b19ca030cca3be3fb72c0cd7fad130`, `q4-ref.ndjson` sha256 `05ec02c635d286da04bb936747ecdf9c2e985af6e45342fcf7e4412021645dfe`. They are not in git (`data/` is not): copy them into `data/real-swe-smith-full-history/`.
 
 **Limits.** One Mac. The Python method finds the needle words by search, not by the store's tokenizer; it agrees with the tokenizer rule for these words (no needle word touched a letter, digit or mark in any of the five files: 0 of 77,313 hits on the full-history file). The truth is right for this file only: another full-history file needs its own run.
+
+## F125. Why a commit gets slower as the store grows (ANU-89): the merge rule read the store folder once per segment, about 20 times per commit; first numbers on AWS, the proof at 300 M is OPEN
+
+**Status: PARTIAL, 2026-12-11.** The cause in the code is read and counted; the fix is built and tested (one read of the folder per call of the rule, commit `aebfa25f`). The AWS proof is NOT done: the `aws login` session expired at 05:18 UTC during load A, before its results were fetched and before load B (the fix) ran. The raw rows below: `results/anu89-aws-2026-12-11/a-early-rows.tsv`. **One c6gd.8xlarge in us-east-1, synthetic data (`magpie-scale`, spans of 1 KB, 8 indexing threads, the F106 settings), one run; times are of that machine.**
+
+**What the code does (Tantivy 0.27.0 source, `segment_updater.rs`).** Tantivy asks the merge rule in `consider_merge_options`, twice per call (the segments of no commit yet, then the committed ones), and calls it for each new segment (`schedule_add_segment`: 8 per span commit with 8 indexing threads; the indexing worker waits for it in `prepare_commit`), at each commit (`schedule_commit`, which the commit waits for), and at the end of each merge (`end_merge`). All of it runs on ONE thread, the segment updater. Our rule (`merge.rs` `compute_merge_candidates`) looked at the room on the disk with the bytes of each segment, and `segment_bytes` read the whole folder of the index for EACH segment. On the 1 B store of F106 that is about 800 segments in a folder of about 4,800 files. Counted on AWS: 40 calls of the span rule per harness commit, at every size.
+
+**The store commits twice per harness commit.** The writer also commits by itself when its count of bytes not committed reaches `max_queued_bytes` (256 MiB: the text plus 512 bytes per span and the preview texts), before the harness's 256 MB of raw text. So F106's 3,708 commits were about 7,400 store commits, and its "writes outside the commits" (53,000 to 21,600 spans/s) hold one store commit of each pair: the slowdown of the writes is the same cost, not another one.
+
+**Load A (main + the timers, code `95dee34eec75`), the rows read before the session expired** (one harness commit = two store commits; ms per harness commit):
+
+| spans written | span segments | merge rule calls | reads of the folder | span merge rule | of it, segment sizes | writer commit, all | harness commit |
+|---|---|---|---|---|---|---|---|
+| 27.0 M | 53 | 40 | 976 | 100.7 ms | 86.4 ms | 3,487.6 ms | 1,240.8 ms |
+| 53.9 M | 77 | 40 | 1,456 | 194.5 ms | 178.6 ms | 3,585.7 ms | 1,433.0 ms |
+| 80.9 M | 101 | 40 | 1,865 | 303.5 ms | 287.0 ms | 4,249.2 ms | 1,814.8 ms |
+
+The time of the rule triples while the segments double: the reads grow with the segments and each read with the files. The trace-number lookups during the writes grow too (229 to 364 ms per harness commit; `trace_nums`, one lookup per new trace in each traces segment, 22 to 27 segments). One row each: not a median.
+
+**The fix (`aebfa25f`).** `BytesOf` takes all the segments that a call needs and reads the folder once: the same byte counts (unit test `segment_bytes_sums_the_files_of_each_segment_in_one_read`), so the same merges start. `tests/commit_cost.rs` failed on the old code ("17 reads of the folder in 4 calls of the merge rule, with 8 span segments") and passes; 574 tests of `magpiedb` pass.
+
+**OPEN (not measured):** the rows of load A up to 300 M and its perf profiles at 20 M and 290 M (on the machine, not fetched); load B with the fix (same machine, same data); whether the commit time still grows after the fix, and which part then (candidates from the timers: the trace-number lookups, the reader reloads, which open every segment again in Tantivy 0.27, `reader/mod.rs` `open_segment_readers`); the commit cost in a server that commits every 0.5 s.

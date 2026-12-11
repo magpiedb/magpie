@@ -1,0 +1,10 @@
+# ANU-89 load A (code 95dee34eec75, main + the commit timers), c6gd.8xlarge, 300 M spans of 1 KB, 8 indexing threads.
+# The 'commit N' rows of the load's log (every 100 harness commits), read through Systems Manager before the AWS session
+# expired. Each value is the change since the commit before (ms; counts: commits, spRuleN, spReads, spSegs, trSegs).
+# Columns: spans written; engine commits since the harness commit before; harness commit ms; writer commit ms; summaries;
+# previews; sessions; traces prepare_commit; span prepare_commit; span commit; span reload; after; apply; trace-number
+# lookups; span merge rule calls; span merge rule ms; of it segment sizes ms; folder reads; traces merge rule ms; span segments; traces segments.
+spans	commits	harness	all	summ	prev	sess	trPrep	spPrep	spCommit	spReload	after	apply	nums	spRuleN	spRule	spSizes	spReads	trRule	spSegs	trSegs
+26976623	2	1240.8	3487.6	1094.4	246.7	105.4	455.3	936.1	12.2	9.1	583.6	1264.9	229.4	40	100.7	86.4	976	6.3	53	22
+53947208	2	1433.0	3585.7	1187.7	271.8	89.0	472.0	1013.7	22.3	15.0	466.0	1387.2	272.9	40	194.5	178.6	1456	6.5	77	23
+80930663	2	1814.8	4249.2	1245.2	304.1	136.0	522.8	1114.9	33.7	13.0	826.2	1373.4	363.7	40	303.5	287.0	1865	8.2	101	27
