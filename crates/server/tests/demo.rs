@@ -214,6 +214,30 @@ fn the_demo_does_not_write_into_a_store_with_real_traces() {
     assert_eq!(store.count(&magpiedb::Filter::default()).unwrap(), 1, "no sample was written");
 }
 
+/// The demo's own store after the user sent traces to it (its banner says how) or ran `doctor` on it: a second
+/// `demo` replaces the samples and keeps those traces, it does not refuse its own store.
+#[test]
+fn a_demo_store_with_own_traces_still_gets_the_samples() {
+    let home = tempfile::tempdir().unwrap();
+    let mut cmd = server();
+    cmd.arg("demo");
+    as_user(&mut cmd, home.path());
+    let run = Running(common::start(cmd));
+    let traces = post(run.0.http, "/v1/traces/find", r#"{"limit": 1000}"#)["count"].as_u64().unwrap();
+    let own = r#"{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"my-app"}}]},"scopeSpans":[{"spans":[{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"b7ad6b7169203331","name":"my own run","kind":1,"startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000001000000000"}]}]}]}"#;
+    let (code, body) = request(run.0.http, "POST", "/v1/traces", own);
+    assert_eq!(code, 200, "{body}");
+    run.stop(); // closes the store: the trace is committed
+
+    let mut cmd = server();
+    cmd.arg("demo");
+    as_user(&mut cmd, home.path());
+    let run = Running(common::start(cmd));
+    let again = post(run.0.http, "/v1/traces/find", r#"{"limit": 1000}"#)["count"].as_u64().unwrap();
+    assert_eq!(again, traces + 1, "the samples once, and the own trace");
+    run.stop();
+}
+
 /// Port 4318 in use (another server): the demo takes free ports and says so; the normal server does not.
 #[test]
 fn a_busy_port_does_not_stop_the_demo() {

@@ -23,7 +23,7 @@ A flag takes `--flag value` or `--flag=value`. A time is a whole number and a un
 | command | what it does |
 |---|---|
 | `magpie-server --dir <dir>` | Run the server. Instead of `--dir`: `--tenants-dir <dir>`, or `--s3 <url> --read-only --cache-dir <dir>`. |
-| `magpie-server demo` | Write made-up sample agent runs into a store of their own, then run the server on it and print the viewer address first. Takes the flags of the server; not `--tenants-dir`, `--s3` or `--no-ui`. A second run replaces the samples. A `--dir` with real traces is refused, and nothing is written. Ports in use: free ports. Not in 0.1.0. |
+| `magpie-server demo` | Write made-up sample agent runs into a store of their own, then run the server on it and print the viewer address first. Takes the flags of the server; not `--tenants-dir`, `--s3` or `--no-ui`. A second run replaces the samples. A `--dir` with real traces and no samples is refused, and nothing is written. Ports in use: free ports. Not in 0.1.0. |
 | `magpie-server keygen [--tenant default] --rights read\|write\|read,write [--expires 2027-01-31]` | Make an API key. `--expires`: an end date (a date or an RFC 3339 time); Not in 0.1.0, it comes with the next release. The line for the key file goes to stdout, the key to stderr, only this once. See [API keys](/reference/tenants-and-keys#api-keys). |
 | `magpie-server import ...` | Load old traces from files into a store. Flags: [Import](/reference/import). |
 | `magpie-server doctor [--url http://127.0.0.1:4318] [--json]` | Check a running server: it answers, the API key, the version, and one test span sent and found again. Flags: [doctor](/reference/doctor-setup). |

@@ -71,6 +71,11 @@ pub fn demo_store() -> Option<PathBuf> {
 /// The environment of every sample span: how `prepare` tells samples from real traces.
 const DEMO_ENV: &str = "demo";
 
+/// The trace id of sample run `num` (from 1): the same in every version, so `prepare` knows a demo store.
+fn sample_trace(num: usize) -> String {
+    format!("5a3ede30{num:024x}")
+}
+
 /// What `write` wrote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Written {
@@ -107,17 +112,20 @@ pub fn prepare(dir: &Path, opts: magpiedb::Options, now: i64) -> Result<Written,
             format!("demo: cannot open the store {}: {e}", dir.display())
         }
     })?;
-    // A store with real traces (`--dir` of a real store): the made-up runs would mix with them, and with their sums
-    // of cost and tokens. Every sample has the environment `demo`.
+    // A store with real traces that never had the samples (`--dir` of a real store): the made-up runs would mix with
+    // them, and with their sums of cost and tokens. Every sample has the environment `demo`. A store that has the
+    // samples already is a demo store: traces the user sent to it (its banner says how) or the test span of
+    // `doctor` stay, and the samples are replaced.
     let real = magpiedb::Filter { not: Some(Box::new(magpiedb::Filter { environment: Some(DEMO_ENV.into()), ..Default::default() })), ..Default::default() };
-    let real = match store.count(&real) {
+    let sample = magpiedb::Filter { trace_id: Some(sample_trace(1)), ..Default::default() };
+    let (real, demo) = match store.count(&real).and_then(|r| Ok((r, store.count(&sample)?))) {
         Ok(n) => n,
         Err(e) => {
             let _ = store.close();
             return Err(format!("demo: cannot read the store {}: {e}", dir.display()));
         }
     };
-    if real > 0 {
+    if real > 0 && demo == 0 {
         let _ = store.close();
         let (s, are) = if real == 1 { ("", "is") } else { ("s", "are") };
         return Err(format!(
@@ -260,7 +268,7 @@ impl Gen {
         let num = self.runs.len() + 1;
         let jitter = self.rng.int(0, 50_000);
         Run {
-            trace: format!("5a3ede30{num:024x}"),
+            trace: sample_trace(num),
             num,
             spans: Vec::new(),
             service,

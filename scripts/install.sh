@@ -34,20 +34,36 @@ main() {
     Darwin) os=macos ;;
     Linux)
       os=linux
-      # The Linux build needs glibc 2.17 or newer. getconf is part of glibc and names its version; on Alpine and other
-      # musl systems it does not know GNU_LIBC_VERSION. (A file /lib/ld-musl-* is no proof: a glibc system can have
-      # musl installed too.)
-      glibc=$(getconf GNU_LIBC_VERSION 2> /dev/null) || glibc=
-      case $glibc in
-        'glibc '[0-9]*) ;;
-        *) die "this Linux has no glibc (Alpine or another musl system?): the release needs glibc 2.17 or newer. Use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/quickstart" ;;
+      # The Linux build needs glibc 2.17 or newer. Its version: getconf (part of glibc; on musl it does not know
+      # GNU_LIBC_VERSION), else the first line of `ldd --version` (glibc: "ldd (GNU libc) 2.39"; musl: "musl libc").
+      # A slim glibc image can have neither: then the script cannot tell, says so and goes on. (A file
+      # /lib/ld-musl-* alone is no proof: a glibc system can have musl installed too.)
+      libc=$(getconf GNU_LIBC_VERSION 2> /dev/null) || libc=
+      v=
+      case $libc in
+        'glibc '[0-9]*) v=${libc#glibc } ;;
+        *)
+          l=$(ldd --version 2>&1) || true
+          case $l in
+            *musl*) die "this Linux has no glibc (Alpine or another musl system?): the release needs glibc 2.17 or newer. Use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/quickstart" ;;
+            *GLIBC* | *'GNU libc'* | *'GNU C Library'*) v=$(printf '%s\n' "$l" | awk 'NR == 1 { print $NF }') ;;
+            *)
+              for f in /lib/ld-musl-*; do
+                [ -e "$f" ] && die "this Linux has no glibc (Alpine or another musl system?): the release needs glibc 2.17 or newer. Use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/quickstart"
+              done
+              say "cannot tell the C library of this Linux (no getconf, no ldd): the release needs glibc 2.17 or newer"
+              ;;
+          esac
+          ;;
       esac
-      v=${glibc#glibc }
-      major=${v%%.*}
-      minor=${v#*.}
-      minor=${minor%%[!0-9]*}
-      if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "${minor:-0}" -lt 17 ]; }; then
-        die "glibc $v is older than 2.17: the release cannot run on this Linux. Use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/quickstart"
+      if [ -n "$v" ]; then
+        major=${v%%.*}
+        minor=${v#*.}
+        minor=${minor%%[!0-9]*}
+        case $major in '' | *[!0-9]*) die "cannot read the glibc version '$v': give a Linux with glibc 2.17 or newer, or use Docker" ;; esac
+        if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "${minor:-0}" -lt 17 ]; }; then
+          die "glibc $v is older than 2.17: the release cannot run on this Linux. Use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/quickstart"
+        fi
       fi
       ;;
     *) die "no release for $os: use Docker (ghcr.io/magpiedb/magpie-server) or build from source: https://docs.magpiedb.com/quickstart" ;;
@@ -98,19 +114,43 @@ main() {
   mv -f "$dest/.magpie-server.new" "$dest/magpie-server"
   say "installed $("$dest/magpie-server" --version) in $dest"
 
-  case ":${PATH:-}:" in
-    *":$dest:"*) cmd=magpie-server ;;
-    *)
-      cmd=$dest/magpie-server
-      say "$dest is not on your PATH. Add it (in ~/.zshrc or ~/.bashrc to keep it):"
-      printf '\n  export PATH="%s:$PATH"\n\n' "$dest" >&2
-      ;;
+  # Is the install folder on the PATH, and is its magpie-server the one the shell runs? Folders are compared by
+  # their real paths: a `/` at the end, a symbolic link or a relative name is the same folder.
+  real() { (cd "$1" 2> /dev/null && pwd -P); }
+  here=$(real "$dest")
+  # The folder as the user wrote it, made absolute (the lines below are for the user; macOS's /tmp is a link).
+  case $dest in
+    /*) shown=${dest%/} ;;
+    *) shown=$(pwd)/${dest%/} ;;
   esac
+  on_path=no
+  set -f
+  old_ifs=$IFS
+  IFS=:
+  for d in ${PATH:-}; do
+    if [ -n "$d" ] && [ "$(real "$d")" = "$here" ]; then
+      on_path=yes
+      break
+    fi
+  done
+  IFS=$old_ifs
+  set +f
+  if [ $on_path = yes ]; then
+    cmd=magpie-server
+  else
+    cmd=$shown/magpie-server
+    say "$shown is not on your PATH. Add it (in ~/.zshrc or ~/.bashrc to keep it):"
+    printf '\n  export PATH="%s:$PATH"\n\n' "$shown" >&2
+  fi
   # Another magpie-server before this one on the PATH (an older install): the shell runs that one.
   first=$(command -v magpie-server 2> /dev/null) || first=
-  if [ -n "$first" ] && [ "$first" != "$dest/magpie-server" ]; then
-    say "$first comes first on your PATH ($("$first" --version 2> /dev/null || echo 'its version is not known')): \`magpie-server\` runs that one. Remove it, or put $dest before it on your PATH."
-    cmd=$dest/magpie-server
+  case $first in
+    */*) first_dir=$(real "${first%/*}") ;;
+    *) first_dir= ;;
+  esac
+  if [ -n "$first" ] && [ "$first_dir" != "$here" ]; then
+    say "$first comes first on your PATH ($("$first" --version 2> /dev/null || echo 'its version is not known')): \`magpie-server\` runs that one. Remove it, or put $shown before it on your PATH."
+    cmd=$shown/magpie-server
   fi
   if "$dest/magpie-server" demo --help > /dev/null 2>&1; then
     say "next: $cmd demo     (sample agent runs, then open the viewer address it prints)"

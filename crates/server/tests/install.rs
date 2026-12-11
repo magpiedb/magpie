@@ -168,8 +168,8 @@ fn an_older_program_first_on_the_path_is_named() {
     assert!(err.contains(&format!("next: {}/magpie-server demo", dest.display())), "{err}");
 }
 
-/// Linux: the release needs glibc 2.17 or newer. A glibc Linux that also has musl installs; a Linux with no glibc
-/// (Alpine) or an older glibc is refused before the download. `uname` and `getconf` are fakes on the PATH.
+/// Linux: the release needs glibc 2.17 or newer. A glibc Linux (which can have musl installed too) installs; an
+/// older glibc is refused before the download. `uname` and `getconf` are fakes on the PATH.
 #[test]
 fn linux_is_judged_by_its_glibc() {
     let root = tempfile::tempdir().unwrap();
@@ -179,7 +179,7 @@ fn linux_is_judged_by_its_glibc() {
         ("[ \"$1\" = GNU_LIBC_VERSION ] && echo 'glibc 2.35' || exit 1", true, "installed magpie-server 9.9.9"),
         ("[ \"$1\" = GNU_LIBC_VERSION ] && echo 'glibc 2.17' || exit 1", true, "installed magpie-server 9.9.9"),
         ("[ \"$1\" = GNU_LIBC_VERSION ] && echo 'glibc 2.12' || exit 1", false, "glibc 2.12 is older than 2.17"),
-        ("echo 'getconf: GNU_LIBC_VERSION: unknown variable' >&2; exit 1", false, "no glibc"),
+        // musl (getconf does not know GNU_LIBC_VERSION, ldd says musl): `linux_with_no_getconf_asks_ldd`.
     ] {
         let case = tempfile::tempdir_in(root.path()).unwrap();
         let bin = fakes(case.path(), &[("uname", uname), ("getconf", getconf)]);
@@ -191,5 +191,65 @@ fn linux_is_judged_by_its_glibc() {
         if ok {
             assert!(err.contains("magpie-server-9.9.9-linux-x64.tar.gz"), "{err}");
         }
+    }
+}
+
+/// Linux with no `getconf` (a slim glibc image such as Wolfi): `ldd --version` names the C library; with neither
+/// tool the script cannot tell, says so and installs (as before the glibc check). musl's `ldd` is refused.
+#[test]
+fn linux_with_no_getconf_asks_ldd() {
+    let root = tempfile::tempdir().unwrap();
+    release(root.path(), "9.9.9", true, false);
+    let uname = "case \"$1\" in -s) echo Linux ;; -m) echo aarch64 ;; esac";
+    // getconf of macOS (and of musl) does not know GNU_LIBC_VERSION: as if there were none for glibc.
+    let no_getconf = "exit 1";
+    for (ldd, ok, want) in [
+        (Some("echo 'ldd (GNU libc) 2.44'"), true, "installed magpie-server 9.9.9"),
+        (Some("echo 'ldd (Ubuntu GLIBC 2.39-0ubuntu8) 2.39'"), true, "installed magpie-server 9.9.9"),
+        (Some("echo 'ldd (GNU libc) 2.12'"), false, "glibc 2.12 is older than 2.17"),
+        (Some("echo 'musl libc (aarch64)' >&2; echo 'Version 1.2.5' >&2; exit 1"), false, "no glibc"),
+        (None, true, "cannot tell the C library"),
+    ] {
+        let case = tempfile::tempdir_in(root.path()).unwrap();
+        let mut progs = vec![("uname", uname), ("getconf", no_getconf)];
+        if let Some(l) = ldd {
+            progs.push(("ldd", l));
+        }
+        let bin = fakes(case.path(), &progs);
+        let dest = case.path().join("bin");
+        // Not /usr/bin: a Linux test machine has its own ldd there. sh, tar, curl and the checksum tool are linked in.
+        let tools = case.path().join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        for t in ["sh", "tar", "curl", "shasum", "sha256sum", "awk", "mktemp", "rm", "mkdir", "cp", "chmod", "mv", "cat", "head", "dirname", "basename", "gzip"] {
+            if let Some(p) = ["/usr/bin", "/bin"].iter().map(|d| Path::new(d).join(t)).find(|p| p.exists()) {
+                std::os::unix::fs::symlink(&p, tools.join(t)).unwrap();
+            }
+        }
+        let (code, err) = install(root.path(), &dest, "9.9.9", &format!("{}:{}", bin.display(), tools.display()));
+        assert_eq!(code, Some(if ok { 0 } else { 1 }), "{ldd:?}: {err}");
+        assert!(err.contains(want), "{ldd:?}: {err}");
+        assert_eq!(dest.join("magpie-server").exists(), ok, "{ldd:?}: {err}");
+    }
+}
+
+/// The folder of the new program on the PATH written another way (a `/` at its end, a symbolic link to it): it is
+/// the same program, not "another one first on your PATH".
+#[test]
+fn the_same_folder_written_another_way_is_not_another_program() {
+    let root = tempfile::tempdir().unwrap();
+    release(root.path(), "9.9.9", true, false);
+    let dest = root.path().join("bin");
+    std::fs::create_dir_all(&dest).unwrap();
+    let link = root.path().join("bin-link");
+    std::os::unix::fs::symlink(&dest, &link).unwrap();
+    for (inst, path) in [
+        (format!("{}/", dest.display()), format!("{}/:/usr/bin:/bin", dest.display())),
+        (dest.display().to_string(), format!("{}:/usr/bin:/bin", link.display())),
+        (link.display().to_string(), format!("{}:/usr/bin:/bin", dest.display())),
+    ] {
+        let (code, err) = install(root.path(), Path::new(&inst), "9.9.9", &path);
+        assert_eq!(code, Some(0), "{inst} {path}: {err}");
+        assert!(!err.contains("comes first on your PATH") && !err.contains("export PATH"), "{inst} {path}: {err}");
+        assert!(err.contains("next: magpie-server demo"), "{inst} {path}: {err}");
     }
 }
