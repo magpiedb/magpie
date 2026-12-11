@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ANU-72 gate 5, step 3 (P5-NEW-1 to P5-NEW-8: the cells of a `contains` or `prefix` of several pieces, `pfast.rs`;
+"""ANU-72 gate 5, step 3 (D449 to D456: the cells of a `contains` or `prefix` of several pieces, `pfast.rs`;
 the matcher in steps, `expand.rs`; D of a long phrase inside the time range of its level and its work that starts
 again; an owner field over the word limit matched for B alone). Plants one bug at a time, runs the tests that the
 bug names, puts the files back. A bug is one or more edits: each replaces `code` with `planted` in `file`. The
@@ -61,18 +61,18 @@ BUGS = [
     ("M4", "the candidates of the second step on are not looked at (one step only)", ALL, [
         (E, "        if last == u32::MAX {\n            return Ok(true);\n        }\n        from = last + 1;", "        if last == u32::MAX || from > 0 {\n            return Ok(true);\n        }\n        from = last + 1;")]),
     # --- D of a long phrase (fast.rs)
-    ("D1", "D tests the candidates outside the time range of the level too (the rule of P5-NEW-7 off)", ["fast"], [
+    ("D1", "D tests the candidates outside the time range of the level too (the rule of D455 off)", ["fast"], [
         (F, " && inside(*d) && r.values_for_doc(*d).next().is_some()", " && r.values_for_doc(*d).next().is_some()")]),
     ("D2", "the time range of D takes its end in (`v <= to`)", ["fast"], [
         (F, "let inside = |d: DocId| self.range == (None, None) || cols.time.first(d).is_some_and(|v| from.is_none_or(|a| v >= a) && to.is_none_or(|b| v < b));", "let inside = |d: DocId| self.range == (None, None) || cols.time.first(d).is_some_and(|v| from.is_none_or(|a| v >= a) && to.is_none_or(|b| v <= b));")]),
-    ("D3", "the work of D never starts again (the rule of P5-NEW-6 off)", ["fast"], [
+    ("D3", "the work of D never starts again (the rule of D454 off)", ["fast"], [
         (F, "            if w.meter.lease.bytes - w.cursor_bytes() > WORK_KEEP && (w.key != id || w.hour != hour) {", "            if false && w.meter.lease.bytes - w.cursor_bytes() > WORK_KEEP && (w.key != id || w.hour != hour) {")]),
     ("D5", "a cursor of D that starts again from its kept copy stays where it was (no rewind: the owners before it are not found)", ["fast"], [
         (PR, "        self.list = opening(|| start.clone());\n        true", "        let _ = start;\n        true")]),
     ("D4", "the range of the level is applied to the cell of A too (a span outside it is lost for B)", ["fast"], [
         (F, "            cell.docs.insert(d);\n            if !pieces || !p.index.has_value(d) {", "            if self.range != (None, None) && d % 2 == 0 {\n                return true;\n            }\n            cell.docs.insert(d);\n            if !pieces || !p.index.has_value(d) {")]),
     # --- an owner field over the limit (pfast.rs)
-    ("L1", "an owner field over the limit gives no matches for B (the rule of P5-NEW-8 off: the scan)", ["limit"], [
+    ("L1", "an owner field over the limit gives no matches for B (the rule of D456 off: the scan)", ["limit"], [
         (P, "            if !push || !budget.room(&mut lease, &mut beyond, p.groups) {", "            if true || !budget.room(&mut lease, &mut beyond, p.groups) {")]),
     ("L2", "an owner field over the limit is a legal cell with its matches (its own error is lost)", ["limit"], [
         (P, "            return Ok(Cell { verdict: Verdict::Refused(m), docs: None, full, _lease: lease });", "            let _ = m;\n            return Ok(Cell { verdict: Verdict::Legal, docs: Some(docs), full, _lease: lease });")]),

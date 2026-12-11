@@ -832,7 +832,7 @@ fn the_places_of_a_word_in_an_owner_are_reserved() -> Result<()> {
     close(stores, dirs)
 }
 
-/// D tests only the spans inside the time range of the filter level (P5-NEW-7): five spans of a trace have the
+/// D tests only the spans inside the time range of the filter level (D455): five spans of a trace have the
 /// phrase over the seam of their pointer piece and their own piece, and the filter asks for the time of one. The
 /// answer is the control's and the scan's, and D tested ONE span for the count and one for the list (without the
 /// rule: five each). With no range D tests all five. A and B are not narrowed: a phrase inside the owner's piece
@@ -865,7 +865,7 @@ fn d_tests_only_the_spans_in_the_time_range() -> Result<()> {
     close(stores, dirs)
 }
 
-/// The work of D starts again past what it keeps (P5-NEW-6): 60 traces, in each an owner of 3,000 pieces (the ends
+/// The work of D starts again past what it keeps (D454): 60 traces, in each an owner of 3,000 pieces (the ends
 /// of its pieces are 24 KiB in the work) and a span with the phrase over the seam of its pointer piece and its own
 /// piece. All of them in the work at once are 1.4 MiB and more; with the rule the work holds at most 1 MiB and what
 /// one trace adds when the search ends, it started again, and the answer is the control's and the scan's.
@@ -906,7 +906,7 @@ fn the_work_of_d_starts_again_past_what_it_keeps() -> Result<()> {
     close(stores, dirs)
 }
 
-/// D reads the owners of a later candidate that lie BEFORE its cursors (P5-NEW-9): the owner of trace `b` is the
+/// D reads the owners of a later candidate that lie BEFORE its cursors (D457): the owner of trace `b` is the
 /// first document of its segment and the owner of trace `a` the second; the span of `a` is tested first (its owner
 /// moves the cursors of every word of the phrase to the second document), then the span of `b`, whose owner is
 /// before them: each cursor starts again from its kept copy. Both spans are answers (a cursor that stayed where it

@@ -107,8 +107,8 @@ pub const FAST_NAMES: [&str; FAST_COUNT] = [
     "fields of a candidate skipped by the bits of the word start (gate 4c, D300)",
     "kept columns of trace ids made (gate 4c, D302)",
     "kept columns of trace ids found (no open, gate 4c, D302)",
-    "times the work of D started again past what it keeps (P5-NEW-6)",
-    "cursors of D started again from their kept copy (no open, P5-NEW-9)",
+    "times the work of D started again past what it keeps (D454)",
+    "cursors of D started again from their kept copy (no open, D457)",
 ];
 /// The number of counts.
 pub const FAST_COUNT: usize = 39;
@@ -1364,7 +1364,7 @@ impl FastWeight {
         cands.sort_unstable();
         cands.dedup();
         // A span outside the time range of the level is no answer of the level (every span has a start): it is no
-        // candidate (P5-NEW-7: on real agent runs D tested 1,470 spans of a phrase for 8 in the hour asked for).
+        // candidate (D455: on real agent runs D tested 1,470 spans of a phrase for 8 in the hour asked for).
         let Some(cols) = self.cols(seg)? else { return Ok(None) };
         let (from, to) = self.range;
         let inside = |d: DocId| self.range == (None, None) || cols.time.first(d).is_some_and(|v| from.is_none_or(|a| v >= a) && to.is_none_or(|b| v < b));
@@ -1443,7 +1443,7 @@ impl FastWeight {
             let hour = cols.time.first(d).unwrap_or_default().div_euclid(HOUR_MS);
             // What the work keeps is for one trace hour (its owners, their places), and the candidates of one trace
             // lie together: past `WORK_KEEP`, at the first candidate of another trace hour, it starts again and its
-            // bytes go back (P5-NEW-6: on real agent runs with a candidate in each of many traces the works of the
+            // bytes go back (D454: on real agent runs with a candidate in each of many traces the works of the
             // workers of one count used up the search budget of the call, and the scan answered). Never inside one
             // trace hour: its candidates need the same owners (a trace of thousands of spans made them again for each).
             // The cursors stay (one for each segment, field and word: the query bounds them, not the traces).
@@ -1760,7 +1760,7 @@ impl FastWeight {
                 Some(None) => false,
                 Some(Some(l)) => l.doc() > doc,
             };
-            // Gate 4's D (free work) starts an open cursor again from its kept copy (P5-NEW-9): the owners of the next
+            // Gate 4's D (free work) starts an open cursor again from its kept copy (D457): the owners of the next
             // trace are before the cursor, and a new open for each trace and word read the list's blocks again (on
             // real agent runs 47% of the samples of D). The direct path opens again, paid as before.
             let rewound = reopen && !w.meter.tank.metered() && w.cursors.get_mut(&ckey).and_then(Option::as_mut).is_some_and(Cursor::rewind);
@@ -1857,7 +1857,7 @@ fn table(cap: usize, entry: usize) -> usize {
 /// What a cursor of a word list holds (Tantivy's blocks of documents, frequencies and positions): an estimate,
 /// counted the same way in the reservation and in what is allocated.
 pub(crate) const CURSOR_BYTES: usize = 4096;
-/// The most that the work of D keeps reserved from one candidate to the next (gate 4's D; P5-NEW-6).
+/// The most that the work of D keeps reserved from one candidate to the next (gate 4's D; D454).
 const WORK_KEEP: usize = 1 << 20;
 
 /// How the work of D is counted: its lease (in the search budget of the call for gate 4's D, in its direct budget for

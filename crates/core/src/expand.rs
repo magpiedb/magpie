@@ -408,7 +408,7 @@ pub(crate) fn bitset_bytes(max: u32) -> usize {
 /// The words of the list `inv` that pattern `i` of `p` takes: their term infos, added to `out` (each reserved before
 /// it is kept). One counted and capped walk (D324). For the stitches of a field that the count found legal (C: all
 /// their words are words of its text, so never more than the limit), and for the own list of an owner field over
-/// the limit (B alone, P5-NEW-8: there the room of the call is the bound). Ok(false): no room.
+/// the limit (B alone, D456: there the room of the call is the bound). Ok(false): no room.
 pub(crate) fn takes(p: &Pattern, i: usize, inv: &InvertedIndexReader, budget: Budget<'_>, lease: &mut Lease, walks: &Walks, out: &mut Vec<TermInfo>) -> tantivy::Result<bool> {
     let steps = std::cell::Cell::new(0u64);
     let cap = cap(walks, inv.terms().num_terms());
@@ -496,7 +496,7 @@ fn next_bit(words: &[u64], from: DocId) -> Option<DocId> {
 /// each once). Deleted documents too. `found` returns false to stop. A group with no word: no match. Ok(false): no
 /// room (in the search budget of the call).
 ///
-/// Two steps (gate 5 step 3, P5-NEW-2). THE CANDIDATES: the documents that have a word of EVERY group, from the
+/// Two steps (gate 5 step 3, D450). THE CANDIDATES: the documents that have a word of EVERY group, from the
 /// document lists alone (no positions): one bit set, each group's documents ANDed into it, the group with the fewest
 /// entries first. THE PLACES: only for the candidates, at most `CHUNK` of them at a time: each word's list with
 /// positions is opened once for a step (never when its next document is past the step), walked by seeks to the

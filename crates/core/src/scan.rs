@@ -58,7 +58,7 @@ pub(crate) struct Scan {
     /// field, shared by the searches of both text fields.
     pub cells: Option<Arc<crate::pfast::Cells>>,
     /// The time range of the filter level that holds this text part (`from <= started_at < to`). The level asks for
-    /// it too, so a span outside it is no answer of the level: D tests only the candidates inside it (P5-NEW-7).
+    /// it too, so a span outside it is no answer of the level: D tests only the candidates inside it (D455).
     pub range: (Option<i64>, Option<i64>),
     /// The call (its search budget holds the kept words).
     pub ask: Arc<crate::fast::Ask>,

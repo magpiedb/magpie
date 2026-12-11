@@ -1,4 +1,4 @@
-//! Gate 5 steps 2 and 3 (D325, P5-NEW-1 to P5-NEW-5): the fast search of a `contains` or `prefix` of several pieces
+//! Gate 5 steps 2 and 3 (D325, D449 to D453): the fast search of a `contains` or `prefix` of several pieces
 //! of at most 9 positions, for the segments and text fields with a recipe.
 //!
 //! The rule of a match is Tantivy's phrase with a group of words at each requirement (`expand::matches`). The answer
@@ -204,7 +204,7 @@ impl Cells {
         // The count (D320, D321): the word limit on the whole text of the field, and the own words it keeps (D323).
         // A field over the limit (D320: the error of this field, where the query reaches it) is still an owner field
         // of B for the spans of other fields that point into it, and its limit is no error of theirs
-        // (`the_limit_is_the_targets_alone`): its own words are taken below with no limit, for B alone (P5-NEW-8).
+        // (`the_limit_is_the_targets_alone`): its own words are taken below with no limit, for B alone (D456).
         let (plan, refused) = match crate::expand::walk(p, &inv, &winv, Some(budget), c.walks) {
             Err(tantivy::TantivyError::InvalidArgument(m)) if m.starts_with(TANTIVY_LIMIT) => (None, Some(m)),
             Err(e) => return Err(e),

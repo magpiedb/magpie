@@ -239,7 +239,7 @@ fn the_walk_is_bounded_by_the_letters_of_its_lists() -> Result<()> {
 }
 
 /// The matcher works on fewer candidates at a time when the places of a step do not fit its cap (gate 5 step 3,
-/// P5-NEW-2: `expand::PASS_BYTES`, 2 MiB): 600 spans hold `hq0` and `tail` 600 times each (the places of all of them
+/// D450: `expand::PASS_BYTES`, 2 MiB): 600 spans hold `hq0` and `tail` 600 times each (the places of all of them
 /// are 5.7 MiB), every seventh with the two next to each other; each span in a trace of its own (no text shared). The step is made again with half the candidates,
 /// Each span ends with `hq0 zaiu<i>`, a word of its own: the list of the last candidate of a step starts at that
 /// candidate and must be opened for the step.

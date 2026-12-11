@@ -397,7 +397,7 @@ impl Cursor {
         Ok(Some(Cursor { list, start: None, freqs }))
     }
 
-    /// Keeps a copy of the list as it is now, right after its open (P5-NEW-9: gate 4's D only; the caller reserves a
+    /// Keeps a copy of the list as it is now, right after its open (D457: gate 4's D only; the caller reserves a
     /// second `CURSOR_BYTES` for it first).
     pub(crate) fn keep_start(&mut self) {
         self.start = Some(opening(|| self.list.clone()));
