@@ -13,6 +13,8 @@ curl -s 127.0.0.1:9464/metrics | grep magpie_store_spans
 
 `--metrics-addr` serves `GET /metrics` alone, with no key, in the Prometheus text format. Give it an address that only Prometheus reaches.
 
+These numbers are about the server. To graph the agent runs themselves (cost, tokens, errors, traces), use the [Grafana data source](/guides/grafana).
+
 ## Who may read it
 
 | server | on the HTTP port (`4318`) | on `--metrics-addr` |

@@ -99,6 +99,7 @@
               "queries/overview",
               "queries/quick-queries",
               "guides/mcp",
+              "guides/grafana",
               "queries/text-search",
               "queries/filters",
               "queries/traces",

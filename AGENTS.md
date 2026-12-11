@@ -79,7 +79,7 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
-cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (about 1.5 min; 81 s on 2026-11-29)
+cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (81 s on 2026-11-29)
 cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
 bench/magpie/run.sh dev zstd9-b1048576   # exit 1 on a wrong answer
 bench/magpie/run.sh dev zstd9-b1048576 live
@@ -98,6 +98,7 @@ crates/server/      magpie-server (viewer/: the built web viewer, committed)
 crates/s3/          magpie-s3
 bindings/           Node, Python
 web/viewer/         the web viewer of magpie-server (React, Vite; pnpm)
+integrations/       Grafana data source
 bench/              benchmarks, data sets
 stress/             stress tests
 results/            raw result files. Never edit by hand.

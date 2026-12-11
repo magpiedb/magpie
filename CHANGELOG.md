@@ -35,6 +35,10 @@ One version line for every package of a release: the Rust crate `magpiedb`, the 
 
 - The MCP browser login (ANU-116): with `--auth keys --public-url https://magpie.example.com`, an AI agent (Claude Code, Codex, Cursor, VS Code) connects to `/mcp` by its URL alone, with no key in its config. The `401` of `/mcp` points to the OAuth metadata (RFC 9728); the agent registers itself, opens a Magpie consent page in the browser, and a person approves it once with a read API key or a one-time login code (`magpie-server mcp login-code`). The agent gets its own token: read-only, one tenant, only for `/mcp`, 1 hour, with a refresh token of 30 days that changes at each use. `magpie-server mcp logins` lists the logins and `mcp revoke` takes them back; removing the approving key from the key file ends its logins. The logins are kept as hashes in `mcp-logins.json` next to the key file (or `--logins-file`). With no keys, or keys and no `--public-url`, nothing changes.
 
+### Grafana data source (`integrations/grafana-datasource`)
+
+- A Grafana data source plugin, `magpiedb-magpie-datasource` (ANU-115): search spans (logs in Explore, each row links to its trace), a trace table with cost, tokens and errors, a trace in Grafana's waterfall, metrics over time split by model or an attribute (time series panels and alert rules), stats for stat panels, template variables, a code mode, and the dashboard "Agent traces". It runs queries in Grafana's backend, so the API key stays there. Grafana 12.3.0 or newer, `magpie-server` 0.1.0 or newer (the search words box needs the next release). Not signed yet: load it unsigned (`docs-site/guides/grafana.mdx`).
+
 ### Install script (`scripts/install.sh`)
 
 - The script is one function, called on its last line: a download cut in the middle runs nothing (ANU-95).

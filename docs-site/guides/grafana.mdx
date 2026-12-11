@@ -1,0 +1,104 @@
+---
+title: "See agent traces in Grafana"
+sidebarTitle: "Grafana"
+description: "The Magpie data source for Grafana: search spans, trace tables, the trace waterfall, cost and token graphs, stat panels and alert rules, with a ready dashboard."
+icon: "chart-line"
+---
+
+```sh
+cd integrations/grafana-datasource
+npm ci && npm run build && mage -v
+```
+
+That builds the Magpie data source for Grafana from the repo. It runs your queries on Grafana's server, so the API key stays there and alert rules work. It needs Grafana 12.3.0 or newer and `magpie-server` 0.1.0 or newer.
+
+<img src="/images/grafana/dashboard.png" alt="The dashboard Agent traces in Grafana: totals, cost per model, tokens, error rate, duration, slowest and failed traces" />
+
+## Install the plugin
+
+The plugin is not signed and not in the Grafana catalog yet. Copy `dist/` to Grafana's plugin folder as `magpiedb-magpie-datasource` and allow it:
+
+```ini grafana.ini
+[plugins]
+allow_loading_unsigned_plugins = magpiedb-magpie-datasource
+```
+
+With Docker, mount the folder and set the variable instead. Restart Grafana after a change.
+
+```sh
+docker run -d -p 3000:3000 \
+  -e GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS=magpiedb-magpie-datasource \
+  -v "$PWD/dist:/var/lib/grafana/plugins/magpiedb-magpie-datasource:ro" \
+  grafana/grafana:13.4.0
+```
+
+## Connect it to magpie-server
+
+In Grafana: Connections, Data sources, Add data source, Magpie. Then "Save & test".
+
+| setting | what to put |
+|---|---|
+| URL | The HTTP port of `magpie-server` (`4318` by default, not the gRPC port `4317`). From Grafana in Docker, the host machine is `host.docker.internal`: start the server with `--allowed-host host.docker.internal` too. |
+| API key | With `--auth keys`: a key with the `read` right (`magpie-server keygen --rights read`). Grafana keeps it encrypted. |
+| Tenant | Only with `--tenants-dir --auth trusted-header`. With keys, leave it empty: the key decides the tenant. |
+| With CA certificate | For `https://` with a certificate of your own CA: paste the CA. |
+| Timeout | Seconds to wait for an answer (default 30). |
+
+"Save & test" says what is wrong: nothing listens at the address, a TLS error, a key that is refused or missing, a tenant problem, or a server that is not `magpie-server`. On success it names the server version and counts the traces in the store.
+
+To provision it, use `provisioning/datasources/magpie.yaml` of the plugin folder. It reads the URL from `MAGPIE_URL` and the key from `MAGPIE_API_KEY`.
+
+## Query types
+
+Each query has a type, a filter builder and Grafana's time range. The filters are service, model, environment, kind and errors only; "More filters" adds name, user, session, tag, text, attributes and root spans only. Search, Traces, Metrics and Stats have a code mode too: the JSON body of the [query API](/queries/overview), started from the builder's body.
+
+| type | use it for | example |
+|---|---|---|
+| Search | Spans that match, newest first, as logs in Explore or a table. Each row links to its trace. | kind `tool_call`, Errors only: the failed tool calls |
+| Traces | One row per trace: time, root name, service, models, duration, tokens, cost in USD, error. The trace ID opens the trace view. | service `checkout-api`, sort Slowest |
+| Trace | One trace as Grafana's waterfall, with the model, tokens, cost, input and output of each span as tags. | a trace ID |
+| Metrics | A number over time for time series panels and alert rules: spans, cost, tokens, failed spans, error rate, or a percentile of duration. Split by model, kind, name, user, session, tag, trace or an attribute; the spans with no value make a `(none)` series, left out when it is 0 everywhere. | Cost (USD), kind `model_generation`, split by Model |
+| Stats | Totals of the traces in the range, for stat panels: traces, failed traces, error rate, duration p50 and p95, tokens, cost. | no filter |
+
+The search words box takes the search syntax of the viewer (`refund model:gpt-4o is:error`). Not in 0.1.0, it comes with the next release: with 0.1.0 use the filters.
+
+<img src="/images/grafana/trace-view.png" alt="A Magpie trace in Grafana's trace view, a model call open with its tokens and cost" />
+
+## Make a variable
+
+Add a query variable with the Magpie data source and pick what to list: model, kind, name, user, session, tag, trace or an attribute such as `user.plan`. The values come most spans first.
+
+With "Include All option" on, set the custom all value to `*`. The plugin reads `*` as any value, so All also keeps the spans with no model.
+
+## Alert on it
+
+An alert rule takes a Metrics query. A new rule starts with one: metric Failed spans, then a Reduce expression and a Threshold (above 0). For failed runs, set the Reduce to Sum. The rule runs on Grafana's server with the data source's key.
+
+## Use the ready dashboard
+
+The plugin includes the dashboard "Agent traces": totals, cost per model per hour, tokens, error rate, p95 duration of runs, runs and failed spans, the slowest and the failed traces with trace links, and a search panel. Import it from the data source's Dashboards tab, or provision it with `provisioning/dashboards/magpie.yaml`. Its variables pick the data source, a service, an environment, models and search words.
+
+<img src="/images/grafana/explore-search.png" alt="Failed spans found by Search in Grafana Explore, shown as logs" />
+
+## Limits
+
+| limit | value |
+|---|---|
+| Rows of Search and Traces | at most 1000 (default 100 and 50) |
+| Traces sorted Slowest | traces above the p95 duration of the range, at most 1000 read |
+| Spans in the trace view | 5000 with text and attributes; above that, spans without them, at most 50,000 |
+| Buckets of a Metrics query | at most 11,000 in the range |
+| Series of a split | 10 by default, at most 100 |
+| Split or variable by service or environment | not possible yet |
+| Search words in Stats | not possible: the stats route takes none |
+
+A Traces query sends 2 more requests than the number of models in its traces: it adds the service and the models of each trace.
+
+<Columns cols={2}>
+  <Card title="Query API" icon="magnifying-glass" href="/queries/overview">
+    The routes the plugin calls, and the JSON of code mode.
+  </Card>
+  <Card title="Secure the server" icon="key" href="/operations/keys-tls">
+    API keys and TLS before Grafana connects.
+  </Card>
+</Columns>
