@@ -135,7 +135,8 @@ pub(crate) type BytesOf = Arc<dyn Fn(&[&SegmentMeta]) -> HashMap<SegmentId, u64>
 ///
 /// It read the folder once per segment (ANU-89). Tantivy asks the rule about twenty times per commit (for each new
 /// segment, at the commit, at the end of each merge), and on the 1 B load (F106) the folder held about 4,800 files
-/// of 800 segments: each commit read some 8,000 x 4,800 names, on the one thread that also commits.
+/// of 800 segments: each commit read an estimated 8,000 x 4,800 names, on the one thread that also commits (F125:
+/// estimated from its 101-segment row and the counts of F106, not measured at 1 B).
 pub(crate) fn segment_bytes(dir: std::path::PathBuf, reads: usize) -> BytesOf {
     Arc::new(move |metas: &[&SegmentMeta]| {
         let mut out: HashMap<SegmentId, u64> = metas.iter().map(|m| (m.id(), 0)).collect();

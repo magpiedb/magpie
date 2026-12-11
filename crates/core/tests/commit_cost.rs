@@ -13,7 +13,8 @@ fn dir(tag: &str) -> std::path::PathBuf {
 /// The merge rule of the span index looks at the room on the disk for a merge, with the bytes of the segments
 /// (merge.rs `BytesOf`). It read the folder of the index once for EACH segment, in each of its calls, and Tantivy
 /// calls it about twenty times per commit (once per new segment, once per commit, once per merge that ends). On the
-/// 1 B load (F106) the folder held about 4,800 files and 800 segments: some 8,000 reads of 4,800 names per commit.
+/// 1 B load (F106) the folder held about 4,800 files and 800 segments: an estimated 8,000 reads of 4,800 names per
+/// commit (F125: estimated from its 101-segment row and the counts of F106, not measured at 1 B).
 /// A call must read the folder at most once, however many segments the index has.
 #[test]
 fn a_call_of_the_merge_rule_reads_the_folder_at_most_once() -> Result<()> {
