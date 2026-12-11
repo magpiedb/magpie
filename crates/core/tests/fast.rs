@@ -902,6 +902,6 @@ fn the_work_of_d_starts_again_past_what_it_keeps() -> Result<()> {
         seen
     });
     let work: Vec<_> = parts.iter().filter(|p| p.0 == "work of D").collect();
-    assert!(!work.is_empty() && work.iter().all(|p| p.1 >= p.2 && p.1 <= (1 << 20) + (64 << 10)), "the work of D holds at most what it keeps and one trace more: {parts:?}");
+    assert!(!work.is_empty() && work.iter().all(|p| p.1 >= p.2 && p.1 <= (1 << 20) + (64 << 10) + (200 << 10)), "the work of D holds at most what it keeps, one trace more and its cursors (20 words, 8 KiB each): {parts:?}");
     close(stores, dirs)
 }

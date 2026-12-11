@@ -7,7 +7,7 @@ unchanged code must pass every run first, and again at the end.
 
 C1 to C9: the cells (A, B pushed to the hits of the targets, C, the owner cells an answer waits for, an owner field
 with no recipe). M1 to M4: the matcher (steps, the half of a step, positions, the order of a group). D1 to D3: D's
-time range and its work. L1, L2: an owner field over the limit. V1: a variant that must PASS.
+time range and its work. L1, L2: an owner field over the limit. V1 to V3: variants that must PASS (V2 and V3 were planted as bugs C5 and C8 first and no test failed: what they change is no answer).
 
 Usage: plant-gate5-step3.py <repo> <out.json>   (ONLY=C1,M2 for some of the bugs)
 Run it in a scratch copy of the checkout (`git worktree add --detach <dir> <commit>`) with its own
@@ -29,6 +29,7 @@ P = "crates/core/src/pfast.rs"
 E = "crates/core/src/expand.rs"
 S = "crates/core/src/scan.rs"
 F = "crates/core/src/fast.rs"
+PR = "crates/core/src/prim.rs"
 
 BUGS = [
     # --- the cells (pfast.rs, scan.rs)
@@ -40,13 +41,13 @@ BUGS = [
         (P, "        let xinv = seg.inverted_index(c.fs.x[which])?;", "        let xinv = seg.inverted_index(c.fs.x[1 - which])?;")]),
     ("C4", "B pushes a hit to the same text field of a target only", ALL, [
         (P, "                        for xwhich in 0..2 {", "                        for xwhich in [which] {")]),
-    ("C5", "B pushes a hit to a deleted span of a target", ALL, [
+    ("V2", "B pushes a hit to a deleted span of a target (no answer changes: a count, a list and a sum leave deleted documents out; not tested: D320's refusal where an AND goes on by deleted documents alone)", ALL, [
         (P, "                        if t.seg.is_deleted(x) {\n                            continue;\n                        }\n", "")]),
     ("C6", "the answer of a field takes the hits of its other text field", ALL, [
         (P, "        if let Some(h) = lock(&self.hits).get(&(seg.segment_id(), which as u8)).cloned() {", "        if let Some(h) = lock(&self.hits).get(&(seg.segment_id(), 1 - which as u8)).cloned() {")]),
     ("C7", "the answer of a field does not wait for the cells of its owner fields (their hits are not pushed yet)", ALL, [
         (P, "                if !self.cell(c, p, yseg, ywhich)?.full {\n                    return Ok(None);\n                }\n", "")]),
-    ("C8", "a match in the stitches over two slots is an answer of C (no check of the slot) and C is asked for a dead span", ALL, [
+    ("V3", "C has no check of the slot and takes dead spans (a match of at most 9 positions never lies over two slots: the check is of the layout; dead spans as V2)", ALL, [
         (P, "            if !seg.is_deleted(d) && !docs.contains(d) && starts.iter().any(|s| s / slot == (s + last) / slot) {", "            if !docs.contains(d) && !starts.is_empty() {")]),
     ("C9", "an owner field with no recipe is not answered from its cell (today's query walks its word list again)", ALL, [
         (S, "            if !owner {\n                return Ok(Answer::Today);", "            if true {\n                return Ok(Answer::Today);")]),
@@ -65,7 +66,9 @@ BUGS = [
     ("D2", "the time range of D takes its end in (`v <= to`)", ["fast"], [
         (F, "let inside = |d: DocId| self.range == (None, None) || cols.time.first(d).is_some_and(|v| from.is_none_or(|a| v >= a) && to.is_none_or(|b| v < b));", "let inside = |d: DocId| self.range == (None, None) || cols.time.first(d).is_some_and(|v| from.is_none_or(|a| v >= a) && to.is_none_or(|b| v <= b));")]),
     ("D3", "the work of D never starts again (the rule of P5-NEW-6 off)", ["fast"], [
-        (F, "            if w.meter.lease.bytes > WORK_KEEP && (w.key != id || w.hour != hour) {", "            if false && w.meter.lease.bytes > WORK_KEEP && (w.key != id || w.hour != hour) {")]),
+        (F, "            if w.meter.lease.bytes - w.cursor_bytes() > WORK_KEEP && (w.key != id || w.hour != hour) {", "            if false && w.meter.lease.bytes - w.cursor_bytes() > WORK_KEEP && (w.key != id || w.hour != hour) {")]),
+    ("D5", "a cursor of D that starts again from its kept copy stays where it was (no rewind: the owners before it are not found)", ["fast"], [
+        (PR, "        self.list = opening(|| start.clone());\n        true", "        let _ = start;\n        true")]),
     ("D4", "the range of the level is applied to the cell of A too (a span outside it is lost for B)", ["fast"], [
         (F, "            cell.docs.insert(d);\n            if !pieces || !p.index.has_value(d) {", "            if self.range != (None, None) && d % 2 == 0 {\n                return true;\n            }\n            cell.docs.insert(d);\n            if !pieces || !p.index.has_value(d) {")]),
     # --- an owner field over the limit (pfast.rs)

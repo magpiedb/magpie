@@ -108,10 +108,12 @@ pub const FAST_NAMES: [&str; FAST_COUNT] = [
     "kept columns of trace ids made (gate 4c, D302)",
     "kept columns of trace ids found (no open, gate 4c, D302)",
     "times the work of D started again past what it keeps (P5-NEW-6)",
+    "cursors of D started again from their kept copy (no open, P5-NEW-9)",
 ];
 /// The number of counts.
-pub const FAST_COUNT: usize = 38;
+pub const FAST_COUNT: usize = 39;
 const WORK_AGAIN: usize = 37;
+const REWOUND: usize = 38;
 const FAST_WORD: usize = 0;
 const FALLBACK: usize = 3;
 pub(crate) const SCAN_SEVERAL: usize = 6;
@@ -1444,8 +1446,9 @@ impl FastWeight {
             // bytes go back (P5-NEW-6: on real agent runs with a candidate in each of many traces the works of the
             // workers of one count used up the search budget of the call, and the scan answered). Never inside one
             // trace hour: its candidates need the same owners (a trace of thousands of spans made them again for each).
-            if w.meter.lease.bytes > WORK_KEEP && (w.key != id || w.hour != hour) {
-                w.forget(self.search_lease());
+            // The cursors stay (one for each segment, field and word: the query bounds them, not the traces).
+            if w.meter.lease.bytes - w.cursor_bytes() > WORK_KEEP && (w.key != id || w.hour != hour) {
+                w.forget();
                 self.reader().count(WORK_AGAIN, 1);
             }
             recipe.clear();
@@ -1757,7 +1760,14 @@ impl FastWeight {
                 Some(None) => false,
                 Some(Some(l)) => l.doc() > doc,
             };
-            if reopen {
+            // Gate 4's D (free work) starts an open cursor again from its kept copy (P5-NEW-9): the owners of the next
+            // trace are before the cursor, and a new open for each trace and word read the list's blocks again (on
+            // real agent runs 47% of the samples of D). The direct path opens again, paid as before.
+            let rewound = reopen && !w.meter.tank.metered() && w.cursors.get_mut(&ckey).and_then(Option::as_mut).is_some_and(Cursor::rewind);
+            if rewound {
+                self.reader().count(REWOUND, 1);
+            }
+            if reopen && !rewound {
                 let is_new = !w.cursors.contains_key(&ckey);
                 if is_new && (!self.map_room(w, |w| (w.cursors.len(), w.cursors.capacity()), size_of::<((u32, u8, u16), Option<Cursor>)>()) || !grow_meter_as(self, &mut w.meter, CURSOR_BYTES, Prim::RoomCursor)) {
                     return Ok(None);
@@ -1782,7 +1792,13 @@ impl FastWeight {
                             },
                             false => 0,
                         };
-                        let Some(c) = Cursor::open(&inv, &info, true, Some(blocks), &mut w.meter.tank)? else { return Ok(None) };
+                        let Some(mut c) = Cursor::open(&inv, &info, true, Some(blocks), &mut w.meter.tank)? else { return Ok(None) };
+                        if !w.meter.tank.metered() {
+                            if !grow_meter_as(self, &mut w.meter, CURSOR_BYTES, Prim::RoomCursor) {
+                                return Ok(None);
+                            }
+                            c.keep_start();
+                        }
                         self.reader().count(N_CURSORS, w.meter.tank.metered() as u64);
                         Some(c)
                     }
@@ -1904,11 +1920,18 @@ impl DWork {
         DWork { meter, maps: HashMap::new(), anchors: HashMap::new(), pieces: HashMap::new(), places: HashMap::new(), cursors: HashMap::new(), key: String::new(), hour: 0 }
     }
 
-    /// Lets go of everything it keeps (each is made again when asked for) and of its reservation; the counts of its
-    /// meter stay.
-    fn forget(&mut self, lease: Lease) {
-        (self.maps, self.anchors, self.pieces, self.places, self.cursors, self.key) = Default::default();
-        self.meter.lease = lease;
+    /// What is reserved for the cursors: their table and, for each, the cursor and its kept copy (`places`); never
+    /// more than the whole reservation.
+    fn cursor_bytes(&self) -> usize {
+        (table(self.cursors.capacity(), size_of::<((u32, u8, u16), Option<crate::prim::Cursor>)>()) + self.cursors.len() * 2 * CURSOR_BYTES).min(self.meter.lease.bytes)
+    }
+
+    /// Lets go of everything it keeps for trace hours (each is made again when asked for) and of their
+    /// reservation; the cursors, their reservation and the counts of its meter stay.
+    fn forget(&mut self) {
+        (self.maps, self.anchors, self.pieces, self.places, self.key) = Default::default();
+        let keep = self.cursor_bytes();
+        self.meter.lease = self.meter.lease.split(keep);
     }
 
     /// What its containers allocated: the tables of the maps and the lists in them.

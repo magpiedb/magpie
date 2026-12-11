@@ -375,6 +375,8 @@ impl Tank {
 /// A cursor on a word list, paid as OPEN, SEEK and POSITIONS.
 pub(crate) struct Cursor {
     list: SegmentPostings,
+    /// The list as it was opened (`keep_start`): `rewind` starts again from it with no read of the files.
+    start: Option<SegmentPostings>,
     freqs: bool,
 }
 
@@ -392,7 +394,21 @@ impl Cursor {
         };
         let list = opening(|| inv.read_postings_from_terminfo(info, option))?;
         t.read(0);
-        Ok(Some(Cursor { list, freqs }))
+        Ok(Some(Cursor { list, start: None, freqs }))
+    }
+
+    /// Keeps a copy of the list as it is now, right after its open (P5-NEW-9: gate 4's D only; the caller reserves a
+    /// second `CURSOR_BYTES` for it first).
+    pub(crate) fn keep_start(&mut self) {
+        self.start = Some(opening(|| self.list.clone()));
+    }
+
+    /// The cursor at its first document again, from the kept copy: the same state as a new open, and no read. False:
+    /// no copy was kept.
+    pub(crate) fn rewind(&mut self) -> bool {
+        let Some(start) = &self.start else { return false };
+        self.list = opening(|| start.clone());
+        true
     }
 
     pub(crate) fn doc(&self) -> DocId {
