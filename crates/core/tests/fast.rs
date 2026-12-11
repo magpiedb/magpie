@@ -835,7 +835,8 @@ fn the_places_of_a_word_in_an_owner_are_reserved() -> Result<()> {
 /// D tests only the spans inside the time range of the filter level (P5-NEW-7): five spans of a trace have the
 /// phrase over the seam of their pointer piece and their own piece, and the filter asks for the time of one. The
 /// answer is the control's and the scan's, and D tested ONE span for the count and one for the list (without the
-/// rule: five each). With no range D tests all five.
+/// rule: five each). With no range D tests all five. A and B are not narrowed: a phrase inside the owner's piece
+/// finds the spans of the range through B though the owner is outside it.
 #[test]
 fn d_tests_only_the_spans_in_the_time_range() -> Result<()> {
     let (stores, dirs) = two_by_hand("d-range")?;
@@ -856,6 +857,10 @@ fn d_tests_only_the_spans_in_the_time_range() -> Result<()> {
         let n = fast_since(&stores[0], before);
         assert_eq!((stores[1].count(&f)?, n[11], n[12], n[4]), (want, tested, tested, 0), "{from:?} {to:?}: the count, the spans D tested, its answers, no way back: {n:?}");
         assert_eq!(same(&stores[0], &stores[1], &f), want, "{from:?} {to:?}");
+        // A phrase inside the owner's piece (A for the owner, B for the five spans): the range is the level's
+        // alone, never a filter of the cell (the owner is outside every range here, and B still finds the spans).
+        let inner = Filter { text: Some(Text::phrase(&run("a", 5, 12))), from, to, ..Default::default() };
+        assert_eq!(same(&stores[0], &stores[1], &inner), want + (from.is_none() && to.is_some_and(|t| t > 1_000)) as u64 + (from.is_none() && to.is_none()) as u64, "{from:?} {to:?}: inside the owner's piece");
     }
     close(stores, dirs)
 }

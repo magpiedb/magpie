@@ -161,6 +161,20 @@ fn a_prefix_of_several_pieces_is_answered_without_the_scan() -> Result<()> {
     assert!(read == 0 && n > 0, "a contains is answered without the scan: {read} texts, {n} spans");
     let w = testing::walks(&stores[0]);
     assert!(w[9] > 0 && w[10] == 0, "the contains was answered fast: {w:?}");
+    // Every prefix above as a `contains` (its first word without its first letter: the end of a word): the same
+    // rule, A, B and C, no stored text read, the control's answer and the scan's.
+    let mut found = 0;
+    for t in &finds {
+        let Text::Prefix(x) = t else { unreachable!() };
+        if x.starts_with('\\') {
+            continue;
+        }
+        let [read, n] = same(&stores[0], &stores[1], &Text::contains(&x[1..]))?;
+        assert_eq!(read, 0, "contains {:?}: the fast search reads no stored text", &x[1..]);
+        found += (n > 0) as usize;
+    }
+    let w = testing::walks(&stores[0]);
+    assert!(found >= 30 && w[9] > 0 && w[11] > 0 && w[13] > 0 && w[10] == 0, "the contains texts found spans, B found some, nothing fell back: {found} {w:?}");
     close(stores, dirs)
 }
 
@@ -277,8 +291,14 @@ fn b_needs_the_pieces_in_their_order() -> Result<()> {
     ];
     for (t, n) in cases {
         let [read, got] = same(&stores[0], &stores[1], &t)?;
-        let scanned = if let Text::Prefix(x) = &t { x.split(' ').count() > 9 } else { false };
+        let Text::Prefix(x) = &t else { unreachable!() };
+        let scanned = x.split(' ').count() > 9;
         assert_eq!((read > 0, got), (scanned, n), "{t:?}");
+        // The same text as a `contains` (the first word without its first letter): the same spans by the same rule
+        // (B pushed from the owner's cell needs the pieces in their order too).
+        let c = Text::contains(&x[1..]);
+        let [read, got] = same(&stores[0], &stores[1], &c)?;
+        assert_eq!((read > 0, got), (scanned, n), "{c:?}");
     }
     let w = testing::walks(&stores[0]);
     assert!(w[9] > 0 && w[11] > 0 && w[12] > 0 && w[10] == 0, "{w:?}");

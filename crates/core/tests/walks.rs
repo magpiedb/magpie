@@ -237,3 +237,33 @@ fn the_walk_is_bounded_by_the_letters_of_its_lists() -> Result<()> {
     assert_eq!(st.count(&text(Text::contains("ha beta")))?, stores[1].count(&text(Text::contains("ha beta")))?);
     close(stores, dirs)
 }
+
+/// The matcher works on fewer candidates at a time when the places of a step do not fit its cap (gate 5 step 3,
+/// P5-NEW-2: `expand::PASS_BYTES`, 2 MiB): 600 spans hold `hq0` and `tail` 600 times each (the places of all of them
+/// are 5.7 MiB), every seventh with the two next to each other; each span in a trace of its own (no text shared). The step is made again with half the candidates,
+/// and the spans of BOTH halves are found: the answer is the control's and the scan's, by count, list and threads.
+#[test]
+fn the_matcher_works_in_steps_when_the_places_do_not_fit() -> Result<()> {
+    let dirs = [dir("steps-pieces"), dir("steps-control")];
+    let stores = [Store::open(&dirs[0], Options { pieces: true, ..manual() })?, Store::open(&dirs[1], Options { pieces: false, ..manual() })?];
+    let mut spans = chat("t", 0, 8, 50);
+    spans.extend((0..600).map(|i| sp(&format!("p{i}"), "s", 1_000 + i as i64, &(if i % 7 == 0 { "hq0 tail mid " } else { "hq0 mid tail " }).repeat(600), "")));
+    for st in &stores {
+        st.write(spans.clone())?;
+        st.commit()?;
+    }
+    testing::walks(&stores[0]);
+    for (t, n) in [(Text::contains("q0 tai"), 86), (Text::prefix("hq0 ta"), 86), (Text::contains("q0 mid tai"), 514), (Text::contains("d hq0 tail"), 86)] {
+        let f = text(t.clone());
+        let want = answer(&stores[1], &f);
+        assert_eq!(stores[1].count(&f)?, n, "{t:?}: the control");
+        assert_eq!(answer(&stores[0], &f), want, "{t:?}");
+        let was = testing::scan_search(&stores[0], true);
+        assert_eq!(answer(&stores[0], &f), want, "{t:?} with the scan switch");
+        testing::scan_search(&stores[0], was);
+        assert_eq!(testing::count_on_threads(&stores[0], &f, 4)?, n, "{t:?} on the search threads");
+    }
+    let w = testing::walks(&stores[0]);
+    assert!(w[15] > 0 && w[5] + w[9] + w[16] > 0 && w[4] == 0, "steps were made again with fewer candidates, the own text came from the cells, everything fit: {w:?}");
+    close(stores, dirs)
+}
