@@ -77,6 +77,8 @@ impl Tenants {
     /// tenant store unless they are set (`threads::tenant_options`). `max_open`: stores open at once.
     pub fn new(root: impl Into<PathBuf>, opts: Options, max_open: usize) -> std::io::Result<Tenants> {
         let root = root.into();
+        // A folder that a backup of tenants did not finish: tenants may be missing in it (backup.rs).
+        crate::backup::refuse_unfinished(&root)?;
         std::fs::create_dir_all(&root)?;
         let opts = threads::tenant_options(opts);
         let per_store = magpiedb::internals::store_threads(&opts) as u64;

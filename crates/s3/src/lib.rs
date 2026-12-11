@@ -40,7 +40,7 @@ use object_store::path::Path as Key;
 use object_store::{ObjectStore, ObjectStoreExt, PutMode, PutOptions};
 use serde::{Deserialize, Serialize};
 
-pub use reader::{Reader, ReaderOptions};
+pub use reader::{Reader, ReaderOptions, CACHE_NOTE};
 pub use redact::S3Failure;
 pub use wire::Wire;
 pub use writer::{prepare, restore, Prepared, Status, Uploader, WriterOptions};

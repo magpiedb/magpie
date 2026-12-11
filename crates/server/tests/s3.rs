@@ -1360,6 +1360,63 @@ fn a_download_needs_the_folder(env: &Env) -> Res<Value> {
     Ok(json!({"spans_in_the_download": spans}))
 }
 
+/// `magpie-server backup` (ANU-114) of the folder of a writer, while it runs: the folder is a whole local store, so
+/// the copy is its last commit, a plain store (no note of the bucket: it is not a writer of the bucket). The cache
+/// folder of a reader is no store: the backup refuses it and makes nothing (back up the bucket, or the writer).
+fn a_backup_of_the_folder_of_a_writer(env: &Env) -> Res<Value> {
+    let p = "backup";
+    let d = env.dir("backup-w");
+    let w = Srv::writer(env, "backup-w", p, &d, &["--s3-upload-interval", "200ms", "--s3-lease", "30s"])?;
+    let mut writes = Writes::new(73, 50);
+    let ops: Vec<Op> = (0..30).map(|_| writes.next()).collect();
+    for op in &ops {
+        send(w.port, op)?;
+    }
+    // The newest manifest holds write 30: the commit on disk does too, and no write comes before the backup.
+    w.uploaded(30)?;
+    // Output in files, never pipes (docs/agents/lessons.md, the hang in `Command::output()`).
+    let backup = |from: &Path, to: &Path, name: &str| -> Res<(std::process::ExitStatus, String, String)> {
+        let (o, e) = (env.dir(&format!("{name}.out")), env.dir(&format!("{name}.err")));
+        let status = Command::new(env!("CARGO_BIN_EXE_magpie-server"))
+            .args(["backup", "--dir", &from.to_string_lossy(), "--to", &to.to_string_lossy()])
+            .stdout(std::fs::File::create(&o).map_err(s)?)
+            .stderr(std::fs::File::create(&e).map_err(s)?)
+            .status()
+            .map_err(s)?;
+        Ok((status, std::fs::read_to_string(&o).unwrap_or_default(), std::fs::read_to_string(&e).unwrap_or_default()))
+    };
+    let copy = env.dir("backup-copy");
+    let (status, out, err) = backup(&d, &copy, "backup-1")?;
+    ensure!(status.success(), "the backup of the writer's folder failed ({status}): {err}");
+    let r: Value = serde_json::from_str(out.trim()).map_err(s)?;
+    ensure!(r["walSeq"] == 30, "the copy is not at write 30: {r}");
+    // The writer goes on.
+    for _ in 0..5 {
+        send(w.port, &writes.next())?;
+    }
+    let st = state(&ops);
+    let names: BTreeSet<String> = std::fs::read_dir(&copy).map_err(s)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    ensure!(!names.iter().any(|n| n.starts_with("s3-")), "the copy has a file of the bucket: {names:?}");
+    let c = magpiedb::Store::open(&copy, magpiedb::Options { read_only: true, ..Default::default() }).map_err(s)?;
+    let want: u64 = st.values().map(|t| t.spans.len() as u64).sum();
+    ensure!(c.span_count() == want && r["spans"] == want, "the copy has {} spans ({r}), the writes {want}", c.span_count());
+    for (t, tr) in &st {
+        let got: BTreeMap<u64, String> = c.get_trace(&trace_id(*t)).map_err(s)?.into_iter().map(|sp| (u64::from_str_radix(&sp.span_id, 16).unwrap() - 1, sp.input)).collect();
+        ensure!(got == tr.spans, "trace {t} of the copy is not the trace of the writes");
+    }
+    drop(c);
+    // A reader's cache folder.
+    let cache = env.dir("backup-cache");
+    let reader = Srv::reader(env, "backup-r", p, &cache, &[])?;
+    let not = env.dir("backup-of-cache");
+    let (status, _, err) = backup(&cache, &not, "backup-2")?;
+    ensure!(status.code() == Some(1) && err.contains("the cache folder of a read-only server on a bucket (--cache-dir) is not a store"), "the backup of a reader's cache folder: {status}: {err}");
+    ensure!(!not.exists(), "a refused backup made its folder");
+    drop(reader);
+    w.stop()?;
+    Ok(json!({"spans": want, "files": r["files"]}))
+}
+
 // ---------- the door (gate D, docs/DESIGN-UPGRADE.md A3) ----------
 
 fn s(e: impl std::fmt::Display) -> String {
@@ -2326,6 +2383,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("a_reader_keeps_its_manifest_and_says_why", a_reader_keeps_its_manifest_and_says_why, Needs::Bucket),
     ("a_restore_keeps_its_mark_until_the_store_is_whole", a_restore_keeps_its_mark_until_the_store_is_whole, Needs::Bucket),
     ("a_download_needs_the_folder", a_download_needs_the_folder, Needs::Bucket),
+    ("a_backup_of_the_folder_of_a_writer", a_backup_of_the_folder_of_a_writer, Needs::Bucket),
     ("writer_and_reader_agree", writer_and_reader_agree, Needs::Bucket),
     ("killed_writer_restarts_from_bucket", killed_writer_restarts_from_bucket, Needs::Bucket),
     ("second_writer_is_refused_then_takes_over", second_writer_is_refused_then_takes_over, Needs::Bucket),

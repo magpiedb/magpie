@@ -568,3 +568,35 @@ fn a_store_that_does_not_open_for_another_reason_still_stops_the_start() {
     drop(first.stop());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// `magpie-server backup` (ANU-114) onto a volume with too little room for the copy, while the server runs: it ends
+/// with exit 1 and a `DISK_FULL` message before it copies a byte, leaves no folder, and the server reads and writes
+/// on. (A volume that fills while the copy runs: `crates/core/tests/backup.rs`, module `disk`.)
+#[test]
+fn a_backup_onto_a_volume_with_too_little_room_fails_and_the_server_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    let srv = Bin::start(&store, &["--durability", "os"]);
+    for n in 1..=100 {
+        let (status, body) = http(srv.http, "POST", "/v1/traces", &export(n, 256 << 10));
+        assert_eq!(status, 200, "{body}");
+    }
+    within(60, || counted(srv.http) == 100).expect("the commit of 100 traces");
+    let disk = Disk::new("backup", 20);
+    let to = disk.mnt.join("copy");
+    let (o, e) = (dir.path().join("backup.out"), dir.path().join("backup.err"));
+    let status = Command::new(env!("CARGO_BIN_EXE_magpie-server"))
+        .args(["backup", "--dir", store.to_str().unwrap(), "--to", to.to_str().unwrap()])
+        .stdout(std::fs::File::create(&o).unwrap())
+        .stderr(std::fs::File::create(&e).unwrap())
+        .status()
+        .unwrap();
+    let err = std::fs::read_to_string(&e).unwrap();
+    assert_eq!(status.code(), Some(1), "{err}");
+    assert!(err.contains("DISK_FULL: the backup needs") && err.contains("the store was not changed"), "{err}");
+    assert!(!to.exists(), "the refused backup left a folder");
+    let (status, body) = http(srv.http, "POST", "/v1/traces", &export(101, 1_000));
+    assert_eq!(status, 200, "{body}");
+    within(60, || counted(srv.http) == 101).expect("the write after the refused backup");
+    srv.stop();
+}

@@ -9,6 +9,7 @@ pub mod openapi;
 pub mod pricing;
 pub mod query_cli;
 pub mod auth;
+pub mod backup;
 mod mcp;
 pub mod mcp_configure;
 mod mcp_prompts;

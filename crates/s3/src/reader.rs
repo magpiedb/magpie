@@ -54,7 +54,7 @@ fn refresh_rule(refresh: Option<Duration>, gc_grace_ms: u64) -> Option<String> {
 }
 
 /// The file in a cache dir that says whose blocks it holds.
-const CACHE_NOTE: &str = "cache.json";
+pub const CACHE_NOTE: &str = "cache.json";
 
 /// The blocks in the cache dir, and which one was used longest ago.
 // ponytail: one lock for the list and for the write of a block file (256 KB to local disk). Per-file locks if

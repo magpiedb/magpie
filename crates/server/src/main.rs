@@ -121,6 +121,10 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
          [--no-builtin-prices]   no price table in the box, as the server's flag
          [--mask <json file>]    the mask policy of the server, so old traces are masked as live ingest masks them
          [--pieces]              keep a repeated piece of a long text once (a pointer), as the server's --pieces
+   or: magpie-server backup [--dir <store directory> | --tenants-dir <directory> [--tenant <id>]] --to <new folder>
+                                 copies a store while the server runs on it and takes writes: the last commit, into
+                                 a new folder that opens as a store. Reads the folder (no API key); changes nothing
+                                 in it. `magpie-server backup --help`: every flag
    or: magpie-server query [--url http://127.0.0.1:4318] [--from 24h] '<search>'
                                  prints the traces of a running server that match a search in the syntax of the
                                  web viewer (refund model:<m> is:error). `magpie-server query --help`: every flag
@@ -934,6 +938,36 @@ async fn main() -> ExitCode {
             Err(e) => {
                 eprintln!("magpie-server: {e}\nRun `magpie-server setup --help` for every flag.");
                 ExitCode::from(2)
+            }
+        };
+    }
+    if std::env::args().nth(1).as_deref() == Some("backup") {
+        let a = match magpie_server::backup::args(std::env::args().skip(2), demo::default_store()) {
+            Ok(a) => a,
+            Err(e) if e == magpie_server::backup::USAGE => {
+                println!("{e}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("magpie-server: {e}\nRun `magpie-server backup --help` for every flag.");
+                return ExitCode::from(2);
+            }
+        };
+        // For the tests of a crash in the middle of a backup (`tests/backup.rs`), as MAGPIE_IMPORT_ABORT_AFTER_SPANS.
+        if let Some(n) = std::env::var("MAGPIE_BACKUP_ABORT_AT_STEP").ok().and_then(|v| v.parse().ok()) {
+            magpiedb::testing::BACKUP_ABORT_AT.store(n, std::sync::atomic::Ordering::Relaxed);
+        }
+        return match tokio::task::spawn_blocking(move || magpie_server::backup::run(&a)).await.expect("backup") {
+            Ok(out) => {
+                println!("{out}");
+                ExitCode::SUCCESS
+            }
+            Err((e, out)) => {
+                if let Some(out) = out {
+                    println!("{out}");
+                }
+                eprintln!("magpie-server backup: {e}");
+                ExitCode::FAILURE
             }
         };
     }
