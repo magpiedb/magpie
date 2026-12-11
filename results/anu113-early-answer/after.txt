@@ -1,0 +1,28 @@
+    Finished `release` profile [optimized] target(s) in 15.51s
+     Running tests/early_answer.rs (target/release/deps/early_answer-4e88718d88be3713)
+
+running 4 tests
+test a_client_that_sends_its_whole_body_first_gets_the_early_answer ... | answer | 1 MB | 4 MB | 20 MB |
+|---|---|---|---|
+| 401 wrong key | 10 of 10 | 10 of 10 | 10 of 10 |
+| 401 expired key | 10 of 10 | 10 of 10 | 10 of 10 |
+| 401 no key | 10 of 10 | 10 of 10 | 10 of 10 |
+| 403 read-only key | 10 of 10 | 10 of 10 | 10 of 10 |
+| 403 cross-site | 10 of 10 | 10 of 10 | 10 of 10 |
+| 403 other tenant | 10 of 10 | 10 of 10 | 10 of 10 |
+| 403 host name (no keys) | 10 of 10 | 10 of 10 | 10 of 10 |
+| 415 content type | 10 of 10 | 10 of 10 | 10 of 10 |
+| 413 over --max-body-bytes | 10 of 10 | 10 of 10 | 10 of 10 |
+| 404 unknown path | 10 of 10 | 10 of 10 | 10 of 10 |
+| 405 method | 10 of 10 | 10 of 10 | 10 of 10 |
+ok
+test grpc_gets_the_early_answer_with_a_large_message ... 1 MB: Unauthenticated: 10
+4 MB: Unauthenticated: 10
+20 MB: Unauthenticated: 10
+ok
+test the_connection_serves_the_next_request_after_an_early_answer ... ok
+test the_read_of_a_refused_body_is_bounded ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.86s
+
+exit 0

@@ -5,7 +5,9 @@
 //! (`--header-timeout`: the headers of each request, and the wait of an idle keep-alive connection for its next
 //! one); a body has `--body-timeout` (`Server::body`); gRPC has a deadline for the first request of a connection,
 //! a request deadline (the door's), keep-alive pings and a graceful maximum connection age (`grpc`). Each port holds at most `--max-connections` connections: the next one waits in the
-//! kernel's queue until one closes. With TLS, a connection counts from its first byte (`tls::TlsListener`).
+//! kernel's queue until one closes. With TLS, a connection counts from its first byte (`tls::TlsListener`). An
+//! HTTP/1.1 body that an answer did not need is read and dropped after it, within the body limit and deadline, so its
+//! client gets the answer and not a reset (`Watched`, D-NEW-1).
 
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -115,10 +117,20 @@ impl axum::serve::Listener for Capped {
     }
 }
 
+/// The deadlines and the body limit of `http`: `--header-timeout`, `--body-timeout`, `--max-body-bytes`.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub header_timeout: Duration,
+    pub body_timeout: Duration,
+    pub max_body: u64,
+}
+
 /// Serves `router` on `listener` (`Capped`, or `tls::TlsListener`) until `stop`: then no new connection is taken,
 /// each connection ends after its request in progress, and this returns when all have ended. HTTP/1.1, with hyper's
-/// header deadline `header_timeout` (also the most an idle keep-alive connection waits for its next request).
-pub async fn http<L: axum::serve::Listener>(mut listener: L, router: Router, header_timeout: Duration, stop: impl std::future::Future<Output = ()>) {
+/// header deadline `limits.header_timeout` (also the most an idle keep-alive connection waits for its next request).
+/// A body that nobody read to its end is read and dropped after the answer, within the body limit and the body
+/// deadline (`Watched`, D-NEW-1): the client still sending it then gets its answer, not a reset.
+pub async fn http<L: axum::serve::Listener>(mut listener: L, router: Router, limits: Limits, stop: impl std::future::Future<Output = ()>) {
     let (stop_tx, stop_rx) = watch::channel(false);
     let (done_tx, done_rx) = watch::channel(()); // each connection holds a receiver: `closed` waits for all of them
     tokio::pin!(stop);
@@ -127,12 +139,15 @@ pub async fn http<L: axum::serve::Listener>(mut listener: L, router: Router, hea
             c = listener.accept() => c,
             () = &mut stop => break,
         };
-        let svc = hyper_util::service::TowerToHyperService::new(router.clone());
+        let svc = {
+            let inner = hyper_util::service::TowerToHyperService::new(router.clone());
+            hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| hyper::service::Service::call(&inner, Watched::request(req, limits)))
+        };
         let (mut stop_rx, done) = (stop_rx.clone(), done_rx.clone());
         tokio::spawn(async move {
             let _done = done;
             let mut builder = hyper::server::conn::http1::Builder::new();
-            builder.timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(header_timeout);
+            builder.timer(hyper_util::rt::TokioTimer::new()).header_read_timeout(limits.header_timeout);
             let conn = builder.serve_connection(hyper_util::rt::TokioIo::new(io), svc);
             tokio::pin!(conn);
             tokio::select! {
@@ -148,6 +163,88 @@ pub async fn http<L: axum::serve::Listener>(mut listener: L, router: Router, hea
     stop_tx.send_replace(true);
     drop(done_rx);
     done_tx.closed().await;
+}
+
+/// The body of an HTTP/1 request, watched (D-NEW-1). A request refused from its head (a wrong or expired key, no
+/// right, cross-site, another tenant, a content type, an unknown path or method, a full server) is answered without
+/// its body. hyper then reads no more of that body and closes the connection after the answer; the bytes that still
+/// arrive make the system answer with a reset, and a client that sends its whole body before it reads (Python
+/// `urllib`, `requests`, the OpenTelemetry Python exporter) got `Connection reset by peer` or `Broken pipe` and never
+/// the answer (ANU-113: 10 of 10 at 1, 4 and 20 MB). So a body dropped before its end is read and dropped in its own
+/// task, as nginx's `lingering_close` does and as RFC 9112 section 9.6 asks: hyper goes on reading it, the client sends
+/// it all and reads its answer, and the connection stays usable. Bounded as a body is: at most `--max-body-bytes` of
+/// it in all (a body that says it is longer is not read: the connection closes as before), and only until
+/// `--body-timeout` from the head. A request with `Expect: 100-continue` whose body nobody read is not read: its client
+/// waits for `100 Continue` and sends no body.
+struct Watched {
+    body: Option<hyper::body::Incoming>,
+    /// Bytes of the body read so far, by the handler and its `Drain` (`lib.rs`).
+    read: u64,
+    /// Polled once: hyper then sent `100 Continue`, if it was asked.
+    polled: bool,
+    expects_continue: bool,
+    length: Option<u64>,
+    max: u64,
+    deadline: tokio::time::Instant,
+}
+
+impl Watched {
+    fn request(req: hyper::Request<hyper::body::Incoming>, limits: Limits) -> hyper::Request<Watched> {
+        let headers = req.headers();
+        let expects_continue = headers.get(axum::http::header::EXPECT).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"100-continue"));
+        let length = headers.get(axum::http::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+        let deadline = tokio::time::Instant::now() + limits.body_timeout;
+        req.map(|body| Watched { body: Some(body), read: 0, polled: false, expects_continue, length, max: limits.max_body, deadline })
+    }
+}
+
+impl hyper::body::Body for Watched {
+    type Data = axum::body::Bytes;
+    type Error = hyper::Error;
+
+    fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        let this = self.get_mut();
+        this.polled = true;
+        let Some(body) = this.body.as_mut() else { return Poll::Ready(None) };
+        let frame = Pin::new(body).poll_frame(cx);
+        if let Poll::Ready(Some(Ok(f))) = &frame {
+            this.read += f.data_ref().map_or(0, |d| d.len() as u64);
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.as_ref().is_none_or(|b| b.is_end_stream())
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.body.as_ref().map_or_else(|| hyper::body::SizeHint::with_exact(0), |b| b.size_hint())
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        use hyper::body::Body;
+        let Some(mut body) = self.body.take() else { return };
+        let left = self.max.saturating_sub(self.read);
+        let declared_too_long = self.length.is_some_and(|n| n > self.max);
+        let never_sent = self.expects_continue && !self.polled;
+        if body.is_end_stream() || declared_too_long || never_sent || left == 0 || tokio::time::Instant::now() >= self.deadline {
+            return;
+        }
+        // Outside a runtime (it is ending) nothing can read: the body goes, as before.
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let deadline = self.deadline;
+        rt.spawn(tokio::time::timeout_at(deadline, async move {
+            let mut read = 0u64;
+            while let Some(Ok(frame)) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
+                read += frame.data_ref().map_or(0, |d| d.len() as u64);
+                if read > left {
+                    return; // over the limit: dropped here, and hyper closes the connection
+                }
+            }
+        }));
+    }
 }
 
 /// Serves the gRPC `router` (HTTP/2) on `listener` (`Capped`, or `tls::TlsListener` with ALPN `h2`) until `stop`

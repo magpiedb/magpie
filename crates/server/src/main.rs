@@ -1337,12 +1337,14 @@ async fn main() -> ExitCode {
             let _ = rx.wait_for(|v| *v).await;
         }
     };
+    // Deadlines and the body limit of HTTP/1.1 (D264; D-NEW-1: the rest of a refused body is read within them).
+    let limits = serve::Limits { header_timeout: a.header_timeout, body_timeout: a.body_timeout, max_body: a.max_body as u64 };
     // Only `/metrics`. The host check as on a port with no keys: on a loopback address, or with --allowed-host. It
     // holds the stores: it ends before they close (below).
     let metrics_run = metrics.map(|l| {
         let addr = a.metrics.expect("given");
         let msrv = if addr.ip().is_loopback() || !a.allowed_hosts.is_empty() { srv.clone().with_host_check(a.allowed_hosts.clone()) } else { srv.clone() };
-        tokio::spawn(serve::http(serve::Capped::new(l, 64), magpie_server::metrics::router(msrv), a.header_timeout, stopped()))
+        tokio::spawn(serve::http(serve::Capped::new(l, 64), magpie_server::metrics::router(msrv), limits, stopped()))
     });
     let (http_tls, grpc_tls) = match tls {
         Some(t) => (Some(t.http), Some(t.grpc)),
@@ -1352,12 +1354,12 @@ async fn main() -> ExitCode {
         // Deadlines and a cap on connections (D264, `serve.rs`).
         let r = match http_tls {
             None => {
-                serve::http(serve::Capped::new(http, a.max_connections), http_srv.http(), a.header_timeout, stopped()).await;
+                serve::http(serve::Capped::new(http, a.max_connections), http_srv.http(), limits, stopped()).await;
                 Ok(())
             }
             Some(config) => match TlsListener::capped(http, config, a.max_connections, "HTTP") {
                 Ok(l) => {
-                    serve::http(l, http_srv.http(), a.header_timeout, stopped()).await;
+                    serve::http(l, http_srv.http(), limits, stopped()).await;
                     Ok(())
                 }
                 Err(e) => Err(e),

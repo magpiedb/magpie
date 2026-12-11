@@ -503,6 +503,8 @@ An error of the query API is `{"error": "message"}`. Two have no body: a `405` (
 | `500` | | a bug. In 0.1.0 also a write of scores on a full disk (fixed after 0.1.0: `503`) | report it ([`SECURITY.md`](../../SECURITY.md) if it is a security problem) |
 | `503` | `UNAVAILABLE` | the store cannot write now (disk full, a tenant limit, the thread limit: `THREADS`), a slow OTLP body, or an S3 writer that was fenced. Over HTTP with `Retry-After: 1` | retry later (OTLP SDKs do) |
 
+In 0.1.0 a `401`, `403`, `404`, `405` or `415` to a request with a body of 1 MB or more reached a client that sends its whole body before it reads (Python `urllib`, `requests`, the OpenTelemetry Python exporter) as `Connection reset by peer` or `Broken pipe`. Fixed after 0.1.0: the server reads the rest of the body and drops it, at most `--max-body-bytes`, within `--body-timeout`.
+
 Each limit is a flag: [`crates/server/README.md`, "Run it"](../../crates/server/README.md#run-it) and "Limits". In the library (Rust, Node, Python) an error is an exception with the full message.
 
 ## Memory and threads

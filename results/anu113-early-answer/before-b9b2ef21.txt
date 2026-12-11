@@ -1,0 +1,85 @@
+    Finished `release` profile [optimized] target(s) in 1m 19s
+     Running tests/early_answer.rs (target/release/deps/early_answer-4e88718d88be3713)
+
+running 4 tests
+test a_client_that_sends_its_whole_body_first_gets_the_early_answer ... | answer | 1 MB | 4 MB | 20 MB |
+|---|---|---|---|
+| 401 wrong key | 0 of 10 | 0 of 10 | 0 of 10 |
+| 401 expired key | 0 of 10 | 0 of 10 | 0 of 10 |
+| 401 no key | 0 of 10 | 0 of 10 | 0 of 10 |
+| 403 read-only key | 0 of 10 | 0 of 10 | 0 of 10 |
+| 403 cross-site | 0 of 10 | 0 of 10 | 0 of 10 |
+| 403 other tenant | 0 of 10 | 0 of 10 | 0 of 10 |
+| 403 host name (no keys) | 0 of 10 | 0 of 10 | 0 of 10 |
+| 415 content type | 0 of 10 | 0 of 10 | 0 of 10 |
+| 413 over --max-body-bytes | 10 of 10 | 10 of 10 | 10 of 10 |
+| 404 unknown path | 0 of 10 | 0 of 10 | 0 of 10 |
+| 405 method | 0 of 10 | 0 of 10 | 0 of 10 |
+
+thread 'a_client_that_sends_its_whole_body_first_gets_the_early_answer' (10885978) panicked at crates/server/tests/early_answer.rs:190:5:
+the early answer was lost:
+401 wrong key, 1 MB: send failed (BrokenPipe), then 401: 6, send failed (ConnectionReset), then 401: 4
+401 wrong key, 4 MB: send failed (BrokenPipe), then 401: 5, send failed (ConnectionReset), then 401: 5
+401 wrong key, 20 MB: send failed (BrokenPipe), then 401: 2, send failed (ConnectionReset), then 401: 8
+401 expired key, 1 MB: send failed (BrokenPipe), then 401: 1, send failed (ConnectionReset), then 401: 9
+401 expired key, 4 MB: send failed (BrokenPipe), then 401: 4, send failed (ConnectionReset), then 401: 6
+401 expired key, 20 MB: send failed (BrokenPipe), then 401: 3, send failed (ConnectionReset), then 401: 7
+401 no key, 1 MB: send failed (BrokenPipe), then 401: 4, send failed (ConnectionReset), then 401: 6
+401 no key, 4 MB: send failed (BrokenPipe), then 401: 3, send failed (ConnectionReset), then 401: 7
+401 no key, 20 MB: send failed (ConnectionReset), then 401: 10
+403 read-only key, 1 MB: send failed (BrokenPipe), then 403: 2, send failed (ConnectionReset), then 403: 8
+403 read-only key, 4 MB: send failed (BrokenPipe), then 403: 3, send failed (ConnectionReset), then 403: 7
+403 read-only key, 20 MB: send failed (ConnectionReset), then 403: 10
+403 cross-site, 1 MB: send failed (BrokenPipe), then 403: 1, send failed (ConnectionReset), then 403: 9
+403 cross-site, 4 MB: send failed (BrokenPipe), then 403: 5, send failed (ConnectionReset), then 403: 5
+403 cross-site, 20 MB: send failed (BrokenPipe), then 403: 4, send failed (ConnectionReset), then 403: 6
+403 other tenant, 1 MB: send failed (BrokenPipe), then 403: 1, send failed (ConnectionReset), then 403: 9
+403 other tenant, 4 MB: send failed (BrokenPipe), then 403: 2, send failed (ConnectionReset), then 403: 8
+403 other tenant, 20 MB: send failed (BrokenPipe), then 403: 2, send failed (ConnectionReset), then 403: 8
+403 host name (no keys), 1 MB: send failed (BrokenPipe), then 403: 2, send failed (ConnectionReset), then 403: 8
+403 host name (no keys), 4 MB: send failed (BrokenPipe), then 403: 2, send failed (ConnectionReset), then 403: 8
+403 host name (no keys), 20 MB: send failed (BrokenPipe), then 403: 4, send failed (ConnectionReset), then 403: 6
+415 content type, 1 MB: send failed (BrokenPipe), then 415: 5, send failed (ConnectionReset), then 415: 5
+415 content type, 4 MB: send failed (BrokenPipe), then 415: 5, send failed (ConnectionReset), then 415: 5
+415 content type, 20 MB: send failed (BrokenPipe), then 415: 2, send failed (ConnectionReset), then 415: 8
+404 unknown path, 1 MB: send failed (BrokenPipe), then 404: 4, send failed (ConnectionReset), then 404: 6
+404 unknown path, 4 MB: send failed (BrokenPipe), then 404: 3, send failed (ConnectionReset), then 404: 7
+404 unknown path, 20 MB: send failed (BrokenPipe), then 404: 7, send failed (ConnectionReset), then 404: 3
+405 method, 1 MB: send failed (BrokenPipe), then 405: 4, send failed (ConnectionReset), then 405: 6
+405 method, 4 MB: send failed (BrokenPipe), then 405: 4, send failed (ConnectionReset), then 405: 6
+405 method, 20 MB: send failed (ConnectionReset), then 405: 10
+| answer | 1 MB | 4 MB | 20 MB |
+|---|---|---|---|
+| 401 wrong key | 0 of 10 | 0 of 10 | 0 of 10 |
+| 401 expired key | 0 of 10 | 0 of 10 | 0 of 10 |
+| 401 no key | 0 of 10 | 0 of 10 | 0 of 10 |
+| 403 read-only key | 0 of 10 | 0 of 10 | 0 of 10 |
+| 403 cross-site | 0 of 10 | 0 of 10 | 0 of 10 |
+| 403 other tenant | 0 of 10 | 0 of 10 | 0 of 10 |
+| 403 host name (no keys) | 0 of 10 | 0 of 10 | 0 of 10 |
+| 415 content type | 0 of 10 | 0 of 10 | 0 of 10 |
+| 413 over --max-body-bytes | 10 of 10 | 10 of 10 | 10 of 10 |
+| 404 unknown path | 0 of 10 | 0 of 10 | 0 of 10 |
+| 405 method | 0 of 10 | 0 of 10 | 0 of 10 |
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test grpc_gets_the_early_answer_with_a_large_message ... 1 MB: Unauthenticated: 10
+4 MB: Unauthenticated: 10
+20 MB: Unauthenticated: 10
+ok
+test the_connection_serves_the_next_request_after_an_early_answer ... 
+thread 'the_connection_serves_the_next_request_after_an_early_answer' (10887858) panicked at crates/server/tests/early_answer.rs:200:24:
+called `Result::unwrap()` on an `Err` value: Os { code: 32, kind: BrokenPipe, message: "Broken pipe" }
+FAILED
+test the_read_of_a_refused_body_is_bounded ... ok
+
+failures:
+
+failures:
+    a_client_that_sends_its_whole_body_first_gets_the_early_answer
+    the_connection_serves_the_next_request_after_an_early_answer
+
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.95s
+
+error: test failed, to rerun pass `-p magpie-server --test early_answer`
+exit 101

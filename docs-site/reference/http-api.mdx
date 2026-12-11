@@ -58,6 +58,7 @@ Start the server with `--auth keys --keys-file keys.jsonl`. Then every request n
 
 - A key belongs to one tenant. It has the right `read`, `write`, or both. An app that only sends traces needs `write`. A dashboard needs `read`.
 - No key, an unknown key, or not `Bearer <key>`: `401` with `WWW-Authenticate: Bearer`. A key without the right, or another tenant in `x-magpie-tenant`: `403`, and the server reads and writes nothing.
+- Not in 0.1.0, it comes with the next release: a client that sends its whole body before it reads the answer (Python `urllib` and `requests`, so the OpenTelemetry Python exporter) gets the `401` or `403`. The server reads the rest of the body and drops it, at most `--max-body-bytes` and within `--body-timeout` ([How a refused body is read](/reference/server-limits#writes-at-a-time)). In 0.1.0 such a client gets `Connection reset by peer` or `Broken pipe` when its body is 1 MB or more.
 - A key never reaches more than the store of its own tenant.
 
 Make keys and set up tenants: [Tenants, API keys and TLS](/reference/tenants-and-keys).

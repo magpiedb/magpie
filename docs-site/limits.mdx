@@ -80,10 +80,11 @@ These limits come from the rules of the engine. "The test file" is [`testdata/qu
 | **The viewer is a first look, not a dashboard** | Read-only, no saved views, no edits. Not tested in Safari itself or on a phone. More below. | The server README, "Viewer" |
 
 <AccordionGroup>
-<Accordion title="How the server reads a body that it refuses (413, 429)">
+<Accordion title="How the server reads a body that it refuses">
 - **Over the size limit (`413`).** Over HTTP, a body over the limit by at most 64 MiB is read to its end and dropped, so the client gets the `413`. A longer one closes the connection, and a client that sends its whole body before it reads may see no answer (`docs/FINDINGS.md` F99).
 - **Busy (`429`).** Over HTTP the server reads the refused body to its end and drops it, so the client gets the `429`. Under overload the server so reads bytes it does not keep: at most `--max-body-bytes` for each refused request, within `--body-timeout`; no decode, no write (`docs/FINDINGS.md` F109).
 - **A body that says it is longer than `--max-body-bytes`** is not read: its connection closes, and a client that sends its whole body before it reads may see no answer.
+- **Other answers from the head of a request (`401`, `403`, `404`, `405`, `415`).** Not in 0.1.0, it comes with the next release: the server reads the rest of the body and drops it, at most `--max-body-bytes` in all and within `--body-timeout` after the headers, so a client that sends its whole body before it reads (Python `urllib`, `requests`, the OpenTelemetry Python exporter) gets the answer. In 0.1.0 such a client got `Connection reset by peer` or `Broken pipe` for a body of 1 MB or more (`docs/FINDINGS.md` F-NEW-1).
 </Accordion>
 <Accordion title="Memory under load (one Mac)">
 - 16 full SDK batches at once took the server to 1.0 to 1.3 GB.

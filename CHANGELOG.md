@@ -15,6 +15,7 @@ One version line for every package of a release: the Rust crate `magpiedb`, the 
 
 ### `magpie-server`
 
+- A request refused from its head over HTTP/1.1 (a wrong, unknown or expired key, a key without the right, another tenant, a cross-site page, a content type, an unknown path, a wrong method) now reaches a client that sends its whole body before it reads the answer (Python `urllib` and `requests`, so the OpenTelemetry Python exporter): the server reads the rest of the body and drops it, at most `--max-body-bytes` and within `--body-timeout`. Before, such a client got `Connection reset by peer` or `Broken pipe` and never the `401` (10 of 10 at 1, 4 and 20 MB): a user with an expired key saw a network error, not "this API key expired" (ANU-113).
 - `POST /v1/traces/find` and the MCP tools `find_traces` and `query` take `steps` (step search), and a wrong step query gets a `400` that says why (ANU-109).
 - A tenant store holds 8 threads (it held 21 on a machine with 8 or more CPUs), and the search pool counts once: on a Mac about 698 tenant stores fit the thread limit, 266 before (ANU-51).
 - The viewer searches as you type: the list follows the search box after a pause of 0.3 s, with no Enter. The last word counts as the start of a word when it ends in 3 or more letters, so `kett` finds `kettle` (as the "prefix last" of Algolia and Meilisearch); with Enter too. Put a word in quotes for the whole word only (`"kett"`). Enter still searches at once. A run of typing is one step of Back (D-ui-10).

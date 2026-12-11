@@ -1,0 +1,9 @@
+urllib 1 MB: {'401': 10}
+urllib 4 MB: {'401': 10}
+urllib 20 MB: {'401': 10}
+requests 1 MB: {'401': 10}
+requests 4 MB: {'401': 10}
+requests 20 MB: {'401': 10}
+otel exporter 2 spans (~1 MB): {'401': 10}
+otel exporter 8 spans (~4 MB): {'401': 10}
+otel exporter 40 spans (~20 MB): {'401': 10}
