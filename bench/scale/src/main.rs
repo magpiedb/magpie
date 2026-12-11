@@ -502,10 +502,26 @@ fn cmd_run(cli: Cli) -> i32 {
         };
         let (commit_bytes, mut since, mut commits) = (cli.commit_mb * MB, 0u64, Vec::<f64>::new());
         let mut err = None;
+        // ANU-89: where each commit spent its time (`testing::COMMIT_TIMES`, timers of the engine): one row per commit,
+        // the change of every part since the commit before (ms; counts as they are), and the spans written.
+        let parts = std::cell::RefCell::new((magpiedb::testing::commit_times(), Vec::<Value>::new()));
         let commit = |store: &Store, commits: &mut Vec<f64>| {
             let t = Instant::now();
             let r = store.commit();
             commits.push(t.elapsed().as_secs_f64() * 1000.0);
+            let now = magpiedb::testing::commit_times();
+            let mut p = parts.borrow_mut();
+            let row: Vec<Value> = (0..now.len()).map(|i| {
+                let name = magpiedb::testing::COMMIT_TIME_NAMES[i];
+                if name.contains("(count, not a sum)") { json!(now[i]) }
+                else if name.contains("(count)") { json!(now[i] - p.0[i]) }
+                else { json!(((now[i] - p.0[i]) as f64 / 1e5).round() / 10.0) }
+            }).chain([json!(commits.last().copied().unwrap_or(0.0)), json!(sh.spans_written.load(Relaxed))]).collect();
+            p.0 = now;
+            p.1.push(Value::Array(row));
+            if p.1.len() % 100 == 0 {
+                eprintln!("commit {}: {} ms; parts {}", p.1.len(), commits.last().copied().unwrap_or(0.0).round(), serde_json::to_string(p.1.last().unwrap()).unwrap());
+            }
             r
         };
         for (spans, mem, raw) in rx.iter() {
@@ -562,6 +578,8 @@ fn cmd_run(cli: Cli) -> i32 {
         o.insert("peak_rss_mb_ingest".into(), (peak / MB).into());
         o.insert("peak_anon_mb_ingest".into(), (sh.peak_rss.load(Relaxed) / MB).into());
         o.insert("commits".into(), json!({"n": commits.len(), "all_ms": commits, "p50_ms": pct(&mut cm, 0.5), "p99_ms": pct(&mut cm, 0.99), "max_ms": pct(&mut cm, 1.0)}));
+        let names: Vec<&str> = magpiedb::testing::COMMIT_TIME_NAMES.iter().copied().chain(["commit as the harness saw it (ms)", "spans written at the commit"]).collect();
+        o.insert("commit_parts".into(), json!({"names": names, "ms_or_count_per_commit": parts.borrow().1}));
         o.insert("samples".into(), Value::Array(sh.samples.lock().unwrap().clone()));
         (truth, all)
     };

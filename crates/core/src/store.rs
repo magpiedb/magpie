@@ -726,6 +726,53 @@ pub mod testing {
         st.packed.counts()
     }
 
+    /// Where the commits of this process spent their time (ANU-89), summed over every writer store of the process:
+    /// nanoseconds of wall time, or a count where the name says so, since the process started. Timers of a debug
+    /// look, cheap (some clock reads per commit and per call of a merge rule), always on. `magpie-scale` reads them
+    /// after each commit. Never a test of a time.
+    pub static COMMIT_TIMES: [std::sync::atomic::AtomicU64; 30] = [const { std::sync::atomic::AtomicU64::new(0) }; 30];
+    pub const COMMIT_TIME_NAMES: [&str; 30] = [
+        "commits (count)",
+        "commit on the writer thread, all of it",
+        "rebuild of dirty hours",
+        "summaries of the touched traces (their committed facts read from the span index)",
+        "previews read from stored spans",
+        "session rows",
+        "saved-sum rows",
+        "commit record (and the scores it replaces)",
+        "traces index: prepare_commit",
+        "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)",
+        "span index: prepare_commit (the indexing workers end their segments)",
+        "span index: commit (Tantivy: deletes, meta.json, files, merge rule)",
+        "span index: reader reload",
+        "traces index: reader reload",
+        "after the commits (write log, caches)",
+        "writes applied on the writer thread (apply)",
+        "trace numbers looked up in the traces index during apply",
+        "span index merge rule: calls (count)",
+        "span index merge rule: all of it",
+        "span index merge rule: committed segments read (meta.json)",
+        "span index merge rule: segment sizes read from the folder",
+        "span index merge rule: reads of the folder (count)",
+        "traces index merge rule: calls (count)",
+        "traces index merge rule: all of it",
+        "traces index merge rule: committed segments read (meta.json)",
+        "traces index merge rule: segment sizes read from the folder",
+        "traces index merge rule: reads of the folder (count)",
+        "span segments after the last commit (count, not a sum)",
+        "traces segments after the last commit (count, not a sum)",
+        "writes applied (count)",
+    ];
+    pub fn commit_times() -> [u64; 30] {
+        std::array::from_fn(|i| COMMIT_TIMES[i].load(std::sync::atomic::Ordering::Relaxed))
+    }
+    pub(crate) fn add_time(at: usize, since: std::time::Instant) {
+        COMMIT_TIMES[at].fetch_add(since.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub(crate) fn add_count(at: usize, n: u64) {
+        COMMIT_TIMES[at].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Abort the process between the two commits of a store commit.
     pub static ABORT_BETWEEN_COMMITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// The same, but only in the commit of a drop (`Store::drop_before`), not in the commit of the writes before it.
@@ -1790,7 +1837,9 @@ impl Writer {
         }
         unknown.sort_unstable();
         unknown.dedup();
+        let part = Instant::now();
         let found = trace_nums(&self.treader.searcher(), self.fields.tr_id, &unknown)?;
+        testing::add_time(16, part);
         // After a crash between the two commits (`repair`), a trace can have spans and no summary: the delete of
         // the trace reached the traces index, not the span index. Its number is then on its spans.
         let orphans: Vec<&str> = unknown.iter().copied().filter(|id| !found.contains_key(*id) && self.pending[*id].stale).collect();
@@ -2779,10 +2828,14 @@ impl Writer {
     /// touched traces are the cut ones, and their spans before the cutoff no longer count. Or it is a delete
     /// (`delete_traces`): no trace is touched, the saved sums lose what the deleted spans gave them.
     fn commit_inner(&mut self, traces_only: bool, alone: Option<Alone>) -> Result<u64> {
+        let all = Instant::now();
         if self.check {
             self.check_read_back()?;
         }
+        let part = Instant::now();
         self.rebuild()?;
+        testing::add_time(2, part);
+        let part = Instant::now();
         let (dropped, erased, taken) = match alone {
             Some(Alone::Drop(d)) => (Some(d), None, HashMap::new()),
             Some(Alone::Delete(nums, taken)) => (None, Some(nums), taken),
@@ -2868,6 +2921,8 @@ impl Writer {
                 now.push((trace_id.clone(), facts, p.num));
             }
         }
+        testing::add_time(3, part);
+        let part = Instant::now();
         // The previews that are left: of old spans whose text the writer does not have (the trace was not in the
         // cache, or the span gave no preview at the last commit). Read from the stored spans of the last commit:
         // such a span was not written, replaced or dropped in this one.
@@ -2905,6 +2960,8 @@ impl Writer {
             }
         }
         drop(made);
+        testing::add_time(4, part);
+        let part = Instant::now();
         if !sessions.is_empty() {
             // The summaries of touched traces in the last commit are replaced, and those of dropped traces are
             // gone: leave them out by number.
@@ -2922,7 +2979,11 @@ impl Writer {
                 }
             }
         }
+        testing::add_time(5, part);
+        let part = Instant::now();
         let rows = self.write_rows(deltas)?;
+        testing::add_time(6, part);
+        let part = Instant::now();
         // The two indexes commit one after the other: traces first, then spans. A crash between them leaves the
         // traces index one commit ahead. Its commit record says what that commit changed, so that `open` can take
         // it back (`repair`).
@@ -2945,11 +3006,16 @@ impl Writer {
         self.traces.add_document(record)?;
         let seq = self.applied_seq;
         let payload = payload(seq, self.text_bytes, self.spans, self.next_piece);
+        testing::add_time(7, part);
         let committing = testing::Committing::new();
         self.no_thread(0)?;
+        let part = Instant::now();
         let mut prepared = self.traces.prepare_commit()?;
+        testing::add_time(8, part);
+        let part = Instant::now();
         prepared.set_payload(&payload);
         prepared.commit()?;
+        testing::add_time(9, part);
         drop(committing);
         let abort_alone = (dropped.is_some() && testing::ABORT_IN_DROP.load(Relaxed)) || (erased.is_some() && testing::ABORT_IN_DELETE.load(Relaxed));
         if testing::ABORT_BETWEEN_COMMITS.load(Relaxed) || abort_alone {
@@ -2958,13 +3024,22 @@ impl Writer {
         if !traces_only {
             let committing = testing::Committing::new();
             self.no_thread(1)?;
+            let part = Instant::now();
             let mut prepared = self.index.prepare_commit()?;
+            testing::add_time(10, part);
+            let part = Instant::now();
             prepared.set_payload(&payload);
             self.last_opstamp = prepared.commit()?;
+            testing::add_time(11, part);
             drop(committing);
+            let part = Instant::now();
             self.reader.reload()?;
+            testing::add_time(12, part);
         }
+        let part = Instant::now();
         self.treader.reload()?;
+        testing::add_time(13, part);
+        let part = Instant::now();
         *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
         self.committed_seq = seq;
         self.dirty = false;
@@ -2991,6 +3066,12 @@ impl Writer {
                 _ => self.rows.insert(k, t),
             };
         }
+        testing::add_time(14, part);
+        testing::add_time(1, all);
+        testing::add_count(0, 1);
+        let segments = |s: &tantivy::Searcher| s.segment_readers().len() as u64;
+        testing::COMMIT_TIMES[27].store(segments(&self.reader.searcher()), Relaxed);
+        testing::COMMIT_TIMES[28].store(segments(&self.treader.searcher()), Relaxed);
         Ok(self.last_opstamp)
     }
 
@@ -3074,7 +3155,11 @@ impl Writer {
             match msg {
                 Some(Msg::Op { at, bytes, op }) => {
                     if shared.failed.lock().unwrap().is_none() {
-                        if let Err(e) = self.apply(op, at, bytes > self.opts.max_queued_bytes) {
+                        let part = Instant::now();
+                        let applied = self.apply(op, at, bytes > self.opts.max_queued_bytes);
+                        testing::add_time(15, part);
+                        testing::add_count(29, 1);
+                        if let Err(e) = applied {
                             // Gate 6 (F69): the caches of the batch go with the error, not with the store.
                             self.batch_words.empty();
                             self.batch_texts.clear();
@@ -4269,7 +4354,7 @@ impl Store {
             // rules look at them before they start a merge (`merge_room`).
             let shared = Arc::new(Shared::default());
             let space = Arc::new(crate::space::Space::new(&path, opts.min_free_bytes, testing::FREE_BYTES.get()));
-            let trace_rule = CappedMerges::new(Cap::Share(8), segment_times(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()), never).with_room(crate::merge::segment_bytes(tpath.clone()), merge_room(&space, &shared, 1));
+            let trace_rule = CappedMerges::new(Cap::Share(8), segment_times(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()), never).with_room(crate::merge::segment_bytes(tpath.clone(), 26), merge_room(&space, &shared, 1));
             traces.set_merge_policy(Box::new(trace_rule.clone()));
             // With retention on, the segments with spans that are too old are on their way out from the start.
             let too_old = opts.retention.map_or(i64::MIN, |keep| whole_hour(now_ms().saturating_sub(i64::try_from(keep.as_millis()).unwrap_or(i64::MAX))));
@@ -4292,7 +4377,7 @@ impl Store {
                 next_piece,
                 merge_limit_docs: 0,
                 // The cap comes with `update_merge_policy`, below.
-                span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()).with_room(crate::merge::segment_bytes(path.clone()), merge_room(&space, &shared, 0)),
+                span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()).with_room(crate::merge::segment_bytes(path.clone(), 21), merge_room(&space, &shared, 0)),
                 trace_rule,
                 retire_before,
                 applied_seq: span_seq,

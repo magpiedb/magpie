@@ -35,10 +35,13 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use tantivy::index::SegmentId;
 use tantivy::merge_policy::{MergeCandidate, MergePolicy};
 use tantivy::{Index, SegmentMeta, SegmentReader};
+
+use crate::store::testing::{add_count, add_time};
 
 /// A finished segment with more deleted documents than this share is written again, alone.
 const DEAD_RATIO: f32 = 0.3;
@@ -126,11 +129,13 @@ pub(crate) type Room = Arc<dyn Fn(u64, u64) -> bool + Send + Sync>;
 /// The bytes of the files of a segment on disk: the new segment of a merge is at most as large as its parts.
 pub(crate) type BytesOf = Arc<dyn Fn(&SegmentMeta) -> u64 + Send + Sync>;
 
-/// A `BytesOf` that reads the lengths of the segment's files in the folder of its index.
-pub(crate) fn segment_bytes(dir: std::path::PathBuf) -> BytesOf {
+/// A `BytesOf` that reads the lengths of the segment's files in the folder of its index. `reads`: the place in
+/// `testing::COMMIT_TIMES` that counts its reads of the folder.
+pub(crate) fn segment_bytes(dir: std::path::PathBuf, reads: usize) -> BytesOf {
     // The files of a segment have its id (32 hex digits) at the start of their names.
     Arc::new(move |meta: &SegmentMeta| {
         let id = meta.id().uuid_string();
+        crate::store::testing::add_count(reads, 1);
         let Ok(list) = std::fs::read_dir(&dir) else { return 0 };
         list.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&id)).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()
     })
@@ -343,8 +348,13 @@ fn merge_run(order: &[Seg], at: Range<usize>, cap: usize, out: &mut Vec<Range<us
 
 impl MergePolicy for CappedMerges {
     fn compute_merge_candidates(&self, segments: &[SegmentMeta]) -> Vec<MergeCandidate> {
+        // The timers of `testing::COMMIT_TIMES` (ANU-89): the span index has a cap in documents, the traces index a share.
+        let base = if matches!(self.cap, Cap::Docs(_)) { 17 } else { 22 };
+        let all = Instant::now();
         let (cap, count_dead) = self.cap(segments);
+        let part = Instant::now();
         let committed = (self.committed)();
+        add_time(base + 2, part);
         let listed: HashSet<SegmentId> = segments.iter().map(|s| s.id()).collect();
         let held: Vec<SegmentMeta> = committed.iter().filter(|s| !listed.contains(&s.id())).cloned().collect();
         let order = self.order(segments, &held);
@@ -354,6 +364,7 @@ impl MergePolicy for CappedMerges {
         if let Some((bytes_of, room)) = &self.room {
             let mut in_merge = self.in_merge.lock().unwrap();
             let named: HashSet<SegmentId> = committed.iter().map(|s| s.id()).collect();
+            let part = Instant::now();
             if !segments.is_empty() && held.len() + segments.len() == committed.len() {
                 // The call for the committed segments, with a list: the committed ones that the rule was not
                 // given are those that the running merges hold.
@@ -371,6 +382,7 @@ impl MergePolicy for CappedMerges {
                 in_merge.retain(|id, _| named.contains(id));
             }
             let size: HashMap<SegmentId, u64> = segments.iter().map(|s| (s.id(), bytes_of(s))).collect();
+            add_time(base + 3, part);
             let mut running: u64 = in_merge.values().sum();
             out.retain(|c| {
                 let wanted: u64 = c.0.iter().map(|id| size.get(id).copied().unwrap_or(0)).sum();
@@ -397,6 +409,8 @@ impl MergePolicy for CappedMerges {
         if !out.is_empty() && count_dead {
             crate::store::testing::MERGES_STARTED.fetch_add(out.len(), std::sync::atomic::Ordering::Relaxed);
         }
+        add_count(base, 1);
+        add_time(base + 1, all);
         out
     }
 }
