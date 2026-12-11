@@ -1,19 +1,26 @@
-//! Run diff (ANU-110, R-NEW-1 to R-NEW-5): two traces lined up step by step, what differs at each pair, and the
+//! Run diff (ANU-110, R-NEW-1 to R-NEW-7): two traces lined up step by step, what differs at each pair, and the
 //! first step where they differ. "It worked yesterday, it fails today, why?" in one call.
 //!
 //! The rules (the docs page `docs-site/queries/diff.mdx` and `crates/server/README.md` say the same):
-//! - A run is its spans as steps in tree order: a parent before its children, siblings by start, then span id. A
-//!   span whose parent is not in the run is a top step. A span id written twice (copies, D140) is one step: the copy
+//! - A run is its spans as steps in tree order: a parent before its children, siblings by start, then by end, kind,
+//!   name and tool, and by span id last. A span whose parent is not in the run is a top step. A span id written twice (copies, D140) is one step: the copy
 //!   that `get_span` gives (the latest start; of copies with one start, the least by the copy order).
 //! - Steps are lined up level by level, as a diff tool lines up lines (the top steps of A with those of B; the
 //!   children of a pair with each other): the most pairs with the same kind, name and tool; of those, the pairs most
 //!   alike (failed or not, input, output, model). Between two such pairs, steps with the same kind are paired too (a
 //!   changed name: another tool). When each run has one top step, the two are a pair. A step with no pair, and every
 //!   step inside it, is only in A or only in B.
+//! - Siblings that ran in parallel can start in another order in each run (times are whole milliseconds, span ids
+//!   are random), so before those passes the same call is paired wherever it is among its siblings: one kind, name
+//!   and tool and one input (ids and times aside; not empty), the exact input and the same result first. After them,
+//!   a step left only in A and one left only in B with one kind, name and tool are a pair too. The order of two such
+//!   steps is not compared.
 //! - A name is compared without the step's model and tool names, word by word (`chat gpt-4o` and `chat gpt-5` have
 //!   one name; their models differ).
 //! - Texts (input, output, error) are compared by a 64-bit hash of the exact text, and by a hash of the text with
 //!   ids and times taken out (`loose`). Texts that differ only there are `sameExceptIds`: listed, not a difference.
+//!   What is taken out is a UUID, a date or time, a run of 10 digits or more and a run of 16 letters and digits or
+//!   more with a digit: a changed date, a long number or another hash is also only `sameExceptIds`.
 //! - Time, tokens and cost differ when the larger is at least `ratio` times the smaller AND larger by at least the
 //!   floor (`DiffThresholds`: 2x and 250 ms, 2x and 100 tokens, 2x and $0.001 by default).
 //! - `firstDifference`: the rows of the alignment in order, where what a step starts with (kind, name, tool, model,
@@ -24,8 +31,11 @@
 //!   them differs, so `firstDifference` is looked for in rounds, each in the order above: (1) what the runs did (a
 //!   step of one run only, another kind, name, tool or model, a failure of one step only), (2) also time, tokens and
 //!   cost, (3) everything.
-//! - Bounds: at most `maxSteps` steps per run (default 500, at most 2,000), the first by start time, and at most 256
-//!   MiB of text read per run. Past either, the run is `truncated`. The alignment is O(n x m) per level (at most 16
+//! - Bounds: at most `maxSteps` steps per run (default 500, at most 2,000), the first by start time, and about 256
+//!   MiB of text per run (input, output and error; the bound is looked at before each span, so the last span read
+//!   can pass it; attributes and events are not counted). Past either, the run is `truncated`: a step only in the
+//!   other run at the end of a list of siblings is then not a first difference (the cut run can have it after its
+//!   cut), and the summary of the first difference says that a run was cut. The alignment is O(n x m) per level (at most 16
 //!   MB for 2,000 steps on both sides).
 
 use std::cell::Cell;
@@ -175,8 +185,9 @@ pub struct DiffRun {
     pub span_count: u64,
     /// `steps.len()`.
     pub step_count: usize,
-    /// Not every span was read: more than `maxSteps`, or more than `MAX_DIFF_TEXT_BYTES` of text. The steps are the
-    /// first by start time; a step after them is in neither the steps nor the alignment.
+    /// Not every span was read: more than `maxSteps`, or about `MAX_DIFF_TEXT_BYTES` of text. The steps are the
+    /// first by start time; a step after them is in neither the steps nor the alignment, and a step only in the
+    /// other run at the end of a list of siblings is not a first difference (it can be one of those).
     pub truncated: bool,
     /// The end of the last step minus the start of the first (a step with no end counts with its start).
     pub duration_ms: i64,
@@ -341,7 +352,8 @@ pub struct FirstDifference {
     pub differs: Vec<DiffField>,
     pub at: Moment,
     /// The difference in words, for a person or an agent: `A[2] and B[2], tool_call "lookup": failed only in B`.
-    /// `A[i]` is `a.steps[i]`.
+    /// `A[i]` is `a.steps[i]`. When a run was cut (`DiffRun::truncated`), the words end with that
+    /// (`TraceDiff::cut_note`).
     pub summary: String,
 }
 
@@ -362,8 +374,8 @@ impl Store {
     /// `MAX_DIFF_PREVIEW_CHARS`, a wrong threshold, and a trace with no span (`diff: trace a not found ...`).
     ///
     /// Work: per run, one list of the first `max_steps` spans by start (columns), then one read of each span (as
-    /// `get_span`), whose texts are hashed and dropped: memory holds the previews, not the texts. At most
-    /// `MAX_DIFF_TEXT_BYTES` of text per run. The alignment: at most 4 bytes for each pair of steps of two lists
+    /// `get_span`), whose texts are hashed and dropped: memory holds the previews, not the texts. About
+    /// `MAX_DIFF_TEXT_BYTES` of text per run (looked at before each span: the last span read can pass it). The alignment: at most 4 bytes for each pair of steps of two lists
     /// lined up (16 MB at 2,000 and 2,000).
     pub fn diff_traces(&self, q: &DiffQuery) -> Result<TraceDiff> {
         if q.a.is_empty() || q.b.is_empty() {
@@ -659,7 +671,13 @@ impl Run {
                 _ => tops.push(i),
             }
         }
-        let key = |i: &usize| (read[*i].step.started_at, read[*i].step.span_id.as_str());
+        // Siblings by start, then by end (a step of 0 ms before the step that starts with it), kind, name and tool, and
+        // the span id last. Ids are random: two siblings that start in the same millisecond can be in the other order
+        // in another run, and `Sides::ops` pairs them by what they are, not by this order.
+        let key = |i: &usize| {
+            let s = &read[*i].step;
+            (s.started_at, s.ended_at.unwrap_or(i64::MAX), s.kind.as_str(), s.name.as_str(), s.tool.as_deref(), s.span_id.as_str())
+        };
         for k in &mut kids {
             k.sort_by(|x, y| key(x).cmp(&key(y)));
         }
@@ -844,9 +862,116 @@ impl<'r> Sides<'r> {
             + u32::from(self.model_a[i] == self.model_b[j])
     }
 
-    /// The steps of two lists of siblings lined up: pairs with one kind, name and tool; then, between two of those,
-    /// pairs with one kind. `top`: the lists are the top steps (one and one are a pair).
+    /// The steps of two lists of siblings lined up (rows in the order of A): (0) the same call, wherever it is in the
+    /// lists (`same_calls`); then on the rest, in order, (1) pairs with one kind, name and tool and (2) between two of
+    /// those, pairs with one kind (`ordered`); (3) a step left in A and one left in B with one kind, name and tool,
+    /// wherever they are (`crossed`). Passes 0 and 3 are for siblings that ran in parallel: their order by start (and
+    /// by span id, which is random) can be another in each run. `top`: the lists are the top steps (one and one are
+    /// a pair).
     fn ops(&self, la: &[usize], lb: &[usize], top: bool) -> Vec<Op> {
+        let (calls, ra, rb) = self.same_calls(la, lb);
+        let mut ops = self.ordered(&ra, &rb);
+        self.crossed(&mut ops);
+        let ops = merge(ops, calls);
+        if top && la.len() == 1 && lb.len() == 1 && ops.len() == 2 {
+            return vec![Op::Pair(la[0], lb[0])];
+        }
+        ops
+    }
+
+    /// Pass 0 of `ops`, the same call: steps with one kind, name and tool and one input (ids and times aside; not
+    /// empty). Of the calls of one input, a call of A takes the first call of B left with, in turn: the exact input
+    /// and the same result, the exact input, the same result, any. The pairs (rising in A), and the steps left.
+    fn same_calls(&self, la: &[usize], lb: &[usize]) -> (Vec<(usize, usize)>, Vec<usize>, Vec<usize>) {
+        let (a, b) = (self.a, self.b);
+        let mut groups: HashMap<(u32, u64), (Vec<usize>, Vec<usize>)> = HashMap::new();
+        for &j in lb {
+            if b.steps[j].input_chars > 0 {
+                groups.entry((self.key_b[j], b.input[j].loose)).or_default().1.push(j);
+            }
+        }
+        for &i in la {
+            if a.steps[i].input_chars > 0 {
+                if let Some(g) = groups.get_mut(&(self.key_a[i], a.input[i].loose)) {
+                    g.0.push(i);
+                }
+            }
+        }
+        let mut pairs = Vec::new();
+        for (ga, gb) in groups.into_values().filter(|(ga, _)| !ga.is_empty()) {
+            let exact = |i: usize, j: usize| a.input[i].exact == b.input[j].exact;
+            let tests: [&dyn Fn(usize, usize) -> bool; 4] = [&|i, j| exact(i, j) && self.same_result(i, j), &exact, &|i, j| self.same_result(i, j), &|_, _| true];
+            let (mut done_a, mut done_b) = (vec![false; ga.len()], vec![false; gb.len()]);
+            for test in tests {
+                for (x, &i) in ga.iter().enumerate() {
+                    if done_a[x] {
+                        continue;
+                    }
+                    if let Some(y) = (0..gb.len()).find(|&y| !done_b[y] && test(i, gb[y])) {
+                        (done_a[x], done_b[y]) = (true, true);
+                        pairs.push((i, gb[y]));
+                    }
+                }
+            }
+        }
+        if pairs.is_empty() {
+            return (pairs, la.to_vec(), lb.to_vec());
+        }
+        pairs.sort_unstable();
+        let paired_a: HashSet<usize> = pairs.iter().map(|p| p.0).collect();
+        let paired_b: HashSet<usize> = pairs.iter().map(|p| p.1).collect();
+        let rest_a = la.iter().copied().filter(|i| !paired_a.contains(i)).collect();
+        let rest_b = lb.iter().copied().filter(|j| !paired_b.contains(j)).collect();
+        (pairs, rest_a, rest_b)
+    }
+
+    /// Two steps ended alike: failed or not, the error and the output (ids and times aside), the model.
+    fn same_result(&self, i: usize, j: usize) -> bool {
+        let (a, b) = (self.a, self.b);
+        a.steps[i].has_error == b.steps[j].has_error
+            && a.error[i].map(|h| h.loose) == b.error[j].map(|h| h.loose)
+            && a.output[i].loose == b.output[j].loose
+            && self.model_a[i] == self.model_b[j]
+    }
+
+    /// Pass 3 of `ops`: a step left only in A and one left only in B with one kind, name and tool are a pair, wherever
+    /// they are (siblings that crossed). A step of A takes, of the steps of B left with its key, the one with the
+    /// exact input, then the input ids and times aside, then the most alike (`bonus`), then the first. The pair takes
+    /// the place of the step of A.
+    fn crossed(&self, ops: &mut Vec<Op>) {
+        let mut left_b: HashMap<u32, Vec<(usize, usize)>> = HashMap::new();
+        for (k, op) in ops.iter().enumerate() {
+            if let Op::B(j) = *op {
+                left_b.entry(self.key_b[j]).or_default().push((k, j));
+            }
+        }
+        if left_b.is_empty() {
+            return;
+        }
+        let mut gone = vec![false; ops.len()];
+        for k in 0..ops.len() {
+            let Op::A(i) = ops[k] else { continue };
+            let Some(left) = left_b.get_mut(&self.key_a[i]) else { continue };
+            let (a, b) = (self.a, self.b);
+            let best = left.iter().enumerate().max_by_key(|&(n, &(_, j))| {
+                (a.input[i].exact == b.input[j].exact, a.input[i].loose == b.input[j].loose, self.bonus(i, j), std::cmp::Reverse(n))
+            });
+            if let Some((n, _)) = best {
+                let (place, j) = left.remove(n);
+                gone[place] = true;
+                ops[k] = Op::Pair(i, j);
+            }
+        }
+        let mut k = 0;
+        ops.retain(|_| {
+            k += 1;
+            !gone[k - 1]
+        });
+    }
+
+    /// Passes 1 and 2 of `ops`, in order: pairs with one kind, name and tool; then, between two of those, pairs with
+    /// one kind.
+    fn ordered(&self, la: &[usize], lb: &[usize]) -> Vec<Op> {
         let firsts = lcs(la.len(), lb.len(), |x, y| self.key_a[la[x]] == self.key_b[lb[y]], |x, y| self.bonus(la[x], lb[y]));
         let mut ops = Vec::with_capacity(la.len() + lb.len());
         let (mut x0, mut y0) = (0, 0);
@@ -867,11 +992,35 @@ impl<'r> Sides<'r> {
             }
             (x0, y0) = (x + 1, y + 1);
         }
-        if top && la.len() == 1 && lb.len() == 1 && ops.len() == 2 {
-            return vec![Op::Pair(la[0], lb[0])];
-        }
         ops
     }
+}
+
+/// The pairs of pass 0 (rising in A) put into the ops of the other passes (rising in A), so that the ops stay rising
+/// in A: each before the first op of a later step of A, and before a step only in B that comes after it in B.
+fn merge(ops: Vec<Op>, calls: Vec<(usize, usize)>) -> Vec<Op> {
+    if calls.is_empty() {
+        return ops;
+    }
+    // The step of A of each op or of the first op after it that has one.
+    let mut next_a = vec![usize::MAX; ops.len() + 1];
+    for k in (0..ops.len()).rev() {
+        next_a[k] = match ops[k] {
+            Op::Pair(i, _) | Op::A(i) => i,
+            Op::B(_) => next_a[k + 1],
+        };
+    }
+    let mut out = Vec::with_capacity(ops.len() + calls.len());
+    let mut calls = calls.into_iter().peekable();
+    for (k, op) in ops.into_iter().enumerate() {
+        let before = |&(ci, cj): &(usize, usize)| ci < next_a[k] && (!matches!(op, Op::B(j) if cj > j));
+        while let Some((ci, cj)) = calls.next_if(before) {
+            out.push(Op::Pair(ci, cj));
+        }
+        out.push(op);
+    }
+    out.extend(calls.map(|(i, j)| Op::Pair(i, j)));
+    out
 }
 
 /// `much(a, b)`: the larger is at least `ratio` times the smaller and larger by at least `floor`.
@@ -983,9 +1132,12 @@ fn rows(a: &Run, b: &Run, t: &DiffThresholds) -> Vec<DiffRow> {
 }
 
 /// The first difference (rules at the top of the file): a row's start at the row, its end after its children. Only
-/// the fields that `counts` takes count; a step of one run only always counts.
-fn first_difference(rows: &[DiffRow], counts: impl Fn(&DiffRow, DiffField) -> bool) -> Option<(usize, Moment)> {
-    let starts = |r: &DiffRow| matches!(r.change, Change::OnlyA | Change::OnlyB) || r.differs.iter().any(|&d| d.at_start() && counts(r, d));
+/// the fields that `counts` takes count; a step of one run only counts when `only` says so (`only_counts`).
+fn first_difference(rows: &[DiffRow], only: &[bool], counts: impl Fn(&DiffRow, DiffField) -> bool) -> Option<(usize, Moment)> {
+    let starts = |k: usize, r: &DiffRow| match r.change {
+        Change::OnlyA | Change::OnlyB => only[k],
+        _ => r.differs.iter().any(|&d| d.at_start() && counts(r, d)),
+    };
     let ends = |r: &DiffRow| r.differs.iter().any(|&d| !d.at_start() && counts(r, d));
     let mut open: Vec<usize> = Vec::new();
     for (k, row) in rows.iter().enumerate() {
@@ -998,12 +1150,72 @@ fn first_difference(rows: &[DiffRow], counts: impl Fn(&DiffRow, DiffField) -> bo
                 return Some((top, Moment::End));
             }
         }
-        if starts(row) {
+        if starts(k, row) {
             return Some((k, Moment::Start));
         }
         open.push(k);
     }
     open.into_iter().rev().find(|&k| ends(&rows[k])).map(|k| (k, Moment::End))
+}
+
+/// For each row: does it count for `first_difference` as a step of one run only? A run that was cut (`truncated`)
+/// has steps after its cut that are in neither its steps nor the alignment, so a step of the other run that is
+/// only in that run can be one of those. Such a step (only in A when B was cut, only in B when A was cut) counts only
+/// when one of its siblings in the alignment is a pair with a later step of its run: the cut run got past it. The
+/// steps at the end of a list of siblings stay in the alignment and in `counts`; they are not a first difference.
+fn only_counts(rows: &[DiffRow], a_cut: bool, b_cut: bool) -> Vec<bool> {
+    let mut out = vec![true; rows.len()];
+    if !a_cut && !b_cut {
+        return out;
+    }
+    // The list of siblings of each row (rows in tree order: a list goes on until a row of a smaller depth).
+    let mut list = vec![0usize; rows.len()];
+    let mut open: Vec<usize> = Vec::new();
+    let mut lists = 0;
+    for (k, r) in rows.iter().enumerate() {
+        open.truncate(r.depth + 1);
+        while open.len() <= r.depth {
+            open.push(lists);
+            lists += 1;
+        }
+        list[k] = open[r.depth];
+    }
+    // The last step of A and of B (tree order) that is in a pair, in each list.
+    let mut last: Vec<Option<(usize, usize)>> = vec![None; lists];
+    for (k, r) in rows.iter().enumerate() {
+        if let (Some(i), Some(j)) = (r.a, r.b) {
+            let l = &mut last[list[k]];
+            *l = Some(l.map_or((i, j), |(x, y)| (x.max(i), y.max(j))));
+        }
+    }
+    for (k, r) in rows.iter().enumerate() {
+        let last = last[list[k]];
+        match (r.change, r.a, r.b) {
+            (Change::OnlyA, Some(i), _) => out[k] = !b_cut || last.is_some_and(|(x, _)| x > i),
+            (Change::OnlyB, _, Some(j)) => out[k] = !a_cut || last.is_some_and(|(_, y)| y > j),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The words that say a run was cut (`DiffRun::truncated`), or None.
+fn cut_words(a: &DiffRun, b: &DiffRun) -> Option<String> {
+    let rest = "a step after the cut is not compared";
+    match (a.truncated, b.truncated) {
+        (true, true) => Some(format!("A and B were cut: {} of {} spans read in A, {} of {} in B; {rest}", a.step_count, a.span_count, b.step_count, b.span_count)),
+        (true, false) => Some(format!("A was cut: {} of {} spans read; {rest}", a.step_count, a.span_count)),
+        (false, true) => Some(format!("B was cut: {} of {} spans read; {rest}", b.step_count, b.span_count)),
+        (false, false) => None,
+    }
+}
+
+impl TraceDiff {
+    /// When a run was cut (`DiffRun::truncated`), the words that say so, as at the end of `FirstDifference::summary`:
+    /// `A and B were cut: 30 of 43 spans read in A, 30 of 43 in B; a step after the cut is not compared`.
+    pub fn cut_note(&self) -> Option<String> {
+        cut_words(&self.a, &self.b)
+    }
 }
 
 /// The round of `first_difference` in which a field of a row counts when the runs got other inputs: 0 what the runs
@@ -1087,15 +1299,20 @@ fn compare(a: Run, b: Run, thresholds: DiffThresholds) -> TraceDiff {
         (Some(x), Some(y)) => alike(x, y) != Alike::Different,
         (x, y) => x.is_none() && y.is_none(),
     };
+    let only = only_counts(&alignment, a.truncated, b.truncated);
     let first = if same_input {
-        first_difference(&alignment, |_, _| true)
+        first_difference(&alignment, &only, |_, _| true)
     } else {
-        (0..=2).find_map(|n| first_difference(&alignment, |r, d| round(&a, &b, r, d) <= n))
+        (0..=2).find_map(|n| first_difference(&alignment, &only, |r, d| round(&a, &b, r, d) <= n))
     };
     let (a, b) = (a.answer(), b.answer());
     let first_difference = first.map(|(k, at)| {
         let r = &alignment[k];
-        FirstDifference { row: k, a: r.a, b: r.b, change: r.change, differs: r.differs.clone(), at, summary: summary(&a, &b, r) }
+        let mut summary = summary(&a, &b, r);
+        if let Some(cut) = cut_words(&a, &b) {
+            summary = format!("{summary}; {cut}");
+        }
+        FirstDifference { row: k, a: r.a, b: r.b, change: r.change, differs: r.differs.clone(), at, summary }
     });
     TraceDiff { first_difference, same_input, counts, a, b, alignment, thresholds }
 }

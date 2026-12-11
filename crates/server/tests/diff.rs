@@ -197,3 +197,39 @@ async fn the_mcp_answer_of_a_big_diff_fits() {
     Arc::try_unwrap(store).ok().expect("one handle").close().unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A run cut at `maxSteps` (the MCP tool reads 200 steps when it is left out): the MCP answer says so, also when there
+/// is no first difference, so that no reader takes the edge of the cut for a change. Not cut: no note.
+#[tokio::test]
+async fn the_mcp_answer_says_when_a_run_was_cut() {
+    let dir = temp("mcpcut");
+    let (app, store) = serve(&dir);
+    let mut spans = Vec::new();
+    for trace in ["cut-a", "cut-b"] {
+        let mut root = Span::new(trace, "r", "agent_run", 0);
+        root.ended_at = Some(1000);
+        spans.push(root);
+        for i in 0..9 {
+            let mut s = Span::new(trace, format!("s{i}"), "tool_call", 10 + i * 10);
+            s.parent_span_id = Some("r".into());
+            s.name = "step".into();
+            s.ended_at = Some(15 + i * 10);
+            spans.push(s);
+        }
+    }
+    store.write(spans).unwrap();
+    store.commit().unwrap();
+    let call = |max: usize| json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "diff_traces", "arguments": {"a": "cut-a", "b": "cut-b", "maxSteps": max}}}).to_string();
+    let answer = |v: Value| -> Value { serde_json::from_str(v["result"]["content"][0]["text"].as_str().expect("a text answer")).unwrap() };
+    let (s, v) = post(&app, "/mcp", &[("mcp-protocol-version", "2025-06-18")], &call(4)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let m = answer(v);
+    assert_eq!((&m["firstDifference"], &m["a"]["truncated"], &m["b"]["truncated"]), (&Value::Null, &json!(true), &json!(true)), "{m}");
+    assert_eq!(m["note"], "A and B were cut: 4 of 10 spans read in A, 4 of 10 in B; a step after the cut is not compared. Ask again with a larger maxSteps (at most 2000) to compare more steps");
+    let (_, v) = post(&app, "/mcp", &[("mcp-protocol-version", "2025-06-18")], &call(10)).await;
+    let m = answer(v);
+    assert_eq!((&m["firstDifference"], &m["a"]["truncated"], m.get("note")), (&Value::Null, &json!(false), None), "{m}");
+    drop(app);
+    Arc::try_unwrap(store).ok().expect("one handle").close().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}

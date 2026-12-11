@@ -155,6 +155,9 @@ fn an_extra_retry_step_is_only_in_b() {
     let f = d.first_difference.clone().expect("a difference");
     assert_eq!((f.change, f.at, f.a, d.b.steps[f.b.unwrap()].span_id.as_str()), (Change::OnlyB, Moment::Start, None, "b-t0"), "{d:#?}");
     assert_eq!(f.summary, format!(r#"B[{}] (tool_call "execute_tool lookup") has no step like it in A; it failed"#, f.b.unwrap()));
+    // Its row is where it ran: after the plan, before the retry that worked (the pair of the same call keeps the order
+    // of B too).
+    assert_eq!(f.row, 2, "{d:#?}");
     // A's lookup is paired with the retry that worked, not with the first one that failed.
     let pair = d.alignment.iter().find(|r| r.a.is_some_and(|i| d.a.steps[i].span_id == "a-t1")).unwrap();
     assert_eq!(d.b.steps[pair.b.unwrap()].span_id, "b-t1");
@@ -164,6 +167,24 @@ fn an_extra_retry_step_is_only_in_b() {
     let back = fx.diff("b", "a");
     let f = back.first_difference.expect("a difference");
     assert_eq!((f.change, back.a.steps[f.a.unwrap()].span_id.as_str()), (Change::OnlyA, "b-t0"));
+}
+
+/// A retry whose input is another (a try number in it): no call of B has A's input, so the pair is the attempt most
+/// alike (failed or not, output), not the first.
+#[test]
+fn a_retry_with_another_input_pairs_with_the_attempt_most_alike() {
+    let mut spans = good_run("a", 1000);
+    let mut b = changed("b", 1000, "t1", |mut s| {
+        s.input = "{\"order\": 42, \"try\": 2}".into();
+        s
+    });
+    b.push(failed(tool(sp("b", "t0", Some("r"), "tool_call", "execute_tool lookup", 1650, 1690, "{\"order\": 42, \"try\": 1}", ""), "lookup"), "timeout"));
+    spans.extend(b);
+    let fx = Fixture::new("retry-other", spans);
+    let d = fx.diff("a", "b");
+    let pair = d.alignment.iter().find(|r| r.a.is_some_and(|i| d.a.steps[i].span_id == "a-t1")).unwrap();
+    assert_eq!((d.b.steps[pair.b.unwrap()].span_id.as_str(), &pair.differs), ("b-t1", &vec![DiffField::Input]), "{d:#?}");
+    assert_eq!(d.counts, DiffCounts { same: 3, changed: 1, only_a: 0, only_b: 1 });
 }
 
 #[test]
@@ -527,4 +548,189 @@ fn two_flat_runs_of_2000_steps_each_are_lined_up() {
     assert_eq!((d.counts.same, d.first_difference), (2000, None));
     let d = fx.st.diff_traces(&q("c")).unwrap();
     assert_eq!(d.counts, DiffCounts { same: 1, changed: 0, only_a: 1999, only_b: 1999 });
+}
+
+// ---- siblings that start in the same millisecond (review of ANU-110, fix 1) ----
+
+/// A plans, then runs two tools in parallel that start in the same millisecond: `search` (span id `ids[0]`) and
+/// `fetch` (`ids[1]`), ending at `ends`. Span ids are random, so two runs order such tools by id at random.
+fn parallel_tools(trace: &str, ids: [&str; 2], ends: [i64; 2]) -> Vec<Span> {
+    vec![
+        sp(trace, "r", None, "agent_run", "research", 0, 5000, "find the paper on magpies", "found it"),
+        model(sp(trace, "m1", Some("r"), "model_generation", "chat gpt-x", 100, 600, "plan: find the paper", "call search and fetch"), "gpt-x", (100, 50), 0.001),
+        tool(sp(trace, ids[0], Some("r"), "tool_call", "execute_tool search", 700, ends[0], "{\"q\": \"magpie\"}", "3 hits"), "search"),
+        tool(sp(trace, ids[1], Some("r"), "tool_call", "execute_tool fetch", 700, ends[1], "{\"url\": \"https://example.com/p\"}", "the page"), "fetch"),
+        model(sp(trace, "m2", Some("r"), "model_generation", "chat gpt-x", 1000, 1500, "answer with: the page", "found it"), "gpt-x", (120, 30), 0.0012),
+    ]
+}
+
+#[test]
+fn tools_that_start_in_the_same_millisecond_are_paired_by_what_they_are() {
+    // The same ends: only the order of the ids differs. Then other ends too: search ends last in A, first in B.
+    let mut spans = parallel_tools("a", ["s1", "s2"], [900, 900]);
+    spans.extend(parallel_tools("b", ["s2", "s1"], [900, 900]));
+    spans.extend(parallel_tools("c", ["s1", "s2"], [900, 890]));
+    spans.extend(parallel_tools("d", ["s2", "s1"], [880, 895]));
+    let fx = Fixture::new("tie", spans);
+    for (x, y) in [("a", "b"), ("b", "a"), ("c", "d"), ("d", "c"), ("a", "d")] {
+        let d = fx.diff(x, y);
+        assert_eq!((d.first_difference.as_ref(), d.counts), (None, DiffCounts { same: 5, changed: 0, only_a: 0, only_b: 0 }), "{x} {y}: {d:#?}");
+    }
+    // A real change in the same millisecond still shows: another tool, a failure of one call, a step only in B.
+    let mut spans = parallel_tools("a", ["s1", "s2"], [900, 890]);
+    let other_tool = |mut s: Span| {
+        s.name = "execute_tool browse".into();
+        tool(s, "browse")
+    };
+    spans.extend(parallel_tools("b", ["s2", "s1"], [880, 895]).into_iter().map(|s| if s.span_id == "b-s1" { other_tool(s) } else { s }));
+    spans.extend(parallel_tools("c", ["s2", "s1"], [880, 895]).into_iter().map(|s| if s.span_id == "c-s1" { failed(s, "timeout") } else { s }));
+    spans.extend(parallel_tools("e", ["s2", "s1"], [880, 895]));
+    spans.push(tool(sp("e", "s3", Some("r"), "tool_call", "execute_tool cache", 700, 700, "{\"q\": \"magpie\"}", "miss"), "cache"));
+    let fx = Fixture::new("tie-real", spans);
+    let d = fx.diff("a", "b");
+    let f = d.first_difference.clone().expect("another tool");
+    assert_eq!((f.change, f.differs, f.at), (Change::Changed, vec![DiffField::Tool], Moment::Start), "{d:#?}");
+    assert_eq!(names(&d, f.row), (Some("a-s2".into()), Some("b-s1".into())));
+    let d = fx.diff("a", "c");
+    let f = d.first_difference.clone().expect("a failure");
+    assert_eq!((f.change, f.differs, f.at), (Change::Changed, vec![DiffField::Error], Moment::End), "{d:#?}");
+    assert_eq!(names(&d, f.row), (Some("a-s2".into()), Some("c-s1".into())));
+    let d = fx.diff("a", "e");
+    let f = d.first_difference.clone().expect("a step only in B");
+    assert_eq!((f.change, names(&d, f.row)), (Change::OnlyB, (None, Some("e-s3".into()))), "{d:#?}");
+    assert_eq!(d.counts, DiffCounts { same: 5, changed: 0, only_a: 0, only_b: 1 });
+}
+
+/// Steps one after the other, not in parallel: a cache tool of 0 ms, then a model call in the same millisecond. The
+/// step that ended first is first in both runs, whatever the ids.
+#[test]
+fn a_step_of_0_ms_comes_before_the_step_that_starts_with_it() {
+    let cached = |trace: &str, ids: [&str; 2]| {
+        vec![
+            sp(trace, "r", None, "agent_run", "support", 0, 4000, "where is my order 42?", "it ships tomorrow"),
+            tool(sp(trace, ids[0], Some("r"), "tool_call", "execute_tool cache", 100, 100, "plan: where is my order 42?", "miss"), "cache"),
+            model(sp(trace, ids[1], Some("r"), "model_generation", "chat gpt-x", 100, 600, "plan: where is my order 42?", "call lookup"), "gpt-x", (100, 50), 0.001),
+            tool(sp(trace, "t1", Some("r"), "tool_call", "execute_tool lookup", 700, 900, "{\"order\": 42}", "ships tomorrow"), "lookup"),
+        ]
+    };
+    let mut spans = cached("a", ["x2", "x1"]);
+    spans.extend(cached("b", ["x1", "x2"]));
+    let fx = Fixture::new("zero-ms", spans);
+    let d = fx.diff("a", "b");
+    assert_eq!((d.first_difference.as_ref(), d.counts), (None, DiffCounts { same: 4, changed: 0, only_a: 0, only_b: 0 }), "{d:#?}");
+    let order = |r: &DiffRun| r.steps.iter().map(|s| s.span_id.clone()).collect::<Vec<_>>();
+    assert_eq!((order(&d.a), order(&d.b)), (vec!["a-r".to_string(), "a-x2".into(), "a-x1".into(), "a-t1".into()], vec!["b-r".to_string(), "b-x1".into(), "b-x2".into(), "b-t1".into()]));
+}
+
+/// The same tool twice with other inputs ("paris", "rome"), in the other order in B: in the same millisecond, or 1
+/// ms apart. Each call is paired with the call of the same input.
+#[test]
+fn the_same_tool_twice_in_another_order_is_paired_by_input() {
+    let cities = |trace: &str, cities: [&str; 2], gap: i64| {
+        let out = |c: &str| match c {
+            "paris" => "sunny",
+            "rome" => "rain",
+            _ => "snow",
+        };
+        let mut v = vec![sp(trace, "r", None, "agent_run", "trip", 0, 3000, "weather for my trip", "pack an umbrella")];
+        for (k, c) in cities.iter().enumerate() {
+            let at = 100 + gap * k as i64;
+            v.push(tool(sp(trace, &format!("w{k}"), Some("r"), "tool_call", "execute_tool weather", at, at + 200, &format!("{{\"city\": \"{c}\"}}"), out(c)), "weather"));
+        }
+        v
+    };
+    let mut spans = cities("a", ["paris", "rome"], 0);
+    spans.extend(cities("b", ["rome", "paris"], 0));
+    spans.extend(cities("c", ["paris", "rome"], 1));
+    spans.extend(cities("d", ["rome", "paris"], 1));
+    spans.extend(cities("e", ["paris", "berlin"], 0));
+    spans.extend(cities("f", ["berlin", "paris"], 0));
+    let fx = Fixture::new("cities", spans);
+    for (x, y) in [("a", "b"), ("c", "d"), ("a", "d")] {
+        let d = fx.diff(x, y);
+        assert_eq!((d.first_difference.as_ref(), d.counts), (None, DiffCounts { same: 3, changed: 0, only_a: 0, only_b: 0 }), "{x} {y}: {d:#?}");
+    }
+    // Another input of one call still shows, at that call: rome in A, berlin in B.
+    for (y, rome_or_berlin) in [("e", "e-w1"), ("f", "f-w0")] {
+        let d = fx.diff("a", y);
+        let f = d.first_difference.clone().expect("another input");
+        assert_eq!((f.change, f.differs, f.at), (Change::Changed, vec![DiffField::Input, DiffField::Output], Moment::Start), "{y}: {d:#?}");
+        assert_eq!(names(&d, f.row), (Some("a-w1".into()), Some(rome_or_berlin.into())), "{y}");
+        assert_eq!(d.counts, DiffCounts { same: 2, changed: 1, only_a: 0, only_b: 0 }, "{y}");
+    }
+}
+
+/// Two tools in the same millisecond that got other inputs and ended in the other order: each is paired with the tool
+/// of its name (two changed steps), not a step only in A and a step only in B.
+#[test]
+fn crossed_steps_with_one_name_are_paired() {
+    let mut spans = parallel_tools("a", ["s1", "s2"], [900, 890]);
+    spans.extend(parallel_tools("b", ["s2", "s1"], [880, 895]).into_iter().map(|mut s| {
+        if s.kind == "tool_call" {
+            s.input = s.input.replace("magpie", "jay").replace("/p", "/q");
+        }
+        s
+    }));
+    let fx = Fixture::new("crossed", spans);
+    let d = fx.diff("a", "b");
+    assert_eq!(d.counts, DiffCounts { same: 3, changed: 2, only_a: 0, only_b: 0 }, "{d:#?}");
+    assert!(d.alignment.iter().filter(|r| r.change == Change::Changed).all(|r| d.a.steps[r.a.unwrap()].tool == d.b.steps[r.b.unwrap()].tool && r.differs == vec![DiffField::Input]), "{d:#?}");
+    let f = d.first_difference.expect("another input");
+    assert_eq!((f.differs, f.at), (vec![DiffField::Input], Moment::Start));
+}
+
+// ---- a run cut at maxSteps (review of ANU-110, fix 2) ----
+
+/// An orchestrator with two sub-agents that run in parallel, 20 steps each (43 spans). The second sub-agent starts
+/// `late` ms later.
+fn two_agents(trace: &str, late: i64) -> Vec<Span> {
+    let mut v = vec![
+        sp(trace, "r", None, "agent_run", "orchestrator", 0, 10_000, "two tasks", "both done"),
+        sp(trace, "p", Some("r"), "agent_run", "agent one", 5, 5000, "task one", "one done"),
+        sp(trace, "q", Some("r"), "agent_run", "agent two", 55 + late, 5050 + late, "task two", "two done"),
+    ];
+    for k in 0..20 {
+        v.push(tool(sp(trace, &format!("p{k:02}"), Some("p"), "tool_call", "execute_tool step", 10 + k * 100, 60 + k * 100, &format!("one: step {k}"), "ok"), "step"));
+        v.push(tool(sp(trace, &format!("q{k:02}"), Some("q"), "tool_call", "execute_tool step", 60 + late + k * 100, 110 + late + k * 100, &format!("two: step {k}"), "ok"), "step"));
+    }
+    v
+}
+
+#[test]
+fn a_cut_run_has_no_false_difference_at_the_cut_and_says_it_was_cut() {
+    let mut spans = two_agents("a", 0);
+    spans.extend(two_agents("b", 300));
+    spans.extend(two_agents("c", 300).into_iter().map(|s| if s.span_id == "c-p01" { failed(s, "boom") } else { s }));
+    spans.extend(two_agents("h", 0));
+    spans.push(sp("h", "x", Some("p"), "retrieval", "lookup docs", 115, 120, "docs for step 1", "3 docs"));
+    let mut longer: Vec<Span> = two_agents("g", 0).into_iter().map(|s| if s.span_id == "g-p01" { failed(s, "boom") } else { s }).collect();
+    longer.push(sp("g", "z", Some("r"), "tool_call", "report", 9000, 9100, "both done", "sent"));
+    spans.extend(longer);
+    let fx = Fixture::new("cut", spans);
+    let q = |b: &str, max: Option<usize>| DiffQuery { a: "a".into(), b: b.into(), max_steps: max, ..Default::default() };
+    let qa = |a: &str, b: &str, max: Option<usize>| DiffQuery { a: a.into(), b: b.into(), max_steps: max, ..Default::default() };
+    // Not cut: the same work.
+    let d = fx.st.diff_traces(&q("b", None)).unwrap();
+    assert_eq!((d.first_difference, d.a.truncated, d.b.truncated, d.counts.same), (None, false, false, 43));
+    // Cut at 30 steps: B read more steps of agent one and fewer of agent two than A. The steps that the other run has
+    // after its cut stay in the alignment (only in A, only in B), but none of them is a first difference.
+    let d = fx.st.diff_traces(&q("b", Some(30))).unwrap();
+    assert!(d.a.truncated && d.b.truncated);
+    assert!(d.counts.only_a > 0 && d.counts.only_b > 0, "{:?}", d.counts);
+    assert_eq!(d.first_difference, None, "{d:#?}");
+    // A real difference before the cut is still the first difference, and its words say the runs were cut.
+    let d = fx.st.diff_traces(&q("c", Some(30))).unwrap();
+    let f = d.first_difference.clone().expect("a failure");
+    assert_eq!((names(&d, f.row), f.differs.clone()), ((Some("a-p01".into()), Some("c-p01".into())), vec![DiffField::Error]));
+    assert_eq!(f.summary, "A[3] and B[3], tool_call \"execute_tool step\": failed only in B; A and B were cut: 30 of 43 spans read in A, 30 of 43 in B; a step after the cut is not compared");
+    // A step only in A before the cut still counts: steps after it are pairs.
+    let d = fx.st.diff_traces(&qa("h", "b", Some(30))).unwrap();
+    let f = d.first_difference.clone().expect("a step only in A");
+    assert_eq!((f.change, names(&d, f.row)), (Change::OnlyA, (Some("h-x".into()), None)), "{d:#?}");
+    assert_eq!(f.summary, "A[4] (retrieval \"lookup docs\") has no step like it in B; A and B were cut: 30 of 44 spans read in A, 30 of 43 in B; a step after the cut is not compared");
+    // One run cut: the words name it.
+    let d = fx.st.diff_traces(&q("g", Some(43))).unwrap();
+    assert_eq!((d.a.truncated, d.b.truncated), (false, true));
+    let f = d.first_difference.expect("a failure");
+    assert_eq!(f.summary, "A[3] and B[3], tool_call \"execute_tool step\": failed only in B; B was cut: 43 of 44 spans read; a step after the cut is not compared");
 }

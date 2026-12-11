@@ -683,7 +683,7 @@ fn trace(s: &Store, trace_id: &str, limit: usize, cursor: Option<String>, text: 
 
 /// The answer of `diff_traces`: the first difference with both of its steps, the counts, the totals of each run, and
 /// the rows that differ (at most `MAX_DIFF_ROWS`), each with its steps. The rows that are the same are left out: an
-/// agent asks why B differs from A.
+/// agent asks why B differs from A. `note`: more rows differ than are given, or a run was cut (`truncated`).
 fn diff(d: &TraceDiff) -> Value {
     let step = |run: &DiffRun, i: Option<usize>| i.map_or(Value::Null, |i| to_value(&run.steps[i]));
     let run = |r: &DiffRun| {
@@ -709,8 +709,17 @@ fn diff(d: &TraceDiff) -> Value {
         first["stepB"] = step(&d.b, f.b);
     }
     let mut out = json!({"firstDifference": first, "sameInput": d.same_input, "counts": d.counts, "a": run(&d.a), "b": run(&d.b), "differences": rows, "thresholds": d.thresholds});
+    let mut notes = Vec::new();
     if differ.len() > MAX_DIFF_ROWS {
-        out["note"] = format!("only the first {MAX_DIFF_ROWS} of {} rows that differ: read a step with get_span, or the whole diff with POST /v1/traces/diff", differ.len()).into();
+        notes.push(format!("only the first {MAX_DIFF_ROWS} of {} rows that differ: read a step with get_span, or the whole diff with POST /v1/traces/diff", differ.len()));
+    }
+    // A run cut at maxSteps (200 here when left out): said also with no first difference, so that no reader takes
+    // the edge of the cut for a change.
+    if let Some(cut) = d.cut_note() {
+        notes.push(format!("{cut}. Ask again with a larger maxSteps (at most {}) to compare more steps", magpiedb::MAX_DIFF_STEPS));
+    }
+    if !notes.is_empty() {
+        out["note"] = notes.join(". ").into();
     }
     out
 }
@@ -1066,9 +1075,10 @@ pub(crate) fn tools() -> Value {
              trace ids. Returns firstDifference: the first step where the runs differ (another tool or name, another model, input, output, an \
              error, much more time, tokens or cost; a step only in one run), with summary (the reason in words) and both steps; counts of the \
              rows (same, changed, onlyA, onlyB); the totals of each run (steps, errors, duration, tokens, cost; truncated: not every span was \
-             read); and up to {MAX_DIFF_ROWS} rows that differ, each with its steps (name, kind, tool, model, times, tokens, cost, error, the \
+             read, and note says so: ask with a larger maxSteps); and up to {MAX_DIFF_ROWS} rows that differ, each with its steps (name, kind, tool, model, times, tokens, cost, error, the \
              first previewChars characters of input and output). A step's result (output, error, time) counts after the steps inside it. \
-             Texts that differ only in ids and times are sameExceptIds, not a difference. sameInput false: the runs got other inputs, so \
+             Texts that differ only in ids and times are sameExceptIds, not a difference (a changed date or long number too: look at them \
+             when no other cause shows). sameInput false: the runs got other inputs, so \
              firstDifference looks first at what they did (steps, tools, models, failures). Read a step's whole text with get_span."),
             json!({"type": "object", "properties": {
                 "a": {"type": "string", "description": "the trace id of the run to compare with (the run that worked)"},
