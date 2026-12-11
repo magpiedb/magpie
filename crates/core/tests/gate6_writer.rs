@@ -527,6 +527,71 @@ fn a_tiny_budget_holds_and_answers_the_same() -> Result<()> {
     Ok(())
 }
 
+/// The hidden W of the gate 6 window (`testing::WRITER_BYTES`, rows F3 and F4 of `docs/gate6/acceptance.md`; never an
+/// option: D357) and the ledger of the window (`testing::ledger`, G6-BUDGET). A store opened on a thread with the
+/// hook has that W, its word cache an eighth of it and its reload sublimit a quarter; the hook is taken at the open,
+/// so a store opened after it is set back has the constants. Under the small W the workload loses sharing the way
+/// the window's rows measure (traces evicted for room), and still every allocation of the
+/// writer's pieces was reserved first, W never passed its limit, nothing was charged late or forced, and every read
+/// is the control's. The ledger says the same as the accounts: limits, high water, counts; and R and S after a text
+/// search on a store with pointers.
+#[test]
+fn the_hidden_w_of_the_window_and_its_ledger() -> Result<()> {
+    let _one = one();
+    let want = control("hiddenw")?;
+    let d = dir("hiddenw");
+    testing::WRITER_BYTES.set(224 << 10);
+    let got = open(&d, manual(true));
+    testing::WRITER_BYTES.set(0);
+    let (st, accounts) = got?;
+    let [w, words] = accounts.expect("a writer with gate 6 has its accounts");
+    assert_eq!((w.limit(), words.limit()), (224 << 10, 28 << 10), "W from the hook, its word cache an eighth of it");
+    mark();
+    run(&st, &workload())?;
+    let s = seen();
+    assert!(s.over[WRITER] <= 0, "an allocation of the writer's pieces took them {} bytes over what W reserved", s.over[WRITER]);
+    let n = w.notes();
+    assert!(n[7] > 0, "traces evicted for room under the small W: {n:?}");
+    let l = testing::ledger(&st);
+    eprintln!("hidden W ledger: {l}");
+    assert_eq!(l["schema"], "magpie-budget-ledger/1");
+    assert_eq!((l["w"]["limit"].as_u64(), l["words"]["limit"].as_u64(), l["reload"]["limit"].as_u64()), (Some(224 << 10), Some(28 << 10), Some(56 << 10)));
+    assert_eq!(l["w"]["high"].as_u64(), Some(w.high() as u64));
+    assert!(l["w"]["high"].as_u64().unwrap() <= 224 << 10 && l["w"]["high"].as_u64().unwrap() > 0);
+    for a in ["w", "words", "reload"] {
+        assert_eq!((l[a]["late"].as_u64(), l[a]["forced"].as_u64()), (Some(0), Some(0)), "{a}: nothing charged late or forced");
+        assert!(l[a]["high"].as_u64().unwrap() <= l[a]["limit"].as_u64().unwrap(), "{a}: under its limit");
+    }
+    assert_eq!(l["w"]["counts"]["cached traces evicted for room"].as_u64(), Some(n[7]));
+    assert_eq!(l["w"]["counts"]["loads refused: no room in W or its reload sublimit"].as_u64(), Some(n[6]));
+    let refused = |a: &str| l[a]["refusals"].as_object().unwrap().values().map(|v| v.as_u64().unwrap()).sum::<u64>();
+    assert!(refused("w") + refused("words") + refused("reload") > 0, "W or a sublimit of it refused under pressure");
+    same_reads("the hidden W", &reads(&st)?, &want[0]);
+    // R and S after the reads (text searches on a store with pointers): R reserved its parts, its high water at
+    // least what it holds now; S has its constant.
+    let l = testing::ledger(&st);
+    assert!(l["r"]["high"].as_u64().unwrap() > 0 && l["r"]["high"].as_u64() >= l["r"]["reserved"].as_u64(), "R: {}", l["r"]);
+    assert_eq!(l["r"]["limit"].as_u64(), Some(64 << 20));
+    assert_eq!(l["s"]["limit"].as_u64(), Some(64 << 20));
+    assert!(l["s"]["high"].as_u64() <= l["s"]["limit"].as_u64());
+    st.close()?;
+    // The hook was set back before this open: the constants.
+    let (st, accounts) = open(&d, manual(true))?;
+    let [w, words] = accounts.expect("accounts");
+    assert_eq!((w.limit(), words.limit()), (W_BYTES, WORD_BYTES));
+    let l = testing::ledger(&st);
+    assert_eq!((l["w"]["limit"].as_u64(), l["reload"]["limit"].as_u64()), (Some(W_BYTES as u64), Some(32 << 20)));
+    same_reads("the hidden W, reopened with the constants", &reads(&st)?, &want[1]);
+    st.close()?;
+    // A read-only store has no writer: no W in its ledger, R and S as any store.
+    let ro = Store::open(&d, Options { read_only: true, ..Default::default() })?;
+    let l = testing::ledger(&ro);
+    assert!(l["w"].is_null() && l["words"].is_null() && l["reload"].is_null() && l["r"]["limit"].as_u64() == Some(64 << 20));
+    drop(ro);
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
 /// The design (2.2): "force pressure at every reserve point". The workload with W refusing its k-th admission
 /// (once; and, at one place in four, from there on): the first 40 admissions and one in 97 after them by default,
 /// the first 120 and one in 29 with `GATE6_EVERY=sample`, every one with `GATE6_EVERY=all` (half an hour on a busy

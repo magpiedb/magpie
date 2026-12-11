@@ -1423,6 +1423,40 @@ pub mod testing {
     pub fn budget_counts(store: &super::Store) -> [u64; 10] {
         store.accounts.as_ref().map_or([0; 10], |b| std::array::from_fn(|i| b.w().notes()[i]))
     }
+    /// Gate 6 (the ledger of the window, rule G6-BUDGET; the design of gate 6, 2.6 (a) and (c)): the three byte
+    /// budgets of one store as JSON, read when it is called. W and its two sublimits (`words`, `reload`; null for a
+    /// read-only store, which has no writer): limit, reserved now, high water, admissions, refusals by reason,
+    /// `late` (a buffer larger than its charge) and `forced` (a charge past the limit): both 0 in a correct build;
+    /// W's counts by name (`plan::budget::COUNT_NAMES`). R, the reader state of the fast search, and S, the scan
+    /// workspace: limit, reserved now, high water, refusals. Counts and bytes only, no text. The whole process's
+    /// peak (`phys_footprint`, resident size) is the caller's (`/usr/bin/time -l` in the window).
+    pub fn ledger(store: &super::Store) -> serde_json::Value {
+        use serde_json::json;
+        const WHY_NAMES: [&str; crate::piece_memory::WHYS] = ["table", "hours", "words", "plan", "keep", "load", "test"];
+        let account = |a: &crate::piece_memory::Account| {
+            let refusals: serde_json::Map<String, serde_json::Value> = WHY_NAMES.iter().zip(a.refusals()).map(|(n, v)| (n.to_string(), json!(v))).collect();
+            json!({"limit": a.limit(), "reserved": a.reserved(), "high": a.high(), "granted": a.granted(), "refusals": refusals,
+                "late": a.late(), "forced": a.forced()})
+        };
+        let (w, words, reload) = match store.accounts.as_ref() {
+            Some(b) => {
+                let mut w = account(b.w());
+                let notes = b.w().notes();
+                w["counts"] = crate::plan::budget::COUNT_NAMES.iter().zip(notes).map(|(n, v)| (n.to_string(), json!(v))).collect::<serde_json::Map<_, _>>().into();
+                (w, account(b.words()), account(b.reload()))
+            }
+            None => (serde_json::Value::Null, serde_json::Value::Null, serde_json::Value::Null),
+        };
+        let r = &store.scan.reader;
+        let [limit, reserved, high, refusals] = r.ledger();
+        let s = &store.scan.stream;
+        json!({
+            "schema": "magpie-budget-ledger/1",
+            "w": w, "words": words, "reload": reload,
+            "r": {"limit": limit, "reserved": reserved, "high": high, "refusals": refusals},
+            "s": {"limit": s.limit(), "reserved": s.used(), "high": s.peak(), "refusals": s.refusals(), "most_scans_at_once": s.most_at_once()},
+        })
+    }
     pub fn piece_counts(store: &super::Store) -> [u64; 31] {
         std::array::from_fn(|i| store.planned[i].load(std::sync::atomic::Ordering::Relaxed))
     }
@@ -1535,6 +1569,12 @@ pub mod testing {
         /// projected bytes, own text bytes, refuse as a doubt after this many stored documents]; 0: the default
         /// (`load::LOAD_RECIPE`, `LOAD_BYTES`, `LOAD_TEXT`; never).
         pub static LOAD_LIMITS: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
+        /// Gate 6 (the window's rows F3 and F4, `docs/gate6/acceptance.md`): the byte budget W of the writer's pieces
+        /// of a store that this thread opens, and with it its sublimits (`plan::Budget::of`: the word cache an
+        /// eighth of it, the reload sublimit a quarter); 0: the constants (`plan::budget::WRITER_BYTES`, 128 MiB).
+        /// For the bench of the gate 6 window and the tests only (D357: W has no option at launch): never an option
+        /// of a user. `ledger` gives the limits a store has.
+        pub static WRITER_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         /// The counter of piece numbers of a store that this thread opens starts at least here (a test of numbers
         /// above `u32::MAX`, and of the numbers running out at 2^56: `plan::MAX_PIECE`).
         pub static NEXT_PIECE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -4348,10 +4388,14 @@ impl Store {
         let planned: Arc<[std::sync::atomic::AtomicU64; 31]> = Arc::default();
         // Gate 6: the accounts of the writer, made on the thread that opens the store (the test hooks of
         // `piece_memory` are of the thread).
-        let accounts = crate::plan::Budget::new(match testing::LOAD_LIMITS.get()[1] {
+        let reload = match testing::LOAD_LIMITS.get()[1] {
             0 => crate::plan::budget::RELOAD_BYTES,
             n => usize::try_from(n).unwrap_or(usize::MAX),
-        });
+        };
+        let accounts = match testing::WRITER_BYTES.get() {
+            0 => crate::plan::Budget::new(reload),
+            w => crate::plan::Budget::of(w, reload),
+        };
         let force = Arc::new(std::sync::atomic::AtomicU64::new(testing::DIRTY.get()));
         let (refs, check);
         let front = {

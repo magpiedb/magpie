@@ -228,6 +228,10 @@ pub(crate) struct ReaderState {
     pub search_budget: AtomicUsize,
     /// The bytes reserved now: every part, cell and work that is alive.
     pub used: Arc<AtomicUsize>,
+    /// The most bytes reserved at one time, and the reservations refused (`take` with no room): counts of the
+    /// ledger of gate 6 (`testing::ledger`), read only by it.
+    high: AtomicUsize,
+    refused: AtomicU64,
     cache: Mutex<Cache>,
     made: Condvar,
     /// `testing::fast_counts`.
@@ -387,6 +391,12 @@ impl ReaderState {
         }
     }
 
+    /// For the ledger of gate 6 (`testing::ledger`): [the budget, the bytes reserved now, the most reserved at one
+    /// time, the reservations refused].
+    pub(crate) fn ledger(&self) -> [u64; 4] {
+        [self.budget() as u64, self.used.load(Relaxed) as u64, self.high.load(Relaxed) as u64, self.refused.load(Relaxed)]
+    }
+
     pub(crate) fn count(&self, i: usize, n: u64) {
         self.counts[i].fetch_add(n, Relaxed);
         FAST_DONE[i].fetch_add(n, Relaxed);
@@ -405,14 +415,18 @@ impl ReaderState {
         let budget = self.budget();
         loop {
             if self.used.load(Relaxed).checked_add(n).is_some_and(|t| t <= budget) {
-                self.used.fetch_add(n, Relaxed);
+                let now = self.used.fetch_add(n, Relaxed) + n;
+                self.high.fetch_max(now, Relaxed);
                 return true;
             }
             let victim = c.map.iter().filter_map(|(k, s)| match s {
                 Slot::Ready(p, t, b) if Arc::strong_count(p) == 1 => Some((*t, *k, *b)),
                 _ => None,
             });
-            let Some((_, key, bytes)) = victim.min_by_key(|v| v.0) else { return false };
+            let Some((_, key, bytes)) = victim.min_by_key(|v| v.0) else {
+                self.refused.fetch_add(1, Relaxed);
+                return false;
+            };
             // Its lease goes back when the part drops: here, as nobody else holds it. (A part that a search still
             // holds is never taken out: its bytes are counted until that search lets go.)
             c.map.remove(&key);

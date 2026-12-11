@@ -78,10 +78,24 @@ impl Budget {
     /// `reload`: the limit of the reload sublimit (`RELOAD_BYTES`, or what a test set: `testing::LOAD_LIMITS`). Test
     /// hooks (`piece_memory::set_test_limit`, `set_test_refusal`): the names `writer`, `words` and `reload`.
     pub fn new(reload: usize) -> Budget {
-        let w = Account::new("writer", Phase::Writer, WRITER_BYTES);
-        let words = w.sub("words", WORD_BYTES);
+        Budget::make(WRITER_BYTES, WORD_BYTES, reload)
+    }
+    /// The accounts of a writer with a W of `writer` bytes (the hidden hook `testing::WRITER_BYTES` of the gate 6
+    /// window, rows F3 and F4: a writer cache too small for the working set, a trace that grows over it). The
+    /// sublimits keep the shape of the constants: the word cache an eighth of W and the reload sublimit a quarter
+    /// (at most their constants, and the reload sublimit at most `reload`). With `WRITER_BYTES` this is `new`.
+    pub fn of(writer: usize, reload: usize) -> Budget {
+        Budget::make(writer, WORD_BYTES.min(writer / 8), reload.min(writer / 4))
+    }
+    fn make(writer: usize, words: usize, reload: usize) -> Budget {
+        let w = Account::new("writer", Phase::Writer, writer);
+        let words = w.sub("words", words);
         let reload = w.sub_as("reload", Phase::Load, reload);
         Budget { w, words, reload }
+    }
+    /// The word cache's sublimit (for the ledger of a store: `testing::ledger`).
+    pub fn words(&self) -> &Arc<Account> {
+        &self.words
     }
     pub fn w(&self) -> &Arc<Account> {
         &self.w

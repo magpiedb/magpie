@@ -184,6 +184,10 @@ impl Workspace {
     pub fn counts(&self) -> [u64; NAMES.len()] {
         std::array::from_fn(|i| self.counts[i].load(Relaxed))
     }
+    /// The reservations refused so far (no room, or a test hook).
+    pub fn refusals(&self) -> u64 {
+        self.counts[ct::REFUSED].load(Relaxed)
+    }
     /// The reservations asked for so far (refused ones too).
     pub fn takes(&self) -> u64 {
         self.takes.load(Relaxed)
