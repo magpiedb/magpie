@@ -301,10 +301,12 @@ The alignment of the example, with `jq -c '.alignment[]'`. The agent's run took 
 
 ## How the steps are lined up
 
-A run is its spans as steps in tree order: a parent before its children, and siblings by start time. Steps are lined up level by level, as a diff tool lines up lines: first the top steps of both runs, then the children of each pair.
+A run is its spans as steps in tree order: a parent before its children, and siblings by start time (then by end time, kind, name and tool). Steps are lined up level by level, as a diff tool lines up lines: first the top steps of both runs, then the children of each pair.
 
-- On each level, the most steps are paired with the same kind, name and tool. Of those choices, the pairs that are most alike win (failed or not, input, output, model). So an extra retry in `b` is the attempt that is only in B.
+- On each level, the diff first pairs the same call, wherever it is among its siblings: the same kind, name, tool and input (ids and times aside). Steps that ran in parallel can start in another order in each run, so their order does not decide their pairs.
+- Then, on the steps that are left, the diff pairs the most steps with the same kind, name and tool. Of those choices, the pairs that are most alike win (failed or not, input, output, model). So an extra retry in `b` is the attempt that is only in B.
 - Between two such pairs, steps of the same kind are paired too. Another tool at step 3 is then one changed pair, with `tool` in `differs`.
+- A step left only in A and a step left only in B with the same kind, name and tool are a pair too, wherever they are.
 - When each run has one top step, the two are a pair. A step with no pair is only in A or only in B, and so is every step inside it.
 
 ## What counts as a difference
@@ -318,13 +320,17 @@ A run is its spans as steps in tree order: a parent before its children, and sib
 | `error` | One step failed and the other did not, or both failed with other errors. |
 | `duration`, `tokens`, `cost` | The larger is at least the ratio times the smaller, and larger by at least the floor (table below). Tokens are input plus output. Cost counts only when both steps have one. |
 
+<Warning>
+  A text in `sameExceptIds` is not a difference, but it can still hide the cause. The rule for ids and times also takes out a changed date (`"delivery": "2026-12-11"` and `"2027-03-01"`), a long number (`1000000000` and `9999999999`) and another hash of 16 characters or more. When you find no other cause, look at the pairs with `sameExceptIds`.
+</Warning>
+
 `firstDifference` reads the rows in order. What a step starts with counts at its row (`at: "start"`): kind, name, tool, model, input, or a step of one run only. Its result counts after the rows of its children (`at: "end"`): output, error, time, tokens, cost. A parent's answer is made from what its children returned, so the cause inside comes first.
 
 Two runs often answer two different questions. `sameInput` is `false` when the first input of each run differs (the input of the first step that has one), ids and times aside. Then every text differs anyway, so `firstDifference` looks first at what the runs did: a step of one run only, another kind, name, tool or model, or a failure in one run only. With none of those, it looks at time, tokens and cost, and at the texts last.
 
 ## Ask from an agent
 
-The MCP tool `diff_traces` takes the same body. Its answer is shorter for an agent's context: `firstDifference` with both of its steps (`stepA`, `stepB`), `counts`, the totals of each run without the steps, and at most 20 rows that differ, each with its steps. It reads 200 steps of each run and 100 characters of each preview by default. The prompt `why_did_this_run_fail` ends with it: it finds a run of the same agent that worked and compares the two. See [MCP for agents](/guides/mcp).
+The MCP tool `diff_traces` takes the same body. Its answer is shorter for an agent's context: `firstDifference` with both of its steps (`stepA`, `stepB`), `counts`, the totals of each run without the steps, and at most 20 rows that differ, each with its steps. It reads 200 steps of each run and 100 characters of each preview by default. When a run was cut at `maxSteps`, the answer has a `note` that says so. The prompt `why_did_this_run_fail` ends with it: it finds a run of the same agent that worked and compares the two. See [MCP for agents](/guides/mcp).
 
 ## Call it from the library
 
@@ -358,11 +364,13 @@ println!("{:?}", d.first_difference.map(|f| f.summary));
 | `thresholds.tokenRatio`, `thresholds.tokens` | 2, 100 | ratio 1 or more | When the tokens differ. |
 | `thresholds.costRatio`, `thresholds.cost` | 2, 0.001 (dollars) | ratio 1 or more, cost 0 or more | When the cost differs. |
 
-A run with more steps than `maxSteps`, or with more than 256 MiB of text, has `truncated: true`. The steps after the cut are not in the answer.
+A run with more steps than `maxSteps`, or with about 256 MiB of text, has `truncated: true`. The text bound counts input, output and error. The diff checks it before each span, so the last span read can pass it. The steps after the cut are not in the answer.
+
+A cut run can have a step after its cut that the other run has before its cut. So when a run is cut, a step only in the other run at the end of a list of siblings is not the first difference (it stays in `alignment` and `counts`). The `summary` of the first difference ends with the cut, for example `A and B were cut: 30 of 43 spans read in A, 30 of 43 in B; a step after the cut is not compared`. To compare more steps, ask again with a larger `maxSteps`.
 
 <AccordionGroup>
   <Accordion title="Steps that ran in parallel">
-    Siblings are in order of their start time. When two steps ran at the same time and started in another order in `b`, one of them is a pair and the other shows as only in A and only in B.
+    Times are whole milliseconds and span ids are random, so two steps that ran at the same time can be in another order in `b`, also when they started in the same millisecond. The diff pairs them by what they are, not by their order: first the same call (kind, name, tool and input), then the steps left with the same kind, name and tool. A change still shows: another tool, another input, a failure, or a step of one run only. The order of two such steps is not compared: a run that called `search` and then `fetch` and a run that called `fetch` and then `search`, with the same inputs, have no difference.
   </Accordion>
   <Accordion title="A span written two times">
     A span id written two times with `write` (copies) is one step: the copy that `GET /v1/traces/:id/spans/:spanId` gives.
