@@ -121,7 +121,6 @@
         "base_dirty",
         "f3_writer_bytes",
         "f4_writer_bytes",
-        "f4_profile",
         "recorder_profiles"
       ]
     },

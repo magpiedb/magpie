@@ -8,7 +8,9 @@
 #   GATE6_ONLY=<groups of measure> (GATE6_ONLY=K: row K alone): no sentinel; the other rows are not run.
 #   GATE6_TEST_BUILD_JSON=<file of cargo test --release -p magpiedb --no-run --message-format=json>: verify also runs the
 #   test executables and the allocator recorder on real data (here: the dev data under the names small and real-lmcache).
-#   F3 and F4 get the W values that show their premises on the dev data (512 KiB, 16 KiB), not the protocol's.
+#   F3 and F4 get the W values that show their premises on the dry inputs, not the protocol's: F3 512 KiB (the dev data),
+#   F4 128 KiB (the bigtrace of 300 and 1,000 spans: the one trace alone outgrows it in both, and it still makes
+#   pointers; at 64 KiB and 16 KiB it makes none and the bigtrace fails, results/gate6-small-w/f4-bigtrace.json).
 #   The whole dry run is ONE heavy job: run it inside one slot of the shared wrapper (this Mac), as above; its steps
 #   then take no slot of their own (GATE6_SLOT=none, the default here). It prints the work folder: delete it when done.
 # Data: the `dev` profile (made in data/dev if missing), copied under each of the seven names of the gate.
@@ -38,7 +40,7 @@ M=$DRY/work/manifest.json
 echo "dry run in $DRY"
 $G6 prepare --dry --slot "${GATE6_SLOT:-none}" --bin-dir "$BIN" --data-root "$DRY/data" --work "$DRY/work" --manifest "$M" \
   --load-rounds 2 --query-rounds 2 --query-repeats 1 --per-kind 2 --scale-spans 20000 --stress-secs 3 \
-  --f3-writer-bytes 524288 --f4-writer-bytes 16384 "$@"
+  --f3-writer-bytes 524288 --f4-writer-bytes 131072 "$@"
 if [ -n "${GATE6_TEST_BUILD_JSON:-}" ]; then
   $G6 verify --manifest "$M" --test-build-json "$GATE6_TEST_BUILD_JSON"
 else

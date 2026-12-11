@@ -111,7 +111,7 @@ def plan_cfg(**kw):
          'bigtrace_args': [], 'upserts_args': ['--traces', '2000'], 'per_kind': 8, 'max_load': 2.0, 'cpu_busy_pct': 30.0, 'step_cap_seconds': 14400,
          'dry': False, 'slot': None, 'slots_dir': '/slots', 'monitor_seconds': 5.0,
          'default_rounds': 5, 'base_bin_dir': '/base-bin', 'base_commit': g6.PROTOCOL['base_commit'], 'base_dirty': False,
-         'f3_writer_bytes': g6.PROTOCOL['f3_writer_bytes'], 'f4_writer_bytes': g6.PROTOCOL['f4_writer_bytes'], 'f4_profile': g6.PROTOCOL['f4_profile'],
+         'f3_writer_bytes': g6.PROTOCOL['f3_writer_bytes'], 'f4_writer_bytes': g6.PROTOCOL['f4_writer_bytes'],
          'recorder_profiles': g6.PROTOCOL['recorder_profiles']}
     c.update(kw)
     if 'recorder_profiles' not in kw:  # as prepare: the recorder's data sets that the run has, else its first
@@ -908,6 +908,20 @@ class SideChecks(unittest.TestCase):
         self.assertEqual(check(st, self.pair('load')), [])
         self.assertTrue(any(c.startswith('WRITER_BYTES') for c in g6.VALIDITY))
 
+    def test_the_hidden_w_of_f4_reaches_every_write_of_the_bigtrace(self):
+        w = 1 << 23
+        f4 = {'kind': 'stress', 'profile': None, 'trials': {'on': {'expect': {'pieces': True, 'workload': 'repeated-history', 'writer_bytes': w}}}}
+        i1 = {'kind': 'stress', 'profile': None, 'trials': {'on': {'expect': {'pieces': True, 'workload': 'repeated-history'}}}}
+        trace = lambda limit: {'spans': 300, 'write': {'budget': {'w': {'limit': limit}}}}
+        base = {'pieces': True, 'workload': 'repeated-history', 'pass': True}
+        check = lambda v, pair: (self.td / 'bigtrace.json').write_text(json.dumps(v)) and g6.expect_check(self.m, pair, 'on', [], self.td)
+        self.assertIn('WRITER_BYTES_MISMATCH', check({**base, 'traces': [trace(w)]}, f4))                               # the flag did not reach the binary
+        self.assertIn('WRITER_BYTES_MISMATCH_ledger', check({**base, 'writer_bytes': w, 'traces': [trace(w), trace(128 << 20)]}, f4))   # one write had another W
+        self.assertIn('WRITER_BYTES_MISMATCH_ledger', check({**base, 'writer_bytes': w, 'traces': []}, f4))            # no write to read it from
+        self.assertEqual(check({**base, 'writer_bytes': w, 'traces': [trace(w), trace(w)]}, f4), [])
+        self.assertIn('WRITER_BYTES_MISMATCH', check({**base, 'writer_bytes': w, 'traces': [trace(w)]}, i1))            # row I has the constant W
+        self.assertEqual(check({**base, 'writer_bytes': None, 'traces': [trace(128 << 20)]}, i1), [])
+
     def test_off_and_on_must_give_the_same_first_answers_after_a_merge(self):
         sides = {s: self.tmp / s for s in g6.SIDES}
         for s, d in sides.items():
@@ -1192,31 +1206,71 @@ class ReportRows(unittest.TestCase):
     def test_f3_and_f4_say_if_their_premise_held(self):
         m = full_manifest(self.work)
         state = lambda back, stopped: {'store.ingest.json': {'writer_counts': {'pieces': {g6.CAME_BACK[0]: 0, g6.CAME_BACK[1]: back}},
-                                                             'budget': {'w': {'counts': {'tables stopped: no room for what they learn': stopped}}}}}
+                                                             'budget': {'w': {'counts': {g6.TABLES_STOPPED: stopped}}}}}
+        trace = lambda n, stopped, alone: {'spans': n, 'write': {'disk_bytes': 30, 'text_bytes_written': 100, 'budget': {'w': {
+            'limit': 1 << 23, 'counts': {g6.TABLES_STOPPED: stopped, g6.STOPPED_ALONE: alone}, 'tables': {'largest': 9, 'largest_at_a_stop': 9}}}}}
+        big = lambda *t: {'bigtrace.json': {'traces': list(t)}}
         complete(m, 'F3-small-r1', files={'off': state(0, 0), 'on': state(7, 0)})
-        complete(m, 'F4-heavy-r1', files={'off': state(0, 0), 'on': state(0, 0)})
+        complete(m, 'F4-bigtrace-r1', files={'off': big(trace(300, 0, 0), trace(1000, 0, 0)), 'on': big(trace(300, 1, 0), trace(1000, 1, 0))})
         r = g6.Report(m)
         r.build()
         note = {x['row']: x['note'] for x in r.rows if x['row'].endswith(': premise')}
         self.assertTrue(note['F3 small cache: premise'].startswith('MET'), note)
+        # a table stopped, but no trace alone outgrew W: many traces filled it (the review of 7907e31c, item 1)
         self.assertTrue(note['F4 trace over the cache: premise'].startswith('NOT MET'), note)
         self.assertEqual(r.premises_not_met, ['F4 trace over the cache'])
         cov = next(x for x in r.rules if x['rule'] == 'G6-COVERAGE' and x['scope'] == 'every planned pair and row')
         self.assertIn('premise not met', cov['note'])
-        # a table stopped in F3: each trace did not fit, so it is not the small cache alone
+        # a table stopped in F3: each trace did not fit, so it is not the small cache alone; F4 with the one trace
+        # alone over W in every size
         complete(m, 'F3-small-r1', 'a2', files={'off': state(0, 0), 'on': state(7, 2)})
-        complete(m, 'F4-heavy-r1', 'a2', files={'off': state(0, 0), 'on': state(0, 3)})
+        complete(m, 'F4-bigtrace-r1', 'a2', files={'off': big(trace(300, 0, 0), trace(1000, 0, 0)), 'on': big(trace(300, 1, 1), trace(1000, 1, 1))})
         r = g6.Report(m)
         r.build()
         self.assertEqual(r.premises_not_met, ['F3 small cache'])
-        self.assertTrue(any(x['row'].startswith('G6-LOST-SHARING trace over the cache') for x in r.rows))
+        rows = {x['row']: x for x in r.rows}
+        self.assertEqual(rows['G6-LOST-SHARING trace over the cache (W 8,388,608 bytes), 1000 spans: store bytes per byte of text written']['on'], 0.3)
+        self.assertIn('not measured', rows['G6-LOST-SHARING trace over the cache (W 8,388,608 bytes): share of trace hours that end whole']['note'])
+        # every size and every round: one size without the trace alone over W, or a second round without it
+        for att, rounds in [('a3', [big(trace(300, 1, 1), trace(1000, 1, 0))]), ('a4', [big(trace(300, 1, 1), trace(1000, 1, 1)), big(trace(300, 1, 0), trace(1000, 1, 0))])]:
+            for i, on in enumerate(rounds):
+                complete(m, f'F4-bigtrace-r{i + 1}', att, files={'off': big(trace(300, 0, 0)), 'on': on})
+            r = g6.Report(m)
+            r.build()
+            self.assertIn('F4 trace over the cache', r.premises_not_met, att)
+
+    def test_a_missing_count_is_never_a_zero(self):
+        # a renamed or missing count makes the premise NOT MET with its name; before, it read as 0 and half of the
+        # premise of F3 passed silently (the review of 7907e31c, "for later")
+        m = full_manifest(self.work)
+        full = {g6.CAME_BACK[0]: 0, g6.CAME_BACK[1]: 7}
+        for i, (pieces, counts) in enumerate([(full, {}), ({g6.CAME_BACK[1]: 7}, {'tables stopped: no room for what they learn': 0})]):
+            complete(m, 'F3-small-r1', f'a{i + 1}', files={'off': {}, 'on': {'store.ingest.json': {'writer_counts': {'pieces': pieces}, 'budget': {'w': {'counts': counts}}}}})
+            r = g6.Report(m)
+            r.build()
+            note = next(x['note'] for x in r.rows if x['row'] == 'F3 small cache: premise')
+            self.assertTrue(note.startswith('NOT MET'), note)
+            self.assertIn('COUNT MISSING', note)
+            self.assertIn('F3 small cache', r.premises_not_met)
+
+    def test_f4_says_which_count_is_missing(self):
+        m = full_manifest(self.work)
+        for i, on in enumerate([{'traces': []}, {'traces': [{'spans': 300, 'write': {'budget': {'w': {'counts': {g6.TABLES_STOPPED: 1}}}}}]}, None]):
+            complete(m, 'F4-bigtrace-r1', f'a{i + 1}', files={'off': {'bigtrace.json': {'traces': []}}, 'on': {'bigtrace.json': on} if on is not None else {}})
+            r = g6.Report(m)
+            r.build()
+            note = next(x['note'] for x in r.rows if x['row'] == 'F4 trace over the cache: premise')
+            self.assertTrue(note.startswith('NOT MET: ') and 'COUNT MISSING' in note, note)
+            self.assertIn('F4 trace over the cache', r.premises_not_met)
 
     def test_the_counts_of_the_premises_are_the_engines(self):
         # the names the premises read are the names the engine writes (a renamed count would make every premise NOT MET)
         src = (g6.REPO / 'crates/core/src/store.rs').read_text()
         for name in g6.CAME_BACK:
             self.assertIn(f'"{name}"', src)
-        self.assertIn('"tables stopped: no room for what they learn"', (g6.REPO / 'crates/core/src/plan/budget.rs').read_text())
+        budget = (g6.REPO / 'crates/core/src/plan/budget.rs').read_text()
+        for name in [g6.TABLES_STOPPED, g6.STOPPED_ALONE]:
+            self.assertIn(f'"{name}"', budget)
         self.assertIn('"magpie-budget-ledger/1"', src)
         self.assertEqual(g6.LEDGER_SCHEMA, 'magpie-budget-ledger/1')
 
@@ -1432,27 +1486,43 @@ class Plan(unittest.TestCase):
         m = full_manifest('/work')
         self.assertIn('C1 Q1-Q8 on real-swe-smith-full-history', [b['row'] for b in m['blocked']])
 
-    def test_f3_and_f4_run_the_commands_of_e_and_b_with_the_hidden_w_on_both_sides(self):
+    def test_f3_and_f4_run_the_commands_of_e_and_i_with_the_hidden_w_on_both_sides(self):
         by = {p['pair_id']: p for p in self.pairs}
-        f3, f4 = [by[f'F3-small-r{r}'] for r in (1, 2, 3)], [by[f'F4-heavy-r{r}'] for r in (1, 2, 3)]
-        for pairs, other, step, w in [(f3, 'E1-small-r1', 'live', g6.PROTOCOL['f3_writer_bytes']), (f4, 'B-heavy-r1', 'ingest', g6.PROTOCOL['f4_writer_bytes'])]:
-            for p in pairs:
-                self.assertEqual((p['stage'], p['kind']), ('F', 'small-w'), p['pair_id'])
-                for side in g6.SIDES:
-                    self.assertEqual(p['trials'][side]['expect'], {'pieces': side == 'on', 'writer_bytes': w})
-                    steps = {s['id']: s for s in p['trials'][side]['steps']}
-                    self.assertEqual(steps[step]['env'].get('MAGPIE_BENCH_WRITER_BYTES'), str(w), (p['pair_id'], side))
-                    self.assertEqual(steps[step]['env'].get('MAGPIE_BENCH_PIECES'), '1' if side == 'on' else '0')
-                    self.assertTrue({'rest', 'digest', 'hours'} <= set(steps), (p['pair_id'], side))
-                    # the same command as the row of the constant W: only the folder differs
-                    o = next(s for s in by[other]['trials'][side]['steps'] if s['id'] == step)
-                    self.assertEqual(steps[step]['argv'][:3], o['argv'][:3])
-                    self.assertEqual(steps[step]['argv'][4:], o['argv'][4:])
+        w3, w4 = g6.PROTOCOL['f3_writer_bytes'], g6.PROTOCOL['f4_writer_bytes']
+        for p in [by[f'F3-small-r{r}'] for r in (1, 2, 3)]:
+            self.assertEqual((p['stage'], p['kind']), ('F', 'small-w'), p['pair_id'])
+            for side in g6.SIDES:
+                self.assertEqual(p['trials'][side]['expect'], {'pieces': side == 'on', 'writer_bytes': w3})
+                steps = {s['id']: s for s in p['trials'][side]['steps']}
+                self.assertEqual(steps['live']['env'].get('MAGPIE_BENCH_WRITER_BYTES'), str(w3), (p['pair_id'], side))
+                self.assertEqual(steps['live']['env'].get('MAGPIE_BENCH_PIECES'), '1' if side == 'on' else '0')
+                self.assertTrue({'rest', 'digest', 'hours'} <= set(steps), (p['pair_id'], side))
+                # the same command as the row of the constant W: only the folder differs
+                o = next(s for s in by['E1-small-r1']['trials'][side]['steps'] if s['id'] == 'live')
+                self.assertEqual(steps['live']['argv'][:3], o['argv'][:3])
+                self.assertEqual(steps['live']['argv'][4:], o['argv'][4:])
+        # F4: I1's bigtrace with repeated history (one trace that grows), the hidden W as the flag of magpie-stress
+        folders = lambda a: [x for i, x in enumerate(a) if i == 0 or a[i - 1] not in ('--work-dir', '--out')]
+        for r in (1, 2, 3):
+            p = by[f'F4-bigtrace-r{r}']
+            self.assertEqual((p['stage'], p['kind'], p['profile']), ('F', 'stress', None), p['pair_id'])
+            for side in g6.SIDES:
+                self.assertEqual(p['trials'][side]['expect'], {'pieces': side == 'on', 'workload': 'repeated-history', 'writer_bytes': w4})
+                (step,) = p['trials'][side]['steps']
+                a = step['argv']
+                i = a.index('--writer-bytes')
+                self.assertEqual(a[i + 1], str(w4))
+                o = by[f'I1-bigtrace-repeated-history-r{r}']['trials'][side]['steps'][0]
+                self.assertEqual((step['id'], step['timed']), (o['id'], o['timed']))
+                self.assertEqual(folders(a[:i] + a[i + 2:]), folders(o['argv']), (p['pair_id'], side))
         # nowhere else
         for p in self.pairs:
-            if p['kind'] != 'small-w':
-                for side in p['sides']:
-                    self.assertFalse([s for s in p['trials'][side]['steps'] if 'MAGPIE_BENCH_WRITER_BYTES' in s['env']], p['pair_id'])
+            for side in p['sides']:
+                for s in p['trials'][side]['steps']:
+                    if p['kind'] != 'small-w':
+                        self.assertNotIn('MAGPIE_BENCH_WRITER_BYTES', s['env'], p['pair_id'])
+                    if not p['pair_id'].startswith('F4-'):
+                        self.assertNotIn('--writer-bytes', s['argv'], p['pair_id'])
 
     def test_only_the_s3_row_is_blocked(self):
         self.assertEqual([b['row'] for b in g6.BLOCKED], ['J S3 cold requests'])

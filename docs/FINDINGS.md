@@ -8509,11 +8509,13 @@ Also: an unknown refresh token or revoked token never waits for the lock of the 
 - Read, not run: a reload of the file during a refresh can bring back the older file for up to 2 s (a new token then gets `401` once); a code sent twice at the same moment can try to end a login not written yet; a stopped admin command that holds the lock blocks every change (no time limit); `intent://` and `ms-msdt:` redirect URIs register; direction-changing Unicode in an app name is not removed (the page says the name is not checked); a damaged logins file stops the start of the whole server (fails closed; only a hand edit makes one).
 - macOS only; nothing was run on Linux.
 
-## F-NEW-1. The W of the gate 6 rows F3 and F4: a cache too small for the working set, and a trace that grows over it
+## F-NEW-1. The W of the gate 6 rows F3 and F4: a cache too small for the working set, and one trace that grows over it
 
-**Status: BUILT, counts only (no time).** Date: 2026-12-11. Branch `t3/gate6-budget-and-merge`. Decisions D-NEW-1 to D-NEW-3, G6-D-NEW-1 to G6-D-NEW-3. Raw file: `results/gate6-small-w/counts.json` (`results/gate6-small-w/run.sh` makes it again).
+**Status: BUILT, counts only (no time).** Date: 2026-12-11. Branch `t3/gate6-budget-and-merge`. Decisions D-NEW-1 to D-NEW-3, G6-D-NEW-1 to G6-D-NEW-3. Raw files: `results/gate6-small-w/counts.json` (`results/gate6-small-w/run.sh` makes it again) and `results/gate6-small-w/f4-bigtrace.json` (`f4-bigtrace.sh`).
 
-**In plain words.** Gate 6 must measure the store when pieces lose their sharing: after a restart (rows F1, F2), when the writer's cache W is too small for the traces in work (F3), and when one trace grows over W (F4). W is a constant (128 MiB, D357), so F3 and F4 were BLOCKED. A hidden test hook now gives a smaller W to the bench binary only (D-NEW-1). These loads chose the values: F3 = the live load of `small` with W 1 MiB, F4 = the bulk load of `heavy` with W 8 MiB.
+**In plain words.** Gate 6 must measure the store when pieces lose their sharing: after a restart (rows F1, F2), when the writer's cache W is too small for the traces in work (F3), and when one trace grows over W (F4). W is a constant (128 MiB, D357), so F3 and F4 were BLOCKED. A hidden test hook now gives a smaller W to the bench binary only (D-NEW-1). These runs chose the values: F3 = the live load of `small` with W 1 MiB, F4 = the bigtrace with repeated history (ONE trace of 30,000 and of 100,000 spans, row I1) with W 8 MiB.
+
+**Correction (review of 7907e31c, item 1).** The first F4 was the bulk load of `heavy` with W 8 MiB, with the premise "a table stopped". That count also goes up when many traces fill W together, so the 56 stops of `heavy` below do not show that one trace outgrew W: the words "one trace outgrew W" of the first version of this section were not proven. F4 now runs the one long trace of the bigtrace, and its premise reads a new count of the ledger (D-NEW-2): "tables stopped: the trace alone did not fit in W (its tables and the growth it was refused)". The test `a_trace_that_alone_outgrows_w_is_told_from_many_that_fill_it` (`tests/gate6_writer.rs`) failed on the engine before it (no such count) and tells the two cases apart: one trace of 3,000 growing spans at W 512 KiB counts 1; 400 small traces in one write at W 256 KiB stop a table and count 0.
 
 **What was run.** `magpie-bench live data/small` and `magpie-bench ingest data/heavy` with pieces on, variant `zstd9-b1048576`, at the constant W and at smaller W (`MAGPIE_BENCH_WRITER_BYTES`). Generated data (`bench/gen.mjs`, macOS word list). "Traces came back": traces evicted for room that were needed again (loaded again, or not loaded: over a limit). "Texts written whole": because the trace does not share, or because its hour is plain.
 
@@ -8529,9 +8531,27 @@ Also: an unknown refresh token or revoked token never waits for the lock of the 
 | `heavy`, bulk | 256 KiB | 262,144 | 0 | 595 | 95,771 | 182,883 | 26 | 0.3414 |
 
 **What it shows.**
-- At the constant W no trace of the live load came back and no table of `heavy` stopped: today's W is not small for these loads. A trace's table stops at `TABLE_LIMIT` (65,536 entries) first: by arithmetic at most about 45 MiB (hashbrown maps grown to twice that count, the pair sizes of D249; not measured), under the 96 MiB where eviction starts. So F4 needs a smaller W.
+- At the constant W no trace of the live load came back and no table of `heavy` stopped: today's W is not small for these loads. A trace's table stops at `TABLE_LIMIT` (65,536 entries) first: by arithmetic at most about 45 MiB (hashbrown maps grown to twice that count, the pair sizes of D249), under the 96 MiB where eviction starts; the one trace of the bigtrace reached 21,349,312 bytes of tables at the constant W, at both sizes (table below). So F4 needs a smaller W.
 - F3 (`small` live, 1 MiB): traces came back and no table stopped: the working set does not fit, each trace does. That is the premise of F3.
-- F4 (`heavy` bulk, 8 MiB): tables stopped (no room in W for what they learn) while most texts were still planned: one trace outgrew W. At 1 MiB and 256 KiB almost every text of `heavy` was written whole: W was too small for one plan, not the case of F4. At 32 MiB nothing stopped.
+- `heavy` bulk at 8 MiB (the first F4): tables stopped while most texts were still planned; whether one trace or many filled W, this count cannot say (the correction above). At 1 MiB and 256 KiB almost every text of `heavy` was written whole: W was too small for one plan. At 32 MiB nothing stopped.
 - In every run W stayed at or under its limit, and nothing was charged late or forced.
+
+**F4: the one trace of the bigtrace.** `magpie-stress bigtrace --workload repeated-history` with `--pieces`, at the constant W and with `--writer-bytes`; one trace of 30,000 and one of 100,000 spans in one hour (each in its own store), each span its parent's message again (2 KB) and one of its own, 100 spans a write, a commit every 5 writes, beside 4 small traces. "Tables at the stop": the bytes of the tables of the one trace when they stopped (`w.tables.largest_at_a_stop`). "Store bytes per byte written": `disk_bytes` of the store after the write over the text bytes written (the small traces too).
+
+| W | spans | tables of the trace: largest / at the stop (bytes) | the trace alone did not fit | texts with a pointer | store bytes per byte written |
+|---|---|---|---|---|---|
+| constant (128 MiB) | 30,000 | 21,349,312 / none | 0 | 24,227 | 0.2571 |
+| constant (128 MiB) | 100,000 | 21,349,312 / none | 0 | 79,196 | 0.2709 |
+| 16,384 KiB | 30,000 | 10,699,712 / 10,699,712 | 1 | 24,162 | 0.2601 |
+| 16,384 KiB | 100,000 | 10,699,712 / 10,699,712 | 1 | 78,509 | 0.2727 |
+| 8,192 KiB | 30,000 | 5,374,912 / 5,374,912 | 1 | 22,287 | 0.2768 |
+| 8,192 KiB | 100,000 | 5,374,912 / 5,374,912 | 1 | 68,311 | 0.2855 |
+| 4,096 KiB | 30,000 | 2,704,320 / 2,704,320 | 1 | 20,177 | 0.2877 |
+| 4,096 KiB | 100,000 | 2,704,320 / 2,704,320 | 1 | 55,227 | 0.2933 |
+
+- At the constant W the one trace never stops (its tables stop growing at `TABLE_LIMIT` entries, 21,349,312 bytes at both sizes). At 4, 8 and 16 MiB it alone did not fit at both sizes, every run passed its checks (every list, span, trace and export line; pointers made) and nothing was charged late or forced. 8 MiB is the middle of that range: its table stopped at 5,374,912 bytes, and the growth it asked for would have passed 8 MiB with no other trace in W. That is the premise of F4, and the window checks it in every round.
+- Sharing lost, untimed (not the window's result): at 8 MiB the store is 0.2768 bytes per byte written against 0.2571 at the constant W (30,000 spans), 0.2855 against 0.2709 (100,000 spans). The off side at 8 MiB passed too (no pieces: 0.3191 and 0.3161).
+- The dry run (300 and 1,000 spans of 1 MB, `dry-run.sh`): at 128 KiB the trace alone did not fit at both sizes and still made pointers; at 64 KiB and 16 KiB it made no pointer and the bigtrace failed (with pieces it needs one); at 256 KiB the trace of 300 spans fit (its tables reach 168,896 bytes at the constant W). So the dry W of F4 is 128 KiB.
+- One run for each W. The table bytes, the counts and the pointers were the same in a first run by hand (not kept); two store-byte ratios moved by up to 0.003 (merges at other moments), so a ratio here is a direction, not a result.
 
 **Limits.** One Mac, other jobs running, one run per value in the file. The counts move from run to run (a first run by hand, not kept, gave other counts with the same premises: not a result): commits and merges come at other moments on a busy machine. So the window checks each premise in every round (the report row "premise", and G6-COVERAGE does not pass when one does not hold). The bytes here are `disk_bytes` of an open writer right after its load, not the at-rest W/L of the window. Generated data only: real data sets were not run with a small W here.

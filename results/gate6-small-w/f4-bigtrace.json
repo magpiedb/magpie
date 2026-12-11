@@ -1,0 +1,655 @@
+{
+ "what": "Untimed bigtrace runs with repeated history at the constant W (writer_bytes null) and at smaller W through the hidden flag (G6-D-NEW-3). stopped_alone: the count of the ledger \"tables stopped: the trace alone did not fit in W (its tables and the growth it was refused)\"; tables.largest_at_a_stop: the bytes of the tables of the one trace when it stopped. A run with pieces on fails (pass false) when the trace made no text with a pointer. Counts and bytes only; generated data.",
+ "command": "results/gate6-small-w/f4-bigtrace.sh <bin dir> <out.json>",
+ "runs": [
+  {
+   "run": "protocol-on-0",
+   "exit": 0,
+   "pass": true,
+   "pieces": true,
+   "writer_bytes": null,
+   "sizes": [
+    30000,
+    100000
+   ],
+   "span_mb": null,
+   "default_sizes": true,
+   "traces": [
+    {
+     "spans": 30000,
+     "pass": true,
+     "w": {
+      "limit": 134217728,
+      "high": 24478240,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 21349312,
+      "largest_at_a_stop": 0
+     },
+     "tables_stopped": 0,
+     "stopped_alone": 0,
+     "cached_traces_evicted": 0,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 24227,
+     "disk_bytes": 32697236,
+     "text_bytes_written": 127160634,
+     "store_bytes_per_byte_written": 0.2571
+    },
+    {
+     "spans": 100000,
+     "pass": true,
+     "w": {
+      "limit": 134217728,
+      "high": 24764890,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 21349312,
+      "largest_at_a_stop": 0
+     },
+     "tables_stopped": 0,
+     "stopped_alone": 0,
+     "cached_traces_evicted": 0,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 79196,
+     "disk_bytes": 114831543,
+     "text_bytes_written": 423815646,
+     "store_bytes_per_byte_written": 0.2709
+    }
+   ]
+  },
+  {
+   "run": "protocol-on-4194304",
+   "exit": 0,
+   "pass": true,
+   "pieces": true,
+   "writer_bytes": 4194304,
+   "sizes": [
+    30000,
+    100000
+   ],
+   "span_mb": null,
+   "default_sizes": true,
+   "traces": [
+    {
+     "spans": 30000,
+     "pass": true,
+     "w": {
+      "limit": 4194304,
+      "high": 3299694,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 2704320,
+      "largest_at_a_stop": 2704320
+     },
+     "tables_stopped": 1,
+     "stopped_alone": 1,
+     "cached_traces_evicted": 270,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 20177,
+     "disk_bytes": 36579802,
+     "text_bytes_written": 127160634,
+     "store_bytes_per_byte_written": 0.2877
+    },
+    {
+     "spans": 100000,
+     "pass": true,
+     "w": {
+      "limit": 4194304,
+      "high": 3299694,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 2704320,
+      "largest_at_a_stop": 2704320
+     },
+     "tables_stopped": 1,
+     "stopped_alone": 1,
+     "cached_traces_evicted": 935,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 55227,
+     "disk_bytes": 124323432,
+     "text_bytes_written": 423815646,
+     "store_bytes_per_byte_written": 0.2933
+    }
+   ]
+  },
+  {
+   "run": "protocol-on-8388608",
+   "exit": 0,
+   "pass": true,
+   "pieces": true,
+   "writer_bytes": 8388608,
+   "sizes": [
+    30000,
+    100000
+   ],
+   "span_mb": null,
+   "default_sizes": true,
+   "traces": [
+    {
+     "spans": 30000,
+     "pass": true,
+     "w": {
+      "limit": 8388608,
+      "high": 6448946,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 5374912,
+      "largest_at_a_stop": 5374912
+     },
+     "tables_stopped": 1,
+     "stopped_alone": 1,
+     "cached_traces_evicted": 280,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 22287,
+     "disk_bytes": 35198054,
+     "text_bytes_written": 127160634,
+     "store_bytes_per_byte_written": 0.2768
+    },
+    {
+     "spans": 100000,
+     "pass": true,
+     "w": {
+      "limit": 8388608,
+      "high": 6449116,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 5374912,
+      "largest_at_a_stop": 5374912
+     },
+     "tables_stopped": 1,
+     "stopped_alone": 1,
+     "cached_traces_evicted": 840,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 68311,
+     "disk_bytes": 120978777,
+     "text_bytes_written": 423815646,
+     "store_bytes_per_byte_written": 0.2855
+    }
+   ]
+  },
+  {
+   "run": "protocol-on-16777216",
+   "exit": 0,
+   "pass": true,
+   "pieces": true,
+   "writer_bytes": 16777216,
+   "sizes": [
+    30000,
+    100000
+   ],
+   "span_mb": null,
+   "default_sizes": true,
+   "traces": [
+    {
+     "spans": 30000,
+     "pass": true,
+     "w": {
+      "limit": 16777216,
+      "high": 12381032,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 10699712,
+      "largest_at_a_stop": 10699712
+     },
+     "tables_stopped": 1,
+     "stopped_alone": 1,
+     "cached_traces_evicted": 0,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 24162,
+     "disk_bytes": 33080570,
+     "text_bytes_written": 127160634,
+     "store_bytes_per_byte_written": 0.2601
+    },
+    {
+     "spans": 100000,
+     "pass": true,
+     "w": {
+      "limit": 16777216,
+      "high": 12743936,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 10699712,
+      "largest_at_a_stop": 10699712
+     },
+     "tables_stopped": 1,
+     "stopped_alone": 1,
+     "cached_traces_evicted": 575,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 78509,
+     "disk_bytes": 115575156,
+     "text_bytes_written": 423815646,
+     "store_bytes_per_byte_written": 0.2727
+    }
+   ]
+  },
+  {
+   "run": "protocol-off-8388608",
+   "exit": 0,
+   "pass": true,
+   "pieces": false,
+   "writer_bytes": 8388608,
+   "sizes": [
+    30000,
+    100000
+   ],
+   "span_mb": null,
+   "default_sizes": true,
+   "traces": [
+    {
+     "spans": 30000,
+     "pass": true,
+     "w": {
+      "limit": 8388608,
+      "high": 0,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 0,
+      "largest_at_a_stop": 0
+     },
+     "tables_stopped": 0,
+     "stopped_alone": 0,
+     "cached_traces_evicted": 0,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 0,
+     "disk_bytes": 40582038,
+     "text_bytes_written": 127160634,
+     "store_bytes_per_byte_written": 0.3191
+    },
+    {
+     "spans": 100000,
+     "pass": true,
+     "w": {
+      "limit": 8388608,
+      "high": 0,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 0,
+      "largest_at_a_stop": 0
+     },
+     "tables_stopped": 0,
+     "stopped_alone": 0,
+     "cached_traces_evicted": 0,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 0,
+     "disk_bytes": 133963832,
+     "text_bytes_written": 423815646,
+     "store_bytes_per_byte_written": 0.3161
+    }
+   ]
+  },
+  {
+   "run": "dry-on-0",
+   "exit": 0,
+   "pass": true,
+   "pieces": true,
+   "writer_bytes": null,
+   "sizes": [
+    300,
+    1000
+   ],
+   "span_mb": null,
+   "default_sizes": false,
+   "traces": [
+    {
+     "spans": 300,
+     "pass": true,
+     "w": {
+      "limit": 134217728,
+      "high": 339088,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 168896,
+      "largest_at_a_stop": 0
+     },
+     "tables_stopped": 0,
+     "stopped_alone": 0,
+     "cached_traces_evicted": 0,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 211,
+     "disk_bytes": 484237,
+     "text_bytes_written": 1267574,
+     "store_bytes_per_byte_written": 0.382
+    },
+    {
+     "spans": 1000,
+     "pass": true,
+     "w": {
+      "limit": 134217728,
+      "high": 935018,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 691648,
+      "largest_at_a_stop": 0
+     },
+     "tables_stopped": 0,
+     "stopped_alone": 0,
+     "cached_traces_evicted": 0,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 764,
+     "disk_bytes": 1394978,
+     "text_bytes_written": 4237917,
+     "store_bytes_per_byte_written": 0.3292
+    }
+   ]
+  },
+  {
+   "run": "dry-on-16384",
+   "exit": 1,
+   "pass": false,
+   "pieces": true,
+   "writer_bytes": 16384,
+   "sizes": [
+    300,
+    1000
+   ],
+   "span_mb": null,
+   "default_sizes": false,
+   "traces": [
+    {
+     "spans": 300,
+     "pass": true,
+     "w": {
+      "limit": 16384,
+      "high": 15040,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 11776,
+      "largest_at_a_stop": 11776
+     },
+     "tables_stopped": 1,
+     "stopped_alone": 1,
+     "cached_traces_evicted": 2,
+     "commits_asked_for_room": 1,
+     "texts_with_a_pointer": 0,
+     "disk_bytes": 571066,
+     "text_bytes_written": 1267574,
+     "store_bytes_per_byte_written": 0.4505
+    },
+    {
+     "spans": 1000,
+     "pass": true,
+     "w": {
+      "limit": 16384,
+      "high": 16240,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 11776,
+      "largest_at_a_stop": 11776
+     },
+     "tables_stopped": 5,
+     "stopped_alone": 1,
+     "cached_traces_evicted": 9,
+     "commits_asked_for_room": 3,
+     "texts_with_a_pointer": 0,
+     "disk_bytes": 1715691,
+     "text_bytes_written": 4237917,
+     "store_bytes_per_byte_written": 0.4048
+    }
+   ]
+  },
+  {
+   "run": "dry-on-65536",
+   "exit": 1,
+   "pass": false,
+   "pieces": true,
+   "writer_bytes": 65536,
+   "sizes": [
+    300,
+    1000
+   ],
+   "span_mb": null,
+   "default_sizes": false,
+   "traces": [
+    {
+     "spans": 300,
+     "pass": true,
+     "w": {
+      "limit": 65536,
+      "high": 61934,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 41408,
+      "largest_at_a_stop": 41408
+     },
+     "tables_stopped": 1,
+     "stopped_alone": 1,
+     "cached_traces_evicted": 3,
+     "commits_asked_for_room": 1,
+     "texts_with_a_pointer": 0,
+     "disk_bytes": 568102,
+     "text_bytes_written": 1267574,
+     "store_bytes_per_byte_written": 0.4482
+    },
+    {
+     "spans": 1000,
+     "pass": true,
+     "w": {
+      "limit": 65536,
+      "high": 61934,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 41408,
+      "largest_at_a_stop": 41408
+     },
+     "tables_stopped": 1,
+     "stopped_alone": 1,
+     "cached_traces_evicted": 9,
+     "commits_asked_for_room": 3,
+     "texts_with_a_pointer": 0,
+     "disk_bytes": 1752659,
+     "text_bytes_written": 4237917,
+     "store_bytes_per_byte_written": 0.4136
+    }
+   ]
+  },
+  {
+   "run": "dry-on-131072",
+   "exit": 0,
+   "pass": true,
+   "pieces": true,
+   "writer_bytes": 131072,
+   "sizes": [
+    300,
+    1000
+   ],
+   "span_mb": null,
+   "default_sizes": false,
+   "traces": [
+    {
+     "spans": 300,
+     "pass": true,
+     "w": {
+      "limit": 131072,
+      "high": 118416,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 85440,
+      "largest_at_a_stop": 85440
+     },
+     "tables_stopped": 1,
+     "stopped_alone": 1,
+     "cached_traces_evicted": 0,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 39,
+     "disk_bytes": 519255,
+     "text_bytes_written": 1267574,
+     "store_bytes_per_byte_written": 0.4096
+    },
+    {
+     "spans": 1000,
+     "pass": true,
+     "w": {
+      "limit": 131072,
+      "high": 123448,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 85440,
+      "largest_at_a_stop": 85440
+     },
+     "tables_stopped": 1,
+     "stopped_alone": 1,
+     "cached_traces_evicted": 8,
+     "commits_asked_for_room": 2,
+     "texts_with_a_pointer": 114,
+     "disk_bytes": 1713461,
+     "text_bytes_written": 4237917,
+     "store_bytes_per_byte_written": 0.4043
+    }
+   ]
+  },
+  {
+   "run": "dry-on-262144",
+   "exit": 0,
+   "pass": true,
+   "pieces": true,
+   "writer_bytes": 262144,
+   "sizes": [
+    300,
+    1000
+   ],
+   "span_mb": null,
+   "default_sizes": false,
+   "traces": [
+    {
+     "spans": 300,
+     "pass": true,
+     "w": {
+      "limit": 262144,
+      "high": 216874,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 168896,
+      "largest_at_a_stop": 0
+     },
+     "tables_stopped": 0,
+     "stopped_alone": 0,
+     "cached_traces_evicted": 0,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 211,
+     "disk_bytes": 484217,
+     "text_bytes_written": 1267574,
+     "store_bytes_per_byte_written": 0.382
+    },
+    {
+     "spans": 1000,
+     "pass": true,
+     "w": {
+      "limit": 262144,
+      "high": 235320,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 168896,
+      "largest_at_a_stop": 168896
+     },
+     "tables_stopped": 1,
+     "stopped_alone": 1,
+     "cached_traces_evicted": 5,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 723,
+     "disk_bytes": 1476243,
+     "text_bytes_written": 4237917,
+     "store_bytes_per_byte_written": 0.3483
+    }
+   ]
+  },
+  {
+   "run": "dry-off-131072",
+   "exit": 0,
+   "pass": true,
+   "pieces": false,
+   "writer_bytes": 131072,
+   "sizes": [
+    300,
+    1000
+   ],
+   "span_mb": null,
+   "default_sizes": false,
+   "traces": [
+    {
+     "spans": 300,
+     "pass": true,
+     "w": {
+      "limit": 131072,
+      "high": 0,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 0,
+      "largest_at_a_stop": 0
+     },
+     "tables_stopped": 0,
+     "stopped_alone": 0,
+     "cached_traces_evicted": 0,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 0,
+     "disk_bytes": 516608,
+     "text_bytes_written": 1267574,
+     "store_bytes_per_byte_written": 0.4076
+    },
+    {
+     "spans": 1000,
+     "pass": true,
+     "w": {
+      "limit": 131072,
+      "high": 0,
+      "late": 0,
+      "forced": 0
+     },
+     "tables": {
+      "largest": 0,
+      "largest_at_a_stop": 0
+     },
+     "tables_stopped": 0,
+     "stopped_alone": 0,
+     "cached_traces_evicted": 0,
+     "commits_asked_for_room": 0,
+     "texts_with_a_pointer": 0,
+     "disk_bytes": 1661579,
+     "text_bytes_written": 4237917,
+     "store_bytes_per_byte_written": 0.3921
+    }
+   ]
+  }
+ ]
+}

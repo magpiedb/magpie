@@ -97,11 +97,12 @@ PROTOCOL = {'profiles': PROFILES, 'load_rounds': 3, 'query_rounds': 5, 'query_re
             'per_kind': 8, 'stress_secs': 120, 'variant': 'zstd9-b1048576', 'cpu_busy_pct': 30.0, 'monitor_seconds': 5.0,
             # row K: five paired rounds against main before gate 6 (60ff0c8)
             'default_rounds': 5, 'base_commit': '60ff0c8858a3d0032b5e68db0f9453e2ee34ec2f',
-            # rows F3 and F4 (G6-D-NEW-3): the byte budget W of the writer's pieces, set through the hidden hook of the
-            # bench binary (MAGPIE_BENCH_WRITER_BYTES, never a user option: D357). F3: the live load of small with a W
-            # its working set does not fit in (each trace still fits); F4: the bulk load of heavy with a W that its
-            # longest traces outgrow. Chosen from untimed counts (bench/gate6/README.md, section 5).
-            'f3_writer_bytes': 1 << 20, 'f4_writer_bytes': 8 << 20, 'f4_profile': 'heavy',
+            # rows F3 and F4 (G6-D-NEW-3): the byte budget W of the writer's pieces, set through the hidden hook
+            # (never a user option: D357). F3: the live load of small with a W its working set does not fit in (each
+            # trace still fits; magpie-bench, MAGPIE_BENCH_WRITER_BYTES); F4: the one long trace of row I's bigtrace
+            # (repeated history) with a W that this one trace alone outgrows (magpie-stress --writer-bytes). Chosen
+            # from untimed counts (F-NEW-1, results/gate6-small-w/).
+            'f3_writer_bytes': 1 << 20, 'f4_writer_bytes': 8 << 20,
             # the allocator recorder on real data in verify (G6-BUDGET, G6-D-NEW-1): the data sets of the recorder tests
             'recorder_profiles': ['small', 'real-lmcache']}
 # Processes that make a timed run wrong (AGENTS.md rule 2): builds, tests, benchmarks, data tools, stores, Docker's VM.
@@ -744,12 +745,11 @@ class Planner:
                         self.rest('rest', store), self.digest(s, small, store, pid)] + \
                     ([self.check_query('check', s, small, store, f'{self.tdir(pid, s)}/check.json')] if st_truth else []) + [self.bench('hours', s, 'hours', store)]
             efg.append(self.pair('F', 'restart-load', pid, r, st2, small, 'restart', side_on))
-        # F3 and F4 (G6-LOST-SHARING; G6-D-NEW-3): the same commands as E1 and B with a small W, through the hidden
-        # hook of the bench binary (MAGPIE_BENCH_WRITER_BYTES). Both sides get it (the off side has no pieces: its W
-        # holds nothing). F3: the live load of small, a W its working set does not fit in; F4: the bulk load of
-        # heavy (its traces repeat inside: they grow), a W that its longest traces outgrow. The premise of each is
-        # checked in the report from the on side's counts.
-        f4p = c['f4_profile'] if c['f4_profile'] in c['profiles'] else small
+        # F3 and F4 (G6-LOST-SHARING; G6-D-NEW-3): the same commands as rows of the constant W, with a small W through
+        # the hidden hook. Both sides get it (the off side has no pieces: its W holds nothing). F3: E1's live load of
+        # small, a W its working set does not fit in; F4: I1's bigtrace with repeated history (ONE trace of 30,000
+        # and of 100,000 spans in one hour, each span its parent's message again and one of its own), a W that the
+        # one trace alone outgrows. The premise of each is checked in the report from the on side's counts.
         small_w = lambda w: (lambda s: {'pieces': s == 'on', 'writer_bytes': w})
         for r in range(1, LR + 1):
             pid = f'F3-{small}-r{r}'
@@ -759,13 +759,13 @@ class Planner:
                         self.rest('rest', store), self.digest(s, small, store, pid)] + \
                     ([self.check_query('check', s, small, store, f'{self.tdir(pid, s)}/check.json')] if st_truth else []) + [self.bench('hours', s, 'hours', store)]
             efg.append(self.pair('F', 'small-cache', pid, r, st3, small, 'small-w', small_w(c['f3_writer_bytes'])))
-            pid = f'F4-{f4p}-r{r}'
+            pid = f'F4-bigtrace-r{r}'
             def st4(s, pid=pid):
-                store = self.store(pid, s)
-                return [self.bench('ingest', s, 'ingest', self.data(f4p), store, V, timed=True, env={'MAGPIE_BENCH_WRITER_BYTES': str(c['f4_writer_bytes'])}),
-                        self.rest('rest', store), self.digest(s, f4p, store, pid)] + \
-                    ([self.check_query('check', s, f4p, store, f'{self.tdir(pid, s)}/check.json')] if c['truth'][f4p] else []) + [self.bench('hours', s, 'hours', store)]
-            efg.append(self.pair('F', 'trace-over-cache', pid, r, st4, f4p, 'small-w', small_w(c['f4_writer_bytes'])))
+                return [{'id': 'bigtrace', 'timed': True, 'env': {},
+                         'argv': [self.bin['magpie-stress'], 'bigtrace', '--workload', 'repeated-history', '--writer-bytes', str(c['f4_writer_bytes']),
+                                  '--work-dir', self.store(pid, s, 'work'), '--out', f'{self.tdir(pid, s)}/bigtrace.json', *c['bigtrace_args'], *(['--pieces'] if s == 'on' else [])]}]
+            efg.append(self.pair('F', 'trace-over-cache', pid, r, st4, None, 'stress',
+                                 lambda s: {'pieces': s == 'on', 'workload': 'repeated-history', 'writer_bytes': c['f4_writer_bytes']}))
         for p in [x for x in ['small', 'real-lmcache'] if x in c['profiles']]:
             for r in range(1, LR + 1):
                 pid = f'G1-{p}-r{r}'
@@ -1100,7 +1100,7 @@ def cmd_prepare(a):
            'slot': None if a.slot == 'none' else (a.slot or default_slot()), 'slots_dir': slots_dir, 'monitor_seconds': a.monitor_seconds,
            'default_rounds': a.default_rounds, 'base_bin_dir': str(Path(a.base_bin_dir).resolve()) if base else None,
            'base_commit': base['commit'] if base else None, 'base_dirty': base['dirty'] if base else None,
-           'f3_writer_bytes': a.f3_writer_bytes, 'f4_writer_bytes': a.f4_writer_bytes, 'f4_profile': PROTOCOL['f4_profile'],
+           'f3_writer_bytes': a.f3_writer_bytes, 'f4_writer_bytes': a.f4_writer_bytes,
            'recorder_profiles': [x for x in PROTOCOL['recorder_profiles'] if x in profiles] or profiles[:1]}
     # The case files: made here, outside quiet time, from the hashed inputs (private: words and ids of the data).
     cases = {}
@@ -1331,6 +1331,12 @@ def expect_check(m, pair, side, recs, td):
             need(v.get('pieces') == want_pieces, 'PIECES_OPTION_MISMATCH')
             need(v.get('workload') == want.get('workload'), 'WORKLOAD_MISMATCH')
             need(v.get('pass') is True, 'STRESS_FAILED')
+            # the hidden W of row F4 (G6-D-NEW-3): set where the plan says, read back from the ledger of every write
+            wb = want.get('writer_bytes')
+            need(v.get('writer_bytes') == wb, 'WRITER_BYTES_MISMATCH')
+            if wb is not None:
+                leds = [(t.get('write') or {}).get('budget') for t in v.get('traces') or []]
+                need(bool(leds) and all(((x or {}).get('w') or {}).get('limit') == wb for x in leds), 'WRITER_BYTES_MISMATCH_ledger')
     for r in recs:
         need(r['code'] == 'OK', f"STEP_{r['id']}_{r['code']}")
         if r.get('machine_problems') and not m['dry']:
@@ -1956,13 +1962,64 @@ CAME_BACK = ['traces loaded from the index (gate 3d: a trace that was not in the
              'traces not loaded: over a limit (the weighted cache, the table limit, the recipe numbers, the bytes held at once, the own text read), or copies of one span on a pick of the summary']
 
 
+# the W counts of the premises of F3 and F4 (`COUNT_NAMES`, crates/core/src/plan/budget.rs)
+TABLES_STOPPED = 'tables stopped: no room for what they learn'
+STOPPED_ALONE = 'tables stopped: the trace alone did not fit in W (its tables and the growth it was refused)'
+
+
+class CountMissing(Exception):
+    """A count that a premise reads is not in the result (a renamed count, an old binary, no ledger): the premise is
+    NOT MET and says which count, never a silent 0."""
+
+
+def count(d, name, where):
+    v = d.get(name) if isinstance(d, dict) else None
+    if not isinstance(v, int) or isinstance(v, bool):
+        raise CountMissing(f'{where}: "{name}"')
+    return v
+
+
+def w_counts(state):
+    return (((state or {}).get('budget') or {}).get('w') or {}).get('counts')
+
+
 def came_back(state):
-    pieces = (state.get('writer_counts') or {}).get('pieces') or {}
-    return sum(pieces.get(k) or 0 for k in CAME_BACK)
+    pieces = ((state or {}).get('writer_counts') or {}).get('pieces')
+    return sum(count(pieces, k, 'writer_counts.pieces') for k in CAME_BACK)
 
 
 def tables_stopped(state):
-    return ((((state.get('budget') or {}).get('w') or {}).get('counts') or {}).get('tables stopped: no room for what they learn')) or 0
+    return count(w_counts(state), TABLES_STOPPED, 'budget.w.counts')
+
+
+def f3_premise(v):
+    """F3 (G6-D-NEW-3), the on side of one round (store.ingest.json): traces evicted for room came back, and no
+    table stopped (each trace fits in W)."""
+    cb, ts = came_back(v), tables_stopped(v)
+    return cb > 0 and ts == 0, f'came back {cb}, tables stopped {ts}'
+
+
+def f4_premise(v):
+    """F4 (G6-D-NEW-3), the on side of one round (bigtrace.json): in the write of EVERY size, the one long trace
+    alone did not fit in W (its tables and the growth it was refused: `STOPPED_ALONE`), not many traces together."""
+    traces = (v or {}).get('traces') or []
+    if not traces:
+        raise CountMissing('traces: no trace in the bigtrace result')
+    ok, seen = True, []
+    for t in traces:
+        write = (t or {}).get('write') or {}
+        alone = count(w_counts(write), STOPPED_ALONE, f"traces[{t.get('spans')} spans].write.budget.w.counts")
+        tables = ((write.get('budget') or {}).get('w') or {}).get('tables') or {}
+        seen.append(f"{t.get('spans')} spans: alone {alone}, its tables at the stop {tables.get('largest_at_a_stop')} bytes")
+        ok = ok and alone > 0
+    return ok, ', '.join(seen)
+
+
+def premise(test, v):
+    try:
+        return test(v)
+    except CountMissing as e:
+        return False, f'COUNT MISSING {e}'
 
 
 def ledgers(v, where=''):
@@ -1979,8 +2036,10 @@ def ledgers(v, where=''):
 
 
 def ledger_problems(led):
-    """G6-BUDGET of one ledger: nothing charged late or forced in W and its sublimits, and no account's high water
-    over its limit. A writer's ledger has W; a read-only store's has none (null)."""
+    """G6-BUDGET of one ledger: nothing charged late or forced in W and its sublimits (the check that can fail), and
+    no account's high water over its limit (a record: each account refuses a grant over its limit, so W is over only
+    by a forced charge, already counted, and R and S never are; G6-D-NEW-1). A writer's ledger has W; a read-only
+    store's has none (null). "No uncharged gap" is the recorder of verify, not this."""
     probs = []
     for a in ['w', 'words', 'reload', 'r', 's']:
         x = led.get(a)
@@ -2199,30 +2258,48 @@ class Report:
                 for name, n in sorted(fell.items()):
                     self.rows.append({'row': f'C {prof} with pieces, {name}', 'value': n, 'rule': 'G6-SCAN (counts over all rounds)'})
         # E, F, G
-        f4p = c['f4_profile'] if c['f4_profile'] in c['profiles'] else small
         f3w, f4w = c['f3_writer_bytes'], c['f4_writer_bytes']
         for stem, name, sid in [(f'E1-{small}-', 'E live (small)', 'live'), (f'F1-{small}-', 'F restart in the live load', 'live'), (f'F2-{small}-', 'F restart in the bulk load', 'ingest'),
-                                (f'F3-{small}-', f'F3 small cache: the live load of {small} with W {f3w:,} bytes', 'live'),
-                                (f'F4-{f4p}-', f'F4 trace over the cache: the bulk load of {f4p} with W {f4w:,} bytes', 'ingest')]:
+                                (f'F3-{small}-', f'F3 small cache: the live load of {small} with W {f3w:,} bytes', 'live')]:
             self.row(name + ' seconds', stem, self.rounds(stem, lambda p, s: sidecar(p, s).get('ingest_seconds')), 's')
             self.row(name + ' peak footprint', stem, self.rounds(stem, lambda p, s, sid=sid: (self.step(p, s, sid) or {}).get('peak_memory_footprint_bytes')), 'bytes')
+        # F4: I1's bigtrace with repeated history, with a W that its one trace alone outgrows (the rows of I1 are the
+        # same load at the constant W)
+        f4, f4name = 'F4-bigtrace-', f'F4 trace over the cache: bigtrace repeated-history with W {f4w:,} bytes'
+        self.row(f'{f4name} (all steps, process seconds)', f4, self.rounds(f4, lambda p, s: (self.step(p, s, 'bigtrace') or {}).get('real_seconds')), 's')
+        big = lambda p, s, n: next((t for t in (self.side_file(p, s, 'bigtrace.json') or {}).get('traces', []) if str(t.get('spans')) == n), None)
+        for n in ['30000', '100000', '300', '1000']:
+            rr = self.rounds(f4, lambda p, s, n=n: ((big(p, s, n) or {}).get('write') or {}).get('footprint_peak_mb'))
+            if any(r[0] is not None for r in rr):
+                self.row(f'{f4name}, {n} spans write peak footprint', f4, rr, 'MB')
         # the premises of F3 and F4 (G6-D-NEW-3), from the on side's counts of every valid round: a row whose premise
-        # does not hold measures nothing it names (G6-COVERAGE then does not pass)
+        # does not hold measures nothing it names (G6-COVERAGE then does not pass). A count that is not there is
+        # NOT MET with its name (`CountMissing`), never a 0.
         self.premises_not_met = []
-        for stem, name, test, what in [
-                (f'F3-{small}-', 'F3 small cache', lambda v: came_back(v) > 0 and tables_stopped(v) == 0,
+        for stem, name, test, file, what in [
+                (f'F3-{small}-', 'F3 small cache', f3_premise, 'store.ingest.json',
                  'traces evicted for room came back (loaded again, or not loaded: over a limit), and no table stopped (each trace fits in W)'),
-                (f'F4-{f4p}-', 'F4 trace over the cache', lambda v: tables_stopped(v) > 0, 'a table stopped: no room in W for what it learns (a trace outgrew W)')]:
-            vals = [sidecar(p, 'on') for p in self.pairs(stem) if self.valid(p)]
-            met = bool(vals) and all(test(v) for v in vals)
-            seen = '; '.join(f'round {i + 1}: came back {came_back(v)}, tables stopped {tables_stopped(v)}' for i, v in enumerate(vals))
+                (f4, 'F4 trace over the cache', f4_premise, 'bigtrace.json',
+                 f'in the write of every size the one trace alone did not fit in W ("{STOPPED_ALONE}" > 0)')]:
+            vals = [self.side_file(p, 'on', file) for p in self.pairs(stem) if self.valid(p)]
+            got = [premise(test, v) for v in vals]
+            met = bool(got) and all(ok for ok, _ in got)
+            seen = '; '.join(f'round {i + 1}: {why}' for i, (_, why) in enumerate(got))
             self.rows.append({'row': f'{name}: premise', 'stems': [stem], 'rule': 'G6-LOST-SHARING (G6-D-NEW-3)',
                               'note': f"{'MET' if met else 'NOT MET' if vals else 'NOT RUN'}: {what} ({seen or 'no valid round'})"})
             if vals and not met:
                 self.premises_not_met.append(name)
+        # G6-LOST-SHARING of F4: the store bytes per byte of text written, per size, next to the same load at the
+        # constant W (I1); the bigtrace has no hours step
+        for stem, name in [(f4, f'trace over the cache (W {f4w:,} bytes)'), ('I1-bigtrace-repeated-history-', 'trace over the cache, the same load at the constant W (I1)')]:
+            for n in ['30000', '100000', '300', '1000']:
+                rr = self.rounds(stem, lambda p, s, n=n: ratio(((big(p, s, n) or {}).get('write') or {}).get('disk_bytes'), ((big(p, s, n) or {}).get('write') or {}).get('text_bytes_written')))
+                if any(r[0] is not None for r in rr):
+                    self.row(f'G6-LOST-SHARING {name}, {n} spans: store bytes per byte of text written', stem, rr, 'bytes/byte', 'G6-LOST-SHARING (measured, no line)')
+        self.rows.append({'row': f'G6-LOST-SHARING trace over the cache (W {f4w:,} bytes): share of trace hours that end whole', 'stems': [f4],
+                          'rule': 'G6-LOST-SHARING (measured, no line)', 'note': 'not measured (the bigtrace has no hours step)'})
         for stem, name in [(f'F1-{small}-', 'restart in the live load'), (f'F2-{small}-', 'restart in the bulk load'),
-                           (f'F3-{small}-', f'small cache (W {f3w:,} bytes; the same load at the constant W: E live)'),
-                           (f'F4-{f4p}-', f'trace over the cache (W {f4w:,} bytes; the same load at the constant W: B {f4p})')]:
+                           (f'F3-{small}-', f'small cache (W {f3w:,} bytes; the same load at the constant W: E live)')]:
             bpr = self.rounds(stem, lambda p, s: ratio(((sidecar(p, s).get('snap') or {}).get('folder_file_bytes') or {}).get('bytes'), sidecar(p, s).get('raw_bytes')))
             self.row(f'G6-LOST-SHARING {name}: store bytes per raw byte', stem, bpr, 'bytes/byte', 'G6-LOST-SHARING (measured, no line)')
 
