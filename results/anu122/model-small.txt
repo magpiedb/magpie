@@ -1,59 +1,60 @@
 
 running 1 test
+test model_small has been running for over 60 seconds
 crash_copy copied again 0 times (the folder listing skipped a live file)
-model_small: drop_before so far, all tests of this run: 39 calls, 130 spans dropped, 39 traces dropped, 4 traces cut, 39 segments removed whole
-model_small: commits that moved a kept summary so far, all tests of this run: a committed span replaced: 28; the root span replaced: 18; another span is the root after: 5; the start of the trace moved later: 0; the end of the trace moved earlier or went: 7; the first token of the trace moved later or went: 3; the user of the trace changed: 3; the session of the trace changed: 2; the input tokens of the trace went down: 6; a replaced span had a twin (the same id written twice by write): 5; a trace lost a span id and is still there: 4; a trace went whole: 5; a span replaced twice in one upsert call: 67; the largest trace at a commit had 12 spans
-model_small: previews at the commits so far, all tests of this run: a preview text longer than a summary keeps: 566; a preview text of the kept length, or one character more or less: 129; characters of several bytes on both sides of the cut: 246; a root came later (the trace had no span without a parent): 16; the root was written again and is still the root: 109; the text of the root changed: 46; the root has no input, and another span gives it than before: 48; the root has no output, and another span gives it than before: 42; a span of an earlier commit, not written again, starts to give a preview: 18; a trace with a preview went whole: 77; a trace lost a span id, is still there, and a preview changed: 25; the first input or the last output of a session row changed: 111
-checked aggregates, aggregates: 1605 (1048 with rows)
-checked aggregates, two keys: 522 (271 with rows)
-checked aggregates, two keys, sort and limit: 146 (83 with rows)
-checked aggregates, two keys that the saved sums can answer: 132 (61 with rows)
-checked aggregates, by tag: 216 (113 with rows)
-checked aggregates, by attribute: 154 (84 with rows)
-checked aggregates, by tag or attribute, in a filter tree: 128 (63 with rows)
-checked aggregates, percentile of cost: 78 (54 with rows)
-checked aggregates, percentile of tokens: 140 (85 with rows)
-checked aggregates, two keys, sort by a percentile of cost or tokens: 49 (35 with rows)
-checked aggregates, sum of a usage field: 739 (286 with rows)
-checked aggregates, sum of a usage field from the saved sums: 264 (79 with rows)
-checked aggregates, percentile of time to first token: 98 (65 with rows)
-checked aggregates, percentile of another usage field: 111 (43 with rows)
-checked sums of scores, sums of scores: 1641 (565 with rows)
-checked sums of scores, one key: time buckets: 319 (120 with rows)
-checked sums of scores, one key: a trace field: 354 (113 with rows)
-checked sums of scores, one key: a root attribute: 225 (86 with rows)
-checked sums of scores, two keys: 540 (175 with rows)
-checked sums of scores, two keys, sort and limit: 133 (36 with rows)
-checked sums of scores, a trace filter: 686 (112 with rows)
-checked sums of scores, percentiles: 624 (227 with rows)
-checked sums of scores, sort by the average: 466 (171 with rows)
-checked sums of scores, a score filter beyond the name: 322 (28 with rows)
-checked sums of scores, an answer with a value of a trace field: 150 (150 with rows)
-checked sums of scores, an answer with a value of a root attribute: 92 (92 with rows)
-checked sums of scores, an answer with a score that has no trace (the key is null): 221 (221 with rows)
-checked sums of scores, an answer with counts per label: 367 (367 with rows)
-checked sums of scores, an answer with a group of categories only (no average): 182 (182 with rows)
-checked sums of scores, an answer with a trace in two groups (two models, two tags): 24 (24 with rows)
-model_small: delete_traces by user so far, all tests of this run: 9 calls, 1 refused, 4 removed a trace, 6 traces, 18 spans, 3 scores removed, 22 traces left after them
+model_small: drop_before so far, all tests of this run: 37 calls, 110 spans dropped, 34 traces dropped, 4 traces cut, 37 segments removed whole
+model_small: commits that moved a kept summary so far, all tests of this run: a committed span replaced: 28; the root span replaced: 18; another span is the root after: 5; the start of the trace moved later: 0; the end of the trace moved earlier or went: 7; the first token of the trace moved later or went: 3; the user of the trace changed: 3; the session of the trace changed: 2; the input tokens of the trace went down: 6; a replaced span had a twin (the same id written twice by write): 5; a trace lost a span id and is still there: 4; a trace went whole: 5; a span replaced twice in one upsert call: 69; the largest trace at a commit had 12 spans
+model_small: previews at the commits so far, all tests of this run: a preview text longer than a summary keeps: 567; a preview text of the kept length, or one character more or less: 134; characters of several bytes on both sides of the cut: 237; a root came later (the trace had no span without a parent): 15; the root was written again and is still the root: 110; the text of the root changed: 48; the root has no input, and another span gives it than before: 49; the root has no output, and another span gives it than before: 43; a span of an earlier commit, not written again, starts to give a preview: 19; a trace with a preview went whole: 74; a trace lost a span id, is still there, and a preview changed: 24; the first input or the last output of a session row changed: 115
+checked aggregates, aggregates: 1604 (1036 with rows)
+checked aggregates, two keys: 529 (268 with rows)
+checked aggregates, two keys, sort and limit: 152 (84 with rows)
+checked aggregates, two keys that the saved sums can answer: 128 (57 with rows)
+checked aggregates, by tag: 223 (113 with rows)
+checked aggregates, by attribute: 147 (77 with rows)
+checked aggregates, by tag or attribute, in a filter tree: 127 (59 with rows)
+checked aggregates, percentile of cost: 84 (56 with rows)
+checked aggregates, percentile of tokens: 141 (82 with rows)
+checked aggregates, two keys, sort by a percentile of cost or tokens: 54 (36 with rows)
+checked aggregates, sum of a usage field: 742 (280 with rows)
+checked aggregates, sum of a usage field from the saved sums: 254 (75 with rows)
+checked aggregates, percentile of time to first token: 104 (67 with rows)
+checked aggregates, percentile of another usage field: 113 (45 with rows)
+checked sums of scores, sums of scores: 1660 (583 with rows)
+checked sums of scores, one key: time buckets: 328 (122 with rows)
+checked sums of scores, one key: a trace field: 357 (119 with rows)
+checked sums of scores, one key: a root attribute: 233 (91 with rows)
+checked sums of scores, two keys: 536 (179 with rows)
+checked sums of scores, two keys, sort and limit: 126 (35 with rows)
+checked sums of scores, a trace filter: 694 (117 with rows)
+checked sums of scores, percentiles: 639 (239 with rows)
+checked sums of scores, sort by the average: 465 (168 with rows)
+checked sums of scores, a score filter beyond the name: 318 (26 with rows)
+checked sums of scores, an answer with a value of a trace field: 156 (156 with rows)
+checked sums of scores, an answer with a value of a root attribute: 94 (94 with rows)
+checked sums of scores, an answer with a score that has no trace (the key is null): 228 (228 with rows)
+checked sums of scores, an answer with counts per label: 380 (380 with rows)
+checked sums of scores, an answer with a group of categories only (no average): 180 (180 with rows)
+checked sums of scores, an answer with a trace in two groups (two models, two tags): 27 (27 with rows)
+model_small: delete_traces by user so far, all tests of this run: 8 calls, 1 refused, 3 removed a trace, 5 traces, 17 spans, 2 scores removed, 17 traces left after them
 model_small: delete_traces by session so far, all tests of this run: 5 calls, 0 refused, 4 removed a trace, 8 traces, 40 spans, 13 scores removed, 14 traces left after them
 model_small: delete_traces by id list so far, all tests of this run: 10 calls, 0 refused, 6 removed a trace, 7 traces, 24 spans, 14 scores removed, 27 traces left after them
-model_small: delete_traces by filter so far, all tests of this run: 6 calls, 1 refused, 0 removed a trace, 0 traces, 0 spans, 0 scores removed, 20 traces left after them
-model_small: purge_deleted so far: 8 calls, 39 segments written again, 188 deleted documents removed
-model_small: scores on a session so far, all tests of this run: 74 written, 4 removed by a delete of their session (0 of them on a session with no trace), 1 by a delete that took the last trace of their session, 8 by a drop that did
-model_small: twins of a score so far: 31 with another author, 30 with another eval id, 31 with the same key (a replace)
-model_small, spans read back from the write log, Durability::Os: 1215
-model_small, spans read back from the write log, Durability::Disk: 103
-model_small, spans read back from the spool (Durability::None): 1251
-model_small, spans read back in a replay (in `Store::open`): 56
-model_small, spans read back of a batch larger than max_queued_bytes: 1879
+model_small: delete_traces by filter so far, all tests of this run: 7 calls, 1 refused, 1 removed a trace, 1 traces, 4 spans, 1 scores removed, 25 traces left after them
+model_small: purge_deleted so far: 8 calls, 41 segments written again, 201 deleted documents removed
+model_small: scores on a session so far, all tests of this run: 74 written, 4 removed by a delete of their session (0 of them on a session with no trace), 1 by a delete that took the last trace of their session, 5 by a drop that did
+model_small: twins of a score so far: 31 with another author, 31 with another eval id, 29 with the same key (a replace)
+model_small, spans read back from the write log, Durability::Os: 1216
+model_small, spans read back from the write log, Durability::Disk: 96
+model_small, spans read back from the spool (Durability::None): 1254
+model_small, spans read back in a replay (in `Store::open`): 54
+model_small, spans read back of a batch larger than max_queued_bytes: 1876
 model_small, reads tried a second time: 0
-model_small: copies with other content written so far: one start, another fact part 30, one start, the same fact part, other texts 28, another start 19
-model_small: the store met copies: 283 picks of a summary took the least of copies on their key, 31 long previews looked at every copy
-costs computed from the price table by the reference: 48 (10 above 2^51 nano-dollars)
-count and search with an error_text: 235 (58 matched a span)
-the log sink (ANU-122): 16 crash copies opened with the log of the sink, 783 records given to sinks, 19 records of a crash copy compared with the sink's bytes
-model_small done; contains and prefix queries made by the model runs of this process so far: start of a word 58, end of a word 55, middle of a word 44, whole word 44, across two words 50, across a sign 53, Han piece 62, Thai or Khmer piece 42, Korean piece 48, upper case 48, one character 54, nowhere 59, long word 51, prefix mode 40, near miss: the first piece is not the end of a word 57, near miss: the last piece is not the start of a word 66, near miss: a piece between is not a whole word 50, near miss: prefix mode, the first word is not whole 58
+model_small: copies with other content written so far: one start, another fact part 31, one start, the same fact part, other texts 27, another start 19
+model_small: the store met copies: 294 picks of a summary took the least of copies on their key, 39 long previews looked at every copy
+costs computed from the price table by the reference: 49 (11 above 2^51 nano-dollars)
+count and search with an error_text: 253 (67 matched a span)
+the log sink (ANU-122): 16 crash copies opened with the log of the sink, 778 records given to sinks, 15 records of a crash copy compared with the sink's bytes
+model_small done; contains and prefix queries made by the model runs of this process so far: start of a word 59, end of a word 57, middle of a word 47, whole word 47, across two words 50, across a sign 55, Han piece 62, Thai or Khmer piece 41, Korean piece 50, upper case 47, one character 55, nowhere 59, long word 51, prefix mode 41, near miss: the first piece is not the end of a word 56, near miss: the last piece is not the start of a word 65, near miss: a piece between is not a whole word 49, near miss: prefix mode, the first word is not whole 54
 test model_small ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 21 filtered out; finished in 45.63s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 21 filtered out; finished in 85.05s
 
