@@ -16,7 +16,9 @@
 //!   passes pair them in order: a loop of one call with one call changed), the exact input and the same result
 //!   first. In the passes above,
 //!   such a step is equal only to its partner, so it stays an anchor of the order: a step before it in A is not
-//!   paired with a step after its partner in B. A pair of the same call that crossed another pair is kept. Last, a
+//!   paired with a step after its partner in B. A pair of the same call that crossed another pair is kept. Then a
+//!   same call left only in A and one left only in B are a pair wherever they are (calls made a different number
+//!   of times that crossed: two calls in parallel in another order in B, and B makes one again later). Last, a
 //!   step left only in A and one left only in B with one kind, name and tool (else one kind) are a pair when no
 //!   pair ran between them (strictly after one in its run and strictly before the other; steps that started in one
 //!   millisecond have no order). The order of two same calls is not compared.
@@ -870,9 +872,11 @@ impl<'r> Sides<'r> {
     /// The steps of two lists of siblings lined up (rows in the order of A): (0) the pairs of the same call, wherever
     /// it is in the lists (`same_calls`); then on the whole lists, in order (`ordered`), (1) pairs with one kind, name
     /// and tool and (2) between two of those, pairs with one kind, where a step of (0) is equal only to its partner;
-    /// a pair of (0) that the ordered passes do not take (it crossed another pair) is put in by `merge`; (3) a step
-    /// left in A and one left in B with one kind, name and tool (else one kind), when no pair ran between them
-    /// (`crossed`). Passes 0 and 3 are for siblings that ran in parallel: their order by start (and by span id, which
+    /// a pair of (0) that the ordered passes do not take (it crossed another pair) is put in by `merge`; then the
+    /// same call left in A and in B, wherever it is (`same_left`: a group with other counts, which pass 0 left to the
+    /// ordered passes, that crossed another pair); (3) a step left in A and one left in B with one kind, name and
+    /// tool (else one kind), when no pair ran between them (`crossed`). Passes 0, `same_left` and 3 are for siblings
+    /// that ran in parallel: their order by start (and by span id, which
     /// is random) can be another in each run. The steps of (0) stay anchors of the order: a step before one of them
     /// in A is never paired in (1) or (2) with a step after its partner in B. `top`: the lists are the top steps (one
     /// and one are a pair).
@@ -893,6 +897,7 @@ impl<'r> Sides<'r> {
             });
         }
         let mut ops = merge(ops, left);
+        self.same_left(&mut ops);
         self.crossed(&mut ops);
         if top && la.len() == 1 && lb.len() == 1 && ops.len() == 2 {
             return vec![Op::Pair(la[0], lb[0])];
@@ -901,9 +906,7 @@ impl<'r> Sides<'r> {
     }
 
     /// Pass 0 of `ops`, the same call: steps with one kind, name and tool and one input (ids and times aside; not
-    /// empty), when A and B have as many calls of that input. Of those calls, a call of A takes the first call of B
-    /// left with, in turn: the exact input and the same result, the exact input, the same result, any. The pairs,
-    /// rising in A.
+    /// empty), when A and B have as many calls of that input, paired by `bind`. The pairs, rising in A.
     fn same_calls(&self, la: &[usize], lb: &[usize]) -> Vec<(usize, usize)> {
         let (a, b) = (self.a, self.b);
         let mut groups: HashMap<(u32, u64), (Vec<usize>, Vec<usize>)> = HashMap::new();
@@ -924,23 +927,81 @@ impl<'r> Sides<'r> {
         // longer list has no partner (the first free one is often wrong: in a loop of one call with one call changed,
         // A's next call took B's call after the changed one, and A's last call was left).
         for (ga, gb) in groups.into_values().filter(|(ga, gb)| ga.len() == gb.len()) {
-            let exact = |i: usize, j: usize| a.input[i].exact == b.input[j].exact;
-            let tests: [&dyn Fn(usize, usize) -> bool; 4] = [&|i, j| exact(i, j) && self.same_result(i, j), &exact, &|i, j| self.same_result(i, j), &|_, _| true];
-            let (mut done_a, mut done_b) = (vec![false; ga.len()], vec![false; gb.len()]);
-            for test in tests {
-                for (x, &i) in ga.iter().enumerate() {
-                    if done_a[x] {
-                        continue;
-                    }
-                    if let Some(y) = (0..gb.len()).find(|&y| !done_b[y] && test(i, gb[y])) {
-                        (done_a[x], done_b[y]) = (true, true);
-                        pairs.push((i, gb[y]));
+            self.bind(&ga, &gb, &mut pairs);
+        }
+        pairs.sort_unstable();
+        pairs
+    }
+
+    /// The calls of one group of the same call (`same_calls`, `same_left`) paired: a call of A takes the first call
+    /// of B left with, in turn: the exact input and the same result, the exact input, the same result, any.
+    fn bind(&self, ga: &[usize], gb: &[usize], pairs: &mut Vec<(usize, usize)>) {
+        let (a, b) = (self.a, self.b);
+        let exact = |i: usize, j: usize| a.input[i].exact == b.input[j].exact;
+        let tests: [&dyn Fn(usize, usize) -> bool; 4] = [&|i, j| exact(i, j) && self.same_result(i, j), &exact, &|i, j| self.same_result(i, j), &|_, _| true];
+        let (mut done_a, mut done_b) = (vec![false; ga.len()], vec![false; gb.len()]);
+        for test in tests {
+            for (x, &i) in ga.iter().enumerate() {
+                if done_a[x] {
+                    continue;
+                }
+                if let Some(y) = (0..gb.len()).find(|&y| !done_b[y] && test(i, gb[y])) {
+                    (done_a[x], done_b[y]) = (true, true);
+                    pairs.push((i, gb[y]));
+                }
+            }
+        }
+    }
+
+    /// The same call, left over: steps left only in A and only in B with one kind, name and tool and one input (ids
+    /// and times aside; not empty) are paired wherever they are, by the rounds of pass 0 (`bind`). Pass 0 leaves a
+    /// group with other counts in A and B to the ordered passes, and those cannot pair two calls that crossed another
+    /// pair: two calls in parallel in another order in B, and B makes one of them again later. The pair takes the
+    /// place of the step of A.
+    fn same_left(&self, ops: &mut Vec<Op>) {
+        let (a, b) = (self.a, self.b);
+        let mut groups: HashMap<(u32, u64), (Vec<usize>, Vec<usize>)> = HashMap::new();
+        let mut place_b = HashMap::new();
+        for (k, op) in ops.iter().enumerate() {
+            if let Op::B(j) = *op {
+                if b.steps[j].input_chars > 0 {
+                    groups.entry((self.key_b[j], b.input[j].loose)).or_default().1.push(j);
+                    place_b.insert(j, k);
+                }
+            }
+        }
+        if groups.is_empty() {
+            return;
+        }
+        for op in ops.iter() {
+            if let Op::A(i) = *op {
+                if a.steps[i].input_chars > 0 {
+                    if let Some(g) = groups.get_mut(&(self.key_a[i], a.input[i].loose)) {
+                        g.0.push(i);
                     }
                 }
             }
         }
-        pairs.sort_unstable();
-        pairs
+        let mut pairs = Vec::new();
+        for (ga, gb) in groups.values_mut().filter(|(ga, _)| !ga.is_empty()) {
+            gb.sort_unstable();
+            self.bind(ga, gb, &mut pairs);
+        }
+        if pairs.is_empty() {
+            return;
+        }
+        let partner: HashMap<usize, usize> = pairs.iter().copied().collect();
+        let gone: HashSet<usize> = pairs.iter().map(|(_, j)| place_b[j]).collect();
+        let mut k = 0;
+        ops.retain_mut(|op| {
+            k += 1;
+            if let Op::A(i) = *op {
+                if let Some(&j) = partner.get(&i) {
+                    *op = Op::Pair(i, j);
+                }
+            }
+            !gone.contains(&(k - 1))
+        });
     }
 
     /// Two steps ended alike: failed or not, the error and the output (ids and times aside), the model.

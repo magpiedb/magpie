@@ -923,3 +923,200 @@ fn mirror_rate_of_made_up_runs() {
     }).count();
     eprintln!("mirror: {differ} of {cases} pairs of runs are not mirrors");
 }
+
+// ---- parallel calls in another order, and a call again later (re-check 3 of the review, ANU-110) ----
+
+/// A run of tool calls `(tool, input, start, span id)` under one root: each lasts 50 ms and outputs `ok <input>` (the
+/// runs of the re-check's probe).
+fn timed(trace: &str, steps: &[(String, String, i64, String)]) -> Vec<Span> {
+    let mut v = vec![sp(trace, "r", None, "agent_run", "agent", 0, 1_000_000, "go", "done")];
+    for (name, input, at, id) in steps {
+        v.push(tool(sp(trace, id, Some("r"), "tool_call", &format!("execute_tool {name}"), *at, *at + 50, input, &format!("ok {input}")), name));
+    }
+    v
+}
+
+/// `(tool, input, start)` with the span ids `k0`, `k1`, ... in order.
+fn at_times(steps: &[(&str, &str, i64)]) -> Vec<(String, String, i64, String)> {
+    steps.iter().enumerate().map(|(k, (n, i, t))| (n.to_string(), i.to_string(), *t, format!("k{k}"))).collect()
+}
+
+/// `(tool, input)` one after the other, 100 ms apart, ids `k0`, `k1`, ...
+fn one_by_one(steps: &[(&str, &str)]) -> Vec<(String, String, i64, String)> {
+    steps.iter().enumerate().map(|(k, (n, i))| (n.to_string(), i.to_string(), 100 * (k as i64 + 1), format!("k{k}"))).collect()
+}
+
+/// Two calls in parallel, 1 ms apart, in the other order in B, and B makes one of them again later: the two calls
+/// are pairs, and the later call is the one step only in B. Two tools, and one tool with two inputs; both ways.
+#[test]
+fn parallel_calls_in_another_order_and_one_again_later_are_paired() {
+    let cases = [
+        (at_times(&[("search", "q", 100), ("fetch", "u", 101)]), at_times(&[("fetch", "u", 100), ("search", "q", 101), ("search", "q", 5000)])),
+        (at_times(&[("s", "q1", 100), ("s", "q2", 101)]), at_times(&[("s", "q2", 100), ("s", "q1", 101), ("s", "q1", 5000)])),
+    ];
+    let mut spans = Vec::new();
+    for (k, (a, b)) in cases.iter().enumerate() {
+        spans.extend(timed(&format!("p{k}a"), a));
+        spans.extend(timed(&format!("p{k}b"), b));
+    }
+    let fx = Fixture::new("again", spans);
+    for k in 0..cases.len() {
+        let (a, b) = (format!("p{k}a"), format!("p{k}b"));
+        let d = fx.diff(&a, &b);
+        assert_eq!(d.counts, DiffCounts { same: 3, changed: 0, only_a: 0, only_b: 1 }, "{k}: {d:#?}");
+        let f = d.first_difference.clone().expect("the later call");
+        assert_eq!((f.change, names(&d, f.row)), (Change::OnlyB, (None, Some(format!("{b}-k2")))), "{k}");
+        let d = fx.diff(&b, &a);
+        assert_eq!(d.counts, DiffCounts { same: 3, changed: 0, only_a: 1, only_b: 0 }, "{k} back: {d:#?}");
+        let f = d.first_difference.clone().expect("the later call");
+        assert_eq!((f.change, names(&d, f.row)), (Change::OnlyA, (Some(format!("{b}-k2")), None)), "{k} back");
+    }
+}
+
+/// The named cases of the re-checks' probe, both ways, with the counts (same, changed, only in A, only in B) of
+/// `diff(a, b)`: loops with a call added, removed or changed, two tools in turn, a moved call, parallel calls.
+#[test]
+fn the_named_cases_of_the_re_checks_have_their_counts() {
+    let cases: Vec<(&str, Vec<(String, String, i64, String)>, Vec<(String, String, i64, String)>, (usize, usize, usize, usize))> = vec![
+        ("loop, one added", one_by_one(&[("poll", "s"); 5]), one_by_one(&[("poll", "s"); 6]), (6, 0, 0, 1)),
+        // B's g is a step only in B and the four f are pairs: fewer changes than "one changed and one added".
+        ("loop, g in between", one_by_one(&[("read", "f"); 4]), one_by_one(&[("read", "f"), ("read", "g"), ("read", "f"), ("read", "f"), ("read", "f")]), (5, 0, 0, 1)),
+        ("two tools in turn, one changed", one_by_one(&[("read", "f"), ("grep", "x"), ("read", "f"), ("grep", "x"), ("read", "f"), ("grep", "x")]), one_by_one(&[("read", "f"), ("grep", "x"), ("read", "g"), ("grep", "x"), ("read", "f"), ("grep", "x")]), (6, 1, 0, 0)),
+        ("two tools in turn, one changed in each", one_by_one(&[("read", "f"), ("grep", "x"), ("read", "f"), ("grep", "x"), ("read", "f"), ("grep", "x")]), one_by_one(&[("read", "f"), ("grep", "x"), ("read", "g"), ("grep", "y"), ("read", "f"), ("grep", "x")]), (5, 2, 0, 0)),
+        ("one tool, two inputs in turn, one changed", one_by_one(&[("read", "f"), ("read", "g"), ("read", "f"), ("read", "g")]), one_by_one(&[("read", "f"), ("read", "g"), ("read", "h"), ("read", "g")]), (4, 1, 0, 0)),
+        ("loop, two changed", one_by_one(&[("read", "f"); 5]), one_by_one(&[("read", "f"), ("read", "g"), ("read", "f"), ("read", "h"), ("read", "f")]), (4, 2, 0, 0)),
+        ("a moved call", one_by_one(&[("x", "a"), ("x", "b"), ("x", "c"), ("x", "d")]), one_by_one(&[("x", "b"), ("x", "c"), ("x", "d"), ("x", "a")]), (5, 0, 0, 0)),
+        ("loop, one removed, other steps between", one_by_one(&[("read", "f"), ("think", "p"), ("read", "f"), ("think", "p"), ("read", "f")]), one_by_one(&[("read", "f"), ("think", "p"), ("think", "p"), ("read", "f")]), (5, 0, 1, 0)),
+        ("three in one millisecond, one changed", at_times(&[("read", "f", 100), ("read", "f", 100), ("read", "f", 100)]), at_times(&[("read", "f", 100), ("read", "g", 100), ("read", "f", 100)]), (3, 1, 0, 0)),
+        ("one tool, crossed 1 ms apart, one again later", at_times(&[("s", "q1", 100), ("s", "q2", 101)]), at_times(&[("s", "q2", 100), ("s", "q1", 101), ("s", "q1", 5000)]), (3, 0, 0, 1)),
+        ("one tool, crossed, the other again later", at_times(&[("s", "q2", 100), ("s", "q1", 101)]), at_times(&[("s", "q1", 100), ("s", "q2", 101), ("s", "q1", 5000)]), (3, 0, 0, 1)),
+        ("two tools, crossed, one again later", at_times(&[("search", "q", 100), ("fetch", "u", 101)]), at_times(&[("fetch", "u", 100), ("search", "q", 101), ("search", "q", 5000)]), (3, 0, 0, 1)),
+        ("two tools, crossed, the other again later", at_times(&[("fetch", "u", 100), ("search", "q", 101)]), at_times(&[("search", "q", 100), ("fetch", "u", 101), ("search", "q", 5000)]), (3, 0, 0, 1)),
+    ];
+    let mut spans = Vec::new();
+    for (k, (_, a, b, _)) in cases.iter().enumerate() {
+        spans.extend(timed(&format!("n{k}a"), a));
+        spans.extend(timed(&format!("n{k}b"), b));
+    }
+    let fx = Fixture::new("named", spans);
+    let mut wrong = Vec::new();
+    for (k, (what, _, _, want)) in cases.iter().enumerate() {
+        let d = fx.diff(&format!("n{k}a"), &format!("n{k}b"));
+        let m = fx.diff(&format!("n{k}b"), &format!("n{k}a"));
+        let got = (d.counts.same, d.counts.changed, d.counts.only_a, d.counts.only_b);
+        let back = (m.counts.same, m.counts.changed, m.counts.only_b, m.counts.only_a);
+        if got != *want || back != *want {
+            wrong.push(format!("{what}: want {want:?}, got {got:?}, back {back:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// One edit with a known answer on 3,000 made-up pairs of runs (the generator and seed of the re-check's probe):
+/// runs one call after the other, and runs of parallel groups (one to three calls, 0 or 1 ms apart) whose order B
+/// shuffles; 2 tools, 3 inputs. The edits: one call changed to a new input, a new call added, a call of the run added
+/// again, a group of one call removed. Each case is diffed both ways. Asserts 0 wrong for every edit of runs in
+/// order and for "added", "added again" and "removed" in parallel groups; prints every count. "One call changed" in
+/// parallel groups is still wrong in some cases (ANU-81; the count is in `docs/PLAN.md`, R-NEW-6).
+#[test]
+fn one_edit_on_made_up_runs_has_the_known_answer() {
+    struct Rng(u64);
+    impl Rng {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) % n
+        }
+    }
+    const NAMES: [&str; 2] = ["read", "poll"];
+    const INPUTS: [&str; 3] = ["f", "g", "h"];
+    type Calls = Vec<Vec<(String, String)>>;
+    let lay = |rng: &mut Rng, groups: &Calls, shuffle: bool| -> Vec<(String, String, i64, String)> {
+        let mut out = Vec::new();
+        let (mut t, mut n) = (100i64, 0);
+        for g in groups {
+            let mut g = g.clone();
+            if shuffle {
+                for i in (1..g.len()).rev() {
+                    let j = rng.below(i as u64 + 1) as usize;
+                    g.swap(i, j);
+                }
+            }
+            let mut off = 0;
+            for (name, input) in g {
+                out.push((name, input, t + off, format!("k{}x{}", rng.below(100000), n)));
+                n += 1;
+                off += rng.below(2) as i64;
+            }
+            t += 1000;
+        }
+        out
+    };
+    let mut rng = Rng(77);
+    let cases = 3000usize;
+    let (mut spans, mut meta) = (Vec::new(), Vec::new());
+    for c in 0..cases {
+        let parallel = c % 2 == 1;
+        let groups = 1 + rng.below(6) as usize;
+        let ids: Vec<Vec<(usize, usize)>> = (0..groups).map(|_| (0..if parallel { 1 + rng.below(3) } else { 1 }).map(|_| (rng.below(2) as usize, rng.below(3) as usize)).collect()).collect();
+        let n: usize = ids.iter().map(Vec::len).sum();
+        let edit = rng.below(4);
+        let a_calls: Calls = ids.iter().map(|g| g.iter().map(|&(x, y)| (NAMES[x].to_string(), INPUTS[y].to_string())).collect()).collect();
+        let mut b_calls = a_calls.clone();
+        let want = match edit {
+            0 => {
+                let g = rng.below(b_calls.len() as u64) as usize;
+                let s = rng.below(b_calls[g].len() as u64) as usize;
+                b_calls[g][s].1 = "fresh text".into();
+                (n, 1, 0, 0)
+            }
+            1 => {
+                let g = rng.below(b_calls.len() as u64 + 1) as usize;
+                b_calls.insert(g, vec![(NAMES[rng.below(2) as usize].to_string(), "fresh text".to_string())]);
+                (n + 1, 0, 0, 1)
+            }
+            2 => {
+                let call = a_calls[rng.below(a_calls.len() as u64) as usize][0].clone();
+                let g = rng.below(b_calls.len() as u64 + 1) as usize;
+                b_calls.insert(g, vec![call]);
+                (n + 1, 0, 0, 1)
+            }
+            _ => {
+                let ones: Vec<usize> = (0..b_calls.len()).filter(|&g| b_calls[g].len() == 1).collect();
+                if ones.is_empty() || n == 1 {
+                    (n + 1, 0, 0, 0)
+                } else {
+                    b_calls.remove(ones[rng.below(ones.len() as u64) as usize]);
+                    (n, 0, 1, 0)
+                }
+            }
+        };
+        let a = lay(&mut rng, &a_calls, false);
+        let b = lay(&mut rng, &b_calls, parallel);
+        spans.extend(timed(&format!("o{c}a"), &a));
+        spans.extend(timed(&format!("o{c}b"), &b));
+        meta.push((parallel, edit, want));
+    }
+    let fx = Fixture::new("oracle", spans);
+    let mut wrong = std::collections::BTreeMap::new();
+    let mut total = std::collections::BTreeMap::new();
+    for (c, (parallel, edit, want)) in meta.iter().enumerate() {
+        let d = fx.diff(&format!("o{c}a"), &format!("o{c}b"));
+        let m = fx.diff(&format!("o{c}b"), &format!("o{c}a"));
+        let ok = (d.counts.same, d.counts.changed, d.counts.only_a, d.counts.only_b) == *want && (m.counts.same, m.counts.changed, m.counts.only_b, m.counts.only_a) == *want;
+        *total.entry((*parallel, *edit)).or_insert(0usize) += 1;
+        if !ok {
+            *wrong.entry((*parallel, *edit)).or_insert(0usize) += 1;
+        }
+    }
+    let edits = ["one call changed", "a new call added", "a call added again", "a group of one removed"];
+    let mut failed = Vec::new();
+    for (&(parallel, edit), &t) in &total {
+        let w = wrong.get(&(parallel, edit)).copied().unwrap_or(0);
+        let line = format!("{}, {}: {w} wrong of {t}", if parallel { "parallel groups" } else { "in order" }, edits[edit as usize]);
+        eprintln!("{line}");
+        if w > 0 && !(parallel && edit == 0) {
+            failed.push(line);
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
