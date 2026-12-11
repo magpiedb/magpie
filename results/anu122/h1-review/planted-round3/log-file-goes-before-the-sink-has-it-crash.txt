@@ -1,0 +1,17 @@
+   Compiling magpiedb v0.1.0 (<scratch>/crates/core)
+warning: method `kept` is never used
+   --> crates/core/src/sink.rs:222:12
+    |
+213 | impl Queue {
+    | ---------- method in this implementation
+...
+222 |     pub fn kept(&self) -> u64 {
+    |            ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `magpiedb` (lib) generated 1 warning
+   Compiling magpie-stress v0.1.0 (<scratch>/stress)
+    Finished `release` profile [optimized] target(s) in 24.82s
+     Running `<scratch-target>/release/magpie-stress crash --sink --durability os --n 20 --work-dir <checkout>/results/anu122/h1-review/planted-round3/crash-work-log-file-goes-before-the-sink-has-it-crash --out <checkout>/results/anu122/h1-review/planted-round3/log-file-goes-before-the-sink-has-it-crash-crash.json`
+{"acknowledged_writes_lost":0,"acknowledged_writes_total":15,"cluster_by_trace":false,"cut_texts":{"on":false},"deletes":{"by_filter":{"calls":0,"spans_deleted":0,"traces_deleted":0},"by_id_list":{"calls":0,"spans_deleted":0,"traces_deleted":0},"by_session":{"calls":0,"spans_deleted":0,"traces_deleted":0},"by_user":{"calls":0,"spans_deleted":0,"traces_deleted":0}},"deletes_refused_by_the_word_limit":{"calls":0,"kills_with_one_in_flight":0,"wide_traces_in_the_model":0},"drops":{"calls":0,"spans_dropped":0,"traces_cut":0,"traces_dropped":0},"durability":"os","failures":["iter 0: reopen with writer failed after kill -9: io: <checkout>/results/anu122/h1-review/planted-round3/crash-work-log-file-goes-before-the-sink-has-it-crash: the log sink did not take the records 16 to 16 of the write log, which it lacks: io: <checkout>/results/anu122/h1-review/planted-round3/crash-work-log-file-goes-before-the-sink-has-it-crash/wal: the write log has no record 16, which the log sink lacks (it needs the records 16 to 16): the copy cannot go on with no gap. Make a new backup of the store and start a new copy (a sink that holds nothing) (docs/guide/log-sink.md)"],"final_spans":0,"final_traces":0,"forced_rebuilds":{"on":false},"iterations":[],"kills":0,"kills_between_the_two_commits":0,"kills_between_the_two_commits_with_a_delete_in_flight":0,"kills_that_lost_acknowledged_writes":0,"kills_where_the_in_flight_write_was_in_the_store":0,"kills_with_a_delete_in_flight":0,"log_sink":{"files_of_the_copy_put_in_place_of_the_log":0,"kills_opened_the_normal_way_with_the_same_copy":1,"kills_where_the_in_flight_write_was_in_the_store":0,"of_them_with_records_in_the_local_log_that_the_copy_lacked":1,"on":true,"records_of_the_log_equal_to_the_copy":15,"restores_from_the_backup_and_the_copy_equal_to_the_store":0,"what":"odd kills: the store's log replaced by the copy of the log sink, opened with the strict log; even kills (a slow keep in the child): the normal open with a sink on the same copy; after every kill a restore from the first backup and the copy alone must be the state of the store"},"max_reopen_ms":0.0,"max_verify_ms":0.0,"model_operations":0,"name":"crash-os","pass":false,"peak_footprint_mb_parent":27.3,"peak_rss_mb_parent":33.7,"pieces":false,"purges":0,"scores_on_sessions":{"final":0,"removed_by_a_delete_of_the_last_trace_of_their_session":0,"removed_by_a_delete_of_their_session":0,"removed_by_a_drop_of_the_last_trace_of_their_session":0,"written":0},"spans_written_with":{"a_reserved_key_of_serde_json":0,"attributes":0,"build_reads_the_key_its_own_way":true,"events":0},"workload":"plain"}

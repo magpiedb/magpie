@@ -1,0 +1,108 @@
+{
+  "acknowledged_writes_lost": 0,
+  "acknowledged_writes_total": 20,
+  "cluster_by_trace": false,
+  "cut_texts": {
+    "on": false
+  },
+  "deletes": {
+    "by_filter": {
+      "calls": 0,
+      "spans_deleted": 0,
+      "traces_deleted": 0
+    },
+    "by_id_list": {
+      "calls": 0,
+      "spans_deleted": 0,
+      "traces_deleted": 0
+    },
+    "by_session": {
+      "calls": 0,
+      "spans_deleted": 0,
+      "traces_deleted": 0
+    },
+    "by_user": {
+      "calls": 0,
+      "spans_deleted": 0,
+      "traces_deleted": 0
+    }
+  },
+  "deletes_refused_by_the_word_limit": {
+    "calls": 0,
+    "kills_with_one_in_flight": 0,
+    "wide_traces_in_the_model": 0
+  },
+  "drops": {
+    "calls": 0,
+    "spans_dropped": 0,
+    "traces_cut": 0,
+    "traces_dropped": 0
+  },
+  "durability": "os",
+  "failures": [
+    "iter 0: a restore from the first backup and the copy of the log is not the state of the store: trace_count 29 != 30 traces written | span_count 147 != 150 distinct spans written (duplicate or lost versions) | find_traces(all): count 29 returned 29, expected 30 | summary of r4 missing from find_traces(all)"
+  ],
+  "final_spans": 150,
+  "final_traces": 30,
+  "forced_rebuilds": {
+    "on": false
+  },
+  "iterations": [
+    {
+      "acked_ops_lost": 0,
+      "acked_writes": 20,
+      "before_replay_spans_vs_summed_summaries": [
+        147,
+        147
+      ],
+      "between_the_two_commits": false,
+      "i": 0,
+      "in_flight_write_landed": true,
+      "kill_after_ms": 549,
+      "kill_point_in_a_rebuild": null,
+      "open_ms": 82.67525,
+      "segments": 3,
+      "spans": 150,
+      "traces": 30
+    }
+  ],
+  "kills": 1,
+  "kills_between_the_two_commits": 0,
+  "kills_between_the_two_commits_with_a_delete_in_flight": 0,
+  "kills_that_lost_acknowledged_writes": 0,
+  "kills_where_the_in_flight_write_was_in_the_store": 1,
+  "kills_with_a_delete_in_flight": 0,
+  "log_sink": {
+    "files_of_the_copy_put_in_place_of_the_log": 0,
+    "kills_opened_the_normal_way_with_the_same_copy": 1,
+    "kills_where_the_in_flight_write_was_in_the_store": 1,
+    "of_them_with_records_in_the_local_log_that_the_copy_lacked": 1,
+    "on": true,
+    "records_of_the_log_equal_to_the_copy": 10,
+    "restores_from_the_backup_and_the_copy_equal_to_the_store": 0,
+    "what": "odd kills: the store's log replaced by the copy of the log sink, opened with the strict log; even kills (a slow keep in the child): the normal open with a sink on the same copy; after every kill a restore from the first backup and the copy alone must be the state of the store"
+  },
+  "max_reopen_ms": 82.67525,
+  "max_verify_ms": 9.027833000000001,
+  "model_operations": 21,
+  "name": "crash-os",
+  "pass": false,
+  "peak_footprint_mb_parent": 34.0,
+  "peak_rss_mb_parent": 40.7,
+  "pieces": false,
+  "purges": 0,
+  "scores_on_sessions": {
+    "final": 5,
+    "removed_by_a_delete_of_the_last_trace_of_their_session": 0,
+    "removed_by_a_delete_of_their_session": 0,
+    "removed_by_a_drop_of_the_last_trace_of_their_session": 0,
+    "written": 5
+  },
+  "spans_written_with": {
+    "a_reserved_key_of_serde_json": 130,
+    "attributes": 130,
+    "build_reads_the_key_its_own_way": true,
+    "events": 83
+  },
+  "workload": "plain"
+}

@@ -3,10 +3,12 @@
 the tests of its rule must fail. Never in the checkout you work in.
 Run from anywhere: python3 -I plant.py <scratch worktree> <out dir>. Baseline first: every test must pass on the unchanged copy.
 Round 1 (14 bugs): tests/log_sink.rs and tests/record_memory.rs. ROUND=2: the reference copies of the rule, model_small
-(`CopySink`) and `magpie-stress crash --sink`, and two bugs of round 1 again after the fix of the test.
+(`CopySink`) and `magpie-stress crash --sink`, and two bugs of round 1 again after the fix of the test. ROUND=3: the
+review of H1 (the catch-up of the sink at the open, the log files kept for it, the refusals), on the code after its
+fix: rounds 1 and 2 were run on the code before it, and some of their lines are gone.
 The cargo target folder: PLANT_TARGET, or `plant-target` next to <out dir>. Results: results/anu122/planted-round*/."""
 import json, os, signal, subprocess, sys, time
-W, OUT = sys.argv[1], sys.argv[2]
+W, OUT = sys.argv[1], os.path.abspath(sys.argv[2])  # absolute: the crash test runs in W
 os.makedirs(OUT, exist_ok=True)
 TARGET = os.environ.get("PLANT_TARGET") or os.path.join(os.path.dirname(os.path.abspath(OUT)), "plant-target")
 ENV = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk", CARGO_TARGET_DIR=TARGET)
@@ -80,6 +82,31 @@ PLANTS2 = AGAIN + [
  START_ONE_ON + (["crash", ""],),
 ]
 
+# Round 3 (ROUND=3): the review of H1. A record in the local log and not in the copy must reach the sink at the
+# next open; a copy ahead of the log, or with a gap, and a start that cannot tell, must refuse the open.
+NO_CATCH_UP = ("no-catch-up-at-open", "crates/core/src/store.rs",  # the code before the fix: the sink starts after the replay
+  "            let sink_from = wal.sink_from();",
+  "            let sink_from = if wal.sink_from() == u64::MAX { u64::MAX } else { wal.next_seq() };")
+FILES_EARLY = ("log-file-goes-before-the-sink-has-it", "crates/core/src/wal.rs",
+  "            Some(q) => self.commit_seen.min(q.kept()),", "            Some(_) => self.commit_seen,")
+PLANTS3 = [
+ NO_CATCH_UP + (["log_sink", ""],),
+ FILES_EARLY + (["log_sink", ""],),
+ ("ahead-accepted", "crates/core/src/wal.rs",
+  "            Some(crate::SinkHolds::UpTo(kept)) if kept > last_seq => {",
+  "            Some(crate::SinkHolds::UpTo(kept)) if kept > last_seq && false => {", ["log_sink", ""]),
+ ("gap-not-refused-at-the-check", "crates/core/src/wal.rs",
+  "                if kept < last_seq && oldest.is_none_or(|o| o > kept + 1) {",
+  "                if false && kept < last_seq && oldest.is_none_or(|o| o > kept + 1) {", ["log_sink", ""]),
+ ("start-error-taken-as-nothing", "crates/core/src/store.rs",
+  """    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink.start())).unwrap_or_else(|_| Err(std::io::Error::other("it panicked")))""",
+  """    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink.start())).unwrap_or_else(|_| Err(std::io::Error::other("it panicked"))).or(Ok(crate::SinkHolds::Nothing))""", ["log_sink", ""]),
+ NO_CATCH_UP + (["model", "model_small"],),
+ FILES_EARLY + (["model", "model_small"],),
+ NO_CATCH_UP + (["crash", ""],),
+ FILES_EARLY + (["crash", ""],),
+]
+
 def run(cmd, log, timeout=1500):
     with open(log, "w") as f:
         p = subprocess.Popen(cmd, cwd=W, env=ENV, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
@@ -91,9 +118,9 @@ def run(cmd, log, timeout=1500):
             return "timeout"
 
 def tests(testfile, names, log):
-    if testfile == "crash":  # the crash test with the sink, 8 kills (a pass is exit 0)
+    if testfile == "crash":  # the crash test with the sink, 8 kills, 20 in round 3 (a pass is exit 0)
         work = f"{OUT}/crash-work-{os.path.basename(log)[:-4]}"
-        args = [SLOT, "cargo", "run", "--release", "-p", "magpie-stress", "--", "crash", "--sink", "--durability", "os", "--n", "8",
+        args = [SLOT, "cargo", "run", "--release", "-p", "magpie-stress", "--", "crash", "--sink", "--durability", "os", "--n", "20" if ROUND3 else "8",
                 "--work-dir", work, "--out", f"{OUT}/{os.path.basename(log)[:-4]}-crash.json"]
         return run(args, log, timeout=2400)
     args = [SLOT, "cargo", "test", "--release", "-p", "magpiedb", "--test", testfile, "--", "--test-threads=4"]
@@ -106,11 +133,18 @@ def results(log):
     return [l for l in t.splitlines() if l.startswith("test ") and (" ... ok" in l or " ... FAILED" in l)], t
 
 ROUND2 = os.environ.get("ROUND") == "2"
+ROUND3 = os.environ.get("ROUND") == "3"
 if ROUND2:
     PLANTS = PLANTS2
+if ROUND3:
+    PLANTS = PLANTS3
+    ROUND2 = True  # the names of the logs: <plant>-<test file>.txt
 out = []
 # Baseline: every test of the files (round 2: model_small and the crash test).
-for tf, names in ([("log_sink", "a_write_waits_while_the_sink_holds_max_sink_bytes the_drop_of_the_retention_timer"), ("model", "model_small"), ("crash", "")] if ROUND2 else [("log_sink", ""), ("record_memory", "")]):
+BASE = [("log_sink", "a_write_waits_while_the_sink_holds_max_sink_bytes the_drop_of_the_retention_timer"), ("model", "model_small"), ("crash", "")] if ROUND2 else [("log_sink", ""), ("record_memory", "")]
+if ROUND3:
+    BASE = [("log_sink", ""), ("model", "model_small"), ("crash", "")]
+for tf, names in BASE:
     log = f"{OUT}/baseline-{tf}.txt"
     rc = tests(tf, names, log)
     lines, _ = results(log)
@@ -137,6 +171,6 @@ for pid, file, old, new, (tf, names) in PLANTS:
         rec["note"] = "the planted copy did not compile"
     out.append(rec)
     print(json.dumps(rec), flush=True)
-with open(f"{OUT}/planted{'-round2' if ROUND2 else ''}.jsonl", "w") as f:
+with open(f"{OUT}/planted{'-round3' if ROUND3 else '-round2' if ROUND2 else ''}.jsonl", "w") as f:
     for r in out:
         f.write(json.dumps(r) + "\n")

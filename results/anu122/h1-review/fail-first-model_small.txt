@@ -1,0 +1,22 @@
+# model_small with the extended CopySink, on the code BEFORE the fix (the review of H1). Trimmed: each panic with its first line, cut at 600 characters.
+thread '<unnamed>' (25927476) panicked at crates/core/tests/model.rs:3810:9:
+seed 7 cfg Cfg { big_numbers: true, drop_pct: 6, delete_pct: 6, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 268435456, writer_heap_bytes: 16000000, indexing_threads: 1, merge_threads: None, compression: Zstd(1), docstore_block_bytes: 200, cluster_by_trace: true, final_segment_bytes: 1, trace_cache_spans: 500000, read_only: false, retention: None, prices: None, mask: None, pieces: false, min_free_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from
+thread '<unnamed>' (25927475) panicked at crates/core/tests/model.rs:3810:9:
+seed 13 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 6, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 61000000, indexing_threads: 4, merge_threads: None, compression: Zstd(1), docstore_block_bytes: 200, cluster_by_trace: true, final_segment_bytes: 1073741824, trace_cache_spans: 50, read_only: false, retention: None, prices: None, mask: None, pieces: false, min_free_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 1 s
+thread '<unnamed>' (25927473) panicked at crates/core/tests/model.rs:3810:9:
+seed 22 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 0, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 } opts Options { durability: Disk, commit_interval: Some(20ms), max_queued_bytes: 1000, writer_heap_bytes: 16000000, indexing_threads: 1, merge_threads: None, compression: Zstd(1), docstore_block_bytes: 16384, cluster_by_trace: true, final_segment_bytes: 1, trace_cache_spans: 500000, read_only: false, retention: None, prices: Some(Prices({"claude": [Period { from: -9223372036854775808, base: Price { input: 1, output: 250000, cache_read: 1, cache_write: 1 }
+thread '<unnamed>' (25927474) panicked at crates/core/tests/model.rs:3810:9:
+seed 23 cfg Cfg { big_numbers: true, drop_pct: 6, delete_pct: 6, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 16000000, indexing_threads: 1, merge_threads: None, compression: Zstd(1), docstore_block_bytes: 16384, cluster_by_trace: true, final_segment_bytes: 1, trace_cache_spans: 500000, read_only: false, retention: None, prices: None, mask: None, pieces: false, min_free_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 256 spa
+thread 'model_small' (25927472) panicked at crates/core/tests/model.rs:5088:5:
+a scoped thread panicked
+test model_small ... FAILED
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 56.48s
+
+
+
+# the context of each failed check (cut at 300 characters):
+ree_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 6 spans, commit 3 crash restore from the commit and the copy of a sink that had stopped with records it lacked (every accepted write): get_trace("trace 0 🙂") (len 0 vs 3, first diff at None)
+ree_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 1 spans, commit 6 crash restore from the commit and the copy of a sink that had stopped with records it lacked (every accepted write): get_trace("b311c900") (len 9 vs 9, first diff at Some(1))
+e_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 256 spans, commit 5 crash restore from the commit and the copy of a sink that had stopped with records it lacked (every accepted write): get_trace("t0") (len 7 vs 8, first diff at Some(1))
+e_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 256 spans, commit 6 crash restore from the commit and the copy of a sink that had stopped with records it lacked (every accepted write): get_trace("55215504") (len 7 vs 1, first diff at Some(0))

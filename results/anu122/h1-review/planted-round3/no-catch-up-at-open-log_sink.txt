@@ -1,0 +1,60 @@
+   Compiling magpiedb v0.1.0 (<scratch>/crates/core)
+    Finished `release` profile [optimized] target(s) in 17.36s
+     Running tests/log_sink.rs (<scratch-target>/release/deps/log_sink-1ce9bec842876d40)
+
+running 20 tests
+test a_panic_of_the_sink_at_the_open_is_an_error_of_the_open ... ok
+test a_commit_while_keep_waits_loses_nothing_of_the_record ... ok
+test a_sink_needs_a_write_log ... ok
+test a_commit_while_keep_waits_keeps_the_log_file_for_the_sink ... FAILED
+test a_record_that_the_sink_lacks_after_a_kill_reaches_it_at_the_next_open ... FAILED
+test a_record_that_the_sink_lacks_after_an_error_reaches_it_at_the_next_open ... FAILED
+test a_write_waits_while_the_sink_holds_max_sink_bytes ... ok
+test an_error_of_start_refuses_the_open ... ok
+test an_open_refuses_a_copy_that_is_ahead_of_the_log ... ok
+test an_error_of_the_sink_fails_the_store ... ok
+test child_writes_while_keep_waits ... ok
+test an_open_refuses_a_copy_that_lacks_records_the_log_has_deleted ... ok
+test every_record_reaches_the_sink_once_in_order_with_the_bytes_of_the_log ... ok
+test a_strict_open_refuses_a_log_that_does_not_go_on_by_one ... ok
+test many_callers_share_one_keep_call ... ok
+test the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits ... ok
+test the_options_stay_unwind_safe ... ok
+test every_kind_of_write_waits_for_the_sink ... ok
+test the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds ... FAILED
+test a_store_made_from_the_bytes_of_the_sink_holds_the_accepted_writes ... ok
+
+failures:
+
+---- a_commit_while_keep_waits_keeps_the_log_file_for_the_sink stdout ----
+
+thread 'a_commit_while_keep_waits_keeps_the_log_file_for_the_sink' (27116628) panicked at crates/core/tests/log_sink.rs:127:13:
+the sink saw: the first call begins with 3, and start said the sink holds the records up to 1
+
+---- a_record_that_the_sink_lacks_after_a_kill_reaches_it_at_the_next_open stdout ----
+
+thread 'a_record_that_the_sink_lacks_after_a_kill_reaches_it_at_the_next_open' (27116631) panicked at crates/core/tests/log_sink.rs:127:13:
+the sink saw: the first call begins with 3, and start said the sink holds the records up to 1
+
+---- a_record_that_the_sink_lacks_after_an_error_reaches_it_at_the_next_open stdout ----
+
+thread 'a_record_that_the_sink_lacks_after_an_error_reaches_it_at_the_next_open' (27116704) panicked at crates/core/tests/log_sink.rs:127:13:
+the sink saw: the first call begins with 3, and start said the sink holds the records up to 1
+
+---- the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds stdout ----
+
+thread 'the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds' (27118713) panicked at crates/core/tests/log_sink.rs:507:5:
+assertion `left == right` failed: a new sink gets the 4 records of the log at the open
+  left: []
+ right: [(1, 4, 4)]
+
+
+failures:
+    a_commit_while_keep_waits_keeps_the_log_file_for_the_sink
+    a_record_that_the_sink_lacks_after_a_kill_reaches_it_at_the_next_open
+    a_record_that_the_sink_lacks_after_an_error_reaches_it_at_the_next_open
+    the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds
+
+test result: FAILED. 16 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.09s
+
+error: test failed, to rerun pass `-p magpiedb --test log_sink`

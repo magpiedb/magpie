@@ -1,0 +1,50 @@
+   Compiling magpiedb v0.1.0 (<scratch>/crates/core)
+    Finished `release` profile [optimized] target(s) in 20.74s
+     Running tests/log_sink.rs (<scratch-target>/release/deps/log_sink-1ce9bec842876d40)
+
+running 20 tests
+test a_panic_of_the_sink_at_the_open_is_an_error_of_the_open ... FAILED
+test a_commit_while_keep_waits_loses_nothing_of_the_record ... ok
+test a_sink_needs_a_write_log ... ok
+test a_record_that_the_sink_lacks_after_a_kill_reaches_it_at_the_next_open ... ok
+test a_commit_while_keep_waits_keeps_the_log_file_for_the_sink ... ok
+test a_record_that_the_sink_lacks_after_an_error_reaches_it_at_the_next_open ... ok
+test a_write_waits_while_the_sink_holds_max_sink_bytes ... ok
+test an_error_of_start_refuses_the_open ... FAILED
+test an_open_refuses_a_copy_that_is_ahead_of_the_log ... ok
+test an_error_of_the_sink_fails_the_store ... ok
+test child_writes_while_keep_waits ... ok
+test an_open_refuses_a_copy_that_lacks_records_the_log_has_deleted ... ok
+test every_record_reaches_the_sink_once_in_order_with_the_bytes_of_the_log ... ok
+test a_strict_open_refuses_a_log_that_does_not_go_on_by_one ... ok
+test many_callers_share_one_keep_call ... ok
+test the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits ... ok
+test the_options_stay_unwind_safe ... ok
+test every_kind_of_write_waits_for_the_sink ... ok
+test the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds ... ok
+test a_store_made_from_the_bytes_of_the_sink_holds_the_accepted_writes ... ok
+
+failures:
+
+---- a_panic_of_the_sink_at_the_open_is_an_error_of_the_open stdout ----
+
+thread 'a_panic_of_the_sink_at_the_open_is_an_error_of_the_open' (27148024) panicked at crates/core/tests/log_sink.rs:964:13:
+the sink panics at its start
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'a_panic_of_the_sink_at_the_open_is_an_error_of_the_open' (27148024) panicked at crates/core/tests/log_sink.rs:973:5:
+a panic of the sink at the open: the open passed
+
+---- an_error_of_start_refuses_the_open stdout ----
+
+thread 'an_error_of_start_refuses_the_open' (27148690) panicked at crates/core/tests/log_sink.rs:1028:13:
+an open with a sink whose start fails was not refused
+
+
+failures:
+    a_panic_of_the_sink_at_the_open_is_an_error_of_the_open
+    an_error_of_start_refuses_the_open
+
+test result: FAILED. 18 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.63s
+
+error: test failed, to rerun pass `-p magpiedb --test log_sink`

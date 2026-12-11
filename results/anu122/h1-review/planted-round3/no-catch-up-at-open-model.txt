@@ -1,0 +1,43 @@
+   Compiling magpiedb v0.1.0 (<scratch>/crates/core)
+    Finished `release` profile [optimized] target(s) in 21.79s
+     Running tests/model.rs (<scratch-target>/release/deps/model-a02109c9e4779ea8)
+
+running 1 test
+test model_small has been running for over 60 seconds
+test model_small ... FAILED
+
+failures:
+
+---- model_small stdout ----
+
+thread '<unnamed>' (27158461) panicked at crates/core/tests/model.rs:3810:9:
+seed 7 cfg Cfg { big_numbers: true, drop_pct: 6, delete_pct: 6, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 } opts Options { durability: Os, commit_interval: Some(20ms), max_queued_bytes: 268435456, writer_heap_bytes: 16000000, indexing_threads: 1, merge_threads: None, compression: Zstd(1), docstore_block_bytes: 200, cluster_by_trace: true, final_segment_bytes: 1, trace_cache_spans: 500000, read_only: false, retention: None, prices: None, mask: None, pieces: false, min_free_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 6 spans, commit 3 crash restore from the commit and the copy of a sink that had stopped with records it lacked (every accepted write): get_trace("trace 0 🙂") (len 0 vs 3, first diff at None)
+  store: []
+  model: [("trace 0 🙂", "S17", None, 3600003), ("trace 0 🙂", "s20", None, 3600003), ("trace 0 🙂", "22cce", None, 3600009)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (27158460) panicked at crates/core/tests/model.rs:3810:9:
+seed 13 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 6, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 61000000, indexing_threads: 4, merge_threads: None, compression: Zstd(1), docstore_block_bytes: 200, cluster_by_trace: true, final_segment_bytes: 1073741824, trace_cache_spans: 50, read_only: false, retention: None, prices: None, mask: None, pieces: false, min_free_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 1 spans, commit 6 crash restore from the commit and the copy of a sink that had stopped with records it lacked (every accepted write): get_trace("b311c900") (len 9 vs 9, first diff at Some(1))
+  store: Span { trace_id: "b311c900", span_id: "S34", parent_span_id: Some("17334"), name: "plan", kind: "agent_run", model: None, user_id: None, session_id: None, service: Some("worker"), environment: Some("dev"), tags: ["beta", "beta", "beta"], started_at: -999, ended_at: Some(-999), input_tokens: 1, output_tokens: 4294967296, cost: None, status: Unset, error: None, input: "ZQXNEEDLE。naïve  zqxneedle\u{2029}Ⱥb, ひらがな emoji🙂ok  denied policy refund\tภาษาไทย\tRefund", output: "", attributes: None, events: None, cache_read_tokens: 0, cache_write_tokens: 1, reasoning_tokens: 0, time_to_first_token_ms: None, input_cost: None, output_cost: None, cost_computed: false }
+  model: Span { trace_id: "b311c900", span_id: "S34", parent_span_id: Some("17334"), name: "plan", kind: "agent_run", model: Some("Claude"), user_id: None, session_id: None, service: Some("worker"), environment: Some("dev"), tags: ["beta", "beta", "beta"], started_at: -999, ended_at: Some(-999), input_tokens: 1, output_tokens: 4294967296, cost: None, status: Unset, error: None, input: "ZQXNEEDLE。naïve  zqxneedle\u{2029}Ⱥb, ひらがな emoji🙂ok  denied policy refund\tภาษาไทย\tRefund", output: "", attributes: None, events: None, cache_read_tokens: 0, cache_write_tokens: 1, reasoning_tokens: 0, time_to_first_token_ms: None, input_cost: None, output_cost: None, cost_computed: false }
+
+thread '<unnamed>' (27158458) panicked at crates/core/tests/model.rs:3810:9:
+seed 23 cfg Cfg { big_numbers: true, drop_pct: 6, delete_pct: 6, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 1000, writer_heap_bytes: 16000000, indexing_threads: 1, merge_threads: None, compression: Zstd(1), docstore_block_bytes: 16384, cluster_by_trace: true, final_segment_bytes: 1, trace_cache_spans: 500000, read_only: false, retention: None, prices: None, mask: None, pieces: false, min_free_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 256 spans, commit 6 crash restore from the commit and the copy of a sink that had stopped with records it lacked (every accepted write): get_trace("55215504") (len 7 vs 1, first diff at Some(0))
+  store: Span { trace_id: "55215504", span_id: "26aac", parent_span_id: Some("é15"), name: "search web", kind: "model_generation", model: Some("Claude"), user_id: None, session_id: None, service: None, environment: None, tags: ["eu", "beta", "Prod"], started_at: -9223372036854775807, ended_at: None, input_tokens: 1, output_tokens: 1099511628422, cost: Some(0.0), status: Ok, error: Some("Boom: TIMEOUT 内存不足"), input: "STRASSE🙂Refund\\bσίσυφος\npolicy--ok\r\n3.14\u{85}한국어\u{85}Straße・3.14。naïve/Refund!?한국어를\\bbeta・ท\u{e35}\u{e48}น\u{e35}\u{e48}\t内存\u{2028}内存\n3.14. 한국어를\tdenied・İstanbul\\ncan't\r\ncafe\u{301}、ΣΊΣΥΦΟΣ🙂内存不足\r\nalpha、हिन\u{94d}दी、can't\\u00e9Ⱥb\r\nខ\u{17d2}មែរ\u{200b}ភាសា/हिन\u{94d}दी\u{85}poé🦜漢ü", output: "lllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll\\u00e9refund İstanbul policy", attributes: Some(Object {}), events: None, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, time_to_first_token_ms: None, input_cost: Some(0.0), output_cost: None, cost_computed: false }
+  model: Span { trace_id: "55215504", span_id: "S42", parent_span_id: None, name: "search web", kind: "tool_call", model: None, user_id: Some("u2"), session_id: Some("sé 3"), service: Some("worker"), environment: Some("dev"), tags: ["Prod"], started_at: -7200003, ended_at: None, input_tokens: 66, output_tokens: 4294967296, cost: None, status: Unset, error: None, input: "refund\\tpolicy\\tdenied\nzqxneedle", output: "", attributes: Some(Object {"$x": Array [String("Pro"), Object {"k": Number(0), "n": Object {"ключ": String("2024-01-01T10:00:00+02:00")}}]}), events: None, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 2147483648, time_to_first_token_ms: Some(3804), input_cost: None, output_cost: None, cost_computed: false }
+
+thread '<unnamed>' (27158457) panicked at crates/core/tests/model.rs:3810:9:
+seed 25 cfg Cfg { big_numbers: false, drop_pct: 6, delete_pct: 6, big_traces: false, cut: false, json: false, rebuild: false, refuse_pct: 0 } opts Options { durability: Os, commit_interval: None, max_queued_bytes: 268435456, writer_heap_bytes: 61000000, indexing_threads: 4, merge_threads: None, compression: Lz4, docstore_block_bytes: 16384, cluster_by_trace: true, final_segment_bytes: 1073741824, trace_cache_spans: 0, read_only: false, retention: None, prices: None, mask: None, pieces: false, min_free_bytes: None, log_sink: None, max_sink_bytes: 268435456, strict_log: false } big traces from 1 spans, commit 3 crash restore from the commit and the copy of a sink that had stopped with records it lacked (every accepted write): get_scores("trace 1 🙂")
+  store: []
+  model: [Score { trace_id: "trace 1 🙂", span_id: None, session_id: None, name: "helpful", value: 0.0, label: Some("fail"), source: Some("eval:v2"), comment: Some("changed my mind 🙂"), score_type: Some(Category), author_id: None, eval_id: None, at: -999 }]
+
+thread 'model_small' (27158455) panicked at crates/core/tests/model.rs:5097:5:
+a scoped thread panicked
+
+
+failures:
+    model_small
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 92.28s
+
+error: test failed, to rerun pass `-p magpiedb --test model`

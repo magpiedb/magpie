@@ -1,0 +1,75 @@
+    Finished `release` profile [optimized] target(s) in 2.62s
+     Running tests/log_sink.rs (target/release/deps/log_sink-1ce9bec842876d40)
+
+running 5 tests
+test a_panic_of_the_sink_at_the_open_is_an_error_of_the_open ... FAILED
+test child_writes_while_keep_waits ... ok
+test an_open_refuses_a_copy_that_is_ahead_of_the_log ... FAILED
+test a_record_that_the_sink_lacks_after_a_kill_reaches_it_at_the_next_open ... FAILED
+test a_record_that_the_sink_lacks_after_an_error_reaches_it_at_the_next_open ... FAILED
+
+failures:
+
+---- a_panic_of_the_sink_at_the_open_is_an_error_of_the_open stdout ----
+
+thread 'a_panic_of_the_sink_at_the_open_is_an_error_of_the_open' (25869322) panicked at crates/core/tests/log_sink.rs:890:13:
+the sink panics at its start
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'a_panic_of_the_sink_at_the_open_is_an_error_of_the_open' (25869322) panicked at crates/core/tests/log_sink.rs:899:5:
+a panic of the sink at the open: the caller's thread panicked
+
+---- an_open_refuses_a_copy_that_is_ahead_of_the_log stdout ----
+
+thread 'an_open_refuses_a_copy_that_is_ahead_of_the_log' (25869325) panicked at crates/core/tests/log_sink.rs:874:13:
+an open with a sink whose copy is ahead of the local log was not refused
+
+---- a_record_that_the_sink_lacks_after_a_kill_reaches_it_at_the_next_open stdout ----
+
+thread 'a_record_that_the_sink_lacks_after_a_kill_reaches_it_at_the_next_open' (25869323) panicked at crates/core/tests/log_sink.rs:764:5:
+a restore from the older backup and the copy of the sink:
+strict_log true: the restore from the older backup and the copy does not open: io: write log $TMP/magpie-log-sink-lack-kill-73146-1-797237000/restore-true/wal/00000000000000000003.log: record 3 comes after record 1: a gap (the record at byte 0; the last commit holds the records up to 0). The open is strict (Options::strict_log): it stops here, before it applies, deletes or starts any file of the log, so that no record is skipped or applied out of order
+strict_log false: the restore opens with no error and holds the traces ["t1"], the store held ["t1", "t2", "t3"]
+
+---- a_record_that_the_sink_lacks_after_an_error_reaches_it_at_the_next_open stdout ----
+
+thread 'a_record_that_the_sink_lacks_after_an_error_reaches_it_at_the_next_open' (25869324) panicked at crates/core/tests/log_sink.rs:764:5:
+a restore from the older backup and the copy of the sink:
+strict_log true: the restore from the older backup and the copy does not open: io: write log $TMP/magpie-log-sink-lack-error-73146-2-797698000/restore-true/wal/00000000000000000003.log: record 3 comes after record 1: a gap (the record at byte 0; the last commit holds the records up to 0). The open is strict (Options::strict_log): it stops here, before it applies, deletes or starts any file of the log, so that no record is skipped or applied out of order
+strict_log false: the restore opens with no error and holds the traces ["t1"], the store held ["t1", "t2", "t3"]
+
+
+failures:
+    a_panic_of_the_sink_at_the_open_is_an_error_of_the_open
+    a_record_that_the_sink_lacks_after_a_kill_reaches_it_at_the_next_open
+    a_record_that_the_sink_lacks_after_an_error_reaches_it_at_the_next_open
+    an_open_refuses_a_copy_that_is_ahead_of_the_log
+
+test result: FAILED. 1 passed; 4 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.55s
+
+error: test failed, to rerun pass `-p magpiedb --test log_sink`
+
+# a_commit_while_keep_waits_keeps_the_log_file_for_the_sink, added after the four above, on the same code before the fix:
+    Finished `release` profile [optimized] target(s) in 2.38s
+     Running tests/log_sink.rs (target/release/deps/log_sink-1ce9bec842876d40)
+
+running 1 test
+test a_commit_while_keep_waits_keeps_the_log_file_for_the_sink ... FAILED
+
+failures:
+
+---- a_commit_while_keep_waits_keeps_the_log_file_for_the_sink stdout ----
+
+thread 'a_commit_while_keep_waits_keeps_the_log_file_for_the_sink' (25961864) panicked at crates/core/tests/log_sink.rs:764:5:
+a restore from the older backup and the copy of the sink:
+strict_log true: the restore from the older backup and the copy does not open: io: write log $TMP/magpie-log-sink-lack-commit-85695-0-95940000/restore-true/wal/00000000000000000003.log: record 3 comes after record 1: a gap (the record at byte 0; the last commit holds the records up to 0). The open is strict (Options::strict_log): it stops here, before it applies, deletes or starts any file of the log, so that no record is skipped or applied out of order
+strict_log false: the restore opens with no error and holds the traces ["t1"], the store held ["t1", "t2", "t3"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_commit_while_keep_waits_keeps_the_log_file_for_the_sink
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.21s
+
+error: test failed, to rerun pass `-p magpiedb --test log_sink`

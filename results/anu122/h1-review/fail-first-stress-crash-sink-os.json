@@ -1,0 +1,109 @@
+{
+ "acknowledged_writes_lost": 0,
+ "acknowledged_writes_total": 17,
+ "cluster_by_trace": false,
+ "cut_texts": {
+  "on": false
+ },
+ "deletes": {
+  "by_filter": {
+   "calls": 0,
+   "spans_deleted": 0,
+   "traces_deleted": 0
+  },
+  "by_id_list": {
+   "calls": 0,
+   "spans_deleted": 0,
+   "traces_deleted": 0
+  },
+  "by_session": {
+   "calls": 0,
+   "spans_deleted": 0,
+   "traces_deleted": 0
+  },
+  "by_user": {
+   "calls": 0,
+   "spans_deleted": 0,
+   "traces_deleted": 0
+  }
+ },
+ "deletes_refused_by_the_word_limit": {
+  "calls": 0,
+  "kills_with_one_in_flight": 0,
+  "wide_traces_in_the_model": 0
+ },
+ "drops": {
+  "calls": 0,
+  "spans_dropped": 0,
+  "traces_cut": 0,
+  "traces_dropped": 0
+ },
+ "durability": "os",
+ "failures": [
+  "iter 0: a restore from the first backup and the copy of the log is not the state of the store: summary of c16: got TraceRef { trace_id: \"c16\", root_span_id: \"root\", started_at: 1700000016000, ended_at: None, name: Some(\"agent\"), user_id: Some(\"user16\"), session_id: Some(\"sess16\"), span_count: 4, error_count: 0, input_tokens: 0, output_tokens: 0, cost_nanos: 0, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, input_cost_nanos: 0, output_cost_nanos: 0, time_to_first_token_ms: None, input_preview: Some(\"start of span 0 in trace 16 alpha betaxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx | spans of c16: 4 stored, 4 expected; first difference: Some((Span { trace_id: \"c16\", span_id: \"s1\", parent_span_id: Some(\"root\"), name: \"step2\", kind: \"model_generation\", model: Some(\"gpt-x\"), user_id: Some(\"user16\"), session_id: Some(\"sess16\"), service: None, environment: None, tags: [], started_at: 1700000016001, ended_at: None, input_tokens: 0, output_tokens: 0, cost: None, status: Unset, error: None, input: \"start of span 1 in trace 16 alpha beta\", output: \"\", attributes: Some(Object {\"big\":  | find_traces(trace_id=c16): Ok((1, Some(TraceRef { trace_id: \"c16\", root_span_id: \"root\", started_at: 1700000016000, ended_at: None, name: Some(\"agent\"), user_id: Some(\"user16\"), session_id: Some(\"sess16\"), span_count: 4, error_count: 0, input_tokens: 0, output_tokens: 0, cost_nanos: 0, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, input_cost_nanos: 0, output_cost_nanos: 0, time_to_first_token_ms: None, input_preview: Some(\"start of span 0 in trace 16 alpha betaxxxxxxxxxxxxxxx | sessions: 28 rows (count 28), expected 28; first difference: Some((SessionRef { session_id: \"sess16\", user_id: Some(\"user16\"), started_at: 1700000016000, ended_at: None, trace_count: 1, span_count: 4, error_count: 0, input_tokens: 0, output_tokens: 0, cost_nanos: 0, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 0, input_cost_nanos: 0, output_cost_nanos: 0, first_trace_id: \"c16\", last_trace_id: \"c16\", first_input: \"start of span 0 in trace 16 alpha betaxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+ ],
+ "final_spans": 147,
+ "final_traces": 29,
+ "forced_rebuilds": {
+  "on": false
+ },
+ "iterations": [
+  {
+   "acked_ops_lost": 0,
+   "acked_writes": 17,
+   "before_replay_spans_vs_summed_summaries": [
+    72,
+    72
+   ],
+   "between_the_two_commits": false,
+   "i": 0,
+   "in_flight_write_landed": true,
+   "kill_after_ms": 549,
+   "kill_point_in_a_rebuild": null,
+   "open_ms": 77.6485,
+   "segments": 2,
+   "spans": 147,
+   "traces": 29
+  }
+ ],
+ "kills": 1,
+ "kills_between_the_two_commits": 0,
+ "kills_between_the_two_commits_with_a_delete_in_flight": 0,
+ "kills_that_lost_acknowledged_writes": 0,
+ "kills_where_the_in_flight_write_was_in_the_store": 1,
+ "kills_with_a_delete_in_flight": 0,
+ "log_sink": {
+  "files_of_the_copy_put_in_place_of_the_log": 0,
+  "kills_opened_the_normal_way_with_the_same_copy": 1,
+  "kills_where_the_in_flight_write_was_in_the_store": 1,
+  "of_them_with_records_in_the_local_log_that_the_copy_lacked": 1,
+  "on": true,
+  "records_of_the_log_equal_to_the_copy": 17,
+  "restores_from_the_backup_and_the_copy_equal_to_the_store": 0,
+  "what": "odd kills: the store's log replaced by the copy of the log sink, opened with the strict log; even kills (a slow keep in the child): the normal open with a sink on the same copy; after every kill a restore from the first backup and the copy alone must be the state of the store"
+ },
+ "max_reopen_ms": 77.6485,
+ "max_verify_ms": 8.296916,
+ "model_operations": 18,
+ "name": "crash-os",
+ "pass": false,
+ "peak_footprint_mb_parent": 30.2,
+ "peak_rss_mb_parent": 37.0,
+ "pieces": false,
+ "purges": 0,
+ "scores_on_sessions": {
+  "final": 3,
+  "removed_by_a_delete_of_the_last_trace_of_their_session": 0,
+  "removed_by_a_delete_of_their_session": 0,
+  "removed_by_a_drop_of_the_last_trace_of_their_session": 0,
+  "written": 3
+ },
+ "spans_written_with": {
+  "a_reserved_key_of_serde_json": 109,
+  "attributes": 109,
+  "build_reads_the_key_its_own_way": true,
+  "events": 69
+ },
+ "workload": "plain",
+ "what_this_is": "the crash test with --sink, extended after the review of H1, run on the code BEFORE the fix (commit e299f01f + the extended stress tool): it fails at the first kill opened the normal way with the same copy"
+}
