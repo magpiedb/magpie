@@ -6,7 +6,7 @@
 //! `magpie_server::otlp_json::read` (as `POST /v1/traces` and the import read it; with a lone UTF-16 surrogate it
 //! makes a copy of the body first, D-ur-1), the same request as protobuf with
 //! prost (as HTTP and gRPC read it), and a score body with `magpiedb::internals::plain_json` (scores are read into a
-//! `serde_json::Value` first). OTLP logs (ANU-97) too: the read (`otlp_json::read_logs` or prost), the grouping of the
+//! `serde_json::Value` first), and the body of the run diff (`DiffQuery`, ANU-110). OTLP logs (ANU-97) too: the read (`otlp_json::read_logs` or prost), the grouping of the
 //! GenAI events (`logs::map`) and their mapping (`logs::spans`), all under one count (`budget::otlp_json` or
 //! `budget::protobuf_logs`, with `budget::LOG_RECORD_MAPPED` for each record), as `signals::store_logs` holds them under its place. Its own test binary: the allocator counts every allocation of the process, so it has
 //! one test.
@@ -367,5 +367,22 @@ fn the_json_count_is_not_below_the_decode() {
         assert!(r.is_ok());
         eprintln!("scores: body {} bytes, counted {}, decode peak {used}", scores.len(), cost.bytes);
         assert!(used as u64 <= cost.bytes, "scores: the decode took {used} bytes, the count was {}", cost.bytes);
+    }
+
+    // The body of `POST /v1/traces/diff` and of the MCP tool `diff_traces` (ANU-110): read straight into `DiffQuery`
+    // with `internals::read_json`; a body that this read refuses is read again with `plain_json` (`input::read` looks
+    // for a short form). Long trace ids with every field, and a value of the wrong type (both reads). The count with
+    // no price per object, the smallest.
+    let long = "t".repeat(1 << 20);
+    let all = r#""maxSteps":2000,"previewChars":1000,"thresholds":{"durationRatio":2,"durationMs":250,"tokenRatio":2,"tokens":100,"costRatio":2,"cost":0.001}"#;
+    for (name, diff) in [("every field", format!(r#"{{"a":"{long}","b":"{long}",{all}}}"#)), ("a value of the wrong type", format!(r#"{{"a":"{long}","b":{}}}"#, zeros(100)))] {
+        let cost = magpie_server::budget::json(diff.as_bytes(), 0);
+        let (used, typed) = peak(|| match magpiedb::internals::read_json::<magpiedb::DiffQuery>(diff.as_bytes()) {
+            Ok(q) => q.a.len() == long.len(),
+            Err(_) => !magpiedb::internals::plain_json(&diff).is_ok_and(|v| v.is_object()),
+        });
+        assert!(typed == (name == "every field"), "{name}");
+        eprintln!("diff ({name}): body {} bytes, counted {}, decode peak {used} (x{:.2} of the count)", diff.len(), cost.bytes, used as f64 / cost.bytes as f64);
+        assert!(used as u64 <= cost.bytes, "diff ({name}): the decode took {used} bytes, the count was {}", cost.bytes);
     }
 }
