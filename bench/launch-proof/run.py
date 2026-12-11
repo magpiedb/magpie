@@ -54,9 +54,10 @@ TIMED_LABEL = "timed, quiet machine"
 # --out (the library stress rows use the one of <run>/stress-tree, whose result folder is fixed at build).
 BUILT = ("magpie-server", "magpie-bench", "magpie-scale", "magpie-proof", "magpie-stress")
 # The data files of a profile (bench/gen.mjs, bench/q4-ref.mjs, bench/extra.mjs); a real-* set has no extra data, and
-# a profile of SPANS_ONLY has no truth (gate 6 checks it by parity only).
+# a profile of SPANS_ONLY has no truth (gate 6 checks it by parity only). Empty since 2026-12-11: the truth of
+# real-swe-smith-full-history is made by bench/real/truth-from-spans.mjs, so a missing truth stops the run.
 DATA_FILES = ("spans.ndjson", "truth.json", "q4-ref.ndjson", "extra.ndjson", "truth-extra.json")
-SPANS_ONLY = ("real-swe-smith-full-history",)
+SPANS_ONLY = ()
 # gate 6's seven data sets (bench/gate6/run.py PROFILES)
 GATE6_BIN = ("magpie-bench", "magpie-scale", "magpie-stress", "magpie-server")  # bench/gate6/run.py BINARIES
 GATE6_PROFILES = ("small", "heavy", "real-wildchat", "real-swe-smith", "real-lmcache-new", "real-lmcache", "real-swe-smith-full-history")

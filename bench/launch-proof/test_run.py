@@ -509,7 +509,7 @@ class SizesAndRows(unittest.TestCase):
         # --data-from names a checkout (its help, the doc): the real data sets are in <checkout>/data/<profile>
         with tempfile.TemporaryDirectory() as t:
             other = Path(t) / "other"
-            for p, files in (("real-x", ("spans.ndjson", "truth.json")), ("real-swe-smith-full-history", ("spans.ndjson",))):
+            for p, files in (("real-x", ("spans.ndjson", "truth.json")), ("real-swe-smith-full-history", ("spans.ndjson", "truth.json"))):
                 (other / "data" / p).mkdir(parents=True)
                 for f in files:
                     (other / "data" / p / f).write_text("{}\n")
@@ -522,6 +522,18 @@ class SizesAndRows(unittest.TestCase):
             srcs = {str(x) for st in clones for x in st.argv}
             self.assertIn(str(other / "data" / "real-x" / "spans.ndjson"), srcs)
             self.assertIn(str(other / "data" / "real-x" / "truth.json"), srcs)
+            self.assertIn(str(other / "data" / "real-swe-smith-full-history" / "truth.json"), srcs)
+
+    def test_a_set_with_no_truth_stops_the_run(self):
+        # real-swe-smith-full-history has a truth since 2026-12-11 (bench/real/truth-from-spans.mjs): no set is
+        # spans only, so a lost truth.json stops the run instead of skipping its checks
+        self.assertEqual(run.SPANS_ONLY, ())
+        with tempfile.TemporaryDirectory() as t:
+            c = ctx_in(t, dry=False, repo=Path(t) / "repo")  # never the data folder of this checkout
+            d = c.data("real-swe-smith-full-history")
+            d.mkdir(parents=True)
+            (d / "spans.ndjson").write_text("{}\n")
+            self.assertIn("real-swe-smith-full-history", run.need_data(c, ["real-swe-smith-full-history"]) or "")
 
     def test_gate6_setup_runs_before_its_window_and_keeps_its_folder(self):
         with tempfile.TemporaryDirectory() as t:
