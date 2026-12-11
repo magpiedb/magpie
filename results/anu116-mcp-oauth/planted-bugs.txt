@@ -1,0 +1,16 @@
+ANU-116: the planted bugs of the author (the helper that built the login), 2026-12-11, macOS. One bug at a time; then cargo test --release -p magpie-server --test oauth.
+
+start 13:32:52
+== M1 PKCE verifier not checked: test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.69s
+   test a_wrong_redirect_uri_a_replayed_code_and_a_wrong_verifier_are_refused ... FAILED
+   test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.69s
+== M2 CSRF token and cookie not checked: test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.65s
+   test a_forged_consent_form_and_wrong_credentials_approve_nothing ... FAILED
+   test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.65s
+== M3 token taken on every route: test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.96s
+   test the_whole_flow_gives_a_read_only_token_of_the_keys_tenant ... FAILED
+   test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.96s
+== M4 any redirect URI taken: test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.56s
+   test a_wrong_redirect_uri_a_replayed_code_and_a_wrong_verifier_are_refused ... FAILED
+   test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.56s
+exit 0 13:36:17

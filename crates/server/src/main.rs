@@ -792,7 +792,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         (AuthMode::Keys, false, true) => return Err("--cors-allow-no-keys is for a server with no keys: this one has --auth keys".into()),
         _ => {}
     }
-    // The MCP browser login (O-NEW-1): it needs keys (a person approves with a read key, or a code that an admin made
+    // The MCP browser login (D432): it needs keys (a person approves with a read key, or a code that an admin made
     // for a tenant) and MCP. With a trusted tenant header the proxy in front authenticates: it must also do the login.
     match (&a.auth, &a.public_url) {
         (AuthMode::TrustedHeader, Some(_)) => {

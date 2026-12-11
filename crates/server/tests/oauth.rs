@@ -313,7 +313,7 @@ async fn mcp_answers_401_with_its_metadata_and_a_static_key_still_works() {
     assert_eq!(meta["code_challenge_methods_supported"], json!(["S256"]));
     assert_eq!(meta["token_endpoint_auth_methods_supported"], json!(["none"]));
     assert_eq!(meta["authorization_response_iss_parameter_supported"], true);
-    assert!(meta.get("client_id_metadata_document_supported").is_none(), "DCR only: the clients then register (O-NEW-2)");
+    assert!(meta.get("client_id_metadata_document_supported").is_none(), "DCR only: the clients then register (D433)");
     // A metadata path with another method: 405, as every route of ROUTES.
     assert_eq!(h.send("POST", "/.well-known/oauth-authorization-server", &[], String::new()).await.status, StatusCode::METHOD_NOT_ALLOWED);
 

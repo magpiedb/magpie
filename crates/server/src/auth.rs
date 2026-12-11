@@ -463,7 +463,7 @@ pub(crate) async fn http(State(srv): State<Server>, mut req: Request, next: Next
             let h = req.headers();
             let (authorization, tenant) = (h.get(header::AUTHORIZATION).map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()));
             // An MCP login token (`mgpo_...`) works on `/mcp` only, and only with `--public-url`. On any other route it
-            // is no key of the key file: 401 (O-NEW-4).
+            // is no key of the key file: 401 (D435).
             match (&srv.oauth, &srv.keys, path == crate::mcp::PATH, authorization.and_then(crate::oauth::access_token)) {
                 (Some(o), Some(keys), true, Some(token)) => o.check_access(token, keys, tenant).map(|t| srv.login_tenant(t)),
                 _ => srv.tenant(authorization, tenant, *right == Right::Write, basic),

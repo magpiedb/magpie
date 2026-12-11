@@ -8478,3 +8478,33 @@ Two more changes of the same review (D431): `--min-free-mb` keeps the store's ow
 - Only the open of the files names the limit of open files; a limit just above the file count fails later in the copy with a plain error. Not run.
 - An empty target folder may hold names that start with a dot: a `.managed.json` there fails the backup. A store with `wal/DAMAGED` is copied with no warning. A backup that just fits on the volume of the store leaves little more than the reserve, so a merge soon after can meet it.
 - macOS only for every run above; nothing was run on Linux. The speed of a backup was not measured.
+
+
+## F128. The MCP browser login (ANU-116): what the tests and a real Codex prove, the four defects of the security review and its re-check, and the limits
+
+**In plain words.** With `--auth keys --public-url`, an MCP client adds the server by its URL, logs in once in a browser with a read key or a one-time code, and gets its own read-only token for one tenant and only for `/mcp` (D432 to D438). The tests below, a run with the official MCP TypeScript client and a real Chromium, and a run with the real Codex CLI prove the flow. A security review found three defects on a normal path, and its re-check a fourth; all are fixed with tests seen failing first (D438).
+
+**What was run.**
+- `crates/server/tests/oauth.rs`: 15 tests (the real router and the real binary): the flow with a key and with a code, refresh with rotation and reuse detection, revocation by the app, by an admin and by taking the key out, a restart, the flags, a forged form, wrong redirect URIs, a code sent twice, a wrong PKCE verifier. `tests/openapi.rs` checks every login route against `openapi.json`.
+- `crates/server/e2e/mcp-oauth.mjs`: the official MCP TypeScript client 2.5.0 and a real Chromium: login with a key, refresh and revocation, login with a code.
+- The real Codex CLI 0.164.0 (`results/anu116-mcp-oauth/codex-real-login.txt`, macOS, loopback): `codex mcp add` found the login by itself (dynamic registration, PKCE S256, `resource`), the pages were done as a person does them, and Codex said `Successfully logged in`. Its token: `POST /mcp` 200 (the tools are listed), `POST /v1/count` 401; after `magpie-server mcp revoke`, `/mcp` 401 within 3 s.
+- Planted bugs (the author's, `results/anu116-mcp-oauth/planted-bugs.txt`): PKCE, CSRF, the "/mcp only" rule and the redirect check broken one at a time; `tests/oauth.rs` failed for each of the 4.
+
+**Defects found by the security review and its re-check, and fixed** (the reviewer's cases and numbers: `results/anu116-mcp-oauth/review-cases.txt`; each new test failed on the code before the fix):
+
+| case (run by the reviewer) | before | after (test) |
+|---|---|---|
+| no key: registrations of 10 redirect URIs of about 1,570 characters, 10,000 apps (9,990 copied into the file by hand; 60 a minute would take about 167 minutes) | file 153 MB, server memory 12 MB to 1,360 MB, a refresh 0.02 s to 0.4 to 1.9 s | at most 8 URIs of 255 characters, 1,000 apps (`a_registration_is_small`) |
+| no key: about 120 made-up refresh tokens in one minute | every good refresh and every new login `429` | not counted, answered from memory (`made_up_tokens_and_codes_block_no_login`) |
+| no key: 30 made-up API keys on login pages | a person with a good key `429` | wrong keys not counted; wrong login codes still 30 a minute (`made_up_api_keys_block_no_one_with_a_good_key`) |
+| no key: register `https://evil.example/...`, then a login link with no `response_type` | `303` to that address, no page (an open redirect) | a page, never a redirect (`an_error_of_a_login_link_is_a_page_and_no_redirect`) |
+| no key: 300 login links in one minute of an unknown app or with a wrong return address (found by the re-check; the test, not the reviewer, ran it) | a good link `429` | a page counts only when its link is valid (`made_up_login_links_use_up_no_page`) |
+
+Also: an unknown refresh token or revoked token never waits for the lock of the logins file (`an_unknown_token_never_waits_for_the_logins_file`: with the lock held, the old code waited).
+
+**Limits** (Linear ANU-81):
+- Not run with a real Claude Code, Cursor or VS Code (Claude Code needs the interactive `/mcp` step). Client ID Metadata Documents are not served; all four clients fall back to dynamic registration.
+- Limits are for the whole server, not per address (behind a proxy the server sees no client address): registrations (60 a minute), login pages of valid links (300 a minute) and wrong login codes (30 a minute). Anyone can register an app and open 300 valid login pages in a minute; then others wait a minute for a page. Limits per caller: Linear ANU-117.
+- A login used all the time has no absolute end. `--public-url` has no path (no path prefix behind a proxy). Docker with `--logins-file` not run.
+- Read, not run: a reload of the file during a refresh can bring back the older file for up to 2 s (a new token then gets `401` once); a code sent twice at the same moment can try to end a login not written yet; a stopped admin command that holds the lock blocks every change (no time limit); `intent://` and `ms-msdt:` redirect URIs register; direction-changing Unicode in an app name is not removed (the page says the name is not checked); a damaged logins file stops the start of the whole server (fails closed; only a hand edit makes one).
+- macOS only; nothing was run on Linux.
