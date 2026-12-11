@@ -267,6 +267,11 @@ impl OptionsPy {
             min_free_bytes: d.min_free_bytes,
             // The merge threads (magpiedb `Options::merge_threads`, ANU-91): the default of the engine.
             merge_threads: d.merge_threads,
+            // No log sink (magpiedb `Options::log_sink`, ANU-122): a sink is a callback that every write waits for,
+            // a thing of the Rust library for now. Its two options stay at the default of the engine.
+            log_sink: None,
+            max_sink_bytes: d.max_sink_bytes,
+            strict_log: d.strict_log,
         })
     }
 }

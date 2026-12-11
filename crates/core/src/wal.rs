@@ -126,6 +126,9 @@ pub(crate) struct Wal {
     damaged: bool,
     /// `testing::FAIL_UNLINKS`.
     fail_unlinks: u32,
+    /// The queue of the log sink (`Options::log_sink`, sink.rs): every record that is appended goes there too, in
+    /// the order of the numbers. None: no sink.
+    sink: Option<Arc<crate::sink::Queue>>,
 }
 
 const HEADER: usize = 16;
@@ -233,7 +236,7 @@ impl Bytes {
     }
 
     /// The blocks, in order: the bytes of the record are their bytes one after the other.
-    fn blocks(&self) -> impl Iterator<Item = &[u8]> {
+    pub(crate) fn blocks(&self) -> impl Iterator<Item = &[u8]> {
         self.full.iter().chain(std::iter::once(&self.last)).map(Vec::as_slice)
     }
 
@@ -466,9 +469,20 @@ fn on_stack<T: Send>(bytes: usize, f: impl FnOnce() -> T + Send) -> std::io::Res
 
 /// The records of the log files that the last commit (`committed_seq`) does not hold, in order, and the number of
 /// the last one. Runs on the thread of `REPLAY_STACK`.
-fn read_files(dir: &Path, files: &[PathBuf], committed_seq: u64, refs: bool) -> Result<(Vec<Replayed>, u64)> {
+///
+/// `strict` (`Options::strict_log`): every record must be whole with a good checksum, and above the commit the
+/// numbers must go on by exactly 1, from file to file too; anything else is an error of the open, which names the
+/// file. Without it a damaged record ends its file and a number out of order ends the replay, in silence: the rule
+/// for the torn tail of a crash (agent-storage.md, `Wal::open`).
+fn read_files(dir: &Path, files: &[PathBuf], committed_seq: u64, refs: bool, strict: bool) -> Result<(Vec<Replayed>, u64)> {
     let mut replay = Vec::new();
     let mut last_seq = committed_seq;
+    let stop = |path: &Path, at: u64, what: String| -> crate::Error {
+        refuse(format!(
+            "write log {}: {what} (the record at byte {at}; the last commit holds the records up to {committed_seq}). The open is strict (Options::strict_log): it stops here, before it applies, deletes or starts any file of the log, so that no record is skipped or applied out of order",
+            path.display()
+        ))
+    };
     'files: for path in files {
         let mut left = fs::metadata(path)?.len();
         let mut r = BufReader::with_capacity(1 << 20, File::open(path)?);
@@ -476,8 +490,14 @@ fn read_files(dir: &Path, files: &[PathBuf], committed_seq: u64, refs: bool) -> 
         let num = path.file_stem().and_then(|n| n.to_str()).and_then(|n| n.parse::<u64>().ok()).filter(|n| file_for(dir, *n) == *path);
         let mut at = 0u64; // the first byte of the next record
         loop {
+            if strict && left > 0 && left < HEADER as u64 {
+                return Err(stop(path, at, format!("the file ends {left} bytes into the header of a record: a cut record")));
+            }
             let mut head = [0u8; HEADER];
-            if r.read_exact(&mut head).is_err() {
+            if let Err(e) = r.read_exact(&mut head) {
+                if strict && left > 0 {
+                    return Err(stop(path, at, format!("the header of a record cannot be read ({e})")));
+                }
                 break; // end of file, or a header cut by a crash
             }
             left = left.saturating_sub(HEADER as u64);
@@ -489,10 +509,21 @@ fn read_files(dir: &Path, files: &[PathBuf], committed_seq: u64, refs: bool) -> 
             // Later files are still read: after such a crash the store wrote on in a new file, and
             // the check below makes sure their records continue exactly where the good ones stopped.
             if len > left {
+                if strict {
+                    return Err(stop(path, at, format!("record {seq} says {len} bytes and the file has {left} more: a cut record")));
+                }
                 break;
             }
             let mut body = vec![0u8; len as usize];
-            if r.read_exact(&mut body).is_err() || crc32fast::hash(&body) != crc {
+            let read = r.read_exact(&mut body);
+            if read.is_err() || crc32fast::hash(&body) != crc {
+                if strict {
+                    let what = match read {
+                        Err(e) => format!("record {seq} cannot be read ({e})"),
+                        Ok(()) => format!("record {seq} has a bad checksum"),
+                    };
+                    return Err(stop(path, at, what));
+                }
                 break;
             }
             left -= len;
@@ -500,6 +531,10 @@ fn read_files(dir: &Path, files: &[PathBuf], committed_seq: u64, refs: bool) -> 
             at += HEADER as u64 + len;
             if seq > committed_seq {
                 if seq != last_seq + 1 {
+                    if strict {
+                        let how = if seq <= last_seq { "a step back" } else { "a gap" };
+                        return Err(stop(path, record_at, format!("record {seq} comes after record {last_seq}: {how}")));
+                    }
                     break 'files; // a gap: never apply records out of order
                 }
                 // The checksum is good, so this is not crash damage: the record's format is not this code's
@@ -572,7 +607,8 @@ impl Wal {
     /// `refs`: the store keeps references, so each record of spans comes with the places of its spans. `spool`: new
     /// records go to files in `spool/` (a store with no log that keeps references). A writer `open` only, with the
     /// writer lock held: it empties the spool and makes a new file.
-    pub fn open(store_dir: &Path, committed_seq: u64, sync: bool, refs: bool, spool: bool) -> Result<(Wal, Vec<Replayed>)> {
+    /// `strict`: `Options::strict_log` (`read_files`).
+    pub fn open(store_dir: &Path, committed_seq: u64, sync: bool, refs: bool, spool: bool, strict: bool) -> Result<(Wal, Vec<Replayed>)> {
         refuse_damaged(store_dir)?;
         refuse_other_forms(store_dir)?;
         let dir = store_dir.join("wal");
@@ -581,7 +617,7 @@ impl Wal {
             fs::read_dir(&dir)?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "log")).collect();
         files.sort();
         // The records are read on a thread with a stack of a known size (`REPLAY_STACK`).
-        let (replay, last_seq) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, refs))??;
+        let (replay, last_seq) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, refs, strict))??;
         // The spool of the last run: never read, never applied again. What it held was not committed, and a store
         // with no log promises nothing of that over a restart. (`Store::open` has emptied it already, before it
         // made or changed anything: this is for a caller that comes here alone.)
@@ -608,7 +644,7 @@ impl Wal {
         }
         let spool_from = if spool { next_seq } else { u64::MAX };
         let fail_unlinks = testing::FAIL_UNLINKS.get();
-        let wal = Wal { dir, files_dir, file, flusher, sealed, current, current_num: next_seq, current_len: 0, next_seq, sync, spool_from, broken: None, damaged: false, fail_unlinks };
+        let wal = Wal { dir, files_dir, file, flusher, sealed, current, current_num: next_seq, current_len: 0, next_seq, sync, spool_from, broken: None, damaged: false, fail_unlinks, sink: None };
         Ok((wal, replay))
     }
 
@@ -658,6 +694,16 @@ impl Wal {
         if let Some(why) = &self.broken {
             return Err(refuse(format!("the write log failed earlier, and no record can follow: {why}")));
         }
+        if let Some(sink) = &self.sink {
+            // A log sink gets every number with its record: a number with no record would be a gap in its copy.
+            // (A store with a sink has a log: `Durability::None` is refused at the open.)
+            if record.is_none() {
+                return Err(refuse("a store with a log sink takes no record number without a record".into()));
+            }
+            if let Some(why) = sink.failed() {
+                return Err(refuse(format!("the log sink failed earlier, and no record can follow: {why}")));
+            }
+        }
         let seq = self.next_seq;
         let mut place = Appended { seq, file: 0, at: 0 };
         if let Some(Record { bytes: mut buf, .. }) = record {
@@ -680,9 +726,25 @@ impl Wal {
             }
             (place.file, place.at) = (self.current_num, self.current_len);
             self.current_len += buf.len() as u64;
+            // The same blocks go to the sink, in the order of the numbers (this runs under the lock of the log).
+            // They stay in memory until the sink has them: a commit can delete this file before that.
+            if let Some(sink) = &self.sink {
+                sink.push(seq, buf);
+            }
         }
         self.next_seq += 1;
         Ok(place)
+    }
+
+    /// The number of the next record.
+    pub fn next_seq(&self) -> u64 {
+        self.next_seq
+    }
+
+    /// From here on every record that is appended goes to the queue of the log sink too (sink.rs). Set by
+    /// `Store::open` after the replay, before any caller or the writer thread can append.
+    pub fn set_sink(&mut self, sink: Arc<crate::sink::Queue>) {
+        self.sink = Some(sink);
     }
 
     /// Record numbers up to `seq` are in a commit: the next record gets a higher one.
@@ -977,7 +1039,7 @@ mod tests {
             let _ = fs::remove_dir_all(&dir);
             let spans = vec![Span::new("t", "s", "k", 1)];
             {
-                let (mut wal, replay) = Wal::open(&dir, 0, false, refs, false).unwrap();
+                let (mut wal, replay) = Wal::open(&dir, 0, false, refs, false, false).unwrap();
                 assert!(replay.is_empty());
                 wal.append(Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, refs).unwrap())).unwrap();
                 let body = br#"{"Spans":{"replace":false,"spans":[{"traceId":"t","spanId":"s2","kind":"k","startedAt":1,"oldField":1}]}}"#;
@@ -988,10 +1050,10 @@ mod tests {
                 wal.append(Some(Record { bytes: Bytes::of(&bad), spans: vec![] })).unwrap();
                 wal.append(Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, refs).unwrap())).unwrap();
             }
-            let e = Wal::open(&dir, 0, false, refs, false).err().expect("open must fail").to_string();
+            let e = Wal::open(&dir, 0, false, refs, false, false).err().expect("open must fail").to_string();
             assert!(e.contains("record 2") && e.contains("oldField"), "{e}");
             // Records the last commit holds are not read again, so they cannot stop open.
-            assert_eq!(Wal::open(&dir, 3, false, refs, false).unwrap().1.len(), 0);
+            assert_eq!(Wal::open(&dir, 3, false, refs, false, false).unwrap().1.len(), 0);
             let _ = fs::remove_dir_all(&dir);
         }
     }
@@ -1318,7 +1380,7 @@ mod tests {
                 let dir = std::env::temp_dir().join(format!("magpie-wal-deep-{}-{refs}", std::process::id()));
                 let _ = fs::remove_dir_all(&dir);
                 {
-                    let (mut wal, _) = Wal::open(&dir, 0, false, refs, false).unwrap();
+                    let (mut wal, _) = Wal::open(&dir, 0, false, refs, false, false).unwrap();
                     wal.append(Some(Wal::encode(&OpRef::DeleteTrace("first"), refs).unwrap())).unwrap();
                     let mut rec = vec![0u8; HEADER];
                     rec[0..4].copy_from_slice(&(body.len() as u32).to_le_bytes());
@@ -1326,7 +1388,7 @@ mod tests {
                     rec.extend_from_slice(body.as_bytes());
                     wal.append(Some(Record { bytes: Bytes::of(&rec), spans: vec![] })).unwrap();
                 }
-                let opened = on_stack(1 << 20, || Wal::open(&dir, 0, false, refs, false).map(|(_, replay)| replay.len())).unwrap();
+                let opened = on_stack(1 << 20, || Wal::open(&dir, 0, false, refs, false, false).map(|(_, replay)| replay.len())).unwrap();
                 let e = opened.err().unwrap_or_else(|| panic!("{what}, refs {refs}: the log opens")).to_string();
                 assert!(e.contains("record 2 is whole but cannot be read (recursion limit exceeded"), "{what}, refs {refs}: {e}");
                 let _ = fs::remove_dir_all(&dir);
@@ -1411,7 +1473,7 @@ mod tests {
     fn a_span_is_read_back_by_its_reference() {
         let dir = std::env::temp_dir().join(format!("magpie-wal-refs-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let (mut wal, _) = Wal::open(&dir, 0, false, true, false).unwrap();
+        let (mut wal, _) = Wal::open(&dir, 0, false, true, false, false).unwrap();
         let batches: Vec<Vec<Span>> = vec![(0..3).map(rich).collect(), vec![rich(7)], (3..6).map(rich).collect()];
         let mut refs: Vec<(Ref, Span)> = Vec::new();
         for (i, spans) in batches.iter().enumerate() {
@@ -1433,7 +1495,7 @@ mod tests {
         assert_eq!(refs.iter().map(|(r, _)| back.record_of(r)).collect::<Vec<_>>(), [1, 1, 1, 2, 3, 3, 3].map(Some));
         // The same from a replay: the places of `Wal::open` are the places of `append`.
         drop(wal);
-        let (wal, replay) = Wal::open(&dir, 1, false, true, false).unwrap();
+        let (wal, replay) = Wal::open(&dir, 1, false, true, false, false).unwrap();
         let again: Vec<Ref> = replay.iter().flat_map(|r| r.spans.iter().map(|p| p.in_file(r.file, r.at))).collect();
         assert_eq!(again, refs[3..].iter().map(|(r, _)| *r).collect::<Vec<_>>());
         let mut back = wal.read_back();
@@ -1482,7 +1544,7 @@ mod tests {
             let _ = fs::remove_dir_all(&dir);
             let spans = vec![rich(1)];
             let rec = || Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, false).unwrap());
-            let (mut wal, _) = Wal::open(&dir, 0, false, false, false).unwrap();
+            let (mut wal, _) = Wal::open(&dir, 0, false, false, false, false).unwrap();
             wal.append(rec()).unwrap();
             let whole = wal.bytes();
             testing::FAIL_APPEND.set(true);
@@ -1505,7 +1567,7 @@ mod tests {
             }
             assert_eq!(wal.bytes(), len, "a record was appended after the cut one");
             drop(wal);
-            assert_eq!(Wal::open(&dir, 0, false, false, false).unwrap().1.len(), 1);
+            assert_eq!(Wal::open(&dir, 0, false, false, false, false).unwrap().1.len(), 1);
             let _ = fs::remove_dir_all(&dir);
         }
         testing::RECORD_BLOCK.set(0);
@@ -1603,7 +1665,7 @@ mod tests {
             let places = rec.spans.clone();
             let dir = std::env::temp_dir().join(format!("magpie-wal-blocks-{}-{block}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
-            let (mut wal, _) = Wal::open(&dir, 0, false, true, false).unwrap();
+            let (mut wal, _) = Wal::open(&dir, 0, false, true, false, false).unwrap();
             wal.append(Some(Wal::encode(&OpRef::DeleteTrace("first"), true).unwrap())).unwrap();
             let at = wal.append(Some(rec)).unwrap();
             // The file: the first record, then the header of this one (length, checksum, number) and its bytes.
@@ -1623,7 +1685,7 @@ mod tests {
                 assert_eq!(&serde_json::from_slice::<Span>(&json).unwrap(), span);
             }
             drop(wal);
-            let (_, replay) = Wal::open(&dir, 0, false, true, false).unwrap();
+            let (_, replay) = Wal::open(&dir, 0, false, true, false, false).unwrap();
             assert_eq!(replay.len(), 3);
             let Op::Spans { replace: false, spans: read } = &replay[1].op else { panic!("not spans") };
             assert!((read, &replay[1].spans, replay[1].at) == (&spans, &places, at.at), "blocks of {size}: the replay");
@@ -1646,7 +1708,7 @@ mod tests {
             v.sort();
             v
         };
-        let (mut wal, _) = Wal::open(&dir, 0, false, true, false).unwrap();
+        let (mut wal, _) = Wal::open(&dir, 0, false, true, false, false).unwrap();
         wal.append(rec()).unwrap();
         let before = testing::MARK_FLUSHES.each_ref().map(|n| n.load(std::sync::atomic::Ordering::Relaxed));
         wal.mark_damaged("file x, record 1, bytes 2 to 3").unwrap();
@@ -1657,15 +1719,15 @@ mod tests {
         assert_eq!(list("wal"), files, "a commit changed a file of a marked log");
         assert!(wal.append(rec()).is_err());
         drop(wal);
-        let e = Wal::open(&dir, 0, false, true, false).err().expect("a marked log opened").to_string();
+        let e = Wal::open(&dir, 0, false, true, false, false).err().expect("a marked log opened").to_string();
         assert!(e.contains("DAMAGED") && e.contains("record 1, bytes 2 to 3") && e.contains("remove the file"), "{e}");
         assert_eq!(list("wal"), files, "an open changed a file of a marked log");
         fs::remove_file(dir.join("wal").join(DAMAGED)).unwrap();
-        assert_eq!(Wal::open(&dir, 0, false, true, false).unwrap().1.len(), 1);
+        assert_eq!(Wal::open(&dir, 0, false, true, false, false).unwrap().1.len(), 1);
 
         // The spool.
         let _ = fs::remove_dir_all(&dir);
-        let (mut wal, _) = Wal::open(&dir, 0, false, true, true).unwrap();
+        let (mut wal, _) = Wal::open(&dir, 0, false, true, true, false).unwrap();
         let a = wal.append(rec()).unwrap();
         let r = wal.append(rec()).map(|b| Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, true).unwrap().spans[0].in_file(b.file, b.at)).unwrap();
         assert_eq!((a.file, a.at, r.file), (1, 0, 1));
@@ -1683,7 +1745,7 @@ mod tests {
         assert!(left.len() > HEADER, "the test left no record in the spool");
         for spool in [false, true] {
             fs::write(file_for(&dir.join(SPOOL_DIR), 3), &left).unwrap(); // a whole record 3, as a kill leaves it
-            let (_wal, replay) = Wal::open(&dir, 2, false, true, spool).unwrap();
+            let (_wal, replay) = Wal::open(&dir, 2, false, true, spool, false).unwrap();
             assert_eq!((replay.len(), list(SPOOL_DIR).iter().filter(|f| f.1 > 0).count()), (0, 0), "spool {spool}");
         }
         let _ = fs::remove_dir_all(&dir);

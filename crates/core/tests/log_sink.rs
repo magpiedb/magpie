@@ -1,0 +1,711 @@
+//! The log sink (`Options::log_sink`, ANU-122) and the strict open of the write log (`Options::strict_log`).
+//!
+//! A sink gets the exact bytes of every record of the write log, in order, with no gap, once, and every write call
+//! returns success only after the sink has its record. The tests read the log files with the header of a record
+//! (`len u32 | crc32 u32 | seq u64 | JSON`, wal.rs): a test may, the engine has no public decoder.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use magpiedb::*;
+
+/// A folder of this test, made at once with a name of its own; removed (only it) when this goes.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(tag: &str) -> Dir {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
+        let p = std::env::temp_dir().join(format!("magpie-log-sink-{tag}-{}-{}-{nanos}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir(&p).unwrap();
+        Dir(p)
+    }
+    fn join(&self, p: &str) -> PathBuf {
+        self.0.join(p)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The records of the log files of a store folder (`wal/`, in name order): (number, bytes), as the files hold them.
+fn log_records(store: &Path) -> Vec<(u64, Vec<u8>)> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(store.join("wal")).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect();
+    files.sort();
+    files.iter().flat_map(|f| split(&std::fs::read(f).unwrap())).collect()
+}
+
+/// The whole records of the bytes of a log file.
+fn split(bytes: &[u8]) -> Vec<(u64, Vec<u8>)> {
+    let (mut out, mut at) = (Vec::new(), 0);
+    while at + 16 <= bytes.len() {
+        let end = at + 16 + u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        if end > bytes.len() {
+            break;
+        }
+        out.push((u64::from_le_bytes(bytes[at + 8..at + 16].try_into().unwrap()), bytes[at..end].to_vec()));
+        at = end;
+    }
+    out
+}
+
+/// A sink of the tests: it keeps the bytes of each record, the calls and the starts; `hold` makes `keep` wait;
+/// `fail` makes `keep` fail; with `dir` it also writes each call as a log file `<first record>.log` into it (a
+/// temporary file, then a rename: a file there is always whole).
+#[derive(Default)]
+struct TestSink {
+    records: Mutex<BTreeMap<u64, Vec<u8>>>,
+    /// (first, last, records) of each call, in order.
+    calls: Mutex<Vec<(u64, u64, usize)>>,
+    starts: Mutex<Vec<u64>>,
+    /// The last record that a `keep` call was given (before it returned).
+    given: AtomicU64,
+    hold: Mutex<bool>,
+    let_go: Condvar,
+    fail: AtomicBool,
+    dir: Option<PathBuf>,
+    /// A record seen twice, or out of order: the first such problem.
+    wrong: Mutex<Option<String>>,
+}
+
+impl TestSink {
+    fn new() -> Arc<TestSink> {
+        Arc::new(TestSink::default())
+    }
+    fn to(dir: &Path) -> Arc<TestSink> {
+        std::fs::create_dir_all(dir).unwrap();
+        Arc::new(TestSink { dir: Some(dir.to_path_buf()), ..Default::default() })
+    }
+    fn hold(&self, on: bool) {
+        *self.hold.lock().unwrap() = on;
+        self.let_go.notify_all();
+    }
+    /// Waits (at most 60 s) until a `keep` call was given record `seq`.
+    fn wait_given(&self, seq: u64) {
+        let until = Instant::now() + Duration::from_secs(60);
+        while self.given.load(Ordering::SeqCst) < seq {
+            assert!(Instant::now() < until, "no keep call was given record {seq} in 60 s (given up to {})", self.given.load(Ordering::SeqCst));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    fn has(&self, seq: u64) -> bool {
+        self.records.lock().unwrap().contains_key(&seq)
+    }
+    fn last(&self) -> u64 {
+        self.records.lock().unwrap().keys().next_back().copied().unwrap_or(0)
+    }
+    fn check(&self) {
+        if let Some(w) = self.wrong.lock().unwrap().clone() {
+            panic!("the sink saw: {w}");
+        }
+    }
+}
+
+impl LogSink for TestSink {
+    fn start(&self, next_seq: u64) -> std::io::Result<()> {
+        self.starts.lock().unwrap().push(next_seq);
+        Ok(())
+    }
+
+    fn keep(&self, first: u64, last: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
+        self.given.store(last, Ordering::SeqCst);
+        let mut held = self.hold.lock().unwrap();
+        while *held {
+            held = self.let_go.wait(held).unwrap();
+        }
+        drop(held);
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("the test sink fails"));
+        }
+        let mut wrong = None;
+        if last + 1 - first != records.len() as u64 {
+            wrong = Some(format!("a call of {first} to {last} with {} records", records.len()));
+        }
+        let mut all = Vec::new();
+        {
+            let mut mine = self.records.lock().unwrap();
+            if let Some(prev) = mine.keys().next_back() {
+                if first != prev + 1 && wrong.is_none() {
+                    wrong = Some(format!("a call from {first} after record {prev}"));
+                }
+            }
+            for (i, r) in records.iter().enumerate() {
+                let bytes: Vec<u8> = r.blocks().flatten().copied().collect();
+                assert!(r.blocks().all(|b| b.len() <= 1 << 20), "a block over 1 MiB");
+                let header = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+                if (r.seq() != first + i as u64 || header != r.seq()) && wrong.is_none() {
+                    wrong = Some(format!("record {i} of the call from {first}: seq {} header {header}", r.seq()));
+                }
+                if mine.insert(r.seq(), bytes.clone()).is_some() && wrong.is_none() {
+                    wrong = Some(format!("record {} twice", r.seq()));
+                }
+                all.extend_from_slice(&bytes);
+            }
+        }
+        if let Some(w) = wrong {
+            self.wrong.lock().unwrap().get_or_insert(w);
+        }
+        if let Some(dir) = &self.dir {
+            let name = dir.join(format!("{first:020}.log"));
+            let tmp = dir.join(format!("{first:020}.tmp"));
+            std::fs::write(&tmp, &all)?;
+            std::fs::rename(&tmp, &name)?;
+        }
+        self.calls.lock().unwrap().push((first, last, records.len()));
+        Ok(())
+    }
+}
+
+fn opts(durability: Durability, sink: &Arc<TestSink>) -> Options {
+    Options { durability, commit_interval: None, log_sink: Some(sink.clone()), ..Default::default() }
+}
+
+fn span(trace: &str, id: &str, at: i64) -> Span {
+    let mut s = Span::new(trace, id, "model_generation", at);
+    s.input = format!("the input of {trace} {id}");
+    s
+}
+
+/// An hour that is long gone, and one of today (the retention and `drop_before` take the first only).
+const OLD: i64 = 3_600_000;
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
+}
+
+/// One call of each kind that makes a record, on a store with a sink, with `Os` and with `Disk`: the call does not
+/// return while `keep` waits for its record, and after it returned the sink has the record.
+#[test]
+fn every_kind_of_write_waits_for_the_sink() -> Result<()> {
+    type Call = Box<dyn Fn(&Store) -> Result<()> + Send + Sync>;
+    let calls: Vec<(&str, Call)> = vec![
+        ("write", Box::new(|st: &Store| st.write(vec![span("a", "s1", OLD)]).map(drop))),
+        ("upsert", Box::new(|st: &Store| st.upsert(vec![span("a", "s1", OLD + 5)]).map(drop))),
+        ("write_scores", Box::new(|st: &Store| st.write_scores(vec![Score::new("a", "quality", 0.5, 7)]).map(drop))),
+        ("delete_trace", Box::new(|st: &Store| st.delete_trace("b"))),
+        ("delete_traces", Box::new(|st: &Store| st.delete_traces(&DeleteTraces::TraceIds(vec!["c".into()])).map(drop))),
+        ("drop_before", Box::new(|st: &Store| st.drop_before(OLD + 3_600_000).map(drop))),
+    ];
+    for durability in [Durability::Os, Durability::Disk] {
+        let dir = Dir::new("kinds");
+        let sink = TestSink::new();
+        let st = Store::open(&dir.0, opts(durability, &sink))?;
+        assert_eq!(*sink.starts.lock().unwrap(), vec![1], "a new store: the first record is 1");
+        st.write(vec![span("b", "s", now_ms()), span("c", "s", now_ms())])?;
+        for (name, call) in &calls {
+            let seq = sink.last() + 1;
+            sink.hold(true);
+            let done = AtomicBool::new(false);
+            let (early, res) = std::thread::scope(|s| {
+                let h = s.spawn(|| {
+                    let r = call(&st);
+                    done.store(true, Ordering::SeqCst);
+                    r
+                });
+                sink.wait_given(seq);
+                std::thread::sleep(Duration::from_millis(300));
+                let early = done.load(Ordering::SeqCst);
+                sink.hold(false);
+                (early, h.join().unwrap())
+            });
+            assert!(!early, "{durability:?} {name}: the call returned while keep still waited for its record {seq}");
+            res.unwrap_or_else(|e| panic!("{durability:?} {name}: {e}"));
+            assert!(sink.has(seq), "{durability:?} {name}: the sink does not have record {seq}");
+        }
+        sink.check();
+        // Every record of the log files is the sink's, byte for byte.
+        let in_files = log_records(&dir.0);
+        let kept = sink.records.lock().unwrap().clone();
+        for (seq, bytes) in &in_files {
+            assert_eq!(kept.get(seq), Some(bytes), "{durability:?}: record {seq} of the log file is not the sink's");
+        }
+        st.close()?;
+    }
+    Ok(())
+}
+
+/// The retention timer: its drop has no caller. It goes to the sink in its place, and nobody waits for it: the drop
+/// commits while `keep` still holds its record.
+#[test]
+fn the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits() -> Result<()> {
+    let dir = Dir::new("retention");
+    {
+        let st = Store::open(&dir.0, Options { durability: Durability::Os, commit_interval: None, ..Default::default() })?;
+        st.write(vec![span("old", "s", OLD)])?;
+        st.close()?;
+    }
+    let sink = TestSink::new();
+    sink.hold(true);
+    let st = Store::open(&dir.0, Options { retention: Some(Duration::from_secs(3600)), ..opts(Durability::Os, &sink) })?;
+    let first = sink.starts.lock().unwrap()[0];
+    sink.wait_given(first);
+    // The drop commits while keep still waits for its record: nobody waits for the sink there.
+    let until = Instant::now() + Duration::from_secs(60);
+    while st.span_count() > 0 {
+        assert!(Instant::now() < until, "the drop of the retention timer waited for the sink (or did not run)");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!sink.has(first), "the test is wrong: keep returned while held");
+    sink.hold(false);
+    let until = Instant::now() + Duration::from_secs(60);
+    while !sink.has(first) {
+        assert!(Instant::now() < until, "the drop of the retention timer did not reach the sink");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let bytes = sink.records.lock().unwrap()[&first].clone();
+    assert!(String::from_utf8_lossy(&bytes[16..]).starts_with("{\"DropBefore\":"), "record {first} is not the drop of the timer");
+    st.close()?;
+    sink.check();
+    Ok(())
+}
+
+
+/// Every record reaches the sink once, in order, with no gap, with the bytes of the log file: 8 threads write spans,
+/// upserts, scores and deletes of a trace at once (nothing commits, so every log file stays), then calls that commit
+/// (a delete by a list, a drop) and writes after them.
+#[test]
+fn every_record_reaches_the_sink_once_in_order_with_the_bytes_of_the_log() -> Result<()> {
+    let dir = Dir::new("order");
+    let sink = TestSink::new();
+    let st = Store::open(&dir.0, Options { max_queued_bytes: 1 << 30, ..opts(Durability::Os, &sink) })?;
+    std::thread::scope(|s| {
+        for t in 0..8 {
+            let st = &st;
+            s.spawn(move || {
+                for i in 0..50 {
+                    let id = format!("t{t}-{}", i % 7);
+                    match i % 4 {
+                        0 => st.write(vec![span(&id, &format!("s{i}"), now_ms())]).map(drop),
+                        1 => st.upsert(vec![span(&id, &format!("s{}", i - 1), now_ms())]).map(drop),
+                        2 => st.write_scores(vec![Score::new(&id, "q", i as f64, 7)]).map(drop),
+                        _ => st.delete_trace(&id),
+                    }
+                    .unwrap();
+                }
+            });
+        }
+    });
+    let files = log_records(&dir.0);
+    let kept = sink.records.lock().unwrap().clone();
+    assert_eq!(files.len(), 400, "the test is wrong: the log files hold {} records", files.len());
+    assert_eq!(kept.keys().copied().collect::<Vec<_>>(), (1..=400).collect::<Vec<u64>>(), "the sink has other numbers");
+    assert_eq!(files.iter().map(|(seq, _)| *seq).collect::<Vec<_>>(), (1..=400).collect::<Vec<u64>>(), "the test is wrong: the files are not in order");
+    for (seq, bytes) in &files {
+        assert_eq!(&kept[seq], bytes, "record {seq}: the sink has other bytes than the log file");
+    }
+    st.delete_traces(&DeleteTraces::TraceIds(vec!["t0-1".into()]))?;
+    st.drop_before(OLD)?;
+    st.write(vec![span("after", "s", now_ms())])?;
+    let kept = sink.records.lock().unwrap().clone();
+    assert_eq!(kept.len(), 403);
+    for (seq, bytes) in &log_records(&dir.0) {
+        assert_eq!(kept.get(seq), Some(bytes), "record {seq} after the commits: not the sink's bytes");
+    }
+    sink.check();
+    let mut next = 1;
+    for (first, last, n) in sink.calls.lock().unwrap().iter() {
+        assert_eq!((*first, last + 1 - first), (next, *n as u64), "the calls: {:?}", sink.calls.lock().unwrap());
+        next = last + 1;
+    }
+    assert_eq!(next, 404);
+    st.close()
+}
+
+/// Callers that wait together share one `keep` call: 8 writes come while `keep` holds the first record, and the
+/// next call has all 8.
+#[test]
+fn many_callers_share_one_keep_call() -> Result<()> {
+    let dir = Dir::new("group");
+    let sink = TestSink::new();
+    let st = Store::open(&dir.0, opts(Durability::Os, &sink))?;
+    sink.hold(true);
+    std::thread::scope(|s| {
+        let first = s.spawn(|| st.write(vec![span("g", "first", now_ms())]));
+        sink.wait_given(1);
+        let others: Vec<_> = (0..8).map(|i| {
+            let st = &st;
+            s.spawn(move || st.write(vec![span("g", &format!("s{i}"), now_ms())]))
+        }).collect();
+        // All 8 are in the log (appended), and wait for the sink.
+        let until = Instant::now() + Duration::from_secs(60);
+        while log_records(&dir.0).len() < 9 {
+            assert!(Instant::now() < until, "the 8 writes did not reach the log");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        sink.hold(false);
+        first.join().unwrap().unwrap();
+        for o in others {
+            o.join().unwrap().unwrap();
+        }
+    });
+    assert_eq!(*sink.calls.lock().unwrap(), vec![(1, 1, 1), (2, 9, 8)], "8 callers that waited together: one keep call");
+    sink.check();
+    st.close()
+}
+
+/// An error of `keep` (or a panic) fails the store, as a failed append does (D101): the call gets the error, the
+/// store says `Failed`, no later write of any kind is accepted, and the sink gets no later call. The record whose
+/// call failed is still in the local log, and the next open applies it (as for a failed disk flush: the caller
+/// did not hear success, and the write may be there).
+#[test]
+fn an_error_of_the_sink_fails_the_store() -> Result<()> {
+    for panic in [false, true] {
+        let dir = Dir::new("fail");
+        let sink: Arc<dyn LogSink> = Arc::new(Panics);
+        let st = Store::open(&dir.0, Options { durability: Durability::Os, commit_interval: None, log_sink: Some(sink.clone()), ..Default::default() })?;
+        st.write(vec![span("e", "1", now_ms())])?;
+        let set = |on: bool| match panic {
+            true => PANIC.store(on, Ordering::SeqCst),
+            false => FAIL.store(on, Ordering::SeqCst),
+        };
+        let calls = || CALLS.load(Ordering::SeqCst);
+        set(true);
+        let e = st.write(vec![span("e", "2", now_ms())]).err().expect("the write succeeded while the sink failed");
+        let why = if panic { "panicked" } else { "the test sink fails" };
+        assert!(e.to_string().contains(why), "{e}");
+        set(false);
+        assert!(matches!(st.health(), Health::Failed(m) if m.contains(why)), "{:?}", st.health());
+        let before = calls();
+        assert!(st.write(vec![span("e", "3", now_ms())]).is_err());
+        assert!(st.upsert(vec![span("e", "1", now_ms())]).is_err());
+        assert!(st.write_scores(vec![Score::new("e", "q", 1.0, 1)]).is_err());
+        assert!(st.delete_trace("e").is_err());
+        assert!(st.delete_traces(&DeleteTraces::TraceIds(vec!["e".into()])).is_err());
+        assert!(st.drop_before(OLD).is_err());
+        assert_eq!(calls(), before, "the sink got a call after it failed");
+        assert!(st.close().is_err(), "the close of a store whose sink failed said Ok");
+        let st = Store::open(&dir.0, Options { durability: Durability::Os, commit_interval: None, ..Default::default() })?;
+        assert_eq!(st.span_count(), 2, "the open applies the local log: both records");
+        st.close()?;
+    }
+    Ok(())
+}
+
+static FAIL: AtomicBool = AtomicBool::new(false);
+static PANIC: AtomicBool = AtomicBool::new(false);
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+/// A sink that fails (`FAIL`) or panics (`PANIC`) when told, and counts its calls (`CALLS`).
+struct Panics;
+
+impl LogSink for Panics {
+    fn start(&self, _: u64) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn keep(&self, _: u64, _: u64, _: &LogRecords<'_>) -> std::io::Result<()> {
+        CALLS.fetch_add(1, Ordering::SeqCst);
+        if PANIC.load(Ordering::SeqCst) {
+            panic!("the test sink panics");
+        }
+        if FAIL.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("the test sink fails"));
+        }
+        Ok(())
+    }
+}
+
+/// A copy of a quiet store folder (no commit runs, nothing merges): every file but the locks, the commits last.
+fn copy_store(from: &Path, to: &Path) {
+    for sub in ["", "wal", "traces"] {
+        std::fs::create_dir_all(to.join(sub)).unwrap();
+        for e in std::fs::read_dir(from.join(sub)).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if e.path().is_file() && !name.contains("lock") && name != "meta.json" {
+                std::fs::copy(e.path(), to.join(sub).join(&name)).unwrap();
+            }
+        }
+    }
+    for m in ["traces/meta.json", "meta.json"] {
+        std::fs::copy(from.join(m), to.join(m)).unwrap();
+    }
+}
+
+/// `start` gets the number of the first record that `keep` will get: after a replay of records that no commit
+/// held, the number after them; after a clean close, the number after the last record.
+#[test]
+fn start_gets_the_number_of_the_next_record() -> Result<()> {
+    let dir = Dir::new("start");
+    let (a, copy) = (dir.join("a"), dir.join("copy"));
+    let st = Store::open(&a, Options { durability: Durability::Os, commit_interval: None, ..Default::default() })?;
+    st.write(vec![span("x", "1", now_ms())])?;
+    st.upsert(vec![span("x", "1", now_ms())])?;
+    st.write_scores(vec![Score::new("x", "q", 1.0, 1)])?;
+    st.delete_trace("y")?;
+    copy_store(&a, &copy); // as a crash would leave it: 4 records, no commit holds them
+    st.close()?;
+    let sink = TestSink::new();
+    let c = Store::open(&copy, opts(Durability::Os, &sink))?;
+    assert_eq!(*sink.starts.lock().unwrap(), vec![5], "after a replay of 4 records");
+    assert_eq!(c.span_count(), 1, "the test is wrong: the replay");
+    c.write(vec![span("x", "2", now_ms())])?;
+    assert_eq!(*sink.calls.lock().unwrap(), vec![(5, 5, 1)]);
+    c.close()?;
+    let sink = TestSink::new();
+    let c = Store::open(&copy, opts(Durability::Os, &sink))?;
+    assert_eq!(*sink.starts.lock().unwrap(), vec![6], "after a clean close");
+    c.close()
+}
+
+/// A sink needs a log: an open with `Durability::None` and a sink is refused before it makes anything. A read-only
+/// open calls no sink.
+#[test]
+fn a_sink_needs_a_write_log() -> Result<()> {
+    let dir = Dir::new("none");
+    let at = dir.join("store");
+    let sink = TestSink::new();
+    let e = Store::open(&at, opts(Durability::None, &sink)).err().expect("a sink with Durability::None was taken");
+    assert!(e.to_string().contains("needs a write log"), "{e}");
+    assert!(!at.exists(), "the refused open made the folder");
+    Store::open(&at, Options { durability: Durability::Os, ..Default::default() })?.close()?;
+    let ro = Store::open(&at, Options { read_only: true, ..opts(Durability::None, &sink) })?;
+    drop(ro);
+    assert!(sink.starts.lock().unwrap().is_empty(), "a read-only open started the sink");
+    Ok(())
+}
+
+/// The bytes that wait for the sink are counted (`Options::max_sink_bytes`): at the limit a new write waits BEFORE
+/// its record goes into the log; a record larger than the whole limit goes in alone.
+#[test]
+fn a_write_waits_while_the_sink_holds_max_sink_bytes() -> Result<()> {
+    let dir = Dir::new("bytes");
+    let sink = TestSink::new();
+    let big = |id: &str, n: usize| {
+        let mut s = span("m", id, now_ms());
+        s.input = "x".repeat(n);
+        s
+    };
+    // A record of a span with 1,000 bytes of text is about 1,200 bytes: the limit holds one, not two.
+    let st = Store::open(&dir.0, Options { max_sink_bytes: 1_800, ..opts(Durability::Os, &sink) })?;
+    sink.hold(true);
+    let done = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let a = s.spawn(|| st.write(vec![big("a", 1_000)]));
+        sink.wait_given(1);
+        let held = testing::sink_bytes(&st);
+        assert!((1_000..1_800).contains(&held), "the test is wrong: {held} bytes wait for the sink");
+        let b = s.spawn(|| {
+            let r = st.write(vec![big("b", 1_000)]);
+            done.store(true, Ordering::SeqCst);
+            r
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(log_records(&dir.0).len(), 1, "a write went into the log while the sink held max_sink_bytes");
+        assert!(!done.load(Ordering::SeqCst), "a write returned while the sink held max_sink_bytes");
+        assert_eq!(testing::sink_bytes(&st), held);
+        sink.hold(false);
+        a.join().unwrap().unwrap();
+        b.join().unwrap().unwrap();
+    });
+    assert_eq!(*sink.calls.lock().unwrap(), vec![(1, 1, 1), (2, 2, 1)]);
+    st.write(vec![big("h", 5_000)])?;
+    assert_eq!(sink.last(), 3, "a record larger than the limit");
+    assert_eq!(testing::sink_bytes(&st), 0, "bytes still counted after keep returned");
+    sink.check();
+    st.close()
+}
+
+/// What a store holds, for a comparison: every trace with its spans and its scores.
+fn contents(st: &Store) -> Result<Vec<(String, Vec<Span>, Vec<String>)>> {
+    let list = st.find_traces(&TraceQuery { limit: 100_000, ..Default::default() })?;
+    let mut out = Vec::new();
+    for t in list.traces {
+        let mut spans = st.get_trace(&t.trace_id)?;
+        spans.sort_by(|a, b| (&a.span_id, a.started_at).cmp(&(&b.span_id, b.started_at)));
+        let mut scores: Vec<String> = st.get_scores(&t.trace_id)?.iter().map(|s| format!("{s:?}")).collect();
+        scores.sort();
+        out.push((t.trace_id, spans, scores));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}
+
+/// A store whose log files are the sink's files holds exactly the accepted writes: a new empty store, its `wal/`
+/// emptied and filled with the files that the sink wrote (each `keep` call as `<first record>.log`), opened with
+/// the strict log. The first store committed on a short timer, so its own log files went long before.
+#[test]
+fn a_store_made_from_the_bytes_of_the_sink_holds_the_accepted_writes() -> Result<()> {
+    let dir = Dir::new("replay");
+    let (a, b, copy) = (dir.join("a"), dir.join("b"), dir.join("copy"));
+    let sink = TestSink::to(&copy);
+    let st = Store::open(&a, Options { commit_interval: Some(Duration::from_millis(20)), ..opts(Durability::Os, &sink) })?;
+    for i in 0..60u32 {
+        let id = format!("t{}", i % 9);
+        match i % 6 {
+            0 | 1 => st.write(vec![span(&id, &format!("s{i}"), now_ms()), span("old", &format!("s{i}"), OLD)]).map(drop),
+            2 => st.upsert(vec![span(&id, &format!("s{}", i - 2), now_ms())]).map(drop),
+            3 => st.write_scores(vec![Score::new(&id, "q", f64::from(i), 7)]).map(drop),
+            4 => st.delete_trace(&format!("t{}", (i + 3) % 9)),
+            _ if i % 12 == 5 => st.delete_traces(&DeleteTraces::TraceIds(vec![format!("t{}", (i + 1) % 9)])).map(drop),
+            _ => st.drop_before(OLD + 3_600_000).map(drop),
+        }?;
+    }
+    st.commit()?;
+    let want = contents(&st)?;
+    assert!(want.len() > 3, "the test is wrong: {} traces", want.len());
+    st.close()?;
+    Store::open(&b, Options { durability: Durability::Os, ..Default::default() })?.close()?;
+    for e in std::fs::read_dir(b.join("wal"))?.flatten() {
+        std::fs::remove_file(e.path())?;
+    }
+    let mut n = 0;
+    for e in std::fs::read_dir(&copy)?.flatten() {
+        if e.path().extension().is_some_and(|x| x == "log") {
+            std::fs::copy(e.path(), b.join("wal").join(e.file_name()))?;
+            n += 1;
+        }
+    }
+    assert!(n > 10, "the test is wrong: {n} files of the sink");
+    let st = Store::open(&b, Options { durability: Durability::Os, strict_log: true, ..Default::default() })?;
+    assert_eq!(contents(&st)?, want, "the store made from the sink's bytes is not the store that accepted the writes");
+    st.close()
+}
+
+/// The records 100 to 160 as a sink got them (one span each), and a folder of the same store at its commit of record
+/// 99 with an empty log.
+fn strict_case(dir: &Dir) -> Result<(PathBuf, BTreeMap<u64, Vec<u8>>)> {
+    let (s, base) = (dir.join("s"), dir.join("base"));
+    let os = Options { durability: Durability::Os, commit_interval: None, ..Default::default() };
+    let st = Store::open(&s, os.clone())?;
+    for i in 1..=99 {
+        st.write(vec![span(&format!("t{i}"), "s", now_ms())])?;
+    }
+    st.close()?;
+    copy_store(&s, &base);
+    let sink = TestSink::new();
+    let st = Store::open(&s, opts(Durability::Os, &sink))?;
+    for i in 100..=160 {
+        st.write(vec![span(&format!("t{i}"), "s", now_ms())])?;
+    }
+    st.close()?;
+    let recs = sink.records.lock().unwrap().clone();
+    assert_eq!(recs.keys().copied().collect::<Vec<_>>(), (100..=160).collect::<Vec<u64>>(), "the test is wrong");
+    Ok((base, recs))
+}
+
+/// A copy of the base folder whose `wal/` holds these files: (the number in the name, its records), and `damage`
+/// done to the bytes of the last file.
+fn with_files(dir: &Dir, base: &Path, tag: &str, recs: &BTreeMap<u64, Vec<u8>>, files: &[(u64, Vec<u64>)], damage: impl Fn(&mut Vec<u8>)) -> PathBuf {
+    let to = dir.join(tag);
+    copy_store(base, &to);
+    for e in std::fs::read_dir(to.join("wal")).unwrap().flatten() {
+        std::fs::remove_file(e.path()).unwrap();
+    }
+    for (i, (name, seqs)) in files.iter().enumerate() {
+        let mut bytes: Vec<u8> = seqs.iter().flat_map(|q| renumbered(recs, *q)).collect();
+        if i + 1 == files.len() {
+            damage(&mut bytes);
+        }
+        std::fs::write(to.join("wal").join(format!("{name:020}.log")), bytes).unwrap();
+    }
+    to
+}
+
+/// Record `q` of the case; a number below 100 is record 100 with that number in its header (the number is not in
+/// the checksum).
+fn renumbered(recs: &BTreeMap<u64, Vec<u8>>, q: u64) -> Vec<u8> {
+    let mut b = recs[&q.max(100)].clone();
+    b[8..16].copy_from_slice(&q.to_le_bytes());
+    b
+}
+
+fn files_of(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    std::fs::read_dir(dir.join("wal")).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().to_string(), std::fs::read(e.path()).unwrap())).collect()
+}
+
+/// `Options::strict_log`: above the commit, a missing record, a step back, a jump forward, a cut record and a bad
+/// checksum each stop the open with an error that names the file, before the log changes. Without it the open is as
+/// it always was: it stops in silence at the first of them, with the records before it. Records at or below the
+/// commit are not looked at, and a whole log that goes on by 1 opens.
+#[test]
+fn a_strict_open_refuses_a_log_that_does_not_go_on_by_one() -> Result<()> {
+    let dir = Dir::new("strict");
+    let (base, recs) = strict_case(&dir)?;
+    let r = |a: u64, b: u64| (a..=b).collect::<Vec<u64>>();
+    let none = |_: &mut Vec<u8>| {};
+    // (case, files, damage of the last file, the words of the strict error, the spans of an open that is not strict)
+    type Damage = Box<dyn Fn(&mut Vec<u8>)>;
+    let cases: Vec<(&str, Vec<(u64, Vec<u64>)>, Damage, &str, u64)> = vec![
+        ("step-back", vec![(100, r(100, 110)), (105, r(105, 150)), (111, r(111, 160))], Box::new(none), "record 105 comes after record 110: a step back", 110),
+        ("missing", vec![(100, [r(100, 104), r(106, 160)].concat())], Box::new(none), "record 106 comes after record 104: a gap", 104),
+        ("forward", vec![(105, r(105, 160))], Box::new(none), "record 105 comes after record 99: a gap", 99),
+        ("cut", vec![(100, r(100, 160))], Box::new(|b: &mut Vec<u8>| b.truncate(b.len() - 7)), "record 160 says", 159),
+        ("cut-header", vec![(100, r(100, 160))], Box::new(|b: &mut Vec<u8>| b.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7])), "bytes into the header of a record", 160),
+        // The damage of this one is made below: a bit of the JSON of record 130.
+        ("checksum", vec![(100, r(100, 160))], Box::new(none), "record 130 has a bad checksum", 129),
+    ];
+    for (tag, files, damage, words, loose) in cases {
+        let damage: Damage = match tag {
+            "checksum" => {
+                let at: usize = (100..130).map(|q| recs[&q].len()).sum::<usize>() + 20;
+                Box::new(move |b: &mut Vec<u8>| b[at] ^= 1)
+            }
+            _ => damage,
+        };
+        let strict = with_files(&dir, &base, &format!("{tag}-strict"), &recs, &files, &damage);
+        let before = files_of(&strict);
+        let e = Store::open(&strict, Options { durability: Durability::Os, strict_log: true, ..Default::default() }).err().unwrap_or_else(|| panic!("{tag}: the strict open took the log"));
+        let e = e.to_string();
+        assert!(e.contains(words) && e.contains("strict_log"), "{tag}: {e}");
+        assert_eq!(files_of(&strict), before, "{tag}: the refused open changed the log");
+        let loose_dir = with_files(&dir, &base, &format!("{tag}-loose"), &recs, &files, &damage);
+        let st = Store::open(&loose_dir, Options { durability: Durability::Os, ..Default::default() })?;
+        assert_eq!(st.span_count(), loose, "{tag}: an open that is not strict is not as it was");
+        st.close()?;
+    }
+    // Whole, in two files, with a file of records at or below the commit before them: opens, with every record.
+    let good = with_files(&dir, &base, "good", &recs, &[(10, r(90, 95)), (100, r(100, 130)), (131, r(131, 160))], none);
+    let st = Store::open(&good, Options { durability: Durability::Os, strict_log: true, ..Default::default() })?;
+    assert_eq!(st.span_count(), 160);
+    st.close()
+}
+
+/// A commit that covers a record while `keep` still waits for it loses nothing of the record: the commit deletes the
+/// log file at once, and the sink still gets the bytes that the file held.
+#[test]
+fn a_commit_while_keep_waits_loses_nothing_of_the_record() -> Result<()> {
+    let dir = Dir::new("commit");
+    let sink = TestSink::new();
+    let st = Store::open(&dir.0, opts(Durability::Os, &sink))?;
+    let mut s = span("c", "s", now_ms());
+    s.input = "z".repeat(3 << 20); // a record of several blocks
+    sink.hold(true);
+    std::thread::scope(|sc| -> Result<()> {
+        let w = sc.spawn(|| st.write(vec![s.clone()]));
+        sink.wait_given(1);
+        let in_file = log_records(&dir.0);
+        assert_eq!(in_file.len(), 1, "the test is wrong");
+        st.commit()?; // does not wait for the sink
+        assert!(log_records(&dir.0).is_empty(), "the test is wrong: the commit did not delete the log file");
+        sink.hold(false);
+        w.join().unwrap()?;
+        assert_eq!(sink.records.lock().unwrap().get(&1), Some(&in_file[0].1), "the sink did not get the bytes that the deleted file held");
+        Ok(())
+    })?;
+    assert_eq!(st.span_count(), 1);
+    st.close()
+}
+
+/// `Options` stays what it was before it could hold a sink: `Send`, `Sync`, `UnwindSafe` and `RefUnwindSafe`
+/// (callers put `Store::open` in `catch_unwind`), with a sink that is none of the last two.
+#[test]
+fn the_options_stay_unwind_safe() {
+    fn all<T: Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe>(_: &T) {}
+    struct NotUnwindSafe(std::cell::UnsafeCell<u8>);
+    unsafe impl Sync for NotUnwindSafe {}
+    impl LogSink for NotUnwindSafe {
+        fn start(&self, _: u64) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn keep(&self, _: u64, _: u64, _: &LogRecords<'_>) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let o = Options { log_sink: Some(Arc::new(NotUnwindSafe(std::cell::UnsafeCell::new(0)))), ..Default::default() };
+    all(&o);
+    let _ = std::panic::catch_unwind(|| o.clone());
+}

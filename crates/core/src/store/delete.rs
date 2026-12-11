@@ -155,15 +155,20 @@ impl Store {
         }
         let record = self.record(&OpRef::Delete(what))?;
         let (ack, answer) = mpsc::sync_channel(1);
-        {
+        let seq = {
+            let _room = f.sink_room(&record)?;
             // Under the log's lock, like a write: the delete is behind everything accepted before this call.
             let mut wal = f.wal.lock().unwrap();
             let tx = f.tx.lock().unwrap();
             let tx = tx.as_ref().ok_or_else(|| refuse("the store is closed".into()))?;
             let seq = f.append(&mut wal, record)?.seq;
             tx.send(Msg::Delete { seq, what: what.clone(), ack }).map_err(|_| refuse("the store's writer has stopped".into()))?;
-        }
-        answer.recv().map_err(|_| refuse("the store's writer has stopped".into()))?
+            seq
+        };
+        let report = answer.recv().map_err(|_| refuse("the store's writer has stopped".into()))??;
+        // After its commit, and after the log sink (`Options::log_sink`) has its record.
+        f.kept(seq)?;
+        Ok(report)
     }
 
     /// Deletes all data of one user: `delete_traces` with `DeleteTraces::UserId`.

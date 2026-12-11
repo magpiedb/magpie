@@ -154,7 +154,33 @@ pub struct Options {
     /// there is room. `None` (the default): 5% of the volume, at least 16 MiB and at most 1 GiB. `Some(0)`: no
     /// reserve. On a system with no `statvfs` there is none.
     pub min_free_bytes: Option<u64>,
+    /// A second home for the write log (sink.rs, ANU-122): the store gives the sink the exact bytes of every record
+    /// it appends to its log, in order, with no gap, and `write`, `upsert`, `write_scores`, `delete_trace`,
+    /// `delete_traces` and `drop_before` return success only after the sink has their record (with `Os` and `Disk`
+    /// alike; the deletes and the drop after their commit too). A drop of the retention timer goes to the sink in its
+    /// place, and nobody waits for it. An error of the sink fails the store (`Health::Failed`). Needs a log: an open
+    /// with `Durability::None` and a sink is refused (with no log, some writes have no record). One more thread per
+    /// store while it is open. A read-only open calls no sink. None (the default): no sink, no extra work.
+    pub log_sink: Option<Arc<dyn crate::LogSink>>,
+    /// The bytes of records that wait for the log sink (appended, and `LogSink::keep` has not returned for them):
+    /// at this many a new write waits, as it waits for `max_queued_bytes`. A record larger than this goes in alone.
+    /// Only with a `log_sink`.
+    pub max_sink_bytes: usize,
+    /// A strict open of the write log: every record must be whole with a good checksum, and above the last commit
+    /// the record numbers must go on by exactly 1 (from one file to the next too). A record out of order (a gap or a
+    /// step back), a cut record or a bad checksum is then an error of the open, which names the file, and nothing is
+    /// changed. For a folder whose log files were written whole from a copy (a log sink's bytes). Off (the default):
+    /// a damaged record ends its file and a number out of order ends the replay, the rule for the torn tail of a
+    /// crash (a store comes back after a power cut with the accepted writes up to the damage).
+    pub strict_log: bool,
 }
+
+// `Options` was `UnwindSafe` and `RefUnwindSafe` before it held a sink, and callers depend on it (`catch_unwind`
+// around `Store::open`, bench/tenants). A `dyn LogSink` is neither, by itself. The store never lets a panic of the
+// sink cross into its own state: the thread of the sink catches it, and the store fails (sink.rs). So the options
+// stay both, and a sink needs no `RefUnwindSafe` (a client of a bucket often is not).
+impl std::panic::UnwindSafe for Options {}
+impl std::panic::RefUnwindSafe for Options {}
 
 impl Default for Options {
     fn default() -> Self {
@@ -178,6 +204,9 @@ impl Default for Options {
             mask: None,
             pieces: testing::pieces_default(),
             min_free_bytes: None,
+            log_sink: None,
+            max_sink_bytes: 256 << 20,
+            strict_log: false,
         }
     }
 }
@@ -729,6 +758,12 @@ pub mod testing {
 
     pub fn packed_counts(st: &super::Store) -> PackedCounts {
         st.packed.counts()
+    }
+
+    /// The bytes that wait for the log sink of this store now (`Options::max_sink_bytes`): reserved by callers, in
+    /// the queue, in the `keep` call that runs. 0 with no sink.
+    pub fn sink_bytes(st: &super::Store) -> usize {
+        st.front.as_ref().and_then(|f| f.sink.as_ref()).map_or(0, |q| q.held())
     }
 
     /// Where the commits of this process spent their time (ANU-89), summed over every writer store of the process:
@@ -4090,8 +4125,24 @@ struct Front {
     max_queued_bytes: usize,
     /// The reserve of free space of this store (`Options::min_free_bytes`).
     space: Arc<crate::space::Space>,
-    /// The last field: freed after everything above (`Store::stop` has joined the writer thread before).
+    /// The queue of the log sink and its thread (`Options::log_sink`, sink.rs). None: no sink.
+    sink: Option<Arc<crate::sink::Queue>>,
+    sink_thread: Mutex<Option<JoinHandle<()>>>,
+    /// The last field: freed after everything above (`Store::stop` has joined the writer thread and the thread of
+    /// the sink before).
     _lock: WriterLock,
+}
+
+/// Room that a caller reserved for its record in the queue of the log sink (`Options::max_sink_bytes`), given back
+/// when this goes: after the append (the record then counts in the queue) or on any return before it.
+struct SinkRoom<'a>(Option<(&'a crate::sink::Queue, usize)>);
+
+impl Drop for SinkRoom<'_> {
+    fn drop(&mut self) {
+        if let Some((q, n)) = self.0 {
+            q.release(n);
+        }
+    }
 }
 
 /// The callers' end of the queue to the writer thread. The thread ends when this is empty and the queue is too, so
@@ -4099,6 +4150,27 @@ struct Front {
 type Queue = Arc<Mutex<Option<mpsc::Sender<Msg>>>>;
 
 impl Front {
+    /// Room in the queue of the log sink for this record: waits at `Options::max_sink_bytes`. No lock may be held.
+    fn sink_room(&self, record: &Option<Record>) -> Result<SinkRoom<'_>> {
+        match (&self.sink, record) {
+            (Some(q), Some(r)) => {
+                let n = r.bytes.len();
+                q.reserve(n)?;
+                Ok(SinkRoom(Some((q, n))))
+            }
+            _ => Ok(SinkRoom(None)),
+        }
+    }
+
+    /// The one wait point of the log sink: returns when the sink has record `seq` (no sink: at once). Every write
+    /// call that succeeds passes here after its record is in the log (and, for the deletes and the drop, committed).
+    fn kept(&self, seq: u64) -> Result<()> {
+        match &self.sink {
+            Some(q) => q.wait_kept(seq),
+            None => Ok(()),
+        }
+    }
+
     /// The bytes of this store that still need room on the volume (`pending`).
     fn pending(&self) -> u64 {
         pending(&self.shared)
@@ -4286,11 +4358,12 @@ pub(crate) fn merge_threads(opts: &Options) -> (usize, usize) {
 /// The threads that one open writer store holds for as long as it is open, with these options: its writer thread,
 /// and for each of its two indexes the indexing workers (`indexing_threads`; 1 for the traces index), a segment
 /// updater and the merge threads (`merge_threads`). Not in it: the search pool, which all stores of the process
-/// share (`search_threads`), and the threads that live only while a segment is written or a commit runs.
+/// share (`search_threads`), and the threads that live only while a segment is written or a commit runs. With a log
+/// sink (`Options::log_sink`) one more: the thread that calls the sink.
 /// `crates/server/tests/threads.rs` measures it.
 pub(crate) fn store_threads(opts: &Options) -> usize {
     let (merges, trace_merges) = merge_threads(opts);
-    1 + (opts.indexing_threads.max(1) + 1 + merges) + (1 + 1 + trace_merges)
+    1 + (opts.indexing_threads.max(1) + 1 + merges) + (1 + 1 + trace_merges) + usize::from(opts.log_sink.is_some())
 }
 
 impl Store {
@@ -4310,7 +4383,8 @@ impl Store {
             return Ok(());
         }
         // No timer may write: not the retention (a drop is a record and a commit), not the commit timer.
-        let opts = Options { read_only: false, retention: None, commit_interval: None, ..opts.clone() };
+        // And no log sink: this store appends nothing, and its next record number is not the one of the next open.
+        let opts = Options { read_only: false, retention: None, commit_interval: None, log_sink: None, ..opts.clone() };
         // The store is dropped at once: nothing is dirty, so its end commits nothing (`Writer::run`), and no caller
         // ever has it. (A write to it would get a number after the records of the log that were not applied.)
         Store::open_how(path, opts, false).map(drop)
@@ -4323,6 +4397,11 @@ impl Store {
         crate::json::check_build()?;
         // First: a wrong rule stops the open before anything is made on disk.
         let mask = opts.mask.as_ref().map(Mask::new).transpose()?;
+        // A log sink needs a log: with `Durability::None` scores, deletes and drops make no record but take a number,
+        // and spans make none (or one of the spool), so the copy would have gaps. Refused before anything is made.
+        if opts.log_sink.is_some() && !opts.read_only && opts.durability == Durability::None {
+            return Err(Error::InvalidQuery(format!("{}: a log sink (Options::log_sink) needs a write log: Durability::None has none", path.display())));
+        }
         if opts.read_only {
             // The door first (door.rs): the mark of a download, the record, both payloads, the names of the log.
             if let crate::door::Look::Empty = crate::door::look(&path, false)? {
@@ -4432,7 +4511,7 @@ impl Store {
             check = testing::READ_BACK.get();
             let next_piece = next_piece.max(testing::NEXT_PIECE.get());
             refs = cut || next_piece > 0 || check || testing::DIRTY.get() != 0;
-            let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk, refs, refs && opts.durability == Durability::None)?;
+            let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk, refs, refs && opts.durability == Durability::None, opts.strict_log)?;
             let back = refs.then(|| wal.read_back());
             let wal = Arc::new(Mutex::new(wal));
             let tx: Queue = Arc::new(Mutex::new(None));
@@ -4599,7 +4678,37 @@ impl Store {
                 testing::NO_THREAD_AT_OPEN.set(left - 1);
                 return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock).into());
             }
-            let thread = std::thread::Builder::new().name("magpie-writer".into()).spawn(move || w.run(rx, for_thread))?;
+            // The log sink (sink.rs): told the number of its first record, after the replay and its commit and before
+            // anything can append (a caller, or the retention timer of the writer thread, which looks at once).
+            let sink = match &opts.log_sink {
+                Some(s) if apply_log => {
+                    let next = wal.lock().unwrap().next_seq();
+                    s.start(next).map_err(|e| refuse(format!("{}: the log sink refused to start at record {next}: {e}", path.display())))?;
+                    let failing = shared.clone();
+                    let on_fail = Box::new(move |why: &str| {
+                        failing.failed.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| format!("the log sink failed: {why}"));
+                        // With the lock of the callers' wait for room, so that none misses the call (`Writer::run`).
+                        let _queued = failing.queued.lock().unwrap_or_else(|e| e.into_inner());
+                        failing.space.notify_all();
+                    });
+                    let q = crate::sink::Queue::new(s.clone(), next, opts.max_sink_bytes, on_fail);
+                    wal.lock().unwrap().set_sink(q.clone());
+                    let thread = q.spawn()?;
+                    Some((q, thread))
+                }
+                _ => None,
+            };
+            let thread = match std::thread::Builder::new().name("magpie-writer".into()).spawn(move || w.run(rx, for_thread)) {
+                Ok(t) => t,
+                Err(e) => {
+                    if let Some((q, t)) = sink {
+                        q.close();
+                        let _ = t.join();
+                    }
+                    return Err(e.into());
+                }
+            };
+            let (sink, sink_thread) = sink.map_or((None, None), |(q, t)| (Some(q), Some(t)));
             Some(Front {
                 wal,
                 tx,
@@ -4608,6 +4717,8 @@ impl Store {
                 durability: opts.durability,
                 max_queued_bytes: opts.max_queued_bytes,
                 space,
+                sink,
+                sink_thread: Mutex::new(sink_thread),
                 _lock: lock,
             })
         };
@@ -4761,6 +4872,8 @@ impl Store {
         }
         testing::hold_here(2);
         let sent = (|| {
+            // Room in the queue of the log sink, with no lock held; given back after the append.
+            let _room = f.sink_room(&record)?;
             let mut wal = f.wal.lock().unwrap();
             let wait = record.is_some() && wal.sync();
             let at = f.append(&mut wal, record)?;
@@ -4770,9 +4883,14 @@ impl Store {
         })();
         match sent {
             // Durability::Disk: wait until the record is on disk, with no lock held. One flush serves every
-            // caller that is waiting. The writer thread may already be indexing the record; that is fine.
-            Ok((Some(flusher), seq)) => flusher.wait_synced(seq, &f.wal),
-            Ok((None, _)) => Ok(()),
+            // caller that is waiting. The writer thread may already be indexing the record; that is fine. Then the
+            // log sink (its thread calls it while the disk flushes): one wait point for every write path.
+            Ok((flusher, seq)) => {
+                if let Some(flusher) = flusher {
+                    flusher.wait_synced(seq, &f.wal)?;
+                }
+                f.kept(seq)
+            }
             Err(e) => {
                 *f.shared.queued.lock().unwrap() -= bytes;
                 f.shared.space.notify_all();
@@ -4967,15 +5085,20 @@ impl Store {
         let cutoff = whole_hour(cutoff_ms);
         let record = self.record(&OpRef::DropBefore(cutoff))?;
         let (ack, answer) = mpsc::sync_channel(1);
-        {
+        let seq = {
+            let _room = f.sink_room(&record)?;
             // Under the log's lock, like a write: the drop is behind everything accepted before this call.
             let mut wal = f.wal.lock().unwrap();
             let tx = f.tx.lock().unwrap();
             let tx = tx.as_ref().ok_or_else(|| refuse("the store is closed".into()))?;
             let seq = f.append(&mut wal, record)?.seq;
             tx.send(Msg::Drop { seq, cutoff, ack: Some(ack) }).map_err(|_| refuse("the store's writer has stopped".into()))?;
-        }
-        answer.recv().map_err(|_| refuse("the store's writer has stopped".into()))?
+            seq
+        };
+        let report = answer.recv().map_err(|_| refuse("the store's writer has stopped".into()))??;
+        // After its commit, and after the log sink has its record.
+        f.kept(seq)?;
+        Ok(report)
     }
 
     /// Changes `Options::retention` of this open store, with no close: `Some(keep)` keeps spans this long from now
@@ -5001,17 +5124,27 @@ impl Store {
             return Ok(());
         }
         let res = self.ask(Msg::Close);
-        self.stop();
-        res
+        let sunk = self.stop();
+        res.and(sunk)
     }
 
-    /// Ends the writer thread and waits for it, so the directory lock is free when this returns.
-    fn stop(&self) {
-        if let Some(f) = &self.front {
-            f.tx.lock().unwrap().take(); // the thread sees the queue close, commits what is left, and ends
-            if let Some(t) = f.thread.lock().unwrap().take() {
-                let _ = t.join();
-            }
+    /// Ends the writer thread and waits for it, so the directory lock is free when this returns. Then the thread of
+    /// the log sink gives the sink what is left (a record of the retention timer) and ends: an error of the sink is
+    /// the answer.
+    fn stop(&self) -> Result<()> {
+        let Some(f) = &self.front else { return Ok(()) };
+        f.tx.lock().unwrap().take(); // the thread sees the queue close, commits what is left, and ends
+        if let Some(t) = f.thread.lock().unwrap().take() {
+            let _ = t.join();
+        }
+        let Some(q) = &f.sink else { return Ok(()) };
+        q.close();
+        if let Some(t) = f.sink_thread.lock().unwrap().take() {
+            let _ = t.join();
+        }
+        match q.failed() {
+            Some(why) => Err(refuse(format!("the log sink failed: {why}"))),
+            None => Ok(()),
         }
     }
 
@@ -5101,7 +5234,7 @@ impl Store {
 
 impl Drop for Store {
     fn drop(&mut self) {
-        self.stop();
+        let _ = self.stop();
     }
 }
 

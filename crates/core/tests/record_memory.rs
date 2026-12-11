@@ -6,8 +6,8 @@
 //! 2.7 GiB with under 300 MiB in use. Now a record is in blocks of at most 1 MiB (`wal::Bytes`).
 //!
 //! The test counts what the thread of the caller asks for, with an allocator of its own: a count, not the memory of
-//! the process (that one depends on the system, and on what the other tests of a run do). The file has one test,
-//! and the counts are of the thread that writes only.
+//! the process (that one depends on the system, and on what the other tests of a run do). The counts are of one
+//! thread each: the thread that writes, and (with a log sink, ANU-122) the thread that calls the sink.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -154,5 +154,60 @@ fn the_block_size_is_set_only_in_a_build_with_the_test_feature() -> Result<()> {
             .output()?;
         assert!(out.status.success(), "the child process (the variable):\n{}", String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr));
     }
+    Ok(())
+}
+
+/// A sink that walks the blocks of each record and keeps their sizes and a checksum, never a copy: what the thread of
+/// the sink asked of the allocator up to each call is read in the call (the counts are of that thread only).
+struct Blocks {
+    /// (bytes of the call, the largest block given, the largest block that the thread of the sink asked for so far)
+    seen: std::sync::Mutex<Vec<(u64, usize, usize)>>,
+}
+
+impl LogSink for Blocks {
+    fn start(&self, _: u64) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn keep(&self, _: u64, _: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
+        let (mut bytes, mut largest) = (0u64, 0usize);
+        for r in records.iter() {
+            for b in r.blocks() {
+                bytes += b.len() as u64;
+                largest = largest.max(b.len());
+            }
+        }
+        let thread = LARGEST.get();
+        self.seen.lock().unwrap().push((bytes, largest, thread));
+        Ok(())
+    }
+}
+
+/// A record of 40 MB reaches a log sink (`Options::log_sink`, ANU-122) in the blocks of the log: no block over 1 MiB
+/// is given, the thread of the sink asks for none, and the caller's thread asks for none (with the sink it holds the
+/// record until the sink has it, never in one buffer).
+#[test]
+fn a_record_of_40_mb_reaches_the_sink_in_blocks_of_at_most_one_mib() -> Result<()> {
+    testing::RECORD_BLOCK.set(0);
+    let dir = std::env::temp_dir().join(format!("magpie-record-memory-sink-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let sink = std::sync::Arc::new(Blocks { seen: Default::default() });
+    let store = Store::open(&dir, Options { commit_interval: None, durability: Durability::Os, log_sink: Some(sink.clone()), ..Default::default() })?;
+    let spans: Vec<Span> = (0..4).flat_map(|_| batch()).enumerate().map(|(i, mut s)| {
+        s.span_id = format!("s{i}");
+        s
+    }).collect();
+    ASKED.set(0);
+    LARGEST.set(0);
+    store.write(spans)?;
+    let caller = LARGEST.get();
+    let seen = sink.seen.lock().unwrap().clone();
+    store.close()?;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(seen.len(), 1, "the test is wrong: {} calls", seen.len());
+    let (bytes, largest, thread) = seen[0];
+    assert!(bytes > 40 * MIB as u64, "the test is wrong: the record has {bytes} bytes");
+    assert!(largest <= MIB, "the sink was given a block of {largest} bytes");
+    assert!(thread <= MIB, "the thread of the sink asked for a block of {thread} bytes for a record of {bytes}");
+    assert!(caller <= MIB, "the caller asked for a block of {caller} bytes for a record of {bytes} with a sink");
     Ok(())
 }

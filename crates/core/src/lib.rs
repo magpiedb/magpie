@@ -61,6 +61,7 @@ mod scan_reference; // the scan of whole texts: the reference of the tests of th
 mod score;
 mod score_agg;
 mod session;
+mod sink;
 mod space;
 mod span;
 mod steps;
@@ -85,6 +86,7 @@ pub use mask::{Mask, MaskCounts, MaskPolicy, MaskRule, MaskRuleCount};
 pub use prices::{Priced, Prices};
 pub use score::{Score, ScoreType};
 pub use score_agg::{ScoreAggregateQuery, ScoreGroupBy, ScoreRow, ScoreSort, ScoreSortBy, TraceField};
+pub use sink::{LogRecord, LogRecords, LogSink};
 pub use session::{SessionFilter, SessionList, SessionQuery, SessionRef, SessionTraces, SESSION_PREVIEW_CHARS};
 pub use span::{Span, Status};
 pub use trace::KEPT_PREVIEW_CHARS;
