@@ -93,6 +93,14 @@ describe('QueryEditor', () => {
     expect(onRunQuery).toHaveBeenCalledTimes(1);
   });
 
+  it('in an alert rule, a metric says that it is one value for the whole range of the rule', () => {
+    const alert = setup({ queryType: 'metrics', metric: 'errors' }, {}, CoreApp.UnifiedAlerting);
+    expect(screen.getByText(/one value: the metric over the whole time range of the rule/)).toBeInTheDocument();
+    alert.unmount();
+    setup({ queryType: 'metrics', metric: 'errors' }, {}, CoreApp.Dashboard);
+    expect(screen.queryByText(/one value: the metric over the whole time range of the rule/)).not.toBeInTheDocument();
+  });
+
   it('every combobox is named by a label linked to its id (Grafana 12.3 reads no aria-label on a Combobox)', () => {
     setup({ queryType: 'metrics' }, {}, CoreApp.Dashboard);
     for (const name of ['Metric', 'Split by', 'Model', 'Kind']) {

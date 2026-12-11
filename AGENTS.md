@@ -98,7 +98,7 @@ crates/server/      magpie-server (viewer/: the built web viewer, committed)
 crates/s3/          magpie-s3
 bindings/           Node, Python
 web/viewer/         the web viewer of magpie-server (React, Vite; pnpm)
-integrations/       Grafana data source
+integrations/       Grafana plugin
 bench/              benchmarks, data sets
 stress/             stress tests
 results/            raw result files. Never edit by hand.

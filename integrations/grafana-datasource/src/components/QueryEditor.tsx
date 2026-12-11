@@ -82,6 +82,12 @@ const SORTS: Array<SelectableValue<'newest' | 'oldest' | 'slowest'>> = [
   { label: 'Slowest', value: 'slowest', description: 'Traces above the p95 duration of the range, slowest first' },
 ];
 
+/** In an alert rule the backend answers a metric with one point per series (runMetrics, alert). */
+const ALERT_HELP =
+  'In an alert rule each series is one value: the metric over the whole time range of the rule (for example the failed spans of the last 10 minutes). Reduce Last, Max and Sum give that value.';
+const ALERT_CODE_HELP =
+  'In an alert rule a code body runs as it is written: with time buckets, Reduce Last reads only the newest bucket.';
+
 const CODE_HELP: Record<QueryType, string> = {
   search: 'The body of POST /v1/search. The plugin adds the time range to "filter".',
   traces: 'The body of POST /v1/traces/find. The plugin adds the time range to "filter".',
@@ -350,6 +356,12 @@ export function QueryEditor(props: Props) {
             />
           </InlineField>
         </InlineFieldRow>
+      )}
+
+      {type === 'metrics' && (app === CoreApp.UnifiedAlerting || app === CoreApp.CloudAlerting) && (
+        <Text color="secondary" variant="bodySmall">
+          {mode === 'builder' ? ALERT_HELP : ALERT_CODE_HELP}
+        </Text>
       )}
 
       {type === 'metrics' && mode === 'builder' && (

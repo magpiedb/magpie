@@ -23,3 +23,9 @@ datasources:
     url: ${MAGPIE_TENANTS_URL}
     jsonData:
       tenant: acme
+  - name: E2E tenant alerts
+    type: magpiedb-magpie-datasource
+    uid: magpie-alerts
+    url: ${MAGPIE_TENANTS_URL}
+    jsonData:
+      tenant: alerts

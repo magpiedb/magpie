@@ -108,14 +108,14 @@ func (d *Datasource) query(ctx context.Context, dq backend.DataQuery, alert bool
 		return backend.ErrDataResponseWithSource(backend.StatusBadRequest, backend.ErrorSourceDownstream, err.Error())
 	}
 	tr := NewTimeRange(dq.TimeRange.From, dq.TimeRange.To)
-	frames, err := d.run(ctx, q, tr, dq.Interval)
+	frames, err := d.run(ctx, q, tr, dq.Interval, alert)
 	if err != nil {
 		return errResponse(err)
 	}
 	return backend.DataResponse{Frames: frames}
 }
 
-func (d *Datasource) run(ctx context.Context, q Query, tr TimeRange, interval time.Duration) (data.Frames, error) {
+func (d *Datasource) run(ctx context.Context, q Query, tr TimeRange, interval time.Duration, alert bool) (data.Frames, error) {
 	c := d.client
 	switch q.QueryType {
 	case TypeSearch:
@@ -125,7 +125,7 @@ func (d *Datasource) run(ctx context.Context, q Query, tr TimeRange, interval ti
 	case TypeTrace:
 		return d.runTrace(ctx, c, q)
 	case TypeMetrics:
-		return d.runMetrics(ctx, c, q, tr, interval)
+		return d.runMetrics(ctx, c, q, tr, interval, alert)
 	case TypeStats:
 		return d.runStats(ctx, c, q, tr)
 	case TypeValues:
@@ -272,7 +272,7 @@ func CodeBody(q Query) (string, map[string]any, error) {
 		setOrDelete(body, "filter", unwrap)
 		return "POST /v1/traces/find", body, nil
 	case TypeMetrics:
-		body, _, _, err := metricsBody(q, tr, 60000)
+		body, _, _, err := metricsBody(q, tr, 60000, false)
 		if err != nil {
 			return "", nil, err
 		}

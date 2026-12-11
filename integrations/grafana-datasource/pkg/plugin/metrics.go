@@ -124,8 +124,9 @@ func bucketFor(interval time.Duration, tr TimeRange) int64 {
 	return b
 }
 
-// metricsBody: the body of POST /v1/aggregate for the builder.
-func metricsBody(q Query, tr TimeRange, bucket int64) (map[string]any, metricDef, string, error) {
+// metricsBody: the body of POST /v1/aggregate for the builder. whole (an alert): no time buckets, one group for
+// the whole range ("all", or one per value of the split), so the series of an alert has one point.
+func metricsBody(q Query, tr TimeRange, bucket int64, whole bool) (map[string]any, metricDef, string, error) {
 	m := q.Metric
 	if m == "" {
 		m = "count"
@@ -138,26 +139,32 @@ func metricsBody(q Query, tr TimeRange, bucket int64) (map[string]any, metricDef
 	if err != nil {
 		return nil, def, "", err
 	}
-	body := map[string]any{"filter": withTime(f, tr), "groupBy": map[string]any{"time": map[string]any{"bucketMs": bucket}}}
+	key, label, err := splitKey(q)
+	if err != nil {
+		return nil, def, "", err
+	}
+	var group any = map[string]any{"time": map[string]any{"bucketMs": bucket}}
+	if whole {
+		group = "all"
+		if key != nil {
+			group = key
+		}
+	}
+	body := map[string]any{"filter": withTime(f, tr), "groupBy": group}
 	if len(def.metrics) > 0 {
 		body["metrics"] = def.metrics
 	}
 	if def.pctOf != "" {
-		p := q.Percentile
-		if p == 0 {
-			p = 95
-		}
+		p := q.percentile()
 		if p < 0 || p > 100 {
 			return nil, def, "", fmt.Errorf("the percentile must be from 0 to 100")
 		}
 		body["percentiles"] = []any{map[string]any{"p": p, "approx": q.Approx, "of": def.pctOf}}
 	}
-	key, label, err := splitKey(q)
-	if err != nil {
-		return nil, def, "", err
-	}
 	if key != nil {
-		body["thenBy"] = key
+		if !whole {
+			body["thenBy"] = key
+		}
 		body["sort"] = map[string]any{"by": def.sortBy, "order": "desc"}
 		body["limit"] = clampLimit(q.SplitLimit, splitDefaultLimit, splitMaxLimit)
 	}
@@ -169,13 +176,17 @@ func metricsBody(q Query, tr TimeRange, bucket int64) (map[string]any, metricDef
 
 // runMetrics: one time series per value of the split (one with no split), in buckets of Grafana's interval. The
 // buckets with no span, which the API leaves out, are 0 for counts and sums and empty for rates and percentiles.
-// Alert rules read the same frames.
-func (d *Datasource) runMetrics(ctx context.Context, c *Client, q Query, tr TimeRange, interval time.Duration) (data.Frames, error) {
+//
+// An alert (alert true) gets one point per series, at the start of the range: the value of the whole range (the
+// failed spans of the last 10 minutes, the p95 of the range). Grafana runs a rule with a 1 s interval and its
+// default Reduce is Last, which reads only the last point: with buckets that is the newest second, and the rule
+// would not fire on a failure of a minute ago. With one point, Last, Sum, Max and Mean all give that value.
+func (d *Datasource) runMetrics(ctx context.Context, c *Client, q Query, tr TimeRange, interval time.Duration, alert bool) (data.Frames, error) {
 	bucket := bucketFor(interval, tr)
 	if q.EditorMode == ModeCode {
 		return d.runMetricsCode(ctx, c, q, tr, bucket)
 	}
-	body, def, label, err := metricsBody(q, tr, bucket)
+	body, def, label, err := metricsBody(q, tr, bucket, alert)
 	if err != nil {
 		return nil, err
 	}
@@ -185,17 +196,36 @@ func (d *Datasource) runMetrics(ctx context.Context, c *Client, q Query, tr Time
 	}
 	name := def.label
 	if def.pctOf != "" {
-		p := q.Percentile
-		if p == 0 {
-			p = 95
-		}
+		p := q.percentile()
 		name = fmt.Sprintf("p%s %s", strconv.FormatFloat(p, 'f', -1, 64), def.label)
 	}
-	return seriesFrames(agg.Rows, tr, bucket, label != "", label, name, def.unit, def.zero, def.value), nil
+	split := label != ""
+	if alert {
+		// One group per row (the value of the split in key): one point each, at the start of the range.
+		at := json.Number(strconv.FormatInt(tr.From, 10))
+		for i := range agg.Rows {
+			if split {
+				agg.Rows[i].Key2 = agg.Rows[i].Key
+			}
+			agg.Rows[i].Key = at
+		}
+		return framesAt(agg.Rows, []time.Time{time.UnixMilli(tr.From).UTC()}, split, label, name, def.unit, def.zero, def.value), nil
+	}
+	return seriesFrames(agg.Rows, tr, bucket, split, label, name, def.unit, def.zero, def.value), nil
 }
 
-// seriesFrames: rows by bucket (and value) -> one wide frame per series.
+// seriesFrames: rows by bucket (and value) -> one wide frame per series, every bucket of the range.
 func seriesFrames(rows []GroupRow, tr TimeRange, bucket int64, split bool, label, name, unit string, zero bool, value func(GroupRow) *float64) data.Frames {
+	start := tr.From - mod(tr.From, bucket)
+	var times []time.Time
+	for t := start; t < tr.To; t += bucket {
+		times = append(times, time.UnixMilli(t).UTC())
+	}
+	return framesAt(rows, times, split, label, name, unit, zero, value)
+}
+
+// framesAt: rows by time (a bucket start in key) and value (key2) -> one wide frame per series, at these times.
+func framesAt(rows []GroupRow, times []time.Time, split bool, label, name, unit string, zero bool, value func(GroupRow) *float64) data.Frames {
 	type series struct {
 		key   any
 		order int
@@ -230,11 +260,6 @@ func seriesFrames(rows []GroupRow, tr TimeRange, bucket int64, split bool, label
 	if !split && len(order) == 0 {
 		byKey[""] = &series{vals: map[int64]*float64{}}
 		order = append(order, "")
-	}
-	start := tr.From - mod(tr.From, bucket)
-	var times []time.Time
-	for t := start; t < tr.To; t += bucket {
-		times = append(times, time.UnixMilli(t).UTC())
 	}
 	frames := make(data.Frames, 0, len(order))
 	for _, k := range order {

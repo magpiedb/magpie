@@ -70,9 +70,13 @@ Add a query variable with the Magpie data source and pick what to list: model, k
 
 With "Include All option" on, set the custom all value to `*`. The plugin reads `*` as any value, so All also keeps the spans with no model.
 
+In code mode, a variable goes into the JSON body as the text of a JSON string: a `"` or `\` in its value stays valid JSON. Write `"$model"`; for a JSON list of every selected value, write `${model:json}` with no quotes.
+
 ## Alert on it
 
-An alert rule takes a Metrics query. A new rule starts with one: metric Failed spans, then a Reduce expression and a Threshold (above 0). For failed runs, set the Reduce to Sum. The rule runs on Grafana's server with the data source's key.
+An alert rule takes a Metrics query. A new rule starts with one: metric Failed spans, the last 10 minutes, a Reduce expression (Last) and a Threshold (above 0). That rule fires when a span failed in the last 10 minutes. The rule runs on Grafana's server with the data source's key.
+
+In an alert rule, each series of a Metrics query is one value: the metric over the whole time range of the rule. With metric Failed spans and the last 10 minutes, the value is the number of failed spans in those 10 minutes; with a percentile of duration, it is the percentile of those 10 minutes; with a split, each series (one alert each) has its own value. Reduce Last, Max and Sum all give that value. To alert on a shorter window, set a shorter time range on the rule. A query in code mode runs as you write it: with time buckets, Reduce Last reads only the newest bucket.
 
 ## Use the ready dashboard
 

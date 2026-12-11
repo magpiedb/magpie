@@ -12,8 +12,15 @@ test('metrics: cost split by model gives one series per model', async ({ panelEd
   await row.getByRole('combobox', { name: 'Metric' }).click();
   await page.getByRole('option', { name: /^Cost \(USD\)/ }).click();
   await row.getByRole('combobox', { name: 'Split by' }).click();
+  // The choice runs the query (a click on Refresh while it runs can cancel it): wait for the answer of the split query.
+  const answer = page.waitForResponse(
+    (r) =>
+      /\/api\/ds\/query|\/apis\/query\.grafana\.app\//.test(r.url()) &&
+      /"metric":"cost"/.test(r.request().postData() ?? '') &&
+      /"splitBy":"model"/.test(r.request().postData() ?? '')
+  );
   await page.getByRole('option', { name: 'Model', exact: true }).click();
-  const res = await panelEditPage.refreshPanel();
+  const res = await answer;
   expect(res.ok()).toBe(true);
   const body = await res.json();
   const names = body.results.A.frames.map(

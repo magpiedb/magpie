@@ -16,7 +16,7 @@ Plugin id `magpiedb-magpie-datasource`. A backend plugin: queries run on Grafana
 | Metrics | A number over time: spans, cost, input/output tokens, failed spans, error rate, a percentile of duration, time to first token, cost or tokens of a span. Optional split by model, kind, name, user, session, tag, trace or an attribute: one series per value, and a `(none)` series for the spans with no value (left out when it is 0 everywhere). The bucket follows Grafana's interval. | Time series, alert rules |
 | Stats | Totals of the traces in the range: traces, failed traces, error rate, duration p50 and p95, tokens, cost; and traces per bar over time. | Stat |
 
-Every query type takes the filter builder (service, model, environment, kind, errors only; under "More filters": name, user, session, tag, text in the input or output, attributes, root spans only) and Grafana's time range. Search, Traces, Metrics and Stats also have a code mode: the raw JSON body of the Magpie API, started from the builder's body.
+Every query type takes the filter builder (service, model, environment, kind, errors only; under "More filters": name, user, session, tag, text in the input or output, attributes, root spans only) and Grafana's time range. Search, Traces, Metrics and Stats also have a code mode: the raw JSON body of the Magpie API, started from the builder's body. A variable there is put in as the text of a JSON string (`"$model"`; a `"` in its value is escaped); `${model:json}` gives a JSON list.
 
 The plugin also has:
 
@@ -79,7 +79,7 @@ Provisioning: [`provisioning/datasources/magpie.yaml`](https://github.com/magpie
 - Cost per model per hour: Metrics, metric Cost (USD), kind `model_generation`, split by Model, panel option "Min interval" `1h`.
 - Failed tool calls in the last day: Search, kind `tool_call`, Errors only.
 - The slowest runs of a service: Traces, service `checkout-api`, sort Slowest.
-- An alert when runs fail: Metrics, metric Failed spans (the default of a new alert rule), then Grafana's reduce (sum) and threshold (above 0) expressions.
+- An alert when runs fail: a new alert rule as it starts: Metrics, metric Failed spans, the last 10 minutes, Reduce Last, Threshold above 0. In an alert rule each series is one value, the metric over the whole time range of the rule (here: the failed spans of the last 10 minutes), so Reduce Last, Max and Sum give the same value. A code-mode query runs as written (with time buckets, Last is the newest bucket).
 - A variable of models: a query variable, "Values of" Model. Turn on "Include All option" and set the custom all value to `*`: the plugin reads `*` as "any value", so All also keeps the spans with no model.
 
 ## Limits

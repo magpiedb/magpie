@@ -37,7 +37,7 @@ One version line for every package of a release: the Rust crate `magpiedb`, the 
 
 ### Grafana data source (`integrations/grafana-datasource`)
 
-- A Grafana data source plugin, `magpiedb-magpie-datasource` (ANU-115): search spans (logs in Explore, each row links to its trace), a trace table with cost, tokens and errors, a trace in Grafana's waterfall, metrics over time split by model or an attribute (time series panels and alert rules), stats for stat panels, template variables, a code mode, and the dashboard "Agent traces". It runs queries in Grafana's backend, so the API key stays there. Grafana 12.3.0 or newer, `magpie-server` 0.1.0 or newer (the search words box needs the next release). Not signed yet: load it unsigned (`docs-site/guides/grafana.mdx`).
+- A Grafana data source plugin, `magpiedb-magpie-datasource` (ANU-115): search spans (logs in Explore, each row links to its trace), a trace table with cost, tokens and errors, a trace in Grafana's waterfall, metrics over time split by model or an attribute (time series panels and alert rules), stats for stat panels, template variables, a code mode, and the dashboard "Agent traces". It runs queries in Grafana's backend, so the API key stays there. In an alert rule each series is one value for the rule's whole time range, so the default rule (failed spans, last 10 minutes, Reduce Last, above 0) fires on a failure. Grafana 12.3.0 or newer, `magpie-server` 0.1.0 or newer (the search words box needs the next release). Not signed yet: load it unsigned (`docs-site/guides/grafana.mdx`).
 
 ### Install script (`scripts/install.sh`)
 

@@ -105,16 +105,24 @@ type Query struct {
 	TraceID string `json:"traceId"`
 
 	// Metrics.
-	Metric         string  `json:"metric"`
-	Percentile     float64 `json:"percentile"`
-	Approx         bool    `json:"approx"`
-	SplitBy        string  `json:"splitBy"`
-	SplitAttribute string  `json:"splitAttribute"`
-	SplitLimit     int     `json:"splitLimit"`
+	Metric         string   `json:"metric"`
+	Percentile     *float64 `json:"percentile"` // nil: 95; 0 is the smallest value
+	Approx         bool     `json:"approx"`
+	SplitBy        string   `json:"splitBy"`
+	SplitAttribute string   `json:"splitAttribute"`
+	SplitLimit     int      `json:"splitLimit"`
 
 	// Values (template variables, the editor's lists): a field or an attribute.
 	Field     string `json:"field"`
 	Attribute string `json:"attribute"`
+}
+
+// percentile: the one asked for, 95 when none (0 is a percentile: the smallest value).
+func (q Query) percentile() float64 {
+	if q.Percentile == nil {
+		return 95
+	}
+	return *q.Percentile
 }
 
 // ParseQuery reads the JSON of a query. queryType of the DataQuery wins over the one in the JSON.

@@ -203,3 +203,55 @@ func TestSplitRefusesService(t *testing.T) {
 		t.Error("magpie-server cannot group by service")
 	}
 }
+
+// A percentile of 0 (the smallest value) is a percentile, not "no percentile": only a missing one means 95.
+func TestPercentileZeroIsKept(t *testing.T) {
+	tr := TimeRange{From: 0, To: 3_600_000}
+	for _, c := range []struct {
+		json string
+		want float64
+	}{{`{"queryType":"metrics","metric":"duration","percentile":0}`, 0}, {`{"queryType":"metrics","metric":"duration"}`, 95}} {
+		q, err := ParseQuery(json.RawMessage(c.json), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _, _, err := metricsBody(q, tr, 60_000, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := body["percentiles"].([]any)[0].(map[string]any)["p"]
+		if p != c.want {
+			t.Errorf("%s: p %v, want %v", c.json, p, c.want)
+		}
+	}
+}
+
+// Two or more multi-value filters at once (two variables with several values each): each list is its own `or`,
+// and all of them stay (an `and` of the `or`s); none overwrites another.
+func TestSeveralListFilters(t *testing.T) {
+	var q Query
+	if err := json.Unmarshal([]byte(`{"model":["a","b"],"service":["s1","s2"],"userId":["u1","u2"],"kind":"llm"}`), &q); err != nil {
+		t.Fatal(err)
+	}
+	f, err := q.SpanFilter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"and":[{"or":[{"service":"s1"},{"service":"s2"}]},{"or":[{"model":"a"},{"model":"b"}]},{"or":[{"userId":"u1"},{"userId":"u2"}]}],"kind":"llm"}`
+	if got := js(t, f); got != want {
+		t.Errorf("span filter:\n got %s\nwant %s", got, want)
+	}
+
+	if err := json.Unmarshal([]byte(`{"service":["s1","s2"],"environment":["prod","dev"],"model":["a","b"],"kind":["x","y"]}`), &q); err != nil {
+		t.Fatal(err)
+	}
+	q.UserID = nil
+	tf, err := q.TraceFilter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = `{"and":[{"or":[{"service":"s1"},{"service":"s2"}]},{"or":[{"environment":"prod"},{"environment":"dev"}]}],"anySpan":[{"or":[{"model":"a"},{"model":"b"}]},{"or":[{"kind":"x"},{"kind":"y"}]}]}`
+	if got := js(t, tf); got != want {
+		t.Errorf("trace filter:\n got %s\nwant %s", got, want)
+	}
+}

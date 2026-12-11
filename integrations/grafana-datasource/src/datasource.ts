@@ -64,6 +64,19 @@ export function interpolateList(
   return out.length === 1 ? out[0] : out;
 }
 
+/**
+ * The format of a variable in the JSON body of code mode: its value escaped for a JSON string, so a `"` or `\` in
+ * it keeps the body valid. A list keeps Grafana's default form `{a,b}`; `${var:json}` (an explicit format wins)
+ * gives a JSON value instead.
+ */
+export function jsonStringFormat(value: unknown): string {
+  const one = (v: unknown) => JSON.stringify(String(v)).slice(1, -1);
+  if (Array.isArray(value)) {
+    return value.length === 1 ? one(value[0]) : `{${value.map(one).join(',')}}`;
+  }
+  return one(value);
+}
+
 export class DataSource extends DataSourceWithBackend<MagpieQuery, MagpieOptions> {
   constructor(instanceSettings: DataSourceInstanceSettings<MagpieOptions>) {
     super(instanceSettings);
@@ -97,7 +110,7 @@ export class DataSource extends DataSourceWithBackend<MagpieQuery, MagpieOptions
     const text = (v?: string) => (v === undefined ? undefined : srv.replace(v, scopedVars));
     const out: MagpieQuery = {
       ...query,
-      rawBody: text(query.rawBody),
+      rawBody: query.rawBody === undefined ? undefined : srv.replace(query.rawBody, scopedVars, jsonStringFormat),
       q: text(query.q),
       text: text(query.text),
       traceId: text(query.traceId),

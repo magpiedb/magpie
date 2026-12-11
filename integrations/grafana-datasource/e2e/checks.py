@@ -15,6 +15,7 @@ Each check prints OK or FAIL with the two numbers it compared. Exit code 1 when 
 import base64
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.error
@@ -359,6 +360,66 @@ def alerting():
         b = None
     check("alert rule preview, the editor's default (last 10 min, reduce last): no failed span, condition not met", st == 200 and b == 0,
           f"{st} last {b} {str(ans)[:300] if st != 200 else ''}")
+
+    # The rule that the alert rule editor makes by default, as its editor stores the query: metric failed spans, the
+    # last 10 minutes, Reduce Last, Threshold above 0 (Grafana runs it with a 1 s interval). On the tenant "alerts"
+    # with a failed span 2 minutes old it must fire: the last value of the series is the failed spans of the range.
+    now = int(time.time() * 1000)
+
+    def failed_last_10_min():
+        t = int(time.time() * 1000)
+        st, api = http(MT + "/v1/aggregate", {"filter": {"from": t - 600_000, "to": t + 1}, "groupBy": "all", "metrics": ["errorCount"]},
+                       {"x-magpie-tenant": "alerts"}, "POST")
+        if st == 404 and "no data" in str(api):
+            return 0  # the tenant has no span yet
+        if st != 200:
+            raise RuntimeError(f"magpie /v1/aggregate: {st} {api}")
+        return sum(int(r["sums"][0]) for r in (api or {}).get("rows", []))
+
+    # The tenant can hold the failed span of an earlier run (the other Grafana version): count first, then wait until
+    # the server has committed the new one (it makes new spans searchable at its next commit).
+    before = failed_last_10_min()
+    sent = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "traffic.py"), "--url", MT,
+                           "--tenant", "alerts", "--traces", "1", "--seed", f"alerts-{now}", "--now-ms", str(now + 3 * 3600 * 1000 - 120_000)],
+                          capture_output=True, text=True)
+    want, deadline = before, time.time() + 30
+    while sent.returncode == 0 and want < before + 1 and time.time() < deadline:
+        time.sleep(1)
+        want = failed_last_10_min()
+    ads = {"type": "magpiedb-magpie-datasource", "uid": "magpie-alerts"}
+    rule = [{"refId": "A", "relativeTimeRange": {"from": 600, "to": 0}, "datasourceUid": "magpie-alerts",
+             "model": {"refId": "A", "datasource": ads, "queryType": "metrics", "editorMode": "builder", "metric": "errors"}},
+            {"refId": "B", "datasourceUid": "__expr__", "model": {"refId": "B", "type": "reduce", "expression": "A", "reducer": "last",
+                                                                 "datasource": {"type": "__expr__", "uid": "__expr__"}}},
+            data[2]]
+    st, ans = grafana("/api/v1/eval", {"data": rule, "condition": "C"})
+    try:
+        points = len(ans["results"]["A"]["frames"][0]["data"]["values"][0])
+        b = ans["results"]["B"]["frames"][0]["data"]["values"][0][0]
+        c = ans["results"]["C"]["frames"][0]["data"]["values"][0][0]
+    except (KeyError, IndexError, TypeError):
+        points = b = c = None
+    check("the default alert rule (last 10 min, Reduce Last, above 0) fires on a failed span 2 minutes old",
+          sent.returncode == 0 and st == 200 and want == before + 1 and b == want and c == 1,
+          f"{st} last {b} (failed spans of the last 10 min by the API: {before} before, {want} after the send), condition {c}, {points} points "
+          f"{sent.stderr[-200:] if sent.returncode else ''}{str(ans)[:300] if st != 200 else ''}")
+
+    # An alert split by model (one alert per model): Reduce Last of each series is the cost of that model in the range.
+    split = [{"refId": "A", "relativeTimeRange": rel, "datasourceUid": "magpie",
+              "model": {"refId": "A", "datasource": DS, "queryType": "metrics", "editorMode": "builder", "metric": "cost", "splitBy": "model"}},
+             rule[1], data[2]]
+    st, ans = grafana("/api/v1/eval", {"data": split, "condition": "C"})
+    got = {}
+    try:
+        for f in ans["results"]["B"]["frames"]:
+            fld = next(x for x in f["schema"]["fields"] if x.get("labels"))
+            got[fld["labels"].get("model")] = f["data"]["values"][f["schema"]["fields"].index(fld)][0]
+    except (KeyError, IndexError, TypeError, StopIteration):
+        pass
+    want_cost = {m: v["costNanos"] / 1e9 for m, v in S["byModel"].items()}
+    check("alert split by model: Reduce Last of each series is the cost of the model in the range",
+          st == 200 and set(got) == set(want_cost) and all(near(got[m], want_cost[m]) for m in want_cost),
+          f"{st} {json.dumps({k: round(v, 9) for k, v in got.items() if isinstance(v, (int, float))})} {str(ans)[:300] if st != 200 else ''}")
 
     # The query as Grafana's rule editor can send it: only its refId (the editor shows metrics, failed spans).
     bare = [{"refId": "A", "relativeTimeRange": rel, "datasourceUid": "magpie", "queryType": "", "model": {"refId": "A"}}, data[1], data[2]]

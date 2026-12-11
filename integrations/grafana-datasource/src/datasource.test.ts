@@ -7,9 +7,13 @@ import { MagpieOptions, MagpieQuery } from './types';
 
 // A small template service: $model is a multi-value variable (two values), $svc one value.
 // $all is a variable on "All" with the custom all value * (Grafana gives a custom all value as it is, not as JSON).
-const VARS: Record<string, string[]> = { model: ['gpt-4o', 'gpt-5'], svc: ['checkout-api'] };
+const VARS: Record<string, string[]> = {
+  model: ['gpt-4o', 'gpt-5'],
+  svc: ['checkout-api'],
+  quote: ['say "hi" \\ now'],
+};
 
-function replace(target: string, _scoped?: ScopedVars, format?: string): string {
+function replace(target: string, _scoped?: ScopedVars, format?: string | ((v: string | string[]) => string)): string {
   return target.replace(/\$(\w+)/g, (all, name: string) => {
     if (name === 'all') {
       return '*';
@@ -17,6 +21,9 @@ function replace(target: string, _scoped?: ScopedVars, format?: string): string 
     const v = VARS[name];
     if (!v) {
       return all;
+    }
+    if (typeof format === 'function') {
+      return format(v.length === 1 ? v[0] : v);
     }
     if (format === 'json') {
       return JSON.stringify(v.length === 1 ? v[0] : v);
@@ -82,6 +89,22 @@ describe('DataSource', () => {
     expect(q.service).toBe('checkout-api');
     expect(q.q).toBe('refund checkout-api');
     expect(q.attributes).toEqual([{ key: 'service', value: 'checkout-api' }]);
+  });
+
+  it('code mode: a variable goes into the JSON body escaped (a " or \\ in its value keeps the body valid)', () => {
+    const q = ds().applyTemplateVariables(
+      {
+        refId: 'A',
+        editorMode: 'code',
+        rawBody: '{"filter":{"text":{"words":"$quote"},"service":"$svc","model":"$model"}}',
+      },
+      {}
+    );
+    const body = JSON.parse(q.rawBody ?? '');
+    expect(body.filter.text.words).toBe('say "hi" \\ now');
+    expect(body.filter.service).toBe('checkout-api');
+    // A multi-value variable keeps Grafana's default form; ${model:json} gives a JSON list.
+    expect(body.filter.model).toBe('{gpt-4o,gpt-5}');
   });
 
   it('a trace query without an id and a hidden query are not sent', () => {
