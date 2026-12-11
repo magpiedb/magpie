@@ -135,8 +135,8 @@ const BAD_SCHEMES: [&str; 14] = ["javascript", "data", "vbscript", "file", "blob
 
 /// Whether `s` may be registered as a redirect URI, and its kind. Err: why not (never quoting it).
 pub(crate) fn redirect_kind(s: &str) -> Result<Back, &'static str> {
-    if s.is_empty() || s.len() > 2000 || !s.bytes().all(|b| b.is_ascii_graphic()) {
-        return Err("a redirect URI is 1 to 2000 printable ASCII characters");
+    if s.is_empty() || s.len() > MAX_REDIRECT_LEN || !s.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("a redirect URI is 1 to 255 printable ASCII characters");
     }
     if s.contains('#') {
         return Err("a redirect URI has no fragment (RFC 6749 §3.1.2)");
@@ -609,9 +609,6 @@ async fn register(State(srv): State<Server>, h: HeaderMap, body: Body) -> Respon
         return error(StatusCode::BAD_REQUEST, "invalid_redirect_uri", "redirect_uris must hold 1 to 8 URIs");
     }
     for (i, u) in uris.iter().enumerate() {
-        if u.len() > MAX_REDIRECT_LEN {
-            return error(StatusCode::BAD_REQUEST, "invalid_redirect_uri", &format!("redirect_uris[{i}]: a redirect URI has at most 255 characters"));
-        }
         if let Err(why) = redirect_kind(u) {
             return error(StatusCode::BAD_REQUEST, "invalid_redirect_uri", &format!("redirect_uris[{i}]: {why}"));
         }
@@ -762,9 +759,6 @@ async fn authorize_page(State(srv): State<Server>, uri: Uri) -> Response {
         Ok(o) => o,
         Err(r) => return r,
     };
-    if !o.pages.hit() {
-        return page::message(StatusCode::TOO_MANY_REQUESTS, "Too many logins at once", "Too many login pages were opened on this server in the last minute. Wait a minute, then start the login again from your AI agent.");
-    }
     let Ok(q) = form(uri.query().unwrap_or("")) else {
         return page::message(StatusCode::BAD_REQUEST, "This login link is not valid", "A value of the link cannot be read, or one is there twice. Start the login again from your AI agent.");
     };
@@ -796,6 +790,10 @@ async fn authorize_page(State(srv): State<Server>, uri: Uri) -> Response {
     };
     if get("resource").is_some_and(|r| !o.resource_ok(r)) {
         return bad_link("Its resource is not this server's MCP endpoint.");
+    }
+    // Only a valid link of a registered app counts: made-up links use up no page (re-check of the review of ANU-116).
+    if !o.pages.hit() {
+        return page::message(StatusCode::TOO_MANY_REQUESTS, "Too many logins at once", "Too many login pages were opened on this server in the last minute. Wait a minute, then start the login again from your AI agent.");
     }
     // The scope asked for is not needed: a login reads, and nothing else (RFC 6749 §3.3: the server may ignore it).
     let (request, csrf, cookie) = match (oauth_book::random_hex(32), oauth_book::random_hex(32), oauth_book::random_hex(32)) {

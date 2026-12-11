@@ -642,6 +642,21 @@ async fn an_error_of_a_login_link_is_a_page_and_no_redirect() {
     }
 }
 
+/// Login links of an app that is not registered, or with a redirect URI it did not register, are not counted: 300 of
+/// them in a minute (the limit of pages) leave a good link its page (re-check of the review of ANU-116).
+#[tokio::test]
+async fn made_up_login_links_use_up_no_page() {
+    let s = setup();
+    let h = &s.app;
+    let client_id = client(h).await;
+    let (_, challenge) = pkce();
+    for i in 0..300 {
+        let path = if i % 2 == 0 { authorize_path("mgpc_nobody", REDIRECT, &challenge, "s") } else { authorize_path(&client_id, "http://evil.example/cb", &challenge, "s") };
+        assert_eq!(h.send("GET", &path, &[], String::new()).await.status, StatusCode::BAD_REQUEST, "{i}");
+    }
+    let _ = page(h, &client_id, &challenge).await;
+}
+
 #[tokio::test]
 async fn an_unknown_token_never_waits_for_the_logins_file() {
     let s = setup();

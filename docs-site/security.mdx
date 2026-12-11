@@ -49,7 +49,7 @@ Not in 0.1.0, it comes with the next release. With `--auth keys --public-url`, a
 - New public routes: `/.well-known/oauth-*` and `/oauth/*`. They hold no data. Any program may register as an app; only a person with a read key or a login code can approve it, for that key's tenant.
 - The agent's token only reads, only on `/mcp`, and only its tenant. It lasts 1 hour; its refresh token 30 days. Removing the approving key from the key file ends the login.
 - The consent page has no script, a CSRF token, `frame-ancestors 'none'`, and redirects only to an address the app registered. PKCE is required.
-- The logins file holds hashes only (mode 600). Wrong login codes are limited for the whole server (30 a minute), not per address: many wrong codes from one place can make others who use a code wait a minute; a person with an API key is not held up. Made-up keys and tokens are answered at once and hold up no one.
+- The logins file holds hashes only (mode 600). Three limits count for the whole server, not per address: app registrations (60 a minute, at most 1,000 apps), login pages (300 a minute; a link of an unknown app or a wrong return address is not counted) and wrong login codes (30 a minute). So many requests from one place can make others wait a minute before they register an app, open a login page or use a code; a person with an API key is not held up. Made-up keys and tokens are answered at once and hold up no one.
 
 ## Single sign-on through a proxy
 

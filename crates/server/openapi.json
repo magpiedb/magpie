@@ -7380,9 +7380,11 @@
           "redirect_uris": {
             "type": "array",
             "minItems": 1,
-            "maxItems": 10,
+            "maxItems": 8,
             "items": {
-              "type": "string"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
             },
             "description": "https, a loopback http address (`http://127.0.0.1/callback`: any port is accepted at login, RFC 8252), or an app's own scheme (`cursor://...`)."
           },
