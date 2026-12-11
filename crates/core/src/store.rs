@@ -44,7 +44,7 @@ use crate::mask::{Mask, MaskCounts, MaskPolicy};
 use crate::session::{self, Part};
 use crate::prices::Prices;
 use crate::span::{f, schema, Fields, DOC_COMMIT, DOC_SCORE, DOC_SESSION, DOC_TRACE, SCHEMA_VERSION};
-use crate::trace::{committed_facts, next_trace_num, trace_doc, trace_nums, Running, Source, SpanFact, Summary, KEPT_PREVIEW_CHARS};
+use crate::trace::{committed_facts, next_trace_num, trace_doc, trace_nums, trace_nums_counted, Running, Source, SpanFact, Summary, KEPT_PREVIEW_CHARS};
 use crate::wal::{Appended, Bad, Op, OpRef, Place, ReadBack, Record, Ref, Replayed, Wal, DAMAGED};
 use crate::{tokenizer, Error, Result, Score, Span};
 
@@ -783,8 +783,8 @@ pub mod testing {
     /// nanoseconds of wall time, or a count where the name says so, since the process started. Timers of a debug
     /// look, cheap (some clock reads per commit and per call of a merge rule), always on. `magpie-scale` reads them
     /// after each commit. Never a test of a time.
-    pub static COMMIT_TIMES: [std::sync::atomic::AtomicU64; 30] = [const { std::sync::atomic::AtomicU64::new(0) }; 30];
-    pub const COMMIT_TIME_NAMES: [&str; 30] = [
+    pub static COMMIT_TIMES: [std::sync::atomic::AtomicU64; 34] = [const { std::sync::atomic::AtomicU64::new(0) }; 34];
+    pub const COMMIT_TIME_NAMES: [&str; 34] = [
         "commits (count)",
         "commit on the writer thread, all of it",
         "rebuild of dirty hours",
@@ -815,8 +815,14 @@ pub mod testing {
         "span segments after the last commit (count, not a sum)",
         "traces segments after the last commit (count, not a sum)",
         "writes applied (count)",
+        // The trace-number lookups of `apply` (`Writer::number`, ANU-89 step 3): a trace id that is not pending and
+        // not in the cache is looked up in every traces segment. A new trace is found in none.
+        "trace ids looked up in the traces index during apply (count)",
+        "of them, ids found: the trace has a summary (count)",
+        "dictionary lookups of those ids, one per id and traces segment (count)",
+        "of them, lookups whose segment has the id in its dictionary (count)",
     ];
-    pub fn commit_times() -> [u64; 30] {
+    pub fn commit_times() -> [u64; 34] {
         std::array::from_fn(|i| COMMIT_TIMES[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     pub(crate) fn add_time(at: usize, since: std::time::Instant) {
@@ -2150,8 +2156,15 @@ impl Writer {
         unknown.sort_unstable();
         unknown.dedup();
         let part = Instant::now();
-        let found = trace_nums(&self.treader.searcher(), self.fields.tr_id, &unknown)?;
+        let searcher = self.treader.searcher();
+        let mut hits = 0;
+        let found = trace_nums_counted(&searcher, self.fields.tr_id, &unknown, &mut hits)?;
         testing::add_time(16, part);
+        testing::add_count(30, unknown.len() as u64);
+        testing::add_count(31, found.len() as u64);
+        testing::add_count(32, (unknown.len() * searcher.segment_readers().len()) as u64);
+        testing::add_count(33, hits);
+        drop(searcher);
         // After a crash between the two commits (`repair`), a trace can have spans and no summary: the delete of
         // the trace reached the traces index, not the span index. Its number is then on its spans.
         let orphans: Vec<&str> = unknown.iter().copied().filter(|id| !found.contains_key(*id) && self.pending[*id].stale).collect();

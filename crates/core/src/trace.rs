@@ -934,12 +934,19 @@ pub(crate) fn committed_facts(s: &Searcher, fs: &Fields, sorted_ids: &[&str]) ->
 /// `sorted_ids` must be sorted.
 // ponytail: one dictionary lookup per trace per segment, like `committed_facts` (which it saves for new traces).
 pub(crate) fn trace_nums(s: &Searcher, id_field: Field, sorted_ids: &[&str]) -> Result<HashMap<String, u64>> {
+    trace_nums_counted(s, id_field, sorted_ids, &mut 0)
+}
+
+/// `trace_nums`, and `hits` grows by the number of (id, segment) pairs whose segment has the id in its dictionary,
+/// deleted documents or not (`testing::COMMIT_TIMES`, ANU-89 step 3).
+pub(crate) fn trace_nums_counted(s: &Searcher, id_field: Field, sorted_ids: &[&str], hits: &mut u64) -> Result<HashMap<String, u64>> {
     let mut out = HashMap::new();
     for seg in s.segment_readers() {
         let inv = seg.inverted_index(id_field)?;
         let mut col: Option<Column<u64>> = None;
         for id in sorted_ids {
             let Some(info) = inv.terms().get(id.as_bytes())? else { continue };
+            *hits += 1;
             let mut postings = inv.read_postings_from_terminfo(&info, IndexRecordOption::Basic)?;
             let mut doc = postings.doc();
             while doc != TERMINATED {
