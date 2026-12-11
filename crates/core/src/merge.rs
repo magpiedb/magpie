@@ -126,18 +126,35 @@ pub(crate) struct CappedMerges {
 /// starts when there is room. It changes nothing in WHICH segments the rule joins.
 pub(crate) type Room = Arc<dyn Fn(u64, u64) -> bool + Send + Sync>;
 
-/// The bytes of the files of a segment on disk: the new segment of a merge is at most as large as its parts.
-pub(crate) type BytesOf = Arc<dyn Fn(&SegmentMeta) -> u64 + Send + Sync>;
+/// The bytes of the files of segments on disk, by segment id (an id with no file: 0): the new segment of a merge is
+/// at most as large as its parts. One call for every segment that a call of the rule needs.
+pub(crate) type BytesOf = Arc<dyn Fn(&[&SegmentMeta]) -> HashMap<SegmentId, u64> + Send + Sync>;
 
-/// A `BytesOf` that reads the lengths of the segment's files in the folder of its index. `reads`: the place in
-/// `testing::COMMIT_TIMES` that counts its reads of the folder.
+/// A `BytesOf` that reads the lengths of the segments' files in the folder of their index: ONE read of the folder per
+/// call, whatever the number of segments. `reads`: the place in `testing::COMMIT_TIMES` that counts the reads.
+///
+/// It read the folder once per segment (ANU-89). Tantivy asks the rule about twenty times per commit (for each new
+/// segment, at the commit, at the end of each merge), and on the 1 B load (F106) the folder held about 4,800 files
+/// of 800 segments: each commit read some 8,000 x 4,800 names, on the one thread that also commits.
 pub(crate) fn segment_bytes(dir: std::path::PathBuf, reads: usize) -> BytesOf {
-    // The files of a segment have its id (32 hex digits) at the start of their names.
-    Arc::new(move |meta: &SegmentMeta| {
-        let id = meta.id().uuid_string();
+    Arc::new(move |metas: &[&SegmentMeta]| {
+        let mut out: HashMap<SegmentId, u64> = metas.iter().map(|m| (m.id(), 0)).collect();
+        if metas.is_empty() {
+            return out;
+        }
         crate::store::testing::add_count(reads, 1);
-        let Ok(list) = std::fs::read_dir(&dir) else { return 0 };
-        list.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&id)).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()
+        // The files of a segment have its id (32 hex digits) at the start of their names.
+        let of: HashMap<String, SegmentId> = metas.iter().map(|m| (m.id().uuid_string(), m.id())).collect();
+        let Ok(list) = std::fs::read_dir(&dir) else { return out };
+        for e in list.flatten() {
+            let name = e.file_name();
+            let head = name.as_encoded_bytes().get(..32).and_then(|h| std::str::from_utf8(h).ok());
+            let Some(id) = head.and_then(|h| of.get(h)) else { continue };
+            if let Ok(m) = e.metadata() {
+                *out.entry(*id).or_default() += m.len();
+            }
+        }
+        out
     })
 }
 
@@ -365,10 +382,16 @@ impl MergePolicy for CappedMerges {
             let mut in_merge = self.in_merge.lock().unwrap();
             let named: HashSet<SegmentId> = committed.iter().map(|s| s.id()).collect();
             let part = Instant::now();
-            if !segments.is_empty() && held.len() + segments.len() == committed.len() {
+            let with_list = !segments.is_empty() && held.len() + segments.len() == committed.len();
+            // The bytes of every segment this call needs, in one read of the folder.
+            let asked: Vec<&SegmentMeta> = segments.iter().chain(held.iter().filter(|_| with_list)).collect();
+            let size = bytes_of(&asked);
+            add_time(base + 3, part);
+            let bytes = |id: &SegmentId| size.get(id).copied().unwrap_or(0);
+            if with_list {
                 // The call for the committed segments, with a list: the committed ones that the rule was not
                 // given are those that the running merges hold.
-                *in_merge = held.iter().map(|s| (s.id(), bytes_of(s))).collect();
+                *in_merge = held.iter().map(|s| (s.id(), bytes(&s.id()))).collect();
             } else {
                 // The other call (the segments of no commit yet), or an EMPTY list: Tantivy gives no list when the
                 // index has no segment, when every segment is in a merge, and when one segment with no deleted
@@ -381,11 +404,9 @@ impl MergePolicy for CappedMerges {
                 // commit. The review of 99dd8a2, M1.)
                 in_merge.retain(|id, _| named.contains(id));
             }
-            let size: HashMap<SegmentId, u64> = segments.iter().map(|s| (s.id(), bytes_of(s))).collect();
-            add_time(base + 3, part);
             let mut running: u64 = in_merge.values().sum();
             out.retain(|c| {
-                let wanted: u64 = c.0.iter().map(|id| size.get(id).copied().unwrap_or(0)).sum();
+                let wanted: u64 = c.0.iter().map(bytes).sum();
                 let start = room(running, wanted);
                 if start {
                     running += wanted;
@@ -393,7 +414,7 @@ impl MergePolicy for CappedMerges {
                     // (store.rs `pending`), and the call for the committed segments finds them when a commit
                     // names them while the merge still runs.
                     if c.0.iter().all(|id| named.contains(id)) {
-                        in_merge.extend(c.0.iter().map(|id| (*id, size.get(id).copied().unwrap_or(0))));
+                        in_merge.extend(c.0.iter().map(|id| (*id, bytes(id))));
                     }
                 }
                 start
@@ -453,6 +474,30 @@ mod tests {
         c.0.iter().map(|id| metas.iter().find(|m| m.id() == *id).unwrap().num_docs()).collect()
     }
 
+    /// `segment_bytes` reads the folder once for all the segments asked (ANU-89) and gives each the sum of the
+    /// lengths of the files whose names start with its id: what the read per segment gave.
+    #[test]
+    fn segment_bytes_sums_the_files_of_each_segment_in_one_read() {
+        let (_i, m) = metas(&[1, 1, 1]);
+        let d = std::env::temp_dir().join(format!("magpie-merge-bytes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let id = |k: usize| m[k].id().uuid_string();
+        let files = [(format!("{}.idx", id(0)), 100), (format!("{}.store", id(0)), 50), (format!("{}.123.del", id(0)), 3), (format!("{}.term", id(1)), 7), ("meta.json".to_string(), 9), (format!("{}x.pos", &id(1)[..31]), 11)];
+        for (name, len) in &files {
+            std::fs::write(d.join(name), vec![0u8; *len]).unwrap();
+        }
+        let before = crate::store::testing::COMMIT_TIMES[21].load(Relaxed);
+        let got = segment_bytes(d.clone(), 21)(&m.iter().collect::<Vec<_>>());
+        let reference = |k: usize| -> u64 { files.iter().filter(|(n, _)| n.starts_with(&id(k))).map(|(_, l)| *l as u64).sum() };
+        assert_eq!(got, (0..3).map(|k| (m[k].id(), reference(k))).collect::<HashMap<_, _>>());
+        assert_eq!((got[&m[0].id()], got[&m[1].id()], got[&m[2].id()]), (153, 7, 0));
+        // At least one read (the counter is of the whole process: other tests add to it).
+        assert!(crate::store::testing::COMMIT_TIMES[21].load(Relaxed) > before);
+        assert!(segment_bytes(d.clone(), 21)(&[]).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn no_merge_goes_over_the_cap() {
         let (_i, m) = metas(&[30_000; 16]);
@@ -475,7 +520,7 @@ mod tests {
     /// of no commit yet, the committed segments are not "running merges": what the rule knows stays.
     #[test]
     fn a_merge_with_no_room_does_not_start() {
-        let docs: BytesOf = Arc::new(|m| u64::from(m.max_doc()));
+        let docs: BytesOf = Arc::new(|ms: &[&SegmentMeta]| ms.iter().map(|m| (m.id(), u64::from(m.max_doc()))).collect());
         let (_i, m) = metas(&[30_000; 16]);
         let all: Committed = {
             let m = m.clone();
@@ -542,7 +587,7 @@ mod tests {
     /// is what the store counts.
     #[test]
     fn a_merge_that_has_ended_gives_its_room_back() {
-        let docs: BytesOf = Arc::new(|m| u64::from(m.max_doc()));
+        let docs: BytesOf = Arc::new(|ms: &[&SegmentMeta]| ms.iter().map(|m| (m.id(), u64::from(m.max_doc()))).collect());
         let (index, eight) = metas(&[30; 8]);
         let named: Arc<Mutex<Vec<SegmentMeta>>> = Arc::new(Mutex::new(eight.clone()));
         let committed: Committed = {
