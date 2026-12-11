@@ -15,6 +15,29 @@ mkdir -p /mnt/nvme
 mount -o noatime "$dev" /mnt/nvme
 mkdir -p /mnt/nvme/tmp /mnt/nvme/out && chmod 1777 /mnt/nvme/tmp
 
+# The results go to the bucket by themselves (bench/ec2/pack-out.sh, put here by aws.sh as magpie-pack-out): every
+# 20 minutes, and at the shutdown (the dead-man switch, a stop, `aws.sh down`), before /mnt/nvme is unmounted. So a
+# laptop whose AWS login ended loses nothing: `aws.sh fetch` downloads the last copy.
+@PACK_OUT@
+cat > /etc/systemd/system/magpie-pack-out.service <<UNIT
+[Unit]
+Description=Pack /mnt/nvme/out into the bucket at the shutdown (bench/ec2/pack-out.sh)
+Wants=network-online.target
+After=network-online.target systemd-resolved.service
+RequiresMountsFor=/mnt/nvme
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/local/bin/magpie-pack-out $B $RUN
+TimeoutStopSec=300
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now magpie-pack-out.service
+systemd-run --unit magpie-pack-periodic --on-active=20min --on-unit-active=20min /usr/local/bin/magpie-pack-out "$B" "$RUN"
+
 dnf install -y -q gcc gcc-c++ make cmake perl jq tar xz gzip openssl git
 
 # Node 24 (the version of CI), checked against the SHASUMS256 file of nodejs.org.

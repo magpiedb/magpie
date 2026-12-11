@@ -10,7 +10,9 @@
 #   bench/ec2/aws.sh drop-run-policy     take the policy of step 1 off the role: step 2 runs with the writer
 #                                        policy of docs/S3.md section 7 only
 #   bench/ec2/aws.sh fetch               the machine packs /mnt/nvme/out (cleaned of the account id and host
-#                                        names) into deploy/<run>/out/; it is downloaded to $NOTES/out
+#                                        names, pack-out.sh) into deploy/<run>/out/; it is downloaded to $NOTES/out.
+#                                        The machine packs by itself too, every 20 min and at its shutdown: a fetch
+#                                        after the machine is gone gets that last copy
 #   bench/ec2/aws.sh down                terminate, delete profile, role, policies, security group and every object
 #                                        of the run in the bucket; list and describe each to prove it is gone
 # State (resource ids, never the account id): $NOTES/state.env. Never prints a key or the account id.
@@ -128,6 +130,12 @@ launch() {   # the instance only (again after a refused launch: the rest of `up`
   else
     sed -e "s/@BUCKET@/$BUCKET/" -e "s/@RUN@/$RUN/" "$ROOT/bench/ec2/user-data.sh" > "$ud"
   fi
+  # pack-out.sh goes into the user data as /usr/local/bin/magpie-pack-out (the machine packs its results by itself)
+  local ud2; ud2=$(mktemp)
+  awk -v f="$ROOT/bench/ec2/pack-out.sh" '$0 == "@PACK_OUT@" {
+      print "cat > /usr/local/bin/magpie-pack-out <<'"'"'PACK_EOF'"'"'"; while ((getline l < f) > 0) print l; print "PACK_EOF"
+      print "chmod 755 /usr/local/bin/magpie-pack-out"; n++; next } { print } END { if (n != 1) exit 1 }' "$ud" > "$ud2" || { rm -f "$ud" "$ud2"; die "user data: no @PACK_OUT@ line"; }
+  mv "$ud2" "$ud"
   local id="" i
   for i in $(seq 1 20); do   # a new instance profile takes some seconds to be usable
     id=$(aws ec2 run-instances --image-id "$AMI" --instance-type $TYPE --count 1 \
@@ -179,16 +187,19 @@ step() {   # step1 | step2
 }
 
 fetch() {
-  # Packed on the machine: the account id (read there, at run time) and the machine's names and addresses are
-  # replaced in every file before it leaves.
-  ssm "set -e; cd /mnt/nvme; a=\$(aws sts get-caller-identity --query Account --output text); h=\$(hostname); hs=\$(hostname -s);
-    ips=\$(hostname -I); rm -rf pack && cp -r out pack;
-    find pack -type f -exec sed -i -e \"s/\$a/<account>/g\" -e \"s/\$h/<host>/g\" -e \"s/\$hs/<host>/g\" {} +;
-    for ip in \$ips; do find pack -type f -exec sed -i \"s/\$ip/<ip>/g\" {} +; done;
-    ! grep -rl -e \"\$a\" pack; tar -czf out.tar.gz -C pack .;
-    aws s3 cp --only-show-errors out.tar.gz s3://$BUCKET/deploy/$RUN/out/out.tar.gz; echo packed" 300 || die "pack"
+  # Packed on the machine (pack-out.sh): the account id (read there, at run time) and the machine's names and
+  # addresses are replaced in every file before it leaves. The machine also packs by itself every 20 minutes and at
+  # its shutdown: when it is gone (the dead-man switch ended it), the last copy it made is downloaded.
+  local st
+  st=$(aws ec2 describe-instances --instance-ids "$INSTANCE" --query 'Reservations[0].Instances[0].State.Name' --output text 2> /dev/null)
+  if [ "$st" = running ]; then
+    ssm "/usr/local/bin/magpie-pack-out $BUCKET $RUN" 300 || die "pack"
+  else
+    say "the machine is ${st:-not found}: the last copy it packed by itself"
+  fi
+  say "copy of $(aws s3api head-object --bucket "$BUCKET" --key "deploy/$RUN/out/out.tar.gz" --query LastModified --output text 2> /dev/null || echo 'none: nothing was packed')"
   mkdir -p "$NOTES/out"
-  aws s3 cp --only-show-errors "s3://$BUCKET/deploy/$RUN/out/out.tar.gz" "$NOTES/out.tar.gz" && tar -xzf "$NOTES/out.tar.gz" -C "$NOTES/out"
+  aws s3 cp --only-show-errors "s3://$BUCKET/deploy/$RUN/out/out.tar.gz" "$NOTES/out.tar.gz" && tar -xzf "$NOTES/out.tar.gz" -C "$NOTES/out" || die "no copy in the bucket"
   local a; a=$(acct_of_caller)
   if grep -rl "$a" "$NOTES/out" > /dev/null; then die "the account id is in a fetched file"; fi
   say "fetched to $NOTES/out"
