@@ -1,4 +1,4 @@
-//! A backup of a store while its writer runs (ANU-114; docs/PLAN.md B-NEW-1 to B-NEW-6).
+//! A backup of a store while its writer runs (ANU-114; docs/PLAN.md D425 to D430).
 //!
 //! The copy is the last commit of the store: both `meta.json` at one write-log number, and the segment files that
 //! they name. Those files never change once a `meta.json` names them (`CommitPoint::files`), so a copy of them is a

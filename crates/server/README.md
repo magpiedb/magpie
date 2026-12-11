@@ -480,7 +480,7 @@ Why LangSmith and not Langfuse, Phoenix, Opik, Helicone or MLflow: it is the one
 
 ## Backup
 
-Not in 0.1.0, it comes with the next release. `magpie-server backup` copies a store into a new folder while a server runs on it and takes writes, or while none runs (ANU-114, `src/backup.rs`; the copy itself is `magpiedb::backup`, `crates/core/src/backup.rs`; D: B-NEW-1 to B-NEW-6 in `docs/PLAN.md`).
+Not in 0.1.0, it comes with the next release. `magpie-server backup` copies a store into a new folder while a server runs on it and takes writes, or while none runs (ANU-114, `src/backup.rs`; the copy itself is `magpiedb::backup`, `crates/core/src/backup.rs`; D: D425 to D430 in `docs/PLAN.md`).
 
 ```sh
 magpie-server backup --dir ./traces --to ./backup-1                          # one store
@@ -503,7 +503,7 @@ magpie-server --dir ./backup-1                                               # r
 - Output: one JSON object on stdout: `from`, `to`, `walSeq`, `spans`, `traces`, `files`, `bytes`, `seconds`; with `--tenants-dir`: `tenants` (one object per tenant), `failed` (`tenant`, `error`), `noStore`. Exit code 0: the copy is whole; 1: no copy (the reason on stderr; with tenants, the JSON too); 2: a wrong flag.
 - Errors: a full disk is `DISK_FULL:`. Before the first byte it compares the size of the commit with the free space of the target volume; on the volume of the store it also keeps the reserve of the store free (`--min-free-mb` by default). A full disk during the copy, or any other error, deletes what this backup made (and only that). A folder with `backup-unfinished`: delete it and run again.
 - Tenants: the folder `<to>` holds `backup-unfinished` until every tenant is copied. A tenant that fails does not stop the others: it is in `failed`, the exit code is 1, and the file stays; a server refuses that folder as `--tenants-dir`. The tenant folders that were copied are whole stores.
-- Rights (D: B-NEW-4): the command reads the store folder, so it runs on the machine of the store as a user who can read the folder, and needs no API key. There is no backup route in the API: a key holder cannot make files on the server's disk. With `--auth keys` nothing changes.
+- Rights (D: D428): the command reads the store folder, so it runs on the machine of the store as a user who can read the folder, and needs no API key. There is no backup route in the API: a key holder cannot make files on the server's disk. With `--auth keys` nothing changes.
 - S3: back up the `--dir` of the writer (a whole local store; the copy is not a writer of the bucket). The `--cache-dir` of a read-only server is not a store: refused, nothing made. The bucket is a copy too (section "S3").
 - Limits: each backup copies the whole store (no incremental backup). While it copies, files that a merge removes keep their disk space until it ends. Its speed was not measured.
 

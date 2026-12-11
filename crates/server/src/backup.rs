@@ -1,10 +1,10 @@
-//! `magpie-server backup` (ANU-114; docs/PLAN.md B-NEW-1 to B-NEW-6): a copy of a store, or of every store of a
+//! `magpie-server backup` (ANU-114; docs/PLAN.md D425 to D430): a copy of a store, or of every store of a
 //! tenants folder, while a server runs on it and takes writes. The copy itself is the engine's
 //! (`magpiedb::backup`): the last commit, from the files it opened; nothing in the store folder is changed.
 //!
 //! It reads the folder, not the API: it runs where the store's files are, with the rights of a user who can read
 //! them (that user can read every trace already). So it needs no API key, and a key gives no way to make files on
-//! the server's disk (D: B-NEW-4).
+//! the server's disk (D: D428).
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;

@@ -1,4 +1,4 @@
-//! A backup of a running store (ANU-114, backup.rs; docs/PLAN.md B-NEW-1 to B-NEW-6).
+//! A backup of a running store (ANU-114, backup.rs; docs/PLAN.md D425 to D430).
 //!
 //! What these tests prove, each through the public calls: a backup while another thread writes and commits holds
 //! exactly one commit (a prefix of the writes, with every answer of the store for it); a merge that deletes the
