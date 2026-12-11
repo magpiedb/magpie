@@ -1,0 +1,3112 @@
+[
+ {
+  "file": "a300m-commit-parts.json",
+  "tenths": [
+   {
+    "tenth": 1,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 1705.3,
+     "middle": 1315.3
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.42,
+     "middle": 0.14
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 3790.5,
+      "middle": 3424.5,
+      "difference": 365.9
+     },
+     "rebuild of dirty hours": {
+      "slow": 0.8,
+      "middle": 0.8,
+      "difference": 0.0
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1208.3,
+      "middle": 1152.7,
+      "difference": 55.6
+     },
+     "previews read from stored spans": {
+      "slow": 269.8,
+      "middle": 258.1,
+      "difference": 11.8
+     },
+     "session rows": {
+      "slow": 111.0,
+      "middle": 109.7,
+      "difference": 1.3
+     },
+     "saved-sum rows": {
+      "slow": 0.2,
+      "middle": 0.3,
+      "difference": -0.0
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 4.3,
+      "middle": 4.7,
+      "difference": -0.4
+     },
+     "traces index: prepare_commit": {
+      "slow": 493.6,
+      "middle": 471.3,
+      "difference": 22.3
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 30.0,
+      "middle": 30.3,
+      "difference": -0.3
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 947.4,
+      "middle": 920.3,
+      "difference": 27.1
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 13.2,
+      "middle": 8.2,
+      "difference": 5.0
+     },
+     "span index: reader reload": {
+      "slow": 13.1,
+      "middle": 7.7,
+      "difference": 5.3
+     },
+     "traces index: reader reload": {
+      "slow": 5.0,
+      "middle": 3.2,
+      "difference": 1.7
+     },
+     "after the commits (write log, caches)": {
+      "slow": 693.7,
+      "middle": 457.2,
+      "difference": 236.5
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1236.5,
+      "middle": 1246.8,
+      "difference": -10.3
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 222.5,
+      "middle": 152.3,
+      "difference": 70.3
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 40.8,
+      "middle": 40.3,
+      "difference": 0.6
+     },
+     "span index merge rule: all of it": {
+      "slow": 89.2,
+      "middle": 55.6,
+      "difference": 33.6
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 8.8,
+      "middle": 8.4,
+      "difference": 0.5
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 74.7,
+      "middle": 42.2,
+      "difference": 32.5
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 897.6,
+      "middle": 630.9,
+      "difference": 266.7
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 9.3,
+      "middle": 8.5,
+      "difference": 0.8
+     },
+     "traces index merge rule: all of it": {
+      "slow": 6.4,
+      "middle": 4.8,
+      "difference": 1.6
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.1,
+      "middle": 1.8,
+      "difference": 0.2
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 3.5,
+      "middle": 2.4,
+      "difference": 1.1
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 81.4,
+      "middle": 61.8,
+      "difference": 19.6
+     },
+     "writes applied (count)": {
+      "slow": 110.4,
+      "middle": 108.5,
+      "difference": 1.9
+     }
+    }
+   },
+   {
+    "tenth": 2,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 1783.0,
+     "middle": 1372.4
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.33,
+     "middle": 0.45
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 3735.8,
+      "middle": 3588.5,
+      "difference": 147.4
+     },
+     "rebuild of dirty hours": {
+      "slow": 0.8,
+      "middle": 0.8,
+      "difference": -0.0
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1187.0,
+      "middle": 1165.1,
+      "difference": 22.0
+     },
+     "previews read from stored spans": {
+      "slow": 270.0,
+      "middle": 260.1,
+      "difference": 9.9
+     },
+     "session rows": {
+      "slow": 111.1,
+      "middle": 113.4,
+      "difference": -2.3
+     },
+     "saved-sum rows": {
+      "slow": 0.3,
+      "middle": 0.2,
+      "difference": 0.0
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 4.2,
+      "middle": 4.8,
+      "difference": -0.6
+     },
+     "traces index: prepare_commit": {
+      "slow": 483.4,
+      "middle": 474.5,
+      "difference": 8.9
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 29.9,
+      "middle": 31.2,
+      "difference": -1.4
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 966.3,
+      "middle": 988.6,
+      "difference": -22.2
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 15.3,
+      "middle": 22.0,
+      "difference": -6.8
+     },
+     "span index: reader reload": {
+      "slow": 8.1,
+      "middle": 9.7,
+      "difference": -1.7
+     },
+     "traces index: reader reload": {
+      "slow": 2.7,
+      "middle": 3.0,
+      "difference": -0.4
+     },
+     "after the commits (write log, caches)": {
+      "slow": 656.9,
+      "middle": 514.9,
+      "difference": 142.0
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1167.2,
+      "middle": 1300.9,
+      "difference": -133.7
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 240.5,
+      "middle": 251.4,
+      "difference": -11.0
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 40.7,
+      "middle": 40.9,
+      "difference": -0.2
+     },
+     "span index merge rule: all of it": {
+      "slow": 125.8,
+      "middle": 168.3,
+      "difference": -42.6
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 9.2,
+      "middle": 9.6,
+      "difference": -0.5
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 110.7,
+      "middle": 152.6,
+      "difference": -41.9
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 1115.6,
+      "middle": 1335.4,
+      "difference": -219.8
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 8.7,
+      "middle": 8.9,
+      "difference": -0.2
+     },
+     "traces index merge rule: all of it": {
+      "slow": 6.2,
+      "middle": 6.7,
+      "difference": -0.5
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 1.9,
+      "middle": 2.0,
+      "difference": -0.0
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 3.6,
+      "middle": 3.8,
+      "difference": -0.2
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 80.6,
+      "middle": 83.8,
+      "difference": -3.2
+     },
+     "writes applied (count)": {
+      "slow": 108.8,
+      "middle": 108.6,
+      "difference": 0.2
+     }
+    }
+   },
+   {
+    "tenth": 3,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 1917.1,
+     "middle": 1420.2
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.42,
+     "middle": 0.23
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 4207.1,
+      "middle": 3642.7,
+      "difference": 564.4
+     },
+     "rebuild of dirty hours": {
+      "slow": 0.9,
+      "middle": 0.9,
+      "difference": 0.0
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1255.7,
+      "middle": 1174.5,
+      "difference": 81.2
+     },
+     "previews read from stored spans": {
+      "slow": 292.2,
+      "middle": 263.3,
+      "difference": 28.9
+     },
+     "session rows": {
+      "slow": 131.2,
+      "middle": 122.4,
+      "difference": 8.8
+     },
+     "saved-sum rows": {
+      "slow": 0.2,
+      "middle": 0.3,
+      "difference": -0.1
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 4.9,
+      "middle": 4.6,
+      "difference": 0.3
+     },
+     "traces index: prepare_commit": {
+      "slow": 524.0,
+      "middle": 478.9,
+      "difference": 45.1
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 38.2,
+      "middle": 36.4,
+      "difference": 1.8
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 1134.5,
+      "middle": 1058.6,
+      "difference": 75.9
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 38.1,
+      "middle": 31.0,
+      "difference": 7.1
+     },
+     "span index: reader reload": {
+      "slow": 11.9,
+      "middle": 11.2,
+      "difference": 0.7
+     },
+     "traces index: reader reload": {
+      "slow": 3.0,
+      "middle": 3.0,
+      "difference": 0.1
+     },
+     "after the commits (write log, caches)": {
+      "slow": 772.3,
+      "middle": 457.6,
+      "difference": 314.7
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1351.3,
+      "middle": 1298.8,
+      "difference": 52.5
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 321.2,
+      "middle": 291.4,
+      "difference": 29.8
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 40.8,
+      "middle": 40.5,
+      "difference": 0.3
+     },
+     "span index merge rule: all of it": {
+      "slow": 321.2,
+      "middle": 259.1,
+      "difference": 62.1
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 10.6,
+      "middle": 10.2,
+      "difference": 0.4
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 303.7,
+      "middle": 242.4,
+      "difference": 61.2
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 1935.1,
+      "middle": 1708.4,
+      "difference": 226.7
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 9,
+      "middle": 8.6,
+      "difference": 0.4
+     },
+     "traces index merge rule: all of it": {
+      "slow": 7.5,
+      "middle": 7.1,
+      "difference": 0.4
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.0,
+      "middle": 1.9,
+      "difference": 0.1
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 4.8,
+      "middle": 4.5,
+      "difference": 0.3
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 95.4,
+      "middle": 91.7,
+      "difference": 3.7
+     },
+     "writes applied (count)": {
+      "slow": 112.8,
+      "middle": 108.9,
+      "difference": 4.0
+     }
+    }
+   },
+   {
+    "tenth": 4,
+    "commits_slow": 12,
+    "commits_middle": 23,
+    "harness_commit_ms": {
+     "slow": 2101.5,
+     "middle": 1498.1
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.5,
+     "middle": 0.26
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 4472.6,
+      "middle": 3882.5,
+      "difference": 590.1
+     },
+     "rebuild of dirty hours": {
+      "slow": 0.9,
+      "middle": 0.9,
+      "difference": 0.1
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1303.0,
+      "middle": 1174.3,
+      "difference": 128.7
+     },
+     "previews read from stored spans": {
+      "slow": 298.4,
+      "middle": 266.6,
+      "difference": 31.8
+     },
+     "session rows": {
+      "slow": 141.5,
+      "middle": 118.3,
+      "difference": 23.1
+     },
+     "saved-sum rows": {
+      "slow": 0.5,
+      "middle": 0.3,
+      "difference": 0.2
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 5.0,
+      "middle": 4.5,
+      "difference": 0.4
+     },
+     "traces index: prepare_commit": {
+      "slow": 542.2,
+      "middle": 482.8,
+      "difference": 59.5
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 41.1,
+      "middle": 37.9,
+      "difference": 3.3
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 1250.4,
+      "middle": 1225.4,
+      "difference": 25.0
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 51.2,
+      "middle": 53.9,
+      "difference": -2.7
+     },
+     "span index: reader reload": {
+      "slow": 14.4,
+      "middle": 16.8,
+      "difference": -2.4
+     },
+     "traces index: reader reload": {
+      "slow": 3.3,
+      "middle": 3.7,
+      "difference": -0.4
+     },
+     "after the commits (write log, caches)": {
+      "slow": 820.7,
+      "middle": 497.1,
+      "difference": 323.6
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1351.6,
+      "middle": 1326.6,
+      "difference": 25.0
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 353.5,
+      "middle": 323.4,
+      "difference": 30.1
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 40.8,
+      "middle": 40.4,
+      "difference": 0.4
+     },
+     "span index merge rule: all of it": {
+      "slow": 446.7,
+      "middle": 468.5,
+      "difference": -21.7
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 11.4,
+      "middle": 11.5,
+      "difference": -0.1
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 427.7,
+      "middle": 449.5,
+      "difference": -21.8
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 2321.1,
+      "middle": 2373.1,
+      "difference": -52.0
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 9,
+      "middle": 8.5,
+      "difference": 0.5
+     },
+     "traces index merge rule: all of it": {
+      "slow": 7.5,
+      "middle": 7.7,
+      "difference": -0.1
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.0,
+      "middle": 1.9,
+      "difference": 0.1
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 4.8,
+      "middle": 5.0,
+      "difference": -0.3
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 94.1,
+      "middle": 96.7,
+      "difference": -2.6
+     },
+     "writes applied (count)": {
+      "slow": 115,
+      "middle": 108.9,
+      "difference": 6.1
+     }
+    }
+   },
+   {
+    "tenth": 5,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 2282.2,
+     "middle": 1642.2
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.17,
+     "middle": 0.18
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 4806.9,
+      "middle": 4072.4,
+      "difference": 734.5
+     },
+     "rebuild of dirty hours": {
+      "slow": 1.0,
+      "middle": 0.8,
+      "difference": 0.1
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1331.5,
+      "middle": 1152.2,
+      "difference": 179.3
+     },
+     "previews read from stored spans": {
+      "slow": 312.0,
+      "middle": 260.7,
+      "difference": 51.3
+     },
+     "session rows": {
+      "slow": 147.9,
+      "middle": 115.8,
+      "difference": 32.1
+     },
+     "saved-sum rows": {
+      "slow": 0.3,
+      "middle": 0.3,
+      "difference": -0.0
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 5.3,
+      "middle": 4.7,
+      "difference": 0.6
+     },
+     "traces index: prepare_commit": {
+      "slow": 558.7,
+      "middle": 471.4,
+      "difference": 87.3
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 42.9,
+      "middle": 41.3,
+      "difference": 1.7
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 1460.5,
+      "middle": 1391.2,
+      "difference": 69.3
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 77.1,
+      "middle": 75.5,
+      "difference": 1.6
+     },
+     "span index: reader reload": {
+      "slow": 17.1,
+      "middle": 18.8,
+      "difference": -1.7
+     },
+     "traces index: reader reload": {
+      "slow": 3.3,
+      "middle": 3.9,
+      "difference": -0.6
+     },
+     "after the commits (write log, caches)": {
+      "slow": 849.4,
+      "middle": 535.9,
+      "difference": 313.4
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1340.8,
+      "middle": 1327.3,
+      "difference": 13.5
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 368.4,
+      "middle": 321.9,
+      "difference": 46.5
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 40.2,
+      "middle": 40.5,
+      "difference": -0.4
+     },
+     "span index merge rule: all of it": {
+      "slow": 707.6,
+      "middle": 693.3,
+      "difference": 14.3
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 12.7,
+      "middle": 12.8,
+      "difference": -0.2
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 685.0,
+      "middle": 671.3,
+      "difference": 13.7
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 2965.8,
+      "middle": 2939.2,
+      "difference": 26.6
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 8.8,
+      "middle": 8.5,
+      "difference": 0.3
+     },
+     "traces index merge rule: all of it": {
+      "slow": 8.5,
+      "middle": 7.8,
+      "difference": 0.7
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.0,
+      "middle": 1.9,
+      "difference": 0.1
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 5.5,
+      "middle": 5.2,
+      "difference": 0.3
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 100.2,
+      "middle": 97.3,
+      "difference": 2.9
+     },
+     "writes applied (count)": {
+      "slow": 116.3,
+      "middle": 107.8,
+      "difference": 8.6
+     }
+    }
+   },
+   {
+    "tenth": 6,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 2389.2,
+     "middle": 1707.9
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.42,
+     "middle": 0.23
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 5037.1,
+      "middle": 4327.1,
+      "difference": 710.0
+     },
+     "rebuild of dirty hours": {
+      "slow": 1.0,
+      "middle": 0.9,
+      "difference": 0.1
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1352.3,
+      "middle": 1175.7,
+      "difference": 176.6
+     },
+     "previews read from stored spans": {
+      "slow": 306.6,
+      "middle": 259.9,
+      "difference": 46.8
+     },
+     "session rows": {
+      "slow": 161.3,
+      "middle": 137.8,
+      "difference": 23.5
+     },
+     "saved-sum rows": {
+      "slow": 0.4,
+      "middle": 0.3,
+      "difference": 0.1
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 5.1,
+      "middle": 5.2,
+      "difference": -0.1
+     },
+     "traces index: prepare_commit": {
+      "slow": 569.9,
+      "middle": 480.7,
+      "difference": 89.2
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 38.9,
+      "middle": 35.6,
+      "difference": 3.3
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 1599.2,
+      "middle": 1598.6,
+      "difference": 0.6
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 98.0,
+      "middle": 107.4,
+      "difference": -9.4
+     },
+     "span index: reader reload": {
+      "slow": 22.1,
+      "middle": 19.3,
+      "difference": 2.8
+     },
+     "traces index: reader reload": {
+      "slow": 3.3,
+      "middle": 3.4,
+      "difference": -0.0
+     },
+     "after the commits (write log, caches)": {
+      "slow": 878.8,
+      "middle": 502.5,
+      "difference": 376.3
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1332.4,
+      "middle": 1323.6,
+      "difference": 8.8
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 353.1,
+      "middle": 312.4,
+      "difference": 40.7
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 41.9,
+      "middle": 40.3,
+      "difference": 1.6
+     },
+     "span index merge rule: all of it": {
+      "slow": 907.6,
+      "middle": 926.0,
+      "difference": -18.4
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 14.0,
+      "middle": 13.6,
+      "difference": 0.4
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 884.0,
+      "middle": 903.0,
+      "difference": -19.0
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 3462.9,
+      "middle": 3423.7,
+      "difference": 39.2
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 8.7,
+      "middle": 8.4,
+      "difference": 0.3
+     },
+     "traces index merge rule: all of it": {
+      "slow": 7.2,
+      "middle": 7.1,
+      "difference": 0.1
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.0,
+      "middle": 1.9,
+      "difference": 0.1
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 3.9,
+      "middle": 4.3,
+      "difference": -0.4
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 82.4,
+      "middle": 87,
+      "difference": -4.6
+     },
+     "writes applied (count)": {
+      "slow": 117.4,
+      "middle": 108.7,
+      "difference": 8.7
+     }
+    }
+   },
+   {
+    "tenth": 7,
+    "commits_slow": 12,
+    "commits_middle": 23,
+    "harness_commit_ms": {
+     "slow": 2763.2,
+     "middle": 1882.8
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.75,
+     "middle": 0.48
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 5537.6,
+      "middle": 4393.7,
+      "difference": 1144.0
+     },
+     "rebuild of dirty hours": {
+      "slow": 1.1,
+      "middle": 0.8,
+      "difference": 0.3
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1447.0,
+      "middle": 1125.8,
+      "difference": 321.2
+     },
+     "previews read from stored spans": {
+      "slow": 347.9,
+      "middle": 251.9,
+      "difference": 96.0
+     },
+     "session rows": {
+      "slow": 141.3,
+      "middle": 113.4,
+      "difference": 27.9
+     },
+     "saved-sum rows": {
+      "slow": 0.3,
+      "middle": 0.3,
+      "difference": 0.0
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 5.8,
+      "middle": 4.7,
+      "difference": 1.1
+     },
+     "traces index: prepare_commit": {
+      "slow": 597.7,
+      "middle": 457.0,
+      "difference": 140.7
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 45.0,
+      "middle": 34.4,
+      "difference": 10.6
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 1898.4,
+      "middle": 1789.5,
+      "difference": 108.9
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 162.7,
+      "middle": 142.6,
+      "difference": 20.1
+     },
+     "span index: reader reload": {
+      "slow": 24.0,
+      "middle": 23.4,
+      "difference": 0.6
+     },
+     "traces index: reader reload": {
+      "slow": 3.8,
+      "middle": 3.4,
+      "difference": 0.4
+     },
+     "after the commits (write log, caches)": {
+      "slow": 862.6,
+      "middle": 446.6,
+      "difference": 416.0
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1443.2,
+      "middle": 1264.0,
+      "difference": 179.3
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 417.7,
+      "middle": 315.2,
+      "difference": 102.5
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 42.8,
+      "middle": 40.0,
+      "difference": 2.8
+     },
+     "span index merge rule: all of it": {
+      "slow": 1304.8,
+      "middle": 1195.8,
+      "difference": 109.0
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 15.4,
+      "middle": 14.2,
+      "difference": 1.2
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 1278.7,
+      "middle": 1171.6,
+      "difference": 107.0
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 4214.5,
+      "middle": 3892.7,
+      "difference": 321.8
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 8.8,
+      "middle": 8.8,
+      "difference": 0.1
+     },
+     "traces index merge rule: all of it": {
+      "slow": 7.5,
+      "middle": 7.3,
+      "difference": 0.2
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.0,
+      "middle": 2.0,
+      "difference": 0.0
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 4.7,
+      "middle": 4.5,
+      "difference": 0.2
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 93.8,
+      "middle": 91.5,
+      "difference": 2.2
+     },
+     "writes applied (count)": {
+      "slow": 121,
+      "middle": 105.9,
+      "difference": 15.1
+     }
+    }
+   },
+   {
+    "tenth": 8,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 3027.9,
+     "middle": 2038.6
+    },
+    "share_after_a_merge_ended": {
+     "slow": 1.0,
+     "middle": 0.45
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 6094.2,
+      "middle": 4691.9,
+      "difference": 1402.3
+     },
+     "rebuild of dirty hours": {
+      "slow": 1.2,
+      "middle": 0.8,
+      "difference": 0.3
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1479.6,
+      "middle": 1135.0,
+      "difference": 344.6
+     },
+     "previews read from stored spans": {
+      "slow": 350.6,
+      "middle": 257.0,
+      "difference": 93.6
+     },
+     "session rows": {
+      "slow": 159.6,
+      "middle": 114.9,
+      "difference": 44.7
+     },
+     "saved-sum rows": {
+      "slow": 0.4,
+      "middle": 0.3,
+      "difference": 0.1
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 5.9,
+      "middle": 4.5,
+      "difference": 1.4
+     },
+     "traces index: prepare_commit": {
+      "slow": 616.8,
+      "middle": 460.7,
+      "difference": 156.1
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 46.2,
+      "middle": 36.9,
+      "difference": 9.3
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 2158.8,
+      "middle": 2053.5,
+      "difference": 105.3
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 234.8,
+      "middle": 190.8,
+      "difference": 44.0
+     },
+     "span index: reader reload": {
+      "slow": 25.4,
+      "middle": 26.5,
+      "difference": -1.0
+     },
+     "traces index: reader reload": {
+      "slow": 4.0,
+      "middle": 4.0,
+      "difference": 0.0
+     },
+     "after the commits (write log, caches)": {
+      "slow": 1010.8,
+      "middle": 407.0,
+      "difference": 603.8
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1439.1,
+      "middle": 1321.1,
+      "difference": 118.0
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 462.1,
+      "middle": 346.8,
+      "difference": 115.3
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 43,
+      "middle": 39.8,
+      "difference": 3.2
+     },
+     "span index merge rule: all of it": {
+      "slow": 1641.1,
+      "middle": 1498.9,
+      "difference": 142.2
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 16.4,
+      "middle": 15.1,
+      "difference": 1.3
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 1612.9,
+      "middle": 1470.3,
+      "difference": 142.5
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 4759.1,
+      "middle": 4378.5,
+      "difference": 380.6
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 9,
+      "middle": 8.6,
+      "difference": 0.4
+     },
+     "traces index merge rule: all of it": {
+      "slow": 7.8,
+      "middle": 7.7,
+      "difference": 0.1
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.1,
+      "middle": 2.0,
+      "difference": 0.1
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 5.0,
+      "middle": 4.9,
+      "difference": 0.1
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 97.9,
+      "middle": 96.2,
+      "difference": 1.7
+     },
+     "writes applied (count)": {
+      "slow": 123,
+      "middle": 106.7,
+      "difference": 16.3
+     }
+    }
+   },
+   {
+    "tenth": 9,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 3255.5,
+     "middle": 2212.9
+    },
+    "share_after_a_merge_ended": {
+     "slow": 1.0,
+     "middle": 0.55
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 6538.6,
+      "middle": 5042.3,
+      "difference": 1496.4
+     },
+     "rebuild of dirty hours": {
+      "slow": 1.2,
+      "middle": 0.8,
+      "difference": 0.4
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1470.8,
+      "middle": 1110.6,
+      "difference": 360.3
+     },
+     "previews read from stored spans": {
+      "slow": 352.5,
+      "middle": 249.4,
+      "difference": 103.0
+     },
+     "session rows": {
+      "slow": 165.1,
+      "middle": 107.1,
+      "difference": 58.0
+     },
+     "saved-sum rows": {
+      "slow": 0.4,
+      "middle": 0.3,
+      "difference": 0.1
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 6.1,
+      "middle": 4.4,
+      "difference": 1.7
+     },
+     "traces index: prepare_commit": {
+      "slow": 617.8,
+      "middle": 448.2,
+      "difference": 169.6
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 50.6,
+      "middle": 37.2,
+      "difference": 13.4
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 2507.9,
+      "middle": 2382.1,
+      "difference": 125.8
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 298.4,
+      "middle": 246.4,
+      "difference": 51.9
+     },
+     "span index: reader reload": {
+      "slow": 27.8,
+      "middle": 28.0,
+      "difference": -0.2
+     },
+     "traces index: reader reload": {
+      "slow": 4.6,
+      "middle": 3.8,
+      "difference": 0.8
+     },
+     "after the commits (write log, caches)": {
+      "slow": 1035.3,
+      "middle": 423.9,
+      "difference": 611.4
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1455.2,
+      "middle": 1295.9,
+      "difference": 159.3
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 493.7,
+      "middle": 358.8,
+      "difference": 134.9
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 42.5,
+      "middle": 39.5,
+      "difference": 3.0
+     },
+     "span index merge rule: all of it": {
+      "slow": 2074.7,
+      "middle": 1897.7,
+      "difference": 177.0
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 17.3,
+      "middle": 15.9,
+      "difference": 1.3
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 2044.4,
+      "middle": 1870.4,
+      "difference": 174.0
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 5354.6,
+      "middle": 4935.8,
+      "difference": 418.8
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 8.5,
+      "middle": 8.9,
+      "difference": -0.4
+     },
+     "traces index merge rule: all of it": {
+      "slow": 8.2,
+      "middle": 8.3,
+      "difference": -0.1
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 1.9,
+      "middle": 2.0,
+      "difference": -0.1
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 5.5,
+      "middle": 5.5,
+      "difference": 0.0
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 103,
+      "middle": 104.7,
+      "difference": -1.7
+     },
+     "writes applied (count)": {
+      "slow": 122.9,
+      "middle": 105.4,
+      "difference": 17.6
+     }
+    }
+   },
+   {
+    "tenth": 10,
+    "commits_slow": 12,
+    "commits_middle": 23,
+    "harness_commit_ms": {
+     "slow": 3425.9,
+     "middle": 2381.4
+    },
+    "share_after_a_merge_ended": {
+     "slow": 1.0,
+     "middle": 0.39
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 6816.6,
+      "middle": 5513.1,
+      "difference": 1303.5
+     },
+     "rebuild of dirty hours": {
+      "slow": 1.2,
+      "middle": 0.9,
+      "difference": 0.3
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1473.5,
+      "middle": 1160.4,
+      "difference": 313.1
+     },
+     "previews read from stored spans": {
+      "slow": 359.8,
+      "middle": 268.9,
+      "difference": 90.9
+     },
+     "session rows": {
+      "slow": 145.2,
+      "middle": 121.9,
+      "difference": 23.2
+     },
+     "saved-sum rows": {
+      "slow": 0.4,
+      "middle": 0.3,
+      "difference": 0.1
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 6.0,
+      "middle": 4.9,
+      "difference": 1.1
+     },
+     "traces index: prepare_commit": {
+      "slow": 613.0,
+      "middle": 466.0,
+      "difference": 147.0
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 45.8,
+      "middle": 37.6,
+      "difference": 8.2
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 2782.9,
+      "middle": 2722.8,
+      "difference": 60.1
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 352.3,
+      "middle": 273.4,
+      "difference": 78.8
+     },
+     "span index: reader reload": {
+      "slow": 28.4,
+      "middle": 29.7,
+      "difference": -1.2
+     },
+     "traces index: reader reload": {
+      "slow": 3.1,
+      "middle": 3.6,
+      "difference": -0.5
+     },
+     "after the commits (write log, caches)": {
+      "slow": 1005.1,
+      "middle": 422.7,
+      "difference": 582.4
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1433.5,
+      "middle": 1363.2,
+      "difference": 70.4
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 442.6,
+      "middle": 336.0,
+      "difference": 106.6
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 42.3,
+      "middle": 39.4,
+      "difference": 2.9
+     },
+     "span index merge rule: all of it": {
+      "slow": 2446.8,
+      "middle": 2308.4,
+      "difference": 138.3
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 18.0,
+      "middle": 16.8,
+      "difference": 1.2
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 2413.3,
+      "middle": 2279.5,
+      "difference": 133.8
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 5807.4,
+      "middle": 5455.1,
+      "difference": 352.3
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 8.5,
+      "middle": 8.8,
+      "difference": -0.3
+     },
+     "traces index merge rule: all of it": {
+      "slow": 7.5,
+      "middle": 8.1,
+      "difference": -0.6
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.0,
+      "middle": 2.1,
+      "difference": -0.2
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 4.7,
+      "middle": 5.1,
+      "difference": -0.4
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 92.4,
+      "middle": 96.7,
+      "difference": -4.2
+     },
+     "writes applied (count)": {
+      "slow": 121.7,
+      "middle": 107,
+      "difference": 14.7
+     }
+    }
+   }
+  ]
+ },
+ {
+  "file": "b300m-commit-parts.json",
+  "tenths": [
+   {
+    "tenth": 1,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 1700.2,
+     "middle": 1306.4
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.42,
+     "middle": 0.14
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 3689.8,
+      "middle": 3428.3,
+      "difference": 261.5
+     },
+     "rebuild of dirty hours": {
+      "slow": 0.9,
+      "middle": 0.8,
+      "difference": 0.1
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1197.6,
+      "middle": 1152.3,
+      "difference": 45.3
+     },
+     "previews read from stored spans": {
+      "slow": 270.3,
+      "middle": 254.8,
+      "difference": 15.5
+     },
+     "session rows": {
+      "slow": 114.4,
+      "middle": 116.2,
+      "difference": -1.8
+     },
+     "saved-sum rows": {
+      "slow": 0.2,
+      "middle": 0.3,
+      "difference": -0.1
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 4.3,
+      "middle": 4.5,
+      "difference": -0.2
+     },
+     "traces index: prepare_commit": {
+      "slow": 492.2,
+      "middle": 469.3,
+      "difference": 22.9
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 31.2,
+      "middle": 30.1,
+      "difference": 1.1
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 917.8,
+      "middle": 910.9,
+      "difference": 6.9
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 3.5,
+      "middle": 3.5,
+      "difference": -0.0
+     },
+     "span index: reader reload": {
+      "slow": 6.6,
+      "middle": 6.2,
+      "difference": 0.4
+     },
+     "traces index: reader reload": {
+      "slow": 2.4,
+      "middle": 2.2,
+      "difference": 0.2
+     },
+     "after the commits (write log, caches)": {
+      "slow": 648.5,
+      "middle": 477.0,
+      "difference": 171.4
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1201.3,
+      "middle": 1263.6,
+      "difference": -62.2
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 203.6,
+      "middle": 146.6,
+      "difference": 57.0
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 40.8,
+      "middle": 40.2,
+      "difference": 0.7
+     },
+     "span index merge rule: all of it": {
+      "slow": 22.7,
+      "middle": 19.4,
+      "difference": 3.3
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 8.9,
+      "middle": 8.3,
+      "difference": 0.5
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 8.2,
+      "middle": 6.0,
+      "difference": 2.2
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 33.6,
+      "middle": 33.6,
+      "difference": -0.1
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 9.3,
+      "middle": 8.6,
+      "difference": 0.7
+     },
+     "traces index merge rule: all of it": {
+      "slow": 3.7,
+      "middle": 3.1,
+      "difference": 0.6
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.0,
+      "middle": 1.8,
+      "difference": 0.2
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 0.8,
+      "middle": 0.7,
+      "difference": 0.2
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 4.7,
+      "middle": 4.3,
+      "difference": 0.3
+     },
+     "writes applied (count)": {
+      "slow": 110.2,
+      "middle": 108.5,
+      "difference": 1.7
+     }
+    }
+   },
+   {
+    "tenth": 2,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 1728.4,
+     "middle": 1330.7
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.5,
+     "middle": 0.32
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 3631.4,
+      "middle": 3508.9,
+      "difference": 122.6
+     },
+     "rebuild of dirty hours": {
+      "slow": 0.8,
+      "middle": 0.8,
+      "difference": -0.0
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1180.0,
+      "middle": 1172.0,
+      "difference": 8.0
+     },
+     "previews read from stored spans": {
+      "slow": 262.0,
+      "middle": 263.3,
+      "difference": -1.3
+     },
+     "session rows": {
+      "slow": 109.8,
+      "middle": 109.2,
+      "difference": 0.6
+     },
+     "saved-sum rows": {
+      "slow": 0.3,
+      "middle": 0.2,
+      "difference": 0.0
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 4.0,
+      "middle": 4.5,
+      "difference": -0.5
+     },
+     "traces index: prepare_commit": {
+      "slow": 479.0,
+      "middle": 470.9,
+      "difference": 8.1
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 29.6,
+      "middle": 30.2,
+      "difference": -0.6
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 910.1,
+      "middle": 909.1,
+      "difference": 1.0
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 4.0,
+      "middle": 5.1,
+      "difference": -1.1
+     },
+     "span index: reader reload": {
+      "slow": 7.7,
+      "middle": 9.0,
+      "difference": -1.3
+     },
+     "traces index: reader reload": {
+      "slow": 2.6,
+      "middle": 3.0,
+      "difference": -0.4
+     },
+     "after the commits (write log, caches)": {
+      "slow": 641.5,
+      "middle": 531.4,
+      "difference": 110.1
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1136.2,
+      "middle": 1255.7,
+      "difference": -119.5
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 239.0,
+      "middle": 247.4,
+      "difference": -8.4
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 40.8,
+      "middle": 40.5,
+      "difference": 0.4
+     },
+     "span index merge rule: all of it": {
+      "slow": 26.3,
+      "middle": 28.9,
+      "difference": -2.5
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 9.4,
+      "middle": 9.8,
+      "difference": -0.4
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 10.8,
+      "middle": 12.8,
+      "difference": -2.0
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 34.5,
+      "middle": 34.2,
+      "difference": 0.3
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 9.5,
+      "middle": 8.7,
+      "difference": 0.8
+     },
+     "traces index merge rule: all of it": {
+      "slow": 3.8,
+      "middle": 3.5,
+      "difference": 0.2
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.0,
+      "middle": 1.9,
+      "difference": 0.1
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 0.9,
+      "middle": 0.9,
+      "difference": 0.0
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 4.8,
+      "middle": 4.4,
+      "difference": 0.4
+     },
+     "writes applied (count)": {
+      "slow": 108.8,
+      "middle": 108.5,
+      "difference": 0.2
+     }
+    }
+   },
+   {
+    "tenth": 3,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 1871.4,
+     "middle": 1329.2
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.5,
+     "middle": 0.23
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 4019.3,
+      "middle": 3441.4,
+      "difference": 577.9
+     },
+     "rebuild of dirty hours": {
+      "slow": 0.9,
+      "middle": 0.9,
+      "difference": 0.0
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1256.7,
+      "middle": 1171.7,
+      "difference": 85.0
+     },
+     "previews read from stored spans": {
+      "slow": 273.7,
+      "middle": 256.2,
+      "difference": 17.5
+     },
+     "session rows": {
+      "slow": 165.5,
+      "middle": 123.8,
+      "difference": 41.7
+     },
+     "saved-sum rows": {
+      "slow": 0.2,
+      "middle": 0.2,
+      "difference": 0.0
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 5.0,
+      "middle": 4.8,
+      "difference": 0.2
+     },
+     "traces index: prepare_commit": {
+      "slow": 515.9,
+      "middle": 476.4,
+      "difference": 39.5
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 34.5,
+      "middle": 34.4,
+      "difference": 0.1
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 941.8,
+      "middle": 912.2,
+      "difference": 29.6
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 5.5,
+      "middle": 5.4,
+      "difference": 0.2
+     },
+     "span index: reader reload": {
+      "slow": 14.1,
+      "middle": 11.6,
+      "difference": 2.5
+     },
+     "traces index: reader reload": {
+      "slow": 3.6,
+      "middle": 3.2,
+      "difference": 0.5
+     },
+     "after the commits (write log, caches)": {
+      "slow": 801.8,
+      "middle": 440.5,
+      "difference": 361.3
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1317.1,
+      "middle": 1273.1,
+      "difference": 44.0
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 316.3,
+      "middle": 291.6,
+      "difference": 24.8
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 41,
+      "middle": 40.5,
+      "difference": 0.5
+     },
+     "span index merge rule: all of it": {
+      "slow": 37.5,
+      "middle": 34.1,
+      "difference": 3.4
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 11.1,
+      "middle": 10.7,
+      "difference": 0.4
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 18.9,
+      "middle": 16.7,
+      "difference": 2.3
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 34.5,
+      "middle": 34.2,
+      "difference": 0.3
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 9.3,
+      "middle": 8.5,
+      "difference": 0.8
+     },
+     "traces index merge rule: all of it": {
+      "slow": 4.6,
+      "middle": 3.8,
+      "difference": 0.8
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.1,
+      "middle": 1.9,
+      "difference": 0.2
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 1.1,
+      "middle": 1.0,
+      "difference": 0.1
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 4.7,
+      "middle": 4.3,
+      "difference": 0.4
+     },
+     "writes applied (count)": {
+      "slow": 112.8,
+      "middle": 108.8,
+      "difference": 4.1
+     }
+    }
+   },
+   {
+    "tenth": 4,
+    "commits_slow": 12,
+    "commits_middle": 23,
+    "harness_commit_ms": {
+     "slow": 1988.5,
+     "middle": 1316.3
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.5,
+     "middle": 0.3
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 4178.2,
+      "middle": 3586.7,
+      "difference": 591.5
+     },
+     "rebuild of dirty hours": {
+      "slow": 0.9,
+      "middle": 0.9,
+      "difference": -0.0
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1292.6,
+      "middle": 1186.9,
+      "difference": 105.6
+     },
+     "previews read from stored spans": {
+      "slow": 283.3,
+      "middle": 258.4,
+      "difference": 25.0
+     },
+     "session rows": {
+      "slow": 159.6,
+      "middle": 137.3,
+      "difference": 22.3
+     },
+     "saved-sum rows": {
+      "slow": 0.3,
+      "middle": 0.3,
+      "difference": 0.0
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 4.9,
+      "middle": 4.7,
+      "difference": 0.3
+     },
+     "traces index: prepare_commit": {
+      "slow": 540.0,
+      "middle": 488.8,
+      "difference": 51.2
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 37.2,
+      "middle": 38.1,
+      "difference": -0.8
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 953.7,
+      "middle": 922.0,
+      "difference": 31.7
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 7.7,
+      "middle": 7.7,
+      "difference": -0.0
+     },
+     "span index: reader reload": {
+      "slow": 13.9,
+      "middle": 14.8,
+      "difference": -0.9
+     },
+     "traces index: reader reload": {
+      "slow": 3.5,
+      "middle": 4.0,
+      "difference": -0.5
+     },
+     "after the commits (write log, caches)": {
+      "slow": 880.5,
+      "middle": 522.9,
+      "difference": 357.7
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1244.2,
+      "middle": 1344.7,
+      "difference": -100.5
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 336.6,
+      "middle": 326.1,
+      "difference": 10.6
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 40.8,
+      "middle": 40.6,
+      "difference": 0.2
+     },
+     "span index merge rule: all of it": {
+      "slow": 42.3,
+      "middle": 43.0,
+      "difference": -0.8
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 11.8,
+      "middle": 11.8,
+      "difference": -0.0
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 22.6,
+      "middle": 23.4,
+      "difference": -0.8
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 34.4,
+      "middle": 34.3,
+      "difference": 0.1
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 9,
+      "middle": 8.7,
+      "difference": 0.3
+     },
+     "traces index merge rule: all of it": {
+      "slow": 3.8,
+      "middle": 3.8,
+      "difference": 0.0
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.0,
+      "middle": 1.9,
+      "difference": 0.1
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 1.1,
+      "middle": 1.1,
+      "difference": -0.0
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 4.5,
+      "middle": 4.3,
+      "difference": 0.2
+     },
+     "writes applied (count)": {
+      "slow": 114.4,
+      "middle": 109.8,
+      "difference": 4.6
+     }
+    }
+   },
+   {
+    "tenth": 5,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 1997.2,
+     "middle": 1381.7
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.08,
+     "middle": 0.45
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 4266.9,
+      "middle": 3564.2,
+      "difference": 702.6
+     },
+     "rebuild of dirty hours": {
+      "slow": 1.0,
+      "middle": 0.9,
+      "difference": 0.1
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1331.8,
+      "middle": 1166.4,
+      "difference": 165.4
+     },
+     "previews read from stored spans": {
+      "slow": 309.1,
+      "middle": 264.3,
+      "difference": 44.8
+     },
+     "session rows": {
+      "slow": 141.4,
+      "middle": 119.1,
+      "difference": 22.2
+     },
+     "saved-sum rows": {
+      "slow": 0.3,
+      "middle": 0.3,
+      "difference": 0.1
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 5.3,
+      "middle": 4.7,
+      "difference": 0.6
+     },
+     "traces index: prepare_commit": {
+      "slow": 553.4,
+      "middle": 475.3,
+      "difference": 78.1
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 43.0,
+      "middle": 37.0,
+      "difference": 6.0
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 964.1,
+      "middle": 915.7,
+      "difference": 48.4
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 7.4,
+      "middle": 8.4,
+      "difference": -1.0
+     },
+     "span index: reader reload": {
+      "slow": 16.0,
+      "middle": 16.4,
+      "difference": -0.4
+     },
+     "traces index: reader reload": {
+      "slow": 4.2,
+      "middle": 3.2,
+      "difference": 0.9
+     },
+     "after the commits (write log, caches)": {
+      "slow": 890.0,
+      "middle": 552.6,
+      "difference": 337.5
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1340.5,
+      "middle": 1373.9,
+      "difference": -33.5
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 384.5,
+      "middle": 337.0,
+      "difference": 47.5
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 40.2,
+      "middle": 41,
+      "difference": -0.8
+     },
+     "span index merge rule: all of it": {
+      "slow": 51.8,
+      "middle": 50.6,
+      "difference": 1.2
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 12.8,
+      "middle": 12.8,
+      "difference": -0.1
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 28.8,
+      "middle": 28.6,
+      "difference": 0.3
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 34.1,
+      "middle": 34.5,
+      "difference": -0.4
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 9.2,
+      "middle": 9.2,
+      "difference": -0.0
+     },
+     "traces index merge rule: all of it": {
+      "slow": 4.3,
+      "middle": 4.2,
+      "difference": 0.1
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.1,
+      "middle": 2.0,
+      "difference": 0.0
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 1.3,
+      "middle": 1.2,
+      "difference": 0.1
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 4.6,
+      "middle": 4.6,
+      "difference": -0.0
+     },
+     "writes applied (count)": {
+      "slow": 116.2,
+      "middle": 108.2,
+      "difference": 8.0
+     }
+    }
+   },
+   {
+    "tenth": 6,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 2037.9,
+     "middle": 1335.4
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.42,
+     "middle": 0.32
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 4383.7,
+      "middle": 3582.3,
+      "difference": 801.4
+     },
+     "rebuild of dirty hours": {
+      "slow": 1.0,
+      "middle": 0.9,
+      "difference": 0.1
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1359.5,
+      "middle": 1173.6,
+      "difference": 185.9
+     },
+     "previews read from stored spans": {
+      "slow": 312.3,
+      "middle": 254.3,
+      "difference": 58.0
+     },
+     "session rows": {
+      "slow": 156.5,
+      "middle": 133.3,
+      "difference": 23.2
+     },
+     "saved-sum rows": {
+      "slow": 0.3,
+      "middle": 0.3,
+      "difference": 0.0
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 5.4,
+      "middle": 5.0,
+      "difference": 0.4
+     },
+     "traces index: prepare_commit": {
+      "slow": 567.0,
+      "middle": 477.6,
+      "difference": 89.4
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 36.0,
+      "middle": 35.4,
+      "difference": 0.6
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 978.0,
+      "middle": 922.3,
+      "difference": 55.7
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 11.0,
+      "middle": 8.6,
+      "difference": 2.4
+     },
+     "span index: reader reload": {
+      "slow": 19.4,
+      "middle": 20.2,
+      "difference": -0.8
+     },
+     "traces index: reader reload": {
+      "slow": 3.0,
+      "middle": 3.6,
+      "difference": -0.5
+     },
+     "after the commits (write log, caches)": {
+      "slow": 934.1,
+      "middle": 547.3,
+      "difference": 386.9
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1319.7,
+      "middle": 1324.2,
+      "difference": -4.4
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 354.6,
+      "middle": 318.1,
+      "difference": 36.5
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 41.2,
+      "middle": 40.8,
+      "difference": 0.3
+     },
+     "span index merge rule: all of it": {
+      "slow": 57.7,
+      "middle": 60.5,
+      "difference": -2.8
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 14.3,
+      "middle": 16.5,
+      "difference": -2.2
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 33.4,
+      "middle": 34.1,
+      "difference": -0.7
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 34.6,
+      "middle": 34.4,
+      "difference": 0.2
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 9.3,
+      "middle": 8.7,
+      "difference": 0.6
+     },
+     "traces index merge rule: all of it": {
+      "slow": 4.0,
+      "middle": 4.6,
+      "difference": -0.6
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.1,
+      "middle": 2.0,
+      "difference": 0.1
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 1.0,
+      "middle": 1.0,
+      "difference": -0.0
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 4.7,
+      "middle": 4.4,
+      "difference": 0.3
+     },
+     "writes applied (count)": {
+      "slow": 117.5,
+      "middle": 108.5,
+      "difference": 9.0
+     }
+    }
+   },
+   {
+    "tenth": 7,
+    "commits_slow": 12,
+    "commits_middle": 23,
+    "harness_commit_ms": {
+     "slow": 2180.2,
+     "middle": 1387.8
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.42,
+     "middle": 0.43
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 4456.8,
+      "middle": 3432.2,
+      "difference": 1024.5
+     },
+     "rebuild of dirty hours": {
+      "slow": 1.1,
+      "middle": 0.8,
+      "difference": 0.3
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1433.0,
+      "middle": 1146.4,
+      "difference": 286.6
+     },
+     "previews read from stored spans": {
+      "slow": 345.1,
+      "middle": 254.5,
+      "difference": 90.6
+     },
+     "session rows": {
+      "slow": 141.7,
+      "middle": 118.2,
+      "difference": 23.4
+     },
+     "saved-sum rows": {
+      "slow": 0.3,
+      "middle": 0.3,
+      "difference": 0.0
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 5.7,
+      "middle": 4.7,
+      "difference": 1.0
+     },
+     "traces index: prepare_commit": {
+      "slow": 592.2,
+      "middle": 461.4,
+      "difference": 130.8
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 43.7,
+      "middle": 32.8,
+      "difference": 10.9
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 991.2,
+      "middle": 921.7,
+      "difference": 69.5
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 9.2,
+      "middle": 9.6,
+      "difference": -0.4
+     },
+     "span index: reader reload": {
+      "slow": 21.9,
+      "middle": 23.1,
+      "difference": -1.2
+     },
+     "traces index: reader reload": {
+      "slow": 3.2,
+      "middle": 4.0,
+      "difference": -0.8
+     },
+     "after the commits (write log, caches)": {
+      "slow": 868.3,
+      "middle": 454.7,
+      "difference": 413.6
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1400.1,
+      "middle": 1290.1,
+      "difference": 110.0
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 418.1,
+      "middle": 324.1,
+      "difference": 93.9
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 41,
+      "middle": 40.8,
+      "difference": 0.2
+     },
+     "span index merge rule: all of it": {
+      "slow": 65.7,
+      "middle": 65.0,
+      "difference": 0.7
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 14.7,
+      "middle": 14.5,
+      "difference": 0.2
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 40.1,
+      "middle": 39.3,
+      "difference": 0.8
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 34.5,
+      "middle": 34.4,
+      "difference": 0.1
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 9,
+      "middle": 9.0,
+      "difference": 0.0
+     },
+     "traces index merge rule: all of it": {
+      "slow": 4.0,
+      "middle": 4.8,
+      "difference": -0.7
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.0,
+      "middle": 2.0,
+      "difference": 0.0
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 1.1,
+      "middle": 1.1,
+      "difference": -0.0
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 4.5,
+      "middle": 4.5,
+      "difference": 0.0
+     },
+     "writes applied (count)": {
+      "slow": 120.6,
+      "middle": 106.9,
+      "difference": 13.7
+     }
+    }
+   },
+   {
+    "tenth": 8,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 2328.8,
+     "middle": 1391.7
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.25,
+     "middle": 0.32
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 4727.0,
+      "middle": 3420.6,
+      "difference": 1306.4
+     },
+     "rebuild of dirty hours": {
+      "slow": 1.2,
+      "middle": 0.9,
+      "difference": 0.3
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1486.5,
+      "middle": 1147.4,
+      "difference": 339.1
+     },
+     "previews read from stored spans": {
+      "slow": 360.5,
+      "middle": 256.1,
+      "difference": 104.4
+     },
+     "session rows": {
+      "slow": 165.9,
+      "middle": 124.6,
+      "difference": 41.3
+     },
+     "saved-sum rows": {
+      "slow": 0.3,
+      "middle": 0.2,
+      "difference": 0.0
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 6.0,
+      "middle": 4.6,
+      "difference": 1.4
+     },
+     "traces index: prepare_commit": {
+      "slow": 616.4,
+      "middle": 463.4,
+      "difference": 153.0
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 45.9,
+      "middle": 36.3,
+      "difference": 9.6
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 1017.4,
+      "middle": 915.5,
+      "difference": 101.8
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 11.3,
+      "middle": 10.2,
+      "difference": 1.1
+     },
+     "span index: reader reload": {
+      "slow": 25.9,
+      "middle": 25.3,
+      "difference": 0.6
+     },
+     "traces index: reader reload": {
+      "slow": 3.5,
+      "middle": 3.6,
+      "difference": -0.1
+     },
+     "after the commits (write log, caches)": {
+      "slow": 986.3,
+      "middle": 432.4,
+      "difference": 553.9
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1441.6,
+      "middle": 1330.3,
+      "difference": 111.3
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 459.3,
+      "middle": 349.5,
+      "difference": 109.8
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 42.2,
+      "middle": 40.6,
+      "difference": 1.5
+     },
+     "span index merge rule: all of it": {
+      "slow": 74.8,
+      "middle": 71.2,
+      "difference": 3.6
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 16.8,
+      "middle": 15.4,
+      "difference": 1.5
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 46.1,
+      "middle": 44.4,
+      "difference": 1.7
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 35.1,
+      "middle": 34.3,
+      "difference": 0.8
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 8.7,
+      "middle": 8.8,
+      "difference": -0.2
+     },
+     "traces index merge rule: all of it": {
+      "slow": 3.9,
+      "middle": 4.0,
+      "difference": -0.1
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 1.9,
+      "middle": 2.0,
+      "difference": -0.1
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 1.1,
+      "middle": 1.1,
+      "difference": -0.0
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 4.3,
+      "middle": 4.4,
+      "difference": -0.1
+     },
+     "writes applied (count)": {
+      "slow": 123.1,
+      "middle": 107.3,
+      "difference": 15.8
+     }
+    }
+   },
+   {
+    "tenth": 9,
+    "commits_slow": 12,
+    "commits_middle": 22,
+    "harness_commit_ms": {
+     "slow": 2310.7,
+     "middle": 1386.1
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.25,
+     "middle": 0.59
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 4665.3,
+      "middle": 3421.0,
+      "difference": 1244.3
+     },
+     "rebuild of dirty hours": {
+      "slow": 1.2,
+      "middle": 0.8,
+      "difference": 0.3
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1476.6,
+      "middle": 1133.3,
+      "difference": 343.3
+     },
+     "previews read from stored spans": {
+      "slow": 360.9,
+      "middle": 255.4,
+      "difference": 105.6
+     },
+     "session rows": {
+      "slow": 150.5,
+      "middle": 109.2,
+      "difference": 41.4
+     },
+     "saved-sum rows": {
+      "slow": 0.4,
+      "middle": 0.3,
+      "difference": 0.0
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 6.3,
+      "middle": 4.6,
+      "difference": 1.7
+     },
+     "traces index: prepare_commit": {
+      "slow": 610.1,
+      "middle": 454.8,
+      "difference": 155.3
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 48.6,
+      "middle": 36.7,
+      "difference": 12.0
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 1012.5,
+      "middle": 918.5,
+      "difference": 93.9
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 12.1,
+      "middle": 12.6,
+      "difference": -0.5
+     },
+     "span index: reader reload": {
+      "slow": 32.5,
+      "middle": 31.9,
+      "difference": 0.6
+     },
+     "traces index: reader reload": {
+      "slow": 4.8,
+      "middle": 4.7,
+      "difference": 0.2
+     },
+     "after the commits (write log, caches)": {
+      "slow": 948.8,
+      "middle": 458.3,
+      "difference": 490.5
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1479.4,
+      "middle": 1318.0,
+      "difference": 161.5
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 485.1,
+      "middle": 372.8,
+      "difference": 112.2
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 42,
+      "middle": 41,
+      "difference": 1
+     },
+     "span index merge rule: all of it": {
+      "slow": 84.1,
+      "middle": 80.0,
+      "difference": 4.1
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 17.3,
+      "middle": 16.6,
+      "difference": 0.7
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 53.2,
+      "middle": 50.6,
+      "difference": 2.6
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 35,
+      "middle": 34.5,
+      "difference": 0.5
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 8.5,
+      "middle": 9.3,
+      "difference": -0.8
+     },
+     "traces index merge rule: all of it": {
+      "slow": 3.8,
+      "middle": 4.3,
+      "difference": -0.5
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 1.9,
+      "middle": 2.1,
+      "difference": -0.2
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 1.1,
+      "middle": 1.3,
+      "difference": -0.1
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 4.2,
+      "middle": 4.6,
+      "difference": -0.4
+     },
+     "writes applied (count)": {
+      "slow": 121.9,
+      "middle": 106.1,
+      "difference": 15.8
+     }
+    }
+   },
+   {
+    "tenth": 10,
+    "commits_slow": 12,
+    "commits_middle": 23,
+    "harness_commit_ms": {
+     "slow": 2352.8,
+     "middle": 1357.6
+    },
+    "share_after_a_merge_ended": {
+     "slow": 0.5,
+     "middle": 0.22
+    },
+    "parts_mean_per_commit": {
+     "commits (count)": {
+      "slow": 2,
+      "middle": 2,
+      "difference": 0
+     },
+     "commit on the writer thread, all of it": {
+      "slow": 4754.5,
+      "middle": 3469.0,
+      "difference": 1285.5
+     },
+     "rebuild of dirty hours": {
+      "slow": 1.2,
+      "middle": 0.9,
+      "difference": 0.4
+     },
+     "summaries of the touched traces (their committed facts read from the span index)": {
+      "slow": 1491.2,
+      "middle": 1169.6,
+      "difference": 321.7
+     },
+     "previews read from stored spans": {
+      "slow": 367.7,
+      "middle": 272.9,
+      "difference": 94.8
+     },
+     "session rows": {
+      "slow": 159.8,
+      "middle": 118.5,
+      "difference": 41.3
+     },
+     "saved-sum rows": {
+      "slow": 0.4,
+      "middle": 0.3,
+      "difference": 0.1
+     },
+     "commit record (and the scores it replaces)": {
+      "slow": 6.6,
+      "middle": 5.0,
+      "difference": 1.6
+     },
+     "traces index: prepare_commit": {
+      "slow": 619.6,
+      "middle": 470.3,
+      "difference": 149.3
+     },
+     "traces index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 49.0,
+      "middle": 34.8,
+      "difference": 14.2
+     },
+     "span index: prepare_commit (the indexing workers end their segments)": {
+      "slow": 1022.6,
+      "middle": 935.9,
+      "difference": 86.6
+     },
+     "span index: commit (Tantivy: deletes, meta.json, files, merge rule)": {
+      "slow": 12.3,
+      "middle": 12.8,
+      "difference": -0.5
+     },
+     "span index: reader reload": {
+      "slow": 30.7,
+      "middle": 35.0,
+      "difference": -4.3
+     },
+     "traces index: reader reload": {
+      "slow": 3.5,
+      "middle": 4.9,
+      "difference": -1.4
+     },
+     "after the commits (write log, caches)": {
+      "slow": 989.9,
+      "middle": 408.2,
+      "difference": 581.7
+     },
+     "writes applied on the writer thread (apply)": {
+      "slow": 1521.8,
+      "middle": 1388.3,
+      "difference": 133.6
+     },
+     "trace numbers looked up in the traces index during apply": {
+      "slow": 502.3,
+      "middle": 354.1,
+      "difference": 148.2
+     },
+     "span index merge rule: calls (count)": {
+      "slow": 42.3,
+      "middle": 40.1,
+      "difference": 2.2
+     },
+     "span index merge rule: all of it": {
+      "slow": 89.7,
+      "middle": 86.9,
+      "difference": 2.7
+     },
+     "span index merge rule: committed segments read (meta.json)": {
+      "slow": 17.9,
+      "middle": 17.1,
+      "difference": 0.8
+     },
+     "span index merge rule: segment sizes read from the folder": {
+      "slow": 57.6,
+      "middle": 55.2,
+      "difference": 2.4
+     },
+     "span index merge rule: reads of the folder (count)": {
+      "slow": 35.2,
+      "middle": 34.0,
+      "difference": 1.1
+     },
+     "traces index merge rule: calls (count)": {
+      "slow": 9,
+      "middle": 8.4,
+      "difference": 0.6
+     },
+     "traces index merge rule: all of it": {
+      "slow": 7.1,
+      "middle": 3.8,
+      "difference": 3.4
+     },
+     "traces index merge rule: committed segments read (meta.json)": {
+      "slow": 2.0,
+      "middle": 1.9,
+      "difference": 0.1
+     },
+     "traces index merge rule: segment sizes read from the folder": {
+      "slow": 1.2,
+      "middle": 1.1,
+      "difference": 0.1
+     },
+     "traces index merge rule: reads of the folder (count)": {
+      "slow": 4.5,
+      "middle": 4.2,
+      "difference": 0.3
+     },
+     "writes applied (count)": {
+      "slow": 122.6,
+      "middle": 107.5,
+      "difference": 15.1
+     }
+    }
+   }
+  ]
+ }
+]

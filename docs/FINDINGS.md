@@ -8401,9 +8401,9 @@ Input: `spans.ndjson` sha256 `db8ba8d008cf404e519ab76177a89387b61bbf88ce53feee7f
 
 **Limits.** One Mac. The Python method finds the needle words by search, not by the store's tokenizer; it agrees with the tokenizer rule for these words (no needle word touched a letter, digit or mark in any of the five files: 0 of 77,313 hits on the full-history file). The truth is right for this file only: another full-history file needs its own run.
 
-## F125. Why a commit gets slower as the store grows (ANU-89): the merge rule read the store folder once per segment, about 20 times per commit; first numbers on AWS, the proof at 300 M is OPEN
+## F125. Why a commit gets slower as the store grows (ANU-89): the merge rule read the store folder once per segment, about 20 times per commit; with the fix the load stays at 41,000 spans/s to 300 M (A/B on AWS), the slowest commits and the trace-number lookups still grow
 
-**Status: PARTIAL, 2026-12-11.** The cause in the code is read and counted; the fix is built and tested (one read of the folder per call of the rule, commit `aebfa25f`). The AWS proof is NOT done: the `aws login` session expired at 05:18 UTC during load A, before its results were fetched and before load B (the fix) ran. The raw rows below: `results/anu89-aws-2026-12-11/a-early-rows.tsv`. **One c6gd.8xlarge in us-east-1, synthetic data (`magpie-scale`, spans of 1 KB, 8 indexing threads, the F106 settings), one run; times are of that machine.**
+**Status: MEASURED to 300 M, 2026-12-11 (the A/B part at the end of this section was added the same day). The first status, kept: PARTIAL, 2026-12-11.** The cause in the code is read and counted; the fix is built and tested (one read of the folder per call of the rule, commit `aebfa25f`). The AWS proof is NOT done: the `aws login` session expired at 05:18 UTC during load A, before its results were fetched and before load B (the fix) ran. The raw rows below: `results/anu89-aws-2026-12-11/a-early-rows.tsv`. **One c6gd.8xlarge in us-east-1, synthetic data (`magpie-scale`, spans of 1 KB, 8 indexing threads, the F106 settings), one run; times are of that machine.**
 
 **What the code does (Tantivy 0.27.0 source, `segment_updater.rs`).** Tantivy asks the merge rule in `consider_merge_options`, twice per call (the segments of no commit yet, then the committed ones), and calls it for each new segment (`schedule_add_segment`: 8 per span commit with 8 indexing threads; the indexing worker waits for it in `prepare_commit`), at each commit (`schedule_commit`, which the commit waits for), and at the end of each merge (`end_merge`). All of it runs on ONE thread, the segment updater. Our rule (`merge.rs` `compute_merge_candidates`) looked at the room on the disk with the bytes of each segment, and `segment_bytes` read the whole folder of the index for EACH segment. On the 1 B store of F106 that is about 800 segments in a folder of about 4,800 files. Counted on AWS: 40 calls of the span rule per harness commit, at every size.
 
@@ -8421,7 +8421,52 @@ The time of the rule triples while the segments double: the reads grow with the 
 
 **The fix (`aebfa25f`).** `BytesOf` takes all the segments that a call needs and reads the folder once: the same byte counts (unit test `segment_bytes_sums_the_files_of_each_segment_in_one_read`), so the same merges start. `tests/commit_cost.rs` failed on the old code ("17 reads of the folder in 4 calls of the merge rule, with 8 span segments") and passes; 574 tests of `magpiedb` pass.
 
-**OPEN (not measured):** the rows of load A up to 300 M and its perf profiles at 20 M and 290 M (on the machine, not fetched); load B with the fix (same machine, same data); whether the commit time still grows after the fix, and which part then (candidates from the timers: the trace-number lookups, the reader reloads, which open every segment again in Tantivy 0.27, `reader/mod.rs` `open_segment_readers`); the commit cost in a server that commits every 0.5 s.
+**OPEN at the first status (the A/B part below says what is now done):** the rows of load A up to 300 M and its perf profiles at 20 M and 290 M (on the machine, not fetched); load B with the fix (same machine, same data); whether the commit time still grows after the fix, and which part then (candidates from the timers: the trace-number lookups, the reader reloads, which open every segment again in Tantivy 0.27, `reader/mod.rs` `open_segment_readers`); the commit cost in a server that commits every 0.5 s.
+
+**The A/B at 300 M (added 2026-12-11, after the results were fetched; AWS cleaned up, `cleanup-proof.txt` in the run's notes).** Raw rows: `results/anu89-aws-2026-12-11/`: `a300m-commit-parts.json` and `b300m-commit-parts.json` (the checks, the commit times, `commit_parts` and the watchdog samples of each load, made by `subset.py` from the whole result files, whose sha256 are in `SHA256SUMS`); `tenths-ab-300m.json` (`python3 -I results/anu89-aws-2026-12-11/tenths.py results/anu89-aws-2026-12-11/a300m-commit-parts.json results/anu89-aws-2026-12-11/b300m-commit-parts.json`; the same numbers as from the whole files); `tail-ab-300m.json` (`tail.py`, the slow commits). Load A: code `95dee34e` (main + the timers). Load B: code `aebfa25f` (A + the fix; `git log 95dee34e..aebfa25f` is that one commit: `merge.rs`, a test, a doc line; its `crates/core/src` is the same as main's `c6215cb1`).
+
+**Is it a fair A/B?** Yes, with these differences. The same c6gd.8xlarge (32 vCPU Graviton2, 64 GiB, NVMe with XFS), the loads one after the other: A 02:37 to 04:53 UTC, then A's store deleted, B 06:02 to 08:03 UTC. The same flags (only the store name and paths differ: 300 M spans of 1 KB, 8 indexing threads, `--durability none`, a commit every 256 MB of text, seed 1), the same truth (300,000,000 spans, 25,956,406 traces), the same rustc 1.100.1, both built on the machine. Differences: B ran second, 3.5 h after the boot, on the disk where A's 236 GB had been written and deleted; the page cache at the start was 18,107 MiB (A) and 17,175 MiB (B) (`top`); the generator alone (2 M spans, `gen-only-*.json`) made 253,607 (A) and 243,184 (B) spans/s, about 6 times the load rate. One run of each: the spread between runs is not measured. The perf watcher ran in both at the same points (it recorded nothing, below).
+
+**Every answer right in both.** Each store held 300,000,000 spans and 25,956,406 traces, equal to the truth; all 17 checked queries were right in all 8 runs of each. The 8-thread mix ran 0.05 s (`--conc-secs 0`: 5 queries, 0 wrong): not a test of the mix.
+
+**By tenths of the 1,113 harness commits** (one harness commit = two store commits; medians per harness commit; "merge rule" and "folder reads" of the span index; spans/s from the watchdog samples between the first and last commit of the tenth, every 10 s: both loads reached 29.9 M at the same sample, 710.2 s, so the first tenth has the same rate):
+
+| tenth (spans at its end) | span segments A / B | spans/s A | spans/s B | commit median ms A | B | commit p95 ms A | B | merge rule ms A | B | folder reads A | B | trace-number lookups ms A | B |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 (29.9 M) | 54 / 54 | 42,156 | 42,156 | 1,313.7 | 1,307.7 | 1,700.4 | 1,703.1 | 64.9 | 21.0 | 720 | 34 | 185.0 | 185.3 |
+| 2 (59.9 M) | 79 / 79 | 41,566 | 42,151 | 1,378.6 | 1,339.6 | 1,778.0 | 1,715.3 | 155.8 | 28.3 | 1,276 | 34 | 246.2 | 246.7 |
+| 3 (89.8 M) | 104 / 104 | 40,478 | 41,602 | 1,419.5 | 1,329.5 | 1,925.8 | 1,877.4 | 272.3 | 35.0 | 1,762 | 34 | 293.4 | 294.0 |
+| 4 (120.0 M) | 132 / 132 | 39,699 | 41,904 | 1,490.5 | 1,329.3 | 2,105.2 | 1,971.3 | 448.9 | 42.5 | 2,323 | 34 | 310.0 | 309.2 |
+| 5 (149.9 M) | 163 / 164 | 38,314 | 41,506 | 1,605.5 | 1,333.3 | 2,297.0 | 1,980.3 | 663.9 | 50.1 | 2,861 | 34 | 331.3 | 331.3 |
+| 6 (179.9 M) | 186 / 186 | 37,432 | 41,590 | 1,704.0 | 1,321.9 | 2,393.1 | 2,026.1 | 889.0 | 57.8 | 3,350 | 34 | 302.4 | 303.6 |
+| 7 (210.1 M) | 214 / 214 | 35,520 | 41,362 | 1,857.2 | 1,362.4 | 2,807.1 | 2,176.7 | 1,168.2 | 63.5 | 3,866 | 34 | 325.0 | 324.5 |
+| 8 (240.0 M) | 240 / 240 | 34,371 | 40,959 | 1,999.2 | 1,363.2 | 2,990.5 | 2,316.7 | 1,518.4 | 70.9 | 4,443 | 34 | 348.5 | 353.6 |
+| 9 (270.0 M) | 266 / 266 | 32,949 | 41,071 | 2,171.1 | 1,339.1 | 3,261.4 | 2,278.5 | 1,903.7 | 78.0 | 4,983 | 34 | 375.1 | 381.9 |
+| 10 (300.0 M) | 286 / 293 | 30,926 | 41,098 | 2,356.5 | 1,343.3 | 3,387.4 | 2,340.8 | 2,332.9 | 86.4 | 5,553 | 34 | 348.2 | 353.8 |
+
+**The whole load:**
+
+| | A (the rule before the fix) | B (the fix) |
+|---|---|---|
+| load time; spans/s | 8,135 s; 36,879 | 7,242 s; 41,424 (+12.3%) |
+| commits as the harness saw them, sum | 2,099 s, 25.8% of the load | 1,658 s, 22.9% |
+| commit p50 / p95 / p99 / max | 1,770 / 3,058 / 3,356 / 3,697 ms | 1,325 / 2,173 / 2,357 / 2,506 ms |
+| commit on the writer thread (both store commits), tenth 1 to 10 | 3,480 to 5,515 ms (+58%) | 3,464 to 3,440 ms (-1%) |
+| store at the end | 236.17 GB, 1,744 files, 272 segments | 236.19 GB, 1,744 files, 272 segments |
+| peak RSS (with the mapped files) | 7,336 MB | 7,006 MB |
+
+**In plain words.** From the first tenth (30 M) to the last (300 M): with the old rule the median commit grew 79% (1,314 to 2,357 ms) and the load fell 27% (42,156 to 30,926 spans/s; F106 had 32,172 in its tenth from 200 to 300 M, older code). With the fix the median commit grew 3% (1,308 to 1,343 ms) and the load fell 2.5% (to 41,098 spans/s). The folder reads stay at 34 per harness commit at every size (A: 720 to 5,553).
+
+**What still grows with the fix** (tenth 1 to tenth 10, ms per harness commit):
+- The slowest commits: p95 +37% (1,703 to 2,341 ms; A +99%), the mean +17% (1,356 to 1,579), while the median is flat. In the last tenth the slowest 10% of B's commits took 2,353 ms, the middle ones (40th to 60th percentile) 1,358 ms. The extra time is in several parts at once, not one (means, slow minus middle): after the commits (write log, caches) +582, the summaries of the touched traces +322, traces `prepare_commit` +149, the trace-number lookups +148, the previews +95, span `prepare_commit` +87. In the first tenth the same gap was about 394 ms. No steady link to merges: the share of commits right after a merge ended (a segment count fell) was 0.50 of the slow and 0.22 of the middle ones in the last tenth, but 0.08 against 0.45 in the fifth (`tail-ab-300m.json`). **The cause is not measured.**
+- The trace-number lookups (`trace_nums`, one per new trace id in each traces segment, 16 to 26 segments): 185 to 354 ms (+91%), the same as A (185 to 348): the fix does not touch them. They run during the writes, inside `apply` (1,293 to 1,338 ms, +3.5%), not in the commit.
+- The span merge rule: 21 to 86 ms (4 times, with 54 to 293 span segments); of it the one read of a folder that grows: 7 to 56 ms. The span reader reload: 6 to 30 ms (A: 7 to 29).
+
+**The profiles hold nothing.** Every perf file of both loads (20 M and 290 M, flat and with call graphs) has 0 samples: the watcher found the load with `pgrep -f`, which also matched `/usr/bin/time -v <load>`, the older process, and recorded `time` sleeping (`perf-profiles-empty.txt`, by `perf_samples.py`: only the processes `time` and `perf-exec`). So the timers above are the only evidence for the parts that still grow. Fixed: the watcher picks the load by its process name (`bench/ec2/scale-perf.sh`); `bench/ec2/test-scale-perf.sh` failed on the old pick (`scale-perf-test-before.txt`: perf got the wrapper's PID) and passes (`scale-perf-test-after.txt`). Run on macOS only, not on Linux.
+
+**What this proves.** On one c6gd.8xlarge with synthetic spans of 1 KB and 8 indexing threads, one folder read per call of the merge rule removes the growth of the median commit and of the load rate from 30 M to 300 M spans: the load holds 41,000 to 42,000 spans/s in every tenth, the whole load is 11% shorter (8,135 to 7,242 s), with the same store (bytes, files, segments) and the same answers. The reads of the folder were the main growing cost up to 300 M.
+
+**Limits.** One machine, one run of each (no spread), synthetic text, 300 M and not 1 B: F106's 1 B load (41,274 to 11,087 spans/s) was not run again with the fix, so whether the parts that still grow (the slow commits +37%, the lookups +91%, the rule 4 times) slow the load between 300 M and 1 B is NOT measured. No profile. `--durability none` and a commit every 256 MB of text: the cost in a server that commits every 0.5 s is not measured. B ran second on the same disk.
 
 ## F126. An answer sent before the body reaches a client that sends its whole body first (ANU-113)
 

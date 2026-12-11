@@ -5,7 +5,7 @@
 
 Reads `commits.all_ms`, `commit_parts` (one row per commit: the timers of `magpiedb::testing::COMMIT_TIMES` as their
 change since the commit before, ms or counts) and `samples` (the watchdog, every 10 s). For each tenth of the commits:
-the median and the sum of the commit as the harness saw it, the median of each timer, the span segments at its end,
+the median, p95, mean and sum of the commit as the harness saw it, the median of each timer, the span segments at its end,
 and the load rate (spans/s) between the samples at its first and last commit. Counts and times only, no text.
 """
 import json
@@ -15,6 +15,10 @@ import sys
 
 def med(v):
     return round(statistics.median(v), 1) if v else None
+
+
+def p95(v):  # nearest rank: the value at 95% of the sorted list
+    return round(sorted(v)[min(len(v) - 1, int(0.95 * len(v)))], 1) if v else None
 
 
 def one(path):
@@ -47,6 +51,8 @@ def one(path):
             "spans_at_end": last_spans,
             "load_spans_per_s": int((last_spans - prev_spans) / (t1 - t0)) if t1 and t1 > t0 else None,
             "commit_median_ms": med(commit_ms),
+            "commit_p95_ms": p95(commit_ms),
+            "commit_mean_ms": round(sum(commit_ms) / len(commit_ms), 1),
             "commit_sum_s": round(sum(commit_ms) / 1000, 1),
             "span_segments_at_end": part[-1][col["span segments after the last commit (count, not a sum)"]],
             "traces_segments_at_end": part[-1][col["traces segments after the last commit (count, not a sum)"]],
@@ -62,6 +68,8 @@ def one(path):
         "ingest_seconds": r.get("ingest_seconds"),
         "ingest_spans_per_sec": r.get("ingest_spans_per_sec"),
         "commit_total_s": round(sum(x[harness] for x in rows) / 1000, 1),
+        "commit_median_ms": med([x[harness] for x in rows]),
+        "commit_p95_ms": p95([x[harness] for x in rows]),
         "commit_share_of_load": round(sum(x[harness] for x in rows) / 1000 / r["ingest_seconds"], 3) if r.get("ingest_seconds") else None,
         "tenths": tenths,
     }
