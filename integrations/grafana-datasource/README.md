@@ -102,6 +102,7 @@ Provisioning: [`provisioning/datasources/magpie.yaml`](https://github.com/magpie
 | Split or variable by service or environment | not possible yet: `magpie-server` groups by model, kind, name, user, session, tag, trace or an attribute |
 | Stats with search words | not possible: `POST /v1/traces/stats` takes no `q` |
 | Stats (Runs, Spend in range, Runs per minute and the other numbers) | of the newest 100,000 traces of the range when more match: `magpie-server` reads at most 100,000 per call (`crates/server/src/stats.rs`). A notice says so |
+| The line of the Cost and Spend in range tiles | flat on Grafana 13 when the largest bar of the range costs under $0.005: Grafana rounds the line's range to the 2 decimals of the number (cents). The number stays right. Grafana 12.3 draws the line |
 | An answer of `magpie-server` | at most 64 MiB (`pkg/plugin/client.go`): a larger answer is an error, not a cut table |
 
 The Traces table asks the server more than once: one `POST /v1/traces/find`, one export of the root spans for the service and environment, and one sum per model for the models of each trace (2 + the number of models requests).

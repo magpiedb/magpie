@@ -518,7 +518,7 @@ func TestStepsOnly(t *testing.T) {
 	}
 }
 
-// The tiles with a line (lit tiles, D-NEW): Grafana draws a stat panel's line from the field whose reduce is its number
+// The tiles with a line (D502, D504): Grafana draws a stat panel's line from the field whose reduce is its number
 // (fieldDisplay.ts: `y: field`), so such a tile sums a field of bars. The bars of traces, failed traces, tokens and
 // cost add up to the numbers of the stats row. A magpie-server with no tokens and cost per bar (0.1.0) gets them as
 // one value for the whole range: the same number, no line (Grafana draws a line only for more than one value), and a
@@ -592,7 +592,7 @@ func TestStatsBarsAddUp(t *testing.T) {
 	}
 }
 
-// The rules of the number tiles of the three dashboards (lit number + line, D-NEW): the tile stays dark (no colour
+// The rules of the number tiles of the three dashboards (lit number + line, D501 to D505): the tile stays dark (no colour
 // mode background), and a tile has a line only when its number is the sum of a field of bars that adds up to it
 // exactly (TestStatsBarsAddUp); every other number (a rate, a percentile, a ratio) has no line, since Grafana draws
 // the line from the field it reduces. A total that has such bars uses them.
@@ -606,7 +606,7 @@ func TestDashboardTiles(t *testing.T) {
 	if len(files) != 3 {
 		t.Fatalf("dashboards: %v", files)
 	}
-	tiles := 0
+	tiles, costTiles := 0, 0
 	for _, file := range files {
 		raw, err := os.ReadFile(file)
 		if err != nil {
@@ -665,11 +665,17 @@ func TestDashboardTiles(t *testing.T) {
 			if o.GraphMode != "none" && !p.FieldConfig.Defaults.FieldMinMax {
 				t.Errorf("%s: a line with no fieldMinMax: it is scaled to every number of the query and shows flat", where)
 			}
-			// The line's min and max are rounded to the field's decimals
-			// (Sparkline getYRange): with 2, bars of at most $0.0049 round to
-			// $0.00 and Grafana draws them on a 0 to 1 scale, flat.
-			if o.GraphMode != "none" && p.FieldConfig.Defaults.Decimals != nil {
-				t.Errorf("%s: a line with decimals %d: Grafana rounds the line's range to them and small bars draw flat", where, *p.FieldConfig.Defaults.Decimals)
+			// A cost shows cents: a company spends dollars, and with no decimals
+			// Grafana keeps about 3 digits ($45.67 shows $45.7, $999.99 $1000).
+			// The price: Grafana 13 rounds the line's min and max to these 2
+			// decimals (Sparkline getYRange, grafana#115030), so the line is flat
+			// when the largest bar of the range is under $0.005 (the limit in the
+			// README and the guide). Grafana 12.3 does not round.
+			if o.ReduceOptions.Fields == "/^Cost per bar$/" {
+				if d := p.FieldConfig.Defaults.Decimals; d == nil || *d != 2 {
+					t.Errorf("%s: the cost has decimals %v, want 2 (cents)", where, fmtDecimals(d))
+				}
+				costTiles++
 			}
 			// A missing value takes the first colour of the thresholds
 			// (displayProcessor.ts: scaleFunc(-Infinity)) unless a special
@@ -705,6 +711,9 @@ func TestDashboardTiles(t *testing.T) {
 			}
 		}
 	}
+	if costTiles != 2 {
+		t.Errorf("%d cost tiles (Cost per bar), want 2: Overview Cost and Spend in range", costTiles)
+	}
 	if tiles != 12 {
 		t.Errorf("%d number tiles, want 12 (6 Overview, 2 Cost, 4 On-call)", tiles)
 	}
@@ -738,4 +747,11 @@ func (c tileColours) noValueColour() string {
 		return "text"
 	}
 	return c.Thresholds.Steps[0].Color
+}
+
+func fmtDecimals(d *int) string {
+	if d == nil {
+		return "none"
+	}
+	return fmt.Sprint(*d)
 }

@@ -543,6 +543,7 @@
               }
             ]
           },
+          "decimals": 2,
           "fieldMinMax": true,
           "min": 0
         },

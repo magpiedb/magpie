@@ -107,6 +107,7 @@ An agent is the name of the root span of a run. With the OpenTelemetry GenAI nam
 | Traces sorted Slowest | traces above the p95 duration of the range, at most 1000 read |
 | Traces sorted Most expensive | exact: with more than 1000 matches the plugin counts traces above a cost until at most 1000 are left, then sorts them. When more than 1000 traces have one cost, the ones that cost more come first, then the newest at that cost (a notice says so) |
 | Stats (Runs, Spend in range, Runs per minute and the other numbers) | of the newest 100,000 traces of the range when more match: `magpie-server` reads at most 100,000 per call. A notice says so |
+| The line of the Cost and Spend in range tiles | flat on Grafana 13 when the largest bar of the range costs under $0.005: Grafana rounds the line's range to the 2 decimals of the number (cents). The number stays right. Grafana 12.3 draws the line |
 | An answer of `magpie-server` | at most 64 MiB: a larger answer is an error, not a cut table |
 | Stats split by name (Cost by agent) | 10 names by default, at most 100; one request per name. The names with the most runs, chosen before the model and search filters: an agent with a high cost and few runs can be missing, and with a model filter the table can be empty |
 | Spans in the trace view | 5000 with text and attributes; above that, spans without them, at most 50,000 |

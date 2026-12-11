@@ -44,7 +44,7 @@ def by_name(name, *props):
     return {"matcher": {"id": "byName", "options": name}, "properties": [{"id": k, "value": v} for k, v in props]}
 
 
-# The number tiles: a lit number and a line (D-NEW, design "Tiles 1" of Paper). The tile stays dark (colorMode value,
+# The number tiles: a lit number and a line (D501 to D505, design "Tiles 1" of Paper). The tile stays dark (colorMode value,
 # never background): the number is "text" until it passes its alert threshold, then it and its line take the colour.
 # Grafana draws a stat panel's line from the field whose reduce is its number (fieldDisplay.ts, `y: field`, 12.3.0 and
 # 13.4.0), so a tile has a line only when its number is the sum of a field of bars that adds up to it exactly (the
@@ -70,9 +70,10 @@ def stat(id, title, x, y, w, h, target, field, unit, desc, steps=None, decimals=
         # min 0: the area starts at no runs. Neither changes the number or its colour (absolute thresholds).
         defaults["fieldMinMax"] = True
         defaults["min"] = 0
-        # No decimals on a line tile: Grafana rounds the line's min and max to them (Sparkline getYRange), and with 2
-        # a highest bar under $0.005 is $0.00: the line is drawn on a 0 to 1 scale, flat. Auto decimals fit the data.
-        assert decimals is None, f"{title}: a line tile takes no decimals"
+        # A cost keeps decimals 2 (cents; with none Grafana keeps about 3 digits: $45.67 shows $45.7). The price:
+        # Grafana 13 rounds the line's min and max to them before uPlot (Sparkline getYRange, grafana#115030), so
+        # when the largest bar of the range is under $0.005 both round to 0 and the line is flat (a limit in the
+        # README and the guide). Grafana 12.3 does not round. No option gives the line other decimals than the number.
     p = {"id": id, "title": title, "type": "stat", "datasource": DS, "gridPos": {"x": x, "y": y, "w": w, "h": h},
          "description": desc, "targets": [target],
          "options": {"reduceOptions": {"values": False, "calcs": ["sum"] if line else ["lastNotNull"], "fields": f"/^{line or field}$/"},
@@ -150,7 +151,7 @@ def overview():
              steps=[{"color": "text", "value": None}, {"color": "orange", "value": 0.01}, {"color": "red", "value": 0.05}], decimals=1),
         stat(4, "p95 run time", 12, 0, 4, 5, S, "Duration p95", "ms", "95% of the runs took this long or less (the end of the last span minus the start of the first)."),
         stat(5, "Tokens", 16, 0, 4, 5, S, "Tokens", "sishort", "Input and output tokens of the runs. The line: tokens per bar."),
-        stat(6, "Cost", 20, 0, 4, 5, S, "Cost", "currencyUSD", "The cost of the runs. The line: cost per bar."),
+        stat(6, "Cost", 20, 0, 4, 5, S, "Cost", "currencyUSD", "The cost of the runs. The line: cost per bar.", decimals=2),
         timeseries(7, "Cost by model", 0, 5, 10, 9,
                    [q("A", queryType="metrics", metric="cost", kind="model_generation", splitBy="model", **SPAN)],
                    "The cost of the model calls (spans of the kind model_generation), one series per model, in buckets of at least 5 minutes. The legend gives the sum of the range.",
@@ -181,7 +182,7 @@ def overview():
 def cost():
     panels = [
         stat(1, "Spend in range", 0, 0, 6, 5, q("A", queryType="stats", **RUN), "Cost", "currencyUSD",
-             "The cost of the runs that started in the time range. The line: cost per bar.", size=56),
+             "The cost of the runs that started in the time range. The line: cost per bar.", decimals=2, size=56),
         {**stat(2, "Unit cost, vs yesterday", 0, 5, 6, 4, q("A", queryType="stats", compareTo="1d", **RUN),
                 "(Cost per trace|Cost per 1k tokens|Cost change)", "currencyUSD",
                 "Cost per run (the average), cost per 1000 tokens (input and output), and the change of the cost against the same hours of the day before.",

@@ -534,10 +534,10 @@ def judge(panel, ref, frames, frm, to):
         names = ["Traces", "Failed traces", "Error rate", "Duration p95", "Tokens", "Cost", "Cost per trace", "Cost per 1k tokens", "Traces per minute"]
         got = {n: one(n) for n in names}
         ok = all(same(got[n], want[n]) for n in names)
-        if title.startswith("Per run"):
+        if title.startswith("Unit cost"):
             # No traces a day before the sent ones in this store: the earlier range cost nothing, so no change.
             ok = ok and same(one("Cost of the earlier range"), 0) and one("Cost change") is None
-        # A tile with a line shows the sum of a field of bars (lit tiles, D-NEW): each such field adds up to the sent
+        # A tile with a line shows the sum of a field of bars (D502): each such field adds up to the sent
         # number, and the server of this checkout gives them per bar (more than one value: a line).
         bars = {}
         for fr in frames[1:]:
