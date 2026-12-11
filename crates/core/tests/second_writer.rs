@@ -211,13 +211,15 @@ fn two_writers_on_one_folder() -> Result<()> {
         let d = dir("disk-error");
         // the smallest memory Tantivy takes for an indexing thread: 15 MB
         let (live, traces) = with_a_merge_at_its_end(&d, Options { writer_heap_bytes: 15_000_000, indexing_threads: 1, ..opts() })?;
-        let _let_go = LetGo(Some(d.clone()));
-        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555))?;
-        if std::fs::write(d.join("probe"), b"").is_ok() {
+        // The folder that the store writes its segments into: the store folder, or its generation.
+        let ro = testing::live(&d);
+        let _let_go = LetGo(Some(ro.clone()));
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555))?;
+        if std::fs::write(ro.join("probe"), b"").is_ok() {
             // root: the folder can still be written, so this case cannot make the disk error. Only this case is
             // left out, and the line below is not hidden.
-            std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755))?;
-            let _ = std::fs::remove_file(d.join("probe"));
+            std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755))?;
+            let _ = std::fs::remove_file(ro.join("probe"));
             testing::HOLD_RELEASE.store(true, Relaxed);
             live.close()?;
             say("two_writers_on_one_folder: the case disk-error was NOT RUN: this user can write a read-only folder (root). The fence is not tested in this run.");
@@ -234,7 +236,7 @@ fn two_writers_on_one_folder() -> Result<()> {
                     break;
                 }
             }
-            std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755))?;
+            std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755))?;
             assert!(failed, "disk-error: 400 writes of 1 MB went into a folder that cannot be written and none was refused");
             // This case must come to the fence: the close does not wait for the merge here.
             assert!(after_the_old_store("disk-error", &d, live, &traces)?, "disk-error: the close waited for the merge, so the case did not test the fence");
@@ -260,18 +262,21 @@ fn two_writers_on_one_folder() -> Result<()> {
         st.write(one("t1"))?;
         st.close()?;
         std::fs::write(whole.join(internals::UNFINISHED_DOWNLOAD), b"")?;
+        // `open_on` looks for the mark in the span folder it gets (in a run in the generation layout: another one).
+        std::fs::write(magpiedb::testing::live(&whole).join(internals::UNFINISHED_DOWNLOAD), b"")?;
         let folder = |p: &Path| tantivy::directory::MmapDirectory::open(p).unwrap();
-        let on = Store::open_on(folder(&whole), folder(&whole.join("traces"))).err().map(|e| e.to_string()).unwrap_or_default();
+        let on = Store::open_on(folder(&magpiedb::testing::live(&whole)), folder(&magpiedb::testing::live(&whole).join("traces"))).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(on.contains("did not finish"), "unfinished-download: open_on took a folder with a download that did not finish: {on:?}");
         for read_only in [false, true] {
             assert!(Store::open(&whole, Options { read_only, ..opts() }).is_err(), "unfinished-download: a whole folder with the mark opened (read_only {read_only})");
         }
         std::fs::remove_file(whole.join(internals::UNFINISHED_DOWNLOAD))?;
-        let st = Store::open_on(folder(&whole), folder(&whole.join("traces")))?;
+        let _ = std::fs::remove_file(magpiedb::testing::live(&whole).join(internals::UNFINISHED_DOWNLOAD));
+        let st = Store::open_on(folder(&magpiedb::testing::live(&whole)), folder(&magpiedb::testing::live(&whole).join("traces")))?;
         assert_eq!(st.get_trace("t1")?.len(), 1);
         st.close()?;
         std::fs::remove_dir_all(&whole)?;
-        let left: Vec<String> = std::fs::read_dir(&d)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.ends_with(".lock")).collect();
+        let left: Vec<String> = std::fs::read_dir(magpiedb::testing::live(&d))?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.ends_with(".lock")).collect();
         assert_eq!(left, [internals::UNFINISHED_DOWNLOAD], "unfinished-download: the refused opens made files");
         std::fs::remove_file(d.join(internals::UNFINISHED_DOWNLOAD))?;
         Store::open(&d, opts())?.close()?; // with the file gone it is a folder like any other

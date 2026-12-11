@@ -584,7 +584,7 @@ fn the_writer_reads_a_stored_span_only_when_it_must() {
 fn the_traces_index_keeps_small_blocks() {
     let _one = one();
     let settings = |d: &std::path::Path| -> [serde_json::Value; 2] {
-        [d.join("meta.json"), d.join("traces").join("meta.json")].map(|p| serde_json::from_slice::<serde_json::Value>(&std::fs::read(p).unwrap()).unwrap()["index_settings"].clone())
+        [magpiedb::testing::live(&d).join("meta.json"), magpiedb::testing::live(&d).join("traces").join("meta.json")].map(|p| serde_json::from_slice::<serde_json::Value>(&std::fs::read(p).unwrap()).unwrap()["index_settings"].clone())
     };
     let d = dir("blocks");
     let big = Options { compression: Compression::Zstd(9), docstore_block_bytes: 1 << 20, ..manual() };

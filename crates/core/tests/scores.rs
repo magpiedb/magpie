@@ -582,7 +582,7 @@ fn old_scores_stay_valid() -> Result<()> {
     // The commit of another schema version: the store is refused, with the versions in the message. Schema 13 is
     // the one before this build's (schema 14 packs the postings and positions files, D-s2-1): a writer and a
     // read-only open both refuse it. The way up is `export` with the old build and `magpie-server import` with this one.
-    for meta in [d.join("meta.json"), d.join("traces").join("meta.json")] {
+    for meta in [magpiedb::testing::live(&d).join("meta.json"), magpiedb::testing::live(&d).join("traces").join("meta.json")] {
         let text = std::fs::read_to_string(&meta)?;
         assert!(text.contains(r#"\"schema_version\":14"#), "{text}");
         std::fs::write(&meta, text.replace(r#"\"schema_version\":14"#, r#"\"schema_version\":13"#))?;

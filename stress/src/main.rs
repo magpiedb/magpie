@@ -1762,7 +1762,7 @@ fn crash(a: &[String]) -> R<()> {
             }
         }
         // the child starts again where the store is, which is not further than the model (the model may be one step ahead)
-        if fs::read_dir(&dir)?.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum::<u64>() > DISK_LIMIT {
+        if fs::read_dir(magpiedb::internals::live_folder(&dir)?)?.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum::<u64>() > DISK_LIMIT {
             fails.push("stopped early: store over disk limit".into());
             break;
         }
@@ -1813,7 +1813,8 @@ fn commit_seqs(dir: &Path) -> Option<(u64, u64)> {
         let payload: Value = serde_json::from_str(m["payload"].as_str()?).ok()?;
         payload["wal_seq"].as_u64()
     };
-    Some((seq(dir.join("meta.json"))?, seq(dir.join("traces/meta.json"))?))
+    let live = magpiedb::internals::live_folder(dir).ok()?; // the store folder, or its generation
+    Some((seq(live.join("meta.json"))?, seq(live.join("traces/meta.json"))?))
 }
 
 fn child_crash(a: &[String]) -> R<()> {

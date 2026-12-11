@@ -22,6 +22,8 @@
 compile_error!("the feature `pieces-default` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
 #[cfg(all(feature = "test-record-blocks", not(magpiedb_repo)))]
 compile_error!("the feature `test-record-blocks` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
+#[cfg(all(feature = "test-gen-layout", not(magpiedb_repo)))]
+compile_error!("the feature `test-gen-layout` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
 #[cfg(all(feature = "test-pieces-by-hand", not(magpiedb_repo)))]
 compile_error!("the feature `test-pieces-by-hand` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
 
@@ -68,6 +70,7 @@ mod steps;
 mod store;
 mod tokenizer;
 mod trace;
+mod upgrade;
 mod wal;
 
 pub use backup::{backup, backup_keeping, BackupReport, UNFINISHED_BACKUP};
@@ -247,13 +250,23 @@ pub mod internals {
     pub fn open_index(dir: impl AsRef<std::path::Path>) -> crate::Result<tantivy::Index> {
         let dir = dir.as_ref();
         let root = store_folder_of(dir);
-        if let crate::door::Look::Empty = crate::door::look(root, false)? {
+        let crate::door::Look::Store { live } = crate::door::look(root, false)? else {
             return Err(crate::Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", root.display()))));
-        }
+        };
+        // The store folder, or its `traces/`: the same folder of the live files (a generation, after an upgrade).
+        let dir = &if dir == root { live } else { live.join(crate::store::TRACES_DIR) };
         let folder = tantivy::directory::MmapDirectory::open(dir).map_err(tantivy::TantivyError::from)?;
         let index = tantivy::Index::open(crate::packed::Packed::new(folder, &crate::packed::Cache::new(crate::packed::CACHE_BYTES)))?;
         index.tokenizers().register(crate::tokenizer::NAME, crate::tokenizer::field_analyzer());
         Ok(index)
+    }
+
+    /// The folder of the live files of the store in `dir` (door.rs `live`): `dir` itself, or the generation folder
+    /// that its record names after an upgrade in place (docs/DESIGN-UPGRADE.md B3). For tests and tools of this
+    /// repo that look into the files of a store (`meta.json`, `traces/`, `wal/`, `spool/`): join the name onto this,
+    /// never onto the store folder. It reads the record only; a folder with no record gives `dir`.
+    pub fn live_folder(dir: impl AsRef<std::path::Path>) -> crate::Result<std::path::PathBuf> {
+        crate::door::live(dir.as_ref())
     }
 
     /// The store folder of an index folder: the folder above `traces/` when that one has the record of a store, else

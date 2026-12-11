@@ -85,7 +85,7 @@ fn dir(tag: &str) -> std::path::PathBuf {
 /// The store opened again through the counting Directory: every segment is cold.
 fn cold(d: &std::path::Path) -> Result<Store> {
     let open = |p: std::path::PathBuf, count: bool| Counted(MmapDirectory::open(p).expect("a folder of the store"), count);
-    Store::open_on(open(d.to_path_buf(), true), open(d.join("traces"), false))
+    Store::open_on(open(magpiedb::testing::live(&magpiedb::testing::live(&d)), true), open(magpiedb::testing::live(&d).join("traces"), false))
 }
 
 /// One count of `f` on a cold open of `d`: (its result, the reads of `.fast` files, their bytes, the charges).

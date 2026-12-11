@@ -88,7 +88,7 @@ fn one_write_counted(tag: &str, durability: Durability, cut: bool) -> Result<(us
     EXACT.with(|e| e.iter().for_each(|c| c.set(0)));
     store.write(spans)?;
     let seen = (ASKED.get(), LARGEST.get(), EXACT.with(|e| [e[0].get(), e[1].get()]));
-    let files = |sub: &str| std::fs::read_dir(dir.join(sub)).map_or(0, |d| d.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum::<u64>());
+    let files = |sub: &str| std::fs::read_dir(magpiedb::testing::live(&dir).join(sub)).map_or(0, |d| d.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum::<u64>());
     let record = files("wal") + files("spool");
     store.close()?;
     let _ = std::fs::remove_dir_all(&dir);

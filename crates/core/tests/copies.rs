@@ -312,7 +312,7 @@ fn pages_of_one_commit_survive_a_merge() {
         };
         let (first, cursor) = page(None);
         // The merge saves the `meta.json` of the span index with other segments and the same commit payload.
-        let meta = || std::fs::read_to_string(d.join("meta.json")).unwrap();
+        let meta = || std::fs::read_to_string(magpiedb::testing::live(&d).join("meta.json")).unwrap();
         let had = meta();
         drop(release);
         let until = Instant::now() + Duration::from_secs(60);

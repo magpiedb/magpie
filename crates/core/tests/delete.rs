@@ -265,7 +265,7 @@ fn files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut out = Vec::new();
     let mut dirs = vec![root.to_path_buf()];
     while let Some(d) = dirs.pop() {
-        for e in std::fs::read_dir(&d).unwrap().flatten() {
+        for e in std::fs::read_dir(magpiedb::testing::live(&d)).unwrap().flatten() {
             match e.file_type() {
                 Ok(t) if t.is_dir() => dirs.push(e.path()),
                 _ => out.extend(std::fs::read(e.path()).ok().map(|b| (e.path(), b))), // a file a merge just removed is skipped
@@ -349,7 +349,7 @@ fn the_bytes_are_gone_after_a_purge() -> Result<()> {
         // The summary of the trace keeps the start of its input and output (the previews): a second copy of the
         // text, in the traces index. The purge must take it off the disk too.
         if lz4 {
-            let traces = d.join("traces");
+            let traces = magpiedb::testing::live(&d).join("traces");
             assert!(holding(&traces, &text).contains("store") && holding(&traces, &out).contains("store"), "the raw search does not see the previews in the summary");
         }
         assert_eq!((segments_with_term(&d, "input", &text), segments_with_term(&d, "user_id", &uid), segments_with_term(&d, "trace_id", &tid)), (1, 1, 2));
@@ -362,7 +362,7 @@ fn the_bytes_are_gone_after_a_purge() -> Result<()> {
         // No query gives the span, but its bytes are still on disk: this is what the purge is for.
         if lz4 {
             assert!(holding(&d, &text).contains("store"), "the text left the document store without a purge");
-            assert!(holding(&d.join("traces"), &text).contains("store"), "the preview left the traces index without a purge");
+            assert!(holding(&magpiedb::testing::live(&d).join("traces"), &text).contains("store"), "the preview left the traces index without a purge");
         }
         assert!(segments_with_term(&d, "input", &text) == 1 && segments_with_term(&d, "user_id", &uid) == 1, "the words left the dictionaries without a purge");
 
@@ -468,7 +468,7 @@ fn bytes_gone_with_rebuilds(durability: Durability) -> Result<()> {
     for s in [&own, &cut, &old] {
         assert!(holding(&d, s).contains("log"), "{ctx}: {s} is in no file of the log or the spool before the commit");
     }
-    assert_eq!(d.join("spool").exists(), durability == Durability::None, "{ctx}: the spool folder");
+    assert_eq!(magpiedb::testing::live(&d).join("spool").exists(), durability == Durability::None, "{ctx}: the spool folder");
     st.commit()?;
     // The second commit: a new span of the trace, and a new version of v without the secret. The hour of the
     // trace is rebuilt: r is copied into a new document (its old copy is a dead document), the old v is dead too.
@@ -511,7 +511,7 @@ fn bytes_gone_with_rebuilds(durability: Durability) -> Result<()> {
     whole(&st, &ctx)?;
     st.close()?;
     for sub in ["wal", "spool"] {
-        let left: u64 = std::fs::read_dir(d.join(sub)).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
+        let left: u64 = std::fs::read_dir(magpiedb::testing::live(&d).join(sub)).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
         assert_eq!(left, 0, "{ctx}: bytes in {sub}/ after the close");
     }
     std::fs::remove_dir_all(&d)?;
@@ -567,7 +567,7 @@ fn bytes_of_stored_pieces_gone(durability: Durability) -> Result<()> {
     for s in [&own, &cut, &old] {
         assert!(holding(&d, s).contains("log"), "{ctx}: {s} is in no file of the log or the spool before the commit");
     }
-    assert_eq!(d.join("spool").exists(), durability == Durability::None, "{ctx}: the spool folder");
+    assert_eq!(magpiedb::testing::live(&d).join("spool").exists(), durability == Durability::None, "{ctx}: the spool folder");
     st.commit()?;
 
     // 1. What is stored: pieces and end bytes, the secrets in them.
@@ -640,7 +640,7 @@ fn bytes_of_stored_pieces_gone(durability: Durability) -> Result<()> {
     whole(&st, &ctx)?;
     st.close()?;
     for sub in ["wal", "spool"] {
-        let left: u64 = std::fs::read_dir(d.join(sub)).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
+        let left: u64 = std::fs::read_dir(magpiedb::testing::live(&d).join(sub)).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
         assert_eq!(left, 0, "{ctx}: bytes in {sub}/ after the close");
     }
     std::fs::remove_dir_all(&d)?;
@@ -785,7 +785,7 @@ fn bytes_of_pointed_pieces_gone(durability: Durability) -> Result<()> {
     whole(&st, &ctx)?;
     st.close()?;
     for sub in ["wal", "spool"] {
-        let left: u64 = std::fs::read_dir(d.join(sub)).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
+        let left: u64 = std::fs::read_dir(magpiedb::testing::live(&d).join(sub)).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
         assert_eq!(left, 0, "{ctx}: bytes in {sub}/ after the close");
     }
     std::fs::remove_dir_all(&d)?;

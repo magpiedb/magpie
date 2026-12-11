@@ -1,6 +1,6 @@
 //! In the repository only: `Cargo.toml` keeps this file out of the published package (`exclude`), so a build of
 //! the crate from crates.io has no build script and never this cfg. It sets `magpiedb_repo`, without which the
-//! crate refuses its test features `pieces-default`, `test-record-blocks` and `test-pieces-by-hand` (the guard in
+//! crate refuses its test features `pieces-default`, `test-record-blocks`, `test-pieces-by-hand` and `test-gen-layout` (the guard in
 //! `src/lib.rs`; docs/PLAN.md D340). `.github/package-check.sh` proves that the package refuses them.
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");

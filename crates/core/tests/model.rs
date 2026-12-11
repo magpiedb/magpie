@@ -4007,15 +4007,19 @@ fn opts_for(seed: u64) -> Options {
 /// a merge or commit can change meta.json meanwhile, so copy again until meta.json is the same before and after
 /// (then every file it names existed during the whole copy). The copy gets meta.json last.
 fn crash_copy(src: &Path, dst: &Path) {
+    let (store, copy) = (src, dst);
     loop {
-        let _ = std::fs::remove_dir_all(dst);
+        let _ = std::fs::remove_dir_all(copy);
+        // The files of the store are in its live folder (the store folder, or its generation): the copy has the
+        // same layout.
+        let (src, dst) = (&testing::live(store), &testing::copy_layout(store, copy).unwrap());
         std::fs::create_dir_all(dst.join("wal")).unwrap();
         std::fs::create_dir_all(dst.join("traces")).unwrap();
         // both indexes' lists of live segments
-        let metas = || [src.join("meta.json"), src.join("traces/meta.json")].map(|p| std::fs::read(p).unwrap());
+        let metas = || [magpiedb::testing::live(&src).join("meta.json"), magpiedb::testing::live(&src).join("traces/meta.json")].map(|p| std::fs::read(p).unwrap());
         let before = metas();
         for sub in ["", "wal", "traces"] {
-            let Ok(entries) = std::fs::read_dir(src.join(sub)) else { continue };
+            let Ok(entries) = std::fs::read_dir(magpiedb::testing::live(&src).join(sub)) else { continue };
             for e in entries.flatten() {
                 let p = e.path();
                 let name = p.file_name().unwrap().to_string_lossy().to_string();
@@ -4042,7 +4046,7 @@ fn crash_copy(src: &Path, dst: &Path) {
                 std::fs::write(dst.join("meta.json"), spans).unwrap();
                 return;
             }
-            let gone: Vec<&PathBuf> = missing.iter().filter(|f| !src.join(f).exists()).collect();
+            let gone: Vec<&PathBuf> = missing.iter().filter(|f| !magpiedb::testing::live(&src).join(f).exists()).collect();
             assert!(gone.is_empty() || metas() != before, "engine bug: {gone:?} are named by the live meta.json but not on disk");
             CRASH_COPY_RETRIES.fetch_add(1, Ordering::Relaxed);
         }
@@ -4062,7 +4066,7 @@ fn named_terms(meta: &[u8]) -> Vec<String> {
 /// flipped: anywhere, or in the high bytes of the length (a huge length), or in the record number.
 /// Returns false when there is no log record to damage.
 fn tear_log(dir: &Path, r: &mut Rng) -> bool {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("wal")).unwrap().flatten().map(|e| e.path()).collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(testing::live(dir).join("wal")).unwrap().flatten().map(|e| e.path()).collect();
     files.sort();
     let Some(last) = files.into_iter().rev().find(|p| std::fs::metadata(p).is_ok_and(|m| m.len() > 0)) else { return false };
     let mut bytes = std::fs::read(&last).unwrap();
@@ -4206,9 +4210,10 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
 }
 
 fn copy_dir(src: &Path, dst: &Path) {
+    let (src, dst) = (&testing::live(src), &testing::copy_layout(src, dst).unwrap());
     for sub in ["", "wal", "traces"] {
         std::fs::create_dir_all(dst.join(sub)).unwrap();
-        for e in std::fs::read_dir(src.join(sub)).unwrap().flatten() {
+        for e in std::fs::read_dir(magpiedb::testing::live(&src).join(sub)).unwrap().flatten() {
             if e.path().is_file() {
                 std::fs::copy(e.path(), dst.join(sub).join(e.file_name())).unwrap();
             }
@@ -4476,7 +4481,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 // What an uploader gets (docs/S3.md): the current commit point, its files copied in the hook (a
                 // merge may delete them right after), opens on two folders as exactly this commit.
                 let up = TempDir::new("point");
-                let (to, src) = (up.0.clone(), dir.0.clone());
+                let (to, src) = (up.0.clone(), testing::live(&dir.0));
                 let copied = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let once = copied.clone();
                 st.on_commit(move |cp| {
@@ -4485,7 +4490,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                     }
                     for f in cp.files().unwrap() {
                         std::fs::create_dir_all(to.join(&f).parent().unwrap()).unwrap();
-                        std::fs::copy(src.join(&f), to.join(&f)).unwrap();
+                        std::fs::copy(magpiedb::testing::live(&src).join(&f), to.join(&f)).unwrap();
                     }
                     std::fs::write(to.join("traces/meta.json"), &cp.traces_meta).unwrap();
                     std::fs::write(to.join("meta.json"), &cp.spans_meta).unwrap();
@@ -4493,7 +4498,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 .unwrap();
                 assert!(copied.load(Ordering::Relaxed), "{}", ctx(c, "on_commit gave no point at once"));
                 let folder = |p: PathBuf| tantivy::directory::MmapDirectory::open(p).unwrap();
-                let on = Store::open_on(folder(up.0.clone()), folder(up.0.join("traces"))).unwrap();
+                let on = Store::open_on(folder(magpiedb::testing::live(&up.0)), folder(magpiedb::testing::live(&up.0).join("traces"))).unwrap();
                 verify(&ctx(c, "commit point on folders"), &on, &m.vis, &g.tids, &qs);
                 assert!(matches!(on.write(vec![Span::new("x", "y", "tool_call", 0)]), Err(Error::ReadOnly)));
                 on.refresh().unwrap();
@@ -6001,7 +6006,7 @@ fn os_manual() -> Options {
 }
 
 fn log_files(dir: &Path) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = std::fs::read_dir(dir.join("wal")).unwrap().flatten().map(|e| e.path()).collect();
+    let mut v: Vec<PathBuf> = std::fs::read_dir(testing::live(dir).join("wal")).unwrap().flatten().map(|e| e.path()).collect();
     v.sort();
     v
 }

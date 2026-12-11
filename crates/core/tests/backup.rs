@@ -156,8 +156,8 @@ fn a_backup_while_another_thread_writes_holds_one_commit() -> Result<()> {
 fn named_files(copy: &Path) -> Vec<PathBuf> {
     let point = magpiedb::CommitPoint {
         wal_seq: 0,
-        spans_meta: std::fs::read(copy.join("meta.json")).unwrap(),
-        traces_meta: std::fs::read(copy.join("traces/meta.json")).unwrap(),
+        spans_meta: std::fs::read(magpiedb::testing::live(&copy).join("meta.json")).unwrap(),
+        traces_meta: std::fs::read(magpiedb::testing::live(&copy).join("traces/meta.json")).unwrap(),
     };
     point.files().unwrap()
 }
@@ -199,7 +199,7 @@ fn a_merge_that_deletes_the_files_during_the_copy_does_not_change_the_copy() -> 
     hold.release.store(true, Relaxed);
     let report = backup.join().unwrap()?;
     // The race happened: files of the copied commit are gone from the store folder.
-    let gone: Vec<PathBuf> = named_files(&to).into_iter().filter(|f| !live.join(f).exists()).collect();
+    let gone: Vec<PathBuf> = named_files(&to).into_iter().filter(|f| !magpiedb::testing::live(&live).join(f).exists()).collect();
     assert!(!gone.is_empty(), "no file of the copied commit was deleted: the test proves nothing");
     let c = Store::open(&to, Options { read_only: true, ..Default::default() })?;
     assert_eq!(traces(&c)?, all);
@@ -338,7 +338,7 @@ fn all_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut out = vec![];
     let mut todo = vec![root.to_path_buf()];
     while let Some(d) = todo.pop() {
-        for e in std::fs::read_dir(&d).unwrap().flatten() {
+        for e in std::fs::read_dir(magpiedb::testing::live(&d)).unwrap().flatten() {
             if e.file_type().unwrap().is_dir() {
                 todo.push(e.path());
             } else if let Ok(b) = std::fs::read(e.path()) {
@@ -466,7 +466,7 @@ fn what_a_backup_refuses() -> Result<()> {
     std::fs::write(full.join("notes.txt"), "mine")?;
     let e = magpiedb::backup(&live, &full).unwrap_err().to_string();
     assert!(e.contains("is not empty"), "{e}");
-    assert_eq!(std::fs::read_dir(&full)?.count(), 1);
+    assert_eq!(std::fs::read_dir(magpiedb::testing::live(&full))?.count(), 1);
     let e = magpiedb::backup(&live, live.join("copy")).unwrap_err().to_string();
     assert!(e.contains("inside the store folder") && !live.join("copy").exists(), "{e}");
     let e = magpiedb::backup(&live, &live).unwrap_err().to_string();

@@ -1,6 +1,6 @@
 # crates/core: the engine (`magpiedb`)
 
-Read the root `AGENTS.md` first. This file has the facts of the whole engine. For your part, open one more file: the write path, commits, merges, drops, deletes, masking: `docs/agent-storage.md`; queries, lists, sums, scores, the tokenizer: `docs/agent-queries.md`; pieces (ANU-72): `docs/agent-pieces.md`. Commands: `docs/agents/commands.md` in the repo root.
+Read the root `AGENTS.md` first. This file has the facts of the whole engine. For your part, open one more file: the write path, commits, merges, drops, deletes, masking, generations: `docs/agent-storage.md`; queries, lists, sums, scores, the tokenizer: `docs/agent-queries.md`; pieces (ANU-72): `docs/agent-pieces.md`. Commands: `docs/agents/commands.md` in the repo root.
 
 ```
 crates/core/        magpiedb (the Rust crate): the engine (lib). tests/smoke.rs, tests/model.rs; src/mask.rs + tests/mask.rs: masking of private data before the write log (D77); src/cut.rs: the cut of a long text into pieces, the one copy of the rules (D84); tests/pieces.rs: the file format of pieces, schema 10 (D80 to D82), and the cut with every piece own behind a test switch (ANU-72 build step 2, D84 to D88, F58)

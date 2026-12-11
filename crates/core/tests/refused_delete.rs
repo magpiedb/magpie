@@ -75,13 +75,13 @@ fn commit_seqs(d: &Path) -> (u64, u64) {
         let payload: serde_json::Value = serde_json::from_str(m["payload"].as_str().expect("a commit")).unwrap();
         payload["wal_seq"].as_u64().unwrap()
     };
-    (seq(d.join("meta.json")), seq(d.join("traces").join("meta.json")))
+    (seq(magpiedb::testing::live(&d).join("meta.json")), seq(magpiedb::testing::live(&d).join("traces").join("meta.json")))
 }
 
 /// The files of `wal/` with their bytes.
 fn log_files(d: &Path) -> Vec<(String, Vec<u8>)> {
     let mut out: Vec<(String, Vec<u8>)> =
-        std::fs::read_dir(d.join("wal")).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name().to_string_lossy().to_string(), std::fs::read(e.path()).unwrap())).collect();
+        std::fs::read_dir(magpiedb::testing::live(&d).join("wal")).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name().to_string_lossy().to_string(), std::fs::read(e.path()).unwrap())).collect();
     out.sort();
     out
 }

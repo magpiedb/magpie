@@ -186,7 +186,7 @@ const HOUR: i64 = 3_600_000;
 
 /// `next_piece` of the last commit of both indexes of a store: [spans, traces].
 fn next_piece(d: &std::path::Path) -> [u64; 2] {
-    [d.join("meta.json"), d.join("traces").join("meta.json")].map(|meta| {
+    [magpiedb::testing::live(&d).join("meta.json"), magpiedb::testing::live(&d).join("traces").join("meta.json")].map(|meta| {
         let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(meta).unwrap()).unwrap();
         let payload: serde_json::Value = serde_json::from_str(meta["payload"].as_str().expect("a commit of ours")).unwrap();
         payload["next_piece"].as_u64().expect("next_piece is in the payload")
@@ -752,7 +752,7 @@ fn a_batch_with_a_pointer_another_trace_and_an_owner_update() -> Result<()> {
         // `on_commit` gives the point of now at once, then the point of each commit: its files are there when the
         // hook runs (a merge may take them away after).
         let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let (keep, root) = (got.clone(), d.clone());
+        let (keep, root) = (got.clone(), magpiedb::testing::live(&d));
         stores[0].on_commit(move |cp| {
             let files = cp.files().unwrap();
             keep.lock().unwrap().push(!files.is_empty() && files.iter().all(|f| root.join(f).exists()));

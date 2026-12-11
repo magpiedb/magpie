@@ -427,13 +427,14 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let (dir, local) = local("fallback", 0);
         let folders = |mode: u32| {
-            for d in [dir.clone(), dir.join("wal"), dir.join("traces")] {
+            let live = magpiedb::testing::live(&dir); // the folders that the store writes into
+            for d in [live.clone(), live.join("wal"), live.join("traces")] {
                 std::fs::set_permissions(&d, std::fs::Permissions::from_mode(mode)).unwrap();
             }
         };
         fail(&local);
         folders(0o555);
-        if std::fs::write(dir.join("probe"), b"x").is_ok() {
+        if std::fs::write(magpiedb::testing::live(&dir).join("probe"), b"x").is_ok() {
             // A user that no permission stops (root): this test cannot make the open fail.
             folders(0o755);
             let _ = local.close();

@@ -104,7 +104,8 @@ fn new_id() -> String {
 
 /// The write-log number of the last commit of the store in `dir` (from the payload of its `meta.json`).
 fn local_seq(dir: &Path) -> Res<u64> {
-    let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("meta.json"))?)?;
+    // The files of the store: in the store folder, or in its generation after an upgrade in place.
+    let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(magpiedb::internals::live_folder(dir)?.join("meta.json"))?)?;
     let Some(payload) = meta["payload"].as_str() else { return Ok(0) };
     Ok(serde_json::from_str::<serde_json::Value>(payload)?["wal_seq"].as_u64().unwrap_or(0))
 }
@@ -272,7 +273,7 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
     for _ in 0..CLAIM_ROUNDS {
         let note = read_note(dir)?;
         let restoring = dir.join(RESTORING).exists();
-        let has_store = dir.join("meta.json").exists() && !restoring;
+        let has_store = !restoring && magpiedb::internals::live_folder(dir)?.join("meta.json").exists();
         let mine = note.as_ref().filter(|n| n.url == *url);
         let newest = bucket.newest()?;
         // The door on the manifest of THIS round, before its download and its claim: another writer may have made
@@ -726,7 +727,9 @@ impl Prepared {
         let uploaded: Uploaded = Arc::new(Mutex::new(self.last.as_ref().map(|m| m.files.clone().into_iter().collect()).unwrap_or_default()));
         let waiting = Arc::new(Waiting::default());
         let status = Arc::new(Status { url: self.bucket.url.clone(), writer_id: self.id.clone(), epoch: self.epoch, wire: Some(self.bucket.wire().clone()), ..Default::default() });
-        let (dir, known, feed, told) = (self.dir.clone(), uploaded.clone(), Feed(waiting.clone()), status.clone());
+        // The files of a commit are in the live folder of the store: the store folder, or its generation after an
+        // upgrade in place (the bucket has one layout: the names of the files, with no generation).
+        let (dir, known, feed, told) = (magpiedb::internals::live_folder(&self.dir)?, uploaded.clone(), Feed(waiting.clone()), status.clone());
         store.on_commit(move |cp| {
             // Short: open what is new, hand it over. A file that does not open is missing from the list, and the
             // uploader then skips the point (the next point comes with the next commit). The number of the point

@@ -80,7 +80,7 @@ fn copy_dir(from: &Path, to: &Path) {
 
 /// The files of one folder of a store: (name, bytes).
 fn files(d: &Path, sub: &str) -> Vec<(String, Vec<u8>)> {
-    let mut v: Vec<(String, Vec<u8>)> = match std::fs::read_dir(d.join(sub)) {
+    let mut v: Vec<(String, Vec<u8>)> = match std::fs::read_dir(magpiedb::testing::live(&d).join(sub)) {
         Ok(list) => list.flatten().filter(|e| e.path().is_file()).map(|e| (e.file_name().to_string_lossy().to_string(), std::fs::read(e.path()).unwrap())).collect(),
         Err(_) => Vec::new(),
     };
@@ -249,7 +249,7 @@ fn damaged_store(tag: &str, rebuild: bool) -> Result<(PathBuf, String, Vec<u8>, 
     bytes[at] = b'G';
     {
         use std::io::{Seek, Write};
-        let mut f = std::fs::OpenOptions::new().write(true).open(d.join("wal").join(&name))?;
+        let mut f = std::fs::OpenOptions::new().write(true).open(magpiedb::testing::live(&d).join("wal").join(&name))?;
         f.seek(std::io::SeekFrom::Start(at as u64))?;
         f.write_all(b"G")?;
         f.sync_all()?;
@@ -258,7 +258,7 @@ fn damaged_store(tag: &str, rebuild: bool) -> Result<(PathBuf, String, Vec<u8>, 
     let e = err(st.commit());
     assert!(e.contains("the write log is damaged") && e.contains(&name) && e.contains("record 2") && e.contains("is marked"), "the commit: {e}");
     // The mark is there, and flushed (the file and its folder), when the first caller knows of the failure.
-    let mark = std::fs::read_to_string(d.join("wal/DAMAGED")).map_err(|e| Error::InvalidQuery(format!("the commit failed and there is no mark: {e}")))?;
+    let mark = std::fs::read_to_string(magpiedb::testing::live(&d).join("wal/DAMAGED")).map_err(|e| Error::InvalidQuery(format!("the commit failed and there is no mark: {e}")))?;
     let after = testing::MARK_FLUSHES.each_ref().map(|n| n.load(Relaxed));
     assert!(after[0] > before[0] && after[1] > before[1], "the mark was written and not flushed to the drive: {before:?} {after:?}");
     // It names the file, the record and the byte range of the span, and the changed byte is in the range.
@@ -300,7 +300,7 @@ fn a_bad_checksum_at_read_back_marks_the_store() -> Result<()> {
 fn a_marked_store_opens_after_the_mark_is_removed() -> Result<()> {
     for rebuild in [false, true] {
         let (d, ..) = damaged_store(&format!("mark-removed-{rebuild}"), rebuild)?;
-        std::fs::remove_file(d.join("wal/DAMAGED"))?;
+        std::fs::remove_file(magpiedb::testing::live(&d).join("wal/DAMAGED"))?;
         let st = if rebuild { open_rebuilding(&d, opts(Durability::Disk))? } else { open(&d, opts(Durability::Disk), true)? };
         assert_eq!((st.span_count(), st.get_trace("c")?.len(), st.get_trace("a")?.len(), st.get_trace("b")?.len()), (1, 1, 0, 0));
         st.write(vec![sp("d", "s", 4, "after")])?;
@@ -336,7 +336,7 @@ fn a_transient_read_failure_replays() -> Result<()> {
             assert!(err(st.write(vec![sp("c", "s", 4, "four")])).contains("failed earlier"), "the store takes a write after a read-back that failed");
         }
         drop(st);
-        assert!(!d.join("wal/DAMAGED").exists(), "{fail}: a read call that failed left the mark");
+        assert!(!magpiedb::testing::live(&d).join("wal/DAMAGED").exists(), "{fail}: a read call that failed left the mark");
         let st = open(&d, opts(Durability::Os), true)?;
         assert_eq!([st.get_trace("a")?.len(), st.get_trace("b")?.len(), st.get_trace("c")?.len()], [1, 2, if fail == 1 { 1 } else { 0 }], "{fail}: an answered write is gone after the reopen");
         st.close()?;
@@ -360,7 +360,7 @@ fn a_transient_read_failure_replays() -> Result<()> {
             assert!(err(st.write(vec![sp("c", "s", 4, "four")])).contains("failed earlier"), "the store takes a write after a rebuild that failed");
         }
         drop(st);
-        assert!(!d.join("wal/DAMAGED").exists(), "{fail}: a read call that failed in a rebuild left the mark");
+        assert!(!magpiedb::testing::live(&d).join("wal/DAMAGED").exists(), "{fail}: a read call that failed in a rebuild left the mark");
         let st = open(&d, opts(Durability::Os), true)?;
         assert_eq!([st.get_trace("a")?.len(), st.get_trace("b")?.len()], [1, 2], "{fail}: an answered write is gone after the reopen");
         st.close()?;
@@ -612,7 +612,7 @@ fn damaged_bytes_in_the_spool_leave_no_mark() -> Result<()> {
     let at = bytes.windows(11).position(|w| w == b"SPOOLEDTEXT").expect("the text is in the spool");
     {
         use std::io::{Seek, Write};
-        let mut f = std::fs::OpenOptions::new().write(true).open(d.join("spool").join(&name))?;
+        let mut f = std::fs::OpenOptions::new().write(true).open(magpiedb::testing::live(&d).join("spool").join(&name))?;
         f.seek(std::io::SeekFrom::Start(at as u64))?;
         f.write_all(b"T")?;
     }
@@ -620,7 +620,7 @@ fn damaged_bytes_in_the_spool_leave_no_mark() -> Result<()> {
     assert!(e.contains("read back from the spool is damaged") && e.contains(&name), "{e}");
     assert!(err(st.write(vec![sp("x", "s", 9, "late")])).contains("failed earlier"));
     drop(st);
-    assert!(!d.join("wal/DAMAGED").exists(), "damaged bytes in the spool left the mark of the write log");
+    assert!(!magpiedb::testing::live(&d).join("wal/DAMAGED").exists(), "damaged bytes in the spool left the mark of the write log");
     let st = open(&d, opts(Durability::None), true)?;
     assert_eq!((st.span_count(), st.get_trace("c")?.len()), (1, 1));
     st.close()?;
@@ -846,7 +846,7 @@ fn change_a_letter(d: &Path, sub: &str, mark: &[u8]) -> Result<(String, Vec<u8>)
     use std::io::{Seek, Write};
     let (name, bytes) = files(d, sub).into_iter().find(|f| !f.1.is_empty()).expect("a file with records");
     let at = bytes.windows(mark.len()).position(|w| w == mark).expect("the text is in the file");
-    let mut f = std::fs::OpenOptions::new().write(true).open(d.join(sub).join(&name))?;
+    let mut f = std::fs::OpenOptions::new().write(true).open(magpiedb::testing::live(&d).join(sub).join(&name))?;
     f.seek(std::io::SeekFrom::Start(at as u64))?;
     f.write_all(b"G")?;
     f.sync_all()?;
@@ -871,7 +871,7 @@ fn wrong_bytes_in_one_try_leave_the_mark() -> Result<()> {
         let (file, bytes) = change_a_letter(&d, "wal", b"FIRSTWRITE")?;
         let before = testing::MARK_FLUSHES.each_ref().map(|n| n.load(Relaxed));
         let e = err(testing::read_back(&st));
-        let marked = d.join("wal/DAMAGED").exists();
+        let marked = magpiedb::testing::live(&d).join("wal/DAMAGED").exists();
         drop(st);
         let after = testing::MARK_FLUSHES.each_ref().map(|n| n.load(Relaxed));
         let reopened = Store::open(&d, Options { pieces: true, ..opts(Durability::Disk) }).map(|st| (st.get_trace("a").unwrap().len(), st.get_trace("b").unwrap().len()));
@@ -919,7 +919,7 @@ fn twins_in_one_batch_keep_their_own_references() -> Result<()> {
 fn all_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let (mut out, mut dirs) = (Vec::new(), vec![root.to_path_buf()]);
     while let Some(d) = dirs.pop() {
-        for e in std::fs::read_dir(&d).unwrap().flatten() {
+        for e in std::fs::read_dir(magpiedb::testing::live(&d)).unwrap().flatten() {
             match e.file_type() {
                 Ok(t) if t.is_dir() => dirs.push(e.path()),
                 _ => out.extend(std::fs::read(e.path()).ok().map(|b| (e.path(), b))), // a file that a merge just removed is skipped
@@ -970,7 +970,7 @@ fn a_spool_that_cannot_be_emptied_stops_the_open() -> Result<()> {
     testing::FAIL_APPEND.set(true);
     assert!(st.write(vec![sp("x", "refused", 3, "refused")]).is_err());
     drop(st);
-    let spool = d.join("spool");
+    let spool = magpiedb::testing::live(&d).join("spool");
     let left: Vec<String> = files(&d, "spool").into_iter().filter(|f| holds(&f.1, SECRET)).map(|f| f.0).collect();
     assert_eq!(left.len(), 1, "the test has no file in the spool with the text of the user");
     let _writable = Writable(spool.clone());
@@ -1184,7 +1184,7 @@ fn a_record_of_an_older_build_with_a_deeper_value_still_replays() -> Result<()> 
         let log = [log_record(1, &batch(false, &[&old, &plain])), log_record(2, &batch(true, &[&old]))].concat();
         let empty: Vec<String> = files(&d, "wal").into_iter().filter(|f| f.1.is_empty()).map(|f| f.0).collect();
         assert_eq!(empty, ["00000000000000000001.log"], "the store left another log file than the test thinks");
-        std::fs::write(d.join("wal").join(&empty[0]), log)?;
+        std::fs::write(magpiedb::testing::live(&d).join("wal").join(&empty[0]), log)?;
         testing::READ_BACK.set(cut);
         let st = match Store::open(&d, Options { pieces: cut, ..opts(Durability::Os) }) {
             Ok(st) if read => st,
@@ -1275,7 +1275,7 @@ fn wrong_bytes_then_a_good_read_give_the_span() -> Result<()> {
         let back = testing::read_back(&st)?;
         assert!(back == [sp("a", "s", 1, "one"), sp("b", "s", 2, "two"), sp("b", "t", 3, "three")], "{sub}: the spans read back are not the spans written");
         assert_eq!(testing::read_back_counts(&st)[5], 1, "{sub}: one read was tried a second time");
-        assert!(!d.join("wal/DAMAGED").exists(), "{sub}: a read that was good at the second try left the mark");
+        assert!(!magpiedb::testing::live(&d).join("wal/DAMAGED").exists(), "{sub}: a read that was good at the second try left the mark");
         st.write(vec![sp("c", "s", 4, "four")])?;
         st.commit()?;
         assert_eq!(st.span_count(), 4);

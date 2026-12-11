@@ -1,12 +1,13 @@
 #!/bin/sh
 # A release must never be built with a test feature of magpiedb (crates/core/Cargo.toml): `pieces-default` (with it
 # `Options::default().pieces` is true and every store cuts its long texts), `test-record-blocks` (with it
-# MAGPIE_TESTING_RECORD_BLOCK sets the size of the blocks of a log record) or `test-pieces-by-hand` (with it a test
-# can write span documents with pointers by hand, `testing::BY_HAND`). A library built with one has a mark in its
+# MAGPIE_TESTING_RECORD_BLOCK sets the size of the blocks of a log record), `test-pieces-by-hand` (with it a test
+# can write span documents with pointers by hand, `testing::BY_HAND`) or `test-gen-layout` (with it
+# MAGPIE_TESTING_GEN_LAYOUT=1 makes every new store in the generation layout, with an old store beside it). A library built with one has a mark in its
 # file (`testing::TEST_FEATURE_MARK`, `testing::RECORD_BLOCK_MARK`, `testing::BY_HAND_MARK`,
-# crates/core/src/store.rs). This script refuses such a file. (The tests of magpiedb itself turn
+# `testing::GEN_LAYOUT_MARK`, crates/core/src/store.rs). This script refuses such a file. (The tests of magpiedb itself turn
 # `test-pieces-by-hand` on with a dev-dependency of the crate on itself: that is not a release, and `--manifests`
-# allows it.) The published crate itself refuses the three features (D340: `compile_error!` without the cfg of
+# allows it.) The published crate itself refuses the four features (D340: `compile_error!` without the cfg of
 # `crates/core/build.rs`, which is not in the package); `.github/package-check.sh` proves that.
 #
 #   .github/release-check.sh <file> ...     each file is a built library (.node, .so, .dylib, .dll) or a wheel (.whl).
@@ -16,7 +17,7 @@
 #                                           default feature of the crate. Exit 1 if one does. Can stand before files.
 #   .github/release-check.sh --self-test    the proof that the check works (the CI job
 #                                           `a_release_refuses_the_test_feature`): builds the Node binding without the
-#                                           features (must pass) and with each (must be refused). Three release builds.
+#                                           features (must pass) and with each (must be refused). Five release builds.
 set -eu
 MARK='magpiedb-built-with-test-feature:'
 cd_root() { cd "$(dirname "$0")/.."; }
@@ -24,7 +25,7 @@ cd_root() { cd "$(dirname "$0")/.."; }
 manifests() {
   (cd_root && cargo metadata --no-deps --format-version 1) | python3 -c '
 import json, sys
-TEST = ["pieces-default", "test-record-blocks", "test-pieces-by-hand"]  # the test features of magpiedb
+TEST = ["pieces-default", "test-record-blocks", "test-pieces-by-hand", "test-gen-layout"]  # the test features of magpiedb
 bad = []
 for p in json.load(sys.stdin)["packages"]:
     if p["name"] == "magpiedb":
@@ -72,14 +73,14 @@ case "${1:-}" in
     lib() { ls "$1"/release/libmagpie_node.so "$1"/release/libmagpie_node.dylib "$1"/release/magpie_node.dll 2>/dev/null | head -1; }
     cargo build --release -p magpie-node
     "$me" --manifests "$(lib target)"
-    for feature in pieces-default test-record-blocks test-pieces-by-hand; do
+    for feature in pieces-default test-record-blocks test-pieces-by-hand test-gen-layout; do
       cargo build --release -p magpie-node --features magpiedb/$feature --target-dir target/test-feature-$feature
       if "$me" "$(lib target/test-feature-$feature)"; then
         echo "release-check: SELF-TEST FAILED: a library built with $feature was not refused"
         exit 1
       fi
     done
-    echo "release-check: self-test passed: a library built with pieces-default, test-record-blocks or test-pieces-by-hand is refused, one built without them is not"
+    echo "release-check: self-test passed: a library built with pieces-default, test-record-blocks, test-pieces-by-hand or test-gen-layout is refused, one built without them is not"
     ;;
   --manifests)
     shift

@@ -199,8 +199,8 @@ fn unpack(b: &[u8]) -> std::result::Result<(Vec<u8>, usize, usize), String> {
 /// The `.idx` and `.pos` files of both indexes of a store folder.
 fn packed_files(d: &Path) -> Vec<PathBuf> {
     let mut out = vec![];
-    for sub in [d.to_path_buf(), d.join("traces")] {
-        for e in std::fs::read_dir(&sub).unwrap() {
+    for sub in [magpiedb::testing::live(&magpiedb::testing::live(&d)), magpiedb::testing::live(&d).join("traces")] {
+        for e in std::fs::read_dir(magpiedb::testing::live(&sub)).unwrap() {
             let p = e.unwrap().path();
             if p.extension().is_some_and(|x| x == "idx" || x == "pos") {
                 out.push(p);
@@ -253,13 +253,13 @@ fn every_postings_file_is_packed_and_reads_back() -> Result<()> {
     assert_eq!(answers(&ro, SPANS)?, want(SPANS), "a read-only open");
     drop(ro);
     let folder = |p: PathBuf| MmapDirectory::open(p).unwrap();
-    let on = Store::open_on(folder(d.clone()), folder(d.join("traces")))?;
+    let on = Store::open_on(folder(magpiedb::testing::live(&d)), folder(magpiedb::testing::live(&d).join("traces")))?;
     assert_eq!(answers(&on, SPANS)?, want(SPANS), "open_on");
     // `disk_bytes` of `open_on` counts the files of its commit by their length on disk: at most the bytes of every
     // segment file and both `meta.json` in the folders (a packed file counted by its logical length is more).
-    let on_disk: u64 = [d.clone(), d.join("traces")]
+    let on_disk: u64 = [magpiedb::testing::live(&magpiedb::testing::live(&d)), magpiedb::testing::live(&d).join("traces")]
         .iter()
-        .flat_map(|sub| std::fs::read_dir(sub).unwrap().map(|e| e.unwrap()))
+        .flat_map(|sub| std::fs::read_dir(magpiedb::testing::live(&sub)).unwrap().map(|e| e.unwrap()))
         .filter(|e| e.file_type().unwrap().is_file())
         .filter(|e| {
             let name = e.file_name().to_string_lossy().to_string();
@@ -344,7 +344,7 @@ fn damage_is_an_error_never_another_answer() -> Result<()> {
     fill(&st)?;
     st.close()?;
     let good = files(&d);
-    let target = packed_files(&d).into_iter().filter(|p| p.extension().unwrap() == "idx" && !p.starts_with(d.join("traces"))).max_by_key(|p| std::fs::metadata(p).unwrap().len()).unwrap();
+    let target = packed_files(&d).into_iter().filter(|p| p.extension().unwrap() == "idx" && !p.starts_with(magpiedb::testing::live(&d).join("traces"))).max_by_key(|p| std::fs::metadata(p).unwrap().len()).unwrap();
     let len = std::fs::metadata(&target).unwrap().len() as usize;
     let truth = want(SPANS);
     let mut seen = 0;
@@ -438,7 +438,7 @@ fn a_store_of_schema_13_is_refused_and_not_changed() -> Result<()> {
         assert_ne!(s, t, "{}: no 14 in it", p.display());
         std::fs::write(p, t).unwrap();
     };
-    for p in [d.join("store.json"), d.join("meta.json"), d.join("traces").join("meta.json")] {
+    for p in [d.join("store.json"), magpiedb::testing::live(&d).join("meta.json"), magpiedb::testing::live(&d).join("traces").join("meta.json")] {
         to13(&p);
     }
     let before = files(&d);
@@ -447,7 +447,7 @@ fn a_store_of_schema_13_is_refused_and_not_changed() -> Result<()> {
     let ways: [(&str, Box<dyn Fn() -> Result<()>>); 5] = [
         ("a writer", Box::new(|| Store::open(&d, opts()).map(drop))),
         ("a read-only open", Box::new(|| Store::open(&d, Options { read_only: true, ..opts() }).map(drop))),
-        ("open_on", Box::new(|| Store::open_on(folder(d.clone()), folder(d.join("traces"))).map(drop))),
+        ("open_on", Box::new(|| Store::open_on(folder(magpiedb::testing::live(&d)), folder(magpiedb::testing::live(&d).join("traces"))).map(drop))),
         ("open_index of the store folder", Box::new(|| magpiedb::internals::open_index(&d).map(drop))),
         ("open_index of traces/", Box::new(|| magpiedb::internals::open_index(d.join("traces")).map(drop))),
     ];
@@ -472,11 +472,11 @@ fn a_file_left_one_byte_longer_by_a_crash_is_never_read_and_goes() -> Result<()>
     st.commit()?;
     st.close()?;
     let mut stray = vec![];
-    for e in std::fs::read_dir(&d)? {
+    for e in std::fs::read_dir(magpiedb::testing::live(&d))? {
         let p = e?.path();
         let ext = p.extension().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
         if ["idx", "pos", "term", "fast", "store", "fieldnorm"].contains(&ext.as_str()) && !stray.iter().any(|s: &PathBuf| s.extension() == p.extension()) {
-            let to = d.join(format!("{}.{ext}", "f".repeat(32)));
+            let to = magpiedb::testing::live(&d).join(format!("{}.{ext}", "f".repeat(32)));
             let mut b = std::fs::read(&p)?;
             b.push(0);
             std::fs::write(&to, b)?;

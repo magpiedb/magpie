@@ -68,13 +68,13 @@ fn later_store(d: &Path) -> u64 {
     let st = Store::open(d, Options { commit_interval: None, ..Options::default() }).unwrap();
     st.write(vec![Span::new("t", "r", "agent_run", 1)]).unwrap();
     st.close().unwrap();
-    let m: Value = serde_json::from_slice(&std::fs::read(d.join("meta.json")).unwrap()).unwrap();
+    let m: Value = serde_json::from_slice(&std::fs::read(magpiedb::testing::live(&d).join("meta.json")).unwrap()).unwrap();
     let r = serde_json::from_str::<Value>(m["payload"].as_str().unwrap()).unwrap()["schema_version"].as_u64().unwrap();
     std::fs::write(d.join("store.json"), format!(r#"{{"format":"magpie-store","compat":{}}}"#, r + 1)).unwrap();
-    set_payload(&d.join("meta.json"), r + 1);
-    set_payload(&d.join("traces").join("meta.json"), r + 1);
-    std::fs::create_dir_all(d.join("spool")).unwrap();
-    std::fs::write(d.join("spool").join("00000000000000000099.log"), b"spans of the run before").unwrap();
+    set_payload(&magpiedb::testing::live(&d).join("meta.json"), r + 1);
+    set_payload(&magpiedb::testing::live(&d).join("traces").join("meta.json"), r + 1);
+    std::fs::create_dir_all(magpiedb::testing::live(&d).join("spool")).unwrap();
+    std::fs::write(magpiedb::testing::live(&d).join("spool").join("00000000000000000099.log"), b"spans of the run before").unwrap();
     r
 }
 

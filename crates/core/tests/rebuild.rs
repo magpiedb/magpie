@@ -129,7 +129,7 @@ fn same_reads(when: &str, got: &[(String, String)], want: &[(String, String)]) {
 
 /// `text_bytes` and `spans` of the last commit of both indexes of a store (the merge limit comes from them, D42).
 fn sizes(d: &Path) -> [(u64, u64); 2] {
-    [d.join("meta.json"), d.join("traces").join("meta.json")].map(|meta| {
+    [magpiedb::testing::live(&d).join("meta.json"), magpiedb::testing::live(&d).join("traces").join("meta.json")].map(|meta| {
         let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(meta).unwrap()).unwrap();
         let payload: serde_json::Value = serde_json::from_str(meta["payload"].as_str().expect("a commit of ours")).unwrap();
         (payload["text_bytes"].as_u64().expect("text_bytes is in the payload"), payload["spans"].as_u64().expect("spans is in the payload"))

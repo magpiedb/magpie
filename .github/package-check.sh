@@ -1,10 +1,10 @@
 #!/bin/sh
 # The published crate `magpiedb` must refuse its test features (`pieces-default`, `test-record-blocks`,
-# `test-pieces-by-hand`; docs/PLAN.md D309). This script builds against the package that
+# `test-pieces-by-hand`, `test-gen-layout`; docs/PLAN.md D309). This script builds against the package that
 # `cargo publish` would upload, as a user of crates.io would: it makes the package (`cargo package -p magpiedb`),
 # unpacks it in a new folder, and builds a small program that depends on it.
 #   - With no feature, the program must build, run, and see no test switch (`testing::PIECES_DEFAULT`,
-#     `testing::RECORD_BLOCK_SWITCH`, `testing::BY_HAND_SWITCH`, `Options::default().pieces`).
+#     `testing::RECORD_BLOCK_SWITCH`, `testing::BY_HAND_SWITCH`, `testing::GEN_LAYOUT_SWITCH`, `Options::default().pieces`).
 #   - With each test feature in the dependency line (`magpiedb = { version = "...", features = ["<feature>"] }`),
 #     the build must fail at the guard of `crates/core/src/lib.rs`, and at nothing else.
 # Exit 1 when one of them does not hold; exit 2 when the package cannot be made.
@@ -14,7 +14,7 @@
 #                                another one), so a second run builds the crate only.
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
-TEST="pieces-default test-record-blocks test-pieces-by-hand"
+TEST="pieces-default test-record-blocks test-pieces-by-hand test-gen-layout"
 GUARD="is for the tests of the magpie repository only"
 work="$(mktemp -d "${TMPDIR:-/tmp}/magpiedb-package-check.XXXXXX")"
 trap 'rm -rf "$work"' EXIT INT TERM HUP
@@ -46,6 +46,7 @@ fn main() {
         ("testing::PIECES_DEFAULT", magpiedb::testing::PIECES_DEFAULT),
         ("testing::RECORD_BLOCK_SWITCH", magpiedb::testing::RECORD_BLOCK_SWITCH),
         ("testing::BY_HAND_SWITCH", magpiedb::testing::BY_HAND_SWITCH),
+        ("testing::GEN_LAYOUT_SWITCH", magpiedb::testing::GEN_LAYOUT_SWITCH),
         ("Options::default().pieces", magpiedb::Options::default().pieces),
     ];
     let on: Vec<&str> = switches.iter().filter(|s| s.1).map(|s| s.0).collect();

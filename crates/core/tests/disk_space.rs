@@ -46,7 +46,7 @@ fn full(r: &Result<usize>) -> bool {
 
 /// The bytes of every file of `wal/`.
 fn log(d: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
-    files(&d.join("wal")).into_iter().collect()
+    files(&magpiedb::testing::live(&d).join("wal")).into_iter().collect()
 }
 
 /// Under the reserve a store refuses NEW DATA and nothing else. `write`, `upsert` and `write_scores` give the
@@ -211,7 +211,7 @@ fn under_the_reserve_no_merge_starts() -> Result<()> {
 /// The number of segments that the last commit of an index names (its `meta.json`). A merge that has ended is
 /// there at once. `Store::segments` shows it only after the next commit of the store.
 fn committed_segments(index: &Path) -> usize {
-    let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(index.join("meta.json")).unwrap()).unwrap();
+    let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(magpiedb::testing::live(&index).join("meta.json")).unwrap()).unwrap();
     meta["segments"].as_array().unwrap().len()
 }
 
@@ -241,7 +241,7 @@ fn a_finished_merge_must_give_back_its_room() -> Result<()> {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let pending = testing::pending_bytes(&st);
-    println!("after the merge: {} span segments, {} traces segments, pending {pending:?}", committed_segments(&d), committed_segments(&d.join("traces")));
+    println!("after the merge: {} span segments, {} traces segments, pending {pending:?}", committed_segments(&d), committed_segments(&magpiedb::testing::live(&d).join("traces")));
     assert_eq!(&pending[2..], &[0, 0], "a merge that has ended still holds room: {pending:?}");
     // The reserve and 32 KiB more: room for a small write when nothing waits.
     testing::free_bytes(&st, Some(MIB + (32 << 10)));
@@ -360,9 +360,9 @@ fn an_open_removes_the_files_of_no_commit_before_it_makes_a_file() -> Result<()>
     st.write(vec![sp("a", "s", 4_000_000, "ann", "hello ann"), sp("b", "s", 4_000_001, "bob", "hello bob")])?;
     st.commit()?;
     st.close()?;
-    let folders = [d.clone(), d.join("traces")];
+    let folders = [magpiedb::testing::live(&magpiedb::testing::live(&d)), magpiedb::testing::live(&d).join("traces")];
     // A segment file that no commit names, as a commit that did not end leaves it, in each index.
-    let stray: Vec<PathBuf> = folders.iter().map(|f| f.join(format!("{:032x}.store", 0xfeed_u64))).collect();
+    let stray: Vec<PathBuf> = folders.iter().map(|f| magpiedb::testing::live(&f).join(format!("{:032x}.store", 0xfeed_u64))).collect();
     for s in &stray {
         std::fs::write(s, vec![7u8; 64 << 10])?;
     }
@@ -476,7 +476,7 @@ mod real_disk {
 
         /// A file of `bytes` bytes that are not all the same.
         fn filler(&self, name: &str, bytes: usize) -> PathBuf {
-            let p = self.mnt.join(name);
+            let p = magpiedb::testing::live(&self.mnt).join(name);
             let mut f = std::fs::File::create(&p).unwrap();
             let block: Vec<u8> = (0..65_536u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
             let mut left = bytes;

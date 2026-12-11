@@ -18,7 +18,7 @@ categories = ["database-implementations", "development-tools::debugging"]
 exclude = ["AGENTS.md", "CLAUDE.md", "docs/agent-*.md", "tests/", "/build.rs"]
 
 [features]
-# The three features below are for the tests of this repository only. Cargo cannot leave a feature out of the
+# The four features below are for the tests of this repository only. Cargo cannot leave a feature out of the
 # published package, so the crate refuses each of them unless the cfg `magpiedb_repo` is set (`compile_error!` in
 # `src/lib.rs`), and only `build.rs`, which is not in the package, sets it (D340). A user of crates.io who turns one
 # on gets a compile error, never test behaviour.
@@ -34,6 +34,10 @@ test-record-blocks = []
 # span documents made by hand, with pointers to the pieces of other spans (`testing::BY_HAND`, ANU-72 change 3b-1).
 # The tests of this crate turn it on (the dev-dependency on the crate itself, below).
 test-pieces-by-hand = []
+# For runs of whole test suites only, never in a release (`.github/release-check.sh` refuses a library built with
+# it): with MAGPIE_TESTING_GEN_LAYOUT=1 every new store is made in the generation layout of an upgraded store, with
+# an old store of other content in the store folder (`testing::GEN_LAYOUT`, docs/DESIGN-UPGRADE.md B12, gate L).
+test-gen-layout = []
 
 # `magpiedb_repo` is set by `build.rs` in the repository only (above). Declared here, so that a build of the
 # package, which has no build script, does not warn about it.
@@ -66,8 +70,9 @@ tantivy-fst = "0.5"
 # `$serde_json::private::RawValue` in another way. The store must not: `src/json.rs`, test
 # `json_values_survive_recovery`, the seeds of `model_json`. The library itself never asks for the feature.
 serde_json = { workspace = true, features = ["raw_value"] }
-# The tests of this crate (also the files in `tests/`) are built with the test feature `test-pieces-by-hand`.
-magpiedb = { path = ".", features = ["test-pieces-by-hand"] }
+# The tests of this crate (also the files in `tests/`) are built with the test features `test-pieces-by-hand` and
+# `test-gen-layout` (its switch is off unless a test or MAGPIE_TESTING_GEN_LAYOUT=1 turns it on).
+magpiedb = { path = ".", features = ["test-pieces-by-hand", "test-gen-layout"] }
 # SHA-256 of the fixture stores (`tests/fixtures.rs`, `testdata/stores/SHA256SUMS`). Already in the tree: the server uses it.
 ring = "0.17"
 # The size of a zstd decompression context (`tests/ids.rs` T32, D302 version 2 (c)): Tantivy's sstable makes one in C

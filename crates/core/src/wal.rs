@@ -1687,7 +1687,7 @@ mod tests {
             assert!(len > whole && len < 2 * whole, "the append that failed left {} bytes of a record of {whole}", len - whole);
             // What the failed append left is the first bytes of its record, in order: with small blocks, one whole
             // block or more of them.
-            let file = fs::read(file_for(&dir.join("wal"), 1)).unwrap();
+            let file = fs::read(file_for(&testing::live(&dir).join("wal"), 1)).unwrap();
             let mut second = rec().unwrap().bytes.to_vec();
             second[8..16].copy_from_slice(&2u64.to_le_bytes());
             let left = &file[whole as usize..];
@@ -1803,7 +1803,7 @@ mod tests {
             wal.append(Some(Wal::encode(&OpRef::DeleteTrace("first"), true).unwrap())).unwrap();
             let at = wal.append(Some(rec)).unwrap();
             // The file: the first record, then the header of this one (length, checksum, number) and its bytes.
-            let file = fs::read(file_for(&dir.join("wal"), 1)).unwrap();
+            let file = fs::read(file_for(&testing::live(&dir).join("wal"), 1)).unwrap();
             let start = at.at as usize;
             assert!((at.seq, at.file) == (2, 1) && start > HEADER && file.len() == start + HEADER + whole.len());
             assert_eq!(file[start..start + 4], (whole.len() as u32).to_le_bytes());
@@ -1838,7 +1838,7 @@ mod tests {
         let spans = vec![rich(2)];
         let rec = || Some(Wal::encode(&OpRef::Spans { replace: false, spans: &spans }, true).unwrap());
         let list = |sub: &str| {
-            let mut v: Vec<(String, u64)> = fs::read_dir(dir.join(sub)).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().to_string(), e.metadata().unwrap().len())).collect();
+            let mut v: Vec<(String, u64)> = fs::read_dir(testing::live(&dir).join(sub)).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().to_string(), e.metadata().unwrap().len())).collect();
             v.sort();
             v
         };
@@ -1856,7 +1856,7 @@ mod tests {
         let e = Wal::open(&dir, 0, false, true, false, false, None).err().expect("a marked log opened").to_string();
         assert!(e.contains("DAMAGED") && e.contains("record 1, bytes 2 to 3") && e.contains("remove the file"), "{e}");
         assert_eq!(list("wal"), files, "an open changed a file of a marked log");
-        fs::remove_file(dir.join("wal").join(DAMAGED)).unwrap();
+        fs::remove_file(testing::live(&dir).join("wal").join(DAMAGED)).unwrap();
         assert_eq!(Wal::open(&dir, 0, false, true, false, false, None).unwrap().1.len(), 1);
 
         // The spool.

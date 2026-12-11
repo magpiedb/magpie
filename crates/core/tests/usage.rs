@@ -205,9 +205,10 @@ fn percentiles_of_the_usage_fields() -> Result<()> {
 
 /// The files of an open store as they are now (a crash), without the lock files.
 fn crash_copy(from: &Path, to: &Path) {
+    let to = &magpiedb::testing::copy_layout(from, to).unwrap(); // the copy has the layout of the store
     for sub in ["", "wal", "traces"] {
         std::fs::create_dir_all(to.join(sub)).unwrap();
-        for e in std::fs::read_dir(from.join(sub)).unwrap().flatten() {
+        for e in std::fs::read_dir(magpiedb::testing::live(&from).join(sub)).unwrap().flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             if e.path().is_file() && !name.contains("lock") && !name.ends_with(".tmp") {
                 std::fs::copy(e.path(), to.join(sub).join(name)).unwrap();

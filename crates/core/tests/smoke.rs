@@ -216,14 +216,15 @@ fn write_log_replays_once() -> Result<()> {
     st.write(vec![span("gone", "x", None, "agent_run", 3, "deleted in the log")])?;
     st.delete_trace("gone")?;
     // a "crash": copy the files as they are now (nothing above is committed), without the lock file
-    std::fs::create_dir_all(copy.join("wal"))?;
-    std::fs::create_dir_all(copy.join("traces"))?;
+    magpiedb::testing::copy_layout(&dir, &copy)?; // the copy has the layout of the store
+    std::fs::create_dir_all(magpiedb::testing::live(&copy).join("wal"))?;
+    std::fs::create_dir_all(magpiedb::testing::live(&copy).join("traces"))?;
     for sub in ["", "wal", "traces"] {
-        for e in std::fs::read_dir(dir.join(sub))? {
+        for e in std::fs::read_dir(magpiedb::testing::live(&dir).join(sub))? {
             let p = e?.path();
             if p.is_file() && !p.file_name().unwrap().to_string_lossy().contains("lock") {
                 // A file the open store deletes during the copy (a temporary file) is not part of the "crash".
-                match std::fs::copy(&p, copy.join(sub).join(p.file_name().unwrap())) {
+                match std::fs::copy(&p, magpiedb::testing::live(&copy).join(sub).join(p.file_name().unwrap())) {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     r => {
                         r?;
@@ -269,14 +270,15 @@ fn write_log_keeps_floats_exact() -> Result<()> {
     let mut s = span("t", "a", None, "agent_run", 1, "x");
     s.attributes = Some(serde_json::json!({"temperature": 0.30000000000000004}));
     st.write(vec![s.clone()])?;
-    std::fs::create_dir_all(copy.join("wal"))?;
-    std::fs::create_dir_all(copy.join("traces"))?;
+    magpiedb::testing::copy_layout(&dir, &copy)?; // the copy has the layout of the store
+    std::fs::create_dir_all(magpiedb::testing::live(&copy).join("wal"))?;
+    std::fs::create_dir_all(magpiedb::testing::live(&copy).join("traces"))?;
     for sub in ["", "wal", "traces"] {
-        for e in std::fs::read_dir(dir.join(sub))? {
+        for e in std::fs::read_dir(magpiedb::testing::live(&dir).join(sub))? {
             let p = e?.path();
             if p.is_file() && !p.file_name().unwrap().to_string_lossy().contains("lock") {
                 // A file the open store deletes during the copy (a temporary file) is not part of the "crash".
-                match std::fs::copy(&p, copy.join(sub).join(p.file_name().unwrap())) {
+                match std::fs::copy(&p, magpiedb::testing::live(&copy).join(sub).join(p.file_name().unwrap())) {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     r => {
                         r?;
@@ -459,14 +461,14 @@ fn files_of_an_unfinished_commit_are_removed() -> Result<()> {
     st.close()?;
     let left = ["0123456789abcdef0123456789abcdef.42.del", "0123456789abcdef0123456789abcdef.store", "traces/fedcba9876543210fedcba9876543210.7.del"];
     for f in left {
-        std::fs::write(dir.join(f), b"left by a crash")?;
+        std::fs::write(magpiedb::testing::live(&dir).join(f), b"left by a crash")?;
     }
-    std::fs::write(dir.join("notes.txt"), b"not a segment file")?;
+    std::fs::write(magpiedb::testing::live(&dir).join("notes.txt"), b"not a segment file")?;
     let st = Store::open(&dir, Options { commit_interval: None, ..Default::default() })?;
     for f in left {
-        assert!(!dir.join(f).exists(), "{f} should be gone");
+        assert!(!magpiedb::testing::live(&dir).join(f).exists(), "{f} should be gone");
     }
-    assert!(dir.join("notes.txt").exists());
+    assert!(magpiedb::testing::live(&dir).join("notes.txt").exists());
     assert_eq!(st.count(&words("kept"))?, 1);
     st.write(vec![span("t", "b", None, "agent_run", 2, "more")])?;
     st.commit()?;
@@ -481,7 +483,7 @@ fn files_of_an_unfinished_commit_are_removed() -> Result<()> {
 /// A read-only store on two Tantivy folders, as a store on S3 is opened. It reloads only on `refresh`.
 fn on_folders(d: &std::path::Path) -> Result<Store> {
     let dir = |p: std::path::PathBuf| tantivy::directory::MmapDirectory::open(p).map_err(tantivy::TantivyError::from);
-    Store::open_on(dir(d.to_path_buf())?, dir(d.join("traces"))?)
+    Store::open_on(dir(magpiedb::testing::live(&d))?, dir(magpiedb::testing::live(&d).join("traces"))?)
 }
 
 /// (spans, summed summaries, spans in the saved sums, spans in a scan, tokens in the saved sums, tokens in a scan).
@@ -573,7 +575,7 @@ fn read_only_sees_both_indexes_at_one_commit() -> Result<()> {
 fn copy_files(from: &std::path::Path, to: &std::path::Path, files: impl IntoIterator<Item = std::path::PathBuf>) {
     for f in files {
         std::fs::create_dir_all(to.join(&f).parent().unwrap()).unwrap();
-        std::fs::copy(from.join(&f), to.join(&f)).unwrap_or_else(|e| panic!("{}: {e}; folder has {:?}", f.display(), std::fs::read_dir(from.join(&f).parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>()));
+        std::fs::copy(magpiedb::testing::live(&from).join(&f), to.join(&f)).unwrap_or_else(|e| panic!("{}: {e}; folder has {:?}", f.display(), std::fs::read_dir(magpiedb::testing::live(&from).join(&f).parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect::<Vec<_>>()));
     }
 }
 
@@ -596,7 +598,7 @@ fn upload_points(st: &Store, store_dir: &std::path::Path, up: &std::path::Path) 
 }
 
 fn files_under(d: &std::path::Path, sub: &str) -> Vec<std::path::PathBuf> {
-    std::fs::read_dir(d.join(sub)).unwrap().flatten().filter(|e| e.path().is_file() && e.file_name() != "meta.json").map(|e| std::path::Path::new(sub).join(e.file_name())).collect()
+    std::fs::read_dir(magpiedb::testing::live(&d).join(sub)).unwrap().flatten().filter(|e| e.path().is_file() && e.file_name() != "meta.json").map(|e| std::path::Path::new(sub).join(e.file_name())).collect()
 }
 
 /// The reader's folders are a copy that the test moves one index at a time: the traces index one commit ahead of
@@ -610,8 +612,8 @@ fn read_only_keeps_its_commit_while_the_traces_index_is_ahead() -> Result<()> {
     w.commit()?;
     let first = points.lock().unwrap().last().unwrap().clone();
     copy_files(&first.1, &r_dir, files_under(&first.1, "").into_iter().chain(files_under(&first.1, "traces")));
-    std::fs::copy(first.1.join("traces/meta.json"), r_dir.join("traces/meta.json"))?;
-    std::fs::copy(first.1.join("meta.json"), r_dir.join("meta.json"))?;
+    std::fs::copy(magpiedb::testing::live(&first.1).join("traces/meta.json"), magpiedb::testing::live(&r_dir).join("traces/meta.json"))?;
+    std::fs::copy(magpiedb::testing::live(&first.1).join("meta.json"), magpiedb::testing::live(&r_dir).join("meta.json"))?;
     let r = on_folders(&r_dir)?;
     assert_eq!(counts(&r)?, [2, 2, 2, 2, 0, 0]);
     // commit 2: a replaced span, one more span in trace a, a new trace
@@ -622,7 +624,7 @@ fn read_only_keeps_its_commit_while_the_traces_index_is_ahead() -> Result<()> {
     assert!(second.0 > first.0);
     // the traces index of commit 2 arrives first
     copy_files(&second.1, &r_dir, files_under(&second.1, "traces"));
-    std::fs::copy(second.1.join("traces/meta.json"), r_dir.join("traces/meta.json"))?;
+    std::fs::copy(magpiedb::testing::live(&second.1).join("traces/meta.json"), magpiedb::testing::live(&r_dir).join("traces/meta.json"))?;
     testing::READ_WAIT_MS.store(300, std::sync::atomic::Ordering::Relaxed);
     let res = r.refresh();
     let opened = on_folders(&r_dir).map(|_| ());
@@ -633,7 +635,7 @@ fn read_only_keeps_its_commit_while_the_traces_index_is_ahead() -> Result<()> {
     assert_eq!(counts(&r)?, [2, 2, 2, 2, 0, 0], "the reader moved to a mixed state");
     // then the span index
     copy_files(&second.1, &r_dir, files_under(&second.1, ""));
-    std::fs::copy(second.1.join("meta.json"), r_dir.join("meta.json"))?;
+    std::fs::copy(magpiedb::testing::live(&second.1).join("meta.json"), magpiedb::testing::live(&r_dir).join("meta.json"))?;
     r.refresh()?;
     assert_eq!(counts(&r)?, [4, 4, 4, 4, 0, 0]);
     assert_eq!(r.get_trace("a")?.len(), 3);
@@ -693,7 +695,7 @@ fn commit_points_open_as_their_commit() -> Result<()> {
 /// Bytes of all files under a folder, except Tantivy's lock files.
 fn walk(d: &std::path::Path) -> u64 {
     let mut n = 0;
-    for e in std::fs::read_dir(d).unwrap().flatten() {
+    for e in std::fs::read_dir(magpiedb::testing::live(&d)).unwrap().flatten() {
         let m = e.metadata().unwrap();
         if m.is_dir() {
             n += walk(&e.path());
@@ -996,7 +998,7 @@ fn drop_before_removes_whole_segments_without_a_merge() -> Result<()> {
     assert_eq!((st.span_count(), st.trace_count(), st.count(&words("word"))?), (3 * n, 3 * n, 3 * n));
     assert_eq!(st.count(&Filter { to: Some(3 * HOUR), ..Default::default() })?, 0);
     // The files of the two segments are gone from the folder when the drop returns, not at some later commit.
-    let files = |d: &std::path::Path| -> Vec<String> { std::fs::read_dir(d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect() };
+    let files = |d: &std::path::Path| -> Vec<String> { std::fs::read_dir(magpiedb::testing::live(&d)).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect() };
     let names = files(&d);
     assert!(gone.iter().all(|s| names.iter().all(|n| !n.starts_with(&s.0))), "files of {gone:?} are still there: {names:?}");
     assert!(st.disk_bytes()? < bytes_before);
@@ -1538,7 +1540,7 @@ fn time_series_by_field_tag_and_attribute() -> Result<()> {
 
 /// The bytes of the `.store` files of the span index.
 fn stored_span_bytes(d: &std::path::Path) -> u64 {
-    std::fs::read_dir(d).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().ends_with(".store")).map(|e| e.metadata().unwrap().len()).sum()
+    std::fs::read_dir(magpiedb::testing::live(&d)).unwrap().map(|e| e.unwrap()).filter(|e| e.file_name().to_string_lossy().ends_with(".store")).map(|e| e.metadata().unwrap().len()).sum()
 }
 
 /// `Options::docstore_block_bytes` and `Options::compression` change the size of the stored spans and no answer. A
@@ -1582,7 +1584,7 @@ fn doc_store_settings_change_the_size_and_no_answer() -> Result<()> {
     b.close()?;
     // The new settings are the store's settings now (Tantivy keeps them in meta.json).
     for (d, compression, block) in [(&small, "lz4", 1 << 20), (&big, "zstd(compression_level=9)", 4096)] {
-        let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(d.join("meta.json")).unwrap()).unwrap();
+        let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(magpiedb::testing::live(&d).join("meta.json")).unwrap()).unwrap();
         assert_eq!(meta["index_settings"], serde_json::json!({"docstore_compression": compression, "docstore_blocksize": block}));
     }
     // And a third open with the defaults reads files of all three settings.

@@ -48,7 +48,7 @@ fn small_store(d: &Path, opts: Options) -> Result<()> {
 
 /// The compatibility number of this build: the number in the payload of a commit it made.
 fn number(d: &Path) -> u64 {
-    let m: serde_json::Value = serde_json::from_slice(&std::fs::read(d.join("meta.json")).unwrap()).unwrap();
+    let m: serde_json::Value = serde_json::from_slice(&std::fs::read(magpiedb::testing::live(&d).join("meta.json")).unwrap()).unwrap();
     let p: serde_json::Value = serde_json::from_str(m["payload"].as_str().expect("a commit")).unwrap();
     p["schema_version"].as_u64().unwrap()
 }
@@ -66,6 +66,15 @@ fn record(n: u64) -> String {
     format!(r#"{{"format":"magpie-store","compat":{n}}}"#)
 }
 
+/// The record that this build writes for the store in `d`: of a new store, or, in a run of the suite in the
+/// generation layout (`testing::GEN_LAYOUT`), with its generation.
+fn own_record(d: &Path) -> String {
+    match testing::live(d).file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix("gen-")).filter(|_| testing::live(d) != d) {
+        Some(g) => format!(r#"{{"format":"magpie-store","compat":{},"generation":{}}}"#, number(d), g.parse::<u64>().unwrap()),
+        None => record(number(d)),
+    }
+}
+
 fn folder(p: PathBuf) -> MmapDirectory {
     MmapDirectory::open(p).unwrap()
 }
@@ -78,7 +87,11 @@ fn open(how: &str, d: &Path) -> Option<String> {
     let res = match how {
         "a writer" => Store::open(d, manual()),
         "a read-only open" => Store::open(d, Options { read_only: true, ..manual() }),
-        _ => Store::open_on(folder(d.to_path_buf()), folder(d.join("traces"))),
+        _ => {
+            // The folder of the live files; when the record names a folder that is not there, the store folder.
+            let live = Some(testing::live(d)).filter(|l| l.is_dir()).unwrap_or_else(|| d.to_path_buf());
+            Store::open_on(folder(live.clone()), folder(live.join("traces")))
+        }
     };
     res.err().map(|e| e.to_string())
 }
@@ -96,8 +109,8 @@ fn a_refused_open_changes_nothing() -> Result<()> {
     type Change = Box<dyn Fn(&Path)>;
     let rec = |n: u64| -> Change { Box::new(move |d: &Path| std::fs::write(d.join("store.json"), record(n)).unwrap()) };
     let text = |t: &'static str| -> Change { Box::new(move |d: &Path| std::fs::write(d.join("store.json"), t.replace("R", &r.to_string())).unwrap()) };
-    let spans = |n: u64| -> Change { Box::new(move |d: &Path| set_payload(&d.join("meta.json"), n)) };
-    let traces = |n: u64| -> Change { Box::new(move |d: &Path| set_payload(&d.join("traces").join("meta.json"), n)) };
+    let spans = |n: u64| -> Change { Box::new(move |d: &Path| set_payload(&magpiedb::testing::live(&d).join("meta.json"), n)) };
+    let traces = |n: u64| -> Change { Box::new(move |d: &Path| set_payload(&magpiedb::testing::live(&d).join("traces").join("meta.json"), n)) };
     // (what, the change, a word that the error must hold)
     let cases: Vec<(&str, Vec<Change>, String)> = vec![
         ("the record says a newer number", vec![rec(r + 1)], format!("version {}", r + 1)),
@@ -106,7 +119,13 @@ fn a_refused_open_changes_nothing() -> Result<()> {
         ("the traces payload says a newer number", vec![traces(r + 1)], format!("version {}", r + 1)),
         ("the traces payload says an older number", vec![traces(r - 1)], format!("version {}", r - 1)),
         ("all three say a newer number", vec![rec(r + 1), spans(r + 1), traces(r + 1)], format!("version {}", r + 1)),
-        ("the record has a field that this build does not know", vec![text(r#"{"format":"magpie-store","compat":R,"generation":2}"#)], "generation".into()),
+        ("the record has a field that this build does not know", vec![text(r#"{"format":"magpie-store","compat":R,"later":2}"#)], "later".into()),
+        // Generations (docs/DESIGN-UPGRADE.md B3). The files of the store folder are then the OLD files: no way to
+        // open may read them as the store.
+        ("the record names a generation whose folder is not there", vec![text(r#"{"format":"magpie-store","compat":R,"generation":7}"#)], "gen-0000000007".into()),
+        ("the record names generation 1", vec![text(r#"{"format":"magpie-store","compat":R,"generation":1}"#)], "2 or more".into()),
+        ("the record names generation 0", vec![text(r#"{"format":"magpie-store","compat":R,"generation":0}"#)], "2 or more".into()),
+        ("the record of a newer number names a generation", vec![Box::new(move |d: &Path| std::fs::write(d.join("store.json"), format!(r#"{{"format":"magpie-store","compat":{},"generation":2}}"#, r + 1)).unwrap()), Box::new(|d: &Path| std::fs::create_dir_all(d.join("gen-0000000002")).unwrap())], format!("version {}", r + 1)),
         ("the record has another format", vec![text(r#"{"format":"magpie-other","compat":R}"#)], "magpie-other".into()),
         ("the record is not JSON", vec![text("compat R")], "store.json".into()),
     ];
@@ -117,13 +136,14 @@ fn a_refused_open_changes_nothing() -> Result<()> {
         if !d.join("store.json").exists() {
             std::fs::write(d.join("store.json"), record(r))?; // a store of a build before the record: as this build writes it
         }
+        let live = testing::live(&d); // before the change: a changed record can name a folder that is not there
         for c in change {
             c(&d);
         }
         // The spool of the store that had the folder before (the case the review of schema 12 proved), and a
         // record of the log that no commit holds.
-        std::fs::create_dir_all(d.join("spool"))?;
-        std::fs::write(d.join("spool").join("00000000000000000099.log"), b"spans of the run before")?;
+        std::fs::create_dir_all(live.join("spool"))?;
+        std::fs::write(live.join("spool").join("00000000000000000099.log"), b"spans of the run before")?;
         let before = files(&d);
         for how in WAYS {
             match open(how, &d) {
@@ -184,7 +204,7 @@ fn a_folder_that_is_not_a_store_is_refused() -> Result<()> {
     let e = dir("empty-enough");
     std::fs::create_dir_all(&e)?;
     for f in [".magpie-writer.lock", "s3-writer.lock", ".DS_Store"] {
-        std::fs::write(e.join(f), b"")?;
+        std::fs::write(magpiedb::testing::live(&e).join(f), b"")?;
     }
     std::fs::write(e.join("s3-writer.json"), br#"{"url":"s3://b/p","ids":[],"manifest":null}"#)?;
     match Store::open(&e, manual()) {
@@ -193,7 +213,7 @@ fn a_folder_that_is_not_a_store_is_refused() -> Result<()> {
             st.write(vec![Span::new("t", "r", "k", 1)])?;
             st.close()?;
             match std::fs::read(e.join("store.json")) {
-                Ok(b) if b == record(number(&e)).as_bytes() => {}
+                Ok(b) if b == own_record(&e).as_bytes() => {}
                 other => problems.push(format!("a new store has no record of its number: {other:?}")),
             }
         }
@@ -220,7 +240,7 @@ fn a_new_store_writes_its_record_first() -> Result<()> {
     while !testing::HOLD_WAITING.load(Relaxed) && !t.is_finished() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
-    let seen = (d.join("store.json").exists(), d.join("meta.json").exists(), d.join("traces").join("meta.json").exists());
+    let seen = (d.join("store.json").exists(), magpiedb::testing::live(&d).join("meta.json").exists(), magpiedb::testing::live(&d).join("traces").join("meta.json").exists());
     testing::HOLD_RELEASE.store(true, Relaxed);
     let st = t.join().unwrap()?;
     testing::HOLD_WAITING.store(false, Relaxed);
@@ -230,7 +250,7 @@ fn a_new_store_writes_its_record_first() -> Result<()> {
     st.write(vec![Span::new("t", "r", "k", 1)])?;
     st.commit()?;
     st.close()?;
-    assert_eq!(first, record(number(&d)).as_bytes(), "the record holds the number of the payloads");
+    assert_eq!(first, own_record(&d).as_bytes(), "the record holds the number of the payloads");
     let st = Store::open(&d, manual())?;
     st.write(vec![Span::new("t2", "r", "k", 2)])?;
     st.close()?;
@@ -262,9 +282,9 @@ fn a_log_file_of_another_form_stops_the_open() -> Result<()> {
     for name in ["00000000000000000007.log2", "00000000000000000007.wal", "00000000000000000007.log.tmp"] {
         let d = dir("log-form");
         copy_dir(&base, &d);
-        std::fs::write(d.join("wal").join(name), b"records of a later form")?;
-        std::fs::create_dir_all(d.join("spool"))?;
-        std::fs::write(d.join("spool").join("00000000000000000099.log"), b"spans of the run before")?;
+        std::fs::write(magpiedb::testing::live(&d).join("wal").join(name), b"records of a later form")?;
+        std::fs::create_dir_all(magpiedb::testing::live(&d).join("spool"))?;
+        std::fs::write(magpiedb::testing::live(&d).join("spool").join("00000000000000000099.log"), b"spans of the run before")?;
         let before = files(&d);
         // Not `open_on`: it reads no write log.
         for how in &WAYS[..2] {
@@ -285,7 +305,7 @@ fn a_log_file_of_another_form_stops_the_open() -> Result<()> {
     copy_dir(&base, &d);
     let others = [".DS_Store", "notes.txt", "DAMAGED.old", "0000000000000000007.log2"];
     for name in others {
-        std::fs::write(d.join("wal").join(name), b"x")?;
+        std::fs::write(magpiedb::testing::live(&d).join("wal").join(name), b"x")?;
     }
     match Store::open(&d, manual()) {
         Err(e) => problems.push(format!("other names in wal/ stopped the open: {e}")),
@@ -295,7 +315,7 @@ fn a_log_file_of_another_form_stops_the_open() -> Result<()> {
         }
     }
     for name in others {
-        if !d.join("wal").join(name).exists() {
+        if !magpiedb::testing::live(&d).join("wal").join(name).exists() {
             problems.push(format!("wal/{name} is gone"));
         }
     }
@@ -308,7 +328,7 @@ fn a_log_file_of_another_form_stops_the_open() -> Result<()> {
 /// The record numbers of the write log in a folder (the header of a record: len u32, crc u32, seq u64).
 fn log_records(d: &Path) -> Vec<u64> {
     let mut seqs = Vec::new();
-    for e in std::fs::read_dir(d.join("wal")).unwrap() {
+    for e in std::fs::read_dir(magpiedb::testing::live(&d).join("wal")).unwrap() {
         let p = e.unwrap().path();
         if p.extension().is_none_or(|x| x != "log") {
             continue;
@@ -349,7 +369,7 @@ fn a_delete_that_changed_something_is_committed_when_it_returns() -> Result<()> 
         let copy = dir("delete-committed-copy");
         copy_dir(&d, &copy);
         st.close()?;
-        let (spans, traces) = (wal_seq(&copy.join("meta.json")), wal_seq(&copy.join("traces").join("meta.json")));
+        let (spans, traces) = (wal_seq(&magpiedb::testing::live(&copy).join("meta.json")), wal_seq(&magpiedb::testing::live(&copy).join("traces").join("meta.json")));
         assert_eq!(spans, traces, "{what:?}: both indexes at one commit");
         let records = log_records(&copy);
         assert!(records.iter().all(|s| *s <= spans), "{what:?}: records {records:?} beyond the commit {spans}");
@@ -378,7 +398,7 @@ fn a_delete_that_matched_nothing_leaves_nothing_to_do() -> Result<()> {
     let copy = dir("delete-nothing-copy");
     copy_dir(&d, &copy); // as a stop of the process right now leaves it
     st.close()?;
-    let committed = wal_seq(&copy.join("meta.json"));
+    let committed = wal_seq(&magpiedb::testing::live(&copy).join("meta.json"));
     assert!(log_records(&copy).iter().any(|s| *s > committed), "the record of the delete is not in the tail of the copy");
     let st = Store::open(&copy, opts)?;
     assert_eq!((st.span_count(), st.trace_count(), st.get_scores("t1")?.len()), (2, 2, 1));

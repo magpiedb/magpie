@@ -67,7 +67,7 @@ fn holding(root: &Path, word: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut dirs = vec![root.to_path_buf()];
     while let Some(d) = dirs.pop() {
-        for e in std::fs::read_dir(&d).unwrap().flatten() {
+        for e in std::fs::read_dir(magpiedb::testing::live(&d)).unwrap().flatten() {
             match e.file_type() {
                 Ok(t) if t.is_dir() => dirs.push(e.path()),
                 _ => {
@@ -323,7 +323,7 @@ fn nothing_private_reaches_the_store() -> Result<()> {
     st.close()?;
 
     // (d) After the stop: the log is applied again, with no policy at hand. The store has the masked text.
-    assert!(std::fs::read_dir(stopped.join("wal"))?.flatten().any(|f| f.metadata().is_ok_and(|m| m.len() > 0)), "the copy has a write log with records");
+    assert!(std::fs::read_dir(magpiedb::testing::live(&stopped).join("wal"))?.flatten().any(|f| f.metadata().is_ok_and(|m| m.len() > 0)), "the copy has a write log with records");
     let st = Store::open(&stopped, opts(None))?;
     check_masked(&st, &x, "after a stop before the commit")?;
     st.close()?;
@@ -522,7 +522,7 @@ fn nothing_private_with_rebuilds(x: &Secrets, durability: Durability) -> Result<
     for (i, w) in x.words.iter().enumerate().filter(|(i, _)| in_a_record(*i)) {
         assert!(holding(&c, w).contains("log"), "{}", ctx(&format!("control: the secret in {} is not in the log or the spool before the commit", PLACES[i])));
     }
-    assert_eq!(c.join("spool").exists(), durability == Durability::None, "{}", ctx("control: the spool folder"));
+    assert_eq!(magpiedb::testing::live(&c).join("spool").exists(), durability == Durability::None, "{}", ctx("control: the spool folder"));
     st.close()?;
     std::fs::remove_dir_all(&c)?;
 

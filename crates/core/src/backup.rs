@@ -86,13 +86,15 @@ pub fn backup_keeping(from: impl AsRef<Path>, to: impl AsRef<Path>, min_free_byt
     let mut steps = Steps(0);
     // The door first: a store of another build, a download or a backup that did not finish, a folder with files and
     // no record. It only reads.
-    if let crate::door::Look::Empty = crate::door::look(from, false)? {
+    // `live`: the folder of the files of the store (the store folder, or its generation after an upgrade). The copy
+    // is a store with its files in its own folder, whatever the layout of the source (docs/DESIGN-UPGRADE.md B3).
+    let crate::door::Look::Store { live } = crate::door::look(from, false)? else {
         return Err(Error::Io(io::Error::new(io::ErrorKind::NotFound, format!("no store at {}", from.display()))));
-    }
+    };
     inside(from, to)?;
-    let snap = snapshot(from)?;
+    let snap = snapshot(&live).map_err(|e| named(e, &live, from))?;
     steps.step("snapshot");
-    all_committed(from, snap.point.wal_seq)?;
+    all_committed(from, &live, snap.point.wal_seq)?;
     let bytes = snap.files.iter().map(|h| h.len).sum::<u64>() + (snap.point.spans_meta.len() + snap.point.traces_meta.len()) as u64;
     room(from, to, bytes, min_free_bytes)?;
     let target = Target::claim(to, &mut steps)?;
@@ -116,8 +118,9 @@ pub fn backup_keeping(from: impl AsRef<Path>, to: impl AsRef<Path>, min_free_byt
 /// ANU-114: a backup after a `kill -9` said exit 0 and held 9 of 24 spans). With a writer running they are its
 /// own: it commits them, and the copy is its last commit, as documented. The log is read first: the writer lock is
 /// asked only when it holds such records (a running writer's lock is then refused at once, and is never held).
-fn all_committed(from: &Path, seq: u64) -> Result<()> {
-    match crate::wal::records_after(from, seq)? {
+/// `from`: the store folder (the writer lock). `live`: the folder of its files (the write log).
+fn all_committed(from: &Path, live: &Path, seq: u64) -> Result<()> {
+    match crate::wal::records_after(live, seq)? {
         0 => Ok(()),
         _ if crate::store::writer_runs(from)? => Ok(()),
         n => {
@@ -127,6 +130,14 @@ fn all_committed(from: &Path, seq: u64) -> Result<()> {
                 from.display()
             )))
         }
+    }
+}
+
+/// An error of the snapshot names the store folder, not the folder of its generation.
+fn named(e: Error, live: &Path, from: &Path) -> Error {
+    match e {
+        Error::Io(io) if live != from => Error::Io(io::Error::new(io.kind(), io.to_string().replace(&live.display().to_string(), &from.display().to_string()))),
+        e => e,
     }
 }
 

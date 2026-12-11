@@ -1202,7 +1202,7 @@ fn a_folder_and_its_bucket(env: &Env) -> Res<Value> {
     let d3 = env.dir("folder-3");
     std::fs::create_dir_all(&d3).map_err(|e| e.to_string())?;
     std::fs::write(d3.join("s3-restoring"), b"").map_err(|e| e.to_string())?;
-    std::fs::write(d3.join("meta.json"), b"half").map_err(|e| e.to_string())?;
+    std::fs::write(magpiedb::testing::live(&d3).join("meta.json"), b"half").map_err(|e| e.to_string())?;
     let w3 = Srv::writer(env, "folder-w3", p, &d3, &[&lease[..], &["--s3-take-over"]].concat())?;
     let checked = check(&w3, &state(&ops), usize::MAX, "a folder with a download that did not finish")?;
     w3.stop()?;
@@ -1331,7 +1331,7 @@ fn a_download_needs_the_folder(env: &Env) -> Res<Value> {
     let st = magpiedb::Store::open(&d, opts.clone()).map_err(|e| e.to_string())?;
     st.write(vec![magpiedb::Span::new("plain-trace", "s", "k", 1)]).map_err(|e| e.to_string())?;
     st.commit().map_err(|e| e.to_string())?;
-    let metas = |d: &Path| [std::fs::read(d.join("meta.json")), std::fs::read(d.join("traces").join("meta.json"))].map(|r| r.unwrap_or_default());
+    let metas = |d: &Path| [std::fs::read(magpiedb::testing::live(&d).join("meta.json")), std::fs::read(magpiedb::testing::live(&d).join("traces").join("meta.json"))].map(|r| r.unwrap_or_default());
     let before = metas(&d);
     let refused = magpie_s3::restore(&b, &d, &m).err().ok_or("a download ran into a folder that a store has open as a writer")?.to_string();
     ensure!(refused.contains("another writer"), "the refusal does not say why: {refused}");
@@ -1395,7 +1395,7 @@ fn a_backup_of_the_folder_of_a_writer(env: &Env) -> Res<Value> {
         send(w.port, &writes.next())?;
     }
     let st = state(&ops);
-    let names: BTreeSet<String> = std::fs::read_dir(&copy).map_err(s)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let names: BTreeSet<String> = std::fs::read_dir(magpiedb::testing::live(&copy)).map_err(s)?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     ensure!(!names.iter().any(|n| n.starts_with("s3-")), "the copy has a file of the bucket: {names:?}");
     let c = magpiedb::Store::open(&copy, magpiedb::Options { read_only: true, ..Default::default() }).map_err(s)?;
     let want: u64 = st.values().map(|t| t.spans.len() as u64).sum();
@@ -1516,8 +1516,8 @@ fn prepare_changes_nothing_for_a_store_it_refuses(env: &Env) -> Res<Value> {
     let m = bucket_store(env, "door-a", &d)?;
     let r = number_of(&m.spans_meta);
     std::fs::write(d.join("store.json"), format!(r#"{{"format":"magpie-store","compat":{}}}"#, r + 1)).map_err(s)?;
-    std::fs::create_dir_all(d.join("spool")).map_err(s)?;
-    std::fs::write(d.join("spool").join("00000000000000000099.log"), b"spans of the run before").map_err(s)?;
+    std::fs::create_dir_all(magpiedb::testing::live(&d).join("spool")).map_err(s)?;
+    std::fs::write(magpiedb::testing::live(&d).join("spool").join("00000000000000000099.log"), b"spans of the run before").map_err(s)?;
     let b = env.bucket("door-a")?;
     let (before, listed) = (tree(&d), b.manifests().map_err(s)?);
     let e = Srv::writer(env, "door-a", "door-a", &d, &[]).err().ok_or("a writer started on a store of a later build")?;
@@ -2103,7 +2103,7 @@ fn a_slow_bucket_does_not_pile_up_open_files(env: &Env) -> Res<Value> {
     ensure!(proxy.fired(slow) >= 1 && w.seq() == first, "the uploads were not slow: the test tested nothing (write {} is uploaded)", w.seq());
     let after = open_files();
     // The files of the store now: a commit that waits holds at most these open.
-    let files = [dir.clone(), dir.join("traces")].iter().map(|d| std::fs::read_dir(d).map_or(0, |d| d.count())).sum::<usize>();
+    let files = [dir.clone(), magpiedb::testing::live(&dir).join("traces")].iter().map(|d| std::fs::read_dir(magpiedb::testing::live(&d)).map_or(0, |d| d.count())).sum::<usize>();
     let grew = after.saturating_sub(before);
     ensure!(grew <= 2 * files + 32, "{commits} commits while the bucket was slow left {grew} more files open; the store has {files} files (two commits that wait may hold them: {})", 2 * files + 32);
     proxy.clear();

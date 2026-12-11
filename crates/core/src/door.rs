@@ -33,14 +33,49 @@ const RECORD_TMP: &str = ".store.json.tmp";
 struct Record {
     format: String,
     compat: u32,
+    /// The generation whose folder holds the live files of the store (docs/DESIGN-UPGRADE.md B3): `gen-<10 digits>`
+    /// in the store folder. Not there: the files are in the store folder itself (generation 1, the layout of every
+    /// new store). A build before this field refuses a record that has it (unknown field), which is the point: it
+    /// would read the store folder, where the old files of an upgraded store are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<u64>,
+}
+
+/// The name of the folder of generation `n` (2 or more) in a store folder.
+pub(crate) fn gen_name(n: u64) -> String {
+    format!("gen-{n:010}")
+}
+
+/// The generation in a name of the form `gen-<10 digits>`.
+pub(crate) fn gen_number(name: &str) -> Option<u64> {
+    let digits = name.strip_prefix("gen-")?;
+    (digits.len() == 10 && digits.bytes().all(|b| b.is_ascii_digit())).then(|| digits.parse().ok()).flatten()
+}
+
+/// Refuses a path that is a generation folder of a store (U10): `<store>/gen-<10 digits>` under a folder with a
+/// record. A generation folder is not a store folder: the lock and the record of the store are in the folder above,
+/// and a writer that opened the generation by itself would be a second writer of the store. Asked before the writer
+/// lock (which makes a file), and by the door.
+pub(crate) fn not_a_generation(path: &Path) -> Result<()> {
+    let is_gen = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| gen_number(n).is_some());
+    match path.parent() {
+        Some(up) if is_gen && up.join(RECORD).exists() => Err(refuse(format!(
+            "{}: this is a generation folder of the store {}, not a store folder: open {}. Nothing was changed.",
+            path.display(),
+            up.display(),
+            up.display()
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// What the door found.
 pub(crate) enum Look {
     /// Nothing of a store: a writer makes a new one here.
     Empty,
-    /// A store of this build's number (or a download of one that did not finish, when that was allowed).
-    Store,
+    /// A store of this build's number (or a download of one that did not finish, when that was allowed). `live`:
+    /// the folder of its live files: the store folder itself, or the generation folder that its record names.
+    Store { live: std::path::PathBuf },
 }
 
 fn refuse(msg: String) -> Error {
@@ -71,13 +106,47 @@ pub(crate) fn unfinished_backup(what: &str) -> Error {
 
 /// The number in a record. Refuses a record that this build does not know.
 pub(crate) fn record_number(bytes: &[u8], what: &str) -> Result<u32> {
+    read_record(bytes, what).map(|r| r.0)
+}
+
+/// The number and the generation of a record (None: the files are in the store folder itself). Refuses a record
+/// that this build does not know, and a generation under 2 (generation 1 has no field).
+pub(crate) fn read_record(bytes: &[u8], what: &str) -> Result<(u32, Option<u64>)> {
     let r: Record = serde_json::from_slice(bytes).map_err(|e| {
         refuse(format!("{what}: this build cannot read it ({e}): a store of another kind, or of a later build. Nothing was changed."))
     })?;
     if r.format != FORMAT {
         return Err(refuse(format!("{what}: format {:?}, this build reads {FORMAT:?}: not a Magpie store of this kind. Nothing was changed.", r.format)));
     }
-    Ok(r.compat)
+    if r.generation.is_some_and(|g| g < 2) {
+        return Err(refuse(format!("{what}: it names generation {}, and a generation in a record is 2 or more: this build cannot read it. Nothing was changed.", r.generation.unwrap_or(0))));
+    }
+    Ok((r.compat, r.generation))
+}
+
+/// The record of a store folder, checked: its generation (None: the store folder holds the files). Ok(None) also
+/// for a folder with no record.
+fn generation_of(dir: &Path) -> Result<Option<u64>> {
+    match fs::read(dir.join(RECORD)) {
+        Ok(b) => {
+            let what = dir.join(RECORD).display().to_string();
+            check_record(&b, &what)?;
+            Ok(read_record(&b, &what)?.1)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// The folder of the live files of the store in `dir`: `dir` itself, or the generation folder that its record names
+/// (docs/DESIGN-UPGRADE.md B3). EVERY path that joins a file name of a store (`meta.json`, `traces/`, `wal/`,
+/// `spool/`, a segment file) onto a store folder joins it onto this. It reads the record only, and refuses a record
+/// of another number. A folder with no record: `dir`.
+pub(crate) fn live(dir: &Path) -> Result<std::path::PathBuf> {
+    Ok(match generation_of(dir)? {
+        Some(g) => dir.join(gen_name(g)),
+        None => dir.to_path_buf(),
+    })
 }
 
 /// Refuses a record with another number (or one that this build does not know).
@@ -99,6 +168,7 @@ fn nothing_of_a_store(name: &str) -> bool {
 /// and writes nothing. `download_ok`: the S3 writer, which finishes a download itself, takes a folder with the mark
 /// (and no record yet); a record in it must still be of this build's number.
 pub(crate) fn look(path: &Path, download_ok: bool) -> Result<Look> {
+    not_a_generation(path)?;
     let names: Vec<String> = match fs::read_dir(path) {
         Ok(list) => list.map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned())).collect::<std::io::Result<_>>()?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Look::Empty),
@@ -116,17 +186,26 @@ pub(crate) fn look(path: &Path, download_ok: bool) -> Result<Look> {
             path.display()
         )));
     }
-    let record = match fs::read(path.join(RECORD)) {
-        Ok(b) => {
-            check_record(&b, &path.join(RECORD).display().to_string())?;
-            true
+    let record = names.iter().any(|n| n == RECORD);
+    // The live folder: the store folder, or the generation that the record names. Its folder must be there: a
+    // record that names a generation with no folder is a store that lost its files, never a new store.
+    let live = match generation_of(path)? {
+        Some(g) => {
+            let live = path.join(gen_name(g));
+            if !live.is_dir() {
+                return Err(refuse(format!(
+                    "{}: the record names generation {g}, and the folder {} is not there: the files of the store are missing. Nothing was changed.",
+                    path.join(RECORD).display(),
+                    live.display()
+                )));
+            }
+            live
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(e) => return Err(e.into()),
+        None => path.to_path_buf(),
     };
     // A folder with the mark is not a store yet: its `meta.json` files are part of a download that did not finish,
     // and the download writes both again from a manifest that passed the door (`magpie_s3`).
-    let metas = if restoring { vec![] } else { vec![path.join("meta.json"), path.join(crate::store::TRACES_DIR).join("meta.json")] };
+    let metas = if restoring { vec![] } else { vec![live.join("meta.json"), live.join(crate::store::TRACES_DIR).join("meta.json")] };
     for meta in metas {
         match fs::read(&meta) {
             Ok(b) => {
@@ -136,9 +215,9 @@ pub(crate) fn look(path: &Path, download_ok: bool) -> Result<Look> {
             Err(e) => return Err(e.into()),
         }
     }
-    crate::wal::refuse_other_forms(path)?;
+    crate::wal::refuse_other_forms(&live)?;
     if record || restoring {
-        return Ok(Look::Store);
+        return Ok(Look::Store { live });
     }
     if names.iter().all(|n| nothing_of_a_store(n)) {
         return Ok(Look::Empty);
@@ -154,15 +233,25 @@ pub(crate) fn look(path: &Path, download_ok: bool) -> Result<Look> {
 
 /// The record of this build's number, as `write_record` writes it.
 pub(crate) fn record_bytes() -> Vec<u8> {
-    serde_json::to_vec(&Record { format: FORMAT.into(), compat: SCHEMA_VERSION }).expect("a record")
+    record_of(None)
+}
+
+/// The record of this build's number with a generation (None: the files are in the store folder).
+pub(crate) fn record_of(generation: Option<u64>) -> Vec<u8> {
+    serde_json::to_vec(&Record { format: FORMAT.into(), compat: SCHEMA_VERSION, generation }).expect("a record")
 }
 
 /// Writes the record into `dir`: a temporary file, a flush of it to the drive, the rename, a flush of the folder.
 /// A new store calls it before it makes its indexes, the S3 restore after both `meta.json` of a download.
 pub(crate) fn write_record(dir: &Path) -> Result<()> {
+    write_record_bytes(dir, &record_bytes())
+}
+
+/// Puts `bytes` in place of the record of `dir`, atomically (the steps of `write_record`).
+pub(crate) fn write_record_bytes(dir: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = dir.join(RECORD_TMP);
     let mut f = fs::File::create(&tmp)?;
-    f.write_all(&record_bytes())?;
+    f.write_all(bytes)?;
     f.sync_all()?; // on macOS: F_FULLFSYNC
     drop(f);
     fs::rename(&tmp, dir.join(RECORD))?;
@@ -184,7 +273,14 @@ mod tests {
     #[test]
     fn the_record_is_one_line_of_json() {
         assert_eq!(String::from_utf8(record_bytes()).unwrap(), format!(r#"{{"format":"magpie-store","compat":{SCHEMA_VERSION}}}"#));
-        assert!(record_number(br#"{"format":"magpie-store","compat":12,"generation":2}"#, "r").unwrap_err().to_string().contains("generation"));
+        // A generation: read (a build before the field refused it as an unknown field: the release 0.1.0 does).
+        assert_eq!(read_record(br#"{"format":"magpie-store","compat":12,"generation":2}"#, "r").unwrap(), (12, Some(2)));
+        assert_eq!(String::from_utf8(record_of(Some(2))).unwrap(), format!(r#"{{"format":"magpie-store","compat":{SCHEMA_VERSION},"generation":2}}"#));
+        for g in [0, 1] {
+            assert!(read_record(format!(r#"{{"format":"magpie-store","compat":12,"generation":{g}}}"#).as_bytes(), "r").unwrap_err().to_string().contains("2 or more"));
+        }
+        assert!(record_number(br#"{"format":"magpie-store","compat":12,"later":2}"#, "r").unwrap_err().to_string().contains("later"));
+        assert_eq!((gen_name(2), gen_number("gen-0000000002"), gen_number("gen-2"), gen_number("gen-00000000ab")), ("gen-0000000002".to_string(), Some(2), None, None));
         assert!(record_number(br#"{"format":"magpie-store"}"#, "r").is_err());
     }
 }

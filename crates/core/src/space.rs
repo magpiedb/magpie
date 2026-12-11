@@ -193,7 +193,8 @@ const OPEN_NEEDS: u64 = 1 << 20;
 /// at all. None: the folder or its volume cannot be read.
 pub(crate) fn open_room(dir: &Path, min_free: Option<u64>) -> Option<(u64, u64)> {
     let (free, _) = volume(dir).ok()?;
-    let (log, unfinished) = log_and_unfinished(dir);
+    // The files of the store: in the store folder, or in its generation (door.rs `live`).
+    let (log, unfinished) = log_and_unfinished(&crate::door::live(dir).unwrap_or_else(|_| dir.to_path_buf()));
     Some(open_sum(free, Space::new(dir, min_free, None).min(), log, unfinished))
 }
 

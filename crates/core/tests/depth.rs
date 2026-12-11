@@ -191,7 +191,7 @@ fn json_depth(text: &[u8]) -> usize {
 /// `len u32 | crc32 u32 | seq u64 | JSON`, record after record.
 fn records(d: &Path, sub: &str) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
-    let mut files: Vec<PathBuf> = std::fs::read_dir(d.join(sub)).map(|l| l.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect()).unwrap_or_default();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(magpiedb::testing::live(&d).join(sub)).map(|l| l.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect()).unwrap_or_default();
     files.sort();
     for file in files {
         let bytes = std::fs::read(file).unwrap();
@@ -720,8 +720,8 @@ fn the_deepest_record_of_each_kind_is_applied_again_after_a_crash() -> Result<()
             // that the child made), with the log of the stopped child. No commit knows the record: the open
             // reads the filter from the log and DOES the delete. (The fifth review: the test once had case b
             // only, where the open finishes a delete that is half committed and passes its record by.)
-            std::fs::remove_dir_all(before.join("wal"))?;
-            copy_dir(&d.join("wal"), &before.join("wal"));
+            std::fs::remove_dir_all(magpiedb::testing::live(&before).join("wal"))?;
+            copy_dir(&magpiedb::testing::live(&d).join("wal"), &magpiedb::testing::live(&before).join("wal"));
             assert_eq!(measure(&before, "wal"), 1, "cut {cut}, {what}: the copy has not the record");
             // b. The crash of the child: between the two commits of the delete. The open finishes it.
             for (dir, crash) in [(&before, "before its first commit"), (&d, "between its two commits")] {
@@ -786,7 +786,7 @@ fn a_record_deeper_than_the_reader_goes_stops_the_open_with_an_error() -> Result
         st.write(vec![Span::new("before", "s", "k", 1)])?;
         st.commit()?;
         st.close()?;
-        let log = std::fs::read_dir(d.join("wal"))?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "log")).expect("the store left no log file");
+        let log = std::fs::read_dir(magpiedb::testing::live(&d).join("wal"))?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "log")).expect("the store left no log file");
         for (what, body) in &cases {
             assert!(json_depth(body.as_bytes()) >= 128, "{what}");
             // The record after the last commit (number 2), and a good record behind it.
@@ -830,7 +830,7 @@ fn a_delete_of_an_older_build_with_a_deeper_filter_is_applied_again() -> Result<
             st.write(vec![Span::new("before", "s", "k", 1), Span::new("other", "s", "k", 2)])?;
             st.commit()?;
             st.close()?;
-            let log = std::fs::read_dir(d.join("wal"))?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "log")).expect("the store left no log file");
+            let log = std::fs::read_dir(magpiedb::testing::live(&d).join("wal"))?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "log")).expect("the store left no log file");
             assert_eq!(json_depth(nots(n).as_bytes()), n + 3);
             std::fs::write(&log, [log_record(2, &nots(n)), log_record(3, r#"{"DeleteTrace":"other"}"#)].concat())?;
             let stack = if cfg!(debug_assertions) && n > 64 { 2 << 20 } else { 1 << 20 };

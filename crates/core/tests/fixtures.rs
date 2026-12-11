@@ -209,6 +209,7 @@ fn with_user(mut s: Span, user: &str) -> Span {
 #[test]
 fn damaged_child() -> Result<()> {
     let Ok(d) = std::env::var("MAGPIE_FIXTURE_CHILD") else { return Ok(()) };
+    magpiedb::testing::GEN_LAYOUT.set(false); // as `make`
     write_all(Store::open(&d, opts())?, true)
 }
 
@@ -246,6 +247,9 @@ fn bytes(d: &Path) -> u64 {
 
 /// Makes the three fixtures in `out` (a new folder), and their expected files.
 fn make(out: &Path) -> Result<()> {
+    // A fixture is a store as a release makes it: its files in its own folder, also in a run of the suite in the
+    // generation layout (MAGPIE_TESTING_GEN_LAYOUT=1).
+    magpiedb::testing::GEN_LAYOUT.set(false);
     assert!(!out.exists(), "{} is there: the maker writes only into a new folder", out.display());
     let at = |case: &str| out.join(format!("{RELEASE}-{case}"));
     // clean
@@ -258,7 +262,7 @@ fn make(out: &Path) -> Result<()> {
         .env("MAGPIE_FIXTURE_CHILD", &damaged)
         .output()?;
     assert!(!child.status.success(), "the child did not stop: {}", String::from_utf8_lossy(&child.stderr));
-    let mut logs: Vec<PathBuf> = std::fs::read_dir(damaged.join("wal"))?.map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect();
+    let mut logs: Vec<PathBuf> = std::fs::read_dir(magpiedb::testing::live(&damaged).join("wal"))?.map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect();
     logs.sort();
     let last = logs.last().expect("a log file");
     let mut cut = std::fs::read(last)?;
@@ -283,13 +287,13 @@ fn make(out: &Path) -> Result<()> {
     let newer = at("newer");
     copy_dir(&clean, &newer);
     for f in ["expected.jsonl", "expected-traces.jsonl"] {
-        std::fs::remove_file(newer.join(f))?;
+        std::fs::remove_file(magpiedb::testing::live(&newer).join(f))?;
     }
     std::fs::write(newer.join("store.json"), format!(r#"{{"format":"magpie-store","compat":{LATER}}}"#))?;
-    set_payload(&newer.join("meta.json"), LATER);
-    set_payload(&newer.join("traces").join("meta.json"), LATER);
-    std::fs::create_dir_all(newer.join("spool"))?;
-    std::fs::write(newer.join("spool").join("00000000000000000099.log"), b"spans that a later build had accepted and not committed")?;
+    set_payload(&magpiedb::testing::live(&newer).join("meta.json"), LATER);
+    set_payload(&magpiedb::testing::live(&newer).join("traces").join("meta.json"), LATER);
+    std::fs::create_dir_all(magpiedb::testing::live(&newer).join("spool"))?;
+    std::fs::write(magpiedb::testing::live(&newer).join("spool").join("00000000000000000099.log"), b"spans that a later build had accepted and not committed")?;
     for (case, what) in [
         ("clean", "closed clean"),
         ("damaged", "stopped between the two commits of its last commit, with a tail in the log and a cut record at its end"),
@@ -385,7 +389,7 @@ fn a_later_build_keeps_the_release_fixtures() -> Result<()> {
             let read = dir("keep-clean-read");
             copy_dir(&fixture(case), &read);
             let folder = |p: PathBuf| MmapDirectory::open(p).unwrap();
-            for st in [Store::open(&read, Options { read_only: true, ..opts() })?, Store::open_on(folder(read.clone()), folder(read.join("traces")))?] {
+            for st in [Store::open(&read, Options { read_only: true, ..opts() })?, Store::open_on(folder(magpiedb::testing::live(&read)), folder(magpiedb::testing::live(&read).join("traces")))?] {
                 assert!(answers(&st)? == want, "clean: a read-only open gives other answers");
             }
             std::fs::remove_dir_all(&read)?;
@@ -407,7 +411,7 @@ fn every_open_refuses_the_newer_fixture_and_changes_no_byte() -> Result<()> {
     let ways: [(&str, Box<dyn Fn() -> Result<()>>); 5] = [
         ("a writer", Box::new(|| Store::open(&copy, opts()).map(drop))),
         ("a read-only open", Box::new(|| Store::open(&copy, Options { read_only: true, ..opts() }).map(drop))),
-        ("open_on", Box::new(|| Store::open_on(folder(copy.clone()), folder(copy.join("traces"))).map(drop))),
+        ("open_on", Box::new(|| Store::open_on(folder(magpiedb::testing::live(&copy)), folder(magpiedb::testing::live(&copy).join("traces"))).map(drop))),
         ("open_index of the store folder", Box::new(|| magpiedb::internals::open_index(&copy).map(drop))),
         ("open_index of traces/", Box::new(|| magpiedb::internals::open_index(copy.join("traces")).map(drop))),
     ];

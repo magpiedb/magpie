@@ -238,7 +238,7 @@ fn an_owned_read_of_the_column_of_trace_ids_is_reserved() -> Result<()> {
         assert_eq!(hs.len(), 1, "one column {name}");
         files += hs[0].num_bytes().get_bytes() as usize;
     }
-    let st = Store::open_on(Owned(MmapDirectory::open(&dirs[0]).unwrap(), true), Owned(MmapDirectory::open(dirs[0].join("traces")).unwrap(), false))?;
+    let st = Store::open_on(Owned(MmapDirectory::open(magpiedb::testing::live(&dirs[0])).unwrap(), true), Owned(MmapDirectory::open(magpiedb::testing::live(&dirs[0]).join("traces")).unwrap(), false))?;
     testing::narrow_fuel(&st, 1 << 32);
     testing::state_parts(&st);
     let f = Filter { user_id: Some("u".into()), text: Some(Text::phrase("cw5 cw6")), ..Default::default() };

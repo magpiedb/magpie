@@ -598,8 +598,8 @@ fn size_on_text() {
     st.close().unwrap();
     // bytes per file extension, the span index (the store folder) and the trace index (traces/) apart
     let mut sizes = std::collections::BTreeMap::<String, u64>::new();
-    for (folder, tag) in [(dir.0.clone(), "spans"), (dir.0.join("traces"), "traces")] {
-        for e in std::fs::read_dir(folder).unwrap() {
+    for (folder, tag) in [(magpiedb::testing::live(&dir.0), "spans"), (magpiedb::testing::live(&dir.0).join("traces"), "traces")] {
+        for e in std::fs::read_dir(magpiedb::testing::live(&folder)).unwrap() {
             let e = e.unwrap();
             if e.file_type().unwrap().is_file() {
                 let ext = e.path().extension().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();

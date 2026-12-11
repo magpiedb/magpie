@@ -191,7 +191,8 @@ fn raw(path: &str) -> Value {
 fn parts() {
     let (dir, st) = open();
     let (spans, traces) = st.both();
-    let by_file = json!({"spans": files(Path::new(&dir)), "traces": files(&Path::new(&dir).join("traces"))});
+    let live = crate::door::live(Path::new(&dir)).unwrap();
+    let by_file = json!({"spans": files(&live), "traces": files(&live.join("traces"))});
     let disk = st.disk_bytes().unwrap();
     let raw = std::env::var("DISK_DATA").ok().map(|p| raw(&p));
     out(&json!({
@@ -296,7 +297,8 @@ fn recompress() {
     sizes.sort_unstable();
     sizes.dedup();
     let (spans, traces) = st.both();
-    let files_now = [files(Path::new(&dir)), files(&Path::new(&dir).join("traces"))];
+    let live = crate::door::live(Path::new(&dir)).unwrap();
+    let files_now = [files(&live), files(&live.join("traces"))];
     let store_now: u64 = files_now.iter().map(|f| f.get("store").copied().unwrap_or(0)).sum();
     let disk = st.disk_bytes().unwrap();
     // [spans, traces] bytes of each try
@@ -1023,7 +1025,8 @@ fn merge_one() {
     let dir = env("DISK_STORE");
     // It writes: one writer at a time, as the bench's `merge_to_one` (`internals::open_index` asks the door).
     let _lock = crate::store::WriterLock::acquire(Path::new(&dir)).unwrap();
-    for path in [Path::new(&dir).to_path_buf(), Path::new(&dir).join("traces")] {
+    let live = crate::door::live(Path::new(&dir)).unwrap();
+    for path in [live.clone(), live.join("traces")] {
         let index = crate::internals::open_index(&path).unwrap();
         let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 64 << 20).unwrap();
         w.set_merge_policy(Box::new(tantivy::merge_policy::NoMergePolicy));

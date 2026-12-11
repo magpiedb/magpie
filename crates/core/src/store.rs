@@ -1690,6 +1690,168 @@ pub mod testing {
         /// The next backup that this thread makes waits on the `Hold` after it copied this many files (once).
         pub static BACKUP_HOLD: std::cell::RefCell<Option<(usize, std::sync::Arc<Hold>)>> = const { std::cell::RefCell::new(None) };
     }
+    /// The test switch of the generation layout (docs/DESIGN-UPGRADE.md B12, gate L) is there: only in a build with
+    /// the test feature `test-gen-layout`, and in the unit tests of this crate.
+    pub const GEN_LAYOUT_SWITCH: bool = cfg!(any(test, feature = "test-gen-layout"));
+    /// The words that only a build with the test feature `test-gen-layout` has in its file (`release-check.sh`).
+    #[cfg(feature = "test-gen-layout")]
+    pub static GEN_LAYOUT_MARK: &str = "magpiedb-built-with-test-feature:test-gen-layout";
+    thread_local! {
+        /// With this on, every NEW store that this thread makes is made as an upgraded store is laid out: its files
+        /// in `gen-0000000002/` of the store folder, its record with `"generation":2`, and in the store folder a
+        /// whole OLD store of other content (the decoy: the files of `testdata/stores/v14-damaged` and one segment
+        /// file that no commit names, in both index folders, and one file in `spool/`). Code that joins a file name
+        /// onto the store folder, and not onto the live folder (door.rs `live`), then reads or changes the decoy:
+        /// the answers are of other content, and the decoy is compared with its source at every close of a writer
+        /// (`check_decoy`, `DECOY_CHANGED`). The start value of a thread: `MAGPIE_TESTING_GEN_LAYOUT=1`. ONLY in a
+        /// build with the test feature `test-gen-layout` (`GEN_LAYOUT_SWITCH`): an ordinary build reads no variable.
+        pub static GEN_LAYOUT: std::cell::Cell<bool> = std::cell::Cell::new(GEN_LAYOUT_SWITCH && std::env::var("MAGPIE_TESTING_GEN_LAYOUT").is_ok_and(|v| v == "1"));
+    }
+    /// Checks of a decoy that found it changed, in this process.
+    pub static DECOY_CHANGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// Is `GEN_LAYOUT` on for this thread? Always false in an ordinary build.
+    pub(crate) fn gen_layout() -> bool {
+        #[cfg(feature = "test-gen-layout")]
+        if std::hint::black_box(GEN_LAYOUT_MARK).is_empty() {
+            return false;
+        }
+        GEN_LAYOUT_SWITCH && GEN_LAYOUT.get()
+    }
+    /// The folder of the live files of the store in `dir`, for a test that looks into the files of a store (its
+    /// `meta.json`, `traces/`, `wal/`, `spool/`, a segment file): the store folder, or its generation (door.rs
+    /// `live`). A folder with no record, or with a record that this build refuses: `dir`.
+    pub fn live(dir: impl AsRef<std::path::Path>) -> std::path::PathBuf {
+        crate::door::live(dir.as_ref()).unwrap_or_else(|_| dir.as_ref().to_path_buf())
+    }
+    /// For a test that copies the files of a store by hand into `dst` (a "crash copy"): keeps the layout of the
+    /// store in `src`. A store in the generation layout: everything of its store folder but the live generation
+    /// (the record, the old store) is copied into `dst`, and the answer is the folder of the same generation in
+    /// `dst`, made. Else: `dst`. The test then copies the files of `live(src)` into the answer.
+    pub fn copy_layout(src: impl AsRef<std::path::Path>, dst: impl AsRef<std::path::Path>) -> std::io::Result<std::path::PathBuf> {
+        let (src, dst) = (src.as_ref(), dst.as_ref());
+        let from = live(src);
+        if from == src {
+            return Ok(dst.to_path_buf());
+        }
+        for sub in ["", "traces", "wal", "spool"] {
+            let Ok(list) = std::fs::read_dir(src.join(sub)) else { continue };
+            std::fs::create_dir_all(dst.join(sub))?;
+            for e in list {
+                let e = e?;
+                if e.file_type()?.is_file() && e.file_name() != super::WRITER_LOCK {
+                    std::fs::copy(e.path(), dst.join(sub).join(e.file_name()))?;
+                }
+            }
+        }
+        let to = dst.join(from.file_name().expect("a generation folder"));
+        std::fs::create_dir_all(&to)?;
+        Ok(to)
+    }
+    /// The mark that the decoy of a store folder is whole (written last).
+    const DECOY_MARK: &str = ".decoy";
+    /// The files of the decoy: their paths under the store folder, and their bytes.
+    fn decoy_files() -> std::io::Result<&'static std::collections::BTreeMap<String, Vec<u8>>> {
+        static FILES: std::sync::OnceLock<std::collections::BTreeMap<String, Vec<u8>>> = std::sync::OnceLock::new();
+        if let Some(f) = FILES.get() {
+            return Ok(f);
+        }
+        // The path of the repository is in a build with the switch only.
+        #[cfg(any(test, feature = "test-gen-layout"))]
+        let from = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/stores/v14-damaged"));
+        #[cfg(not(any(test, feature = "test-gen-layout")))]
+        let from = std::path::Path::new("");
+        let mut files = std::collections::BTreeMap::new();
+        for sub in ["", "traces", "wal"] {
+            for e in std::fs::read_dir(from.join(sub))? {
+                let e = e?;
+                let name = e.file_name().to_string_lossy().into_owned();
+                let skip = sub.is_empty() && (name.starts_with("expected") || ["seed.json", crate::door::RECORD, super::WRITER_LOCK].contains(&name.as_str()));
+                if e.file_type()?.is_file() && !skip {
+                    files.insert(if sub.is_empty() { name } else { format!("{sub}/{name}") }, std::fs::read(e.path())?);
+                }
+            }
+        }
+        // A segment file that no commit names, in both index folders (an open that cleans the store folder removes
+        // it), and a file of a spool (an open that empties the spool of the store folder removes it).
+        for name in ["00000000000000000000000000000abc.store", "traces/00000000000000000000000000000abc.store", "spool/0000000000000001.spool"] {
+            files.insert(name.to_string(), b"the decoy".to_vec());
+        }
+        Ok(FILES.get_or_init(|| files))
+    }
+    /// A new store in the generation layout (`GEN_LAYOUT`): the folder of generation 2, then the record that names
+    /// it, then the decoy. (A stop between the folder and the record leaves a folder that the door refuses: a test
+    /// that kills a process there must make its store again.) The answer: the live folder.
+    pub(crate) fn new_store_in_a_generation(root: &std::path::Path) -> crate::Result<std::path::PathBuf> {
+        let live = root.join(crate::door::gen_name(2));
+        std::fs::create_dir_all(&live)?;
+        crate::door::write_record_bytes(root, &crate::door::record_of(Some(2)))?;
+        Ok(live)
+    }
+    /// Makes sure that the decoy of the store in `root` is there (a store whose making stopped before the mark
+    /// gets it again). The answer: `root`, for the check at the close.
+    pub(crate) fn decoy(root: &std::path::Path) -> crate::Result<std::path::PathBuf> {
+        if !root.join(DECOY_MARK).exists() {
+            for sub in ["traces", "wal", "spool"] {
+                std::fs::create_dir_all(root.join(sub))?;
+            }
+            for (name, bytes) in decoy_files()? {
+                std::fs::write(root.join(name), bytes)?;
+            }
+            std::fs::write(root.join(DECOY_MARK), b"")?;
+        }
+        Ok(root.to_path_buf())
+    }
+    /// What of the decoy of `root` is not as its source: a file that is gone, changed, or new in the store folder.
+    pub fn decoy_changes(root: &std::path::Path) -> std::io::Result<Vec<String>> {
+        let want = decoy_files()?;
+        let mut changes = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for sub in ["", "traces", "wal", "spool"] {
+            for e in std::fs::read_dir(root.join(sub))? {
+                let e = e?;
+                let name = e.file_name().to_string_lossy().into_owned();
+                let key = if sub.is_empty() { name.clone() } else { format!("{sub}/{name}") };
+                if !e.file_type()?.is_file() {
+                    // The folders of the decoy and of the generations; any other folder is new.
+                    if !(sub.is_empty() && (["traces", "wal", "spool"].contains(&name.as_str()) || crate::door::gen_number(&name).is_some())) {
+                        changes.push(format!("{key}: a new folder"));
+                    }
+                    continue;
+                }
+                match want.get(&key) {
+                    Some(bytes) => {
+                        seen.insert(key.clone());
+                        if std::fs::read(e.path())? != *bytes {
+                            changes.push(format!("{key}: changed"));
+                        }
+                    }
+                    // Files of the store folder itself: the record, the locks and marks (names with a dot), the
+                    // files of the S3 writer, the file of an upgrade.
+                    None if sub.is_empty() && (name.starts_with('.') || [crate::door::RECORD, "s3-writer.lock", "s3-writer.json", crate::upgrade::STATE].contains(&name.as_str())) => {}
+                    None => changes.push(format!("{key}: a new file")),
+                }
+            }
+        }
+        changes.extend(want.keys().filter(|k| !seen.contains(*k)).map(|k| format!("{k}: gone")));
+        Ok(changes)
+    }
+    /// The decoy of `root` must be as its source (U-test of gate L: `the_decoy_is_untouched`). Called when a writer
+    /// of a store with a decoy closes. A change: counted, printed, and a panic (not during another panic).
+    pub(crate) fn check_decoy(root: &std::path::Path) {
+        let changes = match decoy_changes(root) {
+            Ok(c) if c.is_empty() => return,
+            // The folder is gone (a test removed its store before the close): nothing to compare.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !root.join(DECOY_MARK).exists() => return,
+            Ok(c) => c,
+            Err(e) => vec![format!("the decoy cannot be read: {e}")],
+        };
+        DECOY_CHANGED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let msg = format!("{}: the old store in the store folder (the decoy of the generation layout) was changed: {changes:?}. Some code used the store folder where it must use the live folder (door.rs `live`)", root.display());
+        eprintln!("{msg}");
+        if !std::thread::panicking() {
+            panic!("{msg}");
+        }
+    }
     /// With this on, each commit counts what the cache of span facts holds (a pass over the cache): `CACHE_HELD`.
     pub static MEASURE_CACHE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// Spans in the cache, and the bytes they hold there: the structs, their strings and the tables, by capacity.
@@ -4021,8 +4183,9 @@ pub struct Store {
     snap: Snapshot,
     /// Threads for queries that visit many documents in many segments.
     pub(crate) executor: Executor,
-    /// None: opened on folders (`open_on`).
-    path: Option<PathBuf>,
+    /// None: opened on folders (`open_on`). The store folder (the lock, the record), and the folder of the live
+    /// files of the store: the same folder, or the generation that the record names (door.rs `live`).
+    path: Option<(PathBuf, PathBuf)>,
     /// `Options::prices`, for `write` and `upsert`.
     prices: Option<Prices>,
     /// `Options::mask`, compiled: for `write`, `upsert` and `write_scores`.
@@ -4243,6 +4406,9 @@ pub(crate) struct WriterLock {
     /// The fence of the store that holds this lock (none for a lock that is held without a store). Closed in
     /// `drop`, before the lock below is freed and the folder is free.
     fence: Option<Arc<Commits>>,
+    /// Only with the test switch of the generation layout (`testing::GEN_LAYOUT`): the store folder, whose old
+    /// store (the decoy) is compared with its source when the store closes.
+    decoy: Option<PathBuf>,
     #[allow(dead_code)]
     file: FileLock,
 }
@@ -4251,6 +4417,10 @@ impl Drop for WriterLock {
     fn drop(&mut self) {
         if let Some(c) = &self.fence {
             c.fence().close();
+        }
+        // Under the lock still: no other writer changes the folder while it is compared.
+        if let Some(root) = &self.decoy {
+            testing::check_decoy(root);
         }
     }
 }
@@ -4262,7 +4432,7 @@ impl WriterLock {
         // a lock on a file that is open only to append is not given on every system.
         let file = fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dir.join(WRITER_LOCK))?;
         match file.try_lock() {
-            Ok(()) => Ok(WriterLock { fence: None, file: FileLock::held(file) }),
+            Ok(()) => Ok(WriterLock { fence: None, decoy: None, file: FileLock::held(file) }),
             Err(fs::TryLockError::WouldBlock) => Err(refuse(format!("{}: another writer has this store open (one store = one writer process)", dir.display()))),
             Err(fs::TryLockError::Error(e)) => Err(e.into()),
         }
@@ -4402,7 +4572,7 @@ impl Store {
     /// does not open read-only. The repair writes little (one commit of the traces index). Ok also when there is
     /// nothing to repair, and for a folder with no store.
     pub(crate) fn repair_only(path: &Path, opts: &Options) -> Result<()> {
-        if !path.join("meta.json").exists() {
+        if !crate::door::live(path)?.join("meta.json").exists() {
             return Ok(());
         }
         // No timer may write: not the retention (a drop is a record and a commit), not the commit timer.
@@ -4414,9 +4584,11 @@ impl Store {
     }
 
     /// `apply_log` false: `repair_only`.
-    fn open_how(path: &Path, opts: Options, apply_log: bool) -> Result<Store> {
-        let path = path.to_path_buf();
-        let tpath = path.join(TRACES_DIR);
+    fn open_how(root: &Path, opts: Options, apply_log: bool) -> Result<Store> {
+        // `root`: the store folder (the lock, the record). `path`, below: the folder of the live files of the store,
+        // which the door gives: `root` itself, or the generation that the record names (docs/DESIGN-UPGRADE.md B3).
+        // Every file name of a store is joined onto `path`, never onto `root`.
+        let root = root.to_path_buf();
         crate::json::check_build()?;
         // First: a wrong rule stops the open before anything is made on disk.
         let mask = opts.mask.as_ref().map(Mask::new).transpose()?;
@@ -4427,39 +4599,62 @@ impl Store {
         }
         if opts.read_only {
             // The door first (door.rs): the mark of a download, the record, both payloads, the names of the log.
-            if let crate::door::Look::Empty = crate::door::look(&path, false)? {
-                return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", path.display()))));
-            }
+            let crate::door::Look::Store { live: path } = crate::door::look(&root, false)? else {
+                return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", root.display()))));
+            };
+            let tpath = path.join(TRACES_DIR);
             // The mark of a damaged write log (wal.rs): a read-only open reads it and refuses. It changes nothing.
             crate::wal::refuse_damaged(&path)?;
             if !path.join("meta.json").exists() {
-                return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", path.display()))));
+                return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", root.display()))));
             }
             if !tpath.join("meta.json").exists() {
-                return Err(refuse(format!("{}: the traces index is missing", path.display())));
+                return Err(refuse(format!("{}: the traces index is missing", root.display())));
             }
             let dir = |p: &Path| -> Result<Box<dyn Directory>> { Ok(Box::new(IndexDir::open(p).map_err(tantivy::TantivyError::from)?)) };
-            return Store::read_only(dir(&path)?, dir(&tpath)?, Some(path));
+            return Store::read_only(dir(&path)?, dir(&tpath)?, Some((root, path)));
         }
+        // A generation folder is not a store folder (U10): asked before the lock, which makes a file.
+        crate::door::not_a_generation(&root)?;
         // One writer, before this open reads or changes anything in the folder. (The lock file is the one thing
         // that an open may make before the door: it is empty.)
-        let mut lock = WriterLock::acquire(&path)?;
+        let mut lock = WriterLock::acquire(&root)?;
         // The door (door.rs, docs/DESIGN-UPGRADE.md A3), under the lock (a download holds the lock while it runs):
         // the mark of a download that did not finish, the record, both payloads, the names in `wal/`. A store of
         // another number, or a folder with files and no record, is refused here, before anything below changes a
         // byte. (The spool was once emptied before the payloads were read: a refused store lost its spool.)
-        let look = crate::door::look(&path, false)?;
-        // The mark of a damaged write log (wal.rs, docs/DESIGN-PIECES.md 3.8): looked for after the writer lock,
-        // and before anything reads or changes the log. (`Wal::open` looks again.)
-        crate::wal::refuse_damaged(&path)?;
-        // The spool of the store that had the folder before: empty, or this open fails, before it makes or
-        // changes anything else in the folder (wal.rs `empty_spool`).
-        crate::wal::empty_spool(&path)?;
-        // A new store: its record first, then its indexes. A stop between the two leaves a folder with the record
-        // only, which the next writer makes into the store.
-        if let crate::door::Look::Empty = look {
-            crate::door::write_record(&path)?;
+        let look = crate::door::look(&root, false)?;
+        let path = match look {
+            crate::door::Look::Store { live } => {
+                // The mark of a damaged write log (wal.rs, docs/DESIGN-PIECES.md 3.8): looked for after the writer
+                // lock, and before anything reads or changes the log. (`Wal::open` looks again.)
+                crate::wal::refuse_damaged(&live)?;
+                // The spool of the store that had the folder before: empty, or this open fails, before it makes or
+                // changes anything else in the folder (wal.rs `empty_spool`).
+                crate::wal::empty_spool(&live)?;
+                // What an upgrade that did not finish left (B3): after the door and the two refusals above, so an
+                // open that is refused changes nothing.
+                crate::upgrade::remove_leftovers(&root, &live)?;
+                live
+            }
+            // A new store: its record first, then its indexes. A stop between the two leaves a folder with the
+            // record only, which the next writer makes into the store.
+            crate::door::Look::Empty => {
+                crate::wal::refuse_damaged(&root)?;
+                crate::wal::empty_spool(&root)?;
+                if testing::gen_layout() {
+                    testing::new_store_in_a_generation(&root)?
+                } else {
+                    crate::door::write_record(&root)?;
+                    root.clone()
+                }
+            }
+        };
+        // The test switch of the generation layout: the old store in the store folder must stay as it is.
+        if testing::gen_layout() && path != root {
+            lock.decoy = Some(testing::decoy(&root)?);
         }
+        let tpath = path.join(TRACES_DIR);
         let cut = opts.pieces;
         // The hasher of the pieces of this open (D92: its keys are in memory only): the writes and the replay of the log.
         let hasher = cut.then(|| Arc::new(crate::cut::PieceHasher::default()));
@@ -4481,7 +4676,7 @@ impl Store {
         } else if span_seq.is_none() {
             (create_index(&tpath, &opts, false, &commits, 1, &packed)?, None)
         } else {
-            return Err(refuse(format!("{}: the traces index is missing", path.display())));
+            return Err(refuse(format!("{}: the traces index is missing", root.display())));
         };
         let fresh = span_seq.is_none();
         // The segment files that no commit names (a commit or a merge that did not end) go FIRST, before this open
@@ -4493,7 +4688,7 @@ impl Store {
         let (span_seq, trace_seq) = (span_seq.unwrap_or(0), trace_seq.unwrap_or(0));
         // The traces index commits first, so it is never behind.
         if trace_seq < span_seq {
-            return Err(refuse(format!("{}: the traces index is behind the spans (commit {trace_seq} < {span_seq})", path.display())));
+            return Err(refuse(format!("{}: the traces index is behind the spans (commit {trace_seq} < {span_seq})", root.display())));
         }
         for i in [&index, &tindex] {
             i.tokenizers().register(tokenizer::NAME, tokenizer::field_analyzer());
@@ -4778,7 +4973,7 @@ impl Store {
             _watches: vec![],
             snap,
             executor,
-            path: Some(path),
+            path: Some((root, path)),
             prices: opts.prices,
             mask,
             hasher,
@@ -4805,9 +5000,9 @@ impl Store {
     }
 
     /// `path`: on local disk; the store then watches both `meta.json` and reloads on its own.
-    fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, path: Option<PathBuf>) -> Result<Store> {
+    fn read_only(spans: Box<dyn Directory>, traces: Box<dyn Directory>, path: Option<(PathBuf, PathBuf)>) -> Result<Store> {
         crate::json::check_build()?;
-        let what = path.as_ref().map_or("the store".to_string(), |p| p.display().to_string());
+        let what = path.as_ref().map_or("the store".to_string(), |p| p.0.display().to_string());
         // Also for `open_on`, which gets no path: the mark of a download that did not finish is a file of the span
         // folder. (A folder that does not know the name says "not there".)
         if spans.exists(Path::new(UNFINISHED_DOWNLOAD)).unwrap_or(false) {
@@ -4821,7 +5016,13 @@ impl Store {
         // door, in `Follow::open`, before Tantivy opens an index).
         let record = Path::new(crate::door::RECORD);
         if spans.exists(record).unwrap_or(false) {
-            crate::door::check_record(&spans.atomic_read(record).map_err(tantivy::TantivyError::from)?, &format!("{what}: {}", crate::door::RECORD))?;
+            let (bytes, what) = (spans.atomic_read(record).map_err(tantivy::TantivyError::from)?, format!("{what}: {}", crate::door::RECORD));
+            crate::door::check_record(&bytes, &what)?;
+            // A span folder with a record is a store folder. When its record names a generation, the files of the
+            // store are not in it: the old files of before an upgrade may be (`open_on` on a store folder).
+            if let (_, Some(g)) = crate::door::read_record(&bytes, &what)? {
+                return Err(refuse(format!("{what}: the files of this store are in its folder {}: give that folder and its traces/ (or open the store folder with Store::open). Nothing was changed.", crate::door::gen_name(g))));
+            }
         }
         // Every read of the two folders goes through the folder of the packed `.idx` and `.pos` files (packed.rs),
         // also on S3: the bucket holds the files as the writer made them.
@@ -4973,7 +5174,7 @@ impl Store {
     /// it opens for writing and read-only. A store opened on folders (`open_on`, a bucket) has no folder to copy:
     /// refused. The answer says which commit the copy holds (`wal_seq`) and counts its spans and traces.
     pub fn backup(&self, to: impl AsRef<Path>) -> Result<crate::BackupReport> {
-        let Some(path) = &self.path else {
+        let Some((path, _)) = &self.path else {
             return Err(refuse("a store opened on folders (open_on, a bucket) has no store folder to back up: back up the bucket".into()));
         };
         if self.front.is_some() {
@@ -5243,7 +5444,8 @@ impl Store {
 
     /// Bytes of all files of the store. On folders (`open_on`): of the files of the commit it shows.
     pub fn disk_bytes(&self) -> Result<u64> {
-        let Some(path) = &self.path else {
+        // The live files: not the old files that an upgrade keeps in the store folder until it is finalized.
+        let Some((_, path)) = &self.path else {
             return Ok(self.follow.as_ref().map_or(0, |f| f.bytes()));
         };
         let mut n = 0;
@@ -5327,6 +5529,8 @@ mod tests {
     /// A crash: the files as they are now. Nothing commits in these tests (no timer), and the log is written when
     /// `write` returns.
     fn crash_copy(dir: &Path, copy: &Path) -> Result<()> {
+        // The files of the store are in its live folder, and the copy has the layout of the store.
+        let (dir, copy) = (&testing::live(dir), &testing::copy_layout(dir, copy)?);
         for sub in ["", "wal", TRACES_DIR] {
             fs::create_dir_all(copy.join(sub))?;
             for e in fs::read_dir(dir.join(sub))? {

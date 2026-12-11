@@ -214,7 +214,7 @@ fn a_phrase_has_a_limit() -> Result<()> {
 
 /// `next_piece` of the last commit of both indexes of a store: [spans, traces].
 fn next_piece(d: &std::path::Path) -> [u64; 2] {
-    [d.join("meta.json"), d.join("traces").join("meta.json")].map(|meta| {
+    [magpiedb::testing::live(&d).join("meta.json"), magpiedb::testing::live(&d).join("traces").join("meta.json")].map(|meta| {
         let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(meta).unwrap()).unwrap();
         let payload: serde_json::Value = serde_json::from_str(meta["payload"].as_str().expect("a commit of ours")).unwrap();
         payload["next_piece"].as_u64().expect("next_piece is in the payload")
@@ -518,7 +518,7 @@ fn each_index_alone_refuses_another_schema() -> Result<()> {
     let st = Store::open(&d, manual())?;
     st.write(few("t", 0, 3))?;
     st.close()?;
-    for meta in [d.join("meta.json"), d.join("traces").join("meta.json")] {
+    for meta in [magpiedb::testing::live(&d).join("meta.json"), magpiedb::testing::live(&d).join("traces").join("meta.json")] {
         let old = change_payload(&meta, |p| p["schema_version"] = 9.into());
         for read_only in [false, true] {
             let e = Store::open(&d, Options { read_only, ..manual() }).err().unwrap_or_else(|| panic!("{} with schema 9 opened (read_only {read_only})", meta.display()));
@@ -548,12 +548,12 @@ fn schema13_rejected_per_index_and_open_api() -> Result<()> {
     st.write(few("t", 0, 3))?;
     st.close()?;
     let folder = |p: std::path::PathBuf| tantivy::directory::MmapDirectory::open(p).unwrap();
-    for meta in [d.join("meta.json"), d.join("traces").join("meta.json")] {
+    for meta in [magpiedb::testing::live(&d).join("meta.json"), magpiedb::testing::live(&d).join("traces").join("meta.json")] {
         let old = change_payload(&meta, |p| p["schema_version"] = 13.into());
         let refusals = [
             ("a writer", Store::open(&d, manual()).err()),
             ("a read-only store", Store::open(&d, Options { read_only: true, ..manual() }).err()),
-            ("open_on", Store::open_on(folder(d.clone()), folder(d.join("traces"))).err()),
+            ("open_on", Store::open_on(folder(magpiedb::testing::live(&d)), folder(magpiedb::testing::live(&d).join("traces"))).err()),
         ];
         for (how, e) in refusals {
             let e = e.unwrap_or_else(|| panic!("{how} opened a store whose {} says schema 13", meta.display()));
@@ -562,7 +562,7 @@ fn schema13_rejected_per_index_and_open_api() -> Result<()> {
         std::fs::write(&meta, old)?;
     }
     // with both files as they were, each way opens the store
-    assert_eq!(Store::open_on(folder(d.clone()), folder(d.join("traces")))?.span_count(), 3);
+    assert_eq!(Store::open_on(folder(magpiedb::testing::live(&d)), folder(magpiedb::testing::live(&d).join("traces")))?.span_count(), 3);
     assert_eq!(Store::open(&d, Options { read_only: true, ..manual() })?.span_count(), 3);
     let st = Store::open(&d, manual())?;
     assert_eq!(st.span_count(), 3);
@@ -733,7 +733,7 @@ fn next_piece_missing_or_wrong_in_a_payload() -> Result<()> {
     let (two, one) = (numbers(&few("t", 0, 2)), numbers(&few("n", 10, 1)));
     assert!(two >= 8 && one >= 4);
     assert_eq!(next_piece(&d), [two, two]);
-    let metas = [d.join("meta.json"), d.join("traces").join("meta.json")];
+    let metas = [magpiedb::testing::live(&d).join("meta.json"), magpiedb::testing::live(&d).join("traces").join("meta.json")];
     // not a count: refused, by a writer and by a read-only open
     for wrong in [serde_json::Value::Null, (-1).into(), "6".into(), 1.5.into()] {
         let old = change_payload(&metas[0], |p| p["next_piece"] = wrong.clone());
