@@ -86,6 +86,12 @@ impl TestSink {
         *self.hold.lock().unwrap() = on;
         self.let_go.notify_all();
     }
+    /// Lets every held `keep` go when it goes. Made inside each scope of threads that a held call blocks (and after
+    /// the store, which joins the sink thread when it goes): a failed assert then ends the test, where it waited for
+    /// those threads for ever (planted bug `no-sink-room`, `results/anu122/`).
+    fn free_at_end(&self) -> Free<'_> {
+        Free(self)
+    }
     /// Waits (at most 60 s) until a `keep` call was given record `seq`.
     fn wait_given(&self, seq: u64) {
         let until = Instant::now() + Duration::from_secs(60);
@@ -104,6 +110,14 @@ impl TestSink {
         if let Some(w) = self.wrong.lock().unwrap().clone() {
             panic!("the sink saw: {w}");
         }
+    }
+}
+
+struct Free<'a>(&'a TestSink);
+
+impl Drop for Free<'_> {
+    fn drop(&mut self) {
+        self.0.hold(false);
     }
 }
 
@@ -202,6 +216,7 @@ fn every_kind_of_write_waits_for_the_sink() -> Result<()> {
             sink.hold(true);
             let done = AtomicBool::new(false);
             let (early, res) = std::thread::scope(|s| {
+                let _free = sink.free_at_end();
                 let h = s.spawn(|| {
                     let r = call(&st);
                     done.store(true, Ordering::SeqCst);
@@ -242,6 +257,7 @@ fn the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits() -> Result
     let sink = TestSink::new();
     sink.hold(true);
     let st = Store::open(&dir.0, Options { retention: Some(Duration::from_secs(3600)), ..opts(Durability::Os, &sink) })?;
+    let _free = sink.free_at_end();
     let first = sink.starts.lock().unwrap()[0];
     sink.wait_given(first);
     // The drop commits while keep still waits for its record: nobody waits for the sink there.
@@ -325,6 +341,7 @@ fn many_callers_share_one_keep_call() -> Result<()> {
     let st = Store::open(&dir.0, opts(Durability::Os, &sink))?;
     sink.hold(true);
     std::thread::scope(|s| {
+        let _free = sink.free_at_end();
         let first = s.spawn(|| st.write(vec![span("g", "first", now_ms())]));
         sink.wait_given(1);
         let others: Vec<_> = (0..8).map(|i| {
@@ -484,6 +501,7 @@ fn a_write_waits_while_the_sink_holds_max_sink_bytes() -> Result<()> {
     sink.hold(true);
     let done = AtomicBool::new(false);
     std::thread::scope(|s| {
+        let _free = sink.free_at_end();
         let a = s.spawn(|| st.write(vec![big("a", 1_000)]));
         sink.wait_given(1);
         let held = testing::sink_bytes(&st);
@@ -675,6 +693,7 @@ fn a_commit_while_keep_waits_loses_nothing_of_the_record() -> Result<()> {
     s.input = "z".repeat(3 << 20); // a record of several blocks
     sink.hold(true);
     std::thread::scope(|sc| -> Result<()> {
+        let _free = sink.free_at_end();
         let w = sc.spawn(|| st.write(vec![s.clone()]));
         sink.wait_given(1);
         let in_file = log_records(&dir.0);
@@ -695,7 +714,7 @@ fn a_commit_while_keep_waits_loses_nothing_of_the_record() -> Result<()> {
 #[test]
 fn the_options_stay_unwind_safe() {
     fn all<T: Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe>(_: &T) {}
-    struct NotUnwindSafe(std::cell::UnsafeCell<u8>);
+    struct NotUnwindSafe(#[allow(dead_code)] std::cell::UnsafeCell<u8>);
     unsafe impl Sync for NotUnwindSafe {}
     impl LogSink for NotUnwindSafe {
         fn start(&self, _: u64) -> std::io::Result<()> {
