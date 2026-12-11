@@ -520,6 +520,53 @@ fn read_files(dir: &Path, files: &[PathBuf], committed_seq: u64, refs: bool) -> 
     Ok((replay, last_seq))
 }
 
+/// How many records of the log of `store_dir` the commit `committed_seq` does not hold: the whole records (length
+/// and checksum good) that go on from it in order, as an open would apply them (`read_files`). Only reads, and
+/// decodes nothing: for a backup with no writer running (backup.rs). A file that is gone at its read is passed over.
+pub(crate) fn records_after(store_dir: &Path, committed_seq: u64) -> Result<u64> {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let mut files: Vec<PathBuf> = match fs::read_dir(store_dir.join("wal")) {
+        Ok(list) => list.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "log")).collect(),
+        Err(e) if gone(&e) => return Ok(0),
+        Err(e) => return Err(e.into()),
+    };
+    files.sort();
+    let mut last = committed_seq;
+    'files: for path in &files {
+        let (mut left, file) = match fs::metadata(path).and_then(|m| Ok((m.len(), File::open(path)?))) {
+            Ok(x) => x,
+            Err(e) if gone(&e) => continue,
+            Err(e) => return Err(e.into()),
+        };
+        let mut r = BufReader::with_capacity(1 << 20, file);
+        loop {
+            let mut head = [0u8; HEADER];
+            if r.read_exact(&mut head).is_err() {
+                break;
+            }
+            left = left.saturating_sub(HEADER as u64);
+            let len = u32::from_le_bytes(head[0..4].try_into().unwrap()) as u64;
+            let crc = u32::from_le_bytes(head[4..8].try_into().unwrap());
+            let seq = u64::from_le_bytes(head[8..16].try_into().unwrap());
+            if len > left {
+                break;
+            }
+            let mut body = vec![0u8; len as usize];
+            if r.read_exact(&mut body).is_err() || crc32fast::hash(&body) != crc {
+                break;
+            }
+            left -= len;
+            if seq > committed_seq {
+                if seq != last + 1 {
+                    break 'files;
+                }
+                last = seq;
+            }
+        }
+    }
+    Ok(last - committed_seq)
+}
+
 impl Wal {
     /// Opens the log. Returns it with the records that the last commit (`committed_seq`) does not hold, in order.
     /// `refs`: the store keeps references, so each record of spans comes with the places of its spans. `spool`: new

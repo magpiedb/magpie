@@ -957,6 +957,7 @@ async fn main() -> ExitCode {
         if let Some(n) = std::env::var("MAGPIE_BACKUP_ABORT_AT_STEP").ok().and_then(|v| v.parse().ok()) {
             magpiedb::testing::BACKUP_ABORT_AT.store(n, std::sync::atomic::Ordering::Relaxed);
         }
+        magpie_server::backup::raise_open_files();
         return match tokio::task::spawn_blocking(move || magpie_server::backup::run(&a)).await.expect("backup") {
             Ok(out) => {
                 println!("{out}");

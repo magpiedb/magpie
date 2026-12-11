@@ -1,4 +1,4 @@
-//! A backup of a running store (ANU-114, backup.rs; docs/PLAN.md D425 to D430).
+//! A backup of a running store (ANU-114, backup.rs; docs/PLAN.md D425 to D431).
 //!
 //! What these tests prove, each through the public calls: a backup while another thread writes and commits holds
 //! exactly one commit (a prefix of the writes, with every answer of the store for it); a merge that deletes the
@@ -286,6 +286,49 @@ fn a_crash_at_any_step_of_a_backup() -> Result<()> {
             assert_eq!((answers(&c, &traces(&c)?)?, sums(&c)?), want, "step {k} ({name})");
         }
     }
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// The child half of `a_backup_after_a_killed_writer_does_not_miss_accepted_writes`: a writer that commits batch 0,
+/// takes batch 1 into its write log, and ends with no commit. Does nothing unless that test started it.
+#[test]
+fn a_killed_writer_child() -> Result<()> {
+    let Ok(dir) = std::env::var("MAGPIE_BACKUP_KILLED_WRITER") else { return Ok(()) };
+    let st = Store::open(&dir, Options { durability: Durability::Os, commit_interval: None, ..Default::default() })?;
+    st.write(batch(0))?;
+    st.commit()?;
+    st.write(batch(1))?;
+    std::process::abort();
+}
+
+/// A writer that was killed (a crash, `kill -9`) with accepted writes that only its write log holds: a backup with
+/// no writer running would copy the last commit and miss them, though nothing will ever commit them but the next
+/// writer. So it is refused, names the way out, makes no folder and changes no byte of the store. After a writer
+/// open (it applies the log and commits) the backup holds every accepted write. With a writer running, the records
+/// after its last commit are its own: the backup is then that commit, as documented.
+#[test]
+fn a_backup_after_a_killed_writer_does_not_miss_accepted_writes() -> Result<()> {
+    let root = fresh("killed");
+    let live = root.join("live");
+    let out = std::process::Command::new(std::env::current_exe()?)
+        .args(["a_killed_writer_child", "--exact", "--test-threads=1", "--nocapture"])
+        .env("MAGPIE_BACKUP_KILLED_WRITER", &live)
+        .output()?;
+    assert!(!out.status.success(), "the child did not stop: {}", String::from_utf8_lossy(&out.stderr));
+    let files = folder::files(&live);
+    let e = magpiedb::backup(&live, root.join("copy")).unwrap_err().to_string();
+    assert!(e.contains("1 accepted write is only in the write log") && e.contains("start the server"), "{e}");
+    assert!(!root.join("copy").exists(), "a folder of a refused backup");
+    assert!(folder::files(&live) == files, "the store folder changed");
+    Store::open(&live, Options::default())?.close()?;
+    let r = magpiedb::backup(&live, root.join("copy"))?;
+    assert_eq!((r.spans, r.traces), (2 * K as u64, 2));
+    let st = Store::open(&live, Options { durability: Durability::Os, commit_interval: None, ..Default::default() })?;
+    st.write(batch(2))?;
+    let r = magpiedb::backup(&live, root.join("copy2"))?;
+    assert_eq!((r.spans, r.traces), (2 * K as u64, 2), "the backup next to a running writer is its last commit");
+    st.close()?;
     std::fs::remove_dir_all(&root).unwrap();
     Ok(())
 }

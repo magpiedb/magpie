@@ -4115,6 +4115,25 @@ impl WriterLock {
     }
 }
 
+/// Does a writer hold the writer lock of the store in `dir` now (in this process or another)? Makes no file: a folder
+/// with no lock file has had no writer. A free lock is taken for a moment (shared): a writer that starts in that
+/// moment is refused as a second writer (backup.rs, which asks only when it may refuse).
+pub(crate) fn writer_runs(dir: &Path) -> Result<bool> {
+    let file = match fs::File::open(dir.join(WRITER_LOCK)) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    match file.try_lock_shared() {
+        Ok(()) => {
+            drop(FileLock::held(file));
+            Ok(false)
+        }
+        Err(fs::TryLockError::WouldBlock) => Ok(true),
+        Err(fs::TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
 /// A lock of the operating system on a file (`flock`) that this process holds, freed by an unlock when this value
 /// goes, not only by the close of the file: the writer lock of a store, and Tantivy's locks in its index folders
 /// (`dir.rs` `IndexDir::acquire_lock`).
@@ -4734,7 +4753,7 @@ impl Store {
         if self.front.is_some() {
             self.commit()?;
         }
-        crate::backup::backup(path, to)
+        crate::backup::backup_keeping(path, to, self.front.as_ref().map(|f| f.space.min()))
     }
 
     /// Can the store take writes? It reads memory and the free space of the volume (one `statvfs`, at most every

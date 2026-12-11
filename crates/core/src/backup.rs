@@ -1,4 +1,4 @@
-//! A backup of a store while its writer runs (ANU-114; docs/PLAN.md D425 to D430).
+//! A backup of a store while its writer runs (ANU-114; docs/PLAN.md D425 to D431).
 //!
 //! The copy is the last commit of the store: both `meta.json` at one write-log number, and the segment files that
 //! they name. Those files never change once a `meta.json` names them (`CommitPoint::files`), so a copy of them is a
@@ -10,8 +10,10 @@
 //! (Tantivy's garbage collection, which always keeps the files of the `meta.json` on disk). So the backup reads
 //! both `meta.json`, then OPENS every file they name, and copies from the open files: on Unix a deleted file stays
 //! readable while it is open. A file that is gone before its open means that the writer moved on: the backup reads
-//! the new `meta.json` and opens again (as a read-only store does, `Follow::open`). It takes no lock and writes
-//! nothing in the store folder, so it cannot block or damage the live store, also when it is killed.
+//! the new `meta.json` and opens again (as a read-only store does, `Follow::open`). It writes nothing in the store
+//! folder and never holds a lock that a running writer needs, so it cannot block or damage the live store, also when
+//! it is killed. Only when the write log holds records after the commit does it ask the writer lock (shared, for a
+//! moment) whether a writer runs: with none, those accepted writes would be missing, and the backup is refused (D431).
 //!
 //! The copy goes into a new or empty folder. Its order (as the S3 download, D254): the mark `backup-unfinished` and
 //! the folder are flushed before the first byte; each file; both `.managed.json` and `meta.json` (the span index's
@@ -63,10 +65,19 @@ fn refuse(msg: String) -> Error {
 ///
 /// Refused: a folder that is no store of this build (the door), a store with no commit yet, a store whose two
 /// indexes stay at two commits (a writer that stopped between them: open it for writing once), a target folder
-/// that is not empty or lies inside the store folder, and a target volume with too little room (`DISK_FULL:`;
-/// on the volume of the store also the reserve that a store keeps free there, `Options::min_free_bytes` by default).
-/// Unix only (elsewhere an error): the copy reads files that a merge may have deleted.
+/// that is not empty or lies inside the store folder, a target volume with too little room (`DISK_FULL:`; on the
+/// volume of the store also the default reserve of a store there: `backup_keeping` takes another), and a store whose
+/// writer ended (a crash, a kill) with accepted writes that only its write log holds: a copy would miss them, and
+/// only the next writer applies them (open it for writing once). Unix only (elsewhere an error): the copy reads
+/// files that a merge may have deleted.
 pub fn backup(from: impl AsRef<Path>, to: impl AsRef<Path>) -> Result<BackupReport> {
+    backup_keeping(from, to, None)
+}
+
+/// `backup`, keeping `min_free_bytes` free on the volume of the store when the copy goes there: the reserve of the
+/// store (`Options::min_free_bytes`, `--min-free-mb` of magpie-server), so that the copy does not make the store
+/// refuse writes. None: the default reserve (`Options::min_free_bytes` None). `Store::backup` gives its own.
+pub fn backup_keeping(from: impl AsRef<Path>, to: impl AsRef<Path>, min_free_bytes: Option<u64>) -> Result<BackupReport> {
     let (from, to) = (from.as_ref(), to.as_ref());
     if cfg!(not(unix)) {
         // A file that a merge deletes must stay readable while it is open: proven on Unix only.
@@ -81,8 +92,9 @@ pub fn backup(from: impl AsRef<Path>, to: impl AsRef<Path>) -> Result<BackupRepo
     inside(from, to)?;
     let snap = snapshot(from)?;
     steps.step("snapshot");
+    all_committed(from, snap.point.wal_seq)?;
     let bytes = snap.files.iter().map(|h| h.len).sum::<u64>() + (snap.point.spans_meta.len() + snap.point.traces_meta.len()) as u64;
-    room(from, to, bytes)?;
+    room(from, to, bytes, min_free_bytes)?;
     let target = Target::claim(to, &mut steps)?;
     let mut guard = Unfinished(Some(&target));
     let copied = copy(&snap, to, &mut steps)?;
@@ -97,6 +109,25 @@ pub fn backup(from: impl AsRef<Path>, to: impl AsRef<Path>) -> Result<BackupRepo
     steps.step("verified");
     guard.0 = None;
     Ok(report)
+}
+
+/// Refuses a store whose writer ended with accepted writes that no commit holds (a crash, a kill): they are only in
+/// the write log, and only the next writer applies them, so a copy of the last commit would miss them (review of
+/// ANU-114: a backup after a `kill -9` said exit 0 and held 9 of 24 spans). With a writer running they are its
+/// own: it commits them, and the copy is its last commit, as documented. The log is read first: the writer lock is
+/// asked only when it holds such records (a running writer's lock is then refused at once, and is never held).
+fn all_committed(from: &Path, seq: u64) -> Result<()> {
+    match crate::wal::records_after(from, seq)? {
+        0 => Ok(()),
+        _ if crate::store::writer_runs(from)? => Ok(()),
+        n => {
+            let (s, is, them) = if n == 1 { ("", "is", "it") } else { ("s", "are", "them") };
+            Err(refuse(format!(
+                "{}: {n} accepted write{s} {is} only in the write log: the writer of the store ended (a crash or a kill) before its next commit, and only the next writer applies the log. A backup now would miss {them}. Open the store for writing once (start the server on it: it applies the log at its start), then back it up, or back it up while the server runs. Nothing was copied",
+                from.display()
+            )))
+        }
+    }
 }
 
 /// Refuses a target folder inside the store folder (the copy would be files of the store's folder).
@@ -194,13 +225,22 @@ fn snapshot(from: &Path) -> Result<Snapshot> {
 /// Opens every file of the commit. None: one is gone (a merge or the clean-up of a later commit deleted it).
 fn open_all(from: &Path, point: &CommitPoint) -> Result<Option<Vec<Held>>> {
     let mut out = vec![];
-    for rel in point.files()? {
+    let files = point.files()?;
+    let n = files.len();
+    for rel in files {
         match File::open(from.join(&rel)) {
             Ok(file) => {
                 let len = file.metadata()?.len();
                 out.push(Held { rel, file, len });
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            // EMFILE, 24 on Linux and macOS: the soft limit of open files (magpie-server raises it to the hard one).
+            Err(e) if e.raw_os_error() == Some(24) => {
+                return Err(refuse(format!(
+                    "{}: the backup holds every file of the commit open at once ({n} files: a merge may delete them during the copy), and this process may open fewer ({e}). Raise the limit of open files (`ulimit -n`), then back it up again. Nothing was copied",
+                    from.display()
+                )))
+            }
             Err(e) => return Err(refuse(format!("{}: {e}", from.join(&rel).display()))),
         }
     }
@@ -214,20 +254,23 @@ fn needs(bytes: u64) -> u64 {
 }
 
 /// Refuses a backup whose volume has not the room for it (`DISK_FULL:`, an error of the kind `StorageFull`). On the
-/// volume of the store, the default reserve of a store stays free too (`space::default_reserve`): the copy must not
-/// make the live store refuse writes. A volume that gives no numbers is not looked at (the copy then fails by
-/// itself, or not).
-fn room(from: &Path, to: &Path, bytes: u64) -> Result<()> {
+/// volume of the store, the reserve of the store stays free too (`min_free`; None: `space::default_reserve`): the
+/// copy must not make the live store refuse writes. A volume that gives no numbers is not looked at (the copy then
+/// fails by itself, or not).
+fn room(from: &Path, to: &Path, bytes: u64, min_free: Option<u64>) -> Result<()> {
     let to = absolute(to)?;
     let Some(there) = to.ancestors().find(|p| p.exists()) else { return Ok(()) };
     let Ok((free, total)) = crate::space::volume(there) else { return Ok(()) };
     let same = same_volume(from, there);
-    let reserve = if same { crate::space::default_reserve(total) } else { 0 };
+    let reserve = if same { min_free.unwrap_or_else(|| crate::space::default_reserve(total)) } else { 0 };
     let need = needs(bytes).saturating_add(reserve);
     if free < need {
         let mb = |b: u64| b.div_ceil(1 << 20);
         let why = if same {
-            format!(" (the copy, and the {} MB that a store keeps free on its volume: the backup is on the volume of the store)", mb(reserve))
+            format!(
+                " (the copy, and the {} MB that the store keeps free on its volume: min_free_bytes, --min-free-mb of magpie-server, by default 5% and at most 1 GiB; the backup is on the volume of the store)",
+                mb(reserve)
+            )
         } else {
             String::new()
         };

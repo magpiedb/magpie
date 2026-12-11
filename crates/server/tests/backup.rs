@@ -521,3 +521,65 @@ fn the_flags_of_backup() {
     assert!(into.status.code() == Some(1) && into.stderr.contains("inside"), "{into:?}");
     assert!(!st.join("bk").exists());
 }
+
+/// The reserve of the store's volume: `--min-free-mb` as the server's. A backup on the volume of the store that
+/// would leave less free than that is refused before its first byte, with `DISK_FULL` (no folder).
+#[test]
+fn a_backup_keeps_the_reserve_that_it_is_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let st = dir.path().join("st");
+    let w = open(&st, false).unwrap();
+    w.write(vec![magpiedb::Span::new("t1", "s1", "agent_run", 1_700_000_000_000)]).unwrap();
+    w.close().unwrap();
+    let c = dir.path().join("c");
+    let big = run(dir.path(), "big", &["backup", "--dir", s(&st), "--to", s(&c), "--min-free-mb", "999999999"], &[]);
+    assert!(big.status.code() == Some(1) && big.stderr.contains("DISK_FULL") && big.stderr.contains("--min-free-mb"), "{big:?}");
+    assert!(!c.exists());
+    let bad = run(dir.path(), "bad", &["backup", "--dir", s(&st), "--to", s(&c), "--min-free-mb", "x"], &[]);
+    assert!(bad.status.code() == Some(2) && bad.stderr.contains("--min-free-mb"), "{bad:?}");
+    let ok = run(dir.path(), "ok", &["backup", "--dir", s(&st), "--to", s(&c), "--min-free-mb", "0"], &[]);
+    assert!(ok.ok() && ok.json()["spans"] == 1, "{ok:?}");
+}
+
+/// One tenant into a folder inside the tenants folder would be a new tenant of the server, with the traces of
+/// another: refused, as for every tenant.
+#[test]
+fn one_tenant_is_not_copied_into_the_tenants_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("tenants");
+    let w = open(&root.join("acme"), false).unwrap();
+    w.write(vec![magpiedb::Span::new("t1", "s1", "agent_run", 1_700_000_000_000)]).unwrap();
+    w.close().unwrap();
+    let inside = run(dir.path(), "inside", &["backup", "--tenants-dir", s(&root), "--tenant", "acme", "--to", s(&root.join("bk"))], &[]);
+    assert!(inside.status.code() == Some(1) && inside.stderr.contains("inside the tenants folder"), "{inside:?}");
+    assert!(!root.join("bk").exists());
+}
+
+/// The backup holds every file of the commit open at once (a merge may delete them during the copy). A store of
+/// more files than the soft limit of open files of the shell: the command raises its soft limit to the hard one.
+#[test]
+fn a_backup_of_more_files_than_the_soft_limit_of_open_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let st = dir.path().join("st");
+    let w = magpiedb::Store::open(&st, magpiedb::Options { durability: magpiedb::Durability::Os, commit_interval: None, ..Default::default() }).unwrap();
+    for i in 0..6 {
+        let mut sp = magpiedb::Span::new(&format!("t{i}"), "s1", "agent_run", 1_700_000_000_000 + i);
+        sp.input = format!("words of span {i}");
+        w.write(vec![sp]).unwrap();
+        w.commit().unwrap();
+    }
+    w.close().unwrap();
+    let c = dir.path().join("c");
+    let (o, e) = (dir.path().join("lim.out"), dir.path().join("lim.err"));
+    let child = Command::new("sh")
+        .args(["-c", "ulimit -S -n 24 && exec \"$0\" \"$@\"", BIN, "backup", "--dir", s(&st), "--to", s(&c)])
+        .stdin(Stdio::null())
+        .stdout(std::fs::File::create(&o).unwrap())
+        .stderr(std::fs::File::create(&e).unwrap())
+        .spawn()
+        .unwrap();
+    let out = finish(child, &o, &e, 120);
+    assert!(out.ok(), "{out:?}");
+    let r = out.json();
+    assert!(r["files"].as_u64().unwrap() > 24 && r["spans"] == 6, "{r}");
+}

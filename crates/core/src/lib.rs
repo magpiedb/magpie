@@ -68,7 +68,7 @@ mod tokenizer;
 mod trace;
 mod wal;
 
-pub use backup::{backup, BackupReport, UNFINISHED_BACKUP};
+pub use backup::{backup, backup_keeping, BackupReport, UNFINISHED_BACKUP};
 pub use json::{MAX_FILTER_DEPTH, MAX_JSON_DEPTH};
 pub use export::{Export, ExportQuery, ScoreExportQuery, SpanKey, TraceSpan, TraceSpanList, TraceSpansQuery};
 pub use query::{

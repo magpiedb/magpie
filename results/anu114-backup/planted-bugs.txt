@@ -1,0 +1,30 @@
+11:53:56 start
+11:54:28 clean run magpiedb --test backup: exit 0
+11:55:13 clean run magpie-server --test backup: exit 0
+11:55:42 P1 copy by path, not from the open files: magpiedb --test backup: exit 101, built True, failed tests: ['test a_merge_that_deletes_the_files_during_the_copy_does_not_change_the_copy ... FAILED']
+11:55:42 P1 copy by path, not from the open files: PASS (caught)
+11:56:14 P2 the record first and no mark: magpiedb --test backup: exit 101, built True, failed tests: ['test a_crash_at_any_step_of_a_backup ... FAILED', 'test disk::a_volume_that_fills_during_the_backup_ends_it_and_its_copy_goes ... FAILED']
+11:56:56 P2 the record first and no mark: magpie-server --test backup: exit 101, built True, failed tests: ['test a_backup_stopped_in_the_middle_leaves_the_store_and_no_copy_that_opens ... FAILED', 'test a_backup_killed_at_any_moment_leaves_no_copy_that_looks_whole ... FAILED']
+11:56:56 P2 the record first and no mark: PASS (caught)
+11:57:25 P3 the door does not look for the mark: magpiedb --test backup: exit 101, built True, failed tests: ['test a_crash_at_any_step_of_a_backup ... FAILED']
+11:58:06 P3 the door does not look for the mark: magpie-server --test backup: exit 101, built True, failed tests: ['test a_backup_stopped_in_the_middle_leaves_the_store_and_no_copy_that_opens ... FAILED', 'test a_backup_killed_at_any_moment_leaves_no_copy_that_looks_whole ... FAILED']
+11:58:06 P3 the door does not look for the mark: PASS (caught)
+11:58:34 P4 no clean-up after an error: magpiedb --test backup: exit 101, built True, failed tests: ['test disk::a_volume_that_fills_during_the_backup_ends_it_and_its_copy_goes ... FAILED']
+11:58:34 P4 no clean-up after an error: PASS (caught)
+11:59:05 P5 Store::backup does not commit first: magpiedb --test backup: exit 101, built True, failed tests: ['test a_backup_while_another_thread_writes_holds_one_commit ... FAILED']
+11:59:05 P5 Store::backup does not commit first: PASS (caught)
+11:59:31 P6 no .managed.json in the copy: magpiedb --test backup: exit 0, built True, failed tests: []
+11:59:31 P6 no .managed.json in the copy: MISSED
+12:00:02 P7 two meta.json of two commits are taken: magpiedb --test backup: exit 101, built True, failed tests: ['test a_backup_while_another_thread_writes_holds_one_commit ... FAILED']
+12:00:02 P7 two meta.json of two commits are taken: PASS (caught)
+12:00:29 P8 no look at the room before the copy: magpiedb --test backup: exit 101, built True, failed tests: ['test disk::a_backup_onto_a_volume_with_too_little_room_is_refused_before_it_starts ... FAILED']
+12:00:29 P8 no look at the room before the copy: PASS (caught)
+12:01:08 P9 a tenants backup with a failed tenant removes its mark: magpie-server --test backup: exit 101, built True, failed tests: ['test a_backup_of_a_tenants_folder_copies_every_tenant ... FAILED']
+12:01:08 P9 a tenants backup with a failed tenant removes its mark: PASS (caught)
+12:06:31 P10 a server starts on a tenants folder with the mark: magpie-server --test backup: exit 101, built True, failed tests: ['test a_backup_of_a_tenants_folder_copies_every_tenant ... FAILED']
+12:06:31 P10 a server starts on a tenants folder with the mark: PASS (caught)
+12:06:31 all done
+13:20:59 start (only ['P6'])
+13:21:44 P6 no .managed.json in the copy: magpiedb --test backup: exit 101, built True, failed tests: ['test a_copy_opens_for_writing_and_takes_writes ... FAILED']
+13:21:44 P6 no .managed.json in the copy: PASS (caught)
+13:21:44 all done

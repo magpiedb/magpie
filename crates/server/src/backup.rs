@@ -1,4 +1,4 @@
-//! `magpie-server backup` (ANU-114; docs/PLAN.md D425 to D430): a copy of a store, or of every store of a
+//! `magpie-server backup` (ANU-114; docs/PLAN.md D425 to D431): a copy of a store, or of every store of a
 //! tenants folder, while a server runs on it and takes writes. The copy itself is the engine's
 //! (`magpiedb::backup`): the last commit, from the files it opened; nothing in the store folder is changed.
 //!
@@ -17,6 +17,7 @@ Copies a store into a new folder while a server runs on it and takes writes (als
 store's last commit (the server commits every 0.5 s while writes come): a store of its own, that opens with
 `magpie-server --dir <copy>`. Nothing in the store folder is changed. Run it on the machine of the store, as a user
 who can read its folder; it needs no API key. The JSON on stdout: the commit (walSeq), spans, traces, files, bytes.
+A store whose server was killed with writes not yet committed is refused: start the server on it once, then back up.
 Exit 0: the copy is whole; 1: no copy (a half copy is deleted; after a kill the folder holds the file
 backup-unfinished, and no store opens it); 2: wrong flags.
   [--dir <store directory>]   the store (default: the default store of magpie-server, as without --dir)
@@ -24,7 +25,9 @@ backup-unfinished, and no store opens it); 2: wrong flags.
                               holds the file backup-unfinished until every tenant is copied (a server does not start
                               on it as --tenants-dir)
   [--tenant <id>]             with --tenants-dir: that tenant only, into <to>
-  --to <new folder>           a folder that is not there, or is empty; not inside the store";
+  --to <new folder>           a folder that is not there, or is empty; not inside the store
+  [--min-free-mb N]           when <to> is on the volume of the store: the free space that the store keeps there
+                              (give the --min-free-mb of the server; default: 5% of the volume, at most 1 GiB)";
 
 /// Where the copy comes from.
 #[derive(Debug)]
@@ -38,12 +41,17 @@ pub enum Source {
 pub struct Args {
     pub from: Source,
     pub to: PathBuf,
+    /// `--min-free-mb` in bytes: the reserve of the store's volume. None: the default of a store.
+    pub min_free: Option<u64>,
+    /// With `--tenant`: the tenants folder, which `to` must not be in (a copy there is a new tenant of the server).
+    pub tenants_dir: Option<PathBuf>,
 }
 
 /// The flags of `backup`. `default_store`: the store of the server with no `--dir`. Err: a message for a wrong flag
 /// (`USAGE` for `--help`).
 pub fn args(mut it: impl Iterator<Item = String>, default_store: Option<PathBuf>) -> Result<Args, String> {
     let (mut dir, mut tenants, mut tenant, mut to) = (None::<PathBuf>, None::<PathBuf>, None::<String>, None::<PathBuf>);
+    let mut min_free = None;
     while let Some(arg) = it.next() {
         if arg == "--help" || arg == "-h" {
             return Err(USAGE.into());
@@ -63,10 +71,15 @@ pub fn args(mut it: impl Iterator<Item = String>, default_store: Option<PathBuf>
             "--tenants-dir" => tenants = Some(value.into()),
             "--tenant" => tenant = Some(value),
             "--to" => to = Some(value.into()),
+            // As the server's flag (main.rs).
+            "--min-free-mb" => {
+                min_free = Some(value.parse::<u64>().ok().filter(|m| *m < 1 << 40).ok_or("backup: --min-free-mb needs a whole number of megabytes (0: no reserve)")? << 20)
+            }
             _ => return Err(format!("backup: unknown flag {flag}")),
         }
     }
     let to = to.ok_or("backup: --to <new folder> is required")?;
+    let tenants_dir = tenants.clone().filter(|_| tenant.is_some());
     let from = match (dir, tenants, tenant) {
         (Some(d), None, None) => Source::Store(d),
         (None, Some(t), None) => Source::Tenants(t),
@@ -78,8 +91,35 @@ pub fn args(mut it: impl Iterator<Item = String>, default_store: Option<PathBuf>
         (_, None, Some(_)) => return Err("backup: --tenant is for --tenants-dir".into()),
         _ => return Err("backup: give --dir <store directory>, or --tenants-dir <directory> (with --tenant <id> for one tenant)".into()),
     };
-    Ok(Args { from, to })
+    Ok(Args { from, to, min_free, tenants_dir })
 }
+
+/// Raises the soft limit of open files of this process to its hard limit (on macOS at most 10240, `OPEN_MAX`, the
+/// most that `setrlimit` takes there): a backup holds every file of the commit open at once, and the soft limit of a
+/// shell is often 256 (macOS) or 1024 (Linux). Go does the same for every program since 1.19. A failure leaves the
+/// limit as it was (the backup then names the limit if it is too low).
+#[cfg(unix)]
+pub fn raise_open_files() {
+    let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: `getrlimit` writes one `rlimit`.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } != 0 {
+        return;
+    }
+    let now = lim.rlim_cur;
+    for want in [lim.rlim_max, lim.rlim_max.min(10240)] {
+        if want <= now {
+            return;
+        }
+        lim.rlim_cur = want;
+        // SAFETY: `setrlimit` reads one `rlimit`.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lim) } == 0 {
+            return;
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub fn raise_open_files() {}
 
 fn report(r: &magpiedb::BackupReport) -> Value {
     json!({"walSeq": r.wal_seq, "spans": r.spans, "traces": r.traces, "files": r.files, "bytes": r.bytes})
@@ -94,13 +134,19 @@ pub fn run(a: &Args) -> Result<Value, (String, Option<Value>)> {
             if dir.join(magpie_s3::CACHE_NOTE).exists() && !dir.join("store.json").exists() {
                 return Err((format!("{}: the cache folder of a read-only server on a bucket (--cache-dir) is not a store. Back up the --dir of the writer, or the bucket. Nothing was copied", dir.display()), None));
             }
-            let r = magpiedb::backup(dir, &a.to).map_err(|e| (e.to_string(), None))?;
+            if let Some(root) = &a.tenants_dir {
+                let fail = |e: std::io::Error| (e.to_string(), None);
+                if absolute(&a.to).map_err(fail)?.starts_with(absolute(root).map_err(fail)?) {
+                    return Err((format!("{}: the backup folder is inside the tenants folder {}: the copy would be a tenant of the server. Give a folder outside it", a.to.display(), root.display()), None));
+                }
+            }
+            let r = magpiedb::backup_keeping(dir, &a.to, a.min_free).map_err(|e| (e.to_string(), None))?;
             let mut out = json!({"from": dir.display().to_string(), "to": a.to.display().to_string()});
             out.as_object_mut().unwrap().extend(report(&r).as_object().unwrap().clone());
             out["seconds"] = round(started.elapsed().as_secs_f64()).into();
             Ok(out)
         }
-        Source::Tenants(root) => tenants(root, &a.to, started),
+        Source::Tenants(root) => tenants(root, &a.to, a.min_free, started),
     }
 }
 
@@ -110,7 +156,7 @@ fn round(s: f64) -> f64 {
 
 /// Every tenant of `root` into `to/<tenant>`. `to` gets the mark of an unfinished backup first; it goes when every
 /// tenant is copied. A tenant that fails does not stop the others: the answer names it, and the mark stays.
-fn tenants(root: &Path, to: &Path, started: Instant) -> Result<Value, (String, Option<Value>)> {
+fn tenants(root: &Path, to: &Path, min_free: Option<u64>, started: Instant) -> Result<Value, (String, Option<Value>)> {
     let fail = |m: String| (m, None);
     if !root.is_dir() {
         return Err(fail(format!("{}: no tenants folder", root.display())));
@@ -130,7 +176,7 @@ fn tenants(root: &Path, to: &Path, started: Instant) -> Result<Value, (String, O
     claim(to).map_err(fail)?;
     let (mut done, mut failed, mut no_store) = (vec![], vec![], vec![]);
     for id in &ids {
-        match magpiedb::backup(root.join(id), to.join(id)) {
+        match magpiedb::backup_keeping(root.join(id), to.join(id), min_free) {
             Ok(r) => {
                 let mut one = json!({"tenant": id});
                 one.as_object_mut().unwrap().extend(report(&r).as_object().unwrap().clone());
@@ -240,7 +286,9 @@ mod tests {
         let a = parse(&["--to", "b"]).unwrap();
         assert!(matches!(a.from, Source::Store(ref d) if d == Path::new("/default")) && a.to == Path::new("b"));
         let a = parse(&["--tenants-dir=t", "--tenant", "acme", "--to", "b"]).unwrap();
-        assert!(matches!(a.from, Source::Store(ref d) if d == Path::new("t/acme")));
+        assert!(matches!(a.from, Source::Store(ref d) if d == Path::new("t/acme")) && a.tenants_dir.as_deref() == Some(Path::new("t")));
+        assert_eq!(parse(&["--to", "b", "--min-free-mb", "5"]).unwrap().min_free, Some(5 << 20));
+        assert!(parse(&["--to", "b", "--min-free-mb", "-1"]).unwrap_err().contains("--min-free-mb"));
         assert!(matches!(parse(&["--tenants-dir", "t", "--to", "b"]).unwrap().from, Source::Tenants(_)));
         assert_eq!(parse(&["--dir", "s"]).err().unwrap(), "backup: --to <new folder> is required");
         assert!(parse(&["--dir", "s", "--tenants-dir", "t", "--to", "b"]).is_err());
