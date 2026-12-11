@@ -754,10 +754,14 @@ fn a_commit_while_keep_waits_loses_nothing_of_the_record() -> Result<()> {
         let in_file = log_records(&dir.0);
         assert_eq!(in_file.len(), 1, "the test is wrong");
         st.commit()?; // does not wait for the sink
-        assert_eq!(log_records(&dir.0), in_file, "the commit deleted the log file while the sink did not have its record");
+        // Never `assert_eq!` on the records: a failure would print 3 MB of bytes as numbers (15 MB of output in the
+        // planted bug `log-file-goes-before-the-sink-has-it`).
+        let now = log_records(&dir.0);
+        assert!(now == in_file, "the commit deleted the log file while the sink did not have its record: the log has the records {:?}", now.iter().map(|r| (r.0, r.1.len())).collect::<Vec<_>>());
         sink.hold(false);
         w.join().unwrap()?;
-        assert_eq!(sink.records.lock().unwrap().get(&1), Some(&in_file[0].1), "the sink did not get the bytes of the log file");
+        let got = sink.records.lock().unwrap().get(&1).cloned();
+        assert!(got.as_ref() == Some(&in_file[0].1), "the sink did not get the bytes of the log file: it has {:?} bytes for record 1, the file {}", got.map(|b| b.len()), in_file[0].1.len());
         st.commit()?;
         assert!(log_records(&dir.0).is_empty(), "the log file stayed after the sink and a commit both had its record");
         Ok(())
