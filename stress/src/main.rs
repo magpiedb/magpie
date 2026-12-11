@@ -163,6 +163,19 @@ fn pieces() -> bool {
     *PIECES.get_or_init(|| std::env::args().any(|a| a == "--pieces"))
 }
 
+/// The hidden W of `bigtrace --writer-bytes N` (gate 6, row F4), from the variable its parent set for it and its
+/// children: a number of bytes above 0, or none (the constant W). Anything else stops the run.
+fn writer_bytes() -> Option<usize> {
+    match std::env::var("STRESS_WRITER_BYTES") {
+        Err(std::env::VarError::NotPresent) => None,
+        Ok(v) => match v.parse::<usize>() {
+            Ok(n) if n > 0 => Some(n),
+            _ => panic!("--writer-bytes must be a number of bytes above 0, not {v:?}"),
+        },
+        Err(e) => panic!("--writer-bytes: {e}"),
+    }
+}
+
 /// The texts a run generates, chosen apart from the engine option `--pieces` (gate 6: the same bytes with pieces off
 /// and on). `--workload <name>`; without it a run keeps its old texts: `long-texts` when `--pieces` is given to
 /// `crash`, `updates` or `soak` (and their children), `plain` otherwise, so an old command makes the same data.
@@ -1983,7 +1996,7 @@ fn bigtrace(a: &[String]) -> R<()> {
     }
     pass &= !pointer_fail;
     let v = json!({"pass": pass, "power": power(), "times_in_file": ac, "batch_spans": BIG_BATCH, "batches_per_commit": BIG_COMMIT_EVERY, "page_rows": BIG_PAGE,
-        "pieces": pieces(), "workload": workload().name(), "sizes": sizes, "default_sizes": sizes == [30_000, 100_000] && span_mb == 30,
+        "pieces": pieces(), "workload": workload().name(), "writer_bytes": writer_bytes(), "sizes": sizes, "default_sizes": sizes == [30_000, 100_000] && span_mb == 30,
         "span_input_bytes": BIG_INPUT,
         "footprint": "footprint_peak_mb: the highest phys_footprint of the step's process (it opens the store, runs the step, checks every answer). The step 'open' is the store opened and nothing more. footprint_peak_of_the_call_mb, footprint_peak_of_the_export_mb: the same counter read right after the call (or after an export whose chunks are only counted), before the checker makes its own copy of the answer: the store's own cost. footprint_after_the_call_mb: with the answer still held, and with what the allocator has not yet given back.",
         "traces": traces, "span_30mb": one});
@@ -2324,16 +2337,20 @@ fn child_bigtrace(a: &[String]) -> R<()> {
                 let s = big_span(n, i, true);
                 text += (s.input.len() + s.output.len()) as u64;
             }
+            // The texts of the small traces too (row F4: the store's bytes per raw text byte of all it holds).
+            let other_text: u64 = (0..batches).flat_map(other_trace).map(|s| (s.input.len() + s.output.len()) as u64).sum();
             if (st.span_count(), st.trace_count()) != (n + batches * 4, batches + 1) {
                 bad(format!("after the load: {} spans, {} traces; expected {} and {}", st.span_count(), st.trace_count(), n + batches * 4, batches + 1));
             }
             out = json!({"spans_in_trace": n, "span_versions_written": calls, "batches": batches, "commits": commits, "other_traces": batches, "other_spans": batches * 4,
-                "text_bytes_of_trace": text, "segments_before_close": st.segment_count(), "pieces": pieces(), "workload": workload().name(),
-                "writer_counts": writer_counts(&st), "budget": testing::ledger(&st)});
+                "text_bytes_of_trace": text, "text_bytes_written": text + other_text, "segments_before_close": st.segment_count(), "pieces": pieces(), "workload": workload().name(),
+                "writer_bytes": writer_bytes(), "writer_counts": writer_counts(&st), "budget": testing::ledger(&st)});
             st.close()?;
             let st = Store::open(dir, read_only)?;
             out["segments"] = st.segment_count().into();
-            out["disk_mb"] = mb(st.disk_bytes()?).into();
+            let disk = st.disk_bytes()?;
+            out["disk_mb"] = mb(disk).into();
+            out["disk_bytes"] = disk.into();
         }
         "open" => {
             let st = Store::open(dir, read_only)?;
@@ -3576,7 +3593,11 @@ fn main() {
     if let Some((place, n)) = std::env::var("STRESS_ABORT_REBUILD").ok().and_then(|v| v.split_once(':').and_then(|(p, n)| Some((p.parse::<usize>().ok()?, n.parse::<u64>().ok()?)))) {
         testing::ABORT_IN_REBUILD[place].store(n, Relaxed);
     }
-    for (flag, var) in [("--durability", "STRESS_DURABILITY"), ("--maxq-mb", "STRESS_MAXQ_MB"), ("--big-from", "STRESS_BIG_FROM")] {
+    if has(&a, "--writer-bytes") {
+        // Gate 6, row F4 (G6-D-NEW-3): the hidden W of the writer (`testing::WRITER_BYTES`), never a user option.
+        assert!(a.get(1).map(String::as_str) == Some("bigtrace"), "--writer-bytes is for `bigtrace` only");
+    }
+    for (flag, var) in [("--durability", "STRESS_DURABILITY"), ("--maxq-mb", "STRESS_MAXQ_MB"), ("--big-from", "STRESS_BIG_FROM"), ("--writer-bytes", "STRESS_WRITER_BYTES")] {
         if let Some(v) = sflag(&a, flag) {
             std::env::set_var(var, v);
         }
@@ -3585,6 +3606,11 @@ fn main() {
     // spans as a big one (256 without it), so that the small traces of a test go the way of big ones (ANU-64).
     if let Some(n) = std::env::var("STRESS_BIG_FROM").ok().and_then(|v| v.parse::<usize>().ok()) {
         testing::BIG_TRACE_SPANS.set(n);
+    }
+    // `bigtrace --writer-bytes N` (gate 6, row F4): the stores that the main thread of this process and of its
+    // children opens get a W of N bytes (the hidden hook of the window, D-NEW-1).
+    if let Some(n) = writer_bytes() {
+        testing::WRITER_BYTES.set(n);
     }
     watchdog();
     let r = match a.get(1).map(String::as_str) {
