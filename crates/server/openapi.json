@@ -4,7 +4,7 @@
     "title": "magpie-server HTTP API",
     "version": "0.1.0",
     "summary": "Store and query the traces of AI agents: OTLP in, a JSON query API out.",
-    "description": "The HTTP API of `magpie-server`, for a program or a dashboard of your own. Times are Unix milliseconds (`startedAt`), with an ISO text next to them (`startedAtIso`). Cost is in nano-dollars (`costNanos`, 1e-9 US dollars), with US dollars next to it (`costUsd`, left out when 0). Lists come in pages: give `nextCursor` back as `cursor`. Errors are `{\"error\": \"...\"}`. Request bodies refuse unknown fields; answers may get new fields in a later version.\n\nAuth: a server started with `--auth keys` needs `Authorization: Bearer <key>` on every route but `/healthz` and the viewer. A key has the right `read`, `write` or both, and one tenant. A server with no keys needs none.\n\nThis file is checked against the code by tests (`crates/server/src/openapi.rs`, `crates/server/tests/openapi.rs`).",
+    "description": "The HTTP API of `magpie-server`, for a program or a dashboard of your own. Times are Unix milliseconds (`startedAt`), with an ISO text next to them (`startedAtIso`). Cost is in nano-dollars (`costNanos`, 1e-9 US dollars), with US dollars next to it (`costUsd`, left out when 0). Lists come in pages: give `nextCursor` back as `cursor`. Errors are `{\"error\": \"...\"}`. Request bodies refuse unknown fields; answers may get new fields in a later version.\n\nAuth: a server started with `--auth keys` needs `Authorization: Bearer <key>` on every route but `/healthz`, the viewer and the MCP browser login (the tag MCP login: public, as OAuth needs). A key has the right `read`, `write` or both, and one tenant. A server with no keys needs none.\n\nThis file is checked against the code by tests (`crates/server/src/openapi.rs`, `crates/server/tests/openapi.rs`).",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -65,6 +65,10 @@
     {
       "name": "MCP",
       "description": "Tools for AI agents."
+    },
+    {
+      "name": "MCP login",
+      "description": "The MCP browser login (OAuth 2.1): only on a server with `--auth keys` and `--public-url`. An AI agent finds it from the 401 of `/mcp`; a person approves it once in the browser."
     },
     {
       "name": "Viewer",
@@ -1781,7 +1785,7 @@
         "operationId": "mcp",
         "summary": "MCP (Model Context Protocol)",
         "x-magpie-right": "read",
-        "description": "Read-only tools over the query API for AI agents: one JSON-RPC 2.0 message per POST (Streamable HTTP, no session). Not a REST route: see the README of the server, section MCP. Off with `--no-mcp`.",
+        "description": "Read-only tools over the query API for AI agents: one JSON-RPC 2.0 message per POST (Streamable HTTP, no session). Not a REST route: see the README of the server, section MCP. Off with `--no-mcp`. With `--public-url` (the MCP browser login) it also takes the token of a login (read-only, one tenant): see the tag MCP login.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Tenant"
@@ -1823,7 +1827,22 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthorized"
+            "description": "With API keys: no key, an unknown key or an expired key (or token). With the MCP browser login (`--public-url`), `WWW-Authenticate` points to the metadata: `Bearer resource_metadata=\"<public-url>/.well-known/oauth-protected-resource/mcp\", scope=\"read\"` (RFC 9728), with `error=\"invalid_token\"` when a key or token was sent.",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string",
+                  "pattern": "^Bearer( |$)"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -1844,6 +1863,694 @@
               "application/json": {
                 "schema": {
                   "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          },
+          {
+            "mcpLogin": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/.well-known/oauth-protected-resource": {
+      "get": {
+        "tags": [
+          "MCP login"
+        ],
+        "operationId": "oauthProtectedResourceRoot",
+        "summary": "Protected resource metadata (whole server)",
+        "x-magpie-right": "public",
+        "security": [],
+        "description": "RFC 9728 for the resource `<public-url>`. Public.",
+        "responses": {
+          "200": {
+            "description": "The metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtectedResourceMetadata"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/.well-known/oauth-protected-resource/mcp": {
+      "get": {
+        "tags": [
+          "MCP login"
+        ],
+        "operationId": "oauthProtectedResource",
+        "summary": "Protected resource metadata of /mcp",
+        "x-magpie-right": "public",
+        "security": [],
+        "description": "RFC 9728 for the resource `<public-url>/mcp`: the 401 of `/mcp` points here (`WWW-Authenticate: Bearer resource_metadata=...`). Public.",
+        "responses": {
+          "200": {
+            "description": "The metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtectedResourceMetadata"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/.well-known/oauth-authorization-server": {
+      "get": {
+        "tags": [
+          "MCP login"
+        ],
+        "operationId": "oauthAuthorizationServer",
+        "summary": "Authorization server metadata",
+        "x-magpie-right": "public",
+        "security": [],
+        "description": "RFC 8414. Public.",
+        "responses": {
+          "200": {
+            "description": "The metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationServerMetadata"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/register": {
+      "post": {
+        "tags": [
+          "MCP login"
+        ],
+        "operationId": "oauthRegister",
+        "summary": "Register an app",
+        "x-magpie-right": "public",
+        "security": [],
+        "description": "Dynamic Client Registration (RFC 7591). Every app is a public client (no secret; PKCE). Any program may register: a person decides on the consent page. Apps with no login are forgotten after 30 days.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientRegistration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The app is registered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientInformation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A redirect URI that cannot be used (`invalid_redirect_uri`), or a registration that is not one (`invalid_client_metadata`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request came from a page of another site (`CROSS_SITE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The body did not arrive within `--body-timeout`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 16 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "`Content-Type: application/json` is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many registrations on this server in the last minute.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The login file cannot be written now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/authorize": {
+      "get": {
+        "tags": [
+          "MCP login"
+        ],
+        "operationId": "oauthAuthorize",
+        "summary": "The consent page",
+        "x-magpie-right": "public",
+        "security": [],
+        "description": "The authorization request (RFC 6749 section 4.1.1, PKCE S256 required, RFC 8707 `resource`). An unknown app or a redirect URI it did not register: a page, never a redirect. Any other error goes back to the app with `error`, `state` and `iss` (RFC 9207).",
+        "parameters": [
+          {
+            "name": "response_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`code`."
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "From `/oauth/register`."
+          },
+          {
+            "name": "redirect_uri",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "One the app registered (a loopback one on any port). It may be left out when the app registered one that is not loopback."
+          },
+          {
+            "name": "code_challenge",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "PKCE (RFC 7636)."
+          },
+          {
+            "name": "code_challenge_method",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`S256`."
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Sent back to the app."
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`read` (the only scope; other values are ignored)."
+          },
+          {
+            "name": "resource",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`<public-url>/mcp` or `<public-url>` (RFC 8707)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page: the person gives a read API key or a login code.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "303": {
+            "description": "Back to the app with an error (`Location`)."
+          },
+          "400": {
+            "description": "An unknown app, or a redirect URI it did not register: nothing is sent to it.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many login pages on this server in the last minute.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "MCP login"
+        ],
+        "operationId": "oauthConsent",
+        "summary": "The consent form",
+        "x-magpie-right": "public",
+        "security": [],
+        "description": "The form of the consent page (not for programs): first a key or code (`check`), then the person allows (`allow`) or denies (`deny`). It needs the page's cookie and its CSRF token. 5 wrong keys or codes end the page.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "request",
+                  "csrf",
+                  "action"
+                ],
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "The id of the page."
+                  },
+                  "csrf": {
+                    "type": "string",
+                    "description": "The CSRF token of the page."
+                  },
+                  "action": {
+                    "type": "string",
+                    "description": "`check`, `allow` or `deny`."
+                  },
+                  "credential": {
+                    "type": "string",
+                    "description": "A read API key or a login code (with `check`)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The next step: the question with the tenant (\"Allow ... to read the traces of ...?\").",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "303": {
+            "description": "Back to the app (`Location`): the code, `state` and `iss`, or `error=access_denied`."
+          },
+          "400": {
+            "description": "The page has ended, was used, or took 5 wrong tries.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key or code was not accepted (the page again, with the reason).",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not sent by the page this browser opened (no cookie or a wrong CSRF token), or from a page of another site (`CROSS_SITE`).",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The body did not arrive within `--body-timeout`.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 16 KiB.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Not the login form.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong keys or codes on this server in the last minute.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The login file cannot be written now.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/token": {
+      "post": {
+        "tags": [
+          "MCP login"
+        ],
+        "operationId": "oauthToken",
+        "summary": "Tokens",
+        "x-magpie-right": "public",
+        "security": [],
+        "description": "An authorization code with its PKCE verifier (`grant_type=authorization_code`), or a refresh token (`grant_type=refresh_token`, rotation: a new refresh token each time). A code sent twice ends the login made with it; a replaced refresh token sent again later than 30 s ends its login.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "grant_type"
+                ],
+                "properties": {
+                  "grant_type": {
+                    "type": "string",
+                    "description": "`authorization_code` or `refresh_token`."
+                  },
+                  "code": {
+                    "type": "string",
+                    "description": "With `authorization_code`."
+                  },
+                  "code_verifier": {
+                    "type": "string",
+                    "description": "With `authorization_code`."
+                  },
+                  "redirect_uri": {
+                    "type": "string",
+                    "description": "With `authorization_code`: the one of the authorization request."
+                  },
+                  "client_id": {
+                    "type": "string",
+                    "description": "The app's id."
+                  },
+                  "refresh_token": {
+                    "type": "string",
+                    "description": "With `refresh_token`."
+                  },
+                  "resource": {
+                    "type": "string",
+                    "description": "`<public-url>/mcp` or `<public-url>` (RFC 8707)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New tokens (`Cache-Control: no-store`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_grant` (an unknown, used or ended code or refresh token, a wrong PKCE verifier, another app or redirect URI, a key that was taken back), `invalid_request`, `invalid_target` or `unsupported_grant_type`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request came from a page of another site (`CROSS_SITE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The body did not arrive within `--body-timeout`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 16 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed token requests on this server in the last minute.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The login file cannot be written now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/revoke": {
+      "post": {
+        "tags": [
+          "MCP login"
+        ],
+        "operationId": "oauthRevoke",
+        "summary": "End a login",
+        "x-magpie-right": "public",
+        "security": [],
+        "description": "RFC 7009: an access or refresh token of a login ends the whole login. `200` also for a token that is not known.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "description": "An access or refresh token."
+                  },
+                  "token_type_hint": {
+                    "type": "string",
+                    "description": "Ignored."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done (an empty object).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No token, or not a form.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request came from a page of another site (`CROSS_SITE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The body did not arrive within `--body-timeout`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 16 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The login file cannot be written now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
                 }
               }
             }
@@ -1886,6 +2593,20 @@
         "type": "http",
         "scheme": "basic",
         "description": "Only on the OTLP trace routes: the key as the password of Basic auth (the user name is not read), for the Langfuse SDK."
+      },
+      "mcpLogin": {
+        "type": "oauth2",
+        "description": "The MCP browser login, only with `--auth keys` and `--public-url`, and only on `/mcp`: a read-only token of one tenant, given to an AI agent after a person approved it with a read API key or a login code (`magpie-server mcp login-code`). The URLs are relative to the server's `--public-url`.",
+        "flows": {
+          "authorizationCode": {
+            "authorizationUrl": "/oauth/authorize",
+            "tokenUrl": "/oauth/token",
+            "refreshUrl": "/oauth/token",
+            "scopes": {
+              "read": "Read the traces of the tenant that approved the login, through the MCP tools."
+            }
+          }
+        }
       }
     },
     "parameters": {
@@ -6543,6 +7264,242 @@
       },
       "PurgeRequest": {
         "description": "Not read."
+      },
+      "OAuthError": {
+        "type": "object",
+        "description": "An error of the MCP browser login (RFC 6749 section 5.2, RFC 7591 section 3.2.2). It never quotes the request.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "`invalid_request`, `invalid_grant`, `invalid_target`, `unsupported_grant_type`, `invalid_redirect_uri`, `invalid_client_metadata` or `temporarily_unavailable`."
+          },
+          "error_description": {
+            "type": "string"
+          }
+        }
+      },
+      "ProtectedResourceMetadata": {
+        "type": "object",
+        "description": "RFC 9728: the resource and the authorization server that gives its tokens.",
+        "required": [
+          "resource",
+          "authorization_servers"
+        ],
+        "properties": {
+          "resource": {
+            "type": "string",
+            "description": "`<public-url>/mcp` (or `<public-url>` for the document of the whole server)."
+          },
+          "authorization_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "This server: `<public-url>`."
+          },
+          "scopes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bearer_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "resource_name": {
+            "type": "string"
+          }
+        }
+      },
+      "AuthorizationServerMetadata": {
+        "type": "object",
+        "description": "RFC 8414. No `client_id_metadata_document_supported`: an app registers (`/oauth/register`).",
+        "required": [
+          "issuer",
+          "authorization_endpoint",
+          "token_endpoint",
+          "response_types_supported",
+          "code_challenge_methods_supported"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string"
+          },
+          "authorization_endpoint": {
+            "type": "string"
+          },
+          "token_endpoint": {
+            "type": "string"
+          },
+          "registration_endpoint": {
+            "type": "string"
+          },
+          "revocation_endpoint": {
+            "type": "string"
+          },
+          "scopes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_modes_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "grant_types_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "revocation_endpoint_auth_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "code_challenge_methods_supported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "authorization_response_iss_parameter_supported": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ClientRegistration": {
+        "type": "object",
+        "description": "RFC 7591 section 2. Fields not named here are ignored.",
+        "required": [
+          "redirect_uris"
+        ],
+        "properties": {
+          "redirect_uris": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "string"
+            },
+            "description": "https, a loopback http address (`http://127.0.0.1/callback`: any port is accepted at login, RFC 8252), or an app's own scheme (`cursor://...`)."
+          },
+          "client_name": {
+            "type": "string",
+            "description": "Shown on the consent page (at most 80 characters)."
+          },
+          "grant_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint_auth_method": {
+            "type": "string"
+          }
+        }
+      },
+      "ClientInformation": {
+        "type": "object",
+        "required": [
+          "client_id",
+          "redirect_uris",
+          "token_endpoint_auth_method"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "client_id_issued_at": {
+            "type": "integer"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "redirect_uris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "grant_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "response_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "token_endpoint_auth_method": {
+            "type": "string",
+            "const": "none"
+          },
+          "scope": {
+            "type": "string"
+          }
+        }
+      },
+      "TokenResponse": {
+        "type": "object",
+        "description": "RFC 6749 section 5.1. The access token works for 1 hour and only on `/mcp`; the refresh token works for 30 days and is replaced at each use.",
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "refresh_token",
+          "scope"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "token_type": {
+            "type": "string",
+            "const": "Bearer"
+          },
+          "expires_in": {
+            "type": "integer"
+          },
+          "refresh_token": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "const": "read"
+          }
+        }
       }
     }
   }

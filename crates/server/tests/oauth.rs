@@ -1,0 +1,720 @@
+//! The MCP browser login (ANU-116, `src/oauth.rs`): the 401 of `/mcp` and its metadata, the whole flow (register,
+//! consent page with a key or a login code, code with PKCE, token), refresh with rotation and reuse detection,
+//! revocation (by the app, by an admin, by taking the key out), and what is refused: a wrong redirect URI, a replayed
+//! code, a wrong PKCE verifier, a forged consent form, a token of tenant A for tenant B, a token on any route but
+//! `/mcp`. Through the real router, and through the real binary (restart keeps logins; the admin commands; the flags).
+//! The flow with the official MCP TypeScript SDK and a real Chromium: `crates/server/e2e/mcp-oauth.mjs`.
+
+mod common;
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{HeaderMap, Request, StatusCode};
+use axum::Router;
+use magpiedb::{Durability, Options, Span, Store};
+use magpie_server::auth::{new_key, Keys};
+use magpie_server::oauth::OAuth;
+use magpie_server::tenants::Tenants;
+use magpie_server::Server;
+use ring::digest::{digest, SHA256};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+const PUBLIC: &str = "https://magpie.example.com";
+const CALLBACK: &str = "http://127.0.0.1/callback";
+const REDIRECT: &str = "http://127.0.0.1:53123/callback";
+
+fn opts() -> Options {
+    Options { durability: Durability::None, commit_interval: None, ..Options::default() }
+}
+
+fn write_store(dir: &Path, spans: Value) {
+    let store = Store::open(dir, opts()).unwrap();
+    store.write(serde_json::from_value::<Vec<Span>>(spans).unwrap()).unwrap();
+    store.close().unwrap();
+}
+
+/// Two tenants: acme (a refund trace) and globex (a plan trace).
+fn two_tenants(dir: &Path) {
+    write_store(&dir.join("tenants/acme"), json!([{"traceId": "a1", "spanId": "a1r", "kind": "agent_run", "startedAt": 1000, "input": "acme refund for order 7"}]));
+    write_store(&dir.join("tenants/globex"), json!([{"traceId": "g1", "spanId": "g1r", "kind": "agent_run", "startedAt": 1000, "input": "globex quarterly plan"}]));
+}
+
+struct Resp {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: String,
+}
+
+impl Resp {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or_else(|_| panic!("not JSON ({}): {}", self.status, self.body))
+    }
+    fn header(&self, name: &str) -> &str {
+        self.headers.get(name).map_or("", |v| v.to_str().unwrap())
+    }
+}
+
+/// A way to send requests: the router (`oneshot`) or the binary (reqwest, no redirects followed).
+trait Http {
+    async fn send(&self, method: &str, path: &str, headers: &[(&str, String)], body: String) -> Resp;
+}
+
+struct Oneshot(Router);
+
+impl Http for Oneshot {
+    async fn send(&self, method: &str, path: &str, headers: &[(&str, String)], body: String) -> Resp {
+        let mut req = Request::builder().method(method).uri(path);
+        for (k, v) in headers {
+            req = req.header(*k, v);
+        }
+        let resp = self.0.clone().oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+        let (status, headers) = (resp.status(), resp.headers().clone());
+        let body = String::from_utf8(axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
+        Resp { status, headers, body }
+    }
+}
+
+struct Binary {
+    port: u16,
+    client: reqwest::Client,
+}
+
+impl Binary {
+    fn new(port: u16) -> Binary {
+        Binary { port, client: reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap() }
+    }
+}
+
+impl Http for Binary {
+    async fn send(&self, method: &str, path: &str, headers: &[(&str, String)], body: String) -> Resp {
+        let mut req = self.client.request(method.parse().unwrap(), format!("http://127.0.0.1:{}{path}", self.port));
+        for (k, v) in headers {
+            req = req.header(*k, v);
+        }
+        let resp = req.body(body).send().await.unwrap();
+        let (status, headers) = (StatusCode::from_u16(resp.status().as_u16()).unwrap(), resp.headers().clone());
+        let mut h = HeaderMap::new();
+        for (k, v) in headers.iter() {
+            h.append(axum::http::HeaderName::from_bytes(k.as_str().as_bytes()).unwrap(), axum::http::HeaderValue::from_bytes(v.as_bytes()).unwrap());
+        }
+        Resp { status, headers: h, body: resp.text().await.unwrap() }
+    }
+}
+
+fn escape(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+fn form(pairs: &[(&str, &str)]) -> String {
+    pairs.iter().map(|(k, v)| format!("{k}={}", escape(v))).collect::<Vec<_>>().join("&")
+}
+
+/// The query of a URL as a map (no value is there twice in these answers).
+fn query(url: &str) -> HashMap<String, String> {
+    let u = reqwest::Url::parse(url).unwrap();
+    u.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect()
+}
+
+fn base64url(b: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for c in b.chunks(3) {
+        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..=c.len() {
+            out.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+/// A PKCE pair: (verifier, S256 challenge).
+fn pkce() -> (String, String) {
+    let mut bytes = [0u8; 32];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).unwrap();
+    let verifier = base64url(&bytes);
+    let challenge = base64url(digest(&SHA256, verifier.as_bytes()).as_ref());
+    (verifier, challenge)
+}
+
+async fn mcp_call<H: Http>(h: &H, token: &str, extra: &[(&str, String)], words: &str) -> Resp {
+    let mut headers = vec![
+        ("content-type", "application/json".to_string()),
+        ("accept", "application/json, text/event-stream".into()),
+        ("mcp-protocol-version", "2025-06-18".into()),
+        ("authorization", format!("Bearer {token}")),
+    ];
+    headers.extend(extra.iter().cloned());
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "search_spans", "arguments": {"filter": {"text": {"words": words}}}}});
+    h.send("POST", "/mcp", &headers, call.to_string()).await
+}
+
+/// The spans that `search_spans` found with `token`, or the HTTP status when it was refused.
+async fn found<H: Http>(h: &H, token: &str, words: &str) -> Result<usize, StatusCode> {
+    let r = mcp_call(h, token, &[], words).await;
+    if r.status != StatusCode::OK {
+        return Err(r.status);
+    }
+    let text = r.json()["result"]["content"][0]["text"].as_str().unwrap().to_string();
+    Ok(serde_json::from_str::<Value>(&text).unwrap()["spans"].as_array().unwrap().len())
+}
+
+async fn register<H: Http>(h: &H, uris: &[&str]) -> Resp {
+    let body = json!({"client_name": "Test Agent", "redirect_uris": uris, "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"], "token_endpoint_auth_method": "none", "unknown_field": 1});
+    h.send("POST", "/oauth/register", &[("content-type", "application/json".into())], body.to_string()).await
+}
+
+async fn client<H: Http>(h: &H) -> String {
+    let r = register(h, &[CALLBACK]).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    r.json()["client_id"].as_str().unwrap().to_string()
+}
+
+/// A consent page: its form fields and its cookie.
+struct Page {
+    request: String,
+    csrf: String,
+    cookie: String,
+}
+
+fn field(html: &str, name: &str) -> String {
+    let at = html.find(&format!("name=\"{name}\" value=\"")).unwrap_or_else(|| panic!("no {name} in {html}"));
+    let rest = &html[at + name.len() + 15..];
+    rest[..rest.find('"').unwrap()].to_string()
+}
+
+fn authorize_path(client_id: &str, redirect: &str, challenge: &str, state: &str) -> String {
+    format!(
+        "/oauth/authorize?{}",
+        form(&[("response_type", "code"), ("client_id", client_id), ("redirect_uri", redirect), ("code_challenge", challenge), ("code_challenge_method", "S256"), ("state", state), ("scope", "read"), ("resource", &format!("{PUBLIC}/mcp"))])
+    )
+}
+
+async fn page<H: Http>(h: &H, client_id: &str, challenge: &str) -> Page {
+    let r = h.send("GET", &authorize_path(client_id, REDIRECT, challenge, "st-1"), &[], String::new()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body.contains("Test Agent") && r.body.contains("a program on this computer (127.0.0.1, port 53123)"), "{}", r.body);
+    let csp = r.header("content-security-policy");
+    assert!(csp.contains("frame-ancestors 'none'") && csp.contains("form-action 'self' http://127.0.0.1:53123"), "{csp}");
+    let cookie = r.header("set-cookie").split(';').next().unwrap().to_string();
+    assert!(r.header("set-cookie").contains("HttpOnly") && r.header("set-cookie").contains("SameSite=Strict"));
+    Page { request: field(&r.body, "request"), csrf: field(&r.body, "csrf"), cookie }
+}
+
+async fn post_form<H: Http>(h: &H, p: &Page, extra: &[(&str, &str)]) -> Resp {
+    let mut pairs = vec![("request", p.request.as_str()), ("csrf", p.csrf.as_str())];
+    pairs.extend_from_slice(extra);
+    let headers = [("content-type", "application/x-www-form-urlencoded".to_string()), ("cookie", p.cookie.clone()), ("sec-fetch-site", "same-origin".into())];
+    h.send("POST", "/oauth/authorize", &headers, form(&pairs)).await
+}
+
+async fn token<H: Http>(h: &H, pairs: &[(&str, &str)]) -> Resp {
+    h.send("POST", "/oauth/token", &[("content-type", "application/x-www-form-urlencoded".into())], form(pairs)).await
+}
+
+/// The code of an approval: the 303 to the redirect URI, with `state` and `iss`.
+fn code_of(r: &Resp) -> String {
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let loc = r.header("location");
+    assert!(loc.starts_with(REDIRECT), "{loc}");
+    let q = query(loc);
+    assert_eq!((q["state"].as_str(), q["iss"].as_str()), ("st-1", PUBLIC));
+    q["code"].clone()
+}
+
+struct Tokens {
+    access: String,
+    refresh: String,
+    client_id: String,
+}
+
+/// The whole flow with `credential` (a key or a login code).
+async fn login<H: Http>(h: &H, credential: &str) -> Tokens {
+    let client_id = client(h).await;
+    let (verifier, challenge) = pkce();
+    let p = page(h, &client_id, &challenge).await;
+    let r = post_form(h, &p, &[("action", "check"), ("credential", credential)]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body.contains("Allow Test Agent to read the traces of"), "{}", r.body);
+    let code = code_of(&post_form(h, &p, &[("action", "allow")]).await);
+    let r = token(h, &[("grant_type", "authorization_code"), ("code", &code), ("code_verifier", &verifier), ("redirect_uri", REDIRECT), ("client_id", &client_id), ("resource", &format!("{PUBLIC}/mcp"))]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.header("cache-control"), "no-store");
+    let t = r.json();
+    assert_eq!((t["token_type"].as_str(), t["expires_in"].as_i64(), t["scope"].as_str()), (Some("Bearer"), Some(3600), Some("read")));
+    Tokens { access: t["access_token"].as_str().unwrap().into(), refresh: t["refresh_token"].as_str().unwrap().into(), client_id }
+}
+
+struct Setup {
+    dir: tempfile::TempDir,
+    app: Oneshot,
+    oauth: Arc<OAuth>,
+    keys: Arc<Keys>,
+    tenants: Arc<Tenants>,
+    /// Keys: acme read, acme write, globex read.
+    acme: String,
+    acme_write: String,
+    globex: String,
+    keys_text: String,
+}
+
+fn setup() -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    two_tenants(dir.path());
+    let mut text = String::new();
+    let mut key = |tenant: &str, rights: &str| {
+        let (k, line) = new_key(tenant, rights).unwrap();
+        text += &line;
+        text.push('\n');
+        k
+    };
+    let (acme, acme_write, globex) = (key("acme", "read"), key("acme", "write"), key("globex", "read"));
+    std::fs::write(dir.path().join("keys.jsonl"), &text).unwrap();
+    let keys = Arc::new(Keys::open(dir.path().join("keys.jsonl"), false).unwrap());
+    let tenants = Arc::new(Tenants::new(dir.path().join("tenants"), opts(), 10).unwrap());
+    let oauth = Arc::new(OAuth::open(PUBLIC, dir.path().join("mcp-logins.json"), false).unwrap());
+    let app = Oneshot(Server::with_tenants(tenants.clone(), 16 << 20).with_keys(keys.clone()).with_mcp().with_oauth(oauth.clone()).http());
+    Setup { dir, app, oauth, keys, tenants, acme, acme_write, globex, keys_text: text }
+}
+
+#[tokio::test]
+async fn mcp_answers_401_with_its_metadata_and_a_static_key_still_works() {
+    let s = setup();
+    let h = &s.app;
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+    let r = h.send("POST", "/mcp", &[("content-type", "application/json".into())], list.clone()).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.header("www-authenticate"), format!("Bearer resource_metadata=\"{PUBLIC}/.well-known/oauth-protected-resource/mcp\", scope=\"read\""));
+    // A token or key that is refused: `invalid_token` (RFC 6750 §3.1).
+    for bad in ["mgpo_00", "mgp_00"] {
+        let r = h.send("POST", "/mcp", &[("content-type", "application/json".into()), ("authorization", format!("Bearer {bad}"))], list.clone()).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{bad}");
+        assert!(r.header("www-authenticate").starts_with("Bearer error=\"invalid_token\", resource_metadata="), "{}", r.header("www-authenticate"));
+        assert!(!r.body.contains(bad), "the answer quotes the request: {}", r.body);
+    }
+    // The other routes keep their plain challenge.
+    let r = h.send("POST", "/v1/search", &[("content-type", "application/json".into())], "{}".into()).await;
+    assert_eq!((r.status, r.header("www-authenticate")), (StatusCode::UNAUTHORIZED, "Bearer"));
+
+    let prm = h.send("GET", "/.well-known/oauth-protected-resource/mcp", &[], String::new()).await;
+    assert_eq!(prm.status, StatusCode::OK);
+    assert_eq!(prm.json(), json!({"resource": format!("{PUBLIC}/mcp"), "authorization_servers": [PUBLIC], "scopes_supported": ["read"], "bearer_methods_supported": ["header"], "resource_name": "Magpie"}));
+    let root = h.send("GET", "/.well-known/oauth-protected-resource", &[], String::new()).await;
+    assert_eq!(root.json()["resource"], PUBLIC, "RFC 9728 §3.3: the resource the document was asked for");
+    let meta = h.send("GET", "/.well-known/oauth-authorization-server", &[], String::new()).await.json();
+    assert_eq!(meta["issuer"], PUBLIC);
+    for (k, path) in [("authorization_endpoint", "/oauth/authorize"), ("token_endpoint", "/oauth/token"), ("registration_endpoint", "/oauth/register"), ("revocation_endpoint", "/oauth/revoke")] {
+        assert_eq!(meta[k], format!("{PUBLIC}{path}"), "{k}");
+    }
+    assert_eq!(meta["code_challenge_methods_supported"], json!(["S256"]));
+    assert_eq!(meta["token_endpoint_auth_methods_supported"], json!(["none"]));
+    assert_eq!(meta["authorization_response_iss_parameter_supported"], true);
+    assert!(meta.get("client_id_metadata_document_supported").is_none(), "DCR only: the clients then register (O-NEW-2)");
+    // A metadata path with another method: 405, as every route of ROUTES.
+    assert_eq!(h.send("POST", "/.well-known/oauth-authorization-server", &[], String::new()).await.status, StatusCode::METHOD_NOT_ALLOWED);
+
+    // A static API key on /mcp: as before.
+    assert_eq!(found(h, &s.acme, "refund").await, Ok(1));
+    assert_eq!(found(h, &s.acme, "globex").await, Ok(0));
+    assert_eq!(found(h, &s.acme_write, "refund").await, Err(StatusCode::FORBIDDEN));
+    assert!(s.tenants.close_all());
+}
+
+#[tokio::test]
+async fn the_whole_flow_gives_a_read_only_token_of_the_keys_tenant() {
+    let s = setup();
+    let h = &s.app;
+    let t = login(h, &s.acme).await;
+    assert!(t.access.starts_with("mgpo_") && t.refresh.starts_with("mgpr_"));
+    assert_eq!(found(h, &t.access, "refund").await, Ok(1));
+    // Tenant A's token never reads tenant B: its search finds nothing there, and a header that names B is a 403.
+    assert_eq!(found(h, &t.access, "globex").await, Ok(0));
+    let r = mcp_call(h, &t.access, &[("x-magpie-tenant", "globex".into())], "globex").await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    // The token works on /mcp only: a query route, a write route and the metrics refuse it (as an unknown key), and
+    // nothing is written.
+    let auth = vec![("content-type", "application/json".to_string()), ("authorization", format!("Bearer {}", t.access))];
+    for (method, path, body) in [
+        ("POST", "/v1/search", json!({"filter": {"text": {"words": "refund"}}})),
+        ("POST", "/v1/scores", json!({"scores": [{"traceId": "a1", "name": "x", "value": 1}]})),
+        ("POST", "/v1/traces/delete", json!({"filter": {"traceId": "a1"}})),
+        ("POST", "/v1/purge", json!({})),
+        ("GET", "/v1/version", json!(null)),
+    ] {
+        let r = h.send(method, path, &auth, if body.is_null() { String::new() } else { body.to_string() }).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{method} {path}: {}", r.body);
+        assert!(!r.body.contains(&t.access));
+    }
+    let otlp = [("content-type", "application/json".to_string()), ("authorization", format!("Bearer {}", t.access))];
+    assert_eq!(h.send("POST", "/v1/traces", &otlp, "{}".into()).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(found(h, &s.acme, "refund").await, Ok(1), "still one span: nothing was deleted");
+    // The file holds hashes only.
+    let file = std::fs::read_to_string(s.dir.path().join("mcp-logins.json")).unwrap();
+    assert!(!file.contains(&t.access) && !file.contains(&t.refresh) && !file.contains(&s.acme));
+    let logins: Value = serde_json::from_str(&file).unwrap();
+    assert_eq!(logins["logins"][0]["tenant"], "acme");
+    assert_eq!(logins["logins"][0]["approvedBy"], json!({"kind": "key", "sha256": magpie_server_sha(&s.acme)}));
+    // A login code of globex: a token of globex.
+    let (code, _) = run_cli("login-code", &["--tenant", "globex", "--logins-file", s.dir.path().join("mcp-logins.json").to_str().unwrap()]);
+    s.oauth.reload().unwrap();
+    let g = login(h, code.trim()).await;
+    assert_eq!((found(h, &g.access, "globex").await, found(h, &g.access, "refund").await), (Ok(1), Ok(0)));
+    assert!(s.tenants.close_all());
+}
+
+fn magpie_server_sha(s: &str) -> String {
+    digest(&SHA256, s.as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// An admin command through the library (`mcp login-code`, `logins`, `revoke`): stdout and stderr; panics on an
+/// exit code that is not 0.
+fn run_cli(command: &str, args: &[&str]) -> (String, String) {
+    let (code, out, err) = magpie_server::oauth_cli::main(command, args.iter().map(|s| s.to_string()));
+    assert_eq!(code, 0, "{err}");
+    (out, err)
+}
+
+#[tokio::test]
+async fn a_refresh_rotates_and_an_old_refresh_token_ends_the_login() {
+    let s = setup();
+    let h = &s.app;
+    let t = login(h, &s.acme).await;
+    let refresh = |rt: String, client: String| async move { token(h, &[("grant_type", "refresh_token"), ("refresh_token", &rt), ("client_id", &client), ("resource", &format!("{PUBLIC}/mcp"))]).await };
+    let r = refresh(t.refresh.clone(), t.client_id.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let (a2, r2) = (r.json()["access_token"].as_str().unwrap().to_string(), r.json()["refresh_token"].as_str().unwrap().to_string());
+    assert_ne!((a2.as_str(), r2.as_str()), (t.access.as_str(), t.refresh.as_str()));
+    assert_eq!(found(h, &a2, "refund").await, Ok(1));
+    assert_eq!(found(h, &t.access, "refund").await, Err(StatusCode::UNAUTHORIZED), "the old access token was replaced");
+    // Another app's client id: refused.
+    assert_eq!(refresh(r2.clone(), "mgpc_other".into()).await.json()["error"], "invalid_grant");
+    // The old refresh token at once (two refreshes of one agent): refused, the login kept.
+    let r = refresh(t.refresh.clone(), t.client_id.clone()).await;
+    assert_eq!((r.status, r.json()["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_grant")));
+    assert_eq!(found(h, &a2, "refund").await, Ok(1));
+    // Later than the grace: the login ends (a stolen refresh token). The rotation is moved back in the file.
+    let path = s.dir.path().join("mcp-logins.json");
+    let mut book: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let at = book["logins"][0]["previous"]["rotatedMs"].as_i64().unwrap();
+    book["logins"][0]["previous"]["rotatedMs"] = json!(at - magpie_server::oauth::REUSE_GRACE_MS - 1);
+    book["generation"] = json!(book["generation"].as_u64().unwrap() + 1);
+    std::fs::write(&path, serde_json::to_string(&book).unwrap()).unwrap();
+    assert_eq!(s.oauth.reload().unwrap(), Some(1));
+    let r = refresh(t.refresh.clone(), t.client_id.clone()).await;
+    assert_eq!(r.json()["error"], "invalid_grant");
+    assert!(r.json()["error_description"].as_str().unwrap().contains("taken back"));
+    assert_eq!(found(h, &a2, "refund").await, Err(StatusCode::UNAUTHORIZED), "the login ended");
+    assert_eq!(refresh(r2, t.client_id.clone()).await.json()["error"], "invalid_grant", "and its newest refresh token too");
+    assert!(s.tenants.close_all());
+}
+
+#[tokio::test]
+async fn a_login_ends_by_revocation_by_an_admin_and_when_its_key_is_taken_out() {
+    let s = setup();
+    let h = &s.app;
+    let file = s.dir.path().join("mcp-logins.json");
+    // RFC 7009, by the app: 200, the login ends; again (unknown now): 200.
+    let t = login(h, &s.acme).await;
+    for _ in 0..2 {
+        let r = h.send("POST", "/oauth/revoke", &[("content-type", "application/x-www-form-urlencoded".into())], form(&[("token", &t.refresh), ("token_type_hint", "refresh_token")])).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    }
+    assert_eq!(found(h, &t.access, "refund").await, Err(StatusCode::UNAUTHORIZED));
+    // By an admin: the list shows it; `mcp revoke <id>`; the server reads the file again.
+    let t = login(h, &s.acme).await;
+    let (list, _) = run_cli("logins", &["--json", "--logins-file", file.to_str().unwrap()]);
+    let rows: Value = serde_json::from_str(&list).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!((rows[0]["tenant"].as_str(), rows[0]["app"].as_str()), (Some("acme"), Some("Test Agent")));
+    assert!(rows[0]["approvedBy"].as_str().unwrap().starts_with("key sha256:"));
+    let (out, _) = run_cli("revoke", &[rows[0]["id"].as_str().unwrap(), "--logins-file", file.to_str().unwrap()]);
+    assert!(out.starts_with("1 MCP login(s) taken back"), "{out}");
+    assert_eq!(s.oauth.reload().unwrap(), Some(0));
+    assert_eq!(found(h, &t.access, "refund").await, Err(StatusCode::UNAUTHORIZED));
+    assert_eq!(token(h, &[("grant_type", "refresh_token"), ("refresh_token", &t.refresh), ("client_id", &t.client_id)]).await.json()["error"], "invalid_grant");
+    // By taking the key that approved it out of the key file: the token is refused at once, the refresh too.
+    let t = login(h, &s.acme).await;
+    let g = login(h, &s.globex).await;
+    let without_acme: String = s.keys_text.lines().filter(|l| !l.contains(&magpie_server_sha(&s.acme))).map(|l| format!("{l}\n")).collect();
+    std::fs::write(s.dir.path().join("keys.jsonl"), without_acme).unwrap();
+    s.keys.reload().unwrap();
+    assert_eq!(found(h, &t.access, "refund").await, Err(StatusCode::UNAUTHORIZED));
+    let r = token(h, &[("grant_type", "refresh_token"), ("refresh_token", &t.refresh), ("client_id", &t.client_id)]).await;
+    assert!(r.json()["error_description"].as_str().unwrap().contains("API key that approved"), "{}", r.body);
+    assert_eq!(found(h, &g.access, "globex").await, Ok(1), "the login of another key goes on");
+    // `mcp revoke --tenant`.
+    let (out, _) = run_cli("revoke", &["--tenant", "globex", "--logins-file", file.to_str().unwrap()]);
+    assert!(out.starts_with("1 MCP login(s)"), "{out}");
+    s.oauth.reload().unwrap();
+    assert_eq!(found(h, &g.access, "globex").await, Err(StatusCode::UNAUTHORIZED));
+    assert!(s.tenants.close_all());
+}
+
+#[tokio::test]
+async fn a_wrong_redirect_uri_a_replayed_code_and_a_wrong_verifier_are_refused() {
+    let s = setup();
+    let h = &s.app;
+    // Registration: an http redirect on another host, a script, a fragment: refused, never quoted.
+    for bad in ["http://evil.example/cb", "javascript:alert(1)", "https://app.example/cb#frag"] {
+        let r = register(h, &[CALLBACK, bad]).await;
+        assert_eq!((r.status, r.json()["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_redirect_uri")), "{bad}");
+        assert!(!r.body.contains(bad) && r.body.contains("redirect_uris[1]"), "{}", r.body);
+    }
+    let r = register(h, &["cursor://anysphere.cursor-mcp/oauth/callback", "https://www.cursor.com/agents/mcp/oauth/callback", "http://localhost:8787/callback"]).await;
+    assert_eq!(r.status, StatusCode::CREATED, "Cursor's three redirect URIs: {}", r.body);
+    let client_id = client(h).await;
+    let (verifier, challenge) = pkce();
+    // A redirect URI that is not registered (another host, another path): a page, no redirect.
+    for wrong in ["http://evil.example/callback", "http://127.0.0.1:53123/other", "http://localhost:53123/callback"] {
+        let r = h.send("GET", &authorize_path(&client_id, wrong, &challenge, "s"), &[], String::new()).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{wrong}");
+        assert!(r.headers.get("location").is_none() && r.body.contains("not one that this app registered"), "{wrong}: {}", r.body);
+    }
+    // An unknown app: a page.
+    let r = h.send("GET", &authorize_path("mgpc_nobody", REDIRECT, &challenge, "s"), &[], String::new()).await;
+    assert!(r.status == StatusCode::BAD_REQUEST && r.headers.get("location").is_none());
+    // No PKCE, PKCE plain, another resource: back to the app with the error, the state and iss.
+    let bad = |q: &str| format!("/oauth/authorize?response_type=code&client_id={client_id}&redirect_uri={}&state=s2{q}", escape(REDIRECT));
+    for (q, err) in [
+        (String::new(), "invalid_request"),
+        (format!("&code_challenge={challenge}&code_challenge_method=plain"), "invalid_request"),
+        (format!("&code_challenge={challenge}&code_challenge_method=S256&resource={}", escape("https://other.example/mcp")), "invalid_target"),
+        (format!("&code_challenge={challenge}&code_challenge_method=S256&response_type=token"), "invalid_request"),
+    ] {
+        let r = h.send("GET", &bad(&q), &[], String::new()).await;
+        if q.contains("response_type=token") {
+            assert_eq!(r.status, StatusCode::BAD_REQUEST, "a parameter twice: a page");
+            continue;
+        }
+        assert_eq!(r.status, StatusCode::SEE_OTHER, "{q}: {}", r.body);
+        let loc = query(r.header("location"));
+        assert_eq!((loc["error"].as_str(), loc["state"].as_str(), loc["iss"].as_str()), (err, "s2", PUBLIC), "{q}");
+    }
+    // The approval, then the code: a wrong verifier, another app, another redirect URI: refused, the code kept.
+    let p = page(h, &client_id, &challenge).await;
+    assert_eq!(post_form(h, &p, &[("action", "check"), ("credential", &s.acme)]).await.status, StatusCode::OK);
+    let code = code_of(&post_form(h, &p, &[("action", "allow")]).await);
+    let (other_verifier, _) = pkce();
+    for (v, c, r) in [(other_verifier.as_str(), client_id.as_str(), REDIRECT), (verifier.as_str(), "mgpc_other", REDIRECT), (verifier.as_str(), client_id.as_str(), "http://127.0.0.1:1/callback")] {
+        let t = token(h, &[("grant_type", "authorization_code"), ("code", &code), ("code_verifier", v), ("redirect_uri", r), ("client_id", c)]).await;
+        assert_eq!((t.status, t.json()["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_grant")), "{}", t.body);
+    }
+    let ok = token(h, &[("grant_type", "authorization_code"), ("code", &code), ("code_verifier", &verifier), ("redirect_uri", REDIRECT), ("client_id", &client_id)]).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.body);
+    let access = ok.json()["access_token"].as_str().unwrap().to_string();
+    assert_eq!(found(h, &access, "refund").await, Ok(1));
+    // The code again: refused, and the login made with it ends (RFC 6749 §4.1.2).
+    let again = token(h, &[("grant_type", "authorization_code"), ("code", &code), ("code_verifier", &verifier), ("redirect_uri", REDIRECT), ("client_id", &client_id)]).await;
+    assert_eq!(again.json()["error"], "invalid_grant");
+    assert_eq!(found(h, &access, "refund").await, Err(StatusCode::UNAUTHORIZED));
+    // A token request that is not a form, a grant type that is not served.
+    let r = h.send("POST", "/oauth/token", &[("content-type", "application/json".into())], "{}".into()).await;
+    assert_eq!(r.json()["error"], "invalid_request");
+    assert_eq!(token(h, &[("grant_type", "client_credentials")]).await.json()["error"], "unsupported_grant_type");
+    assert!(s.tenants.close_all());
+}
+
+#[tokio::test]
+async fn a_forged_consent_form_and_wrong_credentials_approve_nothing() {
+    let s = setup();
+    let h = &s.app;
+    let client_id = client(h).await;
+    let (_, challenge) = pkce();
+    let p = page(h, &client_id, &challenge).await;
+    let form_with = |cookie: &str, csrf: &str, site: &str| {
+        let body = form(&[("request", &p.request), ("csrf", csrf), ("action", "check"), ("credential", &s.acme)]);
+        let headers = vec![("content-type", "application/x-www-form-urlencoded".to_string()), ("cookie", cookie.to_string()), ("sec-fetch-site", site.to_string())];
+        (headers, body)
+    };
+    // No cookie of the page, a wrong CSRF token: 403. A page of another site: the cross-site rule (403).
+    for (cookie, csrf, site, want) in [("", p.csrf.as_str(), "same-origin", "did not come from the login page"), (p.cookie.as_str(), "0000", "same-origin", "did not come from the login page"), (p.cookie.as_str(), p.csrf.as_str(), "cross-site", "CROSS_SITE")] {
+        let (headers, body) = form_with(cookie, csrf, site);
+        let r = h.send("POST", "/oauth/authorize", &headers, body).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{site}");
+        assert!(r.body.contains(want), "{}", r.body);
+    }
+    // A key with only the write right, an unknown key, a code that is not one: refused with one message, 4 tries.
+    for bad in [s.acme_write.as_str(), "mgp_0000", "ABCD-EFGH-JKMN", "x"] {
+        let r = post_form(h, &p, &[("action", "check"), ("credential", bad)]).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+        assert!(r.body.contains("was not accepted") && (bad.len() < 4 || !r.body.contains(bad)), "{}", r.body);
+    }
+    // "allow" before a good key: refused, and the page ends.
+    let r = post_form(h, &p, &[("action", "allow")]).await;
+    assert!(r.status == StatusCode::BAD_REQUEST && r.headers.get("location").is_none());
+    assert!(post_form(h, &p, &[("action", "check"), ("credential", &s.acme)]).await.body.contains("has ended"));
+    // The fifth wrong try ends the page.
+    let p = page(h, &client_id, &challenge).await;
+    for i in 1..=5 {
+        let r = post_form(h, &p, &[("action", "check"), ("credential", "mgp_0000")]).await;
+        assert_eq!(r.body.contains("Too many wrong tries"), i == 5, "try {i}");
+    }
+    // Deny: back to the app with access_denied.
+    let p = page(h, &client_id, &challenge).await;
+    let r = post_form(h, &p, &[("action", "deny")]).await;
+    assert_eq!(query(r.header("location"))["error"], "access_denied");
+    // A login code works once.
+    let file = s.dir.path().join("mcp-logins.json");
+    let (code, _) = run_cli("login-code", &["--tenant", "acme", "--valid", "5m", "--logins-file", file.to_str().unwrap()]);
+    s.oauth.reload().unwrap();
+    login(h, code.trim()).await;
+    let p = page(h, &client_id, &challenge).await;
+    assert_eq!(post_form(h, &p, &[("action", "check"), ("credential", code.trim())]).await.status, StatusCode::UNAUTHORIZED, "used");
+    assert!(s.tenants.close_all());
+}
+
+#[tokio::test]
+async fn with_no_keys_or_no_public_url_nothing_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    write_store(&dir.path().join("store"), json!([{"traceId": "a1", "spanId": "a1r", "kind": "agent_run", "startedAt": 1000, "input": "acme refund"}]));
+    let store = Arc::new(Store::open(dir.path().join("store"), opts()).unwrap());
+    let oauth = Arc::new(OAuth::open(PUBLIC, dir.path().join("mcp-logins.json"), true).unwrap());
+    // No keys (a laptop): the login is not served even when given, and /mcp answers with no key, as before.
+    let h = &Oneshot(Server::new(store.clone(), 16 << 20).with_mcp().with_oauth(oauth.clone()).http());
+    for path in ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/oauth/authorize"] {
+        assert_eq!(h.send("GET", path, &[], String::new()).await.status, StatusCode::NOT_FOUND, "{path}");
+    }
+    assert_eq!(found(h, "anything", "refund").await, Ok(1));
+    // Keys and no login: /mcp as before (401 with a plain `Bearer`), no metadata.
+    let (key, line) = new_key("default", "read").unwrap();
+    std::fs::write(dir.path().join("keys.jsonl"), line).unwrap();
+    let keys = Arc::new(Keys::open(dir.path().join("keys.jsonl"), true).unwrap());
+    let h = &Oneshot(Server::new(store.clone(), 16 << 20).with_keys(keys.clone()).with_mcp().http());
+    let r = mcp_call(h, "mgpo_00", &[], "refund").await;
+    assert_eq!((r.status, r.header("www-authenticate")), (StatusCode::UNAUTHORIZED, "Bearer"));
+    assert_eq!(h.send("GET", "/.well-known/oauth-protected-resource/mcp", &[], String::new()).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(found(h, &key, "refund").await, Ok(1));
+    // One store with the login: a key of `default` logs in; a login code of a named tenant is refused there.
+    let h = &Oneshot(Server::new(store, 16 << 20).with_keys(keys).with_mcp().with_oauth(oauth.clone()).http());
+    let t = login(h, &key).await;
+    assert_eq!(found(h, &t.access, "refund").await, Ok(1));
+    let (code, _) = run_cli("login-code", &["--tenant", "acme", "--logins-file", dir.path().join("mcp-logins.json").to_str().unwrap()]);
+    oauth.reload().unwrap();
+    let client_id = client(h).await;
+    let p = page(h, &client_id, &pkce().1).await;
+    assert_eq!(post_form(h, &p, &[("action", "check"), ("credential", code.trim())]).await.status, StatusCode::UNAUTHORIZED);
+}
+
+fn binary_cmd(dir: &Path, public: &str) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_magpie-server"));
+    cmd.args(["--tenants-dir", dir.join("tenants").to_str().unwrap(), "--auth", "keys", "--keys-file", dir.join("conf/keys.jsonl").to_str().unwrap(), "--public-url", public, "--durability", "none", "--no-ui"]);
+    cmd
+}
+
+/// Stops the server with SIGKILL (no clean stop: a login is in the file when its answer goes out) and returns all it
+/// wrote to stderr.
+fn stop(mut s: common::Started) -> String {
+    s.child.kill().unwrap();
+    s.child.wait().unwrap();
+    s.err.join().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_binary_keeps_logins_across_a_restart_and_the_admin_commands_reach_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    two_tenants(d);
+    std::fs::create_dir_all(d.join("conf")).unwrap();
+    let (acme, line) = new_key("acme", "read").unwrap();
+    std::fs::write(d.join("conf/keys.jsonl"), format!("{line}\n")).unwrap();
+    let srv = common::start(binary_cmd(d, PUBLIC));
+    let h = Binary::new(srv.http);
+    let t = login(&h, &acme).await;
+    assert_eq!(found(&h, &t.access, "refund").await, Ok(1));
+    let logins = d.join("conf/mcp-logins.json");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&logins).unwrap().permissions().mode() & 0o777, 0o600, "the login file is mode 600");
+    }
+    let log = stop(srv);
+    assert!(log.contains(&format!("MCP browser login: agents connect to {PUBLIC}/mcp")), "{log}");
+    assert!(log.contains("MCP login ml_") && !log.contains(&t.access) && !log.contains(&acme), "a login is logged, never a token or key: {log}");
+
+    // After a restart: the token and the refresh token still work.
+    let srv = common::start(binary_cmd(d, PUBLIC));
+    let h = Binary::new(srv.http);
+    assert_eq!(found(&h, &t.access, "refund").await, Ok(1));
+    let r = token(&h, &[("grant_type", "refresh_token"), ("refresh_token", &t.refresh), ("client_id", &t.client_id)]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let access = r.json()["access_token"].as_str().unwrap().to_string();
+    // The admin commands of the binary: a code (with --keys-file: the default file), the list, a revocation the
+    // running server sees within a few seconds.
+    let bin = env!("CARGO_BIN_EXE_magpie-server");
+    let out = Command::new(bin).args(["mcp", "login-code", "--tenant", "globex", "--keys-file", d.join("conf/keys.jsonl").to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let code = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("works once"));
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await; // the server reads the file every 2 s
+    let g = login(&h, &code).await;
+    assert_eq!(found(&h, &g.access, "globex").await, Ok(1));
+    let out = Command::new(bin).args(["mcp", "logins", "--logins-file", logins.to_str().unwrap()]).output().unwrap();
+    let list = String::from_utf8(out.stdout).unwrap();
+    assert!(list.starts_with("ID\tTENANT\tAPP") && list.lines().count() == 3 && list.contains("code lc_"), "{list}");
+    let id = list.lines().find(|l| l.contains("\tglobex\t")).unwrap().split('\t').next().unwrap().to_string();
+    let out = Command::new(bin).args(["mcp", "revoke", &id, "--logins-file", logins.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success());
+    let mut ended = false;
+    for _ in 0..30 {
+        if found(&h, &g.access, "globex").await == Err(StatusCode::UNAUTHORIZED) {
+            ended = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    assert!(ended, "the running server ended the login");
+    assert_eq!(found(&h, &access, "refund").await, Ok(1), "the other login goes on");
+    stop(srv);
+
+    // A new --public-url: the old logins are for another audience (RFC 8707) and are refused.
+    let srv = common::start(binary_cmd(d, "https://other.example.com"));
+    let h = Binary::new(srv.http);
+    assert_eq!(found(&h, &access, "refund").await, Err(StatusCode::UNAUTHORIZED));
+    stop(srv);
+}
+
+/// The flags: the login needs --auth keys (not trusted-header, not none), MCP, an https URL (http only on
+/// loopback), no path; a folder the server cannot write stops the start.
+#[test]
+fn the_flags_of_the_login_are_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    std::fs::create_dir_all(d.join("conf")).unwrap();
+    std::fs::write(d.join("conf/keys.jsonl"), format!("{}\n", new_key("acme", "read").unwrap().1)).unwrap();
+    let bin = env!("CARGO_BIN_EXE_magpie-server");
+    let tenants = d.join("tenants");
+    let run = |args: &[&str]| {
+        let out = Command::new(bin).args(args).args(["--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"]).output().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let keys = d.join("conf/keys.jsonl");
+    let (t, k) = (tenants.to_str().unwrap(), keys.to_str().unwrap());
+    for (args, want) in [
+        (vec!["--tenants-dir", t, "--auth", "trusted-header", "--public-url", PUBLIC], "does not work with --auth trusted-header"),
+        (vec!["--dir", t, "--public-url", PUBLIC], "needs --auth keys"),
+        (vec!["--tenants-dir", t, "--auth", "keys", "--keys-file", k, "--public-url", PUBLIC, "--no-mcp"], "--no-mcp"),
+        (vec!["--tenants-dir", t, "--auth", "keys", "--keys-file", k, "--public-url", "http://magpie.example.com"], "not this computer"),
+        (vec!["--tenants-dir", t, "--auth", "keys", "--keys-file", k, "--public-url", "https://magpie.example.com/magpie"], "has a path"),
+        (vec!["--tenants-dir", t, "--auth", "keys", "--keys-file", k, "--logins-file", "x.json"], "--logins-file is for --public-url"),
+    ] {
+        let (code, err) = run(&args);
+        assert_eq!(code, Some(2), "{args:?}: {err}");
+        assert!(err.contains(want), "{args:?}: {err}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let ro = d.join("ro");
+        std::fs::create_dir_all(&ro).unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let file = ro.join("mcp-logins.json");
+        let (code, err) = run(&["--tenants-dir", t, "--auth", "keys", "--keys-file", k, "--public-url", PUBLIC, "--logins-file", file.to_str().unwrap()]);
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(code, Some(1), "{err}");
+        assert!(err.contains("Give --logins-file <path> in a folder this server can write"), "{err}");
+    }
+}

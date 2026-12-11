@@ -27,6 +27,8 @@ Connects a coding agent to the MCP server of magpie-server: it writes the agent'
   --url       the server (default http://127.0.0.1:4318); /mcp is added
   --key-env   the environment variable that holds an API key with the read right (servers with --auth keys).
               The key itself is never written; set the variable in the shell that starts the agent.
+              Leave it out for a server with the MCP browser login (--auth keys --public-url): the entry then has
+              no header, and the agent logs in from the browser at its first use.
   --tenant    sends x-magpie-tenant (servers with --tenants-dir and --auth trusted-header)
   --name      the name of the server in the agent (default magpie)
   --print     print the config of each agent; write nothing
@@ -407,8 +409,12 @@ pub fn human(o: &Options, outcomes: &[(Client, Outcome)]) -> Result<String, Stri
     if !outcomes.iter().any(|(_, x)| matches!(x, Outcome::Written(_) | Outcome::Unchanged(_))) && !failed {
         return Err(format!("{s}No agent config was found. Give --client claude-code, codex or cursor."));
     }
-    if let Some(k) = &o.key_env {
-        s += &format!("Set {k} to a key with the read right in the shell that starts the agent (`magpie-server keygen --rights read`).\n");
+    match &o.key_env {
+        Some(k) => s += &format!("Set {k} to a key with the read right in the shell that starts the agent (`magpie-server keygen --rights read`).\n"),
+        None if o.tenant.is_none() => {
+            s += "No key is sent. A server with --auth keys and --public-url asks the agent to log in from the browser (in Claude Code run /mcp, then Authenticate; run codex mcp login <name> for Codex; in Cursor log in to it in its MCP settings).\n"
+        }
+        None => {}
     }
     s += "Restart the agent. Then ask in your own words, for example: \"Find my failed agent runs of today and tell me why they failed.\"\n";
     let done: Vec<Client> = outcomes.iter().filter(|(_, x)| matches!(x, Outcome::Written(_) | Outcome::Unchanged(_))).map(|(c, _)| *c).collect();
@@ -430,8 +436,10 @@ pub fn human(o: &Options, outcomes: &[(Client, Outcome)]) -> Result<String, Stri
 pub fn main(mut args: impl Iterator<Item = String>) -> (u8, String, String) {
     match args.next().as_deref() {
         Some("configure") => {}
-        Some("-h" | "--help") | None => return (0, USAGE.into(), String::new()),
-        Some(_) => return (2, String::new(), format!("magpie-server mcp: the only command is configure\n{USAGE}")),
+        // The MCP browser login (ANU-116): the admin's commands.
+        Some(c @ ("login-code" | "logins" | "revoke")) => return crate::oauth_cli::main(c, args),
+        Some("-h" | "--help") | None => return (0, format!("{USAGE}\n\n{}", crate::oauth_cli::USAGE), String::new()),
+        Some(_) => return (2, String::new(), format!("magpie-server mcp: the commands are configure, login-code, logins and revoke\n{USAGE}")),
     }
     let o = match options(args) {
         Ok(o) => o,

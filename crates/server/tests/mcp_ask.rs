@@ -528,6 +528,17 @@ fn mcp_configure_writes_each_agents_config_file() {
     assert_eq!(code, 1, "{out}{err}"); // Cursor's file of the home is not JSON
     assert_eq!(read_json(&claude_dir.join(".claude.json"))["mcpServers"]["traces"]["type"], "http");
     assert!(std::fs::read_to_string(codex_dir.join("config.toml")).unwrap().starts_with("[mcp_servers.traces]\n"));
+
+    // A server with the MCP browser login (ANU-116): no --key-env, so the entries have no header, and the answer says
+    // how the agent logs in.
+    let home = dir.join("home-login");
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::fs::write(home.join(".claude.json"), "{}").unwrap();
+    let (code, out, err) = configure(&dir, &home, &["--url", "https://magpie.example.com"], &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("log in from the browser") && out.contains("codex mcp login"), "{out}");
+    assert_eq!(read_json(&home.join(".claude.json"))["mcpServers"]["magpie"], json!({"type": "http", "url": "https://magpie.example.com/mcp"}));
+    assert_eq!(std::fs::read_to_string(home.join(".codex/config.toml")).unwrap(), "[mcp_servers.magpie]\nurl = \"https://magpie.example.com/mcp\"\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

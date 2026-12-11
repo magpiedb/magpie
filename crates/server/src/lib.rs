@@ -13,6 +13,10 @@ pub mod backup;
 mod mcp;
 pub mod mcp_configure;
 mod mcp_prompts;
+pub mod oauth;
+pub mod oauth_book;
+pub mod oauth_cli;
+mod oauth_page;
 pub mod budget;
 pub mod demo;
 pub mod doctor;
@@ -150,6 +154,8 @@ pub struct Server {
     mcp: bool,
     /// `--cors-origin`: the origins of browser apps that may call the API (`cors.rs`). None: no CORS, as before.
     cors: Option<cors::Cors>,
+    /// `--public-url` with `--auth keys`: the MCP browser login (`oauth.rs`). None: off, as before.
+    oauth: Option<Arc<oauth::OAuth>>,
 }
 
 /// The places of writes (D263): at most `INGEST_SLOTS` run, at most `INGEST_QUEUE` more wait, and the rest get 429
@@ -284,19 +290,19 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None }
+        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None }
     }
 
     /// One store on local disk that the server can open again: a writer that failed (a full disk) is closed and
     /// opened by `Local::look`, and `/healthz` says when it takes no writes (`local.rs`).
     pub fn local(store: Arc<local::Local>, max_body: usize) -> Server {
-        Server { stores: Stores::Local(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None }
+        Server { stores: Stores::Local(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None }
     }
 
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None }
+        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None }
     }
 
     /// At most `max_spans` spans in one OTLP request, and at most `max_mapped_bytes` bytes copied by its mapping
@@ -405,6 +411,20 @@ impl Server {
         self
     }
 
+    /// The MCP browser login (`oauth.rs`, ANU-116): an AI agent connects to `/mcp` by its URL, and a person approves
+    /// it in the browser with a key or a login code. Needs keys (`with_keys`) and MCP (`with_mcp`); the binary allows
+    /// it only with `--auth keys` and `--public-url`.
+    pub fn with_oauth(mut self, oauth: Arc<oauth::OAuth>) -> Server {
+        self.oauth = Some(oauth);
+        self
+    }
+
+    /// The tenant of a request made with an MCP login of `tenant`: None on a server with one store (`tenant`
+    /// is `default` there), as `tenant` gives for a key.
+    fn login_tenant(&self, tenant: String) -> Option<String> {
+        matches!(self.stores, Stores::Tenants(_)).then_some(tenant)
+    }
+
     /// Serve the web viewer at `/` and `/ui/*` (`ui.rs`). Its files are public, as `/healthz` is; the API it calls
     /// keeps its auth.
     pub fn with_ui(mut self) -> Server {
@@ -450,6 +470,8 @@ impl Server {
         let routes = routes.route(auth::LANGFUSE_TRACES, post(otlp_http));
         // Before the auth layer: `/mcp` needs a key with the `read` right, as the query API does (`auth::ROUTES`).
         let routes = if self.mcp { routes.merge(mcp::routes()) } else { routes };
+        // The MCP login (`oauth.rs`): only with keys and MCP. Its routes are public in `auth::ROUTES`.
+        let routes = if self.oauth.is_some() && self.keys.is_some() && self.mcp { routes.merge(oauth::routes()) } else { routes };
         let routes = match self.keys {
             Some(_) => routes.route_layer(axum::middleware::from_fn_with_state(self.clone(), auth::http)),
             None => routes,

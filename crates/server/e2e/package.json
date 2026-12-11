@@ -2,11 +2,12 @@
   "name": "magpie-server-e2e",
   "private": true,
   "type": "module",
-  "description": "Sends a fake agent run through the standard OpenTelemetry JS SDK to magpie-server, then finds it through the HTTP API (run.mjs); drives the web viewer in Chromium against a real server with the demo data (viewer.mjs).",
+  "description": "Sends a fake agent run through the standard OpenTelemetry JS SDK to magpie-server, then finds it through the HTTP API (run.mjs); drives the web viewer in Chromium against a real server with the demo data (viewer.mjs); logs an agent in with the MCP browser login through the official MCP TypeScript client and Chromium (mcp-oauth.mjs).",
   "scripts": {
-    "test": "node run.mjs && node viewer.mjs"
+    "test": "node run.mjs && node viewer.mjs && node mcp-oauth.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
     "@opentelemetry/api": "1.10.0",
     "@opentelemetry/exporter-trace-otlp-grpc": "0.301.2",
     "@opentelemetry/exporter-trace-otlp-http": "0.301.2",

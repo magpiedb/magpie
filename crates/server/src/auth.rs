@@ -69,8 +69,19 @@ const ROUTES: &[(&str, &str, Right)] = &[
     ("GET", "/v1/version", Right::Read),
     // The OpenAPI document (`openapi.rs`, D419): the right of `/v1/version`, a key of any tenant.
     ("GET", "/v1/openapi.json", Right::Read),
-    // MCP (`mcp.rs`): read-only tools over the query API.
+    // MCP (`mcp.rs`): read-only tools over the query API. With `--public-url`, also an MCP login token (`oauth.rs`).
     ("POST", "/mcp", Right::Read),
+    // The MCP browser login (`oauth.rs`, ANU-116): public, served only with `--public-url`. Its own rules: the
+    // metadata, the registration of an app and the consent page need no key; `/oauth/token` and `/oauth/revoke` take
+    // a code or a token of the flow.
+    ("GET", "/.well-known/oauth-protected-resource", Right::Public),
+    ("GET", "/.well-known/oauth-protected-resource/mcp", Right::Public),
+    ("GET", "/.well-known/oauth-authorization-server", Right::Public),
+    ("POST", "/oauth/register", Right::Public),
+    ("GET", "/oauth/authorize", Right::Public),
+    ("POST", "/oauth/authorize", Right::Public),
+    ("POST", "/oauth/token", Right::Public),
+    ("POST", "/oauth/revoke", Right::Public),
 ];
 
 /// Whether a route of `ROUTES` writes (`Some(true)`), reads (`Some(false)`), or is not there (`None`). `method` is
@@ -79,10 +90,17 @@ pub(crate) fn writes(method: &str, path: &str) -> Option<bool> {
     ROUTES.iter().find(|(m, p, _)| *m == method && *p == path).map(|(_, _, r)| *r == Right::Write)
 }
 
-/// Every route of `ROUTES`: method, pattern, and whether it writes (the OpenAPI drift test, `openapi.rs`).
+/// Every route of `ROUTES`: method, pattern, and its right: `read`, `write` or `public` (the OpenAPI drift test,
+/// `openapi.rs`).
 #[cfg(test)]
-pub(crate) fn routes() -> impl Iterator<Item = (&'static str, &'static str, bool)> {
-    ROUTES.iter().map(|(m, p, r)| (*m, *p, *r == Right::Write))
+pub(crate) fn routes() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    ROUTES.iter().map(|(m, p, r)| {
+        (*m, *p, match r {
+            Right::Read => "read",
+            Right::Write => "write",
+            Right::Public => "public",
+        })
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -90,6 +108,9 @@ pub(crate) fn routes() -> impl Iterator<Item = (&'static str, &'static str, bool
 enum Right {
     Read,
     Write,
+    /// A route of `ROUTES` that needs no key (the MCP login, `oauth.rs`). Never a right of a key line.
+    #[serde(skip_deserializing)]
+    Public,
 }
 
 #[derive(Deserialize)]
@@ -199,6 +220,20 @@ impl Keys {
         Ok(k.tenant.clone())
     }
 
+    /// The tenant of the key whose SHA-256 is `hash`, if that key is in the file now, has not ended and has the `read`
+    /// right (the approver of an MCP login, `oauth.rs`). Every key is compared, each in constant time.
+    pub(crate) fn read_tenant_of_hash(&self, hash: &str) -> Option<String> {
+        let now = now_ms();
+        let keys = self.keys.read().unwrap();
+        let mut found = None;
+        for k in keys.iter() {
+            if same(k.hash.as_bytes(), hash.as_bytes()) {
+                found = Some(k);
+            }
+        }
+        found.filter(|k| k.read && k.expires.is_none_or(|end| now < end)).map(|k| k.tenant.clone())
+    }
+
     /// The keys whose end has passed at `now` (for the log line of a reload).
     pub fn expired(&self) -> usize {
         let now = now_ms();
@@ -263,7 +298,7 @@ fn base64_standard(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
@@ -392,12 +427,12 @@ pub(crate) fn sha256_hex(key: &str) -> String {
     hex(digest(&SHA256, key.as_bytes()).as_ref())
 }
 
-fn hex(b: &[u8]) -> String {
+pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Equal bytes, in a time that depends on the length only.
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && std::hint::black_box(a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y))) == 0
 }
 
@@ -422,9 +457,17 @@ pub(crate) async fn http(State(srv): State<Server>, mut req: Request, next: Next
             return resp;
         }
         None => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("server bug: {method} {path} has no right in auth.rs ROUTES"))),
+        // The MCP login (`oauth.rs`): no key; its handlers check what they take.
+        Some((_, _, Right::Public)) => Ok(None),
         Some((_, _, right)) => {
             let h = req.headers();
-            srv.tenant(h.get(header::AUTHORIZATION).map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()), *right == Right::Write, basic)
+            let (authorization, tenant) = (h.get(header::AUTHORIZATION).map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()));
+            // An MCP login token (`mgpo_...`) works on `/mcp` only, and only with `--public-url`. On any other route it
+            // is no key of the key file: 401 (O-NEW-4).
+            match (&srv.oauth, &srv.keys, path == crate::mcp::PATH, authorization.and_then(crate::oauth::access_token)) {
+                (Some(o), Some(keys), true, Some(token)) => o.check_access(token, keys, tenant).map(|t| srv.login_tenant(t)),
+                _ => srv.tenant(authorization, tenant, *right == Right::Write, basic),
+            }
         }
     };
     match res {
@@ -445,7 +488,13 @@ pub(crate) async fn http(State(srv): State<Server>, mut req: Request, next: Next
                 crate::api::ApiError::from(f).into_response()
             };
             if unauthorized {
-                resp.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+                // `/mcp` with the MCP login on: where to log in (RFC 9728 §5.1); `invalid_token` when a credential was
+                // sent and refused (RFC 6750 §3.1).
+                let challenge = match &srv.oauth {
+                    Some(o) if path == crate::mcp::PATH => o.challenge(req.headers().contains_key(header::AUTHORIZATION)),
+                    _ => HeaderValue::from_static("Bearer"),
+                };
+                resp.headers_mut().insert(header::WWW_AUTHENTICATE, challenge);
             }
             resp
         }

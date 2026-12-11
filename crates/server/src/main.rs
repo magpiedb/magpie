@@ -29,6 +29,12 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
   [--auth keys --keys-file <path>]  API keys on every request; the key decides the tenant (required: --auth, with
                                     --tenants-dir)
   [--auth trusted-header]        tenants: trust x-magpie-tenant (only behind a proxy that authenticates callers)
+  [--public-url <https://host>]  with --auth keys: the MCP browser login (OAuth). The address MCP clients use
+                                 (https; http only for 127.0.0.1, [::1] or localhost; no path): an agent then
+                                 connects to <url>/mcp by its URL alone, and a person approves it once in the
+                                 browser with a read key or a code of `mcp login-code` (README: MCP)
+  [--logins-file <path>]         where the MCP logins are kept (hashes only, mode 600). Default: mcp-logins.json
+                                 next to --keys-file; not in the store folder
   [--tls-cert <pem> --tls-key <pem>]  TLS on both ports. The server's certificate (the first of the file) not valid
                                  now stops the start; one that ends within 30 days (or a third of its time), or
                                  another certificate of the file that is not valid, gets a warning
@@ -140,7 +146,9 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  framework); writes no file. `magpie-server setup --help`: every flag
    or: magpie-server mcp configure [--client all|claude-code|codex|cursor] [--key-env NAME] [--print]
                                  connects a coding agent to this server's MCP: writes the agent's config file.
-                                 `magpie-server mcp --help`: every flag";
+                                 `magpie-server mcp --help`: every flag
+   or: magpie-server mcp login-code --tenant <id> | logins | revoke ... --logins-file <path>
+                                 the MCP browser login: a one-time login code, the list of logins, take them back";
 
 const DOCTOR_USAGE: &str = "usage: magpie-server doctor [--url http://127.0.0.1:4318] [--json]
 Checks a running server in five steps: server (it answers, and its store does not refuse writes), auth (does it
@@ -251,6 +259,10 @@ struct Args {
     cors_origins: Vec<String>,
     /// `--cors-allow-no-keys`: `--cors-origin` with no keys, read-only (D422).
     cors_no_keys: bool,
+    /// `--public-url`: the MCP browser login (`oauth.rs`), checked by `oauth::public_url`.
+    public_url: Option<String>,
+    /// `--logins-file`: None, next to the key file.
+    logins_file: Option<PathBuf>,
 }
 
 /// What `--http-addr` and `--grpc-addr` take (a host name is not looked up).
@@ -665,6 +677,8 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         mcp: true,
         cors_origins: Vec::new(),
         cors_no_keys: false,
+        public_url: None,
+        logins_file: None,
     };
     let (mut cert, mut key) = (None, None);
     for (flag, value) in flags(std::env::args().skip(if demo { 2 } else { 1 }))? {
@@ -724,6 +738,8 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--no-mcp" => a.mcp = value != "true",
             "--cors-origin" => a.cors_origins.push(magpie_server::cors::origin(&value)?),
             "--cors-allow-no-keys" => a.cors_no_keys = value == "true",
+            "--public-url" => a.public_url = Some(magpie_server::oauth::public_url(&value)?),
+            "--logins-file" => a.logins_file = Some(PathBuf::from(&value)),
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
@@ -774,6 +790,17 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             return Err("--cors-origin needs --auth keys: with no keys, a page of that origin could read every trace (and the server would take no key to tell its callers apart). Start with --auth keys --keys-file keys.jsonl, and give the page a key with the read right only. For a server on this computer only, add --cors-allow-no-keys: those origins may then only read".into())
         }
         (AuthMode::Keys, false, true) => return Err("--cors-allow-no-keys is for a server with no keys: this one has --auth keys".into()),
+        _ => {}
+    }
+    // The MCP browser login (O-NEW-1): it needs keys (a person approves with a read key, or a code that an admin made
+    // for a tenant) and MCP. With a trusted tenant header the proxy in front authenticates: it must also do the login.
+    match (&a.auth, &a.public_url) {
+        (AuthMode::TrustedHeader, Some(_)) => {
+            return Err("--public-url (the MCP browser login) does not work with --auth trusted-header: the proxy that authenticates the callers and sets x-magpie-tenant must also log in the MCP clients".into())
+        }
+        (AuthMode::None, Some(_)) => return Err("--public-url (the MCP browser login) needs --auth keys --keys-file <path>: a person approves an agent with a read key, or with a code of `magpie-server mcp login-code`".into()),
+        (_, Some(_)) if !a.mcp => return Err("--public-url is the MCP browser login: it does not work with --no-mcp".into()),
+        (_, None) if a.logins_file.is_some() => return Err("--logins-file is for --public-url (the MCP browser login)".into()),
         _ => {}
     }
     a.tls = match (cert, key) {
@@ -1160,6 +1187,24 @@ async fn main() -> ExitCode {
     };
     let srv = if a.ui { srv.with_ui() } else { srv };
     let srv = if a.mcp { srv.with_mcp() } else { srv };
+    // The MCP browser login (`oauth.rs`): its file is made now, so a folder the server cannot write stops the start.
+    let oauth = match (&a.public_url, &a.keys_file) {
+        (Some(url), Some(keys_file)) => {
+            let file = a.logins_file.clone().unwrap_or_else(|| magpie_server::oauth_book::default_path(keys_file));
+            match magpie_server::oauth::OAuth::open(url, &file, !a.tenants) {
+                Ok(o) => Some(Arc::new(o)),
+                Err(e) => {
+                    eprintln!("magpie-server: the MCP browser login cannot start: {e}. Give --logins-file <path> in a folder this server can write (not the store folder)");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        _ => None,
+    };
+    let srv = match &oauth {
+        Some(o) => srv.with_oauth(o.clone()),
+        None => srv,
+    };
     let srv = if a.cors_origins.is_empty() {
         srv
     } else {
@@ -1195,6 +1240,21 @@ async fn main() -> ExitCode {
                     if let Some(line) = b.report() {
                         eprintln!("magpie-server: {line}");
                     }
+                }
+            }
+        });
+    }
+    if let Some(o) = &oauth {
+        // The login file again now and then: a code or a revocation of an admin works without a restart.
+        let o = o.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(KEYS_RELOAD).await;
+                let file = o.clone();
+                match tokio::task::spawn_blocking(move || file.reload()).await {
+                    Ok(Ok(Some(n))) => eprintln!("magpie-server: MCP login file changed, {n} logins"),
+                    Ok(Err(e)) => eprintln!("magpie-server: {e}. The logins from before stay in use."),
+                    _ => {}
                 }
             }
         });
@@ -1357,6 +1417,10 @@ async fn main() -> ExitCode {
     let bound = [http.local_addr().unwrap_or(a.http), grpc.local_addr().unwrap_or(a.grpc)];
     if let Some(w) = auth::open_warning(&bound, keys.is_some(), matches!(a.auth, AuthMode::TrustedHeader)) {
         eprintln!("magpie-server: {w}");
+    }
+    if let Some(o) = &oauth {
+        // After the start line (tests read the ports from it).
+        eprintln!("magpie-server: MCP browser login: agents connect to {}/mcp by its URL; logins in {} ({} now)", o.public(), o.file().display(), o.logins());
     }
     if !a.cors_origins.is_empty() {
         // After the start line (tests read the ports from it): which pages may call the API, and how.

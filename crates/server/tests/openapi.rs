@@ -454,3 +454,114 @@ async fn keys_answer_as_the_document_says() {
     drop(app);
     Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
 }
+
+/// The MCP browser login (`src/oauth.rs`): every route, its errors too, checked against the document. The whole flow
+/// and what it refuses: `tests/oauth.rs`.
+#[tokio::test]
+async fn the_mcp_login_answers_as_the_document_says() {
+    let api = Api::load();
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir.path().join("store"));
+    let (read, line) = magpie_server::auth::new_key("default", "read").unwrap();
+    std::fs::write(dir.path().join("keys.jsonl"), format!("{line}\n")).unwrap();
+    let keys = Arc::new(magpie_server::auth::Keys::open(dir.path().join("keys.jsonl"), true).unwrap());
+    let oauth = Arc::new(magpie_server::oauth::OAuth::open("https://magpie.example.com", dir.path().join("mcp-logins.json"), true).unwrap());
+    let app = Server::new(store.clone(), 1 << 20).with_keys(keys).with_mcp().with_oauth(oauth).http();
+    // A request with its headers back (Location, Set-Cookie), checked against the document.
+    let go = |method: &'static str, path: String, headers: Vec<(&'static str, String)>, body: Option<String>| {
+        let (app, api) = (app.clone(), &api);
+        async move {
+            let mut req = Request::builder().method(method).uri(&path);
+            for (k, v) in &headers {
+                req = req.header(*k, v);
+            }
+            let resp = app.oneshot(req.body(body.map_or(Body::empty(), Body::from)).unwrap()).await.unwrap();
+            let (status, h) = (resp.status(), resp.headers().clone());
+            let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap().to_vec();
+            let route = path.split('?').next().unwrap().to_string();
+            api.check_answer(method, &route, status, h.get("content-type").map(|v| v.to_str().unwrap()), &bytes);
+            (status, h, String::from_utf8(bytes).unwrap())
+        }
+    };
+    let json_h = || vec![("content-type", "application/json".to_string())];
+    let form_h = || vec![("content-type", "application/x-www-form-urlencoded".to_string())];
+    for path in ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"] {
+        assert_eq!(go("GET", path.into(), vec![], None).await.0, StatusCode::OK, "{path}");
+    }
+    // /mcp with no key: the 401 that points to the metadata.
+    let (status, h, _) = go("POST", "/mcp".into(), json_h(), Some("{}".into())).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(h["www-authenticate"].to_str().unwrap().starts_with("Bearer resource_metadata=\"https://magpie.example.com/.well-known/oauth-protected-resource/mcp\""));
+
+    // Register: 201, 400, 415, 403 (another site).
+    let reg = json!({"client_name": "Doc", "redirect_uris": ["http://127.0.0.1/cb"]}).to_string();
+    let (status, _, body) = go("POST", "/oauth/register".into(), json_h(), Some(reg.clone())).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let client_id = serde_json::from_str::<Value>(&body).unwrap()["client_id"].as_str().unwrap().to_string();
+    assert_eq!(go("POST", "/oauth/register".into(), json_h(), Some(r#"{"redirect_uris": ["http://evil.example/cb"]}"#.into())).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(go("POST", "/oauth/register".into(), vec![("content-type", "text/plain".into())], Some(reg.clone())).await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let mut cross = json_h();
+    cross.push(("sec-fetch-site", "cross-site".into()));
+    assert_eq!(go("POST", "/oauth/register".into(), cross, Some(reg)).await.0, StatusCode::FORBIDDEN);
+
+    // The page: 200; an unknown app: 400 (a page); no PKCE: 303 back to the app.
+    let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"; // RFC 7636 Appendix B
+    let authorize = |client: &str, pkce: bool| {
+        let mut q = format!("/oauth/authorize?response_type=code&client_id={client}&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcb&state=s");
+        if pkce {
+            q += &format!("&code_challenge={challenge}&code_challenge_method=S256");
+        }
+        q
+    };
+    let (status, h, page) = go("GET", authorize(&client_id, true), vec![], None).await;
+    assert_eq!(status, StatusCode::OK);
+    let field = |name: &str| {
+        let at = page.find(&format!("name=\"{name}\" value=\"")).unwrap() + name.len() + 15;
+        page[at..at + page[at..].find('"').unwrap()].to_string()
+    };
+    let (request, csrf) = (field("request"), field("csrf"));
+    let cookie = h["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
+    assert_eq!(go("GET", authorize("mgpc_none", true), vec![], None).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(go("GET", authorize(&client_id, false), vec![], None).await.0, StatusCode::SEE_OTHER);
+
+    // The form: 415, 403 (no cookie; another site), 401 (a wrong key), 200 (the question), 303 (allowed), 400 (used).
+    let consent = |extra: &str, with_cookie: bool| {
+        let mut h = form_h();
+        h.push(("sec-fetch-site", "same-origin".into()));
+        if with_cookie {
+            h.push(("cookie", cookie.clone()));
+        }
+        (h, Some(format!("request={request}&csrf={csrf}&{extra}")))
+    };
+    let (_, body) = consent("action=check", true);
+    assert_eq!(go("POST", "/oauth/authorize".into(), json_h(), body).await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let (h, body) = consent("action=check&credential=x", false);
+    assert_eq!(go("POST", "/oauth/authorize".into(), h, body).await.0, StatusCode::FORBIDDEN);
+    let (mut h, body) = consent("action=check&credential=x", true);
+    h[1].1 = "cross-site".into();
+    assert_eq!(go("POST", "/oauth/authorize".into(), h, body).await.0, StatusCode::FORBIDDEN);
+    let (h, body) = consent("action=check&credential=mgp_0", true);
+    assert_eq!(go("POST", "/oauth/authorize".into(), h, body).await.0, StatusCode::UNAUTHORIZED);
+    let (h, body) = consent(&format!("action=check&credential={read}"), true);
+    assert_eq!(go("POST", "/oauth/authorize".into(), h, body).await.0, StatusCode::OK);
+    let (h, body) = consent("action=allow", true);
+    let (status, h, _) = go("POST", "/oauth/authorize".into(), h, body).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let location = h["location"].to_str().unwrap().to_string();
+    let code = location.split("code=").nth(1).unwrap().split('&').next().unwrap().to_string();
+    let (h, body) = consent("action=allow", true);
+    assert_eq!(go("POST", "/oauth/authorize".into(), h, body).await.0, StatusCode::BAD_REQUEST);
+
+    // Tokens: 200, 400; revocation: 200, 400.
+    let redeem = format!("grant_type=authorization_code&code={code}&code_verifier={verifier}&client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcb");
+    let (status, _, body) = go("POST", "/oauth/token".into(), form_h(), Some(redeem.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let refresh = serde_json::from_str::<Value>(&body).unwrap()["refresh_token"].as_str().unwrap().to_string();
+    assert_eq!(go("POST", "/oauth/token".into(), form_h(), Some(redeem)).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(go("POST", "/oauth/token".into(), json_h(), Some("{}".into())).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(go("POST", "/oauth/revoke".into(), form_h(), Some(format!("token={refresh}"))).await.0, StatusCode::OK);
+    assert_eq!(go("POST", "/oauth/revoke".into(), form_h(), Some(String::new())).await.0, StatusCode::BAD_REQUEST);
+    drop(app);
+    Arc::try_unwrap(store).ok().expect("no other store handle").close().unwrap();
+}

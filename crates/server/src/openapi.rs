@@ -94,19 +94,24 @@ mod tests {
     #[test]
     fn the_document_and_the_route_table_agree() {
         let ops = operations(&doc());
-        for (method, path, write) in auth::routes() {
+        for (method, path, right) in auth::routes() {
             let op = ops.get(&(method.to_string(), shape(path))).unwrap_or_else(|| panic!("{method} {path} (auth.rs ROUTES) is not in openapi.json"));
-            assert_eq!(op["x-magpie-right"], if write { "write" } else { "read" }, "{method} {path}: x-magpie-right");
+            assert_eq!(op["x-magpie-right"], right, "{method} {path}: x-magpie-right");
         }
         for ((method, path), op) in &ops {
-            let listed = auth::routes().any(|(m, p, _)| m == method && shape(p) == *path);
+            let right = auth::routes().find(|(m, p, _)| m == method && shape(p) == *path).map(|(_, _, r)| r);
             let outside = OUTSIDE_ROUTES.iter().any(|(m, p)| m == method && p == path);
-            assert!(listed || outside, "{method} {path} is in openapi.json but not in auth.rs ROUTES");
-            // A route behind the key check takes the key (`apiKey`); the OTLP trace routes also Basic (D391).
-            if let (false, Some(sec)) = (outside, op.get("security")) {
-                assert!(sec.as_array().is_some_and(|a| a.iter().any(|s| s.get("apiKey").is_some())), "{method} {path}: a route behind the key check needs the key");
+            assert!(right.is_some() || outside, "{method} {path} is in openapi.json but not in auth.rs ROUTES");
+            match (outside, right, op.get("security")) {
+                // The MCP browser login (`oauth.rs`): public, as OAuth needs; no key.
+                (false, Some("public"), sec) => assert_eq!(sec, Some(&Value::Array(vec![])), "{method} {path}: a public route has `security: []`"),
+                // A route behind the key check takes the key (`apiKey`); the OTLP trace routes also Basic (D391).
+                (false, _, Some(sec)) => {
+                    assert!(sec.as_array().is_some_and(|a| a.iter().any(|s| s.get("apiKey").is_some())), "{method} {path}: a route behind the key check needs the key")
+                }
+                _ => {}
             }
-            assert_eq!(op.get("x-magpie-right").is_some(), listed, "{method} {path}: x-magpie-right only on the routes of auth.rs ROUTES");
+            assert_eq!(op.get("x-magpie-right").is_some(), right.is_some(), "{method} {path}: x-magpie-right only on the routes of auth.rs ROUTES");
         }
     }
 
@@ -157,7 +162,8 @@ mod tests {
 
     /// Each documented method of each path is served (not 404, not 405), and every other method of the path is a
     /// 405: the methods of the document are the methods of the router. On a server with keys, so that a route
-    /// missing from `auth::ROUTES` would answer its 500.
+    /// missing from `auth::ROUTES` would answer its 500, and with the MCP browser login (its routes are served only
+    /// then).
     #[tokio::test]
     async fn each_documented_method_is_served_and_no_other() {
         let dir = tempfile::tempdir().unwrap();
@@ -166,7 +172,8 @@ mod tests {
         let keys_file = dir.path().join("keys.jsonl");
         std::fs::write(&keys_file, format!("{line}\n")).unwrap();
         let keys = Arc::new(auth::Keys::open(&keys_file, true).unwrap());
-        let app = Server::new(store, 1 << 20).with_keys(keys).with_ui().with_mcp().http();
+        let oauth = Arc::new(crate::oauth::OAuth::open("https://magpie.example.com", dir.path().join("mcp-logins.json"), true).unwrap());
+        let app = Server::new(store, 1 << 20).with_keys(keys).with_ui().with_mcp().with_oauth(oauth).http();
         let d = doc();
         for (path, item) in d["paths"].as_object().unwrap() {
             let concrete = path.replace("{traceId}", "t1").replace("{spanId}", "s1").replace("{sessionId}", "c1");
