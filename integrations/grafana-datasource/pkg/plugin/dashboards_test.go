@@ -348,7 +348,8 @@ func costs(t *testing.T, f *data.Frame) []float64 {
 
 // sort "cost": the most expensive traces of the range, exactly, also when more than 1000 match (the API sorts by
 // time only): the plugin finds a cost that at least `limit` and at most 1000 traces reach, by counting, then sorts
-// those. Many traces of the same cost: the newest 1000 of them, with a notice.
+// those. More than 1000 traces of one cost (a tie): the traces that cost more come first, then the newest traces
+// at the tie cost fill the table, with a notice that gives both counts.
 func TestTracesMostExpensive(t *testing.T) {
 	for _, c := range []struct {
 		name     string
