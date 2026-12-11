@@ -6,7 +6,7 @@ You need `magpie-server` on your `PATH` ([quick-start.md](quick-start.md)), and 
 
 ## The basics
 
-- **One store is one folder.** It holds every span, index and log. Back up the folder, and you back up the store ([Backup](#backup)).
+- **One store is one folder.** It holds every span, index and log. Back up the folder, and you back up the store ([Backup](#backup)). From the next release (not in 0.1.0), `magpie-server backup` copies it while the server runs.
 - **One writer per folder.** Only one process may write to a store at a time. A second one is refused. With many app instances, they all send to one server: that server is the writer.
 - **A write is searchable after the next commit.** The server commits every 0.5 s, and a commit takes some time too: 1.1 to 1.2 s in all on the test machine while other builds ran. The commands below wait 2 s after a send.
 - **Stop it with SIGINT or SIGTERM** (Ctrl-C, `kill`, `docker stop`). The server waits for the requests in progress and closes the store. With the default `--durability disk`, a `kill -9` loses no accepted write either ([Durability](#durability)).
@@ -291,9 +291,51 @@ magpie-server import --dir ./imported --format otlp old-traces.json 2> /dev/null
 
 ## Backup
 
-There is no backup command. Two ways work and were run here:
+Three ways work and were run here: `magpie-server backup` while the server runs (not in 0.1.0, it comes with the next release), export and import while the server runs, or a copy of the folder while it is stopped.
 
-**1. Export, then import.** The server keeps running. The export is the commit of the moment of the request.
+**1. `magpie-server backup`** (not in 0.1.0, it comes with the next release). It copies a store into a new folder while the server runs on it and takes writes. The copy is the last commit of the store, and a store of its own. Nothing in the store folder changes. The command reads the folder, not the API, so it needs no API key: run it on the machine of the store, as a user who can read the store folder.
+
+```sh
+magpie-server --dir ./store
+```
+
+```sh
+"$REPO/scripts/send-trace.sh" --url http://127.0.0.1:4318 --count 3 > /dev/null
+sleep 2
+magpie-server backup --dir ./store --to ./backup-1 | jq -c '{spans, traces}'
+```
+
+```json
+{"spans":9,"traces":3}
+```
+
+Each backup goes into a new folder or an empty one, for example one folder per run: `magpie-server backup --dir ./store --to "./backups/$(date -u +%Y-%m-%dT%H%M%SZ)"`. The JSON on stdout has `walSeq` (the last write in the copy), `spans`, `traces`, `files`, `bytes`, `seconds`, `from` and `to`. Exit code 0: the copy is whole; 1: there is no copy; 2: a wrong flag.
+
+The copy holds every write that the store had committed when the backup started, and nothing after. The server commits 0.5 s after a write, so a write accepted just before the backup can be missing from it. A trace that was deleted or purged before that commit is not in the copy.
+
+To restore, stop the server of `store` (Ctrl-C in its terminal). Then start a server on the copy, or put the copy in the place of the store folder and start the server as before (the `curl` in a second terminal):
+
+```sh
+magpie-server --dir ./backup-1
+```
+
+```sh
+curl -s localhost:4318/v1/count -d '{}'
+```
+
+```json
+{"count":9}
+```
+
+<!-- check: stop -->
+
+- **When a backup fails** (a full disk, a read error), the command deletes what it copied and ends with exit code 1 and the reason. Before it copies, it looks at the free space of the target volume: a backup that does not fit ends with `DISK_FULL:` at once. On the volume of the store it also leaves free the space that the store keeps (`--min-free-mb`, 5% by default).
+- **A backup that is killed** leaves the file `backup-unfinished` in its folder, and no server opens that folder (`a backup into this folder did not finish (the file backup-unfinished is there): it is not a whole store`). Delete the folder, and run the backup again.
+- **Tenants.** `magpie-server backup --tenants-dir ./tenants --to ./tenants-backup` copies every tenant into `<to>/<tenant>`, each at its own last commit; `--tenant <id>` copies one tenant into `<to>`. A server starts on the copy with the same flags. Until every tenant is copied, the folder `<to>` holds the file `backup-unfinished`, and a server does not start on it as `--tenants-dir`. A tenant that fails does not stop the others: the JSON names it in `failed`, the exit code is 1, and the file stays.
+- **S3.** On the writer of `--s3`, back up its `--dir`: the copy is a local store, not a writer of the bucket. The `--cache-dir` of a read-only server is not a store, and the command refuses it.
+- **Limits.** Linux and macOS only: on another system the command refuses. Each backup copies the whole store; there is no incremental backup. While a copy runs, the files that a merge of the server removes keep their disk space until the copy ends.
+
+**2. Export, then import.** The server keeps running. The export is the commit of the moment of the request.
 
 ```sh
 magpie-server --dir ./live
@@ -325,7 +367,7 @@ magpie-server import --dir ./restored --format magpie backup-spans.ndjson backup
 
 The import keeps one span per trace id and span id. A store of `magpie-server` has only one: the server writes with `upsert`. A store that the library's `write` filled can hold two copies of a span. Its export has both, but the restored store keeps one, so it has fewer spans and other sums. A copy of the stopped folder keeps both.
 
-**2. Stop the server, copy the folder.** A store folder that no process has open is a whole store. Stop the server of `live` first (Ctrl-C in its terminal). Then copy the folder, and start a server on the copy (the `curl` in a second terminal):
+**3. Stop the server, copy the folder.** A store folder that no process has open is a whole store. Stop the server of `live` first (Ctrl-C in its terminal). Then copy the folder, and start a server on the copy (the `curl` in a second terminal):
 
 ```sh
 cp -R live live-copy
@@ -345,7 +387,7 @@ curl -s localhost:4318/v1/count -d '{}'
 
 <!-- check: stop -->
 
-- A copy of the folder **while the server writes** is not tested. Do not rely on it: use the export, or stop the server.
+- A copy of the folder with `cp` **while the server writes** is not tested. Do not rely on it: use `magpie-server backup` (from the next release), the export, or stop the server.
 - A disk snapshot of the whole volume (for example an EBS snapshot) is not tested either.
 - With `--s3`, the bucket is a copy that is at most about 10 s behind ([S3](#s3)).
 - A backup holds private data. Deletes and purges do not touch it: delete old backups by your own rule.

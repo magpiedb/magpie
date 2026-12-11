@@ -19,6 +19,7 @@ target/release/magpie-server keygen --tenant acme --rights read,write >> keys.js
 target/release/magpie-server --tenants-dir ./tenants --auth keys --keys-file keys.jsonl --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:4318 --grpc-addr 0.0.0.0:4317   # needs keys.jsonl, cert.pem and key.pem first (sections "API keys", "TLS")
 target/release/magpie-server --dir ./traces --s3 s3://my-bucket/traces                # the writer: the store is also in the bucket
 target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir ./cache --http-addr 127.0.0.1:4320 --grpc-addr 127.0.0.1:4319   # queries from the bucket
+target/release/magpie-server backup --dir ./traces --to ./backup-1   # not in 0.1.0: a copy while the server runs (section "Backup")
 ```
 
 With no `--dir` (after 0.1.0), the store is `magpie/traces` in the data folder of the user: `~/Library/Application Support` on macOS, `$XDG_DATA_HOME` or `~/.local/share` on Linux, `%LOCALAPPDATA%` on Windows; the start line names it. With no home folder (`HOME` not set) `--dir` is required, and `--s3` always needs `--dir`. `magpie-server demo` takes the flags of the server: it writes 22 made-up agent runs (sessions, tool calls, a retry loop, errors, tokens, costs, scores) into `magpie/demo` (or `--dir`), prints the viewer address first, and starts the server on that store. A second run replaces the samples. A `--dir` whose store has real traces and not the samples (a span with no environment `demo`, and no sample run) is refused, and nothing is written: the made-up runs would mix with real traces and their sums. A demo store keeps the traces sent to it (and the test span of `doctor`) when the demo runs again. When the server makes the data folder `magpie` itself, it is for the user alone (mode 700): traces hold prompts. With port 4318 or 4317 in use, it listens on free ports and says so. Not with `--tenants-dir`, `--s3` or `--no-ui`.
@@ -476,6 +477,35 @@ Why LangSmith and not Langfuse, Phoenix, Opik, Helicone or MLflow: it is the one
 - LangSmith: a score is the average of a run's feedback; the single feedback rows are another export and are not read. The sample of LangSmith's docs has empty inputs and outputs, so the text of real LangChain messages was not checked against a real export.
 - A span with a wrong time (year 1970, year 3000) is written as it is. It makes one file of the store cover a long time.
 - One span per trace id and span id: a file from a tool that uses the same span id for two spans of one trace keeps the later one. A store of `magpie-server` has only one copy of a span (it writes with `upsert`). A store that the library's `write` filled can hold two; its export has both, and the import keeps one, so the new store has fewer spans and other sums. A copy of the stopped folder keeps both.
+
+## Backup
+
+Not in 0.1.0, it comes with the next release. `magpie-server backup` copies a store into a new folder while a server runs on it and takes writes, or while none runs (ANU-114, `src/backup.rs`; the copy itself is `magpiedb::backup`, `crates/core/src/backup.rs`; D: B-NEW-1 to B-NEW-6 in `docs/PLAN.md`).
+
+```sh
+magpie-server backup --dir ./traces --to ./backup-1                          # one store
+magpie-server backup --dir ./traces --to "./backups/$(date -u +%Y-%m-%dT%H%M%SZ)"   # a new folder for each run
+magpie-server backup --tenants-dir ./tenants --to ./tenants-backup           # every tenant: tenants-backup/<tenant>
+magpie-server backup --tenants-dir ./tenants --tenant acme --to ./acme-1     # one tenant
+magpie-server --dir ./backup-1                                               # restore: the copy is a store
+```
+
+| flag | default | meaning |
+|---|---|---|
+| `--dir` | the default store (as the server with no `--dir`) | The store to copy. |
+| `--tenants-dir` | | Every tenant of the folder (each folder with a valid tenant id), into `<to>/<tenant>`, each at its own last commit. A folder of a tenant with no store yet is listed in `noStore`. |
+| `--tenant` | | With `--tenants-dir`: that tenant only, into `<to>` (a store). |
+| `--to` | (required) | A folder that is not there, or is empty (names that start with a dot are allowed). Not inside the store folder or the tenants folder. |
+
+- What the copy is: the last commit of the store when the backup reads it (both indexes at one write-log number), as a store of its own: it opens with `magpie-server --dir <copy>`, the library (also read-only), and takes writes. Every write that the store had committed is in it, and none after (the server commits 0.5 s after a write). Not copied: the write log (every record up to the commit is in the indexes), the spool, locks, and the note of an S3 writer. Masked data stays masked, and a trace deleted or purged before the commit is not in the copy.
+- How: it reads both `meta.json`, opens every file they name, and copies from the open files. A merge of the server can delete those files meanwhile: on Linux and macOS an open file stays readable. It takes no lock and writes nothing in the store folder, so it never blocks or changes the store, also when it is killed. Linux and macOS only: on another system it refuses.
+- Order of the copy (as the S3 download, D254): the file `backup-unfinished` and the folder are flushed first; then the files, both `.managed.json` and `meta.json`, a flush, the record `store.json`, and then the file `backup-unfinished` goes. Every open of a store refuses a folder with that file, and a folder with files and no `store.json`: a backup that is killed never leaves a folder that looks whole. At the end it opens the copy read-only and counts it; a copy that does not open is deleted and is an error.
+- Output: one JSON object on stdout: `from`, `to`, `walSeq`, `spans`, `traces`, `files`, `bytes`, `seconds`; with `--tenants-dir`: `tenants` (one object per tenant), `failed` (`tenant`, `error`), `noStore`. Exit code 0: the copy is whole; 1: no copy (the reason on stderr; with tenants, the JSON too); 2: a wrong flag.
+- Errors: a full disk is `DISK_FULL:`. Before the first byte it compares the size of the commit with the free space of the target volume; on the volume of the store it also keeps the reserve of the store free (`--min-free-mb` by default). A full disk during the copy, or any other error, deletes what this backup made (and only that). A folder with `backup-unfinished`: delete it and run again.
+- Tenants: the folder `<to>` holds `backup-unfinished` until every tenant is copied. A tenant that fails does not stop the others: it is in `failed`, the exit code is 1, and the file stays; a server refuses that folder as `--tenants-dir`. The tenant folders that were copied are whole stores.
+- Rights (D: B-NEW-4): the command reads the store folder, so it runs on the machine of the store as a user who can read the folder, and needs no API key. There is no backup route in the API: a key holder cannot make files on the server's disk. With `--auth keys` nothing changes.
+- S3: back up the `--dir` of the writer (a whole local store; the copy is not a writer of the bucket). The `--cache-dir` of a read-only server is not a store: refused, nothing made. The bucket is a copy too (section "S3").
+- Limits: each backup copies the whole store (no incremental backup). While it copies, files that a merge removes keep their disk space until it ends. Its speed was not measured.
 
 ## Query API
 
@@ -1239,7 +1269,7 @@ A client that sends slowly, or opens a connection and sends nothing, holds a con
 ## Tests
 
 ```sh
-cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), the viewer's files and headers and `--no-ui` (tests/ui.rs), MCP on `/mcp` and `--no-mcp` (tests/mcp.rs), `scripts/send-trace.sh` and `scripts/demo.sh` when a run is not accepted (tests/scripts.rs; needs bash and curl), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
+cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), the viewer's files and headers and `--no-ui` (tests/ui.rs), MCP on `/mcp` and `--no-mcp` (tests/mcp.rs), `scripts/send-trace.sh` and `scripts/demo.sh` when a run is not accepted (tests/scripts.rs; needs bash and curl), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), backup (tests/backup.rs; it runs the built binary while a client sends OTLP, and stops and kills backups in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
 cargo build --release -p magpie-server && node bench/gen.mjs dev && cd crates/server/e2e && npm ci && npx playwright install chromium firefox webkit && npm test   # the e2e run (run.mjs), then the viewer in Chromium, Firefox and WebKit on the demo data (viewer.mjs); needs the openssl command and Node 24
 pnpm --dir web/viewer install && pnpm --dir web/viewer test   # the viewer alone (Vitest): text only, the search syntax, the marks, the tree, the timeline
 ```

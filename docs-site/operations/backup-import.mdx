@@ -1,18 +1,94 @@
 ---
 title: "Back up, restore and import"
 sidebarTitle: "Backup and import"
-description: "Back up and restore a Magpie store, and load old traces from files with magpie-server import."
+description: "Back up and restore a Magpie store, also while the server runs, and load old traces from files with magpie-server import."
 ---
 
 ```sh
+magpie-server backup --dir ./store --to ./backup-1   # not in 0.1.0: from the next release
 curl -sN localhost:4318/v1/export -d '{}' > backup-spans.ndjson
 curl -sN localhost:4318/v1/export/scores -d '{}' > backup-scores.ndjson
 magpie-server import --dir ./restored --format magpie backup-spans.ndjson backup-scores.ndjson
 ```
 
-There is no backup command. Two ways work and were run: export and import while the server runs, or a copy of the folder while it is stopped. `magpie-server import` also loads old traces from other tools.
+Three ways work and were run: `magpie-server backup` while the server runs, export and import while the server runs, or a copy of the folder while it is stopped. `magpie-server backup` is not in 0.1.0, it comes with the next release. `magpie-server import` also loads old traces from other tools.
 
 ## Backup
+
+### The backup command
+
+<Note>
+Not in 0.1.0, it comes with the next release.
+</Note>
+
+`magpie-server backup` copies a store into a new folder while the server runs on it and takes writes. The copy is the last commit of the store, and a store of its own. Nothing in the store folder changes. The command reads the folder, not the API, so it needs no API key: run it on the machine of the store, as a user who can read the store folder.
+
+```sh
+magpie-server --dir ./store
+```
+
+In a second terminal:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/send-trace.sh && chmod +x send-trace.sh   # once: a script that sends made-up agent runs
+./send-trace.sh --url http://127.0.0.1:4318 --count 3 > /dev/null
+sleep 2
+magpie-server backup --dir ./store --to ./backup-1 | jq -c '{spans, traces}'
+```
+
+```json
+{"spans":9,"traces":3}
+```
+
+Each backup goes into a new folder or an empty one, for example one folder per run:
+
+```sh
+magpie-server backup --dir ./store --to "./backups/$(date -u +%Y-%m-%dT%H%M%SZ)"
+```
+
+The JSON on stdout has `walSeq` (the last write in the copy), `spans`, `traces`, `files`, `bytes`, `seconds`, `from` and `to`. Exit code 0: the copy is whole. 1: there is no copy. 2: a wrong flag.
+
+The copy holds every write that the store had committed when the backup started, and nothing after. The server commits 0.5 s after a write, so a write accepted just before the backup can be missing from it. A trace that was deleted or purged before that commit is not in the copy.
+
+To restore, stop the server of `store` (Ctrl-C in its terminal). Then start a server on the copy, or put the copy in the place of the store folder and start the server as before:
+
+```sh
+magpie-server --dir ./backup-1
+```
+
+In a second terminal:
+
+```sh
+curl -s localhost:4318/v1/count -d '{}'
+```
+
+```json
+{"count":9}
+```
+
+**When a backup fails** (a full disk, a read error), the command deletes what it copied and ends with exit code 1 and the reason. Before it copies, it looks at the free space of the target volume: a backup that does not fit ends with `DISK_FULL:` at once. On the volume of the store it also leaves free the space that the store keeps (`--min-free-mb`, 5% by default). A backup that is killed leaves the file `backup-unfinished` in its folder, and no server opens that folder. `magpie-server --dir ./killed` ends with:
+
+```text
+magpie-server: cannot open store ./killed: io: ./killed: a backup into this folder did not finish (the file backup-unfinished is there): it is not a whole store. Delete the folder, and make the backup again. Nothing was changed.
+```
+
+Delete the folder, and run the backup again.
+
+**Tenants.** `--tenants-dir` copies every tenant into `<to>/<tenant>`, each tenant at its own last commit. `--tenant <id>` copies one tenant into `<to>`:
+
+```sh
+magpie-server backup --tenants-dir ./tenants --to ./tenants-backup | jq -c '[.tenants[] | {tenant, spans}]'
+```
+
+```json
+[{"tenant":"acme","spans":6},{"tenant":"beta","spans":3}]
+```
+
+A server starts on the copy with the same flags (`--tenants-dir ./tenants-backup --auth keys --keys-file keys.jsonl`). Until every tenant is copied, the folder `<to>` holds the file `backup-unfinished`, and a server does not start on it as `--tenants-dir`. A tenant that fails does not stop the others: the JSON names it in `failed`, the exit code is 1, and the file stays.
+
+**S3.** On the writer of `--s3`, back up its `--dir`: the copy is a local store, not a writer of the bucket. The `--cache-dir` of a read-only server is not a store, and the command refuses it. The bucket is a copy too ([Store on S3](/operations/s3)).
+
+**Limits.** Linux and macOS only: on another system the command refuses. Each backup copies the whole store; there is no incremental backup. While a copy runs, the files that a merge of the server removes keep their disk space until the copy ends.
 
 ### Export, then import
 
@@ -70,9 +146,10 @@ curl -s localhost:4318/v1/count -d '{}'
 
 | way | tested |
 |---|---|
+| `magpie-server backup`, while the server writes (not in 0.1.0, it comes with the next release) | yes |
 | export, then import | yes |
 | a copy of a stopped folder | yes |
-| a copy of the folder **while the server writes** | no: do not rely on it |
+| a copy of the folder with `cp` **while the server writes** | no: do not rely on it |
 | a snapshot of the whole volume (an EBS snapshot, for example) | no |
 | the bucket of an `--s3` writer | a copy at most about 10 s behind ([Store on S3](/operations/s3)) |
 

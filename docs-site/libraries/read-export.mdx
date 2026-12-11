@@ -101,7 +101,7 @@ target.commit()?;
 
 `exportScores({ from, to })` (Python and Rust: `export_scores`) works the same way for scores. `from` and `to` are a time range on the score's time `at`. The lines come in no promised order, in the shape that `writeScores` takes.
 
-Backups and imports with the server: [backup and import](/operations/backup-import).
+Backups and imports with the server: [backup and import](/operations/backup-import). Not in 0.1.0, it comes with the next release: in Rust, `store.backup(to)` copies a running store into a new folder ([Rust](/libraries/rust#delete-and-maintain)).
 
 <Columns cols={2}>
   <Card title="Delete and maintain" icon="trash" href="/libraries/delete-maintenance">

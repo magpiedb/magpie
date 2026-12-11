@@ -24,7 +24,7 @@ curl -fsSLO https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/scripts/sen
 
 | fact | what it means for you |
 |---|---|
-| One store is one folder | It holds every span, index and log. Back up the folder, and you back up the store ([Backup](/operations/backup-import#backup)). |
+| One store is one folder | It holds every span, index and log. Back up the folder, and you back up the store ([Backup](/operations/backup-import#backup)). From the next release (not in 0.1.0), `magpie-server backup` copies it while the server runs. |
 | One writer per folder | A second process that writes to it is refused. With many app instances, they all send to one server: that server is the writer. |
 | A write shows after the next commit | The server commits every 0.5 s, and a commit takes time too: 1.1 to 1.2 s in all on the test machine while other builds ran. The commands here wait 2 s after a send. |
 | SIGINT or SIGTERM stops it cleanly | Ctrl-C, `kill`, `docker stop`: the server waits for the requests in progress and closes the store. With the default `--durability disk`, a `kill -9` loses no accepted write either ([Durability](/operations/durability-upgrades#durability)). |

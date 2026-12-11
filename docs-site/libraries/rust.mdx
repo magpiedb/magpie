@@ -115,6 +115,7 @@ How to use them: [read and export](/libraries/read-export).
 | `disk_bytes()` | | `Result<u64>` | Bytes of all files of the store. |
 | `health()` | | `Health` | Can the store take writes: `Ok`, `LowSpace { free, min }`, `Failed(reason)`, `ReadOnly`. |
 | `refused_writes()` | | `u64` | Writes refused for lack of disk space since the store opened. |
+| `backup(to)` | `impl AsRef<Path>` | `Result<BackupReport>` | Not in 0.1.0, it comes with the next release. Copies the store into a new or empty folder while it takes writes: a writer commits first, then the last commit is copied. The copy is a store of its own. `magpiedb::backup(from, to)` copies a folder that another process writes. Linux and macOS only. [Backup](/operations/backup-import#the-backup-command). |
 
 How to use them: [delete and maintain](/libraries/delete-maintenance). Errors and `Error::disk_full()`: [errors and input rules](/libraries/errors).
 
