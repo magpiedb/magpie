@@ -7,7 +7,7 @@
 //! a request deadline (the door's), keep-alive pings and a graceful maximum connection age (`grpc`). Each port holds at most `--max-connections` connections: the next one waits in the
 //! kernel's queue until one closes. With TLS, a connection counts from its first byte (`tls::TlsListener`). An
 //! HTTP/1.1 body that an answer did not need is read and dropped after it, within the body limit and deadline, so its
-//! client gets the answer and not a reset (`Watched`, D-NEW-1).
+//! client gets the answer and not a reset (`Watched`, D424).
 
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -129,7 +129,7 @@ pub struct Limits {
 /// each connection ends after its request in progress, and this returns when all have ended. HTTP/1.1, with hyper's
 /// header deadline `limits.header_timeout` (also the most an idle keep-alive connection waits for its next request).
 /// A body that nobody read to its end is read and dropped after the answer, within the body limit and the body
-/// deadline (`Watched`, D-NEW-1): the client still sending it then gets its answer, not a reset.
+/// deadline (`Watched`, D424): the client still sending it then gets its answer, not a reset.
 pub async fn http<L: axum::serve::Listener>(mut listener: L, router: Router, limits: Limits, stop: impl std::future::Future<Output = ()>) {
     let (stop_tx, stop_rx) = watch::channel(false);
     let (done_tx, done_rx) = watch::channel(()); // each connection holds a receiver: `closed` waits for all of them
@@ -168,7 +168,7 @@ pub async fn http<L: axum::serve::Listener>(mut listener: L, router: Router, lim
     done_tx.closed().await;
 }
 
-/// The body of an HTTP/1 request, watched (D-NEW-1). A request refused from its head (a wrong or expired key, no
+/// The body of an HTTP/1 request, watched (D424). A request refused from its head (a wrong or expired key, no
 /// right, cross-site, another tenant, a content type, an unknown path or method, a full server) is answered without
 /// its body. hyper then reads no more of that body and closes the connection after the answer; the bytes that still
 /// arrive make the system answer with a reset, and a client that sends its whole body before it reads (Python's

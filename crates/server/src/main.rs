@@ -1337,7 +1337,7 @@ async fn main() -> ExitCode {
             let _ = rx.wait_for(|v| *v).await;
         }
     };
-    // Deadlines and the body limit of HTTP/1.1 (D264; D-NEW-1: the rest of a refused body is read within them).
+    // Deadlines and the body limit of HTTP/1.1 (D264; D424: the rest of a refused body is read within them).
     let limits = serve::Limits { header_timeout: a.header_timeout, body_timeout: a.body_timeout, max_body: a.max_body as u64 };
     // Only `/metrics`. The host check as on a port with no keys: on a loopback address, or with --allowed-host. It
     // holds the stores: it ends before they close (below).
