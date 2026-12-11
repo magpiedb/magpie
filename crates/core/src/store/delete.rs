@@ -83,6 +83,10 @@ pub struct PurgeReport {
     /// Bytes of all files of the store before and after.
     pub bytes_before: u64,
     pub bytes_after: u64,
+    /// Bytes of the old copy of an upgrade in place that this purge removed first (0: the store had none). The
+    /// old copy holds the store as it was before the upgrade, with the text that was deleted since: a purge
+    /// promises that the text is gone, so it is a finalize of the upgrade too, and `upgrade::undo` refuses after it.
+    pub old_copy_bytes_removed: u64,
 }
 
 /// One merge of a purge: the segments that it writes again, into one new segment.
@@ -205,6 +209,10 @@ impl Store {
             return Err(Error::ReadOnly);
         }
         let mut report = PurgeReport { bytes_before: self.disk_bytes()?, ..Default::default() };
+        // The old copy of an upgrade in place first (docs/DESIGN-UPGRADE.md B10): this store holds the writer lock.
+        if let Some((root, live)) = &self.path {
+            report.old_copy_bytes_removed = super::upgrade::purge_old_copy(root, live)?;
+        }
         // Round 1 starts its merges right after a commit: every segment with deleted documents is in one of them,
         // alone or with neighbours (`purge_round`). Such a merge can lose against a merge of the merge rule that
         // holds one of its segments: then nothing of the purge's merge counts, and the rule's merge made a new
@@ -555,7 +563,7 @@ impl Writer {
 
 /// The documents with a trace number in the set (`inside`), or with a trace number that is not in it.
 #[derive(Clone)]
-struct ByNum {
+pub(super) struct ByNum {
     set: Arc<NumSet>,
     inside: bool,
     /// The smallest and the largest number in the set (an empty set: `lo > hi`).
@@ -570,7 +578,7 @@ impl std::fmt::Debug for ByNum {
 }
 
 impl ByNum {
-    fn new(set: Arc<NumSet>, inside: bool) -> ByNum {
+    pub(super) fn new(set: Arc<NumSet>, inside: bool) -> ByNum {
         let lo = set.words.iter().position(|w| *w != 0).map_or(u64::MAX, |i| i as u64 * 64 + set.words[i].trailing_zeros() as u64);
         let hi = set.words.iter().rposition(|w| *w != 0).map_or(0, |i| i as u64 * 64 + 63 - set.words[i].leading_zeros() as u64);
         ByNum { set, inside, lo, hi }

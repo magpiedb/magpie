@@ -903,8 +903,15 @@ impl Fields {
     /// the caller's thread, with the identity of each piece (its hour is the hour of the span), and is NOT put into
     /// the document: it comes back as a `CutText`, and the writer thread puts it in (`put_texts`), planned with the
     /// table of its trace and hour, or whole. None: every text is one value.
-    pub fn to_doc(&self, s: Span, mut cut: Option<(&mut Cutter, &crate::cut::PieceHasher)>) -> Result<(TantivyDocument, [Option<Box<CutText>>; 2])> {
+    pub fn to_doc(&self, s: Span, cut: Option<(&mut Cutter, &crate::cut::PieceHasher)>) -> Result<(TantivyDocument, [Option<Box<CutText>>; 2])> {
         s.rules()?; // not `validate`: this is also the way of a record that is applied again (`check_depth`)
+        self.to_doc_as_it_is(s, cut)
+    }
+
+    /// `to_doc` with no question to `Span::rules`. ONLY for a span that comes out of a store (`Store::replay`, the
+    /// rebuild of an upgrade in place, docs/DESIGN-UPGRADE.md B6): the build that wrote it accepted it, and it is
+    /// carried as it is, also when the rules of this build would refuse it.
+    pub(crate) fn to_doc_as_it_is(&self, s: Span, mut cut: Option<(&mut Cutter, &crate::cut::PieceHasher)>) -> Result<(TantivyDocument, [Option<Box<CutText>>; 2])> {
         let mut d = TantivyDocument::default();
         d.add_u64(self.doc_type, DOC_SPAN);
         d.add_bool(self.has_error, s.has_error());

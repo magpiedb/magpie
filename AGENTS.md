@@ -71,7 +71,7 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 - A result file must never hold text of a real data set (a needle, a sample row, a preview): real chats and real agent runs are in `real-wildchat`, `real-swe-smith` and `real-lmcache`. Write a hash and the counts. Check new result files before the first commit: a commit that was pushed cannot be taken back.
 - Tantivy version is pinned (`=0.27.0`). Check its source in `~/.cargo/registry/src/*/tantivy-0.27.0` before you assume how an API behaves.
 - The JSON shape of every query type is in `crates/core/src/query.rs` and `session.rs` (serde attributes). A change there changes Node, the server and Python. `testdata/query-examples.json` is run by `cargo test -p magpie-server`, the Node tests and the Python tests: run all three.
-- Masking of private data (D77, `crates/core/src/mask.rs`) runs in ONE place: `Store::add` and `Store::write_scores`, before `self.record(..)` makes the log record. Never mask later, and never add a write path that does not go through these two: the log, both indexes, the summaries, the previews and the exports must only ever see masked text. Replay never masks (the records are masked), so a store opens with any policy or none.
+- Masking of private data (D77, `crates/core/src/mask.rs`) runs in ONE place: `Store::add` and `Store::write_scores`, before `self.record(..)` makes the log record. Never mask later, and never add a write path that does not go through these two (but `Store::replay`: an upgrade carries masked spans out of a store): the log, both indexes, the summaries, the previews and the exports must only ever see masked text. Replay never masks (the records are masked), so a store opens with any policy or none.
 - Every `uses:` of `.github/workflows/` is pinned to a full commit SHA with its version as a comment (`actions/checkout@<sha> # v4.4.0`). Get the SHA with `gh api repos/<owner>/<repo>/git/ref/tags/<tag>`; an annotated tag (`object.type` `tag`) is followed with `git/tags/<sha>` to its commit.
 - When a rule changes, search every reference copy of it: `crates/core/tests/model.rs`, `stress/src/main.rs`, `bench/SPEC.md`, the package READMEs. Two helpers once changed one rule in two ways, and the crash test failed on every kill (`docs/agents/lessons.md`).
 
@@ -79,12 +79,12 @@ Codex does not load a sub-folder file by itself: open the files of your area bef
 
 ```sh
 export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk   # this Mac only: default SDK is newer than the linker
-cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (81 s on 2026-11-29)
+cargo test --release -p magpiedb -- --test-threads=4   # unit + smoke + model test (about 1.5 min)
 cargo test --release -p magpie-server                     # GenAI mapping, OTLP HTTP/gRPC, query API
 bench/magpie/run.sh dev zstd9-b1048576   # exit 1 on a wrong answer
 bench/magpie/run.sh dev zstd9-b1048576 live
-(cd bindings/node && npm ci && npm run build && npm test)   # Node package (checked 2026-11-29)
-(cd bindings/python && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests)   # Python package (checked 2026-11-29)
+(cd bindings/node && npm ci && npm run build && npm test)   # Node package
+(cd bindings/python && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests)   # Python package
 cargo check --workspace --all-targets
 ```
 

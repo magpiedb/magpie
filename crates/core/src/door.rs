@@ -126,7 +126,7 @@ pub(crate) fn read_record(bytes: &[u8], what: &str) -> Result<(u32, Option<u64>)
 
 /// The record of a store folder, checked: its generation (None: the store folder holds the files). Ok(None) also
 /// for a folder with no record.
-fn generation_of(dir: &Path) -> Result<Option<u64>> {
+pub(crate) fn generation_of(dir: &Path) -> Result<Option<u64>> {
     match fs::read(dir.join(RECORD)) {
         Ok(b) => {
             let what = dir.join(RECORD).display().to_string();
@@ -231,6 +231,22 @@ pub(crate) fn look(path: &Path, download_ok: bool) -> Result<Look> {
     )))
 }
 
+/// The door on a folder of live files that the record does not name (a generation that an upgrade builds,
+/// `Store::open_in`): the payloads of both commits and the names in `wal/`. It reads only. (The record and the
+/// marks are of the store folder: the caller, who holds its writer lock, asked `look` there.)
+pub(crate) fn look_live(live: &Path) -> Result<()> {
+    for meta in [live.join("meta.json"), live.join(crate::store::TRACES_DIR).join("meta.json")] {
+        match fs::read(&meta) {
+            Ok(b) => {
+                crate::store::commit_seq(&b, &meta.display().to_string())?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    crate::wal::refuse_other_forms(live)
+}
+
 /// The record of this build's number, as `write_record` writes it.
 pub(crate) fn record_bytes() -> Vec<u8> {
     record_of(None)
@@ -240,6 +256,15 @@ pub(crate) fn record_bytes() -> Vec<u8> {
 pub(crate) fn record_of(generation: Option<u64>) -> Vec<u8> {
     serde_json::to_vec(&Record { format: FORMAT.into(), compat: SCHEMA_VERSION, generation }).expect("a record")
 }
+
+/// The record of a store of the number `compat` (an upgrade in place puts the record of the old generation back at
+/// an undo).
+pub(crate) fn record_with(compat: u32, generation: Option<u64>) -> Vec<u8> {
+    serde_json::to_vec(&Record { format: FORMAT.into(), compat, generation }).expect("a record")
+}
+
+/// The name of the temporary file of a record.
+pub(crate) const RECORD_TMP_NAME: &str = RECORD_TMP;
 
 /// Writes the record into `dir`: a temporary file, a flush of it to the drive, the rename, a flush of the folder.
 /// A new store calls it before it makes its indexes, the S3 restore after both `meta.json` of a download.

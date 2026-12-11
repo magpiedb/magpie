@@ -7,7 +7,34 @@
 use std::fs;
 use std::path::Path;
 
-use crate::{Error, Result};
+use crate::{Error, Options, Result};
+
+pub use crate::store::upgrade::UpgradeReport;
+
+/// The rebuild of a store to the format of THIS build, in place (docs/DESIGN-UPGRADE.md B12, gate R): every live
+/// span and score is read and written again into the next generation folder, the tail of the write log is applied,
+/// and the record is moved to the new generation. The whole machine of an upgrade, with no change of the format.
+/// For tests and tools of this repository: the upgrade of a real format change comes with its command.
+///
+/// The store must have no writer (the call holds the writer lock). The old files stay in the store folder as the
+/// old copy until `finalize`; `undo` goes back to them.
+#[doc(hidden)]
+pub fn rebuild_same(path: impl AsRef<Path>, opts: &Options) -> Result<UpgradeReport> {
+    crate::store::upgrade::rebuild(path.as_ref(), opts)
+}
+
+/// Removes the old copy that an upgrade in place kept. After it the store has one generation, and `undo` refuses.
+#[doc(hidden)]
+pub fn finalize(path: impl AsRef<Path>) -> Result<UpgradeReport> {
+    crate::store::upgrade::finalize(path.as_ref())
+}
+
+/// Goes back to the old copy that an upgrade in place kept, and removes the new generation. Writes that the store
+/// accepted after the upgrade are lost: the call refuses when there is one, unless `lose_writes`.
+#[doc(hidden)]
+pub fn undo(path: impl AsRef<Path>, lose_writes: bool) -> Result<UpgradeReport> {
+    crate::store::upgrade::undo(path.as_ref(), lose_writes)
+}
 
 /// The file of an upgrade in the store folder: what it does, and where it is.
 pub(crate) const STATE: &str = "upgrade.json";

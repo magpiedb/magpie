@@ -616,6 +616,39 @@ pub(crate) fn records_after(store_dir: &Path, committed_seq: u64) -> Result<u64>
     Ok(last - committed_seq)
 }
 
+/// The tail of a store for an upgrade in place (`store/upgrade.rs`, docs/DESIGN-UPGRADE.md B4 "Inspect", B7): its
+/// log files, their bytes, and the records that the commit `committed_seq` does not hold, read as an open reads
+/// them (`read_files`, on the thread of `REPLAY_STACK`). It only reads. A whole record that cannot be read is the
+/// error of an open (D25).
+pub(crate) struct Tail {
+    /// Every log file of `wal/`, sorted.
+    pub files: Vec<PathBuf>,
+    pub bytes: u64,
+    /// Records that an open would apply.
+    pub records: u64,
+    /// Of those: deletes by filter.
+    pub deletes_by_filter: u64,
+}
+
+pub(crate) fn tail(store_dir: &Path, committed_seq: u64) -> Result<Tail> {
+    refuse_damaged(store_dir)?;
+    refuse_other_forms(store_dir)?;
+    let dir = store_dir.join("wal");
+    let mut files: Vec<PathBuf> = match fs::read_dir(&dir) {
+        Ok(list) => list.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "log")).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e.into()),
+    };
+    files.sort();
+    let mut bytes = 0;
+    for f in &files {
+        bytes += fs::metadata(f)?.len();
+    }
+    let (replay, _) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, false))??;
+    let deletes_by_filter = replay.iter().filter(|r| matches!(r.op, Op::Delete(DeleteTraces::Filter(_)))).count() as u64;
+    Ok(Tail { files, bytes, records: replay.len() as u64, deletes_by_filter })
+}
+
 impl Wal {
     /// Opens the log. Returns it with the records that the last commit (`committed_seq`) does not hold, in order.
     /// `refs`: the store keeps references, so each record of spans comes with the places of its spans. `spool`: new

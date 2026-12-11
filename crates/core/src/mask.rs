@@ -4,6 +4,9 @@
 //! of attribute paths whose values are removed whole. `Store::write`, `Store::upsert` and `Store::write_scores`
 //! apply it BEFORE the write log record is made, so the log, both indexes, the trace summaries, the previews and
 //! the exports only ever hold masked text. A replay of the log never masks again: the records are masked already.
+//! One more way into the index never masks: `Store::replay` (`pub(crate)`; only the rebuild of an upgrade in place
+//! calls it, `store/upgrade.rs`). It takes spans and scores OUT OF A STORE, where their text is masked, and writes
+//! them as they are into the new generation of the same store (docs/DESIGN-UPGRADE.md B11).
 //! Off by default (`Options::mask: None`): the write path then does not come here at all.
 //!
 //! What is masked: `input`, `output`, `error`, every string value in `attributes` and in `events` (all depths),

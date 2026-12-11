@@ -79,6 +79,9 @@ curl -s -X POST localhost:4318/v1/purge -H 'content-type: application/json'
 <ResponseField name="bytesBefore" type="integer">
   Bytes of all files of the store before the purge. `bytesAfter`: after it.
 </ResponseField>
+<ResponseField name="oldCopyBytesRemoved" type="integer">
+  Bytes of the old copy of an upgrade in place that the purge removed first. `0`: the store had none. Not in 0.1.0, it comes with the next release.
+</ResponseField>
 
 Each segment that a purge writes has a fixed part of a few KB. So on a very small store, `bytesAfter` can be larger than `bytesBefore`: on the fresh sample, a delete of `t2` and then a purge gave `"bytesBefore":80182,"bytesAfter":90129`.
 

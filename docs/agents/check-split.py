@@ -67,6 +67,8 @@ ALLOW = {
         "since ANU-93 (D384) the Rust `Default` of the three list queries has `limit: DEFAULT_LIMIT`; the line in crates/core/docs/agent-queries.md says so",
     "- An open writer store holds 21 threads and about 7 MB before any write, whatever the `Options`. macOS stops a process at 6,144 threads: the 293rd open store failed, and then commits of open stores failed too (F25). Never open stores without a limit (the server's tenant router has `--max-open-tenants`).":
         "ANU-51 and ANU-91 (2026-12-10): the search pool is one for the process and the merge threads come from Options::merge_threads, so the threads of a store depend on its options; the line keeps F25 and the limit rule",
+    "- Masking of private data (D77, `crates/core/src/mask.rs`) runs in ONE place: `Store::add` and `Store::write_scores`, before `self.record(..)` makes the log record. Never mask later, and never add a write path that does not go through these two: the log, both indexes, the summaries, the previews and the exports must only ever see masked text. Replay never masks (the records are masked), so a store opens with any policy or none.":
+        "since ANU-118 gate R there is a third way into the index, `Store::replay` (pub(crate), only the upgrade in place calls it, with spans that come out of a store): the rule names it (docs/DESIGN-UPGRADE.md B11)",
 }
 
 old = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE}:AGENTS.md"],

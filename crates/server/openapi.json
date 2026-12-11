@@ -7602,7 +7602,8 @@
           "docsRemoved",
           "segmentsWithDeleted",
           "bytesBefore",
-          "bytesAfter"
+          "bytesAfter",
+          "oldCopyBytesRemoved"
         ],
         "properties": {
           "segmentsRewritten": {
@@ -7628,6 +7629,11 @@
           "bytesAfter": {
             "type": "integer",
             "minimum": 0
+          },
+          "oldCopyBytesRemoved": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none. Not in 0.1.0, it comes with the next release."
           }
         }
       },

@@ -746,4 +746,98 @@ mod real_disk {
         println!("DISK_ROOT={}\nDISK_MNT={}", disk.root.display(), disk.mnt.display());
         std::mem::forget(disk);
     }
+    /// The upgrade in place (ANU-118 gate R): a disk that fills during the build of the new generation. The room
+    /// check passed (the volume had the room), then another file takes the room. The rebuild fails with
+    /// `DISK_FULL`, the new generation folder is removed, and the store is the source, with not one byte changed.
+    /// With the room back, the rebuild finishes.
+    #[test]
+    fn a_disk_that_fills_in_the_build_leaves_the_source() -> Result<()> {
+        let disk = Disk::new("upgrade-fills", 60);
+        let reserve = MIB;
+        let o = Options { min_free_bytes: Some(reserve), durability: Durability::Disk, ..Default::default() };
+        let dir = disk.mnt.join("store");
+        let st = Store::open(&dir, o.clone())?;
+        let n = 40;
+        for i in 1..=n {
+            st.write(vec![big(i, 256 << 10)])?;
+        }
+        st.close()?;
+        // (In a run in the generation layout with a decoy: the decoy is an old copy, and it goes first.)
+        magpiedb::upgrade::finalize(&dir)?;
+        let before = files(&dir);
+        // The hook of the step `build`: the room is taken after the room check, before the first span is written.
+        let (mnt, taken) = (disk.mnt.clone(), std::rc::Rc::new(std::cell::Cell::new(0u64)));
+        let seen = taken.clone();
+        testing::UPGRADE_HOOK.with_borrow_mut(|h| {
+            *h = Some(std::rc::Rc::new(move |step: &str| {
+                if step == "build" {
+                    // In pieces of 1 MiB, to 3 MiB free or to the first refusal of the volume.
+                    use std::io::Write;
+                    let mut filler = std::fs::File::create(mnt.join("filler")).unwrap();
+                    let mut bytes = 0;
+                    while testing::volume(&mnt).unwrap().0 > 3 * MIB && filler.write_all(&vec![0x5au8; MIB as usize]).is_ok() {
+                        bytes += MIB;
+                    }
+                    let _ = filler.sync_all();
+                    seen.set(bytes);
+                }
+            }))
+        });
+        let res = magpiedb::upgrade::rebuild_same(&dir, &o);
+        testing::UPGRADE_HOOK.with_borrow_mut(|h| *h = None);
+        assert!(taken.get() > 10 * MIB, "the filler took {} bytes: the volume had no room for the test", taken.get());
+        let e = res.expect_err("the rebuild on a disk that filled must fail");
+        assert!(e.to_string().contains("DISK_FULL"), "{e}");
+        let mut after = files(&dir);
+        after.remove(Path::new(".magpie-writer.lock"));
+        let mut want = before.clone();
+        want.remove(Path::new(".magpie-writer.lock"));
+        assert!(after == want, "after the failed rebuild the store folder is not the source: {:?}", after.keys().filter(|k| !want.contains_key(*k)).collect::<Vec<_>>());
+        // The room is back: the rebuild finishes, and every span is there.
+        std::fs::remove_file(disk.mnt.join("filler"))?;
+        let report = magpiedb::upgrade::rebuild_same(&dir, &o)?;
+        assert_eq!(report.spans, u64::from(n));
+        let st = Store::open(&dir, Options { read_only: true, ..Default::default() })?;
+        for i in 1..=n {
+            assert_eq!(st.count(&needle(i))?, 1, "span {i}");
+        }
+        Ok(())
+    }
+
+    /// The room check of an upgrade reads the volume OF THE STORE: on a small volume with no room for a second
+    /// copy, the rebuild is refused at its first step, before a byte is written (the volume of the system has room).
+    #[test]
+    fn the_room_check_of_an_upgrade_reads_the_volume_of_the_store() -> Result<()> {
+        let disk = Disk::new("upgrade-room", 40);
+        let o = Options { min_free_bytes: Some(MIB), durability: Durability::Disk, ..Default::default() };
+        let dir = disk.mnt.join("store");
+        let st = Store::open(&dir, o.clone())?;
+        // The store takes spans until it refuses one for room: then no second copy of it has room there.
+        let mut taken = 0;
+        for i in 1..=400 {
+            if st.write(vec![big(i, 256 << 10)]).is_err() {
+                break;
+            }
+            taken = i;
+            if i % 4 == 0 {
+                st.commit()?;
+            }
+        }
+        assert!((8..400).contains(&taken), "the store took {taken} spans");
+        st.close()?;
+        magpiedb::upgrade::finalize(&dir)?;
+        let before = files(&dir);
+        testing::UPGRADE_STEPS.with_borrow_mut(|s| *s = Some(vec![]));
+        let res = magpiedb::upgrade::rebuild_same(&dir, &o);
+        let steps = testing::UPGRADE_STEPS.with_borrow_mut(|s| s.take().unwrap());
+        let e = res.expect_err("no room for a second copy on this volume");
+        assert!(e.to_string().contains("DISK_FULL: the upgrade of") && steps == ["inspect"], "{e}; {steps:?} (free: {})", disk.free());
+        let mut after = files(&dir);
+        after.remove(Path::new(".magpie-writer.lock"));
+        let mut want = before;
+        want.remove(Path::new(".magpie-writer.lock"));
+        assert!(after == want, "a refused upgrade changed the store folder");
+        Ok(())
+    }
+
 }

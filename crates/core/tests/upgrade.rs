@@ -1,0 +1,1028 @@
+//! The upgrade in place, gate R (docs/DESIGN-UPGRADE.md B12; ANU-118): the rebuild of a store to the format of this
+//! build (`magpiedb::upgrade::rebuild_same`), with `finalize` and `undo`.
+//!
+//! What these tests prove, each through the public calls: a rebuilt store answers as its source; the source is not
+//! changed by one byte until `finalize`; a kill or an error at every step leaves a store that opens with every
+//! accepted write; a source that stopped between its two commits is rebuilt as its open would repair it; the tail
+//! of the write log is applied as an open applies it; a rebuild masks nothing and prices nothing; a generation
+//! folder is never a store folder; the ways out (`finalize`, `undo`, a purge).
+//!
+//! The layouts: a run of the suite in the generation layout (`MAGPIE_TESTING_GEN_LAYOUT`) makes the source of each
+//! test a generation store (then the rebuild is generation 2 to 3). The decoy of mode 1 is an old copy, and an
+//! upgrade refuses a store with an old copy, so mode 1 runs here as mode 2 (a generation and no old store).
+
+mod folder;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::Relaxed;
+
+use folder::{changes, copy_dir, files};
+use magpiedb::upgrade::{finalize, rebuild_same, undo};
+use magpiedb::{
+    testing, DeleteTraces, Durability, ExportQuery, Filter, GroupBy, MaskPolicy, MaskRule, Metric, Options, Result, Score, ScoreExportQuery, Span, Store, Text, TraceQuery,
+};
+
+const T0: i64 = 1_764_000_000_000;
+const HOUR: i64 = 3_600_000;
+
+/// A new empty folder for one test, with a name no other run has. Sets the layout of the thread (see the top).
+fn fresh(tag: &str) -> PathBuf {
+    if testing::GEN_LAYOUT.get() == 1 {
+        testing::GEN_LAYOUT.set(2);
+    }
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let d = std::env::temp_dir().join(format!("magpie-upgrade-{tag}-{}-{nanos}", std::process::id()));
+    std::fs::create_dir(&d).unwrap();
+    d
+}
+
+fn opts() -> Options {
+    Options { commit_interval: None, durability: Durability::Os, ..Options::default() }
+}
+
+fn read_only() -> Options {
+    Options { read_only: true, ..Options::default() }
+}
+
+/// Span `j` of trace `i`.
+fn span(i: usize, j: usize) -> Span {
+    let mut s = Span::new(&format!("t{i:04}"), &format!("s{j}"), if j == 0 { "agent_run" } else { "llm_call" }, T0 + (i as i64 % 5) * HOUR + (i * 10 + j) as i64);
+    s.parent_span_id = (j > 0).then(|| "s0".into());
+    s.input = format!("question w{i} of span {j}: where is the invoice of order {i}");
+    s.output = format!("answer {i}.{j}: the invoice is in the mail");
+    (s.input_tokens, s.output_tokens) = (7, 3);
+    s.ended_at = Some(s.started_at + 5);
+    s.session_id = Some(format!("sess{}", i % 3));
+    s.user_id = Some(format!("user{}", i % 4));
+    s.model = (j > 0).then(|| "model-a".into());
+    s.cost = (j > 0).then_some(0.000_000_123 * (i + 1) as f64);
+    s.attributes = Some(serde_json::json!({"k": i, "deep": {"a": [1, 2, {"b": j}]}}));
+    s
+}
+
+fn trace(i: usize) -> Vec<Span> {
+    (0..3).map(|j| span(i, j)).collect()
+}
+
+/// A store of a few commits, closed: traces `from..to`, a score on each, a score on a session, one deleted trace
+/// and two copies of one span.
+fn small(dir: &Path, from: usize, to: usize) -> Result<()> {
+    let st = Store::open(dir, opts())?;
+    for i in from..to {
+        st.write(trace(i))?;
+        st.write_scores(vec![Score::new(&format!("t{i:04}"), "quality", 0.25 * (i % 4) as f64, T0 + i as i64)])?;
+        if i % 3 == 2 {
+            st.commit()?;
+        }
+    }
+    let mut on_session = Score::new("", "csat", 4.0, T0);
+    (on_session.trace_id, on_session.session_id) = (String::new(), Some("sess1".into()));
+    st.write_scores(vec![on_session])?;
+    st.write(vec![span(from, 1)])?; // a second copy of one span
+    st.commit()?;
+    st.delete_trace(&format!("t{:04}", from + 1))?;
+    st.close()
+}
+
+/// Every answer of a store, as text: the spans and the scores (the lines of the exports, sorted), the traces with
+/// their previews (200 and 201 characters), the sums, the counts.
+fn answers(st: &Store) -> Result<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for chunk in st.export(&ExportQuery::default())?.chain(st.export_scores(&ScoreExportQuery::default())?) {
+        lines.extend(chunk?.lines().map(String::from));
+    }
+    lines.sort();
+    let mut out = lines.join("\n");
+    for preview in [200, 201] {
+        let mut traces = st.find_traces(&TraceQuery { limit: 100_000, preview_chars: Some(preview), ..Default::default() })?.traces;
+        traces.sort_by(|a, b| a.trace_id.cmp(&b.trace_id));
+        for t in traces {
+            out.push_str(&format!("\n{preview} {}", serde_json::to_string(&t).unwrap()));
+        }
+    }
+    out.push_str(&format!("\n{:?}", st.aggregate(&Filter::default(), GroupBy::All, &[Metric::InputTokens, Metric::CostNanos, Metric::DurationMs])?));
+    out.push_str(&format!("\nspans {} traces {}", st.span_count(), st.trace_count()));
+    Ok(out)
+}
+
+fn answers_of(dir: &Path) -> Result<String> {
+    let st = Store::open(dir, read_only())?;
+    answers(&st)
+}
+
+/// The generation folders of a store folder, by number.
+fn gens(dir: &Path) -> Vec<String> {
+    let mut g: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("gen-")).collect();
+    g.sort();
+    g
+}
+
+fn record(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("store.json")).unwrap()
+}
+
+/// The files of the old copy of a store after one upgrade: everything of the store folder but the record, the
+/// writer lock and the new generation folder.
+fn old_files(dir: &Path, new_gen: &str) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    files(dir).into_iter().filter(|(p, _)| !p.starts_with(new_gen) && p != Path::new("store.json") && p != Path::new(".magpie-writer.lock")).collect()
+}
+
+/// Every answer of the two release fixtures is the same after a rebuild, and after a second one (a generation to
+/// the next). `v14-damaged` stopped between its two commits and has a cut record at the end of its log.
+#[test]
+fn a_rebuild_gives_the_same_store() -> Result<()> {
+    for case in ["clean", "damaged"] {
+        let root = fresh(case);
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/stores").join(format!("v14-{case}"));
+        let (control, dir) = (root.join("control"), root.join("store"));
+        for to in [&control, &dir] {
+            copy_dir(&fixture, to);
+            for f in ["expected.jsonl", "expected-traces.jsonl", "seed.json"] {
+                std::fs::remove_file(to.join(f)).unwrap();
+            }
+        }
+        // The control: the fixture opened as every build opens it.
+        let st = Store::open(&control, Options { pieces: false, ..opts() })?;
+        let want = answers(&st)?;
+        st.close()?;
+        assert!(want.contains("spans ") && !want.contains("spans 0 "), "{case}: the fixture is empty");
+        let report = rebuild_same(&dir, &Options { pieces: false, ..opts() })?;
+        assert_eq!((report.kind.as_str(), report.generation, report.from, report.to), ("rebuild", 2, 14, 14), "{report:?}");
+        assert_eq!(report.apart.is_some(), case == "damaged", "{report:?}");
+        assert!(record(&dir).contains(r#""generation":2"#));
+        assert_eq!(answers_of(&dir)?, want, "{case}: after the rebuild");
+        // A writer open, a write, a close: the store is a store.
+        let st = Store::open(&dir, opts())?;
+        assert_eq!(answers(&st)?, want, "{case}: the writer after the rebuild");
+        st.close()?;
+        // Generation 2 to 3.
+        finalize(&dir)?;
+        let report = rebuild_same(&dir, &opts())?;
+        assert_eq!((report.generation, report.apart.clone(), report.tail_records), (3, None, 0), "{report:?}");
+        assert_eq!(gens(&dir), ["gen-0000000002", "gen-0000000003"]);
+        assert_eq!(answers_of(&dir)?, want, "{case}: after the second rebuild");
+        finalize(&dir)?;
+        assert_eq!(gens(&dir), ["gen-0000000003"]);
+        assert_eq!(answers_of(&dir)?, want, "{case}: after the finalize");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    Ok(())
+}
+
+/// Every old file is the same, byte for byte, after publish, and after 100 writes, a delete, a drop and a merge in
+/// the new generation. `finalize` removes the old files and nothing else; `undo` then refuses.
+#[test]
+fn the_source_is_untouched_until_finalize() -> Result<()> {
+    let dir = fresh("untouched");
+    small(&dir, 0, 12)?;
+    let source = Store::open(&dir, read_only()).map(|st| answers(&st))??;
+    let before = files(&dir);
+    let report = rebuild_same(&dir, &opts())?;
+    let new_gen = gens(&dir).pop().unwrap();
+    assert_eq!(report.generation, new_gen.trim_start_matches("gen-").parse::<u64>().unwrap());
+    let old: BTreeMap<_, _> = before.iter().filter(|(p, _)| *p != Path::new("store.json") && *p != Path::new(".magpie-writer.lock")).map(|(p, v)| (p.clone(), v.clone())).collect();
+    assert_eq!(changes(&old, &old_files(&dir, &new_gen)), Vec::<String>::new(), "after publish");
+    assert!(report.old_copy_bytes > 0 && report.spans == 3 * 12 + 1 - 3, "{report:?}");
+    // The new generation lives: writes, a delete, a drop, merges.
+    let st = Store::open(&dir, opts())?;
+    assert_eq!(st.old_copy()?.map(|c| c.0), Some(report.old_copy_bytes));
+    for i in 100..200 {
+        st.write(trace(i))?;
+        if i % 10 == 0 {
+            st.commit()?;
+        }
+    }
+    st.delete_traces(&DeleteTraces::TraceIds(vec!["t0003".into()]))?;
+    st.drop_before(T0 + HOUR)?;
+    st.close()?;
+    assert_eq!(changes(&old, &old_files(&dir, &new_gen)), Vec::<String>::new(), "after writes, a delete, a drop and merges in the new generation");
+    let now = answers_of(&dir)?;
+    assert_ne!(now, source);
+    // Finalize: only the old files go.
+    let live_before = files(&dir.join(&new_gen));
+    let report = finalize(&dir)?;
+    assert!(report.old_copy_bytes > 0, "{report:?}");
+    assert_eq!(changes(&live_before, &files(&dir.join(&new_gen))), Vec::<String>::new());
+    let left: Vec<PathBuf> = files(&dir).into_keys().filter(|p| !p.starts_with(&new_gen)).collect();
+    assert_eq!(left, [PathBuf::from(".magpie-writer.lock"), PathBuf::from("store.json")], "what a finalize leaves in the store folder");
+    assert_eq!(answers_of(&dir)?, now);
+    assert!(undo(&dir, true).unwrap_err().to_string().contains("old copy of the store is gone"));
+    assert_eq!(finalize(&dir)?.old_copy_bytes, 0, "a second finalize has nothing to do");
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+/// `undo` puts the record of the old generation back and removes the new one: the store is the source, byte for
+/// byte. With a write after the publish it refuses, unless the caller says that the writes may be lost.
+#[test]
+fn undo_puts_the_source_back() -> Result<()> {
+    let dir = fresh("undo");
+    small(&dir, 0, 9)?;
+    let before = files(&dir);
+    let want = answers_of(&dir)?;
+    let had = gens(&dir);
+    rebuild_same(&dir, &opts())?;
+    assert_eq!(gens(&dir).len(), had.len() + 1);
+    // A reader open and a writer open with no write change nothing that an undo counts.
+    assert_eq!(answers_of(&dir)?, want);
+    Store::open(&dir, opts())?.close()?;
+    let report = undo(&dir, false)?;
+    assert_eq!((report.kind.as_str(), report.writes_lost), ("undo", 0), "{report:?}");
+    assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new(), "after the undo the folder is the source");
+    assert_eq!(answers_of(&dir)?, want);
+    assert!(undo(&dir, true).unwrap_err().to_string().contains("no upgrade to undo") || had.len() == 1, "a second undo");
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+#[test]
+fn undo_refuses_after_a_write_without_the_flag() -> Result<()> {
+    let dir = fresh("undo-write");
+    small(&dir, 0, 9)?;
+    let before = files(&dir);
+    let want = answers_of(&dir)?;
+    rebuild_same(&dir, &opts())?;
+    let st = Store::open(&dir, opts())?;
+    st.write(trace(50))?;
+    st.write_scores(vec![Score::new("t0050", "quality", 1.0, T0)])?;
+    st.close()?;
+    let now = files(&dir);
+    let e = undo(&dir, false).unwrap_err().to_string();
+    assert!(e.contains("2 writes were accepted after the upgrade") && e.contains("Nothing was changed"), "{e}");
+    assert_eq!(changes(&now, &files(&dir)), Vec::<String>::new(), "a refused undo changes nothing");
+    // A write that is only in the log (a kill before its commit) counts too: a copy of the folder made while the
+    // writer is open is the folder after a kill.
+    let st = Store::open(&dir, opts())?;
+    st.write(trace(51))?;
+    let killed = dir.with_extension("killed");
+    copy_dir(&dir, &killed);
+    st.close()?;
+    std::fs::remove_file(killed.join(".magpie-writer.lock")).unwrap();
+    let e = undo(&killed, false).unwrap_err().to_string();
+    assert!(e.contains("3 writes were accepted after the upgrade"), "{e}");
+    std::fs::remove_dir_all(&killed).unwrap();
+    // With the flag: the writes are lost, and the store is the source.
+    let report = undo(&dir, true)?;
+    assert_eq!(report.writes_lost, 3, "{report:?}");
+    assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new());
+    assert_eq!(answers_of(&dir)?, want);
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+// ---------------------------------------------------------------- stores after a crash
+
+/// The newest log file of a store that holds bytes.
+fn last_log(dir: &Path) -> PathBuf {
+    let mut logs: Vec<PathBuf> = std::fs::read_dir(testing::live(dir).join("wal")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect();
+    logs.sort();
+    logs.into_iter().rev().find(|p| std::fs::metadata(p).unwrap().len() > 0).expect("a log file with records")
+}
+
+/// A store folder as a kill leaves it, with a tail in its write log: a delete by filter and a delete by ids that
+/// matched nothing, spans, scores (one replaces a committed score), a delete of one trace, and a last record that
+/// is cut.
+fn crashed(tag: &str) -> Result<PathBuf> {
+    crashed_with(tag, serde_json::from_str(r#"{"filter": {"anySpan": [{"userId": "nobody"}]}}"#).unwrap())
+}
+
+/// `crashed`, with this delete (it must match nothing) as the first record of the tail.
+fn crashed_with(tag: &str, none: DeleteTraces) -> Result<PathBuf> {
+    let dir = fresh(tag);
+    let (live, copy) = (dir.join("live"), dir.join("store"));
+    small(&live, 0, 9)?;
+    let st = Store::open(&live, opts())?;
+    // Nothing is pending: a delete that matches nothing leaves its record in the log, and commits nothing. (A
+    // second delete would commit first, and that commit would hold the record of the first.)
+    assert_eq!(st.delete_traces(&none)?.traces_deleted, 0);
+    st.write(trace(20))?;
+    st.write(trace(21))?;
+    st.write_scores(vec![Score::new("t0002", "quality", 0.99, T0 + 7), Score::new("t0020", "quality", 0.5, T0)])?;
+    st.delete_trace("t0004")?;
+    st.write(trace(22))?;
+    // The folder now is the folder after a kill: nothing of the above is in a commit.
+    copy_dir(&live, &copy);
+    st.close()?;
+    std::fs::remove_dir_all(&live).unwrap();
+    // The last record (the spans of trace 22) is cut.
+    let log = last_log(&copy);
+    let len = std::fs::metadata(&log)?.len();
+    std::fs::OpenOptions::new().write(true).open(&log)?.set_len(len - 3)?;
+    Ok(copy)
+}
+
+/// The oracle of every test of a store after a crash: the rebuild of a copy of the folder answers as a normal open
+/// of another copy. Returns the report and the answers; the rebuilt copy is at `<crash>.rebuilt`.
+fn same_as_open(crash: &Path, when: &str) -> Result<(magpiedb::upgrade::UpgradeReport, String)> {
+    let (a, b) = (crash.with_extension("open"), crash.with_extension("rebuilt"));
+    copy_dir(crash, &a);
+    copy_dir(crash, &b);
+    let st = Store::open(&a, opts())?;
+    let want = answers(&st)?;
+    st.close()?;
+    let report = rebuild_same(&b, &opts())?;
+    assert_eq!(answers_of(&b)?, want, "{when}: the rebuilt store against the open of the source");
+    let st = Store::open(&b, opts())?;
+    assert_eq!(answers(&st)?, want, "{when}: a writer of the rebuilt store");
+    st.close()?;
+    std::fs::remove_dir_all(&a).unwrap();
+    Ok((report, want))
+}
+
+/// The tail of the write log is applied as an open of the source applies it: spans, scores, a delete of a trace,
+/// deletes that matched nothing (by filter, by ids), and a cut last record.
+#[test]
+fn the_tail_is_applied_as_an_open_applies_it() -> Result<()> {
+    for (case, filters) in [("filter", 1), ("ids", 0)] {
+        let crash = match case {
+            "filter" => crashed("tail")?,
+            _ => crashed_with("tail-ids", DeleteTraces::TraceIds(vec!["no-such-trace".into()]))?,
+        };
+        let (report, want) = same_as_open(&crash, case)?;
+        // The delete, two records of spans, the scores, the delete of a trace. Not the cut record.
+        assert!(report.tail_records == 5 && report.deletes_by_filter == filters && report.tail_bytes > 0 && report.apart.is_none(), "{case}: {report:?}");
+        // The writes of the tail are in the answers, and the cut record is not.
+        assert!(want.contains("t0020") && want.contains("t0021") && !want.contains("t0022") && !want.contains("t0004"), "{case}: the tail of the test is not what it says");
+        assert!(want.contains("0.99"));
+        std::fs::remove_dir_all(crash.parent().unwrap()).unwrap();
+    }
+    Ok(())
+}
+
+/// The child half of the tests that stop a process. Does nothing unless a test started it.
+#[test]
+fn upgrade_child() -> Result<()> {
+    let Ok(job) = std::env::var("MAGPIE_UPGRADE_CHILD") else { return Ok(()) };
+    if testing::GEN_LAYOUT.get() == 1 {
+        testing::GEN_LAYOUT.set(2);
+    }
+    let [job, dir, arg]: [&str; 3] = job.split('|').collect::<Vec<_>>().try_into().unwrap();
+    let dir = Path::new(dir);
+    match job {
+        // A store that stops between the two commits of a commit.
+        "apart-plain" | "apart-drop" | "apart-delete" | "apart-plain-none" => {
+            small(dir, 0, 12)?;
+            let st = Store::open(dir, Options { durability: if job == "apart-plain-none" { Durability::None } else { Durability::Os }, ..opts() })?;
+            match job {
+                "apart-plain-none" => {
+                    // No write log: the commit that stops is taken back, and nothing applies it again. Its scores
+                    // (one replaces a committed score, one is new) must go, and the replaced score must come back.
+                    st.write(trace(32))?;
+                    st.write_scores(vec![Score::new("t0002", "quality", 0.77, T0 + 9), Score::new("t0003", "other", 0.5, T0)])?;
+                    testing::ABORT_BETWEEN_COMMITS.store(true, Relaxed);
+                    let _ = st.commit();
+                }
+                "apart-plain" => {
+                    // Pending writes, then a drop: the drop commits the writes first, and that commit stops. The
+                    // tail holds the spans, the scores (one replaces a committed score, one is new) and the drop.
+                    st.write(trace(32))?;
+                    st.write_scores(vec![Score::new("t0002", "quality", 0.77, T0 + 9), Score::new("t0032", "quality", 0.5, T0)])?;
+                    testing::ABORT_BETWEEN_COMMITS.store(true, Relaxed);
+                    let _ = st.drop_before(T0 + HOUR);
+                }
+                "apart-drop" => {
+                    testing::ABORT_IN_DROP.store(true, Relaxed);
+                    let _ = st.drop_before(T0 + 2 * HOUR);
+                }
+                _ => {
+                    st.write(trace(31))?;
+                    testing::ABORT_IN_DELETE.store(true, Relaxed);
+                    let _ = st.delete_traces(&DeleteTraces::UserId("user1".into()));
+                }
+            }
+            unreachable!("{job}: the store did not stop the process");
+        }
+        "rebuild" => {
+            testing::UPGRADE_ABORT_AT.store(arg.parse().unwrap(), Relaxed);
+            rebuild_same(dir, &opts())?;
+        }
+        "finalize" => {
+            testing::UPGRADE_ABORT_AT.store(arg.parse().unwrap(), Relaxed);
+            finalize(dir)?;
+        }
+        "undo" => {
+            testing::UPGRADE_ABORT_AT.store(arg.parse().unwrap(), Relaxed);
+            undo(dir, false)?;
+        }
+        // A read-only store that is held open over an upgrade and its finalize. It answers when the parent makes
+        // the file `ask-<n>`, into the file `answer-<n>`.
+        "reader" => {
+            let st = Store::open(dir, read_only())?;
+            let at = Path::new(arg);
+            std::fs::write(at.join("ready"), b"")?;
+            for n in 1..=2 {
+                while !at.join(format!("ask-{n}")).exists() {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                let refresh = st.refresh().map_or_else(|e| e.to_string(), |()| "ok".to_string());
+                let got = answers(&st).unwrap_or_else(|e| format!("ERROR {e}"));
+                std::fs::write(at.join(format!("answer-{n}.tmp")), format!("{refresh}\n{got}"))?;
+                std::fs::rename(at.join(format!("answer-{n}.tmp")), at.join(format!("answer-{n}")))?;
+            }
+            return Ok(());
+        }
+        other => panic!("no such job: {other}"),
+    }
+    unreachable!("{job} did not stop the process at step {arg}");
+}
+
+fn child(job: &str, dir: &Path, arg: &str) -> std::process::Child {
+    std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["upgrade_child", "--exact", "--test-threads=1", "--nocapture"])
+        .env("MAGPIE_UPGRADE_CHILD", format!("{job}|{}|{arg}", dir.display()))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// Runs a child that must stop its process (an abort).
+fn stopped(job: &str, dir: &Path, arg: &str) {
+    let out = child(job, dir, arg).wait_with_output().unwrap();
+    assert!(!out.status.success(), "{job} {arg}: the child did not stop");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains("panicked"), "{job} {arg}: the child failed in another way:\n{err}");
+}
+
+/// A source that stopped between the two commits of a commit: a plain commit (taken back; the tail then applies
+/// it again, with a drop after it), a drop and a delete (finished). The rebuild of the folder against a normal
+/// open of a copy of it.
+#[test]
+fn rebuild_of_a_store_apart_equals_its_open() -> Result<()> {
+    for case in ["plain", "drop", "delete", "plain-none"] {
+        let root = fresh(&format!("apart-{case}"));
+        let crash = root.join("store");
+        stopped(&format!("apart-{case}"), &crash, "-");
+        let (report, want) = same_as_open(&crash, case)?;
+        assert_eq!(report.apart.as_deref(), Some(case.trim_end_matches("-none")), "{report:?}");
+        match case {
+            // No log: the commit is taken back, and stays so.
+            "plain-none" => assert!(report.tail_records == 0 && !want.contains("0.77") && !want.contains("t0032") && !want.contains(r#""name":"other""#) && want.contains("t0002"), "{report:?}"),
+            // The tail: the spans, the scores, the drop. The replaced score has its new value after the replay.
+            "plain" => assert!(report.tail_records == 3 && want.contains("0.77") && want.contains("t0032") && !want.contains("t0005"), "{report:?}"),
+            // The reader finishes the drop and the delete, and the new generation is at the commit of the traces
+            // index: the record of the drop or the delete is not in the tail (it is not applied a second time).
+            "drop" => assert!(report.tail_records == 0 && !want.contains("t0000") && want.contains("t0002"), "the drop is finished: {report:?}"),
+            _ => assert!(report.tail_records == 0 && !want.contains("user1") && want.contains("user2") && want.contains("t0031") == (31 % 4 != 1), "the delete is finished: {report:?}"),
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    Ok(())
+}
+
+/// The steps of a whole rebuild, by name.
+const STEPS: [&str; 14] = [
+    "inspect",
+    "prepare",
+    "build",
+    "verify",
+    "copy-tail",
+    "recover",
+    "publish-flush-files",
+    "publish-flush-traces-folder",
+    "publish-flush-log-folder",
+    "publish-flush-generation-folder",
+    "publish-flush-store-folder",
+    "publish-write-temporary-record",
+    "publish-rename-record",
+    "publish-flush-store-folder-again",
+];
+/// The number of the step that makes the new generation the store.
+const RENAME: usize = 13;
+
+/// A kill (the process ends, nothing is cleaned up) after each step of a rebuild, on a store with a tail. After
+/// each: the store opens with every accepted write; before the rename it is the source (and the open removes what
+/// the upgrade left), from the rename on it is the new generation; the next rebuild finishes with the same answers.
+#[test]
+fn a_kill_at_every_step_leaves_a_store_that_opens() -> Result<()> {
+    let crash = crashed("kill")?;
+    let (report, want) = same_as_open(&crash, "no kill")?;
+    assert_eq!(report.steps, STEPS);
+    let (had, old_record) = (gens(&crash), record(&crash));
+    for (k, name) in (1..=STEPS.len()).zip(STEPS) {
+        let dir = crash.with_extension(format!("at-{k}"));
+        copy_dir(&crash, &dir);
+        stopped("rebuild", &dir, &k.to_string());
+        if k < RENAME {
+            assert_eq!(record(&dir), old_record, "step {k} ({name}): the record before the rename");
+        } else {
+            assert_ne!(record(&dir), old_record, "step {k} ({name}): the record after the rename");
+        }
+        assert!(answers_of(&dir).is_ok(), "step {k} ({name}): a read-only open");
+        let st = Store::open(&dir, opts())?;
+        assert_eq!(answers(&st)?, want, "step {k} ({name}): the store after the kill");
+        st.close()?;
+        assert_eq!(gens(&dir).len(), had.len() + usize::from(k >= RENAME), "step {k} ({name}): a writer open removes what the upgrade left, and never the live generation");
+        assert!(!dir.join(".store.json.tmp").exists() || k == RENAME - 1, "step {k} ({name}): a temporary record");
+        // The next rebuild finishes.
+        finalize(&dir)?;
+        rebuild_same(&dir, &opts())?;
+        assert_eq!(answers_of(&dir)?, want, "step {k} ({name}): the rebuild after the kill");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    std::fs::remove_dir_all(crash.parent().unwrap()).unwrap();
+    Ok(())
+}
+
+/// The order of publish (B4): every file that the upgrade wrote, the folders from the inside out, the store folder,
+/// the temporary record, the rename, the store folder again. And an error at each step: before the rename the store
+/// is the source and nothing of the upgrade is left; an error of the rename or after it removes nothing.
+#[test]
+fn publish_flushes_in_order() -> Result<()> {
+    let root = fresh("publish");
+    let source = root.join("store");
+    small(&source, 0, 9)?;
+    let want = answers_of(&source)?;
+    let (before, had, old_record) = (files(&source), gens(&source), record(&source));
+    for k in 0..=STEPS.len() as u64 {
+        let dir = root.join(format!("at-{k}"));
+        copy_dir(&source, &dir);
+        testing::UPGRADE_STEPS.with_borrow_mut(|s| *s = Some(vec![]));
+        testing::UPGRADE_FLUSHED.with_borrow_mut(|s| *s = Some(vec![]));
+        testing::UPGRADE_FAIL_AT.set(k);
+        let res = rebuild_same(&dir, &opts());
+        testing::UPGRADE_FAIL_AT.set(0);
+        let steps = testing::UPGRADE_STEPS.with_borrow_mut(|s| s.take().unwrap());
+        let flushed = testing::UPGRADE_FLUSHED.with_borrow_mut(|s| s.take().unwrap());
+        if k == 0 {
+            assert_eq!(steps, STEPS, "the steps of a rebuild, in order");
+            let report = res?;
+            // What the upgrade flushed itself, in order: the folder of the new generation at its making (the store
+            // folder), each copied log file, its own file, the folders from the inside out, the store folder, the
+            // temporary record, and after the rename the store folder again.
+            let (store, generation) = (dir.file_name().unwrap().to_string_lossy().into_owned(), format!("gen-{:010}", report.generation));
+            let logs = flushed.iter().filter(|f| f.ends_with(".log")).count();
+            assert!(logs >= 1, "{flushed:?}");
+            let mut want = vec![store.clone()];
+            want.extend(flushed.iter().filter(|f| f.ends_with(".log")).cloned());
+            want.extend(["upgrade.json", "traces", "wal", generation.as_str(), store.as_str(), ".store.json.tmp", store.as_str()].map(String::from));
+            assert_eq!(flushed, want, "what publish flushes, in order");
+            continue;
+        }
+        let e = res.unwrap_err().to_string();
+        assert!(e.contains("UPGRADE_FAIL_AT") && steps == STEPS[..k as usize], "step {k}: {e}; {steps:?}");
+        if (k as usize) < RENAME {
+            assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new(), "step {k}: an error before the rename leaves the source and nothing else");
+        } else {
+            // Nothing is removed: both generations are whole.
+            assert_eq!(gens(&dir).len(), had.len() + 1, "step {k}");
+            assert_eq!(record(&dir) == old_record, k as usize == RENAME, "step {k}: the record");
+        }
+        let st = Store::open(&dir, opts())?;
+        assert_eq!(answers(&st)?, want, "step {k}");
+        st.close()?;
+        assert_eq!(gens(&dir).len(), had.len() + usize::from(k as usize > RENAME), "step {k}: after a writer open");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// A kill after each step of a finalize and of an undo: the store opens with the same answers, and the same call
+/// again finishes.
+#[test]
+fn a_kill_in_finalize_and_in_undo() -> Result<()> {
+    let root = fresh("kill-out");
+    let source = root.join("store");
+    small(&source, 0, 9)?;
+    let want = answers_of(&source)?;
+    let had = gens(&source);
+    rebuild_same(&source, &opts())?;
+    let new_gen = gens(&source).pop().unwrap();
+    for (job, steps) in [("finalize", 3), ("undo", 5)] {
+        for k in 1..=steps {
+            let dir = root.join(format!("{job}-{k}"));
+            copy_dir(&source, &dir);
+            stopped(job, &dir, &k.to_string());
+            if job == "finalize" {
+                // From the first step on the old copy is not a store any more (its `meta.json` went first, flushed):
+                // an undo after a finalize that stopped anywhere refuses, and changes nothing.
+                let before = files(&dir);
+                let e = undo(&dir, true).expect_err("an undo after a finalize that stopped").to_string();
+                assert!(e.contains("the old copy of the store is gone"), "finalize, step {k}: {e}");
+                assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new(), "finalize, step {k}: the refused undo");
+            }
+            assert_eq!(answers_of(&dir)?, want, "{job}, step {k}: a read-only open");
+            let st = Store::open(&dir, opts())?;
+            assert_eq!(answers(&st)?, want, "{job}, step {k}");
+            st.close()?;
+            if job == "finalize" {
+                finalize(&dir)?;
+                let left: Vec<PathBuf> = files(&dir).into_keys().filter(|p| !p.starts_with(&new_gen)).collect();
+                assert_eq!(left, [PathBuf::from(".magpie-writer.lock"), PathBuf::from("store.json")], "finalize, step {k}: the finalize after the kill");
+                assert!(undo(&dir, true).is_err());
+            } else if k == 1 {
+                // The record was not moved: the store is the new generation, and the undo runs again.
+                assert_eq!(gens(&dir).len(), had.len() + 1);
+                undo(&dir, false)?;
+                assert_eq!(gens(&dir), had);
+            } else {
+                // The record names the old generation: the writer open above removed the new one.
+                assert_eq!(gens(&dir), had, "undo, step {k}");
+            }
+            assert_eq!(answers_of(&dir)?, want, "{job}, step {k}: at the end");
+        }
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// A generation folder is never a store folder (U10): an open of it, for writing or read-only, is refused during
+/// the build, after a stop before the publish, and after the publish, and it changes no byte. No record and no
+/// writer lock is ever in it.
+#[test]
+fn a_generation_folder_is_not_a_store() -> Result<()> {
+    let dir = fresh("not-a-store");
+    small(&dir, 0, 9)?;
+    let new_gen = dir.join(format!("gen-{:010}", gens(&dir).len() + 2));
+    let folder = new_gen.clone();
+    let refused = move |when: &str| {
+        let new_gen = &folder;
+        let before = files(new_gen);
+        assert!(!before.is_empty(), "{when}: the generation folder is empty");
+        for o in [opts(), read_only()] {
+            let read_only = o.read_only;
+            assert!(Store::open(new_gen, o).is_err(), "{when}: an open of the generation folder (read-only: {read_only})");
+        }
+        // The upgrade calls too: they take no writer lock in a generation folder.
+        assert!(rebuild_same(new_gen, &opts()).is_err() && finalize(new_gen).is_err() && undo(new_gen, true).is_err(), "{when}: an upgrade call on the generation folder");
+        assert_eq!(changes(&before, &files(new_gen)), Vec::<String>::new(), "{when}: a refused open changed the generation folder");
+        for name in ["store.json", ".magpie-writer.lock"] {
+            assert!(!new_gen.join(name).exists(), "{when}: {name} in a generation folder");
+        }
+    };
+    // During the build: from the hook of the steps that come after it.
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let (seen, check) = (calls.clone(), refused.clone());
+    testing::UPGRADE_HOOK.with_borrow_mut(|h| {
+        *h = Some(std::rc::Rc::new(move |step: &str| {
+            if ["verify", "recover", "publish-flush-files", "publish-rename-record"].contains(&step) {
+                check(step);
+                seen.set(seen.get() + 1);
+            }
+        }))
+    });
+    // A stop before the publish: the rename fails, and nothing is removed.
+    testing::UPGRADE_FAIL_AT.set(RENAME as u64);
+    assert!(rebuild_same(&dir, &opts()).is_err());
+    testing::UPGRADE_FAIL_AT.set(0);
+    testing::UPGRADE_HOOK.with_borrow_mut(|h| *h = None);
+    assert_eq!(calls.get(), 4);
+    refused("after a stop before the publish");
+    // After the publish (the writer open removes the leftover, and the rebuild makes the folder again).
+    Store::open(&dir, opts())?.close()?;
+    assert!(!new_gen.exists());
+    rebuild_same(&dir, &opts())?;
+    refused("after the publish");
+    assert!(answers_of(&dir).is_ok());
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+/// A read-only store of this build that is open over an upgrade, and over an undo: its refresh fails and says that
+/// the store moved (it would answer from the old files with no word), and it goes on answering what it had.
+#[test]
+fn a_reader_fails_loudly_when_the_generation_changes() -> Result<()> {
+    let dir = fresh("reader");
+    small(&dir, 0, 9)?;
+    let reader = Store::open(&dir, read_only())?;
+    let want = answers(&reader)?;
+    reader.refresh()?;
+    rebuild_same(&dir, &opts())?;
+    let e = reader.refresh().unwrap_err().to_string();
+    assert!(e.contains("the store moved to another generation: open it again"), "{e}");
+    assert_eq!(answers(&reader)?, want, "the reader of the source answers the source");
+    // A write in the new generation: a new reader sees it, the old one does not.
+    let st = Store::open(&dir, opts())?;
+    st.write(trace(40))?;
+    st.close()?;
+    let second = Store::open(&dir, read_only())?;
+    assert!(answers(&second)?.contains("t0040") && !answers(&reader)?.contains("t0040"));
+    second.refresh()?;
+    undo(&dir, true)?;
+    let e = second.refresh().unwrap_err().to_string();
+    assert!(e.contains("the store moved to another generation: open it again"), "{e}");
+    // The first reader is in the live generation again.
+    reader.refresh()?;
+    assert_eq!(answers(&reader)?, want);
+    assert_eq!(answers_of(&dir)?, want);
+    drop((reader, second));
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+/// A read-only store in another process, held open over the publish and the finalize. Until the finalize it
+/// answers the store as it was before the upgrade. After the finalize its files are gone from the folder: what it
+/// does then is written down here (it never gives another answer).
+#[test]
+fn a_reader_of_the_source_answers_until_finalize() -> Result<()> {
+    let root = fresh("reader-child");
+    let (dir, talk) = (root.join("store"), root.join("talk"));
+    std::fs::create_dir(&talk).unwrap();
+    small(&dir, 0, 9)?;
+    let want = answers_of(&dir)?;
+    let mut reader = child("reader", &dir, talk.to_str().unwrap());
+    let wait = |name: &str| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while !talk.join(name).exists() {
+            assert!(std::time::Instant::now() < until, "the reader did not make {name}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::fs::read_to_string(talk.join(name)).unwrap()
+    };
+    wait("ready");
+    rebuild_same(&dir, &opts())?;
+    let st = Store::open(&dir, opts())?;
+    st.write(trace(41))?;
+    st.close()?;
+    std::fs::write(talk.join("ask-1"), b"")?;
+    let (refresh, got) = wait("answer-1").split_once('\n').map(|(a, b)| (a.to_string(), b.to_string())).unwrap();
+    assert!(refresh.contains("moved to another generation"), "the refresh after the publish: {refresh}");
+    assert_eq!(got, want, "the reader of the source after the publish");
+    finalize(&dir)?;
+    std::fs::write(talk.join("ask-2"), b"")?;
+    let (refresh, got) = wait("answer-2").split_once('\n').map(|(a, b)| (a.to_string(), b.to_string())).unwrap();
+    assert!(refresh.contains("moved to another generation"), "the refresh after the finalize: {refresh}");
+    // Written down: after the finalize the reader holds its files open (they have no name any more) and goes on
+    // answering the old state, or a read fails. It never answers something else.
+    assert!(got == want || got.starts_with("ERROR "), "the reader of the source after the finalize gave another answer:\n{got}");
+    eprintln!("a reader of the source after the finalize: {}", if got == want { "answers the state before the upgrade" } else { got.lines().next().unwrap_or("") });
+    assert!(reader.wait().unwrap().success());
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// A purge of a store with an old copy removes the copy first, and says so: the copy holds the text that was
+/// deleted since the upgrade.
+#[test]
+fn a_purge_removes_the_go_back_copy_and_says_so() -> Result<()> {
+    let dir = fresh("purge");
+    small(&dir, 0, 9)?;
+    rebuild_same(&dir, &opts())?;
+    let new_gen = gens(&dir).pop().unwrap();
+    let st = Store::open(&dir, opts())?;
+    let old = st.old_copy()?.expect("an old copy after the upgrade");
+    assert!(old.0 > 0 && old.1.is_some());
+    assert_eq!(st.delete_traces(&DeleteTraces::UserId("user2".into()))?.traces_deleted, 2);
+    let report = st.purge_deleted()?;
+    assert_eq!(report.old_copy_bytes_removed, old.0, "{report:?}");
+    assert_eq!(st.old_copy()?, None);
+    let left: Vec<PathBuf> = files(&dir).into_keys().filter(|p| !p.starts_with(&new_gen)).collect();
+    assert_eq!(left, [PathBuf::from(".magpie-writer.lock"), PathBuf::from("store.json")]);
+    assert_eq!(st.purge_deleted()?.old_copy_bytes_removed, 0);
+    st.close()?;
+    assert!(undo(&dir, true).unwrap_err().to_string().contains("old copy of the store is gone"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+/// A second upgrade while the old copy of the first is there is refused: a store keeps one old copy at most.
+#[test]
+fn undo_refuses_after_finalize_and_a_second_upgrade_needs_a_finalize() -> Result<()> {
+    let dir = fresh("one-copy");
+    small(&dir, 0, 6)?;
+    rebuild_same(&dir, &opts())?;
+    let before = files(&dir);
+    let e = rebuild_same(&dir, &opts()).unwrap_err().to_string();
+    assert!(e.contains("one old copy at most") && e.contains("Nothing was changed"), "{e}");
+    assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new());
+    finalize(&dir)?;
+    let before = files(&dir);
+    let e = undo(&dir, true).unwrap_err().to_string();
+    assert!(e.contains("old copy of the store is gone") && e.contains("Nothing was changed"), "{e}");
+    assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new());
+    // No store, and a store that a writer has open.
+    assert!(rebuild_same(dir.join("no-such"), &opts()).unwrap_err().to_string().contains("no store at"));
+    assert!(!dir.join("no-such").exists());
+    let st = Store::open(&dir, opts())?;
+    for e in [rebuild_same(&dir, &opts()).unwrap_err(), finalize(&dir).unwrap_err(), undo(&dir, false).unwrap_err()] {
+        assert!(e.to_string().contains("another writer has this store open"), "{e}");
+    }
+    st.close()?;
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+/// The mask policy and the price table of the options of an upgrade change no byte of a span or a score: the text
+/// of the source is carried as it is, and a span with no cost gets none.
+#[test]
+fn a_rebuild_masks_nothing_and_prices_nothing() -> Result<()> {
+    let dir = fresh("mask");
+    small(&dir, 0, 6)?;
+    let st = Store::open(&dir, opts())?;
+    let mut free = span(60, 1);
+    (free.cost, free.model, free.input) = (None, Some("made-up-large".into()), "mail ann@example.com about the invoice".into());
+    st.write(vec![free])?;
+    let mut note = Score::new("t0060", "note", 1.0, T0);
+    note.comment = Some("mail ann@example.com".into());
+    st.write_scores(vec![note])?;
+    st.close()?;
+    let want = answers_of(&dir)?;
+    assert!(want.contains("ann@example.com"));
+    let with = Options {
+        mask: Some(MaskPolicy { rules: vec![MaskRule::builtin("email"), MaskRule::pattern("invoice", "invoice")], drop_attributes: vec!["k".into(), "deep".into()] }),
+        prices: Some(serde_json::from_str(r#"{"perMillionTokens": {"made-up-large": {"input": 30, "output": 150}, "model-a": {"input": 1, "output": 1}}}"#).unwrap()),
+        ..opts()
+    };
+    // The options do what they say for a write: the test would prove nothing with a policy that masks nothing.
+    let other = dir.with_extension("written");
+    let st = Store::open(&other, with.clone())?;
+    let mut same = span(60, 1);
+    (same.cost, same.model, same.input) = (None, Some("made-up-large".into()), "mail ann@example.com about the invoice".into());
+    st.write(vec![same])?;
+    st.commit()?;
+    let written = st.get_span("t0060", "s1")?.unwrap();
+    assert!(!written.input.contains("ann@example.com") && !written.input.contains("invoice") && written.cost.is_some() && written.attributes == Some(serde_json::json!({})), "{written:?}");
+    st.close()?;
+    std::fs::remove_dir_all(&other).unwrap();
+    rebuild_same(&dir, &with)?;
+    assert_eq!(answers_of(&dir)?, want);
+    let st = Store::open(&dir, read_only())?;
+    let carried = st.get_span("t0060", "s1")?.unwrap();
+    assert!(carried.input == "mail ann@example.com about the invoice" && carried.cost.is_none() && !carried.cost_computed && carried.attributes.is_some(), "{carried:?}");
+    drop(st);
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+/// `next_piece` of the last commit of the span index of a store.
+fn next_piece(dir: &Path) -> u64 {
+    let meta: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(testing::live(dir).join("meta.json")).unwrap()).unwrap();
+    let payload: serde_json::Value = serde_json::from_str(meta["payload"].as_str().unwrap()).unwrap();
+    payload["next_piece"].as_u64().unwrap()
+}
+
+/// A chat: each call sends the whole history and a new message (the shape of `tests/pointers.rs`): with pieces on,
+/// the later inputs are pointers to pieces of the earlier spans.
+fn chat(trace: &str, at: i64, calls: usize, size: usize) -> Vec<Span> {
+    let words = |tag: String| -> String { (0..size).map(|i| format!("{tag}w{i} ")).collect() };
+    let mut history = String::new();
+    (0..calls)
+        .map(|i| {
+            let input = format!("{history}{}", words(format!("{trace}q{i}")));
+            let answer = words(format!("{trace}a{i}"));
+            history = format!("{input}{answer}");
+            let mut s = Span::new(trace, &format!("c{i:02}"), "model_generation", at + i as i64);
+            (s.input, s.output, s.ended_at) = (input, answer, Some(at + i as i64 + 1));
+            s
+        })
+        .collect()
+}
+
+/// A store with pieces is rebuilt whole: every text with a pointer comes back as its whole text, and the new store
+/// has pieces again, whatever the options of the caller say. A store with no pieces gets none.
+#[test]
+fn a_store_with_pieces_is_rebuilt_whole() -> Result<()> {
+    for (source_pieces, caller_pieces) in [(true, true), (true, false), (false, true)] {
+        let dir = fresh("pieces");
+        let st = Store::open(&dir, Options { pieces: source_pieces, ..opts() })?;
+        for t in 0..4 {
+            st.write(chat(&format!("chat{t}"), T0 + t * HOUR, 6, 600))?;
+            st.commit()?;
+        }
+        st.write(trace(1))?;
+        if source_pieces {
+            st.commit()?;
+            assert!(testing::pieces_of(&st)?.iter().any(|p| p.texts.iter().any(|t| t.has_recipe)), "the source has no text with a pointer: the test proves nothing");
+        }
+        st.close()?;
+        assert_eq!(next_piece(&dir) > 0, source_pieces);
+        let want = answers_of(&dir)?;
+        let found = |dir: &Path| -> Result<Vec<u64>> {
+            let st = Store::open(dir, read_only())?;
+            ["chat2q3w17", "chat0a5w599", "chat1q0w0"].iter().map(|w| st.count(&Filter { text: Some(Text::words(*w)), ..Default::default() })).collect()
+        };
+        let counts = found(&dir)?;
+        assert_eq!(counts, [3, 1, 6], "the spans that hold a word of the chats");
+        let longest = want.lines().map(str::len).max().unwrap();
+        assert!(longest > 30_000, "the longest line of the source has {longest} bytes");
+        rebuild_same(&dir, &Options { pieces: caller_pieces, ..opts() })?;
+        assert_eq!(answers_of(&dir)?, want, "pieces of the source: {source_pieces}, of the caller: {caller_pieces}");
+        assert_eq!(found(&dir)?, counts, "the spans that hold a word, after the rebuild");
+        assert_eq!(next_piece(&dir) > 0, source_pieces, "the new store has pieces when the source has them (the caller: {caller_pieces})");
+        let st = Store::open(&dir, Options { pieces: source_pieces, ..opts() })?;
+        if source_pieces {
+            assert!(testing::pieces_of(&st)?.iter().any(|p| p.texts.iter().any(|t| t.has_recipe)), "the new store has no text with a pointer");
+        }
+        for text in ["chat2q3w17", "chat0a5w599"] {
+            assert!(!st.search(&Filter { text: Some(Text::words(text)), ..Default::default() }, Default::default(), 10)?.is_empty(), "{text} is not found after the rebuild");
+        }
+        st.close()?;
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    Ok(())
+}
+
+/// A volume with no room for the rebuild: refused before a byte is written, with the numbers.
+#[test]
+fn no_room_refuses_before_a_byte() -> Result<()> {
+    let dir = fresh("room");
+    small(&dir, 0, 6)?;
+    let before = files(&dir);
+    testing::FREE_BYTES.set(Some(4096));
+    let e = rebuild_same(&dir, &opts()).unwrap_err();
+    testing::FREE_BYTES.set(None);
+    assert!(e.to_string().contains("DISK_FULL: the upgrade of") && e.to_string().contains("Nothing was changed"), "{e}");
+    assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new());
+    rebuild_same(&dir, &opts())?;
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+/// A damaged file of the source (one byte of a stored-documents file) stops the upgrade at its first step: the
+/// checksum of Tantivy. Nothing is changed.
+#[test]
+fn a_damaged_source_file_stops_the_upgrade() -> Result<()> {
+    let dir = fresh("damaged");
+    small(&dir, 0, 6)?;
+    let live = testing::live(&dir);
+    let file = std::fs::read_dir(&live)?.map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "store")).max_by_key(|p| std::fs::metadata(p).unwrap().len()).unwrap();
+    let mut bytes = std::fs::read(&file)?;
+    let at = bytes.len() / 2;
+    bytes[at] ^= 0x55;
+    std::fs::write(&file, bytes)?;
+    let before = files(&dir);
+    let e = rebuild_same(&dir, &opts()).unwrap_err().to_string();
+    assert!(e.contains("the checksum of") && e.contains("Nothing was changed"), "{e}");
+    assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new());
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+/// Puts one more record at the end of the write log of a closed store: `body` with the next number. (After a close
+/// the newest log file is empty, and its name is the number of the next record.)
+fn append_record(dir: &Path, body: &[u8]) {
+    let mut logs: Vec<PathBuf> = std::fs::read_dir(testing::live(dir).join("wal")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect();
+    logs.sort();
+    let log = logs.pop().unwrap();
+    assert_eq!(std::fs::metadata(&log).unwrap().len(), 0, "the newest log file of a closed store is empty");
+    let seq: u64 = log.file_stem().unwrap().to_str().unwrap().parse().unwrap();
+    let mut record = Vec::new();
+    record.extend((body.len() as u32).to_le_bytes());
+    record.extend(crc32fast::hash(body).to_le_bytes());
+    record.extend(seq.to_le_bytes());
+    record.extend(body);
+    std::fs::write(&log, record).unwrap();
+}
+
+/// The tail must pass the recovery of the new generation before the publish. A record that the replay refuses (a
+/// span that breaks a rule of `Span`, under a good checksum): the upgrade fails at the step `recover`, and the
+/// store is the source, with not one byte changed. And a whole record that cannot be read stops it at the first step.
+#[test]
+fn the_tail_passes_the_recovery_before_publish() -> Result<()> {
+    for case in ["refused", "unreadable"] {
+        let dir = fresh(&format!("recover-{case}"));
+        small(&dir, 0, 6)?;
+        let mut bad = span(70, 0);
+        bad.ended_at = Some(bad.started_at - 1);
+        let body = match case {
+            "refused" => format!(r#"{{"Spans":{{"replace":false,"spans":[{}]}}}}"#, serde_json::to_string(&bad).unwrap()),
+            _ => r#"{"Spans":{"replace":false,"spans":[{"no_such_field":1}]}}"#.to_string(),
+        };
+        append_record(&dir, body.as_bytes());
+        // The source does not open for writing with this record either: the test compares the two errors. (That
+        // open leaves a new empty log file.)
+        let open = Store::open(&dir, opts()).err().expect("the record must stop an open").to_string();
+        let before = files(&dir);
+        testing::UPGRADE_STEPS.with_borrow_mut(|s| *s = Some(vec![]));
+        let e = rebuild_same(&dir, &opts()).unwrap_err().to_string();
+        let steps = testing::UPGRADE_STEPS.with_borrow_mut(|s| s.take().unwrap());
+        match case {
+            "refused" => {
+                assert!(e.contains("ended_at is before started_at") && open.contains("ended_at is before started_at"), "{e}\n{open}");
+                assert_eq!(steps.last().map(String::as_str), Some("recover"), "{steps:?}");
+            }
+            _ => {
+                assert!(e.contains("is whole but cannot be read") && open.contains("is whole but cannot be read"), "{e}\n{open}");
+                assert_eq!(steps, ["inspect"]);
+            }
+        }
+        assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new(), "{case}: after the failed upgrade the folder is the source");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    Ok(())
+}
+
+/// The check of the new generation finds a span that is not the span of the source: one changed span, and two
+/// equal copies of a span that changed in the same way (a check that adds the hashes with XOR, or that counts
+/// only, or that reads the source two times, passes them). The upgrade fails, and the store is the source.
+#[test]
+fn verify_finds_a_span_that_changed_on_the_way() -> Result<()> {
+    let dir = fresh("verify");
+    small(&dir, 0, 6)?;
+    let before = files(&dir);
+    let copies = answers_of(&dir)?.lines().filter(|l| l.contains(r#""t0000""#) && l.contains(r#""s1""#) && l.contains("answer 0.1")).count();
+    assert_eq!(copies, 2, "the store of the test has two equal copies of one span");
+    for change in [1, 2] {
+        testing::UPGRADE_CHANGE.set(change);
+        testing::UPGRADE_STEPS.with_borrow_mut(|s| *s = Some(vec![]));
+        let res = rebuild_same(&dir, &opts());
+        testing::UPGRADE_CHANGE.set(0);
+        let steps = testing::UPGRADE_STEPS.with_borrow_mut(|s| s.take().unwrap());
+        let e = res.expect_err("a rebuild that changed a span must fail").to_string();
+        assert!(e.contains("the sums of their lines differ") && steps.last().map(String::as_str) == Some("verify"), "change {change}: {e}; {steps:?}");
+        assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new(), "change {change}: after the failed upgrade the folder is the source");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}

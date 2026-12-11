@@ -1048,6 +1048,8 @@ export interface PurgeReport {
   /** Bytes of all files of the store before and after. */
   bytesBefore: number
   bytesAfter: number
+  /** Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none. Not in 0.1.0, it comes with the next release. */
+  oldCopyBytesRemoved: number
 }
 
 /** A trace store in one directory. One writer per directory; any number of read-only stores. */

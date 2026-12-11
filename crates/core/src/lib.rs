@@ -70,7 +70,8 @@ mod steps;
 mod store;
 mod tokenizer;
 mod trace;
-mod upgrade;
+#[doc(hidden)]
+pub mod upgrade;
 mod wal;
 
 pub use backup::{backup, backup_keeping, BackupReport, UNFINISHED_BACKUP};

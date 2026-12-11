@@ -1074,6 +1074,9 @@ class PurgeReport(TypedDict):
     #: Bytes of all files of the store before and after.
     bytesBefore: int
     bytesAfter: int
+    #: Bytes of the old copy of an upgrade in place that the purge removed first. 0: the store had none. Not in
+    #: 0.1.0, it comes with the next release.
+    oldCopyBytesRemoved: int
 
 class MagpieError(Exception):
     """An error from the magpie engine: invalid input, a closed or read-only store, a failed disk write."""

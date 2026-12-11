@@ -210,7 +210,7 @@ fn workload() -> Workload {
             Some(v) => Workload::parse(v).unwrap_or_else(|| panic!("--workload {v}: unknown (plain, long-texts, repeated-history)")),
             // child-bigrebuild: the child of `bigtrace-work --rebuild` that opens its store with pieces (its `work_span`
             // keeps the long input of `gen_span`, so its pointer cases have something to point to).
-            None if pieces() && matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash" | "child-bigrebuild" | "updates" | "soak")) => Workload::LongTexts,
+            None if pieces() && matches!(a.get(1).map(String::as_str), Some("crash" | "upgrade-crash" | "child-crash" | "child-upgrade" | "child-bigrebuild" | "updates" | "soak")) => Workload::LongTexts,
             None => Workload::Plain,
         }
     })
@@ -1467,7 +1467,13 @@ fn crash(a: &[String]) -> R<()> {
     let (n, seed) = (flag(a, "--n", 30), flag(a, "--seed", 1));
     let cluster = has(a, "--cluster");
     let none = base_opts().durability == Durability::None;
-    let name = format!("crash{}", sflag(a, "--tag").map(|t| format!("-{t}")).unwrap_or_else(|| format!("-{}", dur_name())));
+    // `upgrade-crash` (ANU-118 gate R): after each kill of the writer, a child rebuilds the whole store in place
+    // (`upgrade::rebuild_same`) and is killed at a random time, or ends. The store must then open with every
+    // acknowledged write, as after the kill of the writer alone.
+    let upgrade = a.get(1).map(String::as_str) == Some("upgrade-crash");
+    // Rebuilds that ended; rebuilds that were killed; of those, kills after the record named the new generation.
+    let mut upgrades = [0u32; 3];
+    let name = format!("{}crash{}", if upgrade { "upgrade-" } else { "" }, sflag(a, "--tag").map(|t| format!("-{t}")).unwrap_or_else(|| format!("-{}", dur_name())));
     let dir = fresh("crash")?;
     Store::open(&dir, Options { cluster_by_trace: cluster, ..base_opts() })?.close()?;
     if sink() {
@@ -1633,6 +1639,35 @@ fn crash(a: &[String]) -> R<()> {
                 }
             }
         }
+        let mut upgrade_note = Value::Null;
+        if upgrade {
+            let record = |d: &Path| fs::read(d.join("store.json")).unwrap_or_default();
+            let before = record(&dir);
+            let mut up = Command::new(exe()).args(["child-upgrade", dir.to_str().unwrap()]).args(child_flags()).stdout(Stdio::null()).spawn()?;
+            let kill_after = r.range(5, 700);
+            let until = Instant::now() + Duration::from_millis(kill_after);
+            let mut ended = None;
+            while Instant::now() < until && ended.is_none() {
+                thread::sleep(Duration::from_millis(2));
+                ended = up.try_wait()?;
+            }
+            match ended {
+                Some(st) if st.success() => upgrades[0] += 1,
+                Some(st) => {
+                    fails.push(format!("iter {i}: the rebuild of the whole store failed by itself ({st})"));
+                    break;
+                }
+                None => {
+                    unsafe {
+                        libc::kill(up.id() as i32, libc::SIGKILL);
+                    }
+                    up.wait()?;
+                    upgrades[1] += 1;
+                    upgrades[2] += (record(&dir) != before) as u32;
+                }
+            }
+            upgrade_note = json!({"kill_after_ms": kill_after, "ended_before_the_kill": ended.is_some(), "record_changed": record(&dir) != before});
+        }
         let t = Instant::now();
         let opened = if normal_reopen {
             // The normal open, with a sink on the same copy: the local log as the kill left it.
@@ -1718,7 +1753,7 @@ fn crash(a: &[String]) -> R<()> {
             }
         }
         iters.push(json!({"i": i, "kill_after_ms": delay, "acked_writes": acked_n, "in_flight_write_landed": found.map(|f| f.0 > ack_pos),
-            "acked_ops_lost": lost, "between_the_two_commits": apart, "kill_point_in_a_rebuild": place.filter(|_| stopped_itself.is_some()).map(|p| ["after the delete", "between two adds"][p]), "before_replay_spans_vs_summed_summaries": pre, "traces": st.trace_count(), "spans": st.span_count(), "open_ms": open_ms, "segments": segs}));
+            "acked_ops_lost": lost, "between_the_two_commits": apart, "kill_point_in_a_rebuild": place.filter(|_| stopped_itself.is_some()).map(|p| ["after the delete", "between two adds"][p]), "before_replay_spans_vs_summed_summaries": pre, "rebuild_of_the_whole_store": upgrade_note, "traces": st.trace_count(), "spans": st.span_count(), "open_ms": open_ms, "segments": segs}));
         if found.is_some() {
             st.commit()?;
             if let Ok(ro) = Store::open(&dir, Options { read_only: true, ..base_opts() }) {
@@ -1777,6 +1812,10 @@ fn crash(a: &[String]) -> R<()> {
     if !places_hit {
         fails.push(format!("no child stopped at a kill point inside a rebuild: {in_rebuild:?} (after the delete, between two adds)"));
     }
+    // A run of 9 kills or more must have both: a rebuild that ended and a rebuild that was killed.
+    if upgrade && n >= 9 && (upgrades[0] == 0 || upgrades[1] == 0) {
+        fails.push(format!("the rebuilds of the whole store did not both end and get killed: {upgrades:?} (ended, killed, killed after the record changed)"));
+    }
     let rebuilt = testing::REBUILD_DONE.each_ref().map(|c| c.load(Relaxed));
     let v = json!({"pass": fails.is_empty() && iters.len() as u64 == n && (!none || true), "kills": iters.len(), "cluster_by_trace": cluster,
         "forced_rebuilds": match &rebuild {
@@ -1787,6 +1826,7 @@ fn crash(a: &[String]) -> R<()> {
         },
         // `cut_texts`: the name of the result files of `--cut` (the test switch before `Options::pieces`), kept so
         // that old and new files compare: the texts that a store with pieces cuts, and their pieces.
+        "rebuilds_of_the_whole_store": if upgrade { json!({"on": true, "ended": upgrades[0], "killed": upgrades[1], "killed_after_the_record_named_the_new_generation": upgrades[2]}) } else { json!({"on": false}) },
         "pieces": pieces(),
         "cut_texts": if pieces() { json!({"on": true, "texts_cut": cut_texts, "pieces": cut_pieces}) } else { json!({"on": false}) },
         "spans_written_with": {"attributes": with_values[0], "events": with_values[1], "a_reserved_key_of_serde_json": with_values[2], "build_reads_the_key_its_own_way": serde_json::from_str::<Value>("{\"$serde_json::private::RawValue\":\"1\"}").is_ok_and(|v| v == json!(1))},
@@ -1815,6 +1855,13 @@ fn commit_seqs(dir: &Path) -> Option<(u64, u64)> {
     };
     let live = magpiedb::internals::live_folder(dir).ok()?; // the store folder, or its generation
     Some((seq(live.join("meta.json"))?, seq(live.join("traces/meta.json"))?))
+}
+
+/// The child of `upgrade-crash`: the old copy of an earlier rebuild goes, then the whole store is rebuilt in place.
+fn child_upgrade(a: &[String]) -> R<()> {
+    magpiedb::upgrade::finalize(&a[2])?;
+    magpiedb::upgrade::rebuild_same(&a[2], &base_opts())?;
+    Ok(())
 }
 
 fn child_crash(a: &[String]) -> R<()> {
@@ -3788,11 +3835,11 @@ fn main() {
         // the word `marker`, one in each span with pieces too: `long`) run with pieces for the counts of the writer
         // (docs/DESIGN-PIECES.md 4.3, gate 3c).
         // Gate 6: `bigtrace` and its children too (the same generated bytes with pieces off and on: `--workload`).
-        assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash" | "child-bigrebuild" | "updates" | "soak" | "bigtrace" | "child-bigtrace")), "--pieces is for `crash`, `updates`, `soak` and `bigtrace` only");
+        assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "upgrade-crash" | "child-crash" | "child-upgrade" | "child-bigrebuild" | "updates" | "soak" | "bigtrace" | "child-bigtrace")), "--pieces is for `crash`, `updates`, `soak` and `bigtrace` only");
     }
     if has(&a, "--workload") {
         // The texts apart from the engine option (gate 6). Only where the texts are known to every check of the run.
-        assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "child-crash" | "updates" | "soak" | "bigtrace" | "child-bigtrace")), "--workload is for `crash`, `updates`, `soak` and `bigtrace` only");
+        assert!(matches!(a.get(1).map(String::as_str), Some("crash" | "upgrade-crash" | "child-crash" | "child-upgrade" | "updates" | "soak" | "bigtrace" | "child-bigtrace")), "--workload is for `crash`, `updates`, `soak` and `bigtrace` only");
         let _ = workload(); // an unknown name stops here
     }
     if matches!(a.get(1).map(String::as_str), Some("bigtrace" | "child-bigtrace")) {
@@ -3841,7 +3888,8 @@ fn main() {
     }
     watchdog();
     let r = match a.get(1).map(String::as_str) {
-        Some("crash") => crash(&a),
+        Some("crash" | "upgrade-crash") => crash(&a),
+        Some("child-upgrade") => child_upgrade(&a),
         Some("concurrent") => concurrent(&a),
         Some("bigspan") => bigspan(&a),
         Some("bigtrace") => bigtrace(&a),

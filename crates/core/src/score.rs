@@ -179,7 +179,12 @@ impl Fields {
 
     /// `s` as a document, with its key. Normalizes and checks it (`Score::normalized`).
     pub(crate) fn score_to_doc(&self, s: Score) -> Result<(Term, TantivyDocument)> {
-        let s = s.normalized()?;
+        self.score_doc_as_it_is(s.normalized()?)
+    }
+
+    /// `score_to_doc` with no `Score::normalized`. ONLY for a score that comes out of a store (`Store::replay`, the
+    /// rebuild of an upgrade in place): it is carried as it is.
+    pub(crate) fn score_doc_as_it_is(&self, s: Score) -> Result<(Term, TantivyDocument)> {
         let key = self.score_key(&s);
         let mut d = TantivyDocument::default();
         d.add_u64(self.doc_type, DOC_SCORE);

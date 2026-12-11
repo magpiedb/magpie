@@ -49,6 +49,7 @@ use crate::wal::{Appended, Bad, Op, OpRef, Place, ReadBack, Record, Ref, Replaye
 use crate::{tokenizer, Error, Result, Score, Span};
 
 mod delete;
+pub(crate) mod upgrade;
 pub use delete::{DeleteReport, DeleteTraces, PurgeReport};
 
 /// Doc store compression. A writer uses it for the files it writes: a store that is opened with another value
@@ -1690,6 +1691,28 @@ pub mod testing {
         /// The next backup that this thread makes waits on the `Hold` after it copied this many files (once).
         pub static BACKUP_HOLD: std::cell::RefCell<Option<(usize, std::sync::Arc<Hold>)>> = const { std::cell::RefCell::new(None) };
     }
+    /// Every upgrade, finalize and undo of this process (store/upgrade.rs) stops the process (`abort`, no clean-up)
+    /// right after its step with this number (1: the first; the names: `UPGRADE_STEPS`). 0: never.
+    pub static UPGRADE_ABORT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// What `UPGRADE_HOOK` holds.
+    pub type UpgradeHook = std::rc::Rc<dyn Fn(&str)>;
+    thread_local! {
+        /// When Some, the upgrades, finalizes and undos that this thread makes write the name of each of their
+        /// steps here, in order.
+        pub static UPGRADE_STEPS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+        /// The step with this number (1: the first) of every such call of this thread is an error, and is not
+        /// done. 0: never.
+        pub static UPGRADE_FAIL_AT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// When Some, such a call of this thread writes here what it flushes to the drive itself (a file, a
+        /// folder), in order: the name of the thing, as publish names it.
+        pub static UPGRADE_FLUSHED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+        /// A rebuild of this thread changes spans on their way into the new generation, to show that its check
+        /// finds it: 1: the first span (one more character in its output). 2: every copy of the span `s1` of the
+        /// trace `t0000` in the same way (two equal copies stay equal: a sum by XOR does not see it). 0: nothing.
+        pub static UPGRADE_CHANGE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+        /// Called with the name of each step of such a call of this thread, before the step runs.
+        pub static UPGRADE_HOOK: std::cell::RefCell<Option<UpgradeHook>> = const { std::cell::RefCell::new(None) };
+    }
     /// The test switch of the generation layout (docs/DESIGN-UPGRADE.md B12, gate L) is there: only in a build with
     /// the test feature `test-gen-layout`, and in the unit tests of this crate.
     pub const GEN_LAYOUT_SWITCH: bool = cfg!(any(test, feature = "test-gen-layout"));
@@ -1755,7 +1778,7 @@ pub mod testing {
         Ok(to)
     }
     /// The mark that the decoy of a store folder is whole (written last).
-    const DECOY_MARK: &str = ".decoy";
+    pub(crate) const DECOY_MARK: &str = ".decoy";
     /// The files of the decoy: their paths under the store folder, and their bytes.
     fn decoy_files() -> std::io::Result<&'static std::collections::BTreeMap<String, Vec<u8>>> {
         static FILES: std::sync::OnceLock<std::collections::BTreeMap<String, Vec<u8>>> = std::sync::OnceLock::new();
@@ -1834,7 +1857,7 @@ pub mod testing {
                     }
                     // Files of the store folder itself: the record, the locks and marks (names with a dot), the
                     // files of the S3 writer, the file of an upgrade.
-                    None if sub.is_empty() && (name.starts_with('.') || [crate::door::RECORD, "s3-writer.lock", "s3-writer.json", crate::upgrade::STATE].contains(&name.as_str())) => {}
+                    None if sub.is_empty() && (name.starts_with('.') || [crate::door::RECORD, "s3-writer.lock", "s3-writer.json", "s3-writer.json.tmp", crate::upgrade::STATE].contains(&name.as_str())) => {}
                     None => changes.push(format!("{key}: a new file")),
                 }
             }
@@ -1845,6 +1868,10 @@ pub mod testing {
     /// The decoy of `root` must be as its source (U-test of gate L: `the_decoy_is_untouched`). Called when a writer
     /// of a store with a decoy closes. A change: counted, printed, and a panic (not during another panic).
     pub(crate) fn check_decoy(root: &std::path::Path) {
+        // The mark is gone: a finalize of an upgrade removed the old store of the store folder, as it must.
+        if root.exists() && !root.join(DECOY_MARK).exists() {
+            return;
+        }
         let changes = match decoy_changes(root) {
             Ok(c) if c.is_empty() => return,
             // The folder is gone (a test removed its store before the close): nothing to compare.
@@ -2003,6 +2030,9 @@ struct Writer {
     // ponytail: in memory only. After a restart with no `Options::retention`, the segment that crosses the cutoff of
     // an earlier `drop_before` call can be written again once. Keep the cutoff in the commit payload if that shows.
     retire_before: Arc<AtomicI64>,
+    /// Some: every commit of this store holds this write-log number, whatever its own records are numbered (the
+    /// build store of an upgrade, `Store::open_in`: it has no log, and its commits are the source's commit).
+    commit_as: Option<u64>,
     /// Number of the last write-log record applied, and of the last one committed.
     applied_seq: u64,
     committed_seq: u64,
@@ -3286,7 +3316,7 @@ impl Writer {
         record.add_text(self.fields.cm_undo, serde_json::to_string(&undo).map_err(std::io::Error::other)?);
         self.traces.add_document(record)?;
         let seq = self.applied_seq;
-        let payload = payload(seq, self.text_bytes, self.spans, self.next_piece);
+        let payload = payload(self.commit_as.unwrap_or(seq), self.text_bytes, self.spans, self.next_piece);
         testing::add_time(7, part);
         let committing = testing::Committing::new();
         self.no_thread(0)?;
@@ -4042,6 +4072,10 @@ struct Follow {
     /// Read the end of every new file in parallel before Tantivy opens it (`prefetch_tails`).
     prefetch: bool,
     what: String,
+    /// A store on a path: its store folder, and the generation that its record named at the open (None: the files
+    /// are in the store folder). A reload reads the record again: after an upgrade in place or its undo the store
+    /// is in another folder, and the commit number alone does not say so (docs/DESIGN-UPGRADE.md B4, U6).
+    home: Option<(PathBuf, Option<u64>)>,
 }
 
 pub(crate) fn read_wait() -> Duration {
@@ -4069,7 +4103,7 @@ impl Follow {
     }
 
     /// Opens both indexes at the newest commit that both hold. Waits up to `read_wait()` for one.
-    fn open(spans: Packed, traces: Packed, what: String, prefetch: bool) -> Result<Follow> {
+    fn open(spans: Packed, traces: Packed, what: String, prefetch: bool, home: Option<(PathBuf, Option<u64>)>) -> Result<Follow> {
         let dirs = [Pinned::new(spans), Pinned::new(traces)];
         let deadline = Instant::now() + read_wait();
         let mut indexes: Option<[Index; 2]> = None;
@@ -4102,7 +4136,7 @@ impl Follow {
                     match opened {
                         Ok(readers) => {
                             let snap = Arc::new(Mutex::new((readers[0].searcher(), readers[1].searcher())));
-                            return Ok(Follow { dirs, indexes: ix, readers, snap, at: Mutex::new((metas, files)), prefetch, what });
+                            return Ok(Follow { dirs, indexes: ix, readers, snap, at: Mutex::new((metas, files)), prefetch, what, home });
                         }
                         Err(e) => e, // a merge of the writer may have deleted a file of this commit already: again
                     }
@@ -4115,6 +4149,24 @@ impl Follow {
         }
     }
 
+    /// Is the store still in the folder that this reader opened? An upgrade in place, or its undo, moves the store
+    /// to another generation folder: the reader would go on answering from the old files with no word, and a
+    /// commit number of the new generation can equal one of the old. Loud: the caller opens the store again.
+    fn same_generation(&self) -> Result<()> {
+        let Some((root, opened)) = &self.home else { return Ok(()) };
+        let now = crate::door::generation_of(root)?;
+        if now != *opened {
+            let name = |g: &Option<u64>| g.map_or("the store folder itself".to_string(), crate::door::gen_name);
+            return Err(refuse(format!(
+                "{}: the store moved to another generation: open it again (this reader opened the files in {}, and the record now names {})",
+                self.what,
+                name(opened),
+                name(&now)
+            )));
+        }
+        Ok(())
+    }
+
     /// Files of `files` that `had` does not name.
     fn new_files<'a>(dirs: &'a [Pinned; 2], files: &'a [Vec<PathBuf>; 2], had: &[Vec<PathBuf>; 2]) -> Vec<(&'a Pinned, &'a PathBuf)> {
         (0..2).flat_map(|i| files[i].iter().filter(move |f| had[i].binary_search(f).is_err()).map(move |f| (&dirs[i], f))).collect()
@@ -4124,6 +4176,7 @@ impl Follow {
     /// fails and keeps the commit it has.
     fn reload(&self) -> Result<()> {
         let mut at = self.at.lock().unwrap(); // one reload at a time: the two folder watches, `refresh`
+        self.same_generation()?;
         let deadline = Instant::now() + read_wait();
         loop {
             let err = match Self::newest(&self.dirs, &self.what)? {
@@ -4416,8 +4469,9 @@ pub(crate) struct WriterLock {
     /// Only with the test switch of the generation layout (`testing::GEN_LAYOUT`): the store folder, whose old
     /// store (the decoy) is compared with its source when the store closes.
     decoy: Option<PathBuf>,
+    /// None: the caller of `Store::open_in` holds the lock of the store folder (`of_the_caller`).
     #[allow(dead_code)]
-    file: FileLock,
+    file: Option<FileLock>,
 }
 
 impl Drop for WriterLock {
@@ -4433,13 +4487,19 @@ impl Drop for WriterLock {
 }
 
 impl WriterLock {
+    /// For a store that is opened inside a call that holds the writer lock of its store folder already
+    /// (`Store::open_in`): the fence of the store, and no lock of its own.
+    fn of_the_caller() -> WriterLock {
+        WriterLock { fence: None, decoy: None, file: None }
+    }
+
     pub(crate) fn acquire(dir: &Path) -> Result<WriterLock> {
         fs::create_dir_all(dir)?;
         // A leading dot: Tantivy never lists or deletes such a file. It holds nothing. Opened to read and write:
         // a lock on a file that is open only to append is not given on every system.
         let file = fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dir.join(WRITER_LOCK))?;
         match file.try_lock() {
-            Ok(()) => Ok(WriterLock { fence: None, decoy: None, file: FileLock::held(file) }),
+            Ok(()) => Ok(WriterLock { fence: None, decoy: None, file: Some(FileLock::held(file)) }),
             Err(fs::TryLockError::WouldBlock) => Err(refuse(format!("{}: another writer has this store open (one store = one writer process)", dir.display()))),
             Err(fs::TryLockError::Error(e)) => Err(e.into()),
         }
@@ -4661,6 +4721,32 @@ impl Store {
         if testing::gen_layout() == 1 && path != root {
             lock.decoy = Some(testing::decoy(&root)?);
         }
+        Store::open_live(root, path, lock, mask, opts, apply_log, None)
+    }
+
+    /// The ONE other way to a writer store, for the upgrade in place (upgrade.rs, docs/DESIGN-UPGRADE.md B4): a
+    /// store whose live files are in `live`, a generation folder of the store folder `root` that the record does
+    /// NOT name yet. The caller holds the writer lock of `root` for as long as the store lives (a second
+    /// `WriterLock::acquire` in one process is refused, and a lock file or a record in a generation folder would
+    /// make it a store folder: U10). No look at the record, no leftover rule, no record written. The rest of the
+    /// door is asked on `live` (both payloads, the names in `wal/`), then the damaged mark and the spool, as in
+    /// every open. `commit_as`: every commit of this store holds this write-log number (the build store of a
+    /// rebuild: the commit number of its source). None: the numbers of its own log (the open that applies a tail).
+    pub(crate) fn open_in(root: &Path, live: &Path, opts: Options, commit_as: Option<u64>) -> Result<Store> {
+        crate::json::check_build()?;
+        if opts.read_only {
+            return Err(refuse("open_in is for a writer".into()));
+        }
+        let mask = opts.mask.as_ref().map(Mask::new).transpose()?;
+        crate::door::look_live(live)?;
+        crate::wal::refuse_damaged(live)?;
+        crate::wal::empty_spool(live)?;
+        Store::open_live(root.to_path_buf(), live.to_path_buf(), WriterLock::of_the_caller(), mask, opts, true, commit_as)
+    }
+
+    /// The open of a writer after the door: `root` is the store folder, `path` the folder of its live files, and
+    /// `lock` the writer lock of `root` (or the word that the caller holds it).
+    fn open_live(root: PathBuf, path: PathBuf, mut lock: WriterLock, mask: Option<Mask>, opts: Options, apply_log: bool, commit_as: Option<u64>) -> Result<Store> {
         let tpath = path.join(TRACES_DIR);
         let cut = opts.pieces;
         // The hasher of the pieces of this open (D92: its keys are in memory only): the writes and the replay of the log.
@@ -4692,7 +4778,8 @@ impl Store {
         // writers open, as it was.
         remove_unfinished(&tindex, &tpath, false)?;
         remove_unfinished(&index, &path, false)?;
-        let (span_seq, trace_seq) = (span_seq.unwrap_or(0), trace_seq.unwrap_or(0));
+        // A new store starts at 0, or at the number that its commits hold (`commit_as`).
+        let (span_seq, trace_seq) = (span_seq.unwrap_or(commit_as.unwrap_or(0)), trace_seq.unwrap_or(commit_as.unwrap_or(0)));
         // The traces index commits first, so it is never behind.
         if trace_seq < span_seq {
             return Err(refuse(format!("{}: the traces index is behind the spans (commit {trace_seq} < {span_seq})", root.display())));
@@ -4800,6 +4887,7 @@ impl Store {
                 span_rule: CappedMerges::new(Cap::Docs(0), segment_times(index.clone(), f::STARTED_AT), committed_of(index.clone()), retire_before.clone()).with_room(crate::merge::segment_bytes(path.clone(), 21), merge_room(&space, &shared, 0)),
                 trace_rule,
                 retire_before,
+                commit_as,
                 applied_seq: span_seq,
                 committed_seq: span_seq,
                 last_opstamp: 0,
@@ -5034,7 +5122,9 @@ impl Store {
         // Every read of the two folders goes through the folder of the packed `.idx` and `.pos` files (packed.rs),
         // also on S3: the bucket holds the files as the writer made them.
         let packed = PackedCache::new(crate::packed::CACHE_BYTES);
-        let follow = Arc::new(Follow::open(Packed::new(spans, &packed), Packed::new(traces, &packed), what, path.is_none())?);
+        // The generation of a store on a path: the folder of its live files says it.
+        let home = path.as_ref().map(|(root, live)| (root.clone(), (live != root).then(|| crate::upgrade::generation(root, live))));
+        let follow = Arc::new(Follow::open(Packed::new(spans, &packed), Packed::new(traces, &packed), what, path.is_none(), home)?);
         // No path: folders given by the caller (S3, a folder of a test), whose reads may allocate: a `.fast` file is
         // not packed, so its reads are the folder's own (D302, the review of `cef2d4c`, M1).
         let owned_reads = path.is_none();
@@ -5190,6 +5280,17 @@ impl Store {
         crate::backup::backup_keeping(path, to, self.front.as_ref().map(|f| f.space.min()))
     }
 
+    /// The old copy that an upgrade in place kept (docs/DESIGN-UPGRADE.md B10): its bytes, and when the upgrade
+    /// was published (ms, Unix time; None: not known). None: the store has no old copy. The copy holds the store
+    /// as it was before the upgrade, also text that was deleted since: `upgrade::finalize` (or a purge) removes it.
+    #[doc(hidden)]
+    pub fn old_copy(&self) -> Result<Option<(u64, Option<i64>)>> {
+        match &self.path {
+            Some((root, live)) => upgrade::old_copy(root, live),
+            None => Ok(None),
+        }
+    }
+
     /// Can the store take writes? It reads memory and the free space of the volume (one `statvfs`, at most every
     /// 50 ms): cheap enough for a health check. `Health::Failed` stays until the store is closed and opened again.
     pub fn health(&self) -> Health {
@@ -5271,6 +5372,45 @@ impl Store {
         if let Some((m, tally)) = masked {
             m.count(&tally);
         }
+        Ok(n)
+    }
+
+    /// The THIRD way into the index, after `add` and `write_scores` (D77; docs/DESIGN-UPGRADE.md B6, B11): spans
+    /// that come OUT OF A STORE, for the rebuild of an upgrade in place. `pub(crate)`, and only `store/upgrade.rs`
+    /// calls it. Their text was masked when the source took them, their cost was settled then, and the build that
+    /// wrote them accepted them: so no mask, no price table, no `normalize`, no depth rule and no `Span::rules`
+    /// here. A span is carried as it is, also one that the rules of this build would refuse. Never a replace: every
+    /// stored copy of the source is a copy of the new store.
+    pub(crate) fn replay(&self, spans: Vec<Span>) -> Result<usize> {
+        if self.front.is_none() {
+            return Err(Error::ReadOnly);
+        }
+        let n = spans.len();
+        if n == 0 {
+            return Ok(0);
+        }
+        let mut record = self.record(&OpRef::Spans { replace: false, spans: &spans })?;
+        let places = record.as_mut().map(|r| std::mem::take(&mut r.spans)).unwrap_or_default();
+        let (bytes, op) = prepare_spans_how(&self.fields, spans, false, self.hasher.as_deref(), places, self.keep, false)?;
+        self.room(bytes.max(record.as_ref().map_or(0, |r| r.bytes.len())))?;
+        self.submit(bytes, record, op)?;
+        Ok(n)
+    }
+
+    /// `replay` for scores: no `Score::normalized`, no mask.
+    pub(crate) fn replay_scores(&self, scores: Vec<Score>) -> Result<usize> {
+        if self.front.is_none() {
+            return Err(Error::ReadOnly);
+        }
+        let n = scores.len();
+        if n == 0 {
+            return Ok(0);
+        }
+        let record = self.record(&OpRef::Scores(&scores))?;
+        let bytes = scores.iter().map(score_bytes).sum::<usize>().max(record.as_ref().map_or(0, |r| r.bytes.len()));
+        let docs = scores.into_iter().map(|s| self.fields.score_doc_as_it_is(s)).collect::<Result<Vec<_>>>()?;
+        self.room(bytes)?;
+        self.submit(bytes, record, Prepared::Scores(docs, bytes))?;
         Ok(n)
     }
 
@@ -5498,6 +5638,11 @@ impl Drop for Store {
 /// with `Options::pieces`): each long text is cut into pieces here, on the caller's thread, with the identity of each
 /// piece; the writer thread plans it. `places`: of the spans in their log record. `keep`: `testing::READ_BACK`.
 fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, hasher: Option<&crate::cut::PieceHasher>, places: Vec<Place>, keep: bool) -> Result<(usize, Prepared)> {
+    prepare_spans_how(fields, spans, replace, hasher, places, keep, true)
+}
+
+/// `rules` false: no question to `Span::rules` (`Store::replay` only: a span out of a store is carried as it is).
+fn prepare_spans_how(fields: &Fields, spans: Vec<Span>, replace: bool, hasher: Option<&crate::cut::PieceHasher>, places: Vec<Place>, keep: bool, rules: bool) -> Result<(usize, Prepared)> {
     let mut bytes = 0;
     let mut cutter = hasher.map(|h| (Cutter::new(crate::cut::TARGET), h));
     let items = spans
@@ -5518,7 +5663,8 @@ fn prepare_spans(fields: &Fields, spans: Vec<Span>, replace: bool, hasher: Optio
                 let (doc, at_least) = crate::hand::lay_out(fields, doc, &texts, &layout)?;
                 return Ok(Item { trace_id, fact, text, doc, cuts: [None, None], kept, at_least });
             }
-            let (doc, cuts) = fields.to_doc(s, cutter.as_mut().map(|(c, h)| (c, *h)))?;
+            let cut = cutter.as_mut().map(|(c, h)| (c, *h));
+            let (doc, cuts) = if rules { fields.to_doc(s, cut)? } else { fields.to_doc_as_it_is(s, cut)? };
             Ok(Item { trace_id, fact, text, doc, cuts, kept, at_least: 0 })
         })
         .collect::<Result<Vec<_>>>()?;

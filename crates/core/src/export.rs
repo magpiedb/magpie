@@ -21,7 +21,7 @@ use crate::rollup::HOUR_MS;
 use crate::store::testing;
 use crate::span::{dollars, f, Fields, DOC_SCORE};
 use crate::trace::{copy_cmp, SpanFact};
-use crate::{Filter, Result, Sort, Span, Store};
+use crate::{Filter, Result, Score, Sort, Span, Store};
 
 /// The `Pos::list` of the light list: its cursors are refused by the other lists.
 const LIST_TRACE_SPANS: &str = "trace spans";
@@ -394,7 +394,24 @@ pub struct Export {
     owner_ends: Vec<(tantivy::index::SegmentId, Option<i64>)>,
 }
 
+/// One row of an export as a value (`Export::entries`).
+pub(crate) enum Entry {
+    Span(Box<Span>),
+    Score(Box<Score>),
+}
+
 impl Export {
+    /// The spans that `q` finds in the span index of `s`, by start: for a reader that has no `Store` (the source
+    /// of an upgrade in place, `store/upgrade.rs`).
+    pub(crate) fn spans_of(s: &Searcher, q: &dyn Query, fields: Fields) -> Result<Export> {
+        Export::new(s, q, fields, Kind::Spans, crate::owners::counts())
+    }
+
+    /// The scores that `q` finds in the traces index of `s`.
+    pub(crate) fn scores_of(s: &Searcher, q: &dyn Query, fields: Fields) -> Result<Export> {
+        Export::new(s, q, fields, Kind::Scores, crate::owners::counts())
+    }
+
     fn new(s: &Searcher, q: &dyn Query, fields: Fields, kind: Kind, counts: crate::owners::Counts) -> Result<Export> {
         let weight = q.weight(EnableScoring::disabled_from_searcher(s))?;
         let (mut owners, mut owner_ends) = (Vec::new(), Vec::new());
@@ -479,7 +496,12 @@ impl Export {
     }
 
     /// The stored document of a row as one JSON line (no `\n` at its end).
-    fn line(&mut self, (_, slot, doc): (i64, usize, DocId)) -> Result<String> {
+    fn line(&mut self, row: (i64, usize, DocId)) -> Result<String> {
+        Ok(self.entry(row)?.1)
+    }
+
+    /// The stored document of a row as the value that `write` or `write_scores` takes, and its line.
+    fn entry(&mut self, (_, slot, doc): (i64, usize, DocId)) -> Result<(Entry, String)> {
         let o = self.open[slot].as_ref().expect("a row keeps its segment open");
         let d: TantivyDocument = o.store.get(doc)?;
         match self.kind {
@@ -487,9 +509,14 @@ impl Export {
                 let d = self.texts.whole(&o.seg, doc, d)?;
                 let span = exact_span(&self.fields, &d)?;
                 drop(d); // one copy of a big span less while its JSON is made
-                span_line(&span)
+                let line = span_line(&span)?;
+                Ok((Entry::Span(Box::new(span)), line))
             }
-            Kind::Scores => Ok(one_line(serde_json::to_string(&self.fields.score_from_doc(&d)).map_err(std::io::Error::other)?)),
+            Kind::Scores => {
+                let score = self.fields.score_from_doc(&d);
+                let line = score_line(&score)?;
+                Ok((Entry::Score(Box::new(score)), line))
+            }
         }
     }
 
@@ -506,6 +533,23 @@ impl Export {
     }
 
     fn chunk(&mut self) -> Result<Option<String>> {
+        let Some(lines) = self.chunk_of(|e, row| e.line(row).map(|l| (l.len(), l)))? else { return Ok(None) };
+        let mut out = String::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
+        for line in lines {
+            out.push_str(&line);
+            out.push('\n');
+        }
+        Ok(Some(out))
+    }
+
+    /// The rows of the next chunk as values with their lines, in the order of the export: for the rebuild of an
+    /// upgrade in place (`store/upgrade.rs`), which writes the values and sums the lines. None: the end.
+    pub(crate) fn entries(&mut self) -> Result<Option<Vec<(Entry, String)>>> {
+        self.chunk_of(|e, row| e.entry(row).map(|x| (x.1.len(), x)))
+    }
+
+    /// The rows of one chunk, each read with `read` (which says how many bytes its row holds).
+    fn chunk_of<T>(&mut self, mut read: impl FnMut(&mut Export, (i64, usize, DocId)) -> Result<(usize, T)>) -> Result<Option<Vec<T>>> {
         let mut rows: Vec<(i64, usize, DocId)> = self.pending.drain(..self.batch.min(self.pending.len())).collect();
         while rows.len() < self.batch {
             match self.next_row()? {
@@ -520,24 +564,23 @@ impl Export {
         // lines hold `CHUNK_BYTES`: the chunk is then the rows from the first up to the first one not read.
         let mut by_place: Vec<usize> = (0..rows.len()).collect();
         by_place.sort_unstable_by_key(|&i| (rows[i].1, rows[i].2));
-        let mut lines: Vec<Option<String>> = vec![None; rows.len()];
-        let (mut held, mut read) = (0, 0);
+        let mut lines: Vec<Option<T>> = (0..rows.len()).map(|_| None).collect();
+        let (mut held, mut done) = (0, 0);
         for i in by_place {
             if held >= CHUNK_BYTES {
                 break;
             }
-            let line = self.line(rows[i])?;
-            (held, read) = (held + line.len(), read + 1);
+            let (bytes, line) = read(self, rows[i])?;
+            (held, done) = (held + bytes, done + 1);
             lines[i] = Some(line);
         }
         if lines[0].is_none() {
-            lines[0] = Some(self.line(rows[0])?); // every chunk has at least one line
+            lines[0] = Some(read(self, rows[0])?.1); // every chunk has at least one line
         }
         let n = lines.iter().take_while(|l| l.is_some()).count();
-        let mut out = String::with_capacity(lines[..n].iter().flatten().map(|l| l.len() + 1).sum());
+        let mut out = Vec::with_capacity(n);
         for (line, &(_, slot, _)) in lines.drain(..n).flatten().zip(&rows) {
-            out.push_str(&line);
-            out.push('\n');
+            out.push(line);
             let o = self.open[slot].as_mut().expect("a row keeps its segment open");
             o.out -= 1;
             if o.out == 0 && o.rows.is_empty() {
@@ -548,12 +591,12 @@ impl Export {
         // work done twice. So the next chunk tries half the rows that fitted. When all rows fitted in a quarter of
         // the limit, it tries twice as many: with spans of one size the chunks settle between a quarter and a
         // half of `CHUNK_BYTES`, and nothing is read twice.
-        let all = read == rows.len();
+        let all = done == rows.len();
         for r in rows.drain(n..).rev() {
             self.pending.push_front(r);
         }
         self.batch = match all {
-            false => (read / 2).max(1),
+            false => (done / 2).max(1),
             true if held < CHUNK_BYTES / 4 => (self.batch * 2).min(CHUNK_ROWS),
             true => self.batch,
         };
@@ -629,6 +672,11 @@ pub(crate) fn least_copy(fs: &Fields, docs: &[TantivyDocument]) -> Result<usize>
     let keys = docs.iter().map(key).collect::<Result<Vec<_>>>()?;
     let order = |a: &(SpanFact, String), b: &(SpanFact, String)| copy_cmp(&a.0, &b.0).then_with(|| a.1.cmp(&b.1));
     Ok((0..keys.len()).min_by(|a, b| order(&keys[*a], &keys[*b])).expect("not empty"))
+}
+
+/// The line of `export_scores` for a score (no `\n` at its end).
+pub(crate) fn score_line(score: &Score) -> Result<String> {
+    Ok(one_line(serde_json::to_string(score).map_err(std::io::Error::other)?))
 }
 
 fn one_line(line: String) -> String {

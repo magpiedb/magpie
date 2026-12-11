@@ -4094,6 +4094,43 @@ fn tear_log(dir: &Path, r: &mut Rng) -> bool {
 }
 
 /// `st` must equal one of `states` (checked from the last). For copies that may hold any prefix of the writes.
+/// The rebuilds of a whole store by `upgrade::rebuild_same` (the upgrade in place, docs/DESIGN-UPGRADE.md gate R)
+/// that the cases made, each followed by every check of the model: 0 of a closed store; 1 of those, with an undo
+/// and a second rebuild; 2 of a crash copy (a tail in the write log, sometimes a store between its two commits);
+/// then all of them again by the kind of the case: 3 with cut texts (pieces), 4 with traces that grow, 5 with the
+/// keys that `serde_json` reads in its own way, 6 with a small trace cache (0 or 3 spans).
+static WHOLE_REBUILDS: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
+const WHOLE_REBUILD_NAMES: [&str; 7] = ["of a closed store", "with an undo and a second rebuild", "of a crash copy", "in a case with cut texts", "in a case with traces that grow", "in a case with the reserved JSON keys", "in a store with a small trace cache"];
+/// The model tests that have a floor for the rebuilds of a whole store ask for this many of their kind.
+const WHOLE_REBUILD_FLOOR: usize = 12;
+thread_local! {
+    /// The kinds of the case that this thread runs (`WHOLE_REBUILDS` 3 to 6).
+    static CASE_KINDS: std::cell::Cell<[bool; 4]> = const { std::cell::Cell::new([false; 4]) };
+}
+
+fn count_whole_rebuild(kind: usize) {
+    WHOLE_REBUILDS[kind].fetch_add(1, Ordering::Relaxed);
+    for (i, on) in CASE_KINDS.get().into_iter().enumerate() {
+        WHOLE_REBUILDS[3 + i].fetch_add(on as usize, Ordering::Relaxed);
+    }
+}
+
+fn print_whole_rebuilds(test: &str) -> [usize; 7] {
+    let n = WHOLE_REBUILDS.each_ref().map(|n| n.load(Ordering::Relaxed));
+    for (name, n) in WHOLE_REBUILD_NAMES.iter().zip(n) {
+        eprintln!("{test}, rebuilds of a whole store {name}: {n}");
+    }
+    n
+}
+
+/// The rebuild of the whole store in `dir` (closed), as an upgrade in place makes it. An old copy of an earlier
+/// rebuild goes first (in a run in the generation layout with a decoy: the decoy, which is an old copy).
+fn whole_rebuild(ctx: &str, dir: &Path, opts: &Options) {
+    upgrade::finalize(dir).unwrap_or_else(|e| panic!("{ctx}: the finalize before a rebuild of the whole store failed: {e}"));
+    let report = upgrade::rebuild_same(dir, opts).unwrap_or_else(|e| panic!("{ctx}: THE REBUILD OF THE WHOLE STORE FAILED: {e}"));
+    assert!(report.generation >= 2 && report.old_copy_bytes > 0, "{ctx}: {report:?}");
+}
+
 fn verify_prefix(ctx: &str, st: &Store, states: &[State], tids: &[String]) -> usize {
     for (i, m) in states.iter().enumerate().rev() {
         if check_state(st, m, tids, &[]).is_ok() {
@@ -4177,9 +4214,10 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
         for _ in 0..1 + g.r.below(4) {
             apply_random_op(g, &c, None, &mut m);
         }
-        let copy2 = TempDir::new("crash2");
+        let (copy2, copy3) = (TempDir::new("crash2"), TempDir::new("crash3"));
         if opts.durability != Durability::None {
             crash_copy(&copy.0, &copy2.0);
+            copy_dir(&copy2.0, &copy3.0);
         }
         c.commit().unwrap();
         verify(&format!("{ctx} copy, more writes, committed"), &c, &m, &tids, &[]);
@@ -4190,6 +4228,13 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
                 verify(&format!("{ctx} copy of the copy, open {i}"), &c2, &m, &tids, &[]);
                 c2.close().unwrap();
             }
+            // The upgrade in place (gate R): the rebuild of the folder of a crash, with its tail in the write log,
+            // gives the store that its open gives.
+            whole_rebuild(&format!("{ctx} copy of the copy"), &copy3.0, &manual);
+            count_whole_rebuild(2);
+            let c3 = Store::open(&copy3.0, manual.clone()).unwrap();
+            verify(&format!("{ctx} copy of the copy, after a rebuild of the whole store"), &c3, &m, &tids, &[]);
+            c3.close().unwrap();
         }
     }
     // A torn last record: opens, equals a prefix, and stays correct after more writes and a reopen.
@@ -4342,6 +4387,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         false => opts_for(seed),
     };
     PIECES_CHECK.set(cfg.cut || opts.pieces);
+    CASE_KINDS.set([cfg.cut, cfg.big_traces, cfg.json, opts.trace_cache_spans <= 3]);
     let ctx = |c: usize, what: &str| format!("seed {seed} cfg {cfg:?} opts {opts:?} big traces from {} spans, commit {c} {what}", big_from(seed));
     let dir = TempDir::new(&format!("{seed}"));
     let mut g = Gen::new(seed, cfg, n_traces);
@@ -4462,6 +4508,30 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 }
                 verify(&ctx(c, "reopened"), &st, &m.vis, &g.tids, &qs);
                 same_documents(c, "reopened", &st, &control);
+            }
+            // The upgrade in place (gate R, docs/DESIGN-UPGRADE.md B12): the whole store is rebuilt into a new
+            // generation folder, and every check of the model holds after it. One time in two with an undo first
+            // (the store is the source again, with every answer) and a second rebuild. Not in a case with a control
+            // store (`Cfg::rebuild`): its documents are compared one by one, and a rebuilt store has new trace
+            // numbers. (The numbers 2 and 3 did nothing before: the cases take the same random numbers as before.)
+            n @ (2 | 3) if control.is_none() => {
+                log!("REBUILD of the whole store");
+                st.close().unwrap();
+                whole_rebuild(&ctx(c, "rebuild"), &dir.0, &reopen);
+                if n == 3 {
+                    let ro = Store::open(&dir.0, Options { read_only: true, ..opts.clone() }).unwrap();
+                    verify(&ctx(c, "rebuilt (read-only, before the undo)"), &ro, &m.vis, &g.tids, &[]);
+                    drop(ro);
+                    let report = upgrade::undo(&dir.0, false).unwrap_or_else(|e| panic!("{}: {e}", ctx(c, "the undo of a rebuild failed")));
+                    assert_eq!(report.writes_lost, 0, "{}", ctx(c, "undo"));
+                    let back = Store::open(&dir.0, reopen.clone()).unwrap();
+                    verify(&ctx(c, "after the undo of a rebuild"), &back, &m.vis, &g.tids, &qs);
+                    back.close().unwrap();
+                    whole_rebuild(&ctx(c, "rebuild after an undo"), &dir.0, &reopen);
+                }
+                count_whole_rebuild((n - 2) as usize);
+                st = Store::open(&dir.0, Options { pieces: cfg.cut || reopen.pieces, ..reopen.clone() }).unwrap();
+                verify(&ctx(c, "after a rebuild of the whole store"), &st, &m.vis, &g.tids, &qs);
             }
             1 => {
                 // A second writer is refused; a read-only store sees the same data and refuses every write.
@@ -5181,6 +5251,9 @@ fn model_small() {
     let sunk = SINK_COUNTS.each_ref().map(|n| n.load(Ordering::Relaxed));
     eprintln!("the log sink (ANU-122): {} crash copies opened with the log of the sink, {} records given to sinks, {} records of a crash copy compared with the sink's bytes, {} restores after a normal open with a sink that lacked the records of the local log, {} keep calls of sinks with a rate limit (ready_at, H7)", sunk[0], sunk[1], sunk[2], sunk[3], sunk[4]);
     assert!(std::env::var_os("MODEL_SEED").is_some() || (sunk[0] >= SINK_FLOOR && sunk[2] >= SINK_FLOOR && sunk[3] >= SINK_FLOOR && sunk[4] >= SINK_FLOOR), "too few crash checks with the log sink: {sunk:?}");
+    let whole = print_whole_rebuilds("model_small");
+    // This test alone (2026-12-11): see the lines it prints.
+    assert!(std::env::var_os("MODEL_SEED").is_some() || [0, 1, 2, 6].iter().all(|i| whole[*i] >= WHOLE_REBUILD_FLOOR), "too few rebuilds of a whole store, of a kind: {whole:?}");
     eprintln!("model_small done; contains and prefix queries made by the model runs of this process so far: {}", inside_made());
 }
 
@@ -5216,6 +5289,8 @@ fn model_big_traces() {
     let cached: Vec<u64> = seeds(4000..4060).into_iter().filter(|s| std::env::var_os("MODEL_SEED").is_some() || (s / 2 % 4 >= 2 && s % 5 != 2 && big_from(*s) < 256)).collect();
     par(cached, |seed| run_case(seed, Cfg { big_numbers: seed % 4 == 3, drop_pct: 2, delete_pct: 2, big_traces: true, cut: false, json: false, rebuild: false, refuse_pct: 0 }, 1 + seed as usize % 3, 20, 8));
     let n = print_moves("model_big_traces");
+    let whole = print_whole_rebuilds("model_big_traces");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || whole[4] >= WHOLE_REBUILD_FLOOR, "too few rebuilds of a whole store with traces that grow: {whole:?}");
     let largest = LARGEST_TRACE.load(Ordering::Relaxed);
     // This test alone (2026-11-30): see the line it prints.
     assert!(std::env::var_os("MODEL_SEED").is_some() || (n.iter().all(|n| *n >= 12) && largest >= 30), "the generator makes too few moves of a kept summary, or its traces are too small: {n:?}, largest trace {largest}");
@@ -5238,6 +5313,8 @@ fn model_cut() {
     }
     print_drops("model_cut");
     print_deletes("model_cut");
+    let whole = print_whole_rebuilds("model_cut");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || whole[3] >= WHOLE_REBUILD_FLOOR, "too few rebuilds of a whole store with cut texts: {whole:?}");
     let scans = print_scans("model_cut");
     let fast = print_fast("model_cut");
     let starts = STARTS.load(Ordering::Relaxed);
@@ -5349,6 +5426,8 @@ fn model_json() {
         run_case(seed, cfg, 2 + seed as usize % 4, 8, 15)
     });
     let n = [0, 1, 2].map(|i| JSON_MADE[i].load(Ordering::Relaxed));
+    let whole = print_whole_rebuilds("model_json");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || whole[5] >= WHOLE_REBUILD_FLOOR, "too few rebuilds of a whole store with the reserved JSON keys: {whole:?}");
     eprintln!("model_json: spans with a reserved key in their attributes: {}, in their events: {}; crash checks (a replay of the log): {}", n[0], n[1], n[2]);
     // This test alone (2026-12-02): see the line it prints.
     assert!(std::env::var_os("MODEL_SEED").is_some() || (n[0] >= 200 && n[1] >= 200 && n[2] >= 6), "the generator makes too few spans with a reserved key, or too few crash checks: {n:?}");
