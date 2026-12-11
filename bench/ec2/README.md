@@ -71,12 +71,21 @@ bench/ec2/aws.sh fetch && bench/ec2/aws.sh down     # ALWAYS down, also after a 
 - Profiles of a load (`scale-perf.sh`, ANU-89): `aws.sh start perf-<x> 'bash /mnt/nvme/tools/bench/ec2/scale-perf.sh <x>
   /mnt/nvme/out/ab-load-<name>-<sha12>.log 20000000 290000000'` next to the `load` unit. At each span count: 60 s of
   `perf record -F 499` (leaf functions by thread) and 60 s with DWARF call graphs (`-F 49`), and a `top -H`; the
-  reports are made after the load has ended. The minutes of `perf record` are not quiet: read the commit times of
+  reports of a point are made right after its records, at the lowest priority, and `PACK='<command>'` runs after
+  them (the reports reach the bucket during the load). The minutes of `perf record` are not quiet: read the commit times of
   those commits apart. `commit_parts` in the result of `magpie-scale run` says where each commit spent its time
   (`testing::COMMIT_TIMES`). It finds the load by its process name (`pgrep -n '^magpie-scale-'`): by the command line it
   found `/usr/bin/time -v` and every profile of F125 held 0 samples. Test: `bash bench/ec2/test-scale-perf.sh` (a fake
   `perf`, no AWS). Count the samples of the first profile while the machine runs
   (`results/anu89-aws-2026-12-11/perf_samples.py`).
+- A long load that needs no laptop (`scale-1b.sh`, ANU-89: the 1 B run with the fix): `aws.sh start l1b 'B=<bucket>
+  RUN=<run> SHUTDOWN=1 bash /mnt/nvme/tools/bench/ec2/scale-1b.sh <sha12> 1b-1k 1000000000 30000000 300000000
+  900000000'`. One step of `scale-run.sh plan` (STEPS), the profiles of `scale-perf.sh` at the span counts with a pack
+  of out/ into the bucket after each point, a guard that kills a load with no progress line for 45 min, and at the
+  end a pack (3 tries); with `SHUTDOWN=1` and a pack that worked, the machine shuts down (terminate). A login of
+  `aws login` ends after some hours: then `aws.sh fetch` gets the last copy from the bucket, and `down` waits for a new
+  login. Try it first with a small load (`... SHUTDOWN=0 ... scale-1b.sh <sha12> t20m 20000000 2000000 8000000`) and
+  read the copy in the bucket: the reports, `commit_parts`, no account id.
 
 ## The fair race on EC2 (`fair.sh`, 2026-12-05)
 
