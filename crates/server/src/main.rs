@@ -52,7 +52,7 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
   [--retention 30d]              keep spans this long (s, m, h or d), in every store; default: keep everything
   [--tenant-settings <json file>] with --tenants-dir: a retention per tenant, over --retention:
                                  {\"tenants\": {\"acme\": {\"retention\": \"7d\"}, \"globex\": {\"retention\": \"forever\"}}}
-                                 Read again when the file changes; a bad file stops the start, and at a later
+                                 At least 1h. Read again when the file changes; a bad file stops the start, and at a later
                                  read it is logged and the settings before stay (README: Retention)
   [--prices <json file>]         a price table over the one in the box: the cost of a span that comes with tokens
                                  and no cost is computed when the span is written (README: Cost). Read again when

@@ -1,4 +1,4 @@
-//! Settings per tenant (ANU-121, RT-NEW-1 to RT-NEW-6): the file of `--tenant-settings`. Today it holds one
+//! Settings per tenant (ANU-121, D442 to D448): the file of `--tenant-settings`. Today it holds one
 //! thing, the retention of a tenant, over the server's `--retention`:
 //!
 //! ```json
@@ -13,8 +13,9 @@
 //!   cannot be read or is wrong stops the start; at a reload it is logged once and the settings from before stay in
 //!   use. A file that is half written is not JSON and never replaces good settings; write the new file next to the
 //!   old one and rename it all the same.
-//! - Strict on purpose: an unknown key, a tenant twice, a name that is no tenant id and a wrong time span are each
-//!   an error of the whole file. A typing error must not turn "keep 1 year" into the server's 30 days.
+//! - Strict on purpose: an unknown key, a tenant twice, a name that is no tenant id, a wrong time span and a time
+//!   span under 1h (`SHORTEST`, D448) are each an error of the whole file. A typing error must not turn "keep 1 year"
+//!   into the server's 30 days, nor "7d" into "7s".
 
 use std::collections::HashMap;
 use std::fmt;
@@ -27,6 +28,11 @@ use serde::{Deserialize, Deserializer};
 
 /// The word for "keep everything" in the file.
 pub const FOREVER: &str = "forever";
+
+/// The shortest retention the file takes (D448). The file is edited live and a change holds within 2 s, so a
+/// typing error such as `7s` for `7d` must not delete a tenant's data. A drop works on whole hours, so a shorter
+/// value gives nothing real.
+pub const SHORTEST: Duration = Duration::from_secs(3_600);
 
 /// How long one tenant keeps its spans, as the file says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +84,13 @@ impl<'de> Deserialize<'de> for TenantMap {
                     let keep = match entry.retention.as_deref() {
                         None => continue,
                         Some(FOREVER) => Keep::Forever,
-                        Some(text) => Keep::For(crate::duration(text).map_err(|_| de::Error::custom(format!("tenant {id:?}: \"retention\" {text:?} is not a time span: a whole number above 0 and s, m, h or d (30d, 12h), or \"{FOREVER}\"")))?),
+                        Some(text) => {
+                            let span = crate::duration(text).map_err(|_| de::Error::custom(format!("tenant {id:?}: \"retention\" {text:?} is not a time span: a whole number above 0 and s, m, h or d (30d, 12h), or \"{FOREVER}\"")))?;
+                            if span < SHORTEST {
+                                return Err(de::Error::custom(format!("tenant {id:?}: \"retention\" {text:?} is shorter than 1h, the shortest retention of this file (a typing error such as 7s for 7d would delete the tenant's data in seconds)")));
+                            }
+                            Keep::For(span)
+                        }
                     };
                     out.insert(id, keep);
                 }
@@ -198,12 +210,16 @@ mod tests {
         let t = parse(br#"{"tenants": {"acme": {"retention": "7d"}, "globex": {"retention": "forever"}, "plain": {}}}"#).unwrap();
         assert_eq!(t, Table::from([("acme".to_string(), Keep::For(7 * DAY)), ("globex".to_string(), Keep::Forever)]));
         assert_eq!(parse(br#"{"tenants": {}}"#).unwrap(), Table::new());
+        assert_eq!(parse(br#"{"tenants": {"a": {"retention": "1h"}, "b": {"retention": "60m"}, "c": {"retention": "3600s"}}}"#).unwrap().values().collect::<Vec<_>>(), [&Keep::For(SHORTEST); 3]);
         for (bad, says) in [
             (r#"{"tenants": {"Acme": {"retention": "7d"}}}"#, "tenant id \"Acme\""),
             (r#"{"tenants": {"": {"retention": "7d"}}}"#, "tenant id"),
             (r#"{"tenants": {"a/b": {}}}"#, "tenant id"),
             (r#"{"tenants": {"acme": {"retention": "7"}}}"#, "tenant \"acme\": \"retention\" \"7\" is not a time span"),
             (r#"{"tenants": {"acme": {"retention": "0d"}}}"#, "is not a time span"),
+            (r#"{"tenants": {"acme": {"retention": "7s"}}}"#, "tenant \"acme\": \"retention\" \"7s\" is shorter than 1h"),
+            (r#"{"tenants": {"acme": {"retention": "59m"}}}"#, "is shorter than 1h"),
+            (r#"{"tenants": {"acme": {"retention": "3599s"}}}"#, "is shorter than 1h"),
             (r#"{"tenants": {"acme": {"retention": "Forever"}}}"#, "is not a time span"),
             (r#"{"tenants": {"acme": {"retention": ""}}}"#, "is not a time span"),
             (r#"{"tenants": {"acme": {"retention": 7}}}"#, "tenant \"acme\": invalid type"),

@@ -70,14 +70,14 @@ Here `acme` keeps 7 days, `globex` keeps everything, and every other tenant keep
 
 | rule | value |
 |---|---|
-| `"retention"` | A time span as `--retention` takes it (`7d`, `12h`), or `"forever"`: keep everything. |
+| `"retention"` | A time span as `--retention` takes it (`7d`, `12h`), at least `1h`, or `"forever"`: keep everything. |
 | a tenant not in the file | The server's `--retention`. With no `--retention`: everything. |
 | a change of the file | No restart. The server looks at the file every 2 seconds. Open stores get the new value at once; the stores of tenants with no requests are opened right then. |
 | a shorter value | Drops at once. The server asks no question, and dropped spans do not come back. |
 | a tenant taken out of the file | Back at the server's `--retention`. |
 | a wrong file at the start | The server does not start: exit code 1 and one line with the reason. No store is opened. |
 | a wrong file later | One log line, and the settings from before stay in use. The metric `magpie_tenant_settings_last_reload_ok` is 0 until the file is good ([Metrics](/operations/metrics)). |
-| what is wrong | An unknown key, a tenant twice, a name that is no tenant id, a time span that `--retention` would not take. |
+| what is wrong | An unknown key, a tenant twice, a name that is no tenant id, a time span that `--retention` would not take, a time span under `1h` (so a typing error such as `7s` for `7d` never deletes a tenant's data). |
 | who can set it | Only someone who can write the file on the server. There is no route: a lower retention deletes data, and no API key has an admin right. No answer to a client holds a value of the file. |
 
 Change the file with a new file and a rename (`mv`), so the server never reads half a file.

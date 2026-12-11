@@ -8555,3 +8555,24 @@ Also: an unknown refresh token or revoked token never waits for the lock of the 
 - One run for each W. The table bytes, the counts and the pointers were the same in a first run by hand (not kept); two store-byte ratios moved by up to 0.003 (merges at other moments), so a ratio here is a direction, not a result.
 
 **Limits.** One Mac, other jobs running, one run per value in the file. The counts move from run to run (a first run by hand, not kept, gave other counts with the same premises: not a result): commits and merges come at other moments on a busy machine. So the window checks each premise in every round (the report row "premise", and G6-COVERAGE does not pass when one does not hold). The bytes here are `disk_bytes` of an open writer right after its load, not the at-rest W/L of the window. Generated data only: real data sets were not run with a small W here.
+
+## F130. A retention per tenant (ANU-121): what the tests prove, the review, and the limits
+
+**Status: BUILT, no time measured.** Date: 2026-12-11. Decisions D442 to D448. Raw file: `results/anu121-retention-per-tenant/planted.txt`.
+
+**In plain words.** With `--tenants-dir`, the operator names a JSON file with `--tenant-settings`: each tenant can keep its spans for its own time span (at least `1h`) or `"forever"`, over the server's `--retention`. The server reads the file again within 2 s of a change, with no restart. Open stores get the new value with no close (`Store::set_retention`), and the stores of tenants with no requests are opened right then. A bad file stops the start; at a later read it is logged and the settings from before stay.
+
+**What was run.**
+- `crates/server/tests/retention.rs` on the real binary: every tenant gets its value with no request (the test reads the store folders read-only), a changed file holds with no restart, a bad file stops the start (exit code 1), a bad file at a reload keeps the settings and sets `magpie_tenant_settings_last_reload_ok` to 0, no value of the file is in `/v1/storage` or `/metrics`.
+- Unit tests in `crates/server/src/tenant_settings.rs` and `tenants.rs`, and `crates/core/tests/smoke.rs` (`set_retention` on an open store).
+- Planted bugs (the author's, `planted.txt`): 10 bugs, each planted alone, each failed a test (the file not used; an open store keeps its old value; no round after a change; a bad file at a reload empties the settings; a bad file at the start is only logged; the round opens a tenant that keeps everything; a tenant twice; an unknown key ignored; `set_retention` changes nothing; the timer does not look at once).
+- The suites of the merged code: see the merge commit's message.
+
+**Found by the review, and fixed.** A shorter value holds within 2 s with no question, so a typing error `7s` for `7d` in the live file would delete a tenant's history in seconds. The file now takes no value under `1h` (D448); the new rows of `the_file_is_read_strictly` failed with the check turned off.
+
+**Limits** (Linear ANU-81):
+- The value is in the file only: a server started without the flag uses `--retention` for every tenant, and then drops the old spans of a `"forever"` tenant. A shorter value of at least `1h` still drops at once (no delay as Loki's `retention_delete_delay`; `7h` for `7d` is not caught).
+- Not measured: a file with many thousands of tenants, and the time of the round of the idle tenants. The reload and the round run one after the other in one task, so with many tenants a fix of the file waits for the round to end (read, not run).
+- Not tested: the reopen of `close_all` with the tenant's value, and the clean-up of the table of values (both read).
+- The Helm chart has no value for the file. Node and Python do not expose `set_retention` (only the server needs it).
+- macOS only.
