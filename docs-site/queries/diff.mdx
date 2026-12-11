@@ -303,10 +303,10 @@ The alignment of the example, with `jq -c '.alignment[]'`. The agent's run took 
 
 A run is its spans as steps in tree order: a parent before its children, and siblings by start time (then by end time, kind, name and tool). Steps are lined up level by level, as a diff tool lines up lines: first the top steps of both runs, then the children of each pair.
 
-- On each level, the diff first pairs the same call, wherever it is among its siblings: the same kind, name, tool and input (ids and times aside). Steps that ran in parallel can start in another order in each run, so their order does not decide their pairs.
-- Then, on the steps that are left, the diff pairs the most steps with the same kind, name and tool. Of those choices, the pairs that are most alike win (failed or not, input, output, model). So an extra retry in `b` is the attempt that is only in B.
+- On each level, the diff first finds the same call, wherever it is among its siblings: the same kind, name, tool and input (ids and times aside). Steps that ran in parallel can start in another order in each run, so their order does not decide their pairs.
+- Then, in order, the diff pairs the most steps with the same kind, name and tool. A same call counts here only with its partner, so it keeps the order around it: a step before it in `a` is not paired with a step after it in `b`. Of those choices, the pairs that are most alike win (failed or not, input, output, model). So an extra retry in `b` is the attempt that is only in B.
 - Between two such pairs, steps of the same kind are paired too. Another tool at step 3 is then one changed pair, with `tool` in `differs`.
-- A step left only in A and a step left only in B with the same kind, name and tool are a pair too, wherever they are.
+- A same call that crossed another pair is still a pair. A step left only in A and a step left only in B with the same kind, name and tool (else the same kind) are a pair too, when no other pair ran between them. Steps that started in the same millisecond have no order.
 - When each run has one top step, the two are a pair. A step with no pair is only in A or only in B, and so is every step inside it.
 
 ## What counts as a difference
@@ -370,7 +370,7 @@ A cut run can have a step after its cut that the other run has before its cut. S
 
 <AccordionGroup>
   <Accordion title="Steps that ran in parallel">
-    Times are whole milliseconds and span ids are random, so two steps that ran at the same time can be in another order in `b`, also when they started in the same millisecond. The diff pairs them by what they are, not by their order: first the same call (kind, name, tool and input), then the steps left with the same kind, name and tool. A change still shows: another tool, another input, a failure, or a step of one run only. The order of two such steps is not compared: a run that called `search` and then `fetch` and a run that called `fetch` and then `search`, with the same inputs, have no difference.
+    Times are whole milliseconds and span ids are random, so two steps that ran at the same time can be in another order in `b`, also when they started in the same millisecond. The diff pairs them by what they are, not by their order: first the same call (kind, name, tool and input), then the steps left with the same kind, name and tool, or the same kind, when no other step ran between them. A change still shows: another tool, another input, a failure, or a step of one run only. The order of two such steps is not compared: a run that called `search` and then `fetch` and a run that called `fetch` and then `search`, with the same inputs, have no difference.
   </Accordion>
   <Accordion title="A span written two times">
     A span id written two times with `write` (copies) is one step: the copy that `GET /v1/traces/:id/spans/:spanId` gives.
