@@ -1095,7 +1095,7 @@ fn readers(dir: &Path, variant: &str, cases_p: &Path, out: &Path, a: &[String], 
     }
     results.extend(after);
     // The first call after a merge (the design of gate 6, 4.2 and row J; docs/gate6/acceptance.md, decision of the
-    // runner G6-D-NEW-2): the store's own merge path, through public calls only: the writer deletes the tiny trace
+    // runner G6-D25): the store's own merge path, through public calls only: the writer deletes the tiny trace
     // of the case file and purges (`Store::purge_deleted`, also `POST /v1/purge` of the server: the segments with a
     // deleted document, and their neighbours in time, are written again into new segments by the store's merge
     // code, and it waits until that is done). The reader, warm on the old segments, refreshes and meets the new

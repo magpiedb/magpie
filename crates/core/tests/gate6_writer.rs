@@ -592,7 +592,7 @@ fn the_hidden_w_of_the_window_and_its_ledger() -> Result<()> {
     Ok(())
 }
 
-/// The count of W that row F4 of the window needs (G6-D-NEW-3): a table that stopped because its trace ALONE did
+/// The count of W that row F4 of the window needs (G6-D26): a table that stopped because its trace ALONE did
 /// not fit in W (its own tables and the growth it was refused are more than W), not because many traces filled W
 /// together. The review of the gate 6 branch (2026-12-11): "tables stopped" also counts the second case, and the
 /// bulk load of `heavy` at 8 MiB had 56 stops with no trace near 8 MiB.

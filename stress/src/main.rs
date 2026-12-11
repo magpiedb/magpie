@@ -3594,7 +3594,7 @@ fn main() {
         testing::ABORT_IN_REBUILD[place].store(n, Relaxed);
     }
     if has(&a, "--writer-bytes") {
-        // Gate 6, row F4 (G6-D-NEW-3): the hidden W of the writer (`testing::WRITER_BYTES`), never a user option.
+        // Gate 6, row F4 (G6-D26): the hidden W of the writer (`testing::WRITER_BYTES`), never a user option.
         assert!(a.get(1).map(String::as_str) == Some("bigtrace"), "--writer-bytes is for `bigtrace` only");
     }
     for (flag, var) in [("--durability", "STRESS_DURABILITY"), ("--maxq-mb", "STRESS_MAXQ_MB"), ("--big-from", "STRESS_BIG_FROM"), ("--writer-bytes", "STRESS_WRITER_BYTES")] {
@@ -3608,7 +3608,7 @@ fn main() {
         testing::BIG_TRACE_SPANS.set(n);
     }
     // `bigtrace --writer-bytes N` (gate 6, row F4): the stores that the main thread of this process and of its
-    // children opens get a W of N bytes (the hidden hook of the window, D-NEW-1).
+    // children opens get a W of N bytes (the hidden hook of the window, D439).
     if let Some(n) = writer_bytes() {
         testing::WRITER_BYTES.set(n);
     }

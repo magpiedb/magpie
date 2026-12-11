@@ -1,5 +1,5 @@
 {
- "what": "Untimed loads with pieces on at the constant W (writer_bytes null) and at smaller W through the hidden hook (G6-D-NEW-3). came_back: traces evicted for room that came back (loaded again, or not loaded: over a limit). Counts and bytes only; generated data (bench/gen.mjs, macOS word list).",
+ "what": "Untimed loads with pieces on at the constant W (writer_bytes null) and at smaller W through the hidden hook (G6-D26). came_back: traces evicted for room that came back (loaded again, or not loaded: over a limit). Counts and bytes only; generated data (bench/gen.mjs, macOS word list).",
  "command": "results/gate6-small-w/run.sh <bin dir> <data root> <out.json>",
  "runs": [
   {

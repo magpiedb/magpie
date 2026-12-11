@@ -1,5 +1,5 @@
 #!/bin/sh
-# The W values of the gate 6 rows F3 and F4 (G6-D-NEW-3): untimed loads of the generated data sets with pieces on,
+# The W values of the gate 6 rows F3 and F4 (G6-D26): untimed loads of the generated data sets with pieces on,
 # at the constant W and at smaller ones (the hidden hook: MAGPIE_BENCH_WRITER_BYTES), and the counts that show the
 # premise of each row. COUNTS ONLY: the loads run on a busy machine, their times are not results and are not kept.
 # usage (one heavy job): ~/magpie-work-notes/slot.sh results/gate6-small-w/run.sh <bin dir> <data root> <out.json>
@@ -34,7 +34,7 @@ for f in sorted(work.glob('*.ingest.json')):
                  'pieces_not_learned': p['pieces the table did not learn (it holds TABLE_LIMIT entries)'],
                  'w': {k: b['w'][k] for k in ['limit', 'high', 'late', 'forced']}, 'w_counts': b['w']['counts'],
                  'words_high': b['words']['high'], 'reload_high': b['reload']['high']})
-json.dump({'what': 'Untimed loads with pieces on at the constant W (writer_bytes null) and at smaller W through the hidden hook (G6-D-NEW-3). came_back: traces evicted for room that came back (loaded again, or not loaded: over a limit). Counts and bytes only; generated data (bench/gen.mjs, macOS word list).',
+json.dump({'what': 'Untimed loads with pieces on at the constant W (writer_bytes null) and at smaller W through the hidden hook (G6-D26). came_back: traces evicted for room that came back (loaded again, or not loaded: over a limit). Counts and bytes only; generated data (bench/gen.mjs, macOS word list).',
            'command': 'results/gate6-small-w/run.sh <bin dir> <data root> <out.json>', 'runs': rows}, open(out, 'w'), indent=1)
 print(f'{len(rows)} runs -> {out}')
 PY

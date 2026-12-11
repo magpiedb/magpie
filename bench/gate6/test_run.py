@@ -167,7 +167,7 @@ def complete(m, pid, att='a1', ok=True, files=None, source=None, sides=None):
     return rec
 
 
-# The records of the first call after a merge in a readers file (bench/magpie g6-readers, G6-D-NEW-2).
+# The records of the first call after a merge in a readers file (bench/magpie g6-readers, G6-D25).
 MERGED = [{'key': 'first_after_merge/merged', 'kind': 'state', 'ok': True, 'code': 'OK', 'answer': {'merged': True}},
           {'key': 'first_after_merge/word-0/count', 'state': 'first_after_merge', 'ok': True, 'code': 'OK', 'answer': {'count': 3}, 'cold_ms': 1.0}]
 
@@ -1355,7 +1355,7 @@ class ReportRows(unittest.TestCase):
         self.assertEqual(re.findall(r'"([a-z0-9_]+)"', sess), g6.SESSION_KINDS)
 
 
-# ---------- the allocator recorder of verify (G6-BUDGET, G6-D-NEW-1) ----------
+# ---------- the allocator recorder of verify (G6-BUDGET, G6-D24) ----------
 
 FAKE_TEST = '''#!/bin/sh
 # a fake test executable of the build: records its arguments, does what the ignored test leaves behind

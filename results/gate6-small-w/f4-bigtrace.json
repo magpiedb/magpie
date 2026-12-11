@@ -1,5 +1,5 @@
 {
- "what": "Untimed bigtrace runs with repeated history at the constant W (writer_bytes null) and at smaller W through the hidden flag (G6-D-NEW-3). stopped_alone: the count of the ledger \"tables stopped: the trace alone did not fit in W (its tables and the growth it was refused)\"; tables.largest_at_a_stop: the bytes of the tables of the one trace when it stopped. A run with pieces on fails (pass false) when the trace made no text with a pointer. Counts and bytes only; generated data.",
+ "what": "Untimed bigtrace runs with repeated history at the constant W (writer_bytes null) and at smaller W through the hidden flag (G6-D26). stopped_alone: the count of the ledger \"tables stopped: the trace alone did not fit in W (its tables and the growth it was refused)\"; tables.largest_at_a_stop: the bytes of the tables of the one trace when it stopped. A run with pieces on fails (pass false) when the trace made no text with a pointer. Counts and bytes only; generated data.",
  "command": "results/gate6-small-w/f4-bigtrace.sh <bin dir> <out.json>",
  "runs": [
   {

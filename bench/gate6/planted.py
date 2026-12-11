@@ -147,7 +147,7 @@ PLANTS = {
     'more rounds of row K run in the order of off and on': ("        sides = sides_of(last)\n", "        sides = SIDES\n"),
     'the added rounds of row K run with the other rows': ("if (p['stage'] == 'K') == of_k]", "if True]"),
     'row K keeps no room on the disk for its loads': ("    need = int((4 if base else 2) * sum(raws)", "    need = int(2 * sum(raws)"),
-    # rows F3 and F4: the hidden W (G6-D-NEW-3)
+    # rows F3 and F4: the hidden W (G6-D26)
     'F3 runs without its small W': ("env={'MAGPIE_BENCH_WRITER_BYTES': str(c['f3_writer_bytes'])}", "env={}"),
     'F4 runs without its small W': ("'--workload', 'repeated-history', '--writer-bytes', str(c['f4_writer_bytes']),", "'--workload', 'repeated-history',"),
     'F4 runs the plain bigtrace (no trace that grows)': ("'bigtrace', '--workload', 'repeated-history', '--writer-bytes'", "'bigtrace', '--workload', 'plain', '--writer-bytes'"),
@@ -163,10 +163,10 @@ PLANTS = {
     'F4 passes with no trace in the bigtrace result': ("        raise CountMissing('traces: no trace in the bigtrace result')", "        return True, 'no trace'"),
     'a premise is read in the first round only': ("            got = [premise(test, v) for v in vals]", "            got = [premise(test, v) for v in vals[:1]]"),
     'a missing count is a 0': ("        raise CountMissing(f'{where}: \"{name}\"')", "        return 0"),
-    # row J: the first call after a merge (G6-D-NEW-2)
+    # row J: the first call after a merge (G6-D25)
     'a readers file with no merge passes': ("all(r.get('ok') is True for r in calls), 'UNCHECKED_MERGE')", "True, 'UNCHECKED_MERGE')"),
     'off and on are not compared after a merge': ("'first_after_refresh', 'first_after_merge', 'upserts', 'session'", "'first_after_refresh', 'upserts', 'session'"),
-    # G6-BUDGET: the ledger and the recorder (G6-D-NEW-1)
+    # G6-BUDGET: the ledger and the recorder (G6-D24)
     'a charge late or forced passes the ledger': ("        if a in ('w', 'words', 'reload') and (x.get('late') != 0 or x.get('forced') != 0):", "        if False:"),
     'a high water over its limit passes the ledger': ("        if x['high'] > x['limit']:\n            probs.append(f\"{a}: high water", "        if False:\n            probs.append(f\"{a}: high water"),
     'a W key that is not in the ledger passes it': ("        if a not in led:\n            probs.append(f'{a}: not in the ledger')\n            continue\n        x = led[a]", "        x = led.get(a)"),

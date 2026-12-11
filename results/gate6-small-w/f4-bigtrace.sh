@@ -1,5 +1,5 @@
 #!/bin/sh
-# The W of the gate 6 row F4 (G6-D-NEW-3): untimed runs of `magpie-stress bigtrace --workload repeated-history` (row
+# The W of the gate 6 row F4 (G6-D26): untimed runs of `magpie-stress bigtrace --workload repeated-history` (row
 # I1: ONE trace of 30,000 and of 100,000 spans, each span its parent's message again and one of its own) at the
 # constant W and at smaller ones (the hidden flag --writer-bytes), with the counts that show the premise of F4: the one
 # trace ALONE did not fit in W (its tables and the growth it was refused), in the write of every size. The dry sizes of
@@ -43,7 +43,7 @@ for name in exits:
                        'store_bytes_per_byte_written': round(w['disk_bytes'] / w['text_bytes_written'], 4)})
     runs.append({'run': name, 'exit': int(exits[name]), 'pass': v['pass'], 'pieces': v['pieces'], 'writer_bytes': v.get('writer_bytes'),
                  'sizes': v.get('sizes'), 'span_mb': v.get('span_mb'), 'default_sizes': v.get('default_sizes'), 'traces': traces})
-json.dump({'what': 'Untimed bigtrace runs with repeated history at the constant W (writer_bytes null) and at smaller W through the hidden flag (G6-D-NEW-3). '
+json.dump({'what': 'Untimed bigtrace runs with repeated history at the constant W (writer_bytes null) and at smaller W through the hidden flag (G6-D26). '
                    'stopped_alone: the count of the ledger "' + ALONE + '"; tables.largest_at_a_stop: the bytes of the tables of the one trace when it stopped. '
                    'A run with pieces on fails (pass false) when the trace made no text with a pointer. Counts and bytes only; generated data.',
            'command': 'results/gate6-small-w/f4-bigtrace.sh <bin dir> <out.json>', 'runs': runs}, open(out, 'w'), indent=1)

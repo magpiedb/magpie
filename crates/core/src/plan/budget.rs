@@ -63,7 +63,7 @@ pub const COUNT_NAMES: [&str; 11] = [
     "cached traces evicted for room",
     "bytes of the tables evicted",
     "commits asked for room",
-    // Gate 6, row F4 of the window (G6-D-NEW-3): of the tables stopped (3), those whose trace ALONE did not fit in
+    // Gate 6, row F4 of the window (G6-D26): of the tables stopped (3), those whose trace ALONE did not fit in
     // W: its own tables and the growth it was refused are more than W, so no eviction of other traces could have
     // made the room. (The others stopped because many traces held W together.)
     "tables stopped: the trace alone did not fit in W (its tables and the growth it was refused)",

@@ -97,13 +97,13 @@ PROTOCOL = {'profiles': PROFILES, 'load_rounds': 3, 'query_rounds': 5, 'query_re
             'per_kind': 8, 'stress_secs': 120, 'variant': 'zstd9-b1048576', 'cpu_busy_pct': 30.0, 'monitor_seconds': 5.0,
             # row K: five paired rounds against main before gate 6 (60ff0c8)
             'default_rounds': 5, 'base_commit': '60ff0c8858a3d0032b5e68db0f9453e2ee34ec2f',
-            # rows F3 and F4 (G6-D-NEW-3): the byte budget W of the writer's pieces, set through the hidden hook
+            # rows F3 and F4 (G6-D26): the byte budget W of the writer's pieces, set through the hidden hook
             # (never a user option: D357). F3: the live load of small with a W its working set does not fit in (each
             # trace still fits; magpie-bench, MAGPIE_BENCH_WRITER_BYTES); F4: the one long trace of row I's bigtrace
             # (repeated history) with a W that this one trace alone outgrows (magpie-stress --writer-bytes). Chosen
-            # from untimed counts (F-NEW-1, results/gate6-small-w/).
+            # from untimed counts (F129, results/gate6-small-w/).
             'f3_writer_bytes': 1 << 20, 'f4_writer_bytes': 8 << 20,
-            # the allocator recorder on real data in verify (G6-BUDGET, G6-D-NEW-1): the data sets of the recorder tests
+            # the allocator recorder on real data in verify (G6-BUDGET, G6-D24): the data sets of the recorder tests
             'recorder_profiles': ['small', 'real-lmcache']}
 # Processes that make a timed run wrong (AGENTS.md rule 2): builds, tests, benchmarks, data tools, stores, Docker's VM.
 BUSY_NAMES = {'cargo', 'rustc', 'cc', 'clang', 'ld', 'ld64', 'make', 'ninja', 'maturin', 'pytest', 'xcodebuild', 'swift-build',
@@ -745,7 +745,7 @@ class Planner:
                         self.rest('rest', store), self.digest(s, small, store, pid)] + \
                     ([self.check_query('check', s, small, store, f'{self.tdir(pid, s)}/check.json')] if st_truth else []) + [self.bench('hours', s, 'hours', store)]
             efg.append(self.pair('F', 'restart-load', pid, r, st2, small, 'restart', side_on))
-        # F3 and F4 (G6-LOST-SHARING; G6-D-NEW-3): the same commands as rows of the constant W, with a small W through
+        # F3 and F4 (G6-LOST-SHARING; G6-D26): the same commands as rows of the constant W, with a small W through
         # the hidden hook. Both sides get it (the off side has no pieces: its W holds nothing). F3: E1's live load of
         # small, a W its working set does not fit in; F4: I1's bigtrace with repeated history (ONE trace of 30,000
         # and of 100,000 spans in one hour, each span its parent's message again and one of its own), a W that the
@@ -1240,7 +1240,7 @@ def expect_check(m, pair, side, recs, td):
         need(s is not None, 'NO_STATE_FILE')
         if s:
             need(s.get('pieces') == want_pieces, 'PIECES_OPTION_MISMATCH')
-            # the hidden W of rows F3 and F4 (G6-D-NEW-3): set where the plan says, read back from the store's own
+            # the hidden W of rows F3 and F4 (G6-D26): set where the plan says, read back from the store's own
             # ledger; nowhere else (the base build of row K writes neither field)
             wb = want.get('writer_bytes')
             need(s.get('writer_bytes') == wb, 'WRITER_BYTES_MISMATCH')
@@ -1284,7 +1284,7 @@ def expect_check(m, pair, side, recs, td):
             for mode in ['callers_one', 'callers_many']:
                 rs = [r for r in v.get('results', []) if r.get('state') == mode]
                 need(bool(rs) and all(r.get('ok') is True and r.get('calls', 0) > 0 and r.get('wrong_or_error') == 0 for r in rs), f'UNCHECKED_CONCURRENT_CALLS_{mode}')
-            # the first call after a merge (G6-D-NEW-2): the purge wrote a segment again and the reader met it, and
+            # the first call after a merge (G6-D25): the purge wrote a segment again and the reader met it, and
             # each first call is the writer's answer
             rs = [r for r in v.get('results', []) if str(r.get('key', '')).startswith('first_after_merge/')]
             merged = [r for r in rs if r['key'] == 'first_after_merge/merged']
@@ -1331,7 +1331,7 @@ def expect_check(m, pair, side, recs, td):
             need(v.get('pieces') == want_pieces, 'PIECES_OPTION_MISMATCH')
             need(v.get('workload') == want.get('workload'), 'WORKLOAD_MISMATCH')
             need(v.get('pass') is True, 'STRESS_FAILED')
-            # the hidden W of row F4 (G6-D-NEW-3): set where the plan says, read back from the ledger of every write
+            # the hidden W of row F4 (G6-D26): set where the plan says, read back from the ledger of every write
             wb = want.get('writer_bytes')
             need(v.get('writer_bytes') == wb, 'WRITER_BYTES_MISMATCH')
             if wb is not None:
@@ -1857,7 +1857,7 @@ def cmd_verify(a):
         sys.exit(1)
 
 
-# The recorder tests on real data (G6-BUDGET, G6-D-NEW-1): test file -> its ignored test.
+# The recorder tests on real data (G6-BUDGET, G6-D24): test file -> its ignored test.
 RECORDER_TESTS = {'gate6_writer': 'real_load', 'gate6_scan': 'the_real_stores', 'gate6_load': 'real_data_reopen_and_second_import'}
 
 
@@ -1886,7 +1886,7 @@ def recorder_check(load, pieces):
 
 
 def recorder(m, tests, done):
-    """G6-BUDGET (G6-D-NEW-1): the allocator recorder of the test build on real data, per data set of
+    """G6-BUDGET (G6-D24): the allocator recorder of the test build on real data, per data set of
     `recorder_profiles`: a load with pieces and one without (`gate6_writer real_load`: the writer's pieces never over
     their reservation, W never over its limit, nothing late or forced), the streaming scan on the store with pieces
     (`gate6_scan the_real_stores`: S holds its budget, the same documents as the scan of reference), and a reopen with
@@ -1993,14 +1993,14 @@ def tables_stopped(state):
 
 
 def f3_premise(v):
-    """F3 (G6-D-NEW-3), the on side of one round (store.ingest.json): traces evicted for room came back, and no
+    """F3 (G6-D26), the on side of one round (store.ingest.json): traces evicted for room came back, and no
     table stopped (each trace fits in W)."""
     cb, ts = came_back(v), tables_stopped(v)
     return cb > 0 and ts == 0, f'came back {cb}, tables stopped {ts}'
 
 
 def f4_premise(v):
-    """F4 (G6-D-NEW-3), the on side of one round (bigtrace.json): in the write of EVERY size, the one long trace
+    """F4 (G6-D26), the on side of one round (bigtrace.json): in the write of EVERY size, the one long trace
     alone did not fit in W (its tables and the growth it was refused: `STOPPED_ALONE`), not many traces together."""
     traces = (v or {}).get('traces') or []
     if not traces:
@@ -2038,7 +2038,7 @@ def ledgers(v, where=''):
 def ledger_problems(led):
     """G6-BUDGET of one ledger: nothing charged late or forced in W and its sublimits (the check that can fail), and
     no account's high water over its limit (a record: each account refuses a grant over its limit, so W is over only
-    by a late or forced charge, already counted, and R and S never are; G6-D-NEW-1). A writer's ledger has W; a read-only
+    by a late or forced charge, already counted, and R and S never are; G6-D24). A writer's ledger has W; a read-only
     store's has none (an explicit null; a key that is not there is a problem: re-check of the review, a renamed key
     checked nothing on W). "No uncharged gap" is the recorder of verify, not this."""
     probs = []
@@ -2284,7 +2284,7 @@ class Report:
             rr = self.rounds(f4, lambda p, s, n=n: ((big(p, s, n) or {}).get('write') or {}).get('footprint_peak_mb'))
             if any(r[0] is not None for r in rr):
                 self.row(f'{f4name}, {n} spans write peak footprint', f4, rr, 'MB')
-        # the premises of F3 and F4 (G6-D-NEW-3), from the on side's counts of every valid round: a row whose premise
+        # the premises of F3 and F4 (G6-D26), from the on side's counts of every valid round: a row whose premise
         # does not hold measures nothing it names (G6-COVERAGE then does not pass). A count that is not there is
         # NOT MET with its name (`CountMissing`), never a 0.
         self.premises_not_met = []
@@ -2297,7 +2297,7 @@ class Report:
             got = [premise(test, v) for v in vals]
             met = bool(got) and all(ok for ok, _ in got)
             seen = '; '.join(f'round {i + 1}: {why}' for i, (_, why) in enumerate(got))
-            self.rows.append({'row': f'{name}: premise', 'stems': [stem], 'rule': 'G6-LOST-SHARING (G6-D-NEW-3)',
+            self.rows.append({'row': f'{name}: premise', 'stems': [stem], 'rule': 'G6-LOST-SHARING (G6-D26)',
                               'note': f"{'MET' if met else 'NOT MET' if vals else 'NOT RUN'}: {what} ({seen or 'no valid round'})"})
             if vals and not met:
                 self.premises_not_met.append(name)
@@ -2401,7 +2401,7 @@ class Report:
                     r['note'] = 'an input changed during the run (checkpoints/invalid-run.json)'
 
     def build_budget(self, planned):
-        """G6-BUDGET (G6-D-NEW-1): the W/R/S ledger of every side of this build that ran (every ledger in its result
+        """G6-BUDGET (G6-D24): the W/R/S ledger of every side of this build that ran (every ledger in its result
         files: W, its word cache and reload sublimit, R, S; nothing charged late or forced, no high water over its
         limit), the whole-process peaks of its steps beside it, and the allocator recorder of verify (the gate 6 test
         files, and the recorder on real data). FAIL on any problem; NOT RUN while evidence is missing; else PASS.
@@ -2443,7 +2443,7 @@ class Report:
             show = lambda side: (lambda a: None if a is None else f"W {a['w']:,} (words {a['words']:,}, reload {a['reload']:,}), R {a['r']:,}, S {a['s']:,}; refusals {a['refusals']:,}; "
                                  f"peak footprint {a['footprint']:,}, RSS {a['rss']:,} ({a['ledgers']} ledgers)")(per_stem.get((stem, side)))
             self.rows.append({'row': f'Budget ledger {stem} (highest high water of each account, the most refusals of one ledger; the steps\' whole-process peaks)',
-                              'stems': [stem], 'off': show('off'), 'on': show('on'), 'unit': 'bytes', 'rule': 'G6-BUDGET (G6-D-NEW-1)'})
+                              'stems': [stem], 'off': show('off'), 'on': show('on'), 'unit': 'bytes', 'rule': 'G6-BUDGET (G6-D24)'})
         v = read_json(Path(m['work']) / 'oracles' / 'verify.json') if (Path(m['work']) / 'oracles' / 'verify.json').is_file() else {}
         tests, rec_ = v.get('tests'), v.get('recorder')
         if isinstance(tests, list):
