@@ -1,6 +1,7 @@
 #!/bin/bash
-# Test of pack-out.sh on Linux, with a fake `aws` and a fake `hostname` (no AWS call). On the laptop, in a container:
-#   docker run --rm -v "$PWD/bench/ec2:/t:ro" debian:stable-slim bash /t/test-pack-out.sh
+# Test of pack-out.sh on Linux, with a fake `aws` and a fake `hostname` (no AWS call). On the laptop, in a container,
+# as a user that is not root (a read-only folder must stop root's `sed` too):
+#   docker run --rm --user 65534:65534 -v "$PWD/bench/ec2:/t:ro" debian:stable-slim bash /t/test-pack-out.sh
 # Exit 0 when every check passes.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -38,9 +39,10 @@ mkdir -p "$T/out/sub"
 printf '{"arn":"arn:aws:iam::%s:role/x","host":"%s","short":"%s","ip":"10.1.2.3","ip2":"172.31.0.9"}\n' $ACCT $HOST $SHORT > "$T/out/a.json"
 printf 'line one\nrole of %s on %s\n' $ACCT $SHORT > "$T/out/sub/b.log"
 printf 'bin\000%s\000data' $ACCT > "$T/out/c.data"
+printf 'count 10712283\n' > "$T/out/d.txt"   # matches 10.1.2.3 if its dots were any character
 MAGPIE_OUT="$T/out" bash "$HERE/pack-out.sh" bkt run1 > "$T/o2" 2>&1; rc=$?
 check "pack: exit 0" '[ $rc -eq 0 ]'
-check "pack: says packed" 'grep -q "^packed " "$T/o2"'
+check "pack: says packed" 'grep -q "^packed .* (all)" "$T/o2"'
 up="$T/up/bkt/deploy/run1/out/out.tar.gz"
 check "pack: uploaded to deploy/<run>/out/out.tar.gz" '[ -s "$up" ]'
 mkdir -p "$T/x" && tar -xzf "$up" -C "$T/x"
@@ -51,6 +53,16 @@ check "pack: no address" '! grep -rqa -e "10\.1\.2\.3" -e "172\.31\.0\.9" "$T/x"
 check "pack: placeholders" 'grep -q "<account>" "$T/x/a.json" && grep -q "<host>" "$T/x/a.json" && grep -q "<ip>" "$T/x/a.json"'
 check "pack: the out folder itself is not changed" 'grep -q "$ACCT" "$T/out/a.json"'
 check "pack: no work files left" '[ -z "$(ls "$T/work" | grep -v pack-out.lock)" ]'
+check "pack: a dot of an address is a dot" 'grep -qx "count 10712283" "$T/x/d.txt"'
+
+# 2b. light (the machine's own packs): the *.data files are left out, the rest is the same.
+rm -rf "$T/up"/* "$T/x"
+MAGPIE_OUT="$T/out" bash "$HERE/pack-out.sh" bkt run1 light > "$T/o2b" 2>&1; rc=$?
+mkdir -p "$T/x" && tar -xzf "$up" -C "$T/x"
+check "light: exit 0" '[ $rc -eq 0 ] && grep -q "(light)" "$T/o2b"'
+check "light: no .data file" '[ ! -e "$T/x/c.data" ]'
+check "light: the other files" '[ -f "$T/x/a.json" ] && [ -f "$T/x/sub/b.log" ] && [ -f "$T/x/d.txt" ]'
+check "light: no account id, host or address" '! grep -rqa -e "$ACCT" -e "$SHORT" -e "10\.1\.2\.3" "$T/x"'
 
 # 3. The account id cannot be read: nothing is sent.
 rm -rf "$T/up"/*; touch "$T/sts-fails"
@@ -58,6 +70,16 @@ MAGPIE_OUT="$T/out" bash "$HERE/pack-out.sh" bkt run1 > "$T/o3" 2>&1; rc=$?
 rm -f "$T/sts-fails"
 check "no account id: exit 1" '[ $rc -eq 1 ]'
 check "no account id: no upload" '[ -z "$(ls -A "$T/up")" ]'
+
+# 4. A replace that fails (a folder that cannot be written): nothing is sent, nothing is left.
+rm -rf "$T/up"/*
+mkdir -p "$T/out/ro" && printf 'on %s\n' $HOST > "$T/out/ro/e.log" && chmod 555 "$T/out/ro"
+MAGPIE_OUT="$T/out" bash "$HERE/pack-out.sh" bkt run1 > "$T/o4" 2>&1; rc=$?
+chmod 755 "$T/out/ro"
+check "replace fails: exit 1" '[ $rc -eq 1 ]'
+check "replace fails: says nothing sent" 'grep -q "nothing sent" "$T/o4"'
+check "replace fails: no upload" '[ -z "$(ls -A "$T/up")" ]'
+check "replace fails: no work files left" '[ -z "$(ls "$T/work" | grep -v pack-out.lock)" ]'
 
 echo "failures: $fails"
 [ $fails -eq 0 ]

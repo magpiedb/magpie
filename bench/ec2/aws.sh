@@ -192,8 +192,14 @@ fetch() {
   # its shutdown: when it is gone (the dead-man switch ended it), the last copy it made is downloaded.
   local st
   st=$(aws ec2 describe-instances --instance-ids "$INSTANCE" --query 'Reservations[0].Instances[0].State.Name' --output text 2> /dev/null)
+  case $st in shutting-down)
+    say "the machine is $st: waiting for its last pack and its end"
+    aws ec2 wait instance-terminated --instance-ids "$INSTANCE"
+    st=terminated ;;
+  esac
   if [ "$st" = running ]; then
-    ssm "/usr/local/bin/magpie-pack-out $BUCKET $RUN" 300 || die "pack"
+    # this checkout's pack-out.sh, sent with the command: also a machine made before the script was installed
+    ssm "set -e; echo $(base64 < "$ROOT/bench/ec2/pack-out.sh" | tr -d '\n') | base64 -d > /tmp/magpie-pack-out.sh; bash /tmp/magpie-pack-out.sh $BUCKET $RUN" 300 || die "pack"
   else
     say "the machine is ${st:-not found}: the last copy it packed by itself"
   fi
