@@ -149,15 +149,18 @@ fn a_prefix_of_several_pieces_is_answered_without_the_scan() -> Result<()> {
     let show = testing::WALK_NAMES.iter().zip(w).map(|(n, v)| format!("{n}: {v}")).collect::<Vec<_>>().join(", ");
     // C finds nothing more here: the writer cuts the last piece of a history again with the new message, so the
     // border of the two is in an own piece (A), and a history is one run of pointers (B). `b_needs_the_pieces_in_their_order` has C.
-    assert!(w[9] > 0 && w[11] > 0 && w[13] > 0, "answered fast, B found spans, kept words looked up: {show}");
+    assert!(w[9] > 0 && w[11] > 0 && w[13] > 0 && w[14] > 0, "answered fast, B found spans, the stitches walked, cells made: {show}");
     assert_eq!(w[10], 0, "nothing fell back: {show}");
     // 10 positions: the scan (step 3 and later make it fast).
     let ten = Text::prefix(&format!("{} t1q5w", run("t1q5", 0, 9)));
     let [read, n] = same(&stores[0], &stores[1], &ten)?;
     assert!(read > 0 && n > 0, "a prefix of 10 positions is scanned: {read} texts read, {n} spans");
-    // A `contains` of several pieces is scanned too (step 3).
+    // A `contains` of several pieces of at most 9 positions is answered the same way (step 3): no stored text read.
+    testing::walks(&stores[0]);
     let [read, n] = same(&stores[0], &stores[1], &Text::contains("0q0w5 t0q0w6 t0q"))?;
-    assert!(read > 0 && n > 0, "a contains is scanned: {read} texts, {n} spans");
+    assert!(read == 0 && n > 0, "a contains is answered without the scan: {read} texts, {n} spans");
+    let w = testing::walks(&stores[0]);
+    assert!(w[9] > 0 && w[10] == 0, "the contains was answered fast: {w:?}");
     close(stores, dirs)
 }
 

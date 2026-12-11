@@ -589,26 +589,31 @@ fn validator_cost() -> Result<()> {
 }
 
 /// Each reached segment and text field walks its own word list ONCE for each pattern of a `contains` or `prefix` of
-/// several pieces (gate 5 step 2, D323): where the field has a recipe the count walks it (with W) and keeps the own
-/// words it meets, and today's answer of the own text comes from them; elsewhere today's query walks it. Never both.
-/// A store with pieces off never counts: Tantivy alone walks, as on main (`testing::walks`: [own walks of the count,
-/// W walks of the count, own walks of today's query, patterns that came again, kept words that did not fit, own
-/// answers from the kept words, ..]).
+/// several pieces (gate 5 steps 2 and 3, D323): where the field has a recipe, or its spans own pieces (an owner field
+/// of B), its cell counts it (with W where it has one) and keeps the own words it meets, and the own text is matched
+/// from them once in the call; elsewhere today's query walks it. Never both. A store with pieces off never counts:
+/// Tantivy alone walks, as on main (`testing::walks`: [own walks of the count, W walks of the count, own walks of
+/// today's query, patterns that came again, kept words that did not fit, own answers from the kept words next to a
+/// scan, .., 9: fields answered fast, 14: cells made, 16: owner fields with no recipe answered from their cell]).
 #[test]
 fn a_contains_walks_each_word_list_once() -> Result<()> {
     let (stores, dirs, _) = fixture("walks", 0)?;
     // 4 segments, 2 text fields: 8 fields reached by a text with no other condition; segment 4's input has a
     // recipe (the targets). Two patterns, each a requirement.
-    for (t, want) in [(Text::contains("x stopab"), 2), (Text::prefix("stopab k1a"), 0), (Text::contains("k1a5x k1a6"), 3)] {
+    // The cells: segment 4's input (a recipe, and W) and the output of each owner (own pieces, no recipe, no W). The
+    // count of a cell stops at a pattern with no word: `stopab.*` and `.*k1a5x` have none in owners 2 and 3 (the
+    // first: 2 walks each; `stopab` and `.*k1a5x` as a FIRST pattern: 1 walk each). Owner 1's output is answered from
+    // its cell; the 4 other fields (`hello`, `bye`: no piece) by today's query, 2 walks each.
+    for ((t, want), own) in [(Text::contains("x stopab"), 2), (Text::prefix("stopab k1a"), 0), (Text::contains("k1a5x k1a6"), 3)].into_iter().zip([8, 6, 6]) {
         let f = text(t.clone());
         for (i, st) in stores.iter().enumerate() {
             testing::walks(st);
             assert_eq!(st.count(&f)?, want, "{t:?} store {i}");
             let w = testing::walks(st);
             match i {
-                // the store with pointers: segment 4's input by the count (2 own walks, 2 of W), the 7 others by
-                // today's query (2 each), the own text of segment 4 from the kept words
-                0 => assert_eq!(w[..6], [2, 2, 14, 0, 0, 1], "{t:?}: every own word list walked once for each pattern"),
+                // the store with pointers: 4 cells (W is walked only in segment 4's input), 4 fields by today's query;
+                // segment 4's input answered by the fast search, owner 1's output from its cell; no scan
+                0 => assert_eq!((&w[..6], w[9], w[10], w[14], w[16]), (&[own, 2, 8, 0, 0, 0][..], 1, 0, 4, 1), "{t:?}: every own word list walked once for each pattern"),
                 // pieces off: no count, today's query walks the 8 fields
                 _ => assert_eq!(w[..6], [0, 0, 16, 0, 0, 0], "{t:?}: the control"),
             }
@@ -618,14 +623,18 @@ fn a_contains_walks_each_word_list_once() -> Result<()> {
     let f = Filter { user_id: Some("owner".into()), text: Some(Text::contains("x stopab")), ..Default::default() };
     testing::walks(&stores[0]);
     assert_eq!(stores[0].count(&f)?, 1, "owner 1");
-    assert_eq!(testing::walks(&stores[0])[..6], [0, 0, 12, 0, 0, 0], "three segments reached, by today's query");
+    // The three owners' segments are reached: their outputs by their cells (2 walks each), their inputs by today's
+    // query. Segment 4 is not reached: its word lists are not walked (its cell is not made).
+    let w = testing::walks(&stores[0]);
+    assert_eq!((&w[..6], w[14]), (&[6, 0, 6, 0, 0, 0][..], 3), "three segments reached; segment 4's lists not walked");
     // The scan switch: every field is counted, none walked by today's query. The count stops at a pattern with no
     // word: `.*x` has none in the 4 fields of `hello`, `bye` and `plain` (1 walk each), `stopab.*` none in owners 2
-    // and 3 (2 walks each); owner 1's output and segment 4's input are legal (2 each) and answered from the words.
+    // and 3 (2 walks each); owner 1's output and segment 4's input are legal (2 each) and answered from the words
+    // (the cell's A, next to the scan of the candidates: the reference takes nothing of B and C).
     testing::scan_search(&stores[0], true);
     testing::walks(&stores[0]);
     assert_eq!(stores[0].count(&text(Text::contains("x stopab")))?, 2);
-    assert_eq!(testing::walks(&stores[0])[..6], [12, 12, 0, 0, 0, 2]);
+    assert_eq!(testing::walks(&stores[0])[..6], [12, 2, 0, 0, 0, 2], "W has words only in segment 4's input");
     testing::scan_search(&stores[0], false);
     // No room for the kept words: the count goes on, and today's query answers the own text (it walks again,
     // counted). The answer is the same.
@@ -633,7 +642,9 @@ fn a_contains_walks_each_word_list_once() -> Result<()> {
     testing::walks(&stores[0]);
     assert_eq!(stores[0].count(&text(Text::contains("x stopab")))?, 2);
     let w = testing::walks(&stores[0]);
-    assert_eq!((w[0], w[2], w[4], w[5]), (2, 16, 1, 0), "{w:?}");
+    // 4 cells counted (8 own walks) and kept nothing; today's query then walks owner 1's output and segment 4's input
+    // again (owners 2 and 3 have no word for `stopab.*`: no answer, no second walk), and the 4 fields with no piece.
+    assert_eq!((w[0], w[2], w[4], w[5]), (8, 12, 4, 0), "{w:?}");
     testing::search_budget(&stores[0], was);
     // The targets deleted: segment 4's input keeps its recipe and has no live text with a pointer (no candidate);
     // its own text is still answered from the kept words. The owners' segments are gone (all their spans deleted).
@@ -643,7 +654,8 @@ fn a_contains_walks_each_word_list_once() -> Result<()> {
     }
     testing::walks(&stores[0]);
     assert_eq!(stores[0].count(&text(Text::contains("x stopab")))?, 0);
-    assert_eq!(testing::walks(&stores[0])[..6], [2, 2, 2, 0, 0, 1], "one segment: its input by the count, its output by today's query");
+    let w = testing::walks(&stores[0]);
+    assert_eq!((&w[..6], w[9]), (&[2, 2, 2, 0, 0, 0][..], 1), "one segment: its input by its cell (answered fast), its output by today's query");
     close(stores, dirs)
 }
 

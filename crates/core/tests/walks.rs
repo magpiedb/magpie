@@ -180,6 +180,10 @@ fn no_room_for_the_kept_words() -> Result<()> {
         }
         testing::search_budget(&stores[0], was);
     }
+    // The kept parts of the reader state (the columns, the bits of the numbers pointed to: made by the fast search
+    // where it had room) are let go; then nothing of a search is held.
+    let was = testing::state_budget(&stores[0], 1);
+    testing::state_budget(&stores[0], was);
     assert_eq!(testing::state_used(&stores[0]), 0, "every reservation went back");
     // No room in the middle of a list (the budget has room for the matcher): the count drops what it kept, and today's
     // query answers; never an answer from a part of the words.

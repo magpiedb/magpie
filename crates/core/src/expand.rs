@@ -26,10 +26,10 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
-use tantivy::postings::{BlockSegmentPostings, Postings, SegmentPostings, TermInfo};
-use tantivy::query::{BitSetDocSet, RegexPhraseQuery};
+use tantivy::postings::{BlockSegmentPostings, Postings, TermInfo};
+use tantivy::query::RegexPhraseQuery;
 use tantivy::schema::IndexRecordOption;
-use tantivy::{BitSet, DocId, DocSet, InvertedIndexReader, TERMINATED};
+use tantivy::{DocId, DocSet, InvertedIndexReader};
 use tantivy_fst::Regex;
 
 use crate::contains::{MAX_WORDS, TANTIVY_LIMIT};
@@ -50,24 +50,31 @@ pub const WALK_NAMES: [&str; WALK_COUNT] = [
     "kept words that did not fit",
     // 5: the own text of a segment and field answered from the kept words
     "own answers from the kept words",
-    // 6: a word of a group of several, in fewer than 100 documents: its list read whole (the matcher)
-    "lists read whole",
-    // 7: a word of a group of several, in 100 documents or more: a cursor (the matcher)
-    "lists as cursors",
+    // 6: the matcher's first step: the document list of a kept word read (no positions) for the candidates
+    "document lists read for the candidates",
+    // 7: the matcher's second step: the list of a kept word opened with positions for one step of candidates
+    "lists opened for the places of candidates",
     // 8: the steps of the automata of the count: one for each letter of a word list that a walk visits (D324)
     "automaton steps of the count",
-    // 9: a segment and field answered by the fast search of a `prefix` of several pieces (A, B, C: pfast.rs, D325)
-    "prefix fields answered fast",
-    // 10: that search had no room (or no kept words): the scan answered
-    "prefix fields that fell back",
+    // 9: a segment and field with a recipe answered by the fast search of a `contains` or `prefix` of several pieces
+    // of at most 9 positions (A, B, C from the cells: pfast.rs, D325 and gate 5 step 3)
+    "fields answered fast",
+    // 10: that search had no room, or a cell it needs was not made: the scan answered
+    "fields that fell back",
     // 11: B: spans found through the matches in an owner's own pieces
     "B spans",
     // 12: C: spans found in the stitches
     "C spans",
-    // 13: kept words looked up in another word list (an owner's own text, the stitches)
-    "looks of kept words",
+    // 13: a stream of one pattern over the word list of the stitches of one segment and text field (C)
+    "walks of the stitches",
+    // 14: a cell made: the count and the one match pass of one segment and text field in a call
+    "cells made",
+    // 15: a step of the matcher made again with half its candidates (its pairs did not fit)
+    "steps of the matcher made again with fewer candidates",
+    // 16: an owner field with no recipe (its spans own pieces) answered from its cell (no walk by today's query)
+    "owner fields with no recipe answered from their cell",
 ];
-pub const WALK_COUNT: usize = 14;
+pub const WALK_COUNT: usize = 17;
 const OWN: usize = 0;
 const W: usize = 1;
 pub(crate) const TODAY: usize = 2;
@@ -75,16 +82,16 @@ pub(crate) const FAST: usize = 9;
 pub(crate) const FELL_BACK: usize = 10;
 pub(crate) const B_SPANS: usize = 11;
 pub(crate) const C_SPANS: usize = 12;
-pub(crate) const LOOKS: usize = 13;
+pub(crate) const X_WALKS: usize = 13;
+pub(crate) const CELLS: usize = 14;
+const HALVED: usize = 15;
+pub(crate) const FROM_CELL: usize = 16;
 const AGAIN: usize = 3;
 const NO_ROOM: usize = 4;
-const ANSWERED: usize = 5;
-const WHOLE: usize = 6;
-const CURSORS: usize = 7;
-const STEPS: usize = 8;
-
-/// A word in fewer documents is read whole into the sorted list of its group (Tantivy: `SPARSE_TERM_DOC_THRESHOLD`).
-const SPARSE: u32 = 100;
+pub(crate) const ANSWERED: usize = 5;
+const DOC_LISTS: usize = 6;
+const PLACE_LISTS: usize = 7;
+pub(crate) const STEPS: usize = 8;
 
 /// The counts of the walks of a store (`ScanState::walks`, `testing::walks`), and the cap of a walk
 /// (`testing::walk_cap`).
@@ -194,8 +201,6 @@ pub(crate) struct Pattern {
     /// For each requirement: its pattern among the different ones (`groups` of them).
     pub(crate) group: Vec<usize>,
     pub(crate) groups: usize,
-    /// A `prefix` (false: a `contains`).
-    pub(crate) prefix: bool,
     /// Positions from the first requirement to the last.
     pub(crate) len: u32,
 }
@@ -223,7 +228,7 @@ impl Pattern {
             })
             .collect();
         let len = reqs.iter().map(|r| r.0).max().unwrap_or(0) + 1;
-        Ok(Pattern { regexes, offsets: reqs.iter().map(|r| r.0).collect(), group, groups: seen.len(), prefix: !inside, len })
+        Ok(Pattern { regexes, offsets: reqs.iter().map(|r| r.0).collect(), group, groups: seen.len(), len })
     }
 }
 
@@ -263,9 +268,6 @@ impl Budget<'_> {
 pub(crate) struct Plan {
     /// For each pattern (`Pattern::group`): the term infos of its own words, in the order of the word list.
     pub(crate) own: Vec<Vec<TermInfo>>,
-    /// When asked (`walk`'s `keys`): for each pattern, the bytes of every word it takes (own and W, each once), one
-    /// after the other, and the end of each.
-    pub(crate) keys: Option<Vec<(Vec<u8>, Vec<u32>)>>,
     /// The bytes of the lists, given back when the plan goes.
     _lease: Lease,
 }
@@ -288,20 +290,19 @@ pub(crate) enum Walk {
 ///
 /// `keep`: the own words met are kept (`Plan`), each reserved before it is kept; with no room the count goes on
 /// and gives `Legal(None)`.
-pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexReader, keep: Option<Budget<'_>>, keys: bool, walks: &Walks) -> tantivy::Result<Walk> {
+pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexReader, keep: Option<Budget<'_>>, walks: &Walks) -> tantivy::Result<Walk> {
     let mut sum = 0u64;
     // One count for each different pattern: bounded by the query (at most `query::MAX_PHRASE_POSITIONS` requirements),
     // like Tantivy's own state for each requirement: the mandatory count of D321, not the reserved optional work.
     let mut counted: Vec<Option<u64>> = vec![None; p.groups];
-    type Kept = (Vec<Vec<TermInfo>>, Option<Vec<(Vec<u8>, Vec<u32>)>>, Lease);
+    type Kept = (Vec<Vec<TermInfo>>, Lease);
     let mut kept: Option<Kept> = None;
     if let Some(b) = keep {
         let mut lease = b.lease();
-        let (mut lists, mut words): (Vec<Vec<TermInfo>>, Vec<(Vec<u8>, Vec<u32>)>) = (Vec::new(), Vec::new());
-        if b.room(&mut lease, &mut lists, p.groups) && (!keys || b.room(&mut lease, &mut words, p.groups)) {
+        let mut lists: Vec<Vec<TermInfo>> = Vec::new();
+        if b.room(&mut lease, &mut lists, p.groups) {
             lists.resize_with(p.groups, Vec::new);
-            words.resize_with(if keys { p.groups } else { 0 }, Default::default);
-            kept = Some((lists, keys.then_some(words), lease));
+            kept = Some((lists, lease));
         } else {
             walks.add(NO_ROOM, 1);
         }
@@ -316,7 +317,8 @@ pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexRead
             None => {
                 let room = u64::from(MAX_WORDS) - sum;
                 walks.add(OWN, 1);
-                walks.add(W, 1);
+                // An owner field with no recipe has no W: nothing is walked there.
+                walks.add(W, u64::from(w.terms().num_terms() > 0));
                 // The two lists are sorted: walk both with the pattern, a word that both have once. Each walk visits
                 // each letter of its list at most once (D324): its steps are counted and capped.
                 let (sa, sb) = (std::cell::Cell::new(0u64), std::cell::Cell::new(0u64));
@@ -342,23 +344,12 @@ pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexRead
                         _ => false,
                     };
                     let mut full = false;
-                    if let Some((lists, words, lease)) = &mut kept {
+                    if let Some((lists, lease)) = &mut kept {
                         let bud = keep.expect("kept words have a budget");
-                        if let Some(words) = words {
-                            let key = if take_own { a.key() } else { b.key() };
-                            let (bytes, ends) = &mut words[g];
-                            match bud.room(lease, bytes, key.len()) && bud.room(lease, ends, 1) {
-                                true => {
-                                    bytes.extend_from_slice(key);
-                                    ends.push(bytes.len() as u32);
-                                }
-                                false => full = true,
-                            }
-                        }
                         // `testing::walk_room`: no room after that many kept own words of the field.
                         let hook = walks.2.load(Relaxed);
                         let over = hook > 0 && lists.iter().map(Vec::len).sum::<usize>() as u64 >= hook;
-                        if take_own && !full {
+                        if take_own {
                             match !over && bud.room(lease, &mut lists[g], 1) {
                                 true => lists[g].push(a.value().clone()),
                                 false => full = true,
@@ -401,31 +392,7 @@ pub(crate) fn walk(p: &Pattern, own: &InvertedIndexReader, w: &InvertedIndexRead
             return Err(tantivy::TantivyError::InvalidArgument(format!("{TANTIVY_LIMIT} {sum}")));
         }
     }
-    Ok(Walk::Legal(kept.map(|(own, keys, lease)| Plan { own, keys, _lease: lease })))
-}
-
-/// The union of the lists of the words of one group in one field of one segment (see the module doc).
-struct Union {
-    /// One word: its list with positions.
-    one: Option<SegmentPostings>,
-    /// Several words: the documents of all of them.
-    docs: Option<BitSet>,
-    /// The words in fewer than `SPARSE` documents: (document, position), sorted, each once; `at`: the first pair of a
-    /// document not passed yet.
-    sparse: Vec<(DocId, u32)>,
-    at: usize,
-    /// The other words: their lists.
-    dense: Vec<SegmentPostings>,
-}
-
-impl Union {
-    fn len(&self) -> u64 {
-        match (&self.one, &self.docs) {
-            (Some(l), _) => u64::from(l.doc_freq()),
-            (None, Some(d)) => d.len() as u64,
-            _ => 0,
-        }
-    }
+    Ok(Walk::Legal(kept.map(|(own, lease)| Plan { own, _lease: lease })))
 }
 
 /// The bytes of a bit set for documents up to `max` (Tantivy: one `u64` for 64 of them).
@@ -433,73 +400,104 @@ pub(crate) fn bitset_bytes(max: u32) -> usize {
     (max as usize).div_ceil(64) * 8
 }
 
-/// Makes the union of `infos` (one or more words of one field). None: no room.
-fn union(inv: &InvertedIndexReader, max_doc: u32, infos: &[TermInfo], budget: Budget<'_>, lease: &mut Lease, walks: &Walks) -> tantivy::Result<Option<Union>> {
-    let mut u = Union { one: None, docs: None, sparse: Vec::new(), at: 0, dense: Vec::new() };
-    if let [info] = infos {
-        if !budget.grow(lease, crate::fast::CURSOR_BYTES) {
-            return Ok(None);
+/// The words of the list `inv` that pattern `i` of `p` takes: their term infos, added to `out` (each reserved before
+/// it is kept). One counted and capped walk (D324). For a list whose words are all words of a text that the count
+/// found legal (the stitches of a field: C), so it never holds more than the limit. Ok(false): no room.
+pub(crate) fn takes(p: &Pattern, i: usize, inv: &InvertedIndexReader, budget: Budget<'_>, lease: &mut Lease, walks: &Walks, out: &mut Vec<TermInfo>) -> tantivy::Result<bool> {
+    let steps = std::cell::Cell::new(0u64);
+    let cap = cap(walks, inv.terms().num_terms());
+    let mut s = inv.terms().search(Counted { re: &p.regexes[i], steps: &steps, cap }).into_stream()?;
+    let mut fits = true;
+    while s.advance() {
+        if !budget.room(lease, out, 1) {
+            fits = false;
+            break;
         }
-        u.one = Some(inv.read_postings_from_terminfo(info, IndexRecordOption::WithFreqsAndPositions)?);
-        return Ok(Some(u));
+        out.push(s.value().clone());
     }
-    if !budget.grow(lease, bitset_bytes(max_doc)) {
-        return Ok(None);
+    walks.add(STEPS, steps.get());
+    if steps.get() > cap {
+        return Err(tantivy::TantivyError::InternalError(format!("a walk of a word list passed its bound (D324): {} steps over {} words", steps.get(), inv.terms().num_terms())));
     }
-    let mut docs = BitSet::with_max_value(max_doc);
-    let mut block: Option<BlockSegmentPostings> = None;
-    let mut pos = Vec::new();
-    for info in infos {
-        if info.doc_freq < SPARSE {
-            walks.add(WHOLE, 1);
-            let mut l = inv.read_postings_from_terminfo(info, IndexRecordOption::WithFreqsAndPositions)?;
-            while l.doc() != TERMINATED {
-                let d = l.doc();
-                docs.insert(d);
-                pos.clear();
-                if !budget.room(lease, &mut pos, l.term_freq() as usize) || !budget.room(lease, &mut u.sparse, l.term_freq() as usize) {
-                    return Ok(None);
-                }
-                l.positions(&mut pos);
-                u.sparse.extend(pos.iter().map(|p| (d, *p)));
-                l.advance();
-            }
-            continue;
-        }
-        if !budget.room(lease, &mut u.dense, 1) || !budget.grow(lease, crate::fast::CURSOR_BYTES) {
-            return Ok(None);
-        }
-        walks.add(CURSORS, 1);
-        // The documents first, by blocks (no positions), then the list with positions as a cursor.
-        let b = match &mut block {
-            Some(b) => {
-                inv.reset_block_postings_from_terminfo(info, b)?;
-                b
-            }
-            None => block.insert(inv.read_block_postings_from_terminfo(info, IndexRecordOption::Basic)?),
-        };
-        loop {
-            let ds = b.docs();
-            if ds.is_empty() {
-                break;
-            }
-            ds.iter().for_each(|d| {
-                docs.insert(*d);
-            });
-            b.advance();
-        }
-        u.dense.push(inv.read_postings_from_terminfo(info, IndexRecordOption::WithFreqsAndPositions)?);
-    }
-    u.sparse.sort_unstable();
-    u.sparse.dedup();
-    u.docs = Some(docs);
-    Ok(Some(u))
+    Ok(fits)
 }
 
-/// Every document of a field that `keep` takes and in which, at some start `s`, every requirement `i` (offset
-/// `offsets[i]`, group `group[i]`) has at `s + offset` one of the words `infos[group]` (term infos of `inv`), with
-/// its starts (sorted; only the first when `first_only`). `found` returns false to stop. A group with no word: no
-/// match. Ok(false): no room (in `lease`, of `budget`).
+/// The most bytes of the (document, position) pairs and the candidates of one match pass: a pass that needs more
+/// works on fewer candidate documents at a time (`matches`). So one pass never takes the search budget of its call
+/// (16 MiB) from the other passes of the call (the threads of a count, the cells kept for B). The places and the
+/// starts of ONE document are reserved outside the cap (each is at most half the bytes of that document's pairs, 4
+/// bytes for 8), so a pass holds at most twice the cap and its bit sets.
+pub(crate) const PASS_BYTES: usize = 2 << 20;
+
+/// The most candidate documents of one step of a match pass.
+const CHUNK: usize = 1 << 16;
+
+/// The room of one match pass: a lease in the search budget of the call, given back when the pass ends, and the cap
+/// of its pairs (`PASS_BYTES`).
+struct Pass<'a> {
+    budget: Budget<'a>,
+    lease: Lease,
+    left: usize,
+}
+
+impl Pass<'_> {
+    /// Room for `more` entries more in `v`, reserved before it grows. `capped`: the bytes count in the cap of the pass.
+    /// The capacity doubles while that fits; else it is what is needed.
+    fn room<T>(&mut self, v: &mut Vec<T>, more: usize, capped: bool) -> bool {
+        let need = v.len() + more;
+        if need <= v.capacity() {
+            return true;
+        }
+        let size = std::mem::size_of::<T>();
+        for cap in [need.max(v.capacity() * 2).max(16), need] {
+            let bytes = (cap - v.capacity()) * size;
+            if (capped && bytes > self.left) || !self.budget.grow(&mut self.lease, bytes) {
+                continue;
+            }
+            if capped {
+                self.left -= bytes;
+            }
+            v.reserve_exact(cap - v.len());
+            // An allocator may give more than asked: that is counted too.
+            let extra = v.capacity().saturating_sub(cap) * size;
+            return extra == 0 || self.budget.grow(&mut self.lease, extra);
+        }
+        false
+    }
+}
+
+/// The first document at or after `from` in a bit set of `words` (one bit a document).
+fn next_bit(words: &[u64], from: DocId) -> Option<DocId> {
+    let mut w = (from / 64) as usize;
+    if w >= words.len() {
+        return None;
+    }
+    let mut bits = words[w] & (u64::MAX << (from % 64));
+    loop {
+        if bits != 0 {
+            return Some(w as DocId * 64 + bits.trailing_zeros());
+        }
+        w += 1;
+        if w == words.len() {
+            return None;
+        }
+        bits = words[w];
+    }
+}
+
+/// Every document of a field in which, at some start `s`, every requirement `i` (offset `offsets[i]`, group
+/// `group[i]`) has at `s + offset` one of the words `infos[group]` (term infos of `inv`), with its starts (sorted,
+/// each once). Deleted documents too. `found` returns false to stop. A group with no word: no match. Ok(false): no
+/// room (in the search budget of the call).
+///
+/// Two steps (gate 5 step 3, P5-NEW-2). THE CANDIDATES: the documents that have a word of EVERY group, from the
+/// document lists alone (no positions): one bit set, each group's documents ANDed into it, the group with the fewest
+/// entries first. THE PLACES: only for the candidates, at most `CHUNK` of them at a time: each word's list with
+/// positions is opened once for a step (never when its next document is past the step), walked by seeks to the
+/// candidates, and its (document, position) pairs kept; then the groups' pairs are sorted and each candidate is
+/// tested by the rule above. The pairs of a step are capped (`PASS_BYTES`, and the budget): when they do not fit,
+/// the step is made again with half the candidates, down to one document; only a single document whose places do not
+/// fit ends the pass with no room. One list is open at a time (Tantivy's own matcher holds a cursor for each word).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn matches(
     inv: &InvertedIndexReader,
@@ -507,159 +505,188 @@ pub(crate) fn matches(
     offsets: &[u32],
     group: &[usize],
     infos: &[&[TermInfo]],
-    first_only: bool,
-    keep: impl Fn(DocId) -> bool,
     budget: Budget<'_>,
-    lease: &mut Lease,
     walks: &Walks,
     mut found: impl FnMut(DocId, &[u32]) -> bool,
 ) -> tantivy::Result<bool> {
-    if infos.iter().any(|i| i.is_empty()) {
+    if infos.iter().any(|i| i.is_empty()) || max_doc == 0 {
         return Ok(true);
     }
-    let mut unions = Vec::new();
-    if !budget.room(lease, &mut unions, infos.len()) {
+    let mut pass = Pass { budget, lease: budget.lease(), left: PASS_BYTES };
+    let groups = infos.len();
+    let n_words: usize = infos.iter().map(|i| i.len()).sum();
+    // The tables of a pass: a few words for each group and each kept word.
+    let mut order: Vec<usize> = Vec::new();
+    let mut base: Vec<usize> = Vec::new();
+    let (mut next, mut staged): (Vec<DocId>, Vec<DocId>) = (Vec::new(), Vec::new());
+    // The pairs of every group in ONE list (a step that is made again with fewer candidates has the room of the
+    // step before), the part of each group in it, and the places of one document in each part.
+    let mut pairs: Vec<(DocId, u32)> = Vec::new();
+    let mut part: Vec<(usize, usize)> = Vec::new();
+    let mut at: Vec<(usize, usize)> = Vec::new();
+    let (mut cand, mut tmp): (Vec<u64>, Vec<u64>) = (Vec::new(), Vec::new());
+    let bit_words = (max_doc as usize).div_ceil(64);
+    if !pass.room(&mut order, groups, false)
+        || !pass.room(&mut base, groups, false)
+        || !pass.room(&mut part, groups, false)
+        || !pass.room(&mut at, groups, false)
+        || !pass.room(&mut next, n_words, false)
+        || !pass.room(&mut staged, n_words, false)
+        || !pass.room(&mut cand, bit_words, false)
+        || (groups > 1 && !pass.room(&mut tmp, bit_words, false))
+        // one reader of blocks and one list with positions at a time (an estimate, as in gate 4)
+        || !pass.budget.grow(&mut pass.lease, 2 * crate::fast::CURSOR_BYTES)
+    {
         return Ok(false);
     }
+    order.extend(0..groups);
+    order.sort_by_key(|g| (infos[*g].iter().map(|i| u64::from(i.doc_freq)).sum::<u64>(), *g));
+    let mut sum = 0;
     for i in infos {
-        match union(inv, max_doc, i, budget, lease, walks)? {
-            Some(u) => unions.push(u),
-            None => return Ok(false),
-        }
+        base.push(sum);
+        sum += i.len();
     }
-    let mut places: Vec<Vec<u32>> = Vec::new();
-    if !budget.room(lease, &mut places, unions.len()) {
-        return Ok(false);
-    }
-    places.resize_with(unions.len(), Vec::new);
-    let mut starts: Vec<u32> = Vec::new();
-    // The candidates: the documents of a group of one word with the shortest list, or else of the smallest bit set
-    // (a copy, reserved), tested against every other group.
-    let lead = (0..unions.len()).filter(|g| unions[*g].one.is_some()).min_by_key(|g| unions[*g].len());
-    let mut from_bits = match lead {
-        Some(_) => None,
-        None => {
-            let g = (0..unions.len()).min_by_key(|g| unions[*g].len()).expect("a phrase has requirements");
-            if !budget.grow(lease, bitset_bytes(max_doc)) {
-                return Ok(false);
-            }
-            Some(BitSetDocSet::from(unions[g].docs.clone().expect("a group of several words has its bit set")))
-        }
-    };
-    let mut target = match (lead, &mut from_bits) {
-        (Some(g), _) => unions[g].one.as_ref().expect("a lead of one word").doc(),
-        (None, Some(b)) => b.doc(),
-        _ => unreachable!(),
-    };
-    let next = |unions: &mut Vec<Union>, from_bits: &mut Option<BitSetDocSet>, at_least: Option<DocId>| match (lead, from_bits, at_least) {
-        (Some(g), _, None) => unions[g].one.as_mut().expect("a lead of one word").advance(),
-        (Some(g), _, Some(d)) => {
-            let l = unions[g].one.as_mut().expect("a lead of one word");
-            if l.doc() < d { l.seek(d) } else { l.doc() }
-        }
-        (None, Some(b), None) => b.advance(),
-        (None, Some(b), Some(d)) => b.seek(d),
-        (None, None, _) => TERMINATED,
-    };
-    'docs: while target != TERMINATED {
-        // Every group of one word at `target`, or the next candidate at or after the document one of them is at.
-        for g in 0..unions.len() {
-            if let Some(l) = &mut unions[g].one {
-                let d = if l.doc() < target { l.seek(target) } else { l.doc() };
-                if d > target {
-                    target = if d == TERMINATED { TERMINATED } else { next(&mut unions, &mut from_bits, Some(d)) };
-                    continue 'docs;
+    next.resize(n_words, 0);
+    staged.resize(n_words, 0);
+    part.resize(groups, (0, 0));
+    at.resize(groups, (0, 0));
+    cand.resize(bit_words, 0);
+    tmp.resize(if groups > 1 { bit_words } else { 0 }, 0);
+    // The candidates.
+    let mut block: Option<BlockSegmentPostings> = None;
+    for (k, &g) in order.iter().enumerate() {
+        let into = if k == 0 {
+            &mut cand
+        } else {
+            tmp.fill(0);
+            &mut tmp
+        };
+        for info in infos[g] {
+            walks.add(DOC_LISTS, 1);
+            let b = match &mut block {
+                Some(b) => {
+                    inv.reset_block_postings_from_terminfo(info, b)?;
+                    b
                 }
-            }
-        }
-        if !unions.iter().all(|u| u.docs.as_ref().is_none_or(|b| b.contains(target))) || !keep(target) {
-            target = next(&mut unions, &mut from_bits, None);
-            continue;
-        }
-        // The positions of each group in the document.
-        for (u, out) in unions.iter_mut().zip(places.iter_mut()) {
-            out.clear();
-            if let Some(l) = &mut u.one {
-                if !budget.room(lease, out, l.term_freq() as usize) {
-                    return Ok(false);
-                }
-                l.positions(out);
-                continue;
-            }
-            while u.at < u.sparse.len() && u.sparse[u.at].0 < target {
-                u.at += 1;
-            }
-            let n = u.sparse[u.at..].iter().take_while(|x| x.0 == target).count();
-            if !budget.room(lease, out, n) {
-                return Ok(false);
-            }
-            out.extend(u.sparse[u.at..u.at + n].iter().map(|x| x.1));
-            let mut sources = usize::from(n > 0);
-            for l in u.dense.iter_mut() {
-                let d = if l.doc() < target { l.seek(target) } else { l.doc() };
-                if d == target {
-                    if !budget.room(lease, out, l.term_freq() as usize) {
-                        return Ok(false);
-                    }
-                    l.append_positions_with_offset(0, out);
-                    sources += 1;
-                }
-            }
-            if sources > 1 {
-                out.sort_unstable();
-                out.dedup();
-            }
-        }
-        // The requirement with the fewest places leads the compare of positions.
-        let first = (0..offsets.len()).min_by_key(|i| places[group[*i]].len()).expect("a phrase has requirements");
-        let o0 = offsets[first];
-        starts.clear();
-        if !budget.room(lease, &mut starts, places[group[first]].len()) {
-            return Ok(false);
-        }
-        for q in &places[group[first]] {
-            let Some(s) = q.checked_sub(o0) else { continue };
-            if offsets.iter().zip(group).all(|(o, g)| s.checked_add(*o).is_some_and(|x| places[*g].binary_search(&x).is_ok())) {
-                starts.push(s);
-                if first_only {
+                None => block.insert(inv.read_block_postings_from_terminfo(info, IndexRecordOption::Basic)?),
+            };
+            loop {
+                let ds = b.docs();
+                if ds.is_empty() {
                     break;
                 }
+                for d in ds {
+                    into[(*d / 64) as usize] |= 1 << (*d % 64);
+                }
+                b.advance();
             }
         }
-        starts.sort_unstable();
-        if !starts.is_empty() && !found(target, &starts) {
+        if k > 0 {
+            cand.iter_mut().zip(&tmp).for_each(|(c, t)| *c &= *t);
+        }
+        if cand.iter().all(|w| *w == 0) {
             return Ok(true);
         }
-        target = next(&mut unions, &mut from_bits, None);
     }
-    Ok(true)
-}
-
-/// The documents of field `inv` that match the requirements from the kept own words of `plan`: today's answer of the
-/// own text, with no walk of the word list. Deleted documents too, as Tantivy's lists keep them until a merge (the
-/// collectors drop them): an AND asks its later conditions where this one has a document, deleted or not, as the
-/// store with pieces off does (D320). None: no room.
-pub(crate) fn own_docs(seg: &tantivy::SegmentReader, inv: &InvertedIndexReader, p: &Pattern, plan: &Plan, budget: Budget<'_>, walks: &Walks) -> tantivy::Result<Option<(BitSet, Lease)>> {
-    let mut lease = budget.lease();
-    if !budget.grow(&mut lease, bitset_bytes(seg.max_doc())) {
-        return Ok(None);
+    drop(block);
+    // The places, a step of candidates at a time.
+    let (mut chunk, mut pos, mut starts): (Vec<DocId>, Vec<u32>, Vec<u32>) = (Vec::new(), Vec::new(), Vec::new());
+    let mut size = CHUNK.min(cand.iter().map(|w| w.count_ones() as usize).sum());
+    let mut from: DocId = 0;
+    loop {
+        chunk.clear();
+        if !pass.room(&mut chunk, size, true) {
+            if size == 1 {
+                return Ok(false);
+            }
+            size = (size / 2).max(1);
+            continue;
+        }
+        let mut d = from;
+        while chunk.len() < size {
+            let Some(c) = next_bit(&cand, d) else { break };
+            chunk.push(c);
+            d = c + 1;
+        }
+        let Some(&last) = chunk.last() else { return Ok(true) };
+        staged.copy_from_slice(&next);
+        let mut fits = true;
+        pairs.clear();
+        'fill: for g in 0..groups {
+            let start = pairs.len();
+            for (wi, info) in infos[g].iter().enumerate() {
+                if next[base[g] + wi] > last {
+                    continue;
+                }
+                walks.add(PLACE_LISTS, 1);
+                let mut l = inv.read_postings_from_terminfo(info, IndexRecordOption::WithFreqsAndPositions)?;
+                let mut i = 0;
+                let mut d = if l.doc() < chunk[0] { l.seek(chunk[0]) } else { l.doc() };
+                while d <= last {
+                    i += chunk[i..].partition_point(|c| *c < d);
+                    if chunk[i] == d {
+                        let tf = l.term_freq() as usize;
+                        pos.clear();
+                        if !pass.room(&mut pos, tf, false) || !pass.room(&mut pairs, tf, true) {
+                            fits = false;
+                            break 'fill;
+                        }
+                        l.positions(&mut pos);
+                        pairs.extend(pos.iter().map(|p| (d, *p)));
+                        d = l.advance();
+                    } else {
+                        d = l.seek(chunk[i]);
+                    }
+                }
+                staged[base[g] + wi] = d;
+            }
+            part[g] = (start, pairs.len());
+        }
+        if !fits {
+            if chunk.len() == 1 {
+                return Ok(false);
+            }
+            walks.add(HALVED, 1);
+            size = chunk.len() / 2;
+            continue;
+        }
+        std::mem::swap(&mut next, &mut staged);
+        for (g, &(a, b)) in part.iter().enumerate() {
+            if infos[g].len() > 1 {
+                pairs[a..b].sort_unstable();
+            }
+            at[g] = (a, a);
+        }
+        for &d in &chunk {
+            for (g, &(_, end)) in part.iter().enumerate() {
+                let a = at[g].1 + pairs[at[g].1..end].partition_point(|x| x.0 < d);
+                at[g] = (a, a + pairs[a..end].partition_point(|x| x.0 == d));
+            }
+            // The requirement with the fewest places leads the compare of positions.
+            let first = (0..offsets.len()).min_by_key(|i| at[group[*i]].1 - at[group[*i]].0).expect("a phrase has requirements");
+            let (o0, lead) = (offsets[first], &pairs[at[group[first]].0..at[group[first]].1]);
+            starts.clear();
+            if !pass.room(&mut starts, lead.len(), false) {
+                return Ok(false);
+            }
+            for q in lead {
+                let Some(s) = q.1.checked_sub(o0) else { continue };
+                let holds = |(o, g): (&u32, &usize)| s.checked_add(*o).is_some_and(|x| pairs[at[*g].0..at[*g].1].binary_search_by_key(&x, |y| y.1).is_ok());
+                if offsets.iter().zip(group).all(holds) {
+                    starts.push(s);
+                }
+            }
+            starts.sort_unstable();
+            starts.dedup();
+            if !starts.is_empty() && !found(d, &starts) {
+                return Ok(true);
+            }
+        }
+        if last == u32::MAX {
+            return Ok(true);
+        }
+        from = last + 1;
     }
-    let mut out = BitSet::with_max_value(seg.max_doc());
-    let mut infos: Vec<&[TermInfo]> = Vec::new();
-    if !budget.room(&mut lease, &mut infos, plan.own.len()) {
-        return Ok(None);
-    }
-    infos.extend(plan.own.iter().map(Vec::as_slice));
-    let all = matches(inv, seg.max_doc(), &p.offsets, &p.group, &infos, true, |_| true, budget, &mut lease, walks, |d, _| {
-        out.insert(d);
-        true
-    })?;
-    if !all {
-        return Ok(None);
-    }
-    walks.add(ANSWERED, 1);
-    // The answer keeps its reservation: the scorer that holds it holds the lease (`scan::Kept`).
-    Ok(Some((out, lease)))
 }
 
 #[cfg(test)]

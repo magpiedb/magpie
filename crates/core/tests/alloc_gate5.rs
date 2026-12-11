@@ -104,7 +104,7 @@ fn the_work_of_gate_5_reserves_what_grows_with_the_data() -> Result<()> {
         assert_eq!(on_st.count(&f)?, off_st.count(&f)?, "{t:?}");
     }
     let w = testing::walks(on_st);
-    assert!(w[5] > 0 && w[9] > 0 && w[6] > 0, "the own answer and the fast prefix ran, with lists read whole: {w:?}");
+    assert!(w[14] > 0 && w[9] > 0 && w[6] > 0 && w[7] > 0, "cells were made, the fast search answered, the matcher read lists: {w:?}");
     // A small budget: whatever the work makes, no allocation of it passes the budget.
     let was = testing::search_budget(on_st, BUDGET);
     LARGEST.store(0, Relaxed);

@@ -1419,6 +1419,8 @@ impl Store {
                         _ => nparts = None,
                     }
                 }
+                // The cells of a `contains` or `prefix` of several pieces: one set for the part, for both text fields.
+                let cells = std::sync::Arc::new(crate::pfast::Cells::default());
                 let in_field = |fld: &Field| -> Result<Box<dyn Query>> {
                     let which = [fs.input, fs.output].iter().position(|cut| cut == fld);
                     Ok(match which {
@@ -1430,7 +1432,8 @@ impl Store {
                                 (Some(q), Some(inside)) => Some(std::sync::Arc::new(crate::expand::Pattern::new(&words, inside, q).map_err(Error::Index)?)),
                                 _ => None,
                             };
-                            Box::new(crate::scan::Scan { today, which, fields: *fs, state: self.scan.clone(), every: scan, fast: fast.clone(), pattern, ask: ask.clone(), needs: needs.clone() })
+                            let cells = pattern.is_some().then(|| cells.clone());
+                            Box::new(crate::scan::Scan { today, which, fields: *fs, state: self.scan.clone(), every: scan, fast: fast.clone(), pattern, cells, ask: ask.clone(), needs: needs.clone() })
                         }
                         None => today(*fld)?,
                     })

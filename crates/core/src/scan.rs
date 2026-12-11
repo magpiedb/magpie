@@ -54,6 +54,9 @@ pub(crate) struct Scan {
     pub fast: Option<Arc<crate::fast::Part>>,
     /// A `contains` or `prefix` of several pieces: its requirements (the word limit, the kept words: expand.rs).
     pub pattern: Option<Arc<crate::expand::Pattern>>,
+    /// The cells of that text part in this call (pfast.rs): the count and the one match pass of each segment and text
+    /// field, shared by the searches of both text fields.
+    pub cells: Option<Arc<crate::pfast::Cells>>,
     /// The call (its search budget holds the kept words).
     pub ask: Arc<crate::fast::Ask>,
     /// The requirements of the part for the streaming scan (scan_stream.rs, gate 6): what scans the candidates.
@@ -70,6 +73,7 @@ impl Clone for Scan {
             every: self.every,
             fast: self.fast.clone(),
             pattern: self.pattern.clone(),
+            cells: self.cells.clone(),
             ask: self.ask.clone(),
             needs: self.needs.clone(),
         }
@@ -91,6 +95,7 @@ impl Query for Scan {
             fast_weight: OnceLock::new(),
             today: self.today.weight(scoring)?,
             pattern: self.pattern.clone(),
+            cells: self.cells.clone(),
             ask: self.ask.clone(),
             which: self.which,
             fields: self.fields,
@@ -109,6 +114,7 @@ struct ScanWeight {
     today: Box<dyn Weight>,
     /// A `contains` or `prefix` of several pieces: its requirements (`expand::walk`). Only it has the word limit.
     pattern: Option<Arc<crate::expand::Pattern>>,
+    cells: Option<Arc<crate::pfast::Cells>>,
     ask: Arc<crate::fast::Ask>,
     which: usize,
     fields: Fields,
@@ -213,56 +219,72 @@ impl ScanWeight {
     }
 
     /// The answer of a segment. A segment with a recipe in the field is answered by the fast search; when that has
-    /// no room, or for a `contains` or `prefix` of several words that the fast prefix does not answer, by the
-    /// streaming scan of its candidates. A segment with no recipe in the field has no W there (the writer gives W
-    /// only to a text with a pointer, and a pointer comes with a recipe; a dead document keeps its column values
-    /// until a merge drops both): its own word list is the whole one, and today's query counts the limit as it is.
+    /// no room, or for a `contains` or `prefix` of several words that the fast search of pfast.rs does not answer,
+    /// by the streaming scan of its candidates. A segment with no recipe in the field has no W there (the writer
+    /// gives W only to a text with a pointer, and a pointer comes with a recipe; a dead document keeps its column
+    /// values until a merge drops both): its own word list is the whole one, and today's query counts the limit as
+    /// it is.
     fn answer(&self, seg: &SegmentReader, boost: tantivy::Score) -> tantivy::Result<Answer> {
-        if !self.recipes(seg)? {
-            return Ok(Answer::Today);
+        let several = self.pattern.as_ref().zip(self.cells.as_ref());
+        let recipe = self.recipes(seg)?;
+        if !recipe {
+            // A field with no recipe in which spans OWN pieces (a store with pieces: the answers of a chat own what
+            // the next inputs point to) is an owner field of B: its own text is matched once in the call, by its
+            // cell (pfast.rs), and answered from it here: the same documents and the same refusal as today's query
+            // gives (its words are its own list: it has no W), with no second walk of its word list. Any other
+            // field with no recipe (every field of a store with no pieces) is today's, as before.
+            let owner = match several {
+                Some((p, _)) if p.len <= crate::pfast::MOST && self.searcher.is_some() => crate::fast::owns_pieces(&self.state.reader, seg, self.which, &mut crate::prim::Tank::free())?.unwrap_or(false),
+                _ => false,
+            };
+            if !owner {
+                return Ok(Answer::Today);
+            }
         }
         // The word limit of several pieces, on the whole text of the field (own words and W), FIRST: before the fast
         // search, today's query and the scan, here where the query asks this text of this segment (gate 5, D320).
         // Legal: the own words cannot be over it. No word for a requirement: no span of the field matches. The count
-        // keeps the own words it meets (D323): today's answer of the own text comes from them, with no second walk
-        // of the word list.
-        let field = [self.fields.input, self.fields.output][self.which];
-        let budget = crate::expand::Budget { state: &self.state.reader, ask: &self.ask };
+        // keeps the own words it meets (D323), and the cell of the field (pfast.rs) matches the own text with them
+        // once for the call: today's answer of the own text comes from it, with no second walk of the word list.
         let mut own = None;
-        if let Some(p) = &self.pattern {
-            // `testing::IN_GATE5`: what this thread allocates now is gate 5's (the count, the own answer, the fast
-            // prefix), for the allocator test; set back when the block ends, also on an early return.
+        if let Some((p, cells)) = several {
+            // `testing::IN_GATE5`: what this thread allocates now is gate 5's (the count, the match pass, the fast
+            // search), for the allocator test; set back when the block ends, also on an early return.
             let _gate5 = Gate5::on();
-            let (inv, w) = (seg.inverted_index(field)?, seg.inverted_index(self.fields.w[self.which])?);
-            // A `prefix` of at most 9 positions: the fast search of gate 5 step 2 (pfast.rs, D325) needs the words.
-            let keys = p.prefix && p.len <= crate::pfast::MOST && !self.every;
-            match crate::expand::walk(p, &inv, &w, Some(budget), keys, &self.state.walks)? {
-                crate::expand::Walk::Empty => return Ok(Answer::Made(Box::new(EmptyScorer))),
-                crate::expand::Walk::Legal(Some(plan)) => {
-                    own = crate::expand::own_docs(seg, &inv, p, &plan, budget, &self.state.walks)?;
-                    let fast = match (keys, &own, &self.searcher) {
-                        (true, Some((a, _)), Some(searcher)) => {
-                            let ctx = crate::pfast::Ctx { seg, which: self.which, fs: &self.fields, searcher, state: &self.state.reader, ask: &self.ask, walks: &self.state.walks };
-                            crate::pfast::answer(&ctx, p, &plan, a)?
-                        }
-                        _ => None,
-                    };
-                    if let Some((found, lease)) = fast {
-                        self.state.walks.add(crate::expand::FAST, 1);
-                        // The answer holds A: the own answer and the kept words give their bytes back before the
-                        // scorer is made (its lease is then the whole reservation of the answer).
-                        drop(own);
-                        drop(plan);
-                        return Ok(Answer::Made(self.kept(found, lease, boost)));
-                    }
-                    if keys {
-                        self.state.walks.add(crate::expand::FELL_BACK, 1);
+            let budget = crate::expand::Budget { state: &self.state.reader, ask: &self.ask };
+            let ctx = crate::pfast::Ctx { fs: &self.fields, searcher: self.searcher.as_ref(), state: &self.state.reader, ask: &self.ask, walks: &self.state.walks, every: self.every };
+            let cell = cells.cell(&ctx, p, seg, self.which)?;
+            match &cell.verdict {
+                crate::pfast::Verdict::Refused(m) => return Err(tantivy::TantivyError::InvalidArgument(m.clone())),
+                crate::pfast::Verdict::Empty => return Ok(Answer::Made(Box::new(EmptyScorer))),
+                crate::pfast::Verdict::Legal => {}
+            }
+            if !recipe {
+                // An owner field with no recipe: its cell's A is its whole answer; with no room, today's query.
+                if let Some(docs) = &cell.docs {
+                    let mut lease = budget.lease();
+                    if budget.grow(&mut lease, crate::expand::bitset_bytes(seg.max_doc())) {
+                        self.state.walks.add(crate::expand::FROM_CELL, 1);
+                        return Ok(Answer::Made(self.kept(docs.clone(), lease, boost)));
                     }
                 }
-                crate::expand::Walk::Legal(None) => {
-                    if keys {
-                        self.state.walks.add(crate::expand::FELL_BACK, 1);
-                    }
+                return Ok(Answer::Today);
+            }
+            // At most 9 positions: A, B and C answer the field (pfast.rs, D325 and gate 5 step 3).
+            let fast = p.len <= crate::pfast::MOST && !self.every;
+            if fast {
+                if let Some((found, lease)) = cells.answer(&ctx, p, seg, self.which, &cell)? {
+                    self.state.walks.add(crate::expand::FAST, 1);
+                    return Ok(Answer::Made(self.kept(found, lease, boost)));
+                }
+                self.state.walks.add(crate::expand::FELL_BACK, 1);
+            }
+            // The scan answers the candidates; the own text comes from the cell when it has it.
+            if let Some(docs) = &cell.docs {
+                let mut lease = budget.lease();
+                if budget.grow(&mut lease, crate::expand::bitset_bytes(seg.max_doc())) {
+                    self.state.walks.add(crate::expand::ANSWERED, 1);
+                    own = Some((docs.clone(), lease));
                 }
             }
         }
@@ -420,7 +442,7 @@ pub fn limit_cost(store: &Store, text: &crate::Text) -> Result<[u64; 5]> {
             }
             let (own, w) = (seg.inverted_index([store.fields.input, store.fields.output][which])?, seg.inverted_index(store.fields.w[which])?);
             let started = std::time::Instant::now();
-            let got = crate::expand::walk(&p, &own, &w, None, false, &store.scan.walks);
+            let got = crate::expand::walk(&p, &own, &w, None, &store.scan.walks);
             out[4] += started.elapsed().as_nanos() as u64;
             out[0] += 1;
             out[match got {

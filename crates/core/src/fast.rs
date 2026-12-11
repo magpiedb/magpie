@@ -2260,14 +2260,28 @@ pub(crate) fn pin_room(ask: &Ask, segments: usize) {
 /// Ok(None): no fuel (the tank failed), or a declined layout on a metered tank. An answer is kept in the reader
 /// state (`recipes`): the check is paid once for a segment and field, not on every call.
 pub(crate) fn has_recipe(state: &ReaderState, seg: &SegmentReader, which: usize, tank: &mut crate::prim::Tank) -> tantivy::Result<Option<bool>> {
+    has_column(state, seg, 4 + which, tank)
+}
+
+/// "A span of the segment owns a piece in text field `which`" (`p_in`, `p_out` have a value): found as `has_recipe`
+/// finds a recipe (a peek, or the header of the column; kept in the same memo), so a store with no pieces makes no
+/// part for it. Gate 5 step 3 (pfast.rs): such a field is an owner field, and its own text is matched once in a call.
+pub(crate) fn owns_pieces(state: &ReaderState, seg: &SegmentReader, which: usize, tank: &mut crate::prim::Tank) -> tantivy::Result<Option<bool>> {
+    has_column(state, seg, which, tank)
+}
+
+/// Column `col` of `f::PIECE_COLUMNS` (0, 1: the own runs; 4, 5: the recipes) has a value in the segment.
+fn has_column(state: &ReaderState, seg: &SegmentReader, col: usize, tank: &mut crate::prim::Tank) -> tantivy::Result<Option<bool>> {
+    let which = col % 2;
     if let Some(c) = state.peek::<Cols>(seg.segment_id(), COLS) {
-        return Ok(Some(c.r[which].values.num_vals() > 0));
+        return Ok(Some(if col < 2 { &c.p } else { &c.r }[which].values.num_vals() > 0));
     }
-    let key = (seg.segment_id(), which as u8);
+    // The memo's key: 0, 1 the recipes (as before), 2, 3 the own runs.
+    let key = (seg.segment_id(), if col < 2 { 2 + which as u8 } else { which as u8 });
     if let Some(known) = lock(&state.recipes).get(&key) {
         return Ok(Some(*known));
     }
-    let name = f::PIECE_COLUMNS[4 + which];
+    let name = f::PIECE_COLUMNS[col];
     if !tank.pay(crate::prim::Prim::Directory, crate::prim::directory(name.len())) {
         return Ok(None);
     }
