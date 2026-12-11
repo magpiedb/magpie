@@ -437,6 +437,17 @@ mod real_disk {
         helper: Child,
     }
 
+    /// The script of the helper of a `Disk`: `$1` the pid of the test process, then the command it runs when that
+    /// process is gone: when it is no longer the helper's parent (an orphan gets another parent). Not `kill -0`: the
+    /// pid of a process that ended can belong to another process soon, and the helper would wait for that one
+    /// (`the_helper_does_not_wait_for_a_pid_that_is_not_its_parent`). A `ps` that fails ends the wait too.
+    const HELPER: &str = "p=$1; shift; while [ \"$(ps -o ppid= -p $$ | tr -d ' ')\" = \"$p\" ]; do sleep 1; done; exec \"$@\"";
+
+    /// The helper, in a process group of its own, for the test process `pid`.
+    fn helper(pid: &str, then: &[&str]) -> std::io::Result<Child> {
+        Command::new("sh").args(["-c", HELPER, "sh", pid]).args(then).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn()
+    }
+
     impl Disk {
         fn new(tag: &str, mb: u32) -> Disk {
             let root = dir(tag);
@@ -448,21 +459,14 @@ mod real_disk {
             };
             run(&["create", "-size", &format!("{mb}m"), "-fs", "APFS", "-volname", "magpie-test", "-quiet", image.to_str().unwrap()]);
             run(&["attach", image.to_str().unwrap(), "-mountpoint", mnt.to_str().unwrap(), "-nobrowse", "-quiet"]);
-            // The helper looks once a second if this process is alive, and detaches the image when it is not. It
-            // runs in its own process group: the drop ends the whole group, the shell and its `sleep` (the old helper
-            // `sleep 900; hdiutil detach ..` had a kill of the shell only, and its `sleep` stayed 15 minutes; test
-            // `a_dropped_disk_leaves_no_process`), and a runner that ends the group of the test does not end the
-            // helper. No pipe whose end it waits for: on macOS another test thread can get a copy of a pipe before
-            // it is close-on-exec (docs/agents/lessons.md), and that end could then never come.
+            // The helper looks once a second if this process is still its parent, and detaches the image when it is
+            // not (`HELPER`). It runs in its own process group: the drop ends the whole group, the shell and its
+            // `sleep` (the old helper `sleep 900; hdiutil detach ..` had a kill of the shell only, and its `sleep`
+            // stayed 15 minutes; test `a_dropped_disk_leaves_no_process`), and a runner that ends the group of the
+            // test does not end the helper. No pipe whose end it waits for: on macOS another test thread can get a
+            // copy of a pipe before it is close-on-exec (docs/agents/lessons.md), and that end could then never come.
             let me = std::process::id().to_string();
-            let helper = Command::new("sh")
-                .args(["-c", "while kill -0 \"$2\" 2>/dev/null; do sleep 1; done; exec hdiutil detach \"$1\" -force -quiet", "sh", mnt.to_str().unwrap(), &me])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .process_group(0)
-                .spawn()
-                .expect("the helper");
+            let helper = helper(&me, &["hdiutil", "detach", mnt.to_str().unwrap(), "-force", "-quiet"]).expect("the helper");
             Disk { root, mnt, helper }
         }
 
@@ -704,6 +708,32 @@ mod real_disk {
         }
         let _ = std::fs::remove_dir_all(&root);
         assert!(gone, "the image of a test process that ended was still mounted after 60 s");
+    }
+
+    /// The pid of a test process that ended can belong to another process soon (pids are used again). The helper
+    /// must not wait for that process: it waits only while the test process is its parent. Here the pid is of a live
+    /// process that is not its parent (a `sleep` of this test): the helper must run its command at once. (With
+    /// `kill -0 <pid>` it waited as long as that other process lived: the review of 2026-12-11.)
+    #[test]
+    fn the_helper_does_not_wait_for_a_pid_that_is_not_its_parent() {
+        let d = dir("helper-pid");
+        let done = d.join("done");
+        let mut other = Command::new("sleep").arg("30").spawn().expect("sleep");
+        let mut h = helper(&other.id().to_string(), &["touch", done.to_str().unwrap()]).expect("the helper");
+        let mut ran = false;
+        for _ in 0..100 {
+            if done.exists() {
+                ran = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        unsafe { libc::killpg(h.id() as libc::pid_t, libc::SIGKILL) };
+        let _ = h.wait();
+        let _ = other.kill();
+        let _ = other.wait();
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(ran, "the helper waited 10 s for a live process that is not its parent");
     }
 
     #[test]
