@@ -95,6 +95,11 @@ PIECES=${PIECES:-0}
 # 0 or 1, nothing else: a typo must never run an "on" side with the option off (gate 6)
 case "$PIECES" in 0|1) ;; *) echo "PIECES must be 0 or 1, not $PIECES" >&2; exit 2 ;; esac
 FLAG=; [ "$PIECES" = 1 ] && FLAG=--pieces
+# No price table: since d817b8b6 an import prices a span with tokens and no cost as live ingest does (the table in the
+# box), and the direct load has no prices. With it, 258 of the 1,331 spans of `dev` came back with `cost`,
+# `inputCost`, `outputCost` and `costComputed` and "every span equal" failed (gate 6 dry run, 2026-12-11). This proof
+# is of the import, not of the prices (crates/server tests have those).
+FLAG="$FLAG --no-builtin-prices"
 import() { /usr/bin/time -l "$BIN/magpie-server" import --dir "$W/$1" --format magpie --memory-mb "$MEM" $FLAG "$W/$2" >"$W/$3.json" 2>"$W/$3.log"; }
 hours() { if [ "$PIECES" = 1 ]; then "$BIN/magpie-bench" hours "$W/$1" >"$W/hours-$2.json"; else echo null >"$W/hours-$2.json"; fi; }
 
