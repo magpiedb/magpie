@@ -495,7 +495,9 @@ async fn the_metrics_port_has_the_host_check_and_one_route() {
             assert_eq!(st, 200, "{host}: {body}");
         }
         assert_eq!(request(mport, "GET", "/v1/version", "", "").0, 404, "only /metrics");
-        assert_eq!(request(mport, "POST", "/v1/traces", JSON, "{}").0, 404, "only /metrics");
+        // No body: the server answers 404 without reading one and closes, and a body that arrives after the close
+        // makes the system answer with a reset, which the client could read before the 404 (4 of 8 runs failed).
+        assert_eq!(request(mport, "POST", "/v1/traces", JSON, "").0, 404, "only /metrics");
         assert_eq!(request(mport, "POST", "/metrics", "", "").0, 405);
     })
     .await
