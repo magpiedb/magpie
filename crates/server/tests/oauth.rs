@@ -477,7 +477,7 @@ async fn a_wrong_redirect_uri_a_replayed_code_and_a_wrong_verifier_are_refused()
     // An unknown app: a page.
     let r = h.send("GET", &authorize_path("mgpc_nobody", REDIRECT, &challenge, "s"), &[], String::new()).await;
     assert!(r.status == StatusCode::BAD_REQUEST && r.headers.get("location").is_none());
-    // No PKCE, PKCE plain, another resource: back to the app with the error, the state and iss.
+    // No PKCE, PKCE plain, another resource: a page, no redirect (anyone can register a redirect URI: RFC 9700 §4.11.2).
     let bad = |q: &str| format!("/oauth/authorize?response_type=code&client_id={client_id}&redirect_uri={}&state=s2{q}", escape(REDIRECT));
     for (q, err) in [
         (String::new(), "invalid_request"),
@@ -490,9 +490,7 @@ async fn a_wrong_redirect_uri_a_replayed_code_and_a_wrong_verifier_are_refused()
             assert_eq!(r.status, StatusCode::BAD_REQUEST, "a parameter twice: a page");
             continue;
         }
-        assert_eq!(r.status, StatusCode::SEE_OTHER, "{q}: {}", r.body);
-        let loc = query(r.header("location"));
-        assert_eq!((loc["error"].as_str(), loc["state"].as_str(), loc["iss"].as_str()), (err, "s2", PUBLIC), "{q}");
+        assert!(r.status == StatusCode::BAD_REQUEST && r.headers.get("location").is_none() && r.body.contains("Nothing was sent to the app"), "{q} ({err}): {} {}", r.status, r.body);
     }
     // The approval, then the code: a wrong verifier, another app, another redirect URI: refused, the code kept.
     let p = page(h, &client_id, &challenge).await;
@@ -564,6 +562,102 @@ async fn a_forged_consent_form_and_wrong_credentials_approve_nothing() {
     login(h, code.trim()).await;
     let p = page(h, &client_id, &challenge).await;
     assert_eq!(post_form(h, &p, &[("action", "check"), ("credential", code.trim())]).await.status, StatusCode::UNAUTHORIZED, "used");
+    assert!(s.tenants.close_all());
+}
+
+// What a caller with no key can do (review of ANU-116), in the four tests below: it cannot fill the server with big
+// registrations; made-up tokens, codes or keys block no one's login (two tests); an error found before the person acts is a page,
+// never a redirect (anyone can register a redirect URI, RFC 9700 §4.11.2); an unknown token is answered from memory
+// and never waits for the lock of the logins file (held here as by an admin command that hangs).
+
+#[tokio::test]
+async fn a_registration_is_small() {
+    let s = setup();
+    let h = &s.app;
+    // A registration is small: at most 8 redirect URIs of at most 255 characters.
+    let nine: Vec<String> = (0..9).map(|i| format!("http://127.0.0.1/cb{i}")).collect();
+    let r = register(h, &nine.iter().map(String::as_str).collect::<Vec<_>>()).await;
+    assert_eq!((r.status, r.json()["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_redirect_uri")), "{}", r.body);
+    let long = format!("https://app.example.com/{}", "a".repeat(256 - 24));
+    assert_eq!(long.len(), 256);
+    assert_eq!(register(h, &[&long]).await.status, StatusCode::BAD_REQUEST);
+    let most: Vec<String> = (0..8).map(|i| format!("https://app.example.com/{i}{}", "a".repeat(255 - 25))).collect();
+    assert!(most.iter().all(|u| u.len() == 255));
+    assert_eq!(register(h, &most.iter().map(String::as_str).collect::<Vec<_>>()).await.status, StatusCode::CREATED);
+    assert!(magpie_server::oauth_book::MAX_CLIENTS <= 1_000);
+}
+
+#[tokio::test]
+async fn made_up_tokens_and_codes_block_no_login() {
+    let s = setup();
+    let h = &s.app;
+    let t = login(h, &s.acme).await;
+    // 130 made-up refresh tokens and 130 made-up codes: the good login refreshes, and a new login works.
+    for i in 0..130 {
+        let fake = format!("mgpr_{i:064x}");
+        assert_eq!(token(h, &[("grant_type", "refresh_token"), ("refresh_token", &fake)]).await.status, StatusCode::BAD_REQUEST);
+        let code = format!("mgpa_{i:064x}");
+        let r = token(h, &[("grant_type", "authorization_code"), ("code", &code), ("code_verifier", &"v".repeat(43)), ("redirect_uri", REDIRECT), ("client_id", &t.client_id)]).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    }
+    let r = token(h, &[("grant_type", "refresh_token"), ("refresh_token", &t.refresh), ("client_id", &t.client_id)]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let t2 = login(h, &s.acme).await;
+    assert_eq!(found(h, &t2.access, "refund").await, Ok(1));
+    assert!(s.tenants.close_all());
+}
+
+#[tokio::test]
+async fn made_up_api_keys_block_no_one_with_a_good_key() {
+    let s = setup();
+    let h = &s.app;
+    let t = Tokens { client_id: client(h).await, access: String::new(), refresh: String::new() };
+    // 40 made-up API keys on 10 pages: a person with a good key still gets the consent page.
+    for _ in 0..10 {
+        let (_, challenge) = pkce();
+        let p = page(h, &t.client_id, &challenge).await;
+        for j in 0..4 {
+            let r = post_form(h, &p, &[("action", "check"), ("credential", &format!("mgp_madeup{j:040}"))]).await;
+            assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.body);
+        }
+    }
+    let (_, challenge) = pkce();
+    let p = page(h, &t.client_id, &challenge).await;
+    let r = post_form(h, &p, &[("action", "check"), ("credential", &s.acme)]).await;
+    assert!(r.status == StatusCode::OK && r.body.contains("Allow Test Agent to read the traces of acme"), "{} {}", r.status, r.body);
+}
+
+#[tokio::test]
+async fn an_error_of_a_login_link_is_a_page_and_no_redirect() {
+    let s = setup();
+    let h = &s.app;
+    let t = Tokens { client_id: client(h).await, access: String::new(), refresh: String::new() };
+    let (_, challenge) = pkce();
+    let no_type = authorize_path(&t.client_id, REDIRECT, &challenge, "st-1").replace("response_type=code&", "");
+    let no_pkce = authorize_path(&t.client_id, REDIRECT, &challenge, "st-1").replace("code_challenge_method=S256", "code_challenge_method=plain");
+    let wrong_resource = authorize_path(&t.client_id, REDIRECT, &challenge, "st-1").replace("resource=https", "resource=http");
+    for path in [no_type, no_pkce, wrong_resource] {
+        let r = h.send("GET", &path, &[], String::new()).await;
+        assert!(r.status == StatusCode::BAD_REQUEST && r.header("location").is_empty() && r.body.contains("Nothing was sent to the app"), "{path}: {} {:?} {}", r.status, r.headers, r.body);
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_token_never_waits_for_the_logins_file() {
+    let s = setup();
+    let h = &s.app;
+    let t2 = login(h, &s.acme).await;
+    // The lock of the logins file is held (an admin command that hangs): unknown tokens are answered at once.
+    let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(s.dir.path().join("mcp-logins.json.lock")).unwrap();
+    lock.lock().unwrap();
+    let quick = std::time::Duration::from_secs(5);
+    let r = tokio::time::timeout(quick, token(h, &[("grant_type", "refresh_token"), ("refresh_token", &format!("mgpr_{:064x}", 7))])).await.expect("an unknown refresh token waited for the file");
+    assert_eq!(r.json()["error"], "invalid_grant");
+    let form_type = [("content-type", "application/x-www-form-urlencoded".to_string())];
+    let revoke = h.send("POST", "/oauth/revoke", &form_type, form(&[("token", &format!("mgpo_{:064x}", 7))]));
+    assert_eq!(tokio::time::timeout(quick, revoke).await.expect("an unknown token's revocation waited for the file").status, StatusCode::OK);
+    lock.unlock().unwrap();
+    assert_eq!(found(h, &t2.access, "refund").await, Ok(1));
     assert!(s.tenants.close_all());
 }
 

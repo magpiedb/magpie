@@ -504,7 +504,7 @@ async fn the_mcp_login_answers_as_the_document_says() {
     cross.push(("sec-fetch-site", "cross-site".into()));
     assert_eq!(go("POST", "/oauth/register".into(), cross, Some(reg)).await.0, StatusCode::FORBIDDEN);
 
-    // The page: 200; an unknown app: 400 (a page); no PKCE: 303 back to the app.
+    // The page: 200; an unknown app: 400 (a page); no PKCE: 400 (a page, never a redirect).
     let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
     let challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"; // RFC 7636 Appendix B
     let authorize = |client: &str, pkce: bool| {
@@ -523,7 +523,7 @@ async fn the_mcp_login_answers_as_the_document_says() {
     let (request, csrf) = (field("request"), field("csrf"));
     let cookie = h["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
     assert_eq!(go("GET", authorize("mgpc_none", true), vec![], None).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(go("GET", authorize(&client_id, false), vec![], None).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(go("GET", authorize(&client_id, false), vec![], None).await.0, StatusCode::BAD_REQUEST);
 
     // The form: 415, 403 (no cookie; another site), 401 (a wrong key), 200 (the question), 303 (allowed), 400 (used).
     let consent = |extra: &str, with_cookie: bool| {

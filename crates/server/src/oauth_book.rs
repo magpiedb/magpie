@@ -24,8 +24,9 @@ use crate::auth::{hex, sha256_hex};
 /// The format of the file. A file with another number is refused (a newer server wrote it).
 pub const FORMAT: u32 = 1;
 /// At most this many registered apps. Registration is open to anyone (RFC 7591, no key): over it, the app used
-/// longest ago that has no login is dropped.
-pub const MAX_CLIENTS: usize = 10_000;
+/// longest ago that has no login is dropped. With at most 8 redirect URIs of 255 characters each, the apps of the
+/// file stay under about 2.5 MB (review of ANU-116: 10,000 apps of 16 kB made a file of 153 MB and 1.4 GB of memory).
+pub const MAX_CLIENTS: usize = 1_000;
 /// At most this many logins: over it, a new login is refused until an admin takes some back or they end.
 pub const MAX_LOGINS: usize = 10_000;
 /// At most this many login codes that have not been used and not ended.

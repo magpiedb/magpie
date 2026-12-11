@@ -75,11 +75,15 @@ pub const REUSE_GRACE_MS: i64 = 30_000;
 const MAX_PENDING: usize = 1_000;
 const MAX_GRANTS: usize = 1_000;
 /// Rate limits, per minute, for the whole server (the HTTP port does not read the client's address; behind a proxy
-/// it would be the proxy's): app registrations, consent pages opened, wrong keys or codes, failed token requests.
+/// it would be the proxy's): app registrations, consent pages opened, wrong login codes. Not wrong API keys or
+/// tokens (256 random bits each): a count of those let anyone stop every login (review of ANU-116).
 const REGISTER_PER_MIN: u32 = 60;
+/// A registration: at most this many redirect URIs, each of at most `MAX_REDIRECT_LEN` characters (Claude Code,
+/// Codex and Cursor register one, VS Code two; each well under 255).
+const MAX_REDIRECTS: usize = 8;
+const MAX_REDIRECT_LEN: usize = 255;
 const PAGES_PER_MIN: u32 = 300;
 const WRONG_APPROVALS_PER_MIN: u32 = 30;
-const FAILED_TOKENS_PER_MIN: u32 = 120;
 /// The largest bodies: a form or a registration is small.
 const FORM_BODY: usize = 16 << 10;
 /// A login's last use is written to the file at most this often (it changes at every request).
@@ -269,7 +273,6 @@ pub struct OAuth {
     registrations: Limiter,
     pages: Limiter,
     wrong_approvals: Limiter,
-    failed_tokens: Limiter,
     /// The last error of `reload`, reported once.
     reload_error: Mutex<Option<String>>,
 }
@@ -298,7 +301,6 @@ impl OAuth {
             registrations: Limiter::new(REGISTER_PER_MIN),
             pages: Limiter::new(PAGES_PER_MIN),
             wrong_approvals: Limiter::new(WRONG_APPROVALS_PER_MIN),
-            failed_tokens: Limiter::new(FAILED_TOKENS_PER_MIN),
             reload_error: Mutex::new(None),
         })
     }
@@ -603,10 +605,13 @@ async fn register(State(srv): State<Server>, h: HeaderMap, body: Body) -> Respon
         Err(e) => return error(StatusCode::BAD_REQUEST, "invalid_client_metadata", &format!("not a registration: {}", crate::redact::json(&e))),
     };
     let uris = reg.redirect_uris.unwrap_or_default();
-    if uris.is_empty() || uris.len() > 10 {
-        return error(StatusCode::BAD_REQUEST, "invalid_redirect_uri", "redirect_uris must hold 1 to 10 URIs");
+    if uris.is_empty() || uris.len() > MAX_REDIRECTS {
+        return error(StatusCode::BAD_REQUEST, "invalid_redirect_uri", "redirect_uris must hold 1 to 8 URIs");
     }
     for (i, u) in uris.iter().enumerate() {
+        if u.len() > MAX_REDIRECT_LEN {
+            return error(StatusCode::BAD_REQUEST, "invalid_redirect_uri", &format!("redirect_uris[{i}]: a redirect URI has at most 255 characters"));
+        }
         if let Err(why) = redirect_kind(u) {
             return error(StatusCode::BAD_REQUEST, "invalid_redirect_uri", &format!("redirect_uris[{i}]: {why}"));
         }
@@ -744,8 +749,14 @@ fn back_error(o: &OAuth, redirect_uri: &str, state: Option<&str>, code: &str, de
     see_other(&back_to(redirect_uri, &p))
 }
 
-/// `GET /oauth/authorize`: checks the request and shows the consent page. A bad app or redirect URI is shown on the
-/// page and never redirected to (RFC 6749 §4.1.2.1); any other error goes back to the app.
+/// The page of a login link with an error found before the person acts: no redirect (see `authorize_page`).
+fn bad_link(why: &str) -> Response {
+    page::message(StatusCode::BAD_REQUEST, "This login link is not valid", &format!("{why} Nothing was sent to the app. Start the login again from your AI agent; if this comes back, the app has a bug."))
+}
+
+/// `GET /oauth/authorize`: checks the request and shows the consent page. Every error is shown on a page and never
+/// redirected to: anyone can register a redirect URI, so a redirect before the person acts would make this server an
+/// open redirect (RFC 9700 §4.11.2; review of ANU-116). After the person acts ("Deny"), the answer goes to the app.
 async fn authorize_page(State(srv): State<Server>, uri: Uri) -> Response {
     let o = match oauth_of(&srv) {
         Ok(o) => o,
@@ -774,17 +785,17 @@ async fn authorize_page(State(srv): State<Server>, uri: Uri) -> Response {
     };
     let state = get("state");
     if state.is_some_and(|s| s.len() > 1024) {
-        return back_error(&o, &redirect, None, "invalid_request", "state is longer than 1024 characters");
+        return bad_link("Its state is longer than 1024 characters.");
     }
     if get("response_type") != Some("code") {
-        return back_error(&o, &redirect, state, "unsupported_response_type", "response_type must be code");
+        return bad_link("It does not ask for an authorization code (response_type=code).");
     }
     let challenge = match (get("code_challenge"), get("code_challenge_method")) {
         (Some(c), Some("S256")) if pkce_text(c) => c.to_string(),
-        _ => return back_error(&o, &redirect, state, "invalid_request", "PKCE is required: code_challenge (43 to 128 characters) with code_challenge_method S256"),
+        _ => return bad_link("It has no PKCE: code_challenge (43 to 128 characters) with code_challenge_method S256."),
     };
     if get("resource").is_some_and(|r| !o.resource_ok(r)) {
-        return back_error(&o, &redirect, state, "invalid_target", "resource must be this server's MCP endpoint");
+        return bad_link("Its resource is not this server's MCP endpoint.");
     }
     // The scope asked for is not needed: a login reads, and nothing else (RFC 6749 §3.3: the server may ignore it).
     let (request, csrf, cookie) = match (oauth_book::random_hex(32), oauth_book::random_hex(32), oauth_book::random_hex(32)) {
@@ -869,17 +880,23 @@ async fn authorize_form(State(srv): State<Server>, h: HeaderMap, body: Body) -> 
                 return back_error(&o, &p.redirect_uri, p.state.as_deref(), "access_denied", "the person did not allow the login");
             }
             Some("check") => {
-                if o.wrong_approvals.over() {
-                    return page::message(StatusCode::TOO_MANY_REQUESTS, "Too many wrong keys or codes", "This server took too many wrong keys or codes in the last minute. Wait a minute and try again.");
+                // Wrong login codes are counted for the whole server (a code is short); wrong API keys are not (a key
+                // is 256 random bits), so made-up keys stop no one with a good key (review of ANU-116).
+                let credential = get("credential").unwrap_or("").trim();
+                let code = !credential.starts_with("mgp_");
+                if code && o.wrong_approvals.over() {
+                    return page::message(StatusCode::TOO_MANY_REQUESTS, "Too many wrong login codes", "This server took too many wrong login codes in the last minute. Wait a minute and try again, or use an API key with the read right.");
                 }
                 let request = get("request").unwrap_or("");
-                return match approver(&o, &keys, get("credential").unwrap_or("").trim()) {
+                return match approver(&o, &keys, credential) {
                     Ok((a, tenant)) => {
                         p.approved = Some((a, tenant.clone()));
                         page::confirm(&page::Ask { client: &p.client_name, server: &o.public, redirect: &p.redirect_uri, request, csrf: &p.csrf, error: None }, &tenant)
                     }
                     Err(()) => {
-                        o.wrong_approvals.hit();
+                        if code {
+                            o.wrong_approvals.hit();
+                        }
                         p.tries += 1;
                         if p.tries >= TRIES {
                             pending.remove(&key);
@@ -989,9 +1006,8 @@ async fn token(State(srv): State<Server>, h: HeaderMap, body: Body) -> Response 
         Err(r) => return r,
     };
     let Some(keys) = srv.keys.clone() else { return StatusCode::NOT_FOUND.into_response() };
-    if o.failed_tokens.over() {
-        return error(StatusCode::TOO_MANY_REQUESTS, "temporarily_unavailable", "too many failed token requests on this server in the last minute: try again in a minute");
-    }
+    // No count of failed requests: codes and tokens are 256 random bits, an unknown one is answered from memory, and
+    // a count for the whole server let a caller with made-up tokens stop every login (review of ANU-116).
     if !content_type_is(&h, "application/x-www-form-urlencoded") {
         return error(StatusCode::BAD_REQUEST, "invalid_request", "the body must be application/x-www-form-urlencoded (RFC 6749 §4.1.3)");
     }
@@ -1008,10 +1024,7 @@ async fn token(State(srv): State<Server>, h: HeaderMap, body: Body) -> Response 
         Some(_) => Err(error(StatusCode::BAD_REQUEST, "unsupported_grant_type", "grant_type must be authorization_code or refresh_token")),
         None => Err(error(StatusCode::BAD_REQUEST, "invalid_request", "grant_type is required")),
     };
-    answer.unwrap_or_else(|r| {
-        o.failed_tokens.hit();
-        r
-    })
+    answer.unwrap_or_else(|r| r)
 }
 
 /// New tokens: (access, refresh), shown once.
@@ -1138,6 +1151,13 @@ async fn refresh(o: &Arc<OAuth>, keys: &Arc<Keys>, f: &HashMap<String, String>) 
         return Err(invalid("the refresh token is not known"));
     }
     let hash = sha256_hex(old);
+    // An unknown refresh token is answered from memory: no lock and no read of the file (a caller with made-up tokens
+    // costs nothing and holds up no one). Only this process makes and rotates logins; another server on the same
+    // file is read again within 2 s (`reload`).
+    let known = o.mem.read().unwrap().book.logins.iter().any(|l| same(l.refresh.sha256.as_bytes(), hash.as_bytes()) || l.previous.as_ref().is_some_and(|p| same(p.sha256.as_bytes(), hash.as_bytes())));
+    if !known {
+        return Err(invalid("the refresh token is not known: it ended, or its login was taken back. Log in again"));
+    }
     let client_id = get("client_id").map(str::to_owned);
     let (access, refresh) = new_tokens()?;
     let (a_hash, r_hash) = (sha256_hex(&access), sha256_hex(&refresh));
@@ -1204,6 +1224,11 @@ async fn revoke(State(srv): State<Server>, h: HeaderMap, body: Body) -> Response
         return error(StatusCode::BAD_REQUEST, "invalid_request", "token is required");
     };
     let hash = sha256_hex(&t);
+    // A token that no login holds: 200 at once (RFC 7009 §2.2), from memory, with no lock and no read of the file.
+    let known = o.mem.read().unwrap().book.logins.iter().any(|l| l.access.sha256 == hash || l.refresh.sha256 == hash || l.previous.as_ref().is_some_and(|p| p.sha256 == hash));
+    if !known {
+        return no_store(StatusCode::OK, json!({}));
+    }
     let gone = o
         .change_async(move |b| b.revoke(|l| l.access.sha256 == hash || l.refresh.sha256 == hash || l.previous.as_ref().is_some_and(|p| p.sha256 == hash)))
         .await;

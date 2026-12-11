@@ -2158,11 +2158,8 @@
               }
             }
           },
-          "303": {
-            "description": "Back to the app with an error (`Location`)."
-          },
           "400": {
-            "description": "An unknown app, or a redirect URI it did not register: nothing is sent to it.",
+            "description": "An unknown app, a redirect URI it did not register, or another error of the link (no PKCE with S256, another resource, a response_type that is not code): a page, never a redirect, and nothing is sent to the app.",
             "content": {
               "text/html": {
                 "schema": {
@@ -2305,7 +2302,7 @@
             }
           },
           "429": {
-            "description": "Too many wrong keys or codes on this server in the last minute.",
+            "description": "Too many wrong login codes on this server in the last minute (wrong API keys are not counted).",
             "content": {
               "text/html": {
                 "schema": {
@@ -2427,23 +2424,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OAuthError"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too many failed token requests on this server in the last minute.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OAuthError"
-                }
-              }
-            },
-            "headers": {
-              "Retry-After": {
-                "schema": {
-                  "type": "string"
                 }
               }
             }
