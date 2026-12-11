@@ -87,6 +87,7 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 - A drop (`Store::drop_before`, D40) is a commit of its own, and its commit record holds only the cutoff. Never put other work in that commit: `repair` finishes a half-done drop from the cutoff alone (`finish_drop`).
 - Everything made from spans must be handled in `Writer::drop_inner`, and in the two references: `State::drop_before` in `tests/model.rs` and `Op::Drop` in `stress/src/main.rs`.
 - The drop finds its traces as "summaries that start before the cutoff". That holds only while a summary's start is its earliest live span. The cutoff is a whole hour because the saved sums are per hour: if the row size changes, the cutoff rule changes too.
+- `Store::set_retention` (ANU-121) changes `Options::retention` of an open store by a message to the writer thread (`Msg::Retention`): the timer looks at once, and nothing is written to the store. The server uses it for a tenant whose retention changed; keep it free of any file change.
 - The retention timer sends the drop through the callers' queue. The writer thread must never hold a sender of its own: the thread ends when the queue closes.
 - A segment that crosses the retention cutoff keeps its dead documents (D41). The cutoff for that rule (`retire_before`) is in memory only.
 

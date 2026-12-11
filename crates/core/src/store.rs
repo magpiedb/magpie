@@ -622,6 +622,11 @@ struct Undo {
     delete: bool,
 }
 
+/// The cutoff of a retention now: the whole hour at or before `now - keep` (`Options::retention`).
+fn too_old(keep: Duration) -> i64 {
+    whole_hour(now_ms().saturating_sub(i64::try_from(keep.as_millis()).unwrap_or(i64::MAX)))
+}
+
 /// What `Store::drop_before` did.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1691,6 +1696,8 @@ enum Msg {
     Flush(mpsc::SyncSender<Result<u64>>),
     /// Commit, wait for merges, answer, stop.
     Close(mpsc::SyncSender<Result<()>>),
+    /// `Store::set_retention`: the retention from now on. The timer looks at once.
+    Retention(Option<Duration>),
 }
 
 /// Shared by the callers and the writer thread.
@@ -2837,7 +2844,7 @@ impl Writer {
     /// its own. So the drop keeps its place among the writes, also when they are applied again after a crash.
     fn retention_tick(&mut self) -> Result<()> {
         let Some(keep) = self.opts.retention else { return Ok(()) };
-        let cutoff = whole_hour(now_ms().saturating_sub(i64::try_from(keep.as_millis()).unwrap_or(i64::MAX)));
+        let cutoff = too_old(keep);
         self.retire_before.fetch_max(cutoff, Relaxed);
         let old = time_range(self.fields.started_at, None, Some(cutoff)).expect("a range with an end");
         if self.reader.searcher().search(&old, &Count)? == 0 {
@@ -3328,6 +3335,13 @@ impl Writer {
                     };
                     shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // before the caller goes on (the reserve)
                     let _ = ack.send(res);
+                }
+                Some(Msg::Retention(keep)) => {
+                    // As a store that opens with this value: the timer looks at once (the top of the loop), and
+                    // the merge rule gets the cutoff of the new value (none: as an open with no retention).
+                    self.opts.retention = keep;
+                    self.retire_before.store(keep.map_or(i64::MIN, too_old), Relaxed);
+                    next_drop = keep.map(|_| Instant::now());
                 }
                 Some(Msg::Flush(ack)) => {
                     let res = match failed(&shared) {
@@ -4435,8 +4449,7 @@ impl Store {
             let trace_rule = CappedMerges::new(Cap::Share(8), segment_times(tindex.clone(), f::TR_STARTED_AT), committed_of(tindex.clone()), never).with_room(crate::merge::segment_bytes(tpath.clone(), 26), merge_room(&space, &shared, 1));
             traces.set_merge_policy(Box::new(trace_rule.clone()));
             // With retention on, the segments with spans that are too old are on their way out from the start.
-            let too_old = opts.retention.map_or(i64::MIN, |keep| whole_hour(now_ms().saturating_sub(i64::try_from(keep.as_millis()).unwrap_or(i64::MAX))));
-            let retire_before = Arc::new(AtomicI64::new(too_old));
+            let retire_before = Arc::new(AtomicI64::new(opts.retention.map_or(i64::MIN, too_old)));
             let mut w = Writer {
                 index: spans,
                 traces,
@@ -4963,6 +4976,18 @@ impl Store {
             tx.send(Msg::Drop { seq, cutoff, ack: Some(ack) }).map_err(|_| refuse("the store's writer has stopped".into()))?;
         }
         answer.recv().map_err(|_| refuse("the store's writer has stopped".into()))?
+    }
+
+    /// Changes `Options::retention` of this open store, with no close: `Some(keep)` keeps spans this long from now
+    /// on, `None` keeps everything. The writer looks at once, as when a store opens with the value, and then on its
+    /// timer; this call does not wait for the drop. It is behind everything accepted before it, so a drop of the
+    /// old value that is already in the queue still runs. Nothing is written to the store: the value holds while
+    /// the store is open, and the next open takes its own `Options::retention`. A read-only store refuses it.
+    pub fn set_retention(&self, keep: Option<Duration>) -> Result<()> {
+        let f = self.front.as_ref().ok_or(Error::ReadOnly)?;
+        let _wal = f.wal.lock().unwrap(); // the order of the locks of every caller (`ask`)
+        let tx = f.tx.lock().unwrap();
+        tx.as_ref().ok_or_else(|| refuse("the store is closed".into()))?.send(Msg::Retention(keep)).map_err(|_| refuse("the store's writer has stopped".into()))
     }
 
     /// Makes everything written so far durable and searchable. Returns the commit's operation stamp.

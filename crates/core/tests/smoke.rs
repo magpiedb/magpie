@@ -1223,6 +1223,64 @@ fn retention_drops_on_a_timer() -> Result<()> {
     Ok(())
 }
 
+/// `Store::set_retention`: an open store gets a retention, a longer one, and none, with no close. Each value holds
+/// from the call on, and the writer looks at once.
+#[test]
+fn the_retention_of_an_open_store_changes() -> Result<()> {
+    let d = dir("retention-set");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let hours = |n: i64| std::time::Duration::from_millis((n * HOUR) as u64);
+    let old = |trace: &str, age: i64| span(trace, "r", None, "agent_run", now - age * HOUR - 1, "x");
+    // No timer round in this test but the look of each call: a drop here comes from `set_retention` alone.
+    let st = Store::open(&d, Options { commit_interval: None, ..Default::default() })?;
+    let wait_for = |spans: u64, what: &str| {
+        let t = std::time::Instant::now();
+        while st.span_count() != spans {
+            assert!(t.elapsed().as_secs() < 20, "{what}: {} spans, expected {spans}", st.span_count());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    st.write(vec![old("h3", 3), old("h30", 30), span("new", "r", None, "agent_run", now, "x")])?;
+    st.commit()?;
+    assert_eq!(st.span_count(), 3, "no retention: nothing goes");
+    // 24 h: only the span of 30 hours ago goes.
+    st.set_retention(Some(hours(24)))?;
+    wait_for(2, "24 h");
+    assert_eq!((st.get_trace("h30")?.len(), st.get_trace("h3")?.len()), (0, 1));
+    // 2 h: the span of 3 hours ago goes too.
+    st.set_retention(Some(hours(2)))?;
+    wait_for(1, "2 h");
+    // None: an old span that comes now stays, also over many rounds of the timer.
+    st.set_retention(None)?;
+    testing::RETENTION_PERIOD_MS.store(50, std::sync::atomic::Ordering::Relaxed);
+    st.write(vec![old("late", 3)])?;
+    st.commit()?;
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!((st.span_count(), st.get_trace("late")?.len()), (2, 1), "keep everything");
+    // A longer value after a shorter one: 24 h keeps the span of 3 hours ago, and drops one of 30 hours ago.
+    st.set_retention(Some(hours(24)))?;
+    st.write(vec![old("late30", 30)])?;
+    st.commit()?;
+    let t = std::time::Instant::now();
+    while st.get_trace("late30")?.len() != 0 {
+        assert!(t.elapsed().as_secs() < 20, "24 h again: the span of 30 hours ago stays");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!((st.span_count(), st.get_trace("late")?.len()), (2, 1));
+    st.close()?;
+    // Nothing of it is in the store: the next open has its own value (none here).
+    let st = Store::open(&d, Options { commit_interval: None, ..Default::default() })?;
+    st.write(vec![old("after", 30)])?;
+    st.commit()?;
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(st.span_count(), 3);
+    st.close()?;
+    let ro = Store::open(&d, Options { read_only: true, ..Default::default() })?;
+    assert!(ro.set_retention(Some(hours(1))).is_err(), "a read-only store drops nothing");
+    std::fs::remove_dir_all(&d)?;
+    Ok(())
+}
+
 /// Drops race with writes from other threads: each call sees a store that is whole, and at the end everything made
 /// from spans agrees with the spans.
 #[test]
