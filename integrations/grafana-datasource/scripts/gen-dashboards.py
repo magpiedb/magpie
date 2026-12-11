@@ -14,6 +14,7 @@ Every number comes from the Magpie API through the plugin's query types. An "age
 a run (with the OpenTelemetry GenAI names "invoke_agent <agent>"; the tables show the part after "invoke_agent ").
 """
 import json
+import re
 import subprocess
 import os
 
@@ -57,14 +58,32 @@ VALUE_SIZE = 44
 # minutes (24 would give 13 bars of 30 minutes); over the 15 minutes of On-call, 16 bars of 1 minute (30 seconds needs
 # 31). The number does not change: every read trace is in one bar.
 TILE_BARS = 25
-# The tiles are 5 rows of the grid high: Grafana draws the line only when the number area is taller than 100 px
-# (BigValueLayout buildLayout); 5 rows (182 px, less the 40 px header and 2 x 8 px of padding of 13.4.0) leave 126 px,
-# 4 rows left 88 px and no line.
+# Variant 2 (D507): the name and the number at the top left of the tile, the line under them. Grafana centres the
+# number across the whole tile unless the value area has a title (BigValueLayout shouldJustifyCenter), and then a tile
+# with a line puts the name and the number at the top and the line in the rest (StackedWithChartLayout). So the panel
+# has no title (Grafana shows its header, with the description and the menu, on hover: hoverHeader), and the name is
+# the display name of the shown field (textMode value_and_name). A tile with no line has its name and number centred
+# up and down (StackedWithNoChartLayout: alignItems center): no option puts them at the top.
+# The tile rows are 4 rows of the grid high (144 px): with the header on hover the number area is 126 px, over the
+# 100 px that Grafana needs to draw a line (BigValueLayout buildLayout), and the name of a tile with no line sits 24 px
+# lower than on a tile with a line (centred, not at the top; measured on the 13.4.0 screenshots); 5 rows give more.
+TILE_H = 4
+TITLE_SIZE = 14
 
 
 def stat(id, title, x, y, w, h, target, field, unit, desc, steps=None, decimals=None, time_from=None, size=VALUE_SIZE):
-    """A number tile of one field of the stats query: the sum of its bars with a line, or the value with no line."""
+    """A number tile of one field of the stats query: the sum of its bars with a line, or the value with no line. The
+    tile's name is the display name of that field, the panel has no title (variant 2, D507)."""
     line = LINE.get(field)
+    shown = line or field
+    # The stat panel picks its field by its display name after the overrides (fieldOverrides.ts clears the cached name),
+    # the overrides match the name of the plugin. A tile named as its total ("Tokens", "Cost") shows the bars: the total
+    # gets another name first, so exactly one field has the tile's name (TestDashboardTiles checks it on a real answer).
+    overrides = []
+    if line and title == field:
+        overrides.append(by_name(field, ("displayName", f"{field}, total")))
+    overrides.append(by_name(shown, ("displayName", title)))
+    assert re.fullmatch(r"[A-Za-z0-9 ,]+", title), title
     defaults = {"unit": unit, "color": {"mode": "thresholds"},
                 "thresholds": {"mode": "absolute", "steps": steps or [{"color": "text", "value": None}]}}
     if decimals is not None:
@@ -79,12 +98,13 @@ def stat(id, title, x, y, w, h, target, field, unit, desc, steps=None, decimals=
         # Grafana 13 rounds the line's min and max to them before uPlot (Sparkline getYRange, grafana#115030), so
         # when the largest bar of the range is under $0.005 both round to 0 and the line is flat (a limit in the
         # README and the guide). Grafana 12.3 does not round. No option gives the line other decimals than the number.
-    p = {"id": id, "title": title, "type": "stat", "datasource": DS, "gridPos": {"x": x, "y": y, "w": w, "h": h},
+    p = {"id": id, "title": "", "type": "stat", "datasource": DS, "gridPos": {"x": x, "y": y, "w": w, "h": h},
          "description": desc, "targets": [target],
-         "options": {"reduceOptions": {"values": False, "calcs": ["sum"] if line else ["lastNotNull"], "fields": f"/^{line or field}$/"},
-                     "orientation": "auto", "textMode": "value", "colorMode": "value", "graphMode": "area" if line else "none",
-                     "justifyMode": "center", "wideLayout": False, "showPercentChange": False, "text": {"valueSize": size}},
-         "fieldConfig": {"defaults": defaults, "overrides": []}}
+         "options": {"reduceOptions": {"values": False, "calcs": ["sum"] if line else ["lastNotNull"], "fields": f"/^{title}$/"},
+                     "orientation": "auto", "textMode": "value_and_name", "colorMode": "value", "graphMode": "area" if line else "none",
+                     "justifyMode": "auto", "wideLayout": False, "showPercentChange": False,
+                     "text": {"titleSize": TITLE_SIZE, "valueSize": size}},
+         "fieldConfig": {"defaults": defaults, "overrides": overrides}}
     if line:
         p["maxDataPoints"] = TILE_BARS
     if time_from:
@@ -151,20 +171,20 @@ def overview():
     S = q("A", queryType="stats", **RUN)
     runs_desc = "Runs (traces) that started in the time range, with the filters of the dashboard. The line: runs per bar."
     panels = [
-        stat(1, "Runs", 0, 0, 4, 5, S, "Traces", "sishort", runs_desc),
-        stat(2, "Failed runs", 4, 0, 4, 5, S, "Failed traces", "sishort", "Runs with a failed span. The line: failed runs per bar.",
+        stat(1, "Runs", 0, 0, 4, TILE_H, S, "Traces", "sishort", runs_desc),
+        stat(2, "Failed runs", 4, 0, 4, TILE_H, S, "Failed traces", "sishort", "Runs with a failed span. The line: failed runs per bar.",
              steps=[{"color": "text", "value": None}, {"color": "red", "value": 1}]),
-        stat(3, "Error rate", 8, 0, 4, 5, S, "Error rate", "percentunit", "Failed runs divided by runs. Orange from 1%, red from 5%.",
+        stat(3, "Error rate", 8, 0, 4, TILE_H, S, "Error rate", "percentunit", "Failed runs divided by runs. Orange from 1%, red from 5%.",
              steps=[{"color": "text", "value": None}, {"color": "orange", "value": 0.01}, {"color": "red", "value": 0.05}], decimals=1),
-        stat(4, "p95 run time", 12, 0, 4, 5, S, "Duration p95", "ms", "95% of the runs took this long or less (the end of the last span minus the start of the first)."),
-        stat(5, "Tokens", 16, 0, 4, 5, S, "Tokens", "sishort", "Input and output tokens of the runs. The line: tokens per bar."),
-        stat(6, "Cost", 20, 0, 4, 5, S, "Cost", "currencyUSD", "The cost of the runs. The line: cost per bar.", decimals=2),
-        timeseries(7, "Cost by model", 0, 5, 10, 9,
+        stat(4, "p95 run time", 12, 0, 4, TILE_H, S, "Duration p95", "ms", "95% of the runs took this long or less (the end of the last span minus the start of the first)."),
+        stat(5, "Tokens", 16, 0, 4, TILE_H, S, "Tokens", "sishort", "Input and output tokens of the runs. The line: tokens per bar."),
+        stat(6, "Cost", 20, 0, 4, TILE_H, S, "Cost", "currencyUSD", "The cost of the runs. The line: cost per bar.", decimals=2),
+        timeseries(7, "Cost by model", 0, TILE_H, 10, 9,
                    [q("A", queryType="metrics", metric="cost", kind="model_generation", splitBy="model", **SPAN)],
                    "The cost of the model calls (spans of the kind model_generation), one series per model, in buckets of at least 5 minutes. The legend gives the sum of the range.",
                    "currencyUSD", legend_calcs=["sum"], fill=25, interval="5m"),
-        error_rate(8, "Error rate", 10, 5, 7, 9, 0.05),
-        timeseries(9, "p95 run time", 17, 5, 7, 9,
+        error_rate(8, "Error rate", 10, TILE_H, 7, 9, 0.05),
+        timeseries(9, "p95 run time", 17, TILE_H, 7, 9,
                    [q("A", queryType="metrics", metric="duration", percentile=95, rootOnly=True, **ROOT),
                     q("B", queryType="metrics", metric="duration", percentile=50, rootOnly=True, **ROOT)],
                    "The 95th and the 50th percentile of the duration of the root spans (one per run), per bucket. The model filter does not apply: a root span has no model.",
@@ -172,11 +192,11 @@ def overview():
                    overrides=[{"matcher": {"id": "byFrameRefID", "options": "A"}, "properties": [{"id": "displayName", "value": "p95"}]},
                               {"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [
                                   {"id": "displayName", "value": "p50"}, {"id": "color", "value": {"mode": "fixed", "fixedColor": "#b877d9"}}]}]),
-        table(10, "Failed runs", 0, 14, 12, 8, q("A", queryType="traces", errorsOnly=True, limit=20, **RUN),
+        table(10, "Failed runs", 0, TILE_H + 9, 12, 8, q("A", queryType="traces", errorsOnly=True, limit=20, **RUN),
               "The newest runs with a failed span. Click a trace ID to open its waterfall.",
               ["Time", "Trace ID", "Name", "Service"], {"Trace ID": "Trace", "Name": "Agent"},
               overrides=[by_name("Agent", ("mappings", [AGENT]))]),
-        table(11, "Slowest runs", 12, 14, 12, 8, q("A", queryType="traces", sort="slowest", limit=20, **RUN),
+        table(11, "Slowest runs", 12, TILE_H + 9, 12, 8, q("A", queryType="traces", sort="slowest", limit=20, **RUN),
               "Runs above the p95 duration of the range, the slowest first. Click a trace ID to open its waterfall.",
               ["Time", "Trace ID", "Name", "Duration"], {"Trace ID": "Trace", "Name": "Agent"},
               overrides=[by_name("Agent", ("mappings", [AGENT])), by_name("Duration", ("custom.align", "right"))]),
@@ -194,6 +214,7 @@ def cost():
                 "(Cost per trace|Cost per 1k tokens|Cost change)", "currencyUSD",
                 "Cost per run (the average), cost per 1000 tokens (input and output), and the change of the cost against the same hours of the day before.",
                 decimals=4),
+         "title": "Unit cost, vs yesterday",  # a list of three numbers with their names, not a tile: it keeps its title
          "options": {"reduceOptions": {"values": False, "calcs": ["lastNotNull"], "fields": "/^(Cost per trace|Cost per 1k tokens|Cost change|Per run \\(avg\\)|Per 1k tokens|Same range yesterday)$/"},
                      "orientation": "horizontal", "textMode": "value_and_name", "colorMode": "value", "graphMode": "none",
                      "justifyMode": "auto", "wideLayout": True, "showPercentChange": False, "text": {"titleSize": 14, "valueSize": 14}},
@@ -242,16 +263,16 @@ def cost():
 def oncall():
     S = q("A", queryType="stats", **RUN)
     panels = [
-        stat(1, "Failed runs, last 15 min", 0, 0, 6, 5, S, "Failed traces", "sishort",
+        stat(1, "Failed runs, last 15 min", 0, 0, 6, TILE_H, S, "Failed traces", "sishort",
              "Runs of the last 15 minutes with a failed span, and their line. Red from 1.", time_from="15m",
              steps=[{"color": "text", "value": None}, {"color": "red", "value": 1}]),
-        stat(2, "Error rate, last 15 min", 6, 0, 6, 5, S, "Error rate", "percentunit",
+        stat(2, "Error rate, last 15 min", 6, 0, 6, TILE_H, S, "Error rate", "percentunit",
              "Failed runs divided by runs, in the last 15 minutes. Orange from 3% (the alert line), red from 10%. No line: a rate is not a sum of bars.",
              time_from="15m", decimals=1,
              steps=[{"color": "text", "value": None}, {"color": "orange", "value": 0.03}, {"color": "red", "value": 0.10}]),
-        stat(3, "p95 run time", 12, 0, 6, 5, S, "Duration p95", "ms", "95% of the runs of the time range took this long or less."),
-        stat(4, "Runs per minute", 18, 0, 6, 5, S, "Traces per minute", "short", "Runs of the time range divided by its minutes.", decimals=1),
-        table(5, "Failed runs, newest first", 0, 5, 24, 8, q("A", queryType="traces", errorsOnly=True, limit=20, **RUN),
+        stat(3, "p95 run time", 12, 0, 6, TILE_H, S, "Duration p95", "ms", "95% of the runs of the time range took this long or less."),
+        stat(4, "Runs per minute", 18, 0, 6, TILE_H, S, "Traces per minute", "short", "Runs of the time range divided by its minutes.", decimals=1),
+        table(5, "Failed runs, newest first", 0, TILE_H, 24, 8, q("A", queryType="traces", errorsOnly=True, limit=20, **RUN),
               "The newest runs with a failed span: the agent, the step where the failure started (a failed span with no failed child) and its error. "
               "Open trace opens the waterfall.",
               ["Time", "Name", "Failed step", "Error", "Trace ID"], {"Name": "Agent", "Trace ID": "Trace"},
@@ -259,9 +280,9 @@ def oncall():
                          by_name("Failed step", ("mappings", STEP_NAME), ("custom.width", 240)),
                          by_name("Error", ("custom.cellOptions", {"type": "color-text"}), ("color", {"mode": "fixed", "fixedColor": "red"})),
                          by_name("Trace", ("mappings", [OPEN_TRACE]), ("custom.align", "right"), ("custom.width", 140))]),
-        error_rate(6, "Error rate, with the alert line", 0, 13, 9, 8, 0.03,
+        error_rate(6, "Error rate, with the alert line", 0, TILE_H + 8, 9, 8, 0.03,
                    " The firing window of an alert shows when an alert rule is linked to this panel (Grafana draws its state changes)."),
-        {"id": 7, "title": "Failures by step", "type": "bargauge", "datasource": DS, "gridPos": {"x": 9, "y": 13, "w": 7, "h": 8},
+        {"id": 7, "title": "Failures by step", "type": "bargauge", "datasource": DS, "gridPos": {"x": 9, "y": TILE_H + 8, "w": 7, "h": 8},
          "description": "Failed steps (spans with a parent) of the range by name, the most first. The model filter does not apply: a tool step has no model.",
          "targets": [q("A", queryType="metrics", metric="errors", splitBy="name", splitLimit=10, format="table", stepsOnly=True, errorsOnly=True, **STEP)],
          # Only the name and the count: with a second number ("Spans") Grafana adds the field name to each bar name.
@@ -275,7 +296,7 @@ def oncall():
          "fieldConfig": {"defaults": {"unit": "short", "min": 0, "decimals": 0, "color": {"mode": "fixed", "fixedColor": "red"},
                                       "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": None}]}},
                          "overrides": [by_name("name", ("mappings", STEP_NAME))]}},
-        table(8, "Slowest steps (p95)", 16, 13, 8, 8,
+        table(8, "Slowest steps (p95)", 16, TILE_H + 8, 8, 8,
               q("A", queryType="metrics", metric="duration", percentile=95, splitBy="name", splitLimit=10, format="table", stepsOnly=True, **STEP),
               "Steps (spans with a parent) by name, the slowest first: the number of calls and the 95th percentile of their duration. Orange from 10 s.",
               ["name", "Spans", "p95 duration"], {"name": "Step", "Spans": "Calls", "p95 duration": "p95"},

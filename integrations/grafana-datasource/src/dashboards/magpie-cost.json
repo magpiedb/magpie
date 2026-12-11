@@ -134,7 +134,7 @@
   "panels": [
     {
       "id": 1,
-      "title": "Spend in range",
+      "title": "",
       "type": "stat",
       "datasource": {
         "type": "magpiedb-magpie-datasource",
@@ -166,16 +166,17 @@
         "reduceOptions": {
           "values": false,
           "calcs": ["sum"],
-          "fields": "/^Cost per bar$/"
+          "fields": "/^Spend in range$/"
         },
         "orientation": "auto",
-        "textMode": "value",
+        "textMode": "value_and_name",
         "colorMode": "value",
         "graphMode": "area",
-        "justifyMode": "center",
+        "justifyMode": "auto",
         "wideLayout": false,
         "showPercentChange": false,
         "text": {
+          "titleSize": 14,
           "valueSize": 56
         }
       },
@@ -198,7 +199,20 @@
           "fieldMinMax": true,
           "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost per bar"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Spend in range"
+              }
+            ]
+          }
+        ]
       },
       "maxDataPoints": 25
     },

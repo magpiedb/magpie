@@ -523,9 +523,15 @@ def panel_query(t):
 LINES = {"Traces per bar": "Traces", "Failed traces per bar": "Failed traces", "Tokens per bar": "Tokens", "Cost per bar": "Cost"}
 
 
+def panel_name(panel):
+    """The title of a panel; a number tile has none (D507): its name is the display name its last override gives."""
+    names = [pr["value"] for o in panel.get("fieldConfig", {}).get("overrides", []) for pr in o["properties"] if pr["id"] == "displayName"]
+    return panel["title"] or (names[-1] if names else "")
+
+
 def judge(panel, ref, frames, frm, to):
     """(ok, detail) of the frames of one panel query against the sent traces; None when the panel has no rule here."""
-    title, kind = panel["title"], panel["type"]
+    title, kind = panel_name(panel), panel["type"]
     trs = runs(frm, to)
     want = expect_stats(trs, frm, to)
     first = by_display(frames[0]) if frames else {}
@@ -634,7 +640,7 @@ def dashboards():
                     to = int(time.time() * 1000)
                     frm = to - 15 * 60_000
                 interval = 3_600_000 if p.get("interval") == "1h" else 300_000
-                label = f"dashboard {name}: {p['title']} [{t['refId']}]"
+                label = f"dashboard {name}: {panel_name(p)} [{t['refId']}]"
                 try:
                     # Grafana sends the panel's Max data points (a number tile with a line sets 25: its bars).
                     fr = ds_query({**panel_query(t), "maxDataPoints": p.get("maxDataPoints", 2000)}, interval_ms=interval, frm=frm, to=to)

@@ -58,3 +58,21 @@ export async function screenshot(page: Page, name: string) {
     writeFileSync(join(dir, `${name}.png`), png);
   }
 }
+
+/**
+ * With E2E_SCREENSHOTS=1 and E2E_REVIEW_SHOTS=<a folder>: a picture of a part of the page in a state the docs do not
+ * show (a number tile with its header on hover), for a review. Not a picture of the docs.
+ */
+export async function reviewShot(
+  page: Page,
+  name: string,
+  clip: { x: number; y: number; width: number; height: number }
+) {
+  const dir = process.env.E2E_REVIEW_SHOTS;
+  if (process.env.E2E_SCREENSHOTS !== '1' || !dir) {
+    return;
+  }
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: join(dir, `${name}.png`), clip });
+}

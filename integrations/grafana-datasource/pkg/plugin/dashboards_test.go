@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -598,10 +599,14 @@ func TestStatsBarsAddUp(t *testing.T) {
 // the line from the field it reduces. A total that has such bars uses them.
 func TestDashboardTiles(t *testing.T) {
 	lines := map[string]string{"Traces": "Traces per bar", "Failed traces": "Failed traces per bar", "Tokens": "Tokens per bar", "Cost": "Cost per bar"}
-	allowed := map[string]bool{}
+	isLine := map[string]bool{}
 	for _, l := range lines {
-		allowed["/^"+l+"$/"] = true
+		isLine[l] = true
 	}
+	// The fields of real answers of the plugin: of a server with sums per bar, and of 0.1.0 (tokens and cost of the
+	// whole range in a third frame).
+	perBar, old := statsAnswers()
+	answers := map[string][]string{"a server with sums per bar": statsNames(t, perBar), "0.1.0": statsNames(t, old)}
 	files, _ := filepath.Glob("../../src/dashboards/*.json")
 	if len(files) != 3 {
 		t.Fatalf("dashboards: %v", files)
@@ -616,26 +621,25 @@ func TestDashboardTiles(t *testing.T) {
 			Panels []struct {
 				Title         string `json:"title"`
 				Type          string `json:"type"`
+				Description   string `json:"description"`
 				MaxDataPoints int    `json:"maxDataPoints"`
-				FieldConfig   struct {
+				GridPos       struct {
+					Y int `json:"y"`
+					H int `json:"h"`
+				} `json:"gridPos"`
+				FieldConfig struct {
 					Defaults struct {
 						FieldMinMax bool `json:"fieldMinMax"`
 						Decimals    *int `json:"decimals"`
 						tileColours
 					} `json:"defaults"`
-					Overrides []struct {
-						Matcher struct {
-							Options string `json:"options"`
-						} `json:"matcher"`
-						Properties []struct {
-							ID    string          `json:"id"`
-							Value json.RawMessage `json:"value"`
-						} `json:"properties"`
-					} `json:"overrides"`
+					Overrides []tileOverride `json:"overrides"`
 				} `json:"fieldConfig"`
 				Options struct {
 					ColorMode     string `json:"colorMode"`
 					GraphMode     string `json:"graphMode"`
+					TextMode      string `json:"textMode"`
+					JustifyMode   string `json:"justifyMode"`
 					ReduceOptions struct {
 						Calcs  []string `json:"calcs"`
 						Fields string   `json:"fields"`
@@ -646,18 +650,62 @@ func TestDashboardTiles(t *testing.T) {
 		if err := json.Unmarshal(raw, &d); err != nil {
 			t.Fatal(err)
 		}
+		rowH := map[int]int{}
 		for _, p := range d.Panels {
 			if p.Type != "stat" {
 				continue
 			}
 			tiles++
-			o, where := p.Options, fmt.Sprintf("%s, %q", filepath.Base(file), p.Title)
+			o := p.Options
+			name := p.Title
+			// A list of numbers with their names ("Unit cost, vs yesterday": a
+			// regex of several fields) keeps its title. Every other stat panel is
+			// a tile: no title, its name is the display name of its field.
+			list := strings.Contains(o.ReduceOptions.Fields, "|")
+			var shown string
+			for which, names := range answers {
+				got := tileFields(o.ReduceOptions.Fields, p.FieldConfig.Overrides, names)
+				if !list && len(got) != 1 {
+					t.Errorf("%s, %s: the fields %s match %v of %s, want exactly one", filepath.Base(file), o.ReduceOptions.Fields, o.ReduceOptions.Fields, got, which)
+				}
+				if which == "a server with sums per bar" && len(got) == 1 {
+					shown, name = got[0].field, got[0].name
+				}
+			}
+			where := fmt.Sprintf("%s, %q", filepath.Base(file), name)
+			if list {
+				if p.Title == "" || o.GraphMode != "none" {
+					t.Errorf("%s: a list of numbers keeps its title and has no line", where)
+				}
+			} else {
+				// Variant 2 (D507): the name and the number at the top left, the
+				// line under them. A title in the value area turns off the centring
+				// (BigValueLayout shouldJustifyCenter); the panel title is empty, so
+				// Grafana shows the header (the description and the menu) on hover.
+				// The name is a real word, never a blank to hide a title.
+				if p.Title != "" {
+					t.Errorf("%s: the panel title is %q, want none (the name is in the tile)", where, p.Title)
+				}
+				if strings.TrimSpace(name) != name || !strings.ContainsAny(strings.ToLower(name), "abcdefghijklmnopqrstuvwxyz") {
+					t.Errorf("%s: the name of the tile is %q, want a visible word", where, name)
+				}
+				if o.TextMode != "value_and_name" || o.JustifyMode == "center" {
+					t.Errorf("%s: textMode %q, justifyMode %q: want value_and_name, not centre (the name and the number at the top left)", where, o.TextMode, o.JustifyMode)
+				}
+				if p.Description == "" {
+					t.Errorf("%s: no description: the (i) of the header on hover tells what the number is", where)
+				}
+				if h, ok := rowH[p.GridPos.Y]; ok && h != p.GridPos.H {
+					t.Errorf("%s: %d rows high, the other tiles of its row %d", where, p.GridPos.H, h)
+				}
+				rowH[p.GridPos.Y] = p.GridPos.H
+			}
 			if o.ColorMode == "background" || o.ColorMode == "background_solid" {
 				t.Errorf("%s: colorMode %s (the tile stays dark: only the number and its line take the colour)", where, o.ColorMode)
 			}
 			sum := reflect.DeepEqual(o.ReduceOptions.Calcs, []string{"sum"})
-			if o.GraphMode != "none" && !(allowed[o.ReduceOptions.Fields] && sum) {
-				t.Errorf("%s: a line (graphMode %q) on %s %v: a line only on the sum of a field of bars", where, o.GraphMode, o.ReduceOptions.Fields, o.ReduceOptions.Calcs)
+			if o.GraphMode != "none" && !(isLine[shown] && sum) {
+				t.Errorf("%s: a line (graphMode %q) on %q %v: a line only on the sum of a field of bars", where, o.GraphMode, shown, o.ReduceOptions.Calcs)
 			}
 			// Grafana scales a line to one min and max over every number of the
 			// query (StatPanel.tsx getValues, fieldOverrides.ts calculateRange)
@@ -677,7 +725,7 @@ func TestDashboardTiles(t *testing.T) {
 			// decimals (Sparkline getYRange, grafana#115030), so the line is flat
 			// when the largest bar of the range is under $0.005 (the limit in the
 			// README and the guide). Grafana 12.3 does not round.
-			if o.ReduceOptions.Fields == "/^Cost per bar$/" {
+			if shown == "Cost per bar" {
 				if d := p.FieldConfig.Defaults.Decimals; d == nil || *d != 2 {
 					t.Errorf("%s: the cost has decimals %v, want 2 (cents)", where, fmtDecimals(d))
 				}
@@ -707,13 +755,11 @@ func TestDashboardTiles(t *testing.T) {
 					t.Errorf("%s, field %s: no value shows in %q, want text", where, ov.Matcher.Options, got)
 				}
 			}
-			if allowed[o.ReduceOptions.Fields] && !sum {
-				t.Errorf("%s: %s reduced by %v: its number is the sum of the bars", where, o.ReduceOptions.Fields, o.ReduceOptions.Calcs)
+			if isLine[shown] && !sum {
+				t.Errorf("%s: %s reduced by %v: its number is the sum of the bars", where, shown, o.ReduceOptions.Calcs)
 			}
-			for total, l := range lines {
-				if o.ReduceOptions.Fields == "/^"+total+"$/" {
-					t.Errorf("%s: shows %s with no line: use the sum of %q", where, total, l)
-				}
+			if l, ok := lines[shown]; ok {
+				t.Errorf("%s: shows %s with no line: use the sum of %q", where, shown, l)
 			}
 		}
 	}
@@ -723,6 +769,79 @@ func TestDashboardTiles(t *testing.T) {
 	if tiles != 12 {
 		t.Errorf("%d number tiles, want 12 (6 Overview, 2 Cost, 4 On-call)", tiles)
 	}
+}
+
+// tileOverride: a field override of a panel (only byName matchers are used on the tiles).
+type tileOverride struct {
+	Matcher struct {
+		ID      string `json:"id"`
+		Options string `json:"options"`
+	} `json:"matcher"`
+	Properties []struct {
+		ID    string          `json:"id"`
+		Value json.RawMessage `json:"value"`
+	} `json:"properties"`
+}
+
+type tileField struct{ field, name string }
+
+// tileFields: the fields a stat panel shows, as Grafana picks them: the overrides set a display name on the fields
+// whose name (the plugin's) they match, in order (Grafana matches on the name from before the overrides: it caches
+// it, fieldState.ts), then the panel's field regex (reduceOptions.fields) runs on the new names (fieldOverrides.ts
+// clears the cache after the overrides).
+func tileFields(fields string, overrides []tileOverride, names []string) []tileField {
+	re := regexp.MustCompile(strings.TrimSuffix(strings.TrimPrefix(fields, "/"), "/"))
+	var out []tileField
+	for _, n := range names {
+		shown := n
+		for _, ov := range overrides {
+			if ov.Matcher.ID != "byName" || ov.Matcher.Options != n {
+				continue
+			}
+			for _, pr := range ov.Properties {
+				if pr.ID == "displayName" {
+					_ = json.Unmarshal(pr.Value, &shown)
+				}
+			}
+		}
+		if re.MatchString(shown) {
+			out = append(out, tileField{n, shown})
+		}
+	}
+	return out
+}
+
+// statsAnswers: a stats answer with sums per bar, and one of magpie-server 0.1.0 (count and failed per bar only).
+func statsAnswers() (perBar, old map[string]any) {
+	bucket := func(i int, count, failed, in, out, cost uint64) map[string]any {
+		return map[string]any{"at": t0 + int64(i)*600_000, "count": count, "failed": failed, "inputTokens": in, "outputTokens": out, "costNanos": cost}
+	}
+	perBar = stats(7, 3, 600, 160, 3_000_000_123)
+	perBar["buckets"] = []any{bucket(0, 4, 1, 400, 100, 1_000_000_001), bucket(1, 0, 0, 0, 0, 0), bucket(2, 3, 2, 200, 60, 2_000_000_122)}
+	old = stats(7, 3, 600, 160, 3_000_000_123, [2]uint64{4, 1}, [2]uint64{0, 0}, [2]uint64{3, 2})
+	return perBar, old
+}
+
+// statsNames: the names of the fields of a stats answer of the plugin, frame by frame (the display name it gives).
+func statsNames(t *testing.T, answer map[string]any) []string {
+	t.Helper()
+	_, srv := newFakeAPI(t, map[string]func(map[string]any) any{"/v1/traces/stats": func(map[string]any) any { return answer }})
+	d := newDS(t, srv.URL, "mgp_test", "")
+	r := askRange(t, d, `{"queryType":"stats"}`, t0, t0+30*60_000)
+	if r.Error != nil {
+		t.Fatal(r.Error)
+	}
+	var names []string
+	for _, f := range r.Frames {
+		for _, fl := range f.Fields {
+			n := fl.Name
+			if fl.Config != nil && fl.Config.DisplayNameFromDS != "" {
+				n = fl.Config.DisplayNameFromDS
+			}
+			names = append(names, n)
+		}
+	}
+	return names
 }
 
 // tileColours is what gives a stat tile's value its colour when it has none.

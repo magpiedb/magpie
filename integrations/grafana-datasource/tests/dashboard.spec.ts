@@ -1,6 +1,7 @@
-import { DashboardPage, expect, test } from '@grafana/plugin-e2e';
+import { expect, test } from '@grafana/plugin-e2e';
+import type { Page } from '@playwright/test';
 
-import { RANGE, rootName, screenshot, summary } from './env';
+import { RANGE, reviewShot, rootName, screenshot, summary } from './env';
 
 // The width of the designs of the three dashboards.
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -21,19 +22,42 @@ const newestFailed = [...summary.list].filter((t) => t.failed).sort((a, b) => b.
 const costliestAgent = Object.entries(summary.byAgent).sort((a, b) => b[1].costNanos - a[1].costNanos)[0][0];
 
 /**
- * The number tiles (lit number + line): a tile draws a line (a canvas) only when its number is a sum of bars, the
- * rule of TestDashboardTiles; the others show the number alone. A tile is the first panel of its title (a chart or a
- * table can have the same title further down).
+ * A number tile by its name. A tile has no panel title (D507): its name is in the tile, over the number. A chart or a
+ * table can have the same name as its title: a tile has no header with it.
  */
-async function expectTiles(dashboardPage: DashboardPage, tiles: Array<[string, boolean]>) {
-  for (const [title, line] of tiles) {
-    const canvas = dashboardPage.getPanelByTitle(title).locator.first().locator('canvas');
+const tile = (page: Page, name: string) =>
+  page
+    .locator('[data-viz-panel-key]')
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .filter({ hasNot: page.getByTestId(`data-testid Panel header ${name}`) });
+
+/**
+ * The number tiles (lit number + line): a tile draws a line (a canvas) only when its number is a sum of bars, the
+ * rule of TestDashboardTiles; the others show the number alone.
+ */
+async function expectTiles(page: Page, tiles: Array<[string, boolean]>) {
+  for (const [name, line] of tiles) {
+    await expect(tile(page, name), `${name}: one tile`).toHaveCount(1, { timeout: 30_000 });
+    const canvas = tile(page, name).locator('canvas');
     if (line) {
-      await expect(canvas.first(), `${title}: a line`).toBeVisible({ timeout: 30_000 });
+      await expect(canvas.first(), `${name}: a line`).toBeVisible({ timeout: 30_000 });
     } else {
-      await expect(canvas, `${title}: no line`).toHaveCount(0);
+      await expect(canvas, `${name}: no line`).toHaveCount(0);
     }
   }
+}
+
+/**
+ * A tile has no title, so Grafana shows its header on hover: the menu and the (i) of the description must be there.
+ */
+async function expectHoverHeader(page: Page, name: string, description: string) {
+  const t = tile(page, name);
+  await t.hover();
+  const header = t.getByTestId('data-testid hover-header-container');
+  await expect(header, `${name}: the header on hover`).toBeVisible();
+  await expect(header.getByTestId('panel-menu-button'), `${name}: the menu`).toBeVisible();
+  await header.locator('svg').first().hover();
+  await expect(page.getByRole('tooltip'), `${name}: the description`).toContainText(description);
 }
 
 test('the dashboard Magpie — Overview loads every panel with no error, and a trace link opens the trace', async ({
@@ -41,22 +65,13 @@ test('the dashboard Magpie — Overview loads every panel with no error, and a t
   page,
 }) => {
   const dashboardPage = await gotoDashboardPage({ uid: 'magpie-overview', timeRange: RANGE });
-  for (const title of [
-    'Runs',
-    'Failed runs',
-    'Error rate',
-    'p95 run time',
-    'Tokens',
-    'Cost',
-    'Cost by model',
-    'Slowest runs',
-  ]) {
+  for (const title of ['Cost by model', 'Error rate', 'p95 run time', 'Failed runs', 'Slowest runs']) {
     await expect(dashboardPage.getPanelByTitle(title).locator.first()).toBeVisible();
   }
   await expect(page.getByRole('link', { name: newestFailed.traceId }).first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole('link', { name: summary.slowestTraceId }).first()).toBeVisible({ timeout: 30_000 });
   await expect(dashboardPage).toHavePanelErrors(0);
-  await expectTiles(dashboardPage, [
+  await expectTiles(page, [
     ['Runs', true],
     ['Failed runs', true],
     ['Error rate', false],
@@ -65,11 +80,12 @@ test('the dashboard Magpie — Overview loads every panel with no error, and a t
     ['Cost', true],
   ]);
   // The sums of the bars are the sent numbers.
-  await expect(dashboardPage.getPanelByTitle('Runs').locator.first()).toContainText(String(summary.traces));
-  await expect(dashboardPage.getPanelByTitle('Failed runs').locator.first()).toContainText(
-    String(summary.failedTraces)
-  );
+  await expect(tile(page, 'Runs')).toContainText(String(summary.traces));
+  await expect(tile(page, 'Failed runs')).toContainText(String(summary.failedTraces));
   await screenshot(page, 'dashboard-overview');
+  await expectHoverHeader(page, 'Runs', 'The line: runs per bar.');
+  await reviewShot(page, 'overview-tiles-hover', { x: 0, y: 140, width: 1440, height: 170 });
+  await page.mouse.move(0, 0);
 
   // The trace ID is cut to the width of its column, as in the design: click its visible start (its middle is
   // under the next cell, where Playwright clicks by default).
@@ -86,7 +102,6 @@ test('the dashboard Magpie — Cost loads every panel with no error, with the ag
 }) => {
   const dashboardPage = await gotoDashboardPage({ uid: 'magpie-cost', timeRange: RANGE });
   for (const title of [
-    'Spend in range',
     'Unit cost, vs yesterday',
     'Cost per hour, by model',
     'Cost by agent',
@@ -100,10 +115,8 @@ test('the dashboard Magpie — Cost loads every panel with no error, with the ag
   await expect(byAgent.getByRole('row').nth(1)).toContainText(agent(costliestAgent), { timeout: 30_000 });
   await expect(dashboardPage.getPanelByTitle('Most expensive runs').locator.getByRole('link').first()).toBeVisible();
   await expect(dashboardPage).toHavePanelErrors(0);
-  await expectTiles(dashboardPage, [
-    ['Spend in range', true],
-    ['Unit cost, vs yesterday', false],
-  ]);
+  await expectTiles(page, [['Spend in range', true]]);
+  await expect(dashboardPage.getPanelByTitle('Unit cost, vs yesterday').locator.locator('canvas')).toHaveCount(0);
   // The made-up runs are all of the last hours: the day before has none. "no runs" is not a change (green down,
   // orange up): it has the colour of the neutral numbers of the tile ("0.0022" of "$0.0022").
   const unitCost = dashboardPage.getPanelByTitle('Unit cost, vs yesterday').locator.first();
@@ -121,10 +134,6 @@ test('the dashboard Magpie — On-call loads every panel with no error, and show
 }) => {
   const dashboardPage = await gotoDashboardPage({ uid: 'magpie-oncall', timeRange: RANGE });
   for (const title of [
-    'Failed runs, last 15 min',
-    'Error rate, last 15 min',
-    'p95 run time',
-    'Runs per minute',
     'Failed runs, newest first',
     'Error rate, with the alert line',
     'Failures by step',
@@ -138,7 +147,7 @@ test('the dashboard Magpie — On-call loads every panel with no error, and show
   await expect(first).toContainText(newestFailed.error ?? '');
   await expect(first).toContainText(agent(newestFailed.name));
   await expect(dashboardPage).toHavePanelErrors(0);
-  await expectTiles(dashboardPage, [
+  await expectTiles(page, [
     ['Failed runs, last 15 min', true],
     ['Error rate, last 15 min', false],
     ['p95 run time', false],

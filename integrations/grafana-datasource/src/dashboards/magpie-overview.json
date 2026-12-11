@@ -134,7 +134,7 @@
   "panels": [
     {
       "id": 1,
-      "title": "Runs",
+      "title": "",
       "type": "stat",
       "datasource": {
         "type": "magpiedb-magpie-datasource",
@@ -144,7 +144,7 @@
         "x": 0,
         "y": 0,
         "w": 4,
-        "h": 5
+        "h": 4
       },
       "description": "Runs (traces) that started in the time range, with the filters of the dashboard. The line: runs per bar.",
       "targets": [
@@ -166,16 +166,17 @@
         "reduceOptions": {
           "values": false,
           "calcs": ["sum"],
-          "fields": "/^Traces per bar$/"
+          "fields": "/^Runs$/"
         },
         "orientation": "auto",
-        "textMode": "value",
+        "textMode": "value_and_name",
         "colorMode": "value",
         "graphMode": "area",
-        "justifyMode": "center",
+        "justifyMode": "auto",
         "wideLayout": false,
         "showPercentChange": false,
         "text": {
+          "titleSize": 14,
           "valueSize": 44
         }
       },
@@ -197,13 +198,26 @@
           "fieldMinMax": true,
           "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Traces per bar"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Runs"
+              }
+            ]
+          }
+        ]
       },
       "maxDataPoints": 25
     },
     {
       "id": 2,
-      "title": "Failed runs",
+      "title": "",
       "type": "stat",
       "datasource": {
         "type": "magpiedb-magpie-datasource",
@@ -213,7 +227,7 @@
         "x": 4,
         "y": 0,
         "w": 4,
-        "h": 5
+        "h": 4
       },
       "description": "Runs with a failed span. The line: failed runs per bar.",
       "targets": [
@@ -235,16 +249,17 @@
         "reduceOptions": {
           "values": false,
           "calcs": ["sum"],
-          "fields": "/^Failed traces per bar$/"
+          "fields": "/^Failed runs$/"
         },
         "orientation": "auto",
-        "textMode": "value",
+        "textMode": "value_and_name",
         "colorMode": "value",
         "graphMode": "area",
-        "justifyMode": "center",
+        "justifyMode": "auto",
         "wideLayout": false,
         "showPercentChange": false,
         "text": {
+          "titleSize": 14,
           "valueSize": 44
         }
       },
@@ -270,13 +285,26 @@
           "fieldMinMax": true,
           "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Failed traces per bar"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Failed runs"
+              }
+            ]
+          }
+        ]
       },
       "maxDataPoints": 25
     },
     {
       "id": 3,
-      "title": "Error rate",
+      "title": "",
       "type": "stat",
       "datasource": {
         "type": "magpiedb-magpie-datasource",
@@ -286,7 +314,7 @@
         "x": 8,
         "y": 0,
         "w": 4,
-        "h": 5
+        "h": 4
       },
       "description": "Failed runs divided by runs. Orange from 1%, red from 5%.",
       "targets": [
@@ -311,13 +339,14 @@
           "fields": "/^Error rate$/"
         },
         "orientation": "auto",
-        "textMode": "value",
+        "textMode": "value_and_name",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "center",
+        "justifyMode": "auto",
         "wideLayout": false,
         "showPercentChange": false,
         "text": {
+          "titleSize": 14,
           "valueSize": 44
         }
       },
@@ -346,12 +375,25 @@
           },
           "decimals": 1
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Error rate"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Error rate"
+              }
+            ]
+          }
+        ]
       }
     },
     {
       "id": 4,
-      "title": "p95 run time",
+      "title": "",
       "type": "stat",
       "datasource": {
         "type": "magpiedb-magpie-datasource",
@@ -361,7 +403,7 @@
         "x": 12,
         "y": 0,
         "w": 4,
-        "h": 5
+        "h": 4
       },
       "description": "95% of the runs took this long or less (the end of the last span minus the start of the first).",
       "targets": [
@@ -383,16 +425,17 @@
         "reduceOptions": {
           "values": false,
           "calcs": ["lastNotNull"],
-          "fields": "/^Duration p95$/"
+          "fields": "/^p95 run time$/"
         },
         "orientation": "auto",
-        "textMode": "value",
+        "textMode": "value_and_name",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "center",
+        "justifyMode": "auto",
         "wideLayout": false,
         "showPercentChange": false,
         "text": {
+          "titleSize": 14,
           "valueSize": 44
         }
       },
@@ -412,12 +455,25 @@
             ]
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Duration p95"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "p95 run time"
+              }
+            ]
+          }
+        ]
       }
     },
     {
       "id": 5,
-      "title": "Tokens",
+      "title": "",
       "type": "stat",
       "datasource": {
         "type": "magpiedb-magpie-datasource",
@@ -427,7 +483,7 @@
         "x": 16,
         "y": 0,
         "w": 4,
-        "h": 5
+        "h": 4
       },
       "description": "Input and output tokens of the runs. The line: tokens per bar.",
       "targets": [
@@ -449,16 +505,17 @@
         "reduceOptions": {
           "values": false,
           "calcs": ["sum"],
-          "fields": "/^Tokens per bar$/"
+          "fields": "/^Tokens$/"
         },
         "orientation": "auto",
-        "textMode": "value",
+        "textMode": "value_and_name",
         "colorMode": "value",
         "graphMode": "area",
-        "justifyMode": "center",
+        "justifyMode": "auto",
         "wideLayout": false,
         "showPercentChange": false,
         "text": {
+          "titleSize": 14,
           "valueSize": 44
         }
       },
@@ -480,13 +537,38 @@
           "fieldMinMax": true,
           "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tokens"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Tokens, total"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tokens per bar"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Tokens"
+              }
+            ]
+          }
+        ]
       },
       "maxDataPoints": 25
     },
     {
       "id": 6,
-      "title": "Cost",
+      "title": "",
       "type": "stat",
       "datasource": {
         "type": "magpiedb-magpie-datasource",
@@ -496,7 +578,7 @@
         "x": 20,
         "y": 0,
         "w": 4,
-        "h": 5
+        "h": 4
       },
       "description": "The cost of the runs. The line: cost per bar.",
       "targets": [
@@ -518,16 +600,17 @@
         "reduceOptions": {
           "values": false,
           "calcs": ["sum"],
-          "fields": "/^Cost per bar$/"
+          "fields": "/^Cost$/"
         },
         "orientation": "auto",
-        "textMode": "value",
+        "textMode": "value_and_name",
         "colorMode": "value",
         "graphMode": "area",
-        "justifyMode": "center",
+        "justifyMode": "auto",
         "wideLayout": false,
         "showPercentChange": false,
         "text": {
+          "titleSize": 14,
           "valueSize": 44
         }
       },
@@ -550,7 +633,32 @@
           "fieldMinMax": true,
           "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Cost, total"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost per bar"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Cost"
+              }
+            ]
+          }
+        ]
       },
       "maxDataPoints": 25
     },
@@ -564,7 +672,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 4,
         "w": 10,
         "h": 9
       },
@@ -626,7 +734,7 @@
       },
       "gridPos": {
         "x": 10,
-        "y": 5,
+        "y": 4,
         "w": 7,
         "h": 9
       },
@@ -731,7 +839,7 @@
       },
       "gridPos": {
         "x": 17,
-        "y": 5,
+        "y": 4,
         "w": 7,
         "h": 9
       },
@@ -843,7 +951,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 13,
         "w": 12,
         "h": 8
       },
@@ -974,7 +1082,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 14,
+        "y": 13,
         "w": 12,
         "h": 8
       },
