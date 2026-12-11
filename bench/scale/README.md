@@ -84,6 +84,12 @@ core since F50: the scale results made before it have 3 and 16384), `--heap-mb` 
 `--interleave W` (W traces in flight, default 0), `--seed` 1, `--verify`, `--disk-factor` 1.5, `--conc-secs` 20, `--conc-threads` 8.
 Run from the repo root. Exit code 1 if any check fails.
 
+`run` also writes `commit_parts` (ANU-89): one row per commit of the load, with the names of the columns. Each column
+is a part of the engine's timers (`magpiedb::testing::COMMIT_TIMES`: the steps of a commit on the writer thread, the
+two `prepare_commit` and `commit` calls of Tantivy, the reader reloads, the merge rules and their reads of the folder)
+as its change since the commit before, in ms (a count where its name says so); then the commit as the harness saw it
+and the spans written. Every 100 commits the log has one such row.
+
 ## Data
 
 Vocabulary of 50,000 synthetic words, Zipf-like. Needles (not in the vocabulary): RARE (~1 span in 100,000, at least ~40

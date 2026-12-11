@@ -62,6 +62,12 @@ bench/ec2/aws.sh fetch && bench/ec2/aws.sh down     # ALWAYS down, also after a 
   `load` keeps the store; `queries` runs the checked queries of both builds on that same store, the order flipped
   every round, the OS cache emptied before each side (the unit runs as root). Extra flags of `load` go to
   `magpie-scale run` (`--merge-threads 4`). One JSON line per run in `out/scale-ab.jsonl`.
+- Profiles of a load (`scale-perf.sh`, ANU-89): `aws.sh start perf-<x> 'bash /mnt/nvme/tools/bench/ec2/scale-perf.sh <x>
+  /mnt/nvme/out/ab-load-<name>-<sha12>.log 20000000 290000000'` next to the `load` unit. At each span count: 60 s of
+  `perf record -F 499` (leaf functions by thread) and 60 s with DWARF call graphs (`-F 49`), and a `top -H`; the
+  reports are made after the load has ended. The minutes of `perf record` are not quiet: read the commit times of
+  those commits apart. `commit_parts` in the result of `magpie-scale run` says where each commit spent its time
+  (`testing::COMMIT_TIMES`).
 
 ## The fair race on EC2 (`fair.sh`, 2026-12-05)
 
