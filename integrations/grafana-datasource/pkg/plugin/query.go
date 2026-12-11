@@ -93,10 +93,13 @@ type Query struct {
 	TextMode   string `json:"textMode"`
 	Attributes []Attr `json:"attributes"`
 	RootOnly   bool   `json:"rootOnly"`
+	// StepsOnly: the spans that have a parent (the steps of a run), not the root spans.
+	StepsOnly bool `json:"stepsOnly"`
 
 	// Search and traces: rows (default 100 for search, 50 for traces; at most 1000).
 	Limit int `json:"limit"`
-	// Traces: "newest" (default), "oldest", or "slowest" (traces above the p95 duration of the range, slowest first).
+	// Traces: "newest" (default), "oldest", "slowest" (traces above the p95 duration of the range, slowest first) or
+	// "cost" (the most expensive first).
 	Sort          string   `json:"sort"`
 	MinDurationMs *float64 `json:"minDurationMs"`
 	MinCostUsd    *float64 `json:"minCostUsd"`
@@ -111,6 +114,11 @@ type Query struct {
 	SplitBy        string   `json:"splitBy"`
 	SplitAttribute string   `json:"splitAttribute"`
 	SplitLimit     int      `json:"splitLimit"`
+	// Format of a metric: "timeseries" (default) or "table" (one row per value of the split, over the whole range).
+	Format string `json:"format"`
+
+	// Stats: compare with the same range moved back by this Grafana duration ("1d": the day before).
+	CompareTo string `json:"compareTo"`
 
 	// Values (template variables, the editor's lists): a field or an attribute.
 	Field     string `json:"field"`
@@ -270,8 +278,14 @@ func (q *Query) SpanFilter() (map[string]any, error) {
 	if q.ErrorsOnly {
 		f["hasError"] = true
 	}
+	if q.RootOnly && q.StepsOnly {
+		return nil, fmt.Errorf("choose \"root spans only\" or \"steps only\", not both")
+	}
 	if q.RootOnly {
 		f["rootOnly"] = true
+	}
+	if q.StepsOnly {
+		f["not"] = map[string]any{"rootOnly": true}
 	}
 	t, err := q.text()
 	if err != nil {
@@ -335,9 +349,9 @@ func (q *Query) TraceFilter() (map[string]any, error) {
 	if a != nil {
 		spans = append(spans, map[string]any{"attributes": a})
 	}
-	if q.RootOnly {
-		// A trace filter has no rootOnly: the builder's switch is about spans. Say so rather than drop it.
-		return nil, fmt.Errorf("\"root spans only\" is a span condition: it is not used by the traces and stats query types")
+	if q.RootOnly || q.StepsOnly {
+		// A trace filter has no rootOnly: the builder's switches are about spans. Say so rather than drop them.
+		return nil, fmt.Errorf("\"root spans only\" and \"steps only\" are span conditions: they are not used by the traces and stats query types")
 	}
 	if len(spans) > 0 {
 		f["anySpan"] = spans

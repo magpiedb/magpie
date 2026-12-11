@@ -1,7 +1,7 @@
 ---
 title: "See agent traces in Grafana"
 sidebarTitle: "Grafana"
-description: "The Magpie data source for Grafana: search spans, trace tables, the trace waterfall, cost and token graphs, stat panels and alert rules, with a ready dashboard."
+description: "The Magpie data source for Grafana: search spans, trace tables, the trace waterfall, cost and token graphs, stat panels and alert rules, with three ready dashboards."
 icon: "chart-line"
 ---
 
@@ -12,7 +12,7 @@ npm ci && npm run build && mage -v
 
 That builds the Magpie data source for Grafana from the repo. It runs your queries on Grafana's server, so the API key stays there and alert rules work. It needs Grafana 12.3.0 or newer and `magpie-server` 0.1.0 or newer.
 
-<img src="/images/grafana/dashboard.png" alt="The dashboard Agent traces in Grafana: totals, cost per model, tokens, error rate, duration, slowest and failed traces" />
+<img src="/images/grafana/dashboard-overview.png" alt="The dashboard Magpie — Overview in Grafana: runs, failed runs, error rate, p95 run time, tokens, cost, cost by model, error rate with an alert line, run time, failed and slowest runs" />
 
 ## Install the plugin
 
@@ -50,19 +50,21 @@ To provision it, use `provisioning/datasources/magpie.yaml` of the plugin folder
 
 ## Query types
 
-Each query has a type, a filter builder and Grafana's time range. The filters are service, model, environment, kind and errors only; "More filters" adds name, user, session, tag, text, attributes and root spans only. Search, Traces, Metrics and Stats have a code mode too: the JSON body of the [query API](/queries/overview), started from the builder's body.
+Each query has a type, a filter builder and Grafana's time range. The filters are service, model, environment, kind and errors only; "More filters" adds name, user, session, tag, text, attributes, root spans only and steps only (spans with a parent). Search, Traces, Metrics and Stats have a code mode too: the JSON body of the [query API](/queries/overview), started from the builder's body.
 
 | type | use it for | example |
 |---|---|---|
 | Search | Spans that match, newest first, as logs in Explore or a table. Each row links to its trace. | kind `tool_call`, Errors only: the failed tool calls |
-| Traces | One row per trace: time, root name, service, models, duration, tokens, cost in USD, error. The trace ID opens the trace view. | service `checkout-api`, sort Slowest |
+| Traces | One row per trace: time, root name, service, models, duration, tokens, cost in USD, error, and for a failed trace the failed step (the failed span with no failed child) and its error text. The trace ID opens the trace view. Sort: newest, oldest, slowest, most expensive. | service `checkout-api`, sort Most expensive |
 | Trace | One trace as Grafana's waterfall, with the model, tokens, cost, input and output of each span as tags. | a trace ID |
-| Metrics | A number over time for time series panels and alert rules: spans, cost, tokens, failed spans, error rate, or a percentile of duration. Split by model, kind, name, user, session, tag, trace or an attribute; the spans with no value make a `(none)` series, left out when it is 0 everywhere. | Cost (USD), kind `model_generation`, split by Model |
-| Stats | Totals of the traces in the range, for stat panels: traces, failed traces, error rate, duration p50 and p95, tokens, cost. | no filter |
+| Metrics | A number over time for time series panels and alert rules: spans, cost, tokens, failed spans, error rate, or a percentile of duration. Split by model, kind, name, user, session, tag, trace or an attribute; the spans with no value make a `(none)` series, left out when it is 0 everywhere. Format Table gives the whole range, one row per value of the split. | Cost (USD), kind `model_generation`, split by Model |
+| Stats | Totals of the traces in the range, for stat panels: traces, failed traces, error rate, duration p50 and p95, tokens, cost, cost per trace, cost per 1k tokens, traces per minute. "Compare with" `1d` adds the cost of the same range a day earlier and the change. Split by name gives one row per agent (the name of the root span). | no filter |
 
 The search words box takes the search syntax of the viewer (`refund model:gpt-4o is:error`). Not in 0.1.0, it comes with the next release: with 0.1.0 use the filters.
 
 <img src="/images/grafana/trace-view.png" alt="A Magpie trace in Grafana's trace view, a model call open with its tokens and cost" />
+
+<img src="/images/grafana/explore-search.png" alt="Failed spans found by Search in Grafana Explore, shown as logs" />
 
 ## Make a variable
 
@@ -78,11 +80,23 @@ An alert rule takes a Metrics query. A new rule starts with one: metric Failed s
 
 In an alert rule, each series of a Metrics query is one value: the metric over the whole time range of the rule. With metric Failed spans and the last 10 minutes, the value is the number of failed spans in those 10 minutes; with a percentile of duration, it is the percentile of those 10 minutes; with a split, each series (one alert each) has its own value. Reduce Last, Max and Sum all give that value. To alert on a shorter window, set a shorter time range on the rule. A query in code mode runs as you write it: with time buckets, Reduce Last reads only the newest bucket.
 
-## Use the ready dashboard
+## Use the ready dashboards
 
-The plugin includes the dashboard "Agent traces": totals, cost per model per hour, tokens, error rate, p95 duration of runs, runs and failed spans, the slowest and the failed traces with trace links, and a search panel. Import it from the data source's Dashboards tab, or provision it with `provisioning/dashboards/magpie.yaml`. Its variables pick the data source, a service, an environment, models and search words.
+The plugin includes three dashboards. Import them from the data source's Dashboards tab, or provision them with `provisioning/dashboards/magpie.yaml`. All three have the same variables: the data source, a service, models, an environment and a search over prompts (runs with a span whose input or output has every word).
 
-<img src="/images/grafana/explore-search.png" alt="Failed spans found by Search in Grafana Explore, shown as logs" />
+| dashboard | for | panels |
+|---|---|---|
+| `Magpie — Overview` | the health of the agents | runs, failed runs, error rate, p95 run time, tokens, cost; cost by model; error rate with an alert line; p95 and p50 run time; the failed runs and the slowest runs with trace links |
+| `Magpie — Cost` | what the agents cost | spend in the range, per run, per 1k tokens, against the same range yesterday; cost per hour by model; cost by agent with its share of the spend; the most expensive runs; tokens per hour |
+| `Magpie — On-call` | the person on call | failed runs and error rate of the last 15 minutes (red or orange over the threshold), p95 run time, runs per minute; the failed runs, newest first, with the agent, the failed step, its error and a trace link; error rate with the alert line; failures by step; the slowest steps (p95) with their calls |
+
+An agent is the name of the root span of a run. With the OpenTelemetry GenAI names that is `invoke_agent <agent>`; the tables show the part after `invoke_agent `. A step is a span with a parent: the On-call dashboard shows `execute_tool <tool>` as `tool: <tool>` and `chat <model>` as `llm: <model>`. Every number comes from the Magpie query API.
+
+- Service and environment are text boxes: `magpie-server` cannot list their values yet.
+- The alert line is a threshold of the dashboard (5% on Overview, 3% on On-call): set it to the threshold of your alert rule. No alert rule comes with the plugin. Link one to the error rate panel and Grafana draws its state changes there.
+- Panels about steps (spans with a parent) and the run time chart do not use the model filter: a tool step and a root span have no model.
+
+<img src="/images/grafana/dashboard-oncall.png" alt="The dashboard Magpie — On-call: failed runs and error rate of the last 15 minutes, the failed runs with their failed step and error, failures by step, slowest steps" />
 
 ## Limits
 
@@ -90,6 +104,8 @@ The plugin includes the dashboard "Agent traces": totals, cost per model per hou
 |---|---|
 | Rows of Search and Traces | at most 1000 (default 100 and 50) |
 | Traces sorted Slowest | traces above the p95 duration of the range, at most 1000 read |
+| Traces sorted Most expensive | exact: with more than 1000 matches the plugin counts traces above a cost until at most 1000 are left, then sorts them |
+| Stats split by name | 10 names by default (the most runs), at most 100; one request per name |
 | Spans in the trace view | 5000 with text and attributes; above that, spans without them, at most 50,000 |
 | Buckets of a Metrics query | at most 11,000 in the range |
 | Series of a split | 10 by default, at most 100 |

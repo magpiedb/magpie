@@ -11,6 +11,16 @@ export interface Summary {
   traceIds: string[];
   slowestTraceId: string;
   byModel: Record<string, { spans: number; costNanos: number }>;
+  byAgent: Record<string, { traces: number; failed: number; costNanos: number }>;
+  /** Every sent trace: its root span name (the agent) and, when it failed, the step where it failed and its error. */
+  list: Array<{
+    traceId: string;
+    start: number;
+    name: string;
+    failed: boolean;
+    failedStep: string | null;
+    error: string | null;
+  }>;
 }
 
 export const summary: Summary = JSON.parse(readFileSync(need('E2E_SUMMARY'), 'utf8'));
@@ -19,6 +29,11 @@ export const readKey = readFileSync(need('E2E_READ_KEY_FILE'), 'utf8').trim();
 export const PLUGIN_TYPE = 'magpiedb-magpie-datasource';
 /** The time range that holds every sent trace (they are spread over the 3 hours before the run). */
 export const RANGE = { from: 'now-6h', to: 'now' };
+
+/** The root span name of a sent trace. */
+export function rootName(traceId: string): string {
+  return summary.list.find((t) => t.traceId === traceId)?.name ?? '';
+}
 
 function need(name: string): string {
   const v = process.env[name];

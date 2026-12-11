@@ -1,0 +1,883 @@
+{
+  "__inputs": [],
+  "__requires": [],
+  "uid": "magpie-cost",
+  "title": "Magpie — Cost",
+  "description": "What AI agent runs stored in Magpie cost: spend, cost per hour by model, cost by agent, the most expensive runs, tokens.",
+  "tags": ["magpie", "ai agents", "traces"],
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 41,
+  "version": 1,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "refresh": "",
+  "links": [
+    {
+      "title": "Magpie",
+      "type": "dashboards",
+      "tags": ["magpie"],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true,
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "ds",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "magpiedb-magpie-datasource",
+        "refresh": 1,
+        "hide": 0,
+        "current": {
+          "selected": true,
+          "text": "Magpie",
+          "value": "magpie"
+        },
+        "options": [],
+        "regex": "",
+        "includeAll": false,
+        "multi": false
+      },
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "description": "The service.name of the runs; empty for every service. Commas give a list. A text box: magpie-server cannot list services yet."
+      },
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": {
+          "type": "magpiedb-magpie-datasource",
+          "uid": "${ds}"
+        },
+        "query": {
+          "refId": "model",
+          "queryType": "values",
+          "field": "model"
+        },
+        "definition": "values of model",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": "*",
+        "current": {
+          "text": ["All"],
+          "value": ["$__all"]
+        },
+        "options": [],
+        "hide": 0,
+        "regex": "",
+        "description": "Runs that called this model. All keeps the spans with no model too (the custom all value * means any value)."
+      },
+      {
+        "name": "environment",
+        "label": "Environment",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "description": "deployment.environment.name; empty for every environment. A text box: magpie-server cannot list environments yet."
+      },
+      {
+        "name": "search",
+        "label": "Search",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "description": "Words in prompts: runs with a span whose input or output has every word (on step and model panels: the span itself)."
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Spend in range",
+      "type": "stat",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "description": "The cost of the runs that started in the time range.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "stats",
+          "service": "$service",
+          "environment": "$environment",
+          "model": "$model",
+          "text": "$search"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": "/^Cost$/"
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "valueSize": 56
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Per run, per 1k tokens, vs yesterday",
+      "type": "stat",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Cost per run (the average), cost per 1000 tokens (input and output), and the change of the cost against the same hours of the day before.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "stats",
+          "compareTo": "1d",
+          "service": "$service",
+          "environment": "$environment",
+          "model": "$model",
+          "text": "$search"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": "/^(Cost per trace|Cost per 1k tokens|Cost change|Per run \\(avg\\)|Per 1k tokens|Same range yesterday)$/"
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 14,
+          "valueSize": 14
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "decimals": 4,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost per trace"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Per run (avg)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost per 1k tokens"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Per 1k tokens"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost change"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Same range yesterday"
+              },
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "noValue",
+                "value": "no runs"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "title": "Cost per hour, by model",
+      "type": "timeseries",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 18,
+        "h": 9
+      },
+      "description": "The cost of the model calls per hour (spans of the kind model_generation), one stacked bar per model.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "metrics",
+          "metric": "cost",
+          "kind": "model_generation",
+          "splitBy": "model",
+          "service": "$service",
+          "environment": "$environment",
+          "model": "$model",
+          "text": "$search"
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 85,
+            "spanNulls": false,
+            "showPoints": "never",
+            "axisSoftMin": 0,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "interval": "1h"
+    },
+    {
+      "id": 4,
+      "title": "Cost by agent",
+      "type": "table",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 7
+      },
+      "description": "Per agent (the name of the root span of a run): runs, the average cost of a run, tokens, cost, and its share of the cost of all runs. The 10 agents with the most runs.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "stats",
+          "splitBy": "name",
+          "splitLimit": 10,
+          "service": "$service",
+          "environment": "$environment",
+          "model": "$model",
+          "text": "$search"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "includeByName": {
+              "Name": true,
+              "Traces": true,
+              "Cost per trace": true,
+              "Input tokens": true,
+              "Output tokens": true,
+              "Cost": true,
+              "Share of cost": true
+            },
+            "indexByName": {
+              "Name": 0,
+              "Traces": 1,
+              "Cost per trace": 2,
+              "Input tokens": 3,
+              "Output tokens": 4,
+              "Cost": 5,
+              "Share of cost": 6
+            },
+            "renameByName": {
+              "Name": "Agent",
+              "Traces": "Runs",
+              "Cost per trace": "Avg per run",
+              "Input tokens": "Tokens in",
+              "Output tokens": "Tokens out",
+              "Share of cost": "Share of spend"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": ["sum"],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false,
+            "align": "auto",
+            "minWidth": 50
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocalNoDateIfToday"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trace"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Agent"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "/^invoke_agent (.+)$/",
+                      "result": {
+                        "text": "$1",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Avg per run"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 4
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tokens in"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "sishort"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tokens out"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "sishort"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Share of spend"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 1
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 420
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "title": "Most expensive runs",
+      "type": "table",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 14,
+        "h": 8
+      },
+      "description": "The runs of the range with the highest cost, the most expensive first. Click a trace ID to open its waterfall.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "traces",
+          "sort": "cost",
+          "limit": 10,
+          "service": "$service",
+          "environment": "$environment",
+          "model": "$model",
+          "text": "$search"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "includeByName": {
+              "Time": true,
+              "Trace ID": true,
+              "Name": true,
+              "Spans": true,
+              "Cost": true
+            },
+            "indexByName": {
+              "Time": 0,
+              "Trace ID": 1,
+              "Name": 2,
+              "Spans": 3,
+              "Cost": 4
+            },
+            "renameByName": {
+              "Trace ID": "Trace",
+              "Name": "Agent",
+              "Spans": "Steps"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": ["sum"],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false,
+            "align": "auto",
+            "minWidth": 50
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocalNoDateIfToday"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trace"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Agent"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "/^invoke_agent (.+)$/",
+                      "result": {
+                        "text": "$1",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 4
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "title": "Tokens per hour",
+      "type": "timeseries",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 16,
+        "w": 10,
+        "h": 8
+      },
+      "description": "Input and output tokens per hour. The legend gives the sum of the range.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "metrics",
+          "metric": "inputTokens",
+          "service": "$service",
+          "environment": "$environment",
+          "model": "$model",
+          "text": "$search"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "metrics",
+          "metric": "outputTokens",
+          "service": "$service",
+          "environment": "$environment",
+          "model": "$model",
+          "text": "$search"
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": ["sum"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "sishort",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "showPoints": "never",
+            "axisSoftMin": 0
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "input"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "output"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "interval": "1h"
+    }
+  ]
+}

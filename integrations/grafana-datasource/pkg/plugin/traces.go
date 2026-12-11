@@ -3,7 +3,9 @@ package plugin
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +20,8 @@ const (
 	slowestRead = 1000
 	// The models of a page: at most this many, each one request.
 	maxModels = 50
+	// The failed spans read for the failed step of a page of traces.
+	maxFailedSpans = 20000
 )
 
 // tracesBody: the body of POST /v1/traces/find, and the trace filter (with the time range) for the stats of
@@ -45,10 +49,10 @@ func tracesBody(q Query, tr TimeRange) (map[string]any, error) {
 		body["sort"] = "newest"
 	case "oldest":
 		body["sort"] = "oldest"
-	case "slowest":
+	case "slowest", "cost":
 		body["sort"] = "newest"
 	default:
-		return nil, fmt.Errorf("unknown sort %q: use newest, oldest or slowest", q.Sort)
+		return nil, fmt.Errorf("unknown sort %q: use newest, oldest, slowest or cost", q.Sort)
 	}
 	if q.Q != "" {
 		body["q"] = q.Q
@@ -77,7 +81,7 @@ func (d *Datasource) runTraces(ctx context.Context, c *Client, q Query, tr TimeR
 			return nil, err
 		}
 		if st.DurationP95Ms == nil {
-			return data.Frames{d.tracesFrame(nil, nil, nil)}, nil
+			return data.Frames{d.tracesFrame(nil, nil, nil, nil)}, nil
 		}
 		p95 := *st.DurationP95Ms
 		f := body["filter"].(map[string]any)
@@ -88,11 +92,24 @@ func (d *Datasource) runTraces(ctx context.Context, c *Client, q Query, tr TimeR
 		}
 	}
 	var list TraceList
-	if err := c.Call(ctx, "POST", "/v1/traces/find", body, &list); err != nil {
+	if q.EditorMode != ModeCode && q.Sort == "cost" {
+		var note string
+		list, note, err = mostExpensive(ctx, c, body, limit)
+		if err != nil {
+			return nil, withQHint(err, body)
+		}
+		if note != "" {
+			notices = append(notices, data.Notice{Severity: data.NoticeSeverityInfo, Text: note})
+		}
+	} else if err := c.Call(ctx, "POST", "/v1/traces/find", body, &list); err != nil {
 		return nil, withQHint(err, body)
 	}
 	traces := list.Traces
-	if slowest {
+	if q.EditorMode != ModeCode && q.Sort == "cost" {
+		if len(traces) > limit {
+			traces = traces[:limit]
+		}
+	} else if slowest {
 		sort.SliceStable(traces, func(i, j int) bool { return traceDuration(traces[i]) > traceDuration(traces[j]) })
 		if list.Count > uint64(len(traces)) {
 			notices = append(notices, data.Notice{Severity: data.NoticeSeverityInfo, Text: fmt.Sprintf("%d traces are above the p95 duration: these are the slowest of the newest %d of them.", list.Count, len(traces))})
@@ -103,13 +120,97 @@ func (d *Datasource) runTraces(ctx context.Context, c *Client, q Query, tr TimeR
 	} else if list.Count > uint64(len(traces)) {
 		notices = append(notices, data.Notice{Severity: data.NoticeSeverityInfo, Text: fmt.Sprintf("%d traces match: the table shows %d. Raise the limit or narrow the query.", list.Count, len(traces))})
 	}
-	roots, models, err := d.traceDetails(ctx, c, traces)
+	roots, models, failed, err := d.traceDetails(ctx, c, traces)
 	if err != nil {
 		return nil, err
 	}
-	f := d.tracesFrame(traces, roots, models)
+	f := d.tracesFrame(traces, roots, models, failed)
 	f.AppendNotices(notices...)
 	return data.Frames{f}, nil
+}
+
+// mostExpensive: the most expensive traces that match, exactly: POST /v1/traces/find sorts by time only. When at most
+// slowestRead traces match, it reads them all; else it looks for a cost that at least `limit` and at most
+// slowestRead traces reach (counts with limit 0: a range of a total reads one column of the trace summaries), and
+// reads those. The answer is sorted by cost, the most expensive first (ties: the newest first).
+func mostExpensive(ctx context.Context, c *Client, body map[string]any, limit int) (TraceList, string, error) {
+	f := body["filter"].(map[string]any)
+	base := asList(f["and"])
+	from := func(min uint64, n int) (TraceList, error) {
+		b := map[string]any{}
+		for k, v := range body {
+			b[k] = v
+		}
+		g := map[string]any{}
+		for k, v := range f {
+			g[k] = v
+		}
+		if min > 0 {
+			g["and"] = append(append([]any{}, base...), map[string]any{"costNanos": map[string]any{"min": min}})
+		}
+		b["filter"], b["limit"] = g, n
+		if n == 0 {
+			delete(b, "previewChars")
+		}
+		var l TraceList
+		err := c.Call(ctx, "POST", "/v1/traces/find", b, &l)
+		return l, err
+	}
+	sorted := func(l TraceList) TraceList {
+		sort.SliceStable(l.Traces, func(i, j int) bool { return l.Traces[i].CostNanos > l.Traces[j].CostNanos })
+		return l
+	}
+	all, err := from(0, slowestRead)
+	if err != nil || all.Count <= uint64(len(all.Traces)) {
+		return sorted(all), "", err
+	}
+	count := func(min uint64) (uint64, error) {
+		l, err := from(min, 0)
+		return l.Count, err
+	}
+	want := uint64(limit)
+	// lo: a cost that more than slowestRead traces reach; hi: one that fewer than `limit` reach.
+	lo, hi := uint64(0), uint64(1_000_000)
+	for steps := 0; ; steps++ {
+		n, err := count(hi)
+		if err != nil {
+			return TraceList{}, "", err
+		}
+		if n < want {
+			break
+		}
+		if n <= slowestRead {
+			l, err := from(hi, slowestRead)
+			return sorted(l), "", err
+		}
+		if steps > 40 || hi > math.MaxUint64/2 {
+			hi = math.MaxUint64
+			break
+		}
+		lo, hi = hi, hi*2
+	}
+	for steps := 0; hi-lo > 1 && steps < 64; steps++ {
+		mid := lo + (hi-lo)/2
+		n, err := count(mid)
+		if err != nil {
+			return TraceList{}, "", err
+		}
+		switch {
+		case n < want:
+			hi = mid
+		case n <= slowestRead:
+			l, err := from(mid, slowestRead)
+			return sorted(l), "", err
+		default:
+			lo = mid
+		}
+	}
+	l, err := from(lo, slowestRead)
+	return sorted(l), fmt.Sprintf("More than %d traces cost %s or more: these are the newest %d of them.", slowestRead, usdText(lo), len(l.Traces)), err
+}
+
+func usdText(nanos uint64) string {
+	return "$" + strconv.FormatFloat(nanosToUSD(nanos), 'f', -1, 64)
 }
 
 func asList(v any) []any {
@@ -124,12 +225,14 @@ func traceDuration(t TraceRef) int64 {
 	return *t.EndedAt - t.StartedAt
 }
 
-// traceDetails: the root span of each trace (service, environment) and its models.
-func (d *Datasource) traceDetails(ctx context.Context, c *Client, traces []TraceRef) (map[string]Span, map[string][]string, error) {
+// traceDetails: the root span of each trace (service, environment), its models, and for a failed trace the failed
+// span where the failure started (failedStep).
+func (d *Datasource) traceDetails(ctx context.Context, c *Client, traces []TraceRef) (map[string]Span, map[string][]string, map[string]Span, error) {
 	roots := map[string]Span{}
 	models := map[string][]string{}
+	failed := map[string]Span{}
 	if len(traces) == 0 {
-		return roots, models, nil
+		return roots, models, failed, nil
 	}
 	ids := make([]any, len(traces))
 	rootOf := map[string]string{}
@@ -146,6 +249,39 @@ func (d *Datasource) traceDetails(ctx context.Context, c *Client, traces []Trace
 			firstErr = err
 		}
 		mu.Unlock()
+	}
+	var failedIDs []any
+	for _, t := range traces {
+		if t.ErrorCount > 0 {
+			failedIDs = append(failedIDs, map[string]any{"traceId": t.TraceID})
+		}
+	}
+	if len(failedIDs) > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			spans := map[string][]Span{}
+			err := c.Lines(ctx, "/v1/export", map[string]any{"filter": map[string]any{"hasError": true, "or": failedIDs}}, maxFailedSpans, func(line []byte) (bool, error) {
+				s, err := decodeSpan(line)
+				if err != nil {
+					return false, err
+				}
+				s.Input, s.Output, s.Attributes, s.Events = "", "", nil, nil
+				mu.Lock()
+				spans[s.TraceID] = append(spans[s.TraceID], s)
+				mu.Unlock()
+				return true, nil
+			})
+			if err != nil {
+				fail(err)
+				return
+			}
+			mu.Lock()
+			for t, l := range spans {
+				failed[t] = failedStep(l)
+			}
+			mu.Unlock()
+		}()
 	}
 	wg.Add(2)
 	go func() {
@@ -209,15 +345,40 @@ func (d *Datasource) traceDetails(ctx context.Context, c *Client, traces []Trace
 	}()
 	wg.Wait()
 	if firstErr != nil {
-		return nil, nil, firstErr
+		return nil, nil, nil, firstErr
 	}
 	for t := range models {
 		sort.Strings(models[t])
 	}
-	return roots, models, nil
+	return roots, models, failed, nil
 }
 
-func (d *Datasource) tracesFrame(traces []TraceRef, roots map[string]Span, models map[string][]string) *data.Frame {
+// failedStep: of the failed spans of one trace, the one where the failure started: a failed span with no failed
+// child (an agent span often fails because a tool under it failed), the earliest of them (ties: span id).
+func failedStep(spans []Span) Span {
+	parents := map[string]bool{}
+	for _, s := range spans {
+		if s.ParentSpanID != nil {
+			parents[*s.ParentSpanID] = true
+		}
+	}
+	var best *Span
+	for i := range spans {
+		s := &spans[i]
+		if parents[s.SpanID] {
+			continue
+		}
+		if best == nil || s.StartedAt < best.StartedAt || (s.StartedAt == best.StartedAt && s.SpanID < best.SpanID) {
+			best = s
+		}
+	}
+	if best == nil {
+		return spans[0]
+	}
+	return *best
+}
+
+func (d *Datasource) tracesFrame(traces []TraceRef, roots map[string]Span, models map[string][]string, failed map[string]Span) *data.Frame {
 	n := len(traces)
 	ts := make([]time.Time, n)
 	ids := make([]string, n)
@@ -236,7 +397,12 @@ func (d *Datasource) tracesFrame(traces []TraceRef, roots map[string]Span, model
 	sessions := make([]string, n)
 	inputs := make([]string, n)
 	outputs := make([]string, n)
+	steps := make([]string, n)
+	errTexts := make([]string, n)
 	for i, t := range traces {
+		if s, ok := failed[t.TraceID]; ok {
+			steps[i], errTexts[i] = s.Name, oneLine(str(s.Error), 300)
+		}
 		ts[i] = time.UnixMilli(t.StartedAt).UTC()
 		ids[i] = t.TraceID
 		names[i] = str(t.Name)
@@ -271,6 +437,8 @@ func (d *Datasource) tracesFrame(traces []TraceRef, roots map[string]Span, model
 		data.NewField("spans", nil, spans).SetConfig(&data.FieldConfig{DisplayNameFromDS: "Spans"}),
 		data.NewField("errors", nil, errs).SetConfig(&data.FieldConfig{DisplayNameFromDS: "Failed spans"}),
 		data.NewField("status", nil, status).SetConfig(&data.FieldConfig{DisplayNameFromDS: "Status", Mappings: statusMap}),
+		data.NewField("failedStep", nil, steps).SetConfig(&data.FieldConfig{DisplayNameFromDS: "Failed step"}),
+		data.NewField("error", nil, errTexts).SetConfig(&data.FieldConfig{DisplayNameFromDS: "Error"}),
 		data.NewField("inputTokens", nil, inTok).SetConfig(&data.FieldConfig{DisplayNameFromDS: "Input tokens", Unit: "short"}),
 		data.NewField("outputTokens", nil, outTok).SetConfig(&data.FieldConfig{DisplayNameFromDS: "Output tokens", Unit: "short"}),
 		data.NewField("cost", nil, cost).SetConfig(&data.FieldConfig{DisplayNameFromDS: "Cost", Unit: "currencyUSD", Decimals: uint16Ptr(6)}),

@@ -115,6 +115,7 @@ export class DataSource extends DataSourceWithBackend<MagpieQuery, MagpieOptions
       text: text(query.text),
       traceId: text(query.traceId),
       splitAttribute: text(query.splitAttribute),
+      compareTo: text(query.compareTo),
       attribute: text(query.attribute),
       attributes: query.attributes?.map((a) => ({
         key: srv.replace(a.key, scopedVars),

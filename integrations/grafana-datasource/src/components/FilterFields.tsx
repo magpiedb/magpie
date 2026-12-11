@@ -137,7 +137,8 @@ export function FilterFields({ datasource, query, range, traceLevel, onChange, o
         query.tag ||
         query.text ||
         query.attributes?.length ||
-        query.rootOnly
+        query.rootOnly ||
+        query.stepsOnly
       )
   );
   const set = (patch: Partial<MagpieQuery>, run = false) => {
@@ -224,15 +225,29 @@ export function FilterFields({ datasource, query, range, traceLevel, onChange, o
             {textField('sessionId', 'Session', 'any')}
             {textField('tag', 'Tag', 'any')}
             {!traceLevel && (
-              <InlineField label="Root spans only" labelWidth={LABEL} tooltip="Spans with no parent: one per run">
-                <InlineSwitch
-                  aria-label="Root spans only"
-                  value={!!query.rootOnly}
-                  onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                    set({ rootOnly: e.currentTarget.checked || undefined }, true)
-                  }
-                />
-              </InlineField>
+              <>
+                <InlineField label="Root spans only" labelWidth={LABEL} tooltip="Spans with no parent: one per run">
+                  <InlineSwitch
+                    aria-label="Root spans only"
+                    value={!!query.rootOnly}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                      set({ rootOnly: e.currentTarget.checked || undefined, stepsOnly: undefined }, true)
+                    }
+                  />
+                </InlineField>
+                <InlineField
+                  label="Steps only"
+                  tooltip="Spans with a parent: the model calls, tools and other steps of a run"
+                >
+                  <InlineSwitch
+                    aria-label="Steps only"
+                    value={!!query.stepsOnly}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                      set({ stepsOnly: e.currentTarget.checked || undefined, rootOnly: undefined }, true)
+                    }
+                  />
+                </InlineField>
+              </>
             )}
           </InlineFieldRow>
           <InlineFieldRow>

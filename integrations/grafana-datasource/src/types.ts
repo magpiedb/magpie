@@ -49,9 +49,11 @@ export interface MagpieQuery extends DataQuery {
   textMode?: TextMode;
   attributes?: AttributeCondition[];
   rootOnly?: boolean;
+  /** The spans that have a parent (the steps of a run), not the root spans. */
+  stepsOnly?: boolean;
 
   limit?: number;
-  sort?: 'newest' | 'oldest' | 'slowest';
+  sort?: 'newest' | 'oldest' | 'slowest' | 'cost';
   minDurationMs?: number;
   minCostUsd?: number;
 
@@ -63,6 +65,11 @@ export interface MagpieQuery extends DataQuery {
   splitBy?: SplitBy;
   splitAttribute?: string;
   splitLimit?: number;
+  /** A metric as time series (default), or as a table of the whole range: one row per value of the split. */
+  format?: 'timeseries' | 'table';
+
+  /** Stats: also the cost of the same range moved back by this duration (1d: the day before), and the change. */
+  compareTo?: string;
 
   field?: ValuesField;
   attribute?: string;

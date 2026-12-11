@@ -22,10 +22,10 @@ const (
 
 // What e2e/traffic.py sent (its summary on stdout).
 var sent = struct {
-	traces, spans, failed           int
-	costByModel                     map[string]float64
-	inputTokens, outputTokens, cost float64
-}{24, 78, 5, map[string]float64{"model-alpha": 0.016452, "model-beta": 0.017508, "model-gamma": 0.018564}, 6138, 2274, 0.052524}
+	traces, spans, failed, failedTools int
+	costByModel                        map[string]float64
+	inputTokens, outputTokens, cost    float64
+}{24, 78, 8, 6, map[string]float64{"model-alpha": 0.016452, "model-beta": 0.017508, "model-gamma": 0.018564}, 6138, 2274, 0.052524}
 
 func newDS(t *testing.T, url, key, tenant string) *Datasource {
 	t.Helper()
@@ -139,8 +139,8 @@ func TestSearchCode(t *testing.T) {
 	f, r := cassetteRun(t, "search_code", `{"queryType":"search","editorMode":"code","rawBody":"{\"filter\": {\"kind\": \"tool_call\", \"hasError\": true}, \"limit\": 10}"}`, time.Minute)
 	wantBodies(t, f, "POST", "/v1/search", `{"filter":{"and":[{"hasError":true,"kind":"tool_call"}],"from":1796887000000,"to":1796898000000},"limit":10}`)
 	fr := r.Frames[0]
-	if fr.Rows() != sent.failed {
-		t.Errorf("failed tool calls: %d, want %d", fr.Rows(), sent.failed)
+	if fr.Rows() != sent.failedTools {
+		t.Errorf("failed tool calls: %d, want %d", fr.Rows(), sent.failedTools)
 	}
 	for i := 0; i < fr.Rows(); i++ {
 		if field(t, fr, "severity").At(i) != "error" {
@@ -164,9 +164,10 @@ func TestTracesNewest(t *testing.T) {
 			t.Errorf("row %d models %q", i, m)
 		}
 	}
-	// One request for the roots, one for the models of the page, one per model.
-	if n := len(f.bodiesOf("POST", "/v1/export")); n != 1 {
-		t.Errorf("exports: %d", n)
+	// One export of the roots and one of the failed spans of the page; one request for the models of the page, one
+	// per model.
+	if ex := f.bodiesOf("POST", "/v1/export"); len(ex) != 2 || !strings.Contains(strings.Join(ex, " "), `"hasError":true`) {
+		t.Errorf("exports: %v", ex)
 	}
 	if len(fr.Meta.Notices) != 1 || !strings.Contains(fr.Meta.Notices[0].Text, "12 traces match") {
 		t.Errorf("notice: %+v", fr.Meta.Notices)
@@ -333,6 +334,11 @@ func TestStats(t *testing.T) {
 	}
 	if !near(get("errorRate"), float64(sent.failed)/float64(sent.traces)) {
 		t.Errorf("rate %v", get("errorRate"))
+	}
+	tokens := sent.inputTokens + sent.outputTokens
+	if get("totalTokens") != tokens || !near(get("costPerTrace"), sent.cost/float64(sent.traces)) ||
+		!near(get("costPer1kTokens"), sent.cost/tokens*1000) || !near(get("tracesPerMinute"), float64(sent.traces)/(float64(rangeTo-rangeFrom)/60000)) {
+		t.Errorf("tokens %v, cost per trace %v, per 1k tokens %v, traces per minute %v", get("totalTokens"), get("costPerTrace"), get("costPer1kTokens"), get("tracesPerMinute"))
 	}
 	if len(r.Frames) != 2 || r.Frames[1].Rows() == 0 {
 		t.Errorf("the bars frame is missing")

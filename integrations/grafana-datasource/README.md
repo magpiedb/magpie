@@ -4,24 +4,29 @@ See the traces of your AI agents in Grafana: search prompts and answers, list tr
 
 Plugin id `magpiedb-magpie-datasource`. A backend plugin: queries run on Grafana's server, so the API key never reaches a browser, and alert rules work.
 
-![The dashboard Agent traces](https://raw.githubusercontent.com/magpiedb/magpie/main/integrations/grafana-datasource/src/img/screenshots/dashboard.png)
+![The dashboard Magpie — Overview](https://raw.githubusercontent.com/magpiedb/magpie/main/integrations/grafana-datasource/src/img/screenshots/dashboard-overview.png)
 
 ## What you can do
 
 | query type | what you get | panel |
 |---|---|---|
 | Search | The spans that match, newest first: input, output, model, tokens, cost, error. Each row links to its trace. | Logs (Explore), table |
-| Traces | One row per trace: time, root name, service, models, duration, tokens, cost in USD, error. The trace ID opens the trace view. Sort: newest, oldest, slowest. | Table |
+| Traces | One row per trace: time, root name, service, models, duration, tokens, cost in USD, error; for a failed trace the failed step (the failed span where the failure started: one with no failed child) and its error text. The trace ID opens the trace view. Sort: newest, oldest, slowest, most expensive (exact, also over more than 1000 traces). | Table |
 | Trace | One trace as Grafana's waterfall. Each span has its model, tokens, cost, input and output as tags. | Trace (Explore, trace panel) |
-| Metrics | A number over time: spans, cost, input/output tokens, failed spans, error rate, a percentile of duration, time to first token, cost or tokens of a span. Optional split by model, kind, name, user, session, tag, trace or an attribute: one series per value, and a `(none)` series for the spans with no value (left out when it is 0 everywhere). The bucket follows Grafana's interval. | Time series, alert rules |
-| Stats | Totals of the traces in the range: traces, failed traces, error rate, duration p50 and p95, tokens, cost; and traces per bar over time. | Stat |
+| Metrics | A number over time: spans, cost, input/output tokens, failed spans, error rate, a percentile of duration, time to first token, cost or tokens of a span. Optional split by model, kind, name, user, session, tag, trace or an attribute: one series per value, and a `(none)` series for the spans with no value (left out when it is 0 everywhere). The bucket follows Grafana's interval. Format Table: the whole range, one row per value of the split (spans and the metric). | Time series, table, bar gauge, alert rules |
+| Stats | Totals of the traces in the range: traces, failed traces, error rate, duration p50 and p95, tokens, cost, cost per trace, cost per 1k tokens, traces per minute; and traces, failed traces and error rate per bar over time. "Compare with" (for example `1d`): also the cost of the same range that much earlier, and the change. Split by name: one row per root span name (the agent of a run) with its traces, tokens, cost, cost per trace and share of the cost. | Stat, table |
 
-Every query type takes the filter builder (service, model, environment, kind, errors only; under "More filters": name, user, session, tag, text in the input or output, attributes, root spans only) and Grafana's time range. Search, Traces, Metrics and Stats also have a code mode: the raw JSON body of the Magpie API, started from the builder's body. A variable there is put in as the text of a JSON string (`"$model"`; a `"` in its value is escaped); `${model:json}` gives a JSON list.
+Every query type takes the filter builder (service, model, environment, kind, errors only; under "More filters": name, user, session, tag, text in the input or output, attributes, root spans only, steps only) and Grafana's time range. Search, Traces, Metrics and Stats also have a code mode: the raw JSON body of the Magpie API, started from the builder's body. A variable there is put in as the text of a JSON string (`"$model"`; a `"` in its value is escaped); `${model:json}` gives a JSON list.
 
 The plugin also has:
 
 - Template variables: the values of a field or an attribute (model, kind, name, user, session, tag, trace, or `user.plan`), most spans first.
-- The dashboard "Agent traces": cost per model per hour, tokens, error rate, p95 duration of runs, runs and failed spans, the slowest and the failed traces with trace links, and a search panel.
+- Three dashboards, with the same variables (data source, service, model, environment, and a search over prompts):
+  - "Magpie — Overview", health first: runs, failed runs, error rate, p95 run time, tokens, cost; cost by model, error rate with an alert line, p95 and p50 run time; the failed and the slowest runs with trace links.
+  - "Magpie — Cost", cost first: spend in the range, per run, per 1k tokens and against the same range yesterday; cost per hour by model; cost by agent with its share of the spend; the most expensive runs; tokens per hour.
+  - "Magpie — On-call", on-call first: failed runs and error rate of the last 15 minutes (red or orange over the threshold), p95 run time, runs per minute; the failed runs, newest first, with the agent, the failed step, its error and a trace link; error rate with the alert line; failures by step; the slowest steps (p95) with their calls.
+
+  An agent is the name of the root span of a run (`invoke_agent <agent>` in the OpenTelemetry GenAI names; the tables show the part after `invoke_agent `). A step is a span with a parent: the On-call dashboard shows `execute_tool <tool>` as `tool: <tool>` and `chat <model>` as `llm: <model>`. Service and environment are text boxes: `magpie-server` cannot list their values yet. The alert line is a dashboard threshold: set it to the threshold of your alert rule. No alert rule comes with the plugin: link one to the error rate panel and Grafana draws its state changes there.
 - "Save & test" that says what is wrong: nothing listens, a TLS error, a refused or missing key, a tenant problem, or a server that is not `magpie-server`.
 
 ## Requirements
@@ -72,7 +77,7 @@ Connections, Data sources, Add data source, Magpie:
 | With CA certificate | For `https://` with a certificate of your own CA: paste the CA (PEM). |
 | Timeout | Seconds to wait for an answer (default 30). |
 
-Provisioning: [`provisioning/datasources/magpie.yaml`](https://github.com/magpiedb/magpie/blob/main/integrations/grafana-datasource/provisioning/datasources/magpie.yaml) (the key from the variable `MAGPIE_API_KEY`) and [`provisioning/dashboards/magpie.yaml`](https://github.com/magpiedb/magpie/blob/main/integrations/grafana-datasource/provisioning/dashboards/magpie.yaml) (the dashboard from the plugin's folder).
+Provisioning: [`provisioning/datasources/magpie.yaml`](https://github.com/magpiedb/magpie/blob/main/integrations/grafana-datasource/provisioning/datasources/magpie.yaml) (the key from the variable `MAGPIE_API_KEY`) and [`provisioning/dashboards/magpie.yaml`](https://github.com/magpiedb/magpie/blob/main/integrations/grafana-datasource/provisioning/dashboards/magpie.yaml) (the three dashboards from the plugin's folder).
 
 ## Examples
 
@@ -108,7 +113,7 @@ npm run build                                          # the frontend
 e2e/run.sh                                             # end to end: magpie-server + Grafana 13.4.0 and 12.3.0 in Docker
 ```
 
-`e2e/run.sh` builds `magpie-server` from this checkout and the plugin, sends made-up traces, starts Grafana in Docker with the plugin loaded unsigned, checks every query type through `/api/ds/query` against the Magpie API, "Save & test" with a right and a wrong key, an alert rule, the dashboard, and runs the Playwright tests in `tests/`. Containers are removed at the end.
+`e2e/run.sh` builds `magpie-server` from this checkout and the plugin, sends made-up traces, starts Grafana in Docker with the plugin loaded unsigned, checks every query type through `/api/ds/query` against the Magpie API, "Save & test" with a right and a wrong key, an alert rule, every panel query of the three dashboards against the numbers of the sent traces, and runs the Playwright tests in `tests/`. Containers are removed at the end.
 
 The Go tests replay answers of a real `magpie-server` (`pkg/plugin/testdata/cassettes`). Record them again: start a server with API keys, send it `e2e/traffic.py --now-ms 1796898000000` (the tests' time range), then `MAGPIE_RECORD_URL=http://127.0.0.1:<port> MAGPIE_RECORD_KEY=<read key> go test ./pkg/... -run . -update`.
 

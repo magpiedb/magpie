@@ -9,7 +9,7 @@
     "method": "GET",
     "path": "/v1/storage",
     "status": 200,
-    "answer": "{\"diskBytes\":90316,\"mode\":\"local\",\"spans\":78,\"traces\":24}"
+    "answer": "{\"diskBytes\":91412,\"mode\":\"local\",\"spans\":78,\"traces\":24}"
   },
   {
     "method": "GET",

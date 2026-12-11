@@ -11,6 +11,7 @@ const VARS: Record<string, string[]> = {
   model: ['gpt-4o', 'gpt-5'],
   svc: ['checkout-api'],
   quote: ['say "hi" \\ now'],
+  shift: ['1d'],
 };
 
 function replace(target: string, _scoped?: ScopedVars, format?: string | ((v: string | string[]) => string)): string {
@@ -82,9 +83,11 @@ describe('DataSource', () => {
         service: '$svc',
         q: 'refund $svc',
         attributes: [{ key: 'service', value: '$svc' }],
+        compareTo: '$shift',
       },
       {}
     );
+    expect(q.compareTo).toBe('1d');
     expect(q.model).toEqual(['gpt-4o', 'gpt-5']);
     expect(q.service).toBe('checkout-api');
     expect(q.q).toBe('refund checkout-api');

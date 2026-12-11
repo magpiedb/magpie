@@ -8,16 +8,18 @@
 //      "preferredVisualisationType": "table"
 //  }
 //  Name: traces
-//  Dimensions: 17 Fields by 3 Rows
-//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
-//  | Name: time                    | Name: traceId                    | Name: name                 | Name: service  | Name: environment | Name: models   | Name: duration   | Name: spans    | Name: errors   | Name: status   | Name: inputTokens | Name: outputTokens | Name: cost      | Name: userId   | Name: sessionId | Name: input                                      | Name: output                                    |
-//  | Labels:                       | Labels:                          | Labels:                    | Labels:        | Labels:           | Labels:        | Labels:          | Labels:        | Labels:        | Labels:        | Labels:           | Labels:            | Labels:         | Labels:        | Labels:         | Labels:                                          | Labels:                                         |
-//  | Type: []time.Time             | Type: []string                   | Type: []string             | Type: []string | Type: []string    | Type: []string | Type: []*float64 | Type: []uint64 | Type: []uint64 | Type: []string | Type: []uint64    | Type: []uint64     | Type: []float64 | Type: []string | Type: []string  | Type: []string                                   | Type: []string                                  |
-//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
-//  | 2026-12-10 09:12:31 +0000 UTC | f3ada257638ff8c44ab64c5d7f35ed08 | invoke_agent support-agent | search-api     | staging           | model-alpha    | 3740             | 3              | 1              | error          | 225               | 85                 | 0.00195         | user-4         | session-7       | user: is the copper kettle back in stock         | assistant: the copper kettle is back next week  |
-//  | 2026-12-10 08:35:01 +0000 UTC | f7a332a238704d6ae2e6fd3aed3de234 | invoke_agent support-agent | checkout-api   | staging           | model-beta     | 4920             | 3              | 1              | error          | 190               | 70                 | 0.00162         | user-3         | session-5       | user: change the delivery address for order 4411 | assistant: the address of order 4411 is changed |
-//  | 2026-12-10 07:20:01 +0000 UTC | 064fc2546035aac056bb2c625c923414 | invoke_agent support-agent | checkout-api   | prod              | model-alpha    | 1095             | 4              | 1              | error          | 271               | 91                 | 0.002178        | user-1         | session-0       | user: where is my kettle order                   | assistant: your kettle ships tomorrow           |
-//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
+//  Dimensions: 19 Fields by 5 Rows
+//  +-------------------------------+----------------------------------+-----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+---------------------------+-------------------------------------------------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
+//  | Name: time                    | Name: traceId                    | Name: name                  | Name: service  | Name: environment | Name: models   | Name: duration   | Name: spans    | Name: errors   | Name: status   | Name: failedStep          | Name: error                                           | Name: inputTokens | Name: outputTokens | Name: cost      | Name: userId   | Name: sessionId | Name: input                                      | Name: output                                    |
+//  | Labels:                       | Labels:                          | Labels:                     | Labels:        | Labels:           | Labels:        | Labels:          | Labels:        | Labels:        | Labels:        | Labels:                   | Labels:                                               | Labels:           | Labels:            | Labels:         | Labels:        | Labels:         | Labels:                                          | Labels:                                         |
+//  | Type: []time.Time             | Type: []string                   | Type: []string              | Type: []string | Type: []string    | Type: []string | Type: []*float64 | Type: []uint64 | Type: []uint64 | Type: []string | Type: []string            | Type: []string                                        | Type: []uint64    | Type: []uint64     | Type: []float64 | Type: []string | Type: []string  | Type: []string                                   | Type: []string                                  |
+//  +-------------------------------+----------------------------------+-----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+---------------------------+-------------------------------------------------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
+//  | 2026-12-10 09:35:01 +0000 UTC | 7b2c819271b649ba9e024f22828b5cb4 | invoke_agent support-agent  | checkout-api   | staging           | model-alpha    | 1010             | 3              | 2              | error          | chat model-alpha          | made-up rate limit (429), 3 retries used              | 246               | 94                 | 0.002148        | user-3         | session-9       | user: change the delivery address for order 4411 | assistant: the address of order 4411 is changed |
+//  | 2026-12-10 09:12:31 +0000 UTC | f3ada257638ff8c44ab64c5d7f35ed08 | invoke_agent research-agent | search-api     | staging           | model-alpha    | 3740             | 3              | 1              | error          | execute_tool issue_refund | made-up payments API 503: upstream timeout after 30 s | 225               | 85                 | 0.00195         | user-4         | session-7       | user: is the copper kettle back in stock         | assistant: the copper kettle is back next week  |
+//  | 2026-12-10 08:35:01 +0000 UTC | f7a332a238704d6ae2e6fd3aed3de234 | invoke_agent support-agent  | checkout-api   | staging           | model-beta     | 4920             | 3              | 1              | error          | execute_tool web_fetch    | made-up TLS handshake failed: certificate expired     | 190               | 70                 | 0.00162         | user-3         | session-5       | user: change the delivery address for order 4411 | assistant: the address of order 4411 is changed |
+//  | 2026-12-10 08:12:31 +0000 UTC | 2eaef47d74355a296248620430c6eb01 | invoke_agent research-agent | search-api     | staging           | model-beta     | 1650             | 3              | 2              | error          | chat model-beta           | made-up rate limit (429), 3 retries used              | 169               | 61                 | 0.001422        | user-4         | session-3       | user: is the copper kettle back in stock         | assistant: the copper kettle is back next week  |
+//  | 2026-12-10 07:20:01 +0000 UTC | 064fc2546035aac056bb2c625c923414 | invoke_agent support-agent  | checkout-api   | prod              | model-alpha    | 1095             | 4              | 1              | error          | execute_tool lookup_order | timeout reading the made-up order store               | 271               | 91                 | 0.002178        | user-1         | session-0       | user: where is my kettle order                   | assistant: your kettle ships tomorrow           |
+//  +-------------------------------+----------------------------------+-----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+---------------------------+-------------------------------------------------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
 //  
 //  
 //  🌟 This was machine generated.  Do not edit. 🌟
@@ -167,6 +169,26 @@
             }
           },
           {
+            "name": "failedStep",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Failed step"
+            }
+          },
+          {
+            "name": "error",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Error"
+            }
+          },
+          {
             "name": "inputTokens",
             "type": "number",
             "typeInfo": {
@@ -245,88 +267,136 @@
       "data": {
         "values": [
           [
+            1796895301000,
             1796893951000,
             1796891701000,
+            1796890351000,
             1796887201000
           ],
           [
+            "7b2c819271b649ba9e024f22828b5cb4",
             "f3ada257638ff8c44ab64c5d7f35ed08",
             "f7a332a238704d6ae2e6fd3aed3de234",
+            "2eaef47d74355a296248620430c6eb01",
             "064fc2546035aac056bb2c625c923414"
           ],
           [
             "invoke_agent support-agent",
+            "invoke_agent research-agent",
             "invoke_agent support-agent",
+            "invoke_agent research-agent",
             "invoke_agent support-agent"
           ],
           [
+            "checkout-api",
             "search-api",
             "checkout-api",
+            "search-api",
             "checkout-api"
           ],
           [
+            "staging",
+            "staging",
             "staging",
             "staging",
             "prod"
           ],
           [
             "model-alpha",
+            "model-alpha",
+            "model-beta",
             "model-beta",
             "model-alpha"
           ],
           [
+            1010,
             3740,
             4920,
+            1650,
             1095
           ],
           [
             3,
             3,
+            3,
+            3,
             4
           ],
           [
+            2,
             1,
             1,
+            2,
             1
           ],
           [
             "error",
             "error",
+            "error",
+            "error",
             "error"
           ],
           [
+            "chat model-alpha",
+            "execute_tool issue_refund",
+            "execute_tool web_fetch",
+            "chat model-beta",
+            "execute_tool lookup_order"
+          ],
+          [
+            "made-up rate limit (429), 3 retries used",
+            "made-up payments API 503: upstream timeout after 30 s",
+            "made-up TLS handshake failed: certificate expired",
+            "made-up rate limit (429), 3 retries used",
+            "timeout reading the made-up order store"
+          ],
+          [
+            246,
             225,
             190,
+            169,
             271
           ],
           [
+            94,
             85,
             70,
+            61,
             91
           ],
           [
+            0.002148,
             0.00195,
             0.00162,
+            0.001422,
             0.002178
           ],
           [
+            "user-3",
             "user-4",
             "user-3",
+            "user-4",
             "user-1"
           ],
           [
+            "session-9",
             "session-7",
             "session-5",
+            "session-3",
             "session-0"
           ],
           [
+            "user: change the delivery address for order 4411",
             "user: is the copper kettle back in stock",
             "user: change the delivery address for order 4411",
+            "user: is the copper kettle back in stock",
             "user: where is my kettle order"
           ],
           [
+            "assistant: the address of order 4411 is changed",
             "assistant: the copper kettle is back next week",
             "assistant: the address of order 4411 is changed",
+            "assistant: the copper kettle is back next week",
             "assistant: your kettle ships tomorrow"
           ]
         ]

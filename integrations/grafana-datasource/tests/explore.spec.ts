@@ -1,6 +1,6 @@
 import { expect, test } from '@grafana/plugin-e2e';
 
-import { RANGE, screenshot, summary } from './env';
+import { RANGE, rootName, screenshot, summary } from './env';
 
 test.use({ viewport: { width: 1600, height: 1000 } });
 
@@ -27,7 +27,7 @@ test('trace by id opens the trace view with the tags of each span', async ({ exp
   const answer = explorePage.waitForQueryDataResponse();
   await traceId.press('Enter');
   await expect(answer).toBeOK();
-  await expect(page.getByText('invoke_agent support-agent').first()).toBeVisible();
+  await expect(page.getByText(rootName(summary.slowestTraceId)).first()).toBeVisible();
   // Open the model call: its tags hold the model, the tokens and the cost.
   await page
     .getByText(/^chat model-/)

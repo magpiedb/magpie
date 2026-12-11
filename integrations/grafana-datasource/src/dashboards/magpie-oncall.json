@@ -1,0 +1,1062 @@
+{
+  "__inputs": [],
+  "__requires": [],
+  "uid": "magpie-oncall",
+  "title": "Magpie — On-call",
+  "description": "For the person on call: failures of the last 15 minutes, the failed runs with their failed step and error, error rate, the failing and the slowest steps.",
+  "tags": ["magpie", "ai agents", "traces"],
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 41,
+  "version": 1,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "refresh": "30s",
+  "links": [
+    {
+      "title": "Magpie",
+      "type": "dashboards",
+      "tags": ["magpie"],
+      "asDropdown": true,
+      "includeVars": true,
+      "keepTime": true,
+      "icon": "external link",
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "ds",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "magpiedb-magpie-datasource",
+        "refresh": 1,
+        "hide": 0,
+        "current": {
+          "selected": true,
+          "text": "Magpie",
+          "value": "magpie"
+        },
+        "options": [],
+        "regex": "",
+        "includeAll": false,
+        "multi": false
+      },
+      {
+        "name": "service",
+        "label": "Service",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "description": "The service.name of the runs; empty for every service. Commas give a list. A text box: magpie-server cannot list services yet."
+      },
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "query",
+        "datasource": {
+          "type": "magpiedb-magpie-datasource",
+          "uid": "${ds}"
+        },
+        "query": {
+          "refId": "model",
+          "queryType": "values",
+          "field": "model"
+        },
+        "definition": "values of model",
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": "*",
+        "current": {
+          "text": ["All"],
+          "value": ["$__all"]
+        },
+        "options": [],
+        "hide": 0,
+        "regex": "",
+        "description": "Runs that called this model. All keeps the spans with no model too (the custom all value * means any value)."
+      },
+      {
+        "name": "environment",
+        "label": "Environment",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "description": "deployment.environment.name; empty for every environment. A text box: magpie-server cannot list environments yet."
+      },
+      {
+        "name": "search",
+        "label": "Search",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "hide": 0,
+        "description": "Words in prompts: runs with a span whose input or output has every word (on step and model panels: the span itself)."
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Failed runs, last 15 min",
+      "type": "stat",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Runs of the last 15 minutes with a failed span. Red from 1.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "stats",
+          "service": "$service",
+          "environment": "$environment",
+          "model": "$model",
+          "text": "$search"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": "/^Failed traces$/"
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "sishort",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "timeFrom": "15m",
+      "hideTimeOverride": true
+    },
+    {
+      "id": 2,
+      "title": "Error rate, last 15 min",
+      "type": "stat",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Failed runs divided by runs, in the last 15 minutes. Orange from 3% (the alert line), red from 10%.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "stats",
+          "service": "$service",
+          "environment": "$environment",
+          "model": "$model",
+          "text": "$search"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": "/^Error rate$/"
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.03
+              },
+              {
+                "color": "red",
+                "value": 0.1
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "timeFrom": "15m",
+      "hideTimeOverride": true
+    },
+    {
+      "id": 3,
+      "title": "p95 run time",
+      "type": "stat",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "description": "95% of the runs of the time range took this long or less.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "stats",
+          "service": "$service",
+          "environment": "$environment",
+          "model": "$model",
+          "text": "$search"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": "/^Duration p95$/"
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Runs per minute",
+      "type": "stat",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "description": "Runs of the time range divided by its minutes.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "stats",
+          "service": "$service",
+          "environment": "$environment",
+          "model": "$model",
+          "text": "$search"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": ["lastNotNull"],
+          "fields": "/^Traces per minute$/"
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "Failed runs, newest first",
+      "type": "table",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 8
+      },
+      "description": "The newest runs with a failed span: the agent, the step where the failure started (a failed span with no failed child) and its error. Open trace opens the waterfall.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "traces",
+          "errorsOnly": true,
+          "limit": 20,
+          "service": "$service",
+          "environment": "$environment",
+          "model": "$model",
+          "text": "$search"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "includeByName": {
+              "Time": true,
+              "Name": true,
+              "Failed step": true,
+              "Error": true,
+              "Trace ID": true
+            },
+            "indexByName": {
+              "Time": 0,
+              "Name": 1,
+              "Failed step": 2,
+              "Error": 3,
+              "Trace ID": 4
+            },
+            "renameByName": {
+              "Name": "Agent",
+              "Trace ID": "Trace"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": ["sum"],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false,
+            "align": "auto",
+            "minWidth": 50
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocalNoDateIfToday"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trace"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Agent"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "/^invoke_agent (.+)$/",
+                      "result": {
+                        "text": "$1",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.width",
+                "value": 160
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Failed step"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "/^execute_tool (.+)$/",
+                      "result": {
+                        "text": "tool: $1",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "/^(?:chat|text_completion|generate_content) (.+)$/",
+                      "result": {
+                        "text": "llm: $1",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.width",
+                "value": 240
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Error"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trace"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "/^.+$/",
+                      "result": {
+                        "text": "Open trace →",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.align",
+                "value": "right"
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "title": "Error rate, with the alert line",
+      "type": "timeseries",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 9,
+        "h": 8
+      },
+      "description": "Failed runs divided by runs, per bar (a run fails when one of its spans failed). The dashed line is an alert line at 3%: set it to the threshold of your alert rule (Edit, Thresholds). A bar with no run has no point. The firing window of an alert shows when an alert rule is linked to this panel (Grafana draws its state changes).",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "stats",
+          "service": "$service",
+          "environment": "$environment",
+          "model": "$model",
+          "text": "$search"
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "spanNulls": true,
+            "showPoints": "auto",
+            "axisSoftMin": 0,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.03
+              }
+            ]
+          },
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Error rate per bar"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "error rate (dashed: alert line 3%)"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "pattern": "^(time|Time|Error rate per bar)$"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Failures by step",
+      "type": "bargauge",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 9,
+        "y": 12,
+        "w": 7,
+        "h": 8
+      },
+      "description": "Failed steps (spans with a parent) of the range by name, the most first. The model filter does not apply: a tool step has no model.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "metrics",
+          "metric": "errors",
+          "splitBy": "name",
+          "splitLimit": 10,
+          "format": "table",
+          "stepsOnly": true,
+          "errorsOnly": true,
+          "service": "$service",
+          "environment": "$environment",
+          "text": "$search"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "names": ["name", "failed spans"]
+            }
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": true,
+          "calcs": [],
+          "fields": "/^failed spans$/",
+          "limit": 10
+        },
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "namePlacement": "left",
+        "showUnfilled": false,
+        "sizing": "manual",
+        "minVizHeight": 22,
+        "maxVizHeight": 22,
+        "minVizWidth": 8,
+        "text": {
+          "titleSize": 12,
+          "valueSize": 14
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "name"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "/^execute_tool (.+)$/",
+                      "result": {
+                        "text": "tool: $1",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "/^(?:chat|text_completion|generate_content) (.+)$/",
+                      "result": {
+                        "text": "llm: $1",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "title": "Slowest steps (p95)",
+      "type": "table",
+      "datasource": {
+        "type": "magpiedb-magpie-datasource",
+        "uid": "${ds}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 12,
+        "w": 8,
+        "h": 8
+      },
+      "description": "Steps (spans with a parent) by name, the slowest first: the number of calls and the 95th percentile of their duration. Orange from 10 s.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "magpiedb-magpie-datasource",
+            "uid": "${ds}"
+          },
+          "editorMode": "builder",
+          "queryType": "metrics",
+          "metric": "duration",
+          "percentile": 95,
+          "splitBy": "name",
+          "splitLimit": 10,
+          "format": "table",
+          "stepsOnly": true,
+          "service": "$service",
+          "environment": "$environment",
+          "text": "$search"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "includeByName": {
+              "name": true,
+              "Spans": true,
+              "p95 duration": true
+            },
+            "indexByName": {
+              "name": 0,
+              "Spans": 1,
+              "p95 duration": 2
+            },
+            "renameByName": {
+              "name": "Step",
+              "Spans": "Calls",
+              "p95 duration": "p95"
+            }
+          }
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": ["sum"],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false,
+            "align": "auto",
+            "minWidth": 50
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocalNoDateIfToday"
+              },
+              {
+                "id": "custom.width",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Trace"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Step"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "/^execute_tool (.+)$/",
+                      "result": {
+                        "text": "tool: $1",
+                        "index": 0
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "/^(?:chat|text_completion|generate_content) (.+)$/",
+                      "result": {
+                        "text": "llm: $1",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Calls"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              },
+              {
+                "id": "custom.align",
+                "value": "right"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p95"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              },
+              {
+                "id": "unit",
+                "value": "ms"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "thresholds"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 10000
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

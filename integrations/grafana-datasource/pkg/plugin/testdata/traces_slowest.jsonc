@@ -8,15 +8,15 @@
 //      "preferredVisualisationType": "table"
 //  }
 //  Name: traces
-//  Dimensions: 17 Fields by 2 Rows
-//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+------------------------------------------+---------------------------------------------------------+
-//  | Name: time                    | Name: traceId                    | Name: name                 | Name: service  | Name: environment | Name: models   | Name: duration   | Name: spans    | Name: errors   | Name: status   | Name: inputTokens | Name: outputTokens | Name: cost      | Name: userId   | Name: sessionId | Name: input                              | Name: output                                            |
-//  | Labels:                       | Labels:                          | Labels:                    | Labels:        | Labels:           | Labels:        | Labels:          | Labels:        | Labels:        | Labels:        | Labels:           | Labels:            | Labels:         | Labels:        | Labels:         | Labels:                                  | Labels:                                                 |
-//  | Type: []time.Time             | Type: []string                   | Type: []string             | Type: []string | Type: []string    | Type: []string | Type: []*float64 | Type: []uint64 | Type: []uint64 | Type: []string | Type: []uint64    | Type: []uint64     | Type: []float64 | Type: []string | Type: []string  | Type: []string                           | Type: []string                                          |
-//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+------------------------------------------+---------------------------------------------------------+
-//  | 2026-12-10 07:57:31 +0000 UTC | 23f684047cd28062a8526c3ed652396b | invoke_agent support-agent | search-api     | prod              | model-gamma    | 6100             | 3              | 1              | error          | 155               | 55                 | 0.00129         | user-2         | session-2       | user: please refund the blue teapot      | assistant: the refund for the blue teapot is on its way |
-//  | 2026-12-10 08:42:31 +0000 UTC | 95554df1137df1cbbc85be0991093180 | invoke_agent support-agent | search-api     | staging           | model-gamma    | 6010             | 3              | 0              | ok             | 197               | 73                 | 0.001686        | user-4         | session-5       | user: is the copper kettle back in stock | assistant: the copper kettle is back next week          |
-//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+------------------------------------------+---------------------------------------------------------+
+//  Dimensions: 19 Fields by 2 Rows
+//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+------------------------+---------------------------------------------------+-------------------+--------------------+-----------------+----------------+-----------------+------------------------------------------+---------------------------------------------------------+
+//  | Name: time                    | Name: traceId                    | Name: name                 | Name: service  | Name: environment | Name: models   | Name: duration   | Name: spans    | Name: errors   | Name: status   | Name: failedStep       | Name: error                                       | Name: inputTokens | Name: outputTokens | Name: cost      | Name: userId   | Name: sessionId | Name: input                              | Name: output                                            |
+//  | Labels:                       | Labels:                          | Labels:                    | Labels:        | Labels:           | Labels:        | Labels:          | Labels:        | Labels:        | Labels:        | Labels:                | Labels:                                           | Labels:           | Labels:            | Labels:         | Labels:        | Labels:         | Labels:                                  | Labels:                                                 |
+//  | Type: []time.Time             | Type: []string                   | Type: []string             | Type: []string | Type: []string    | Type: []string | Type: []*float64 | Type: []uint64 | Type: []uint64 | Type: []string | Type: []string         | Type: []string                                    | Type: []uint64    | Type: []uint64     | Type: []float64 | Type: []string | Type: []string  | Type: []string                           | Type: []string                                          |
+//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+------------------------+---------------------------------------------------+-------------------+--------------------+-----------------+----------------+-----------------+------------------------------------------+---------------------------------------------------------+
+//  | 2026-12-10 07:57:31 +0000 UTC | 23f684047cd28062a8526c3ed652396b | invoke_agent refund-agent  | search-api     | prod              | model-gamma    | 6100             | 3              | 1              | error          | execute_tool web_fetch | made-up TLS handshake failed: certificate expired | 155               | 55                 | 0.00129         | user-2         | session-2       | user: please refund the blue teapot      | assistant: the refund for the blue teapot is on its way |
+//  | 2026-12-10 08:42:31 +0000 UTC | 95554df1137df1cbbc85be0991093180 | invoke_agent support-agent | search-api     | staging           | model-gamma    | 6010             | 3              | 0              | ok             |                        |                                                   | 197               | 73                 | 0.001686        | user-4         | session-5       | user: is the copper kettle back in stock | assistant: the copper kettle is back next week          |
+//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+------------------------+---------------------------------------------------+-------------------+--------------------+-----------------+----------------+-----------------+------------------------------------------+---------------------------------------------------------+
 //  
 //  
 //  🌟 This was machine generated.  Do not edit. 🌟
@@ -166,6 +166,26 @@
             }
           },
           {
+            "name": "failedStep",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Failed step"
+            }
+          },
+          {
+            "name": "error",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Error"
+            }
+          },
+          {
             "name": "inputTokens",
             "type": "number",
             "typeInfo": {
@@ -252,7 +272,7 @@
             "95554df1137df1cbbc85be0991093180"
           ],
           [
-            "invoke_agent support-agent",
+            "invoke_agent refund-agent",
             "invoke_agent support-agent"
           ],
           [
@@ -282,6 +302,14 @@
           [
             "error",
             "ok"
+          ],
+          [
+            "execute_tool web_fetch",
+            ""
+          ],
+          [
+            "made-up TLS handshake failed: certificate expired",
+            ""
           ],
           [
             155,

@@ -222,6 +222,46 @@ describe('QueryEditor', () => {
     expect(screen.getByLabelText('Percentile')).toBeInTheDocument();
   });
 
+  it('spans: steps only (no root span) is offered, and it turns root spans only off', async () => {
+    // A set switch opens the more filters by itself.
+    const { onChange, onRunQuery } = setup({ queryType: 'metrics', rootOnly: true });
+    await userEvent.click(screen.getByLabelText('Steps only'));
+    expect(last(onChange).stepsOnly).toBe(true);
+    expect(last(onChange).rootOnly).toBeUndefined();
+    expect(onRunQuery).toHaveBeenCalled();
+    await userEvent.click(screen.getByLabelText('Root spans only'));
+    expect(last(onChange).rootOnly).toBe(true);
+    expect(last(onChange).stepsOnly).toBeUndefined();
+  });
+
+  it('traces: sort by cost, the most expensive first', async () => {
+    const { onChange, onRunQuery } = setup({ queryType: 'traces' });
+    await userEvent.click(screen.getByRole('radio', { name: 'Most expensive' }));
+    expect(last(onChange).sort).toBe('cost');
+    expect(onRunQuery).toHaveBeenCalled();
+  });
+
+  it('metrics: the format table gives one row per value of the split over the whole range', async () => {
+    const { onChange, onRunQuery } = setup({ queryType: 'metrics', metric: 'errors', splitBy: 'name' });
+    expect(screen.getByRole('radio', { name: 'Time series' })).toBeChecked();
+    await userEvent.click(screen.getByRole('radio', { name: 'Table' }));
+    expect(last(onChange).format).toBe('table');
+    expect(onRunQuery).toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('radio', { name: 'Time series' }));
+    expect(last(onChange).format).toBeUndefined();
+  });
+
+  it('stats: split by name (one row per agent), or compare with an earlier range', async () => {
+    const { onChange, onRunQuery } = setup({ queryType: 'stats' });
+    await userEvent.type(screen.getByLabelText('Compare with'), '1d');
+    expect(last(onChange).compareTo).toBe('1d');
+    await userEvent.click(screen.getByRole('radio', { name: 'Name (agent)' }));
+    expect(last(onChange).splitBy).toBe('name');
+    expect(onRunQuery).toHaveBeenCalled();
+    expect(screen.getByLabelText('Split limit')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Compare with')).not.toBeInTheDocument();
+  });
+
   it('metrics: split by attribute asks for the attribute and the top count', () => {
     setup({ queryType: 'metrics', splitBy: 'attribute' });
     expect(screen.getByLabelText('Split attribute')).toBeInTheDocument();

@@ -14,17 +14,17 @@
 //      "preferredVisualisationType": "table"
 //  }
 //  Name: traces
-//  Dimensions: 17 Fields by 4 Rows
-//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
-//  | Name: time                    | Name: traceId                    | Name: name                 | Name: service  | Name: environment | Name: models   | Name: duration   | Name: spans    | Name: errors   | Name: status   | Name: inputTokens | Name: outputTokens | Name: cost      | Name: userId   | Name: sessionId | Name: input                                      | Name: output                                    |
-//  | Labels:                       | Labels:                          | Labels:                    | Labels:        | Labels:           | Labels:        | Labels:          | Labels:        | Labels:        | Labels:        | Labels:           | Labels:            | Labels:         | Labels:        | Labels:         | Labels:                                          | Labels:                                         |
-//  | Type: []time.Time             | Type: []string                   | Type: []string             | Type: []string | Type: []string    | Type: []string | Type: []*float64 | Type: []uint64 | Type: []uint64 | Type: []string | Type: []uint64    | Type: []uint64     | Type: []float64 | Type: []string | Type: []string  | Type: []string                                   | Type: []string                                  |
-//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
-//  | 2026-12-10 10:05:01 +0000 UTC | ca5b58e47868a3bbcc37146d95062051 | invoke_agent support-agent | checkout-api   | staging           | model-beta     | 4740             | 3              | 0              | ok             | 274               | 106                | 0.002412        | user-3         | session-11      | user: change the delivery address for order 4411 | assistant: the address of order 4411 is changed |
-//  | 2026-12-10 09:50:01 +0000 UTC | afa211f1b9601b09f40781b51df71ac5 | invoke_agent support-agent | checkout-api   | prod              | model-gamma    | 4175             | 4              | 1              | error          | 551               | 211                | 0.004818        | user-1         | session-10      | user: where is my kettle order                   | assistant: your kettle ships tomorrow           |
-//  | 2026-12-10 09:35:01 +0000 UTC | 7b2c819271b649ba9e024f22828b5cb4 | invoke_agent support-agent | checkout-api   | staging           | model-alpha    | 1010             | 3              | 0              | ok             | 246               | 94                 | 0.002148        | user-3         | session-9       | user: change the delivery address for order 4411 | assistant: the address of order 4411 is changed |
-//  | 2026-12-10 09:20:01 +0000 UTC | f59ab4d6c30a7dccb3c15853348d448d | invoke_agent support-agent | checkout-api   | prod              | model-beta     | 5455             | 4              | 0              | ok             | 495               | 187                | 0.00429         | user-1         | session-8       | user: where is my kettle order                   | assistant: your kettle ships tomorrow           |
-//  +-------------------------------+----------------------------------+----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
+//  Dimensions: 19 Fields by 4 Rows
+//  +-------------------------------+----------------------------------+-----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+---------------------------+-------------------------------------------------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
+//  | Name: time                    | Name: traceId                    | Name: name                  | Name: service  | Name: environment | Name: models   | Name: duration   | Name: spans    | Name: errors   | Name: status   | Name: failedStep          | Name: error                                           | Name: inputTokens | Name: outputTokens | Name: cost      | Name: userId   | Name: sessionId | Name: input                                      | Name: output                                    |
+//  | Labels:                       | Labels:                          | Labels:                     | Labels:        | Labels:           | Labels:        | Labels:          | Labels:        | Labels:        | Labels:        | Labels:                   | Labels:                                               | Labels:           | Labels:            | Labels:         | Labels:        | Labels:         | Labels:                                          | Labels:                                         |
+//  | Type: []time.Time             | Type: []string                   | Type: []string              | Type: []string | Type: []string    | Type: []string | Type: []*float64 | Type: []uint64 | Type: []uint64 | Type: []string | Type: []string            | Type: []string                                        | Type: []uint64    | Type: []uint64     | Type: []float64 | Type: []string | Type: []string  | Type: []string                                   | Type: []string                                  |
+//  +-------------------------------+----------------------------------+-----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+---------------------------+-------------------------------------------------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
+//  | 2026-12-10 10:05:01 +0000 UTC | ca5b58e47868a3bbcc37146d95062051 | invoke_agent refund-agent   | checkout-api   | staging           | model-beta     | 4740             | 3              | 0              | ok             |                           |                                                       | 274               | 106                | 0.002412        | user-3         | session-11      | user: change the delivery address for order 4411 | assistant: the address of order 4411 is changed |
+//  | 2026-12-10 09:50:01 +0000 UTC | afa211f1b9601b09f40781b51df71ac5 | invoke_agent support-agent  | checkout-api   | prod              | model-gamma    | 4175             | 4              | 1              | error          | execute_tool issue_refund | made-up payments API 503: upstream timeout after 30 s | 551               | 211                | 0.004818        | user-1         | session-10      | user: where is my kettle order                   | assistant: your kettle ships tomorrow           |
+//  | 2026-12-10 09:35:01 +0000 UTC | 7b2c819271b649ba9e024f22828b5cb4 | invoke_agent support-agent  | checkout-api   | staging           | model-alpha    | 1010             | 3              | 2              | error          | chat model-alpha          | made-up rate limit (429), 3 retries used              | 246               | 94                 | 0.002148        | user-3         | session-9       | user: change the delivery address for order 4411 | assistant: the address of order 4411 is changed |
+//  | 2026-12-10 09:20:01 +0000 UTC | f59ab4d6c30a7dccb3c15853348d448d | invoke_agent research-agent | checkout-api   | prod              | model-beta     | 5455             | 4              | 0              | ok             |                           |                                                       | 495               | 187                | 0.00429         | user-1         | session-8       | user: where is my kettle order                   | assistant: your kettle ships tomorrow           |
+//  +-------------------------------+----------------------------------+-----------------------------+----------------+-------------------+----------------+------------------+----------------+----------------+----------------+---------------------------+-------------------------------------------------------+-------------------+--------------------+-----------------+----------------+-----------------+--------------------------------------------------+-------------------------------------------------+
 //  
 //  
 //  🌟 This was machine generated.  Do not edit. 🌟
@@ -180,6 +180,26 @@
             }
           },
           {
+            "name": "failedStep",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Failed step"
+            }
+          },
+          {
+            "name": "error",
+            "type": "string",
+            "typeInfo": {
+              "frame": "string"
+            },
+            "config": {
+              "displayNameFromDS": "Error"
+            }
+          },
+          {
             "name": "inputTokens",
             "type": "number",
             "typeInfo": {
@@ -270,10 +290,10 @@
             "f59ab4d6c30a7dccb3c15853348d448d"
           ],
           [
+            "invoke_agent refund-agent",
             "invoke_agent support-agent",
             "invoke_agent support-agent",
-            "invoke_agent support-agent",
-            "invoke_agent support-agent"
+            "invoke_agent research-agent"
           ],
           [
             "checkout-api",
@@ -308,14 +328,26 @@
           [
             0,
             1,
-            0,
+            2,
             0
           ],
           [
             "ok",
             "error",
-            "ok",
+            "error",
             "ok"
+          ],
+          [
+            "",
+            "execute_tool issue_refund",
+            "chat model-alpha",
+            ""
+          ],
+          [
+            "",
+            "made-up payments API 503: upstream timeout after 30 s",
+            "made-up rate limit (429), 3 retries used",
+            ""
           ],
           [
             274,

@@ -9,18 +9,19 @@
 //      "preferredVisualisationType": "logs"
 //  }
 //  Name: spans
-//  Dimensions: 18 Fields by 5 Rows
-//  +-----------------------------------+------------------------------------------------------------------------------------------------------------------+----------------+---------------------------------------------------+----------------------------------------------------------------------------------------------------------+----------------------------------+------------------+---------------------------+----------------+----------------+----------------+------------------+-------------------+--------------------+------------------+-----------------------------------------+----------------+-------------------------------+
-//  | Name: timestamp                   | Name: body                                                                                                       | Name: severity | Name: id                                          | Name: labels                                                                                             | Name: traceId                    | Name: spanId     | Name: name                | Name: kind     | Name: model    | Name: service  | Name: duration   | Name: inputTokens | Name: outputTokens | Name: cost       | Name: error                             | Name: input    | Name: output                  |
-//  | Labels:                           | Labels:                                                                                                          | Labels:        | Labels:                                           | Labels:                                                                                                  | Labels:                          | Labels:          | Labels:                   | Labels:        | Labels:        | Labels:        | Labels:          | Labels:           | Labels:            | Labels:          | Labels:                                 | Labels:        | Labels:                       |
-//  | Type: []time.Time                 | Type: []string                                                                                                   | Type: []string | Type: []string                                    | Type: []json.RawMessage                                                                                  | Type: []string                   | Type: []string   | Type: []string            | Type: []string | Type: []string | Type: []string | Type: []*float64 | Type: []uint64    | Type: []uint64     | Type: []*float64 | Type: []string                          | Type: []string | Type: []string                |
-//  +-----------------------------------+------------------------------------------------------------------------------------------------------------------+----------------+---------------------------------------------------+----------------------------------------------------------------------------------------------------------+----------------------------------+------------------+---------------------------+----------------+----------------+----------------+------------------+-------------------+--------------------+------------------+-----------------------------------------+----------------+-------------------------------+
-//  | 2026-12-10 09:50:02.995 +0000 UTC | execute_tool lookup_order: order: 4420 → made-up order store timed out ✗ timeout reading the made-up order store | error          | afa211f1b9601b09f40781b51df71ac5:5d547ae682f882f3 | {"environment":"prod","kind":"tool_call","name":"execute_tool lookup_order","service":"checkout-api"}    | afa211f1b9601b09f40781b51df71ac5 | 5d547ae682f882f3 | execute_tool lookup_order | tool_call      |                | checkout-api   | 2150             | 0                 | 0                  | null             | timeout reading the made-up order store | order: 4420    | made-up order store timed out |
-//  | 2026-12-10 09:12:31.56 +0000 UTC  | execute_tool lookup_order: order: 4415 → made-up order store timed out ✗ timeout reading the made-up order store | error          | f3ada257638ff8c44ab64c5d7f35ed08:583769d33ece6fe7 | {"environment":"staging","kind":"tool_call","name":"execute_tool lookup_order","service":"search-api"}   | f3ada257638ff8c44ab64c5d7f35ed08 | 583769d33ece6fe7 | execute_tool lookup_order | tool_call      |                | search-api     | 3150             | 0                 | 0                  | null             | timeout reading the made-up order store | order: 4415    | made-up order store timed out |
-//  | 2026-12-10 08:35:01.74 +0000 UTC  | execute_tool lookup_order: order: 4410 → made-up order store timed out ✗ timeout reading the made-up order store | error          | f7a332a238704d6ae2e6fd3aed3de234:e756e220c4560977 | {"environment":"staging","kind":"tool_call","name":"execute_tool lookup_order","service":"checkout-api"} | f7a332a238704d6ae2e6fd3aed3de234 | e756e220c4560977 | execute_tool lookup_order | tool_call      |                | checkout-api   | 4150             | 0                 | 0                  | null             | timeout reading the made-up order store | order: 4410    | made-up order store timed out |
-//  | 2026-12-10 07:57:31.92 +0000 UTC  | execute_tool lookup_order: order: 4405 → made-up order store timed out ✗ timeout reading the made-up order store | error          | 23f684047cd28062a8526c3ed652396b:d4ba602eb15f5a18 | {"environment":"prod","kind":"tool_call","name":"execute_tool lookup_order","service":"search-api"}      | 23f684047cd28062a8526c3ed652396b | d4ba602eb15f5a18 | execute_tool lookup_order | tool_call      |                | search-api     | 5150             | 0                 | 0                  | null             | timeout reading the made-up order store | order: 4405    | made-up order store timed out |
-//  | 2026-12-10 07:20:01.915 +0000 UTC | execute_tool lookup_order: order: 4400 → made-up order store timed out ✗ timeout reading the made-up order store | error          | 064fc2546035aac056bb2c625c923414:e9c8871e2ef30b1e | {"environment":"prod","kind":"tool_call","name":"execute_tool lookup_order","service":"checkout-api"}    | 064fc2546035aac056bb2c625c923414 | e9c8871e2ef30b1e | execute_tool lookup_order | tool_call      |                | checkout-api   | 150              | 0                 | 0                  | null             | timeout reading the made-up order store | order: 4400    | made-up order store timed out |
-//  +-----------------------------------+------------------------------------------------------------------------------------------------------------------+----------------+---------------------------------------------------+----------------------------------------------------------------------------------------------------------+----------------------------------+------------------+---------------------------+----------------+----------------+----------------+------------------+-------------------+--------------------+------------------+-----------------------------------------+----------------+-------------------------------+
+//  Dimensions: 18 Fields by 6 Rows
+//  +-----------------------------------+--------------------------------------------------------------------------------------------------------------------------+----------------+---------------------------------------------------+--------------------------------------------------------------------------------------------------------+----------------------------------+------------------+---------------------------+----------------+----------------+----------------+------------------+-------------------+--------------------+------------------+-------------------------------------------------------+----------------+-------------------------+
+//  | Name: timestamp                   | Name: body                                                                                                               | Name: severity | Name: id                                          | Name: labels                                                                                           | Name: traceId                    | Name: spanId     | Name: name                | Name: kind     | Name: model    | Name: service  | Name: duration   | Name: inputTokens | Name: outputTokens | Name: cost       | Name: error                                           | Name: input    | Name: output            |
+//  | Labels:                           | Labels:                                                                                                                  | Labels:        | Labels:                                           | Labels:                                                                                                | Labels:                          | Labels:          | Labels:                   | Labels:        | Labels:        | Labels:        | Labels:          | Labels:           | Labels:            | Labels:          | Labels:                                               | Labels:        | Labels:                 |
+//  | Type: []time.Time                 | Type: []string                                                                                                           | Type: []string | Type: []string                                    | Type: []json.RawMessage                                                                                | Type: []string                   | Type: []string   | Type: []string            | Type: []string | Type: []string | Type: []string | Type: []*float64 | Type: []uint64    | Type: []uint64     | Type: []*float64 | Type: []string                                        | Type: []string | Type: []string          |
+//  +-----------------------------------+--------------------------------------------------------------------------------------------------------------------------+----------------+---------------------------------------------------+--------------------------------------------------------------------------------------------------------+----------------------------------+------------------+---------------------------+----------------+----------------+----------------+------------------+-------------------+--------------------+------------------+-------------------------------------------------------+----------------+-------------------------+
+//  | 2026-12-10 10:12:31.65 +0000 UTC  | execute_tool web_fetch: order: 4423 → the made-up tool failed ✗ made-up TLS handshake failed: certificate expired        | error          | edd31b9f5a423475e47b96a3d6ac91c8:45750ba9225d4f4f | {"environment":"staging","kind":"tool_call","name":"execute_tool web_fetch","service":"search-api"}    | edd31b9f5a423475e47b96a3d6ac91c8 | 45750ba9225d4f4f | execute_tool web_fetch    | tool_call      |                | search-api     | 5150             | 0                 | 0                  | null             | made-up TLS handshake failed: certificate expired     | order: 4423    | the made-up tool failed |
+//  | 2026-12-10 09:50:02.995 +0000 UTC | execute_tool issue_refund: order: 4420 → the made-up tool failed ✗ made-up payments API 503: upstream timeout after 30 s | error          | afa211f1b9601b09f40781b51df71ac5:5d547ae682f882f3 | {"environment":"prod","kind":"tool_call","name":"execute_tool issue_refund","service":"checkout-api"}  | afa211f1b9601b09f40781b51df71ac5 | 5d547ae682f882f3 | execute_tool issue_refund | tool_call      |                | checkout-api   | 2150             | 0                 | 0                  | null             | made-up payments API 503: upstream timeout after 30 s | order: 4420    | the made-up tool failed |
+//  | 2026-12-10 09:12:31.56 +0000 UTC  | execute_tool issue_refund: order: 4415 → the made-up tool failed ✗ made-up payments API 503: upstream timeout after 30 s | error          | f3ada257638ff8c44ab64c5d7f35ed08:583769d33ece6fe7 | {"environment":"staging","kind":"tool_call","name":"execute_tool issue_refund","service":"search-api"} | f3ada257638ff8c44ab64c5d7f35ed08 | 583769d33ece6fe7 | execute_tool issue_refund | tool_call      |                | search-api     | 3150             | 0                 | 0                  | null             | made-up payments API 503: upstream timeout after 30 s | order: 4415    | the made-up tool failed |
+//  | 2026-12-10 08:35:01.74 +0000 UTC  | execute_tool web_fetch: order: 4410 → the made-up tool failed ✗ made-up TLS handshake failed: certificate expired        | error          | f7a332a238704d6ae2e6fd3aed3de234:e756e220c4560977 | {"environment":"staging","kind":"tool_call","name":"execute_tool web_fetch","service":"checkout-api"}  | f7a332a238704d6ae2e6fd3aed3de234 | e756e220c4560977 | execute_tool web_fetch    | tool_call      |                | checkout-api   | 4150             | 0                 | 0                  | null             | made-up TLS handshake failed: certificate expired     | order: 4410    | the made-up tool failed |
+//  | 2026-12-10 07:57:31.92 +0000 UTC  | execute_tool web_fetch: order: 4405 → the made-up tool failed ✗ made-up TLS handshake failed: certificate expired        | error          | 23f684047cd28062a8526c3ed652396b:d4ba602eb15f5a18 | {"environment":"prod","kind":"tool_call","name":"execute_tool web_fetch","service":"search-api"}       | 23f684047cd28062a8526c3ed652396b | d4ba602eb15f5a18 | execute_tool web_fetch    | tool_call      |                | search-api     | 5150             | 0                 | 0                  | null             | made-up TLS handshake failed: certificate expired     | order: 4405    | the made-up tool failed |
+//  | 2026-12-10 07:20:01.915 +0000 UTC | execute_tool lookup_order: order: 4400 → the made-up tool failed ✗ timeout reading the made-up order store               | error          | 064fc2546035aac056bb2c625c923414:e9c8871e2ef30b1e | {"environment":"prod","kind":"tool_call","name":"execute_tool lookup_order","service":"checkout-api"}  | 064fc2546035aac056bb2c625c923414 | e9c8871e2ef30b1e | execute_tool lookup_order | tool_call      |                | checkout-api   | 150              | 0                 | 0                  | null             | timeout reading the made-up order store               | order: 4400    | the made-up tool failed |
+//  +-----------------------------------+--------------------------------------------------------------------------------------------------------------------------+----------------+---------------------------------------------------+--------------------------------------------------------------------------------------------------------+----------------------------------+------------------+---------------------------+----------------+----------------+----------------+------------------+-------------------+--------------------+------------------+-------------------------------------------------------+----------------+-------------------------+
 //  
 //  
 //  🌟 This was machine generated.  Do not edit. 🌟
@@ -238,6 +239,7 @@
       "data": {
         "values": [
           [
+            1796897551650,
             1796896202995,
             1796893951560,
             1796891701740,
@@ -245,13 +247,15 @@
             1796887201915
           ],
           [
-            "execute_tool lookup_order: order: 4420 → made-up order store timed out ✗ timeout reading the made-up order store",
-            "execute_tool lookup_order: order: 4415 → made-up order store timed out ✗ timeout reading the made-up order store",
-            "execute_tool lookup_order: order: 4410 → made-up order store timed out ✗ timeout reading the made-up order store",
-            "execute_tool lookup_order: order: 4405 → made-up order store timed out ✗ timeout reading the made-up order store",
-            "execute_tool lookup_order: order: 4400 → made-up order store timed out ✗ timeout reading the made-up order store"
+            "execute_tool web_fetch: order: 4423 → the made-up tool failed ✗ made-up TLS handshake failed: certificate expired",
+            "execute_tool issue_refund: order: 4420 → the made-up tool failed ✗ made-up payments API 503: upstream timeout after 30 s",
+            "execute_tool issue_refund: order: 4415 → the made-up tool failed ✗ made-up payments API 503: upstream timeout after 30 s",
+            "execute_tool web_fetch: order: 4410 → the made-up tool failed ✗ made-up TLS handshake failed: certificate expired",
+            "execute_tool web_fetch: order: 4405 → the made-up tool failed ✗ made-up TLS handshake failed: certificate expired",
+            "execute_tool lookup_order: order: 4400 → the made-up tool failed ✗ timeout reading the made-up order store"
           ],
           [
+            "error",
             "error",
             "error",
             "error",
@@ -259,6 +263,7 @@
             "error"
           ],
           [
+            "edd31b9f5a423475e47b96a3d6ac91c8:45750ba9225d4f4f",
             "afa211f1b9601b09f40781b51df71ac5:5d547ae682f882f3",
             "f3ada257638ff8c44ab64c5d7f35ed08:583769d33ece6fe7",
             "f7a332a238704d6ae2e6fd3aed3de234:e756e220c4560977",
@@ -267,27 +272,33 @@
           ],
           [
             {
+              "environment": "staging",
+              "kind": "tool_call",
+              "name": "execute_tool web_fetch",
+              "service": "search-api"
+            },
+            {
               "environment": "prod",
               "kind": "tool_call",
-              "name": "execute_tool lookup_order",
+              "name": "execute_tool issue_refund",
               "service": "checkout-api"
             },
             {
               "environment": "staging",
               "kind": "tool_call",
-              "name": "execute_tool lookup_order",
+              "name": "execute_tool issue_refund",
               "service": "search-api"
             },
             {
               "environment": "staging",
               "kind": "tool_call",
-              "name": "execute_tool lookup_order",
+              "name": "execute_tool web_fetch",
               "service": "checkout-api"
             },
             {
               "environment": "prod",
               "kind": "tool_call",
-              "name": "execute_tool lookup_order",
+              "name": "execute_tool web_fetch",
               "service": "search-api"
             },
             {
@@ -298,6 +309,7 @@
             }
           ],
           [
+            "edd31b9f5a423475e47b96a3d6ac91c8",
             "afa211f1b9601b09f40781b51df71ac5",
             "f3ada257638ff8c44ab64c5d7f35ed08",
             "f7a332a238704d6ae2e6fd3aed3de234",
@@ -305,6 +317,7 @@
             "064fc2546035aac056bb2c625c923414"
           ],
           [
+            "45750ba9225d4f4f",
             "5d547ae682f882f3",
             "583769d33ece6fe7",
             "e756e220c4560977",
@@ -312,13 +325,15 @@
             "e9c8871e2ef30b1e"
           ],
           [
-            "execute_tool lookup_order",
-            "execute_tool lookup_order",
-            "execute_tool lookup_order",
-            "execute_tool lookup_order",
+            "execute_tool web_fetch",
+            "execute_tool issue_refund",
+            "execute_tool issue_refund",
+            "execute_tool web_fetch",
+            "execute_tool web_fetch",
             "execute_tool lookup_order"
           ],
           [
+            "tool_call",
             "tool_call",
             "tool_call",
             "tool_call",
@@ -330,9 +345,11 @@
             "",
             "",
             "",
+            "",
             ""
           ],
           [
+            "search-api",
             "checkout-api",
             "search-api",
             "checkout-api",
@@ -340,6 +357,7 @@
             "checkout-api"
           ],
           [
+            5150,
             2150,
             3150,
             4150,
@@ -351,16 +369,19 @@
             0,
             0,
             0,
-            0
-          ],
-          [
-            0,
-            0,
-            0,
             0,
             0
           ],
           [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            null,
             null,
             null,
             null,
@@ -368,13 +389,15 @@
             null
           ],
           [
-            "timeout reading the made-up order store",
-            "timeout reading the made-up order store",
-            "timeout reading the made-up order store",
-            "timeout reading the made-up order store",
+            "made-up TLS handshake failed: certificate expired",
+            "made-up payments API 503: upstream timeout after 30 s",
+            "made-up payments API 503: upstream timeout after 30 s",
+            "made-up TLS handshake failed: certificate expired",
+            "made-up TLS handshake failed: certificate expired",
             "timeout reading the made-up order store"
           ],
           [
+            "order: 4423",
             "order: 4420",
             "order: 4415",
             "order: 4410",
@@ -382,11 +405,12 @@
             "order: 4400"
           ],
           [
-            "made-up order store timed out",
-            "made-up order store timed out",
-            "made-up order store timed out",
-            "made-up order store timed out",
-            "made-up order store timed out"
+            "the made-up tool failed",
+            "the made-up tool failed",
+            "the made-up tool failed",
+            "the made-up tool failed",
+            "the made-up tool failed",
+            "the made-up tool failed"
           ]
         ]
       }

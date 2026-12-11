@@ -76,10 +76,25 @@ const SPLITS: Array<{ label: string; value: SplitBy; description?: string }> = [
   { label: 'Attribute', value: 'attribute', description: 'An attribute of the span, for example user.plan' },
 ];
 
-const SORTS: Array<SelectableValue<'newest' | 'oldest' | 'slowest'>> = [
+const SORTS: Array<SelectableValue<'newest' | 'oldest' | 'slowest' | 'cost'>> = [
   { label: 'Newest', value: 'newest' },
   { label: 'Oldest', value: 'oldest' },
   { label: 'Slowest', value: 'slowest', description: 'Traces above the p95 duration of the range, slowest first' },
+  { label: 'Most expensive', value: 'cost', description: 'The traces of the range with the highest cost first' },
+];
+
+const FORMATS: Array<SelectableValue<'timeseries' | 'table'>> = [
+  { label: 'Time series', value: 'timeseries' },
+  { label: 'Table', value: 'table', description: 'The whole range: one row per value of the split' },
+];
+
+const STATS_SPLITS: Array<SelectableValue<'none' | 'name'>> = [
+  { label: 'No split', value: 'none' },
+  {
+    label: 'Name (agent)',
+    value: 'name',
+    description: 'One row per name of the root span (the agent of a run): traces, tokens, cost, share of the cost',
+  },
 ];
 
 /** In an alert rule the backend answers a metric with one point per series (runMetrics, alert). */
@@ -358,6 +373,48 @@ export function QueryEditor(props: Props) {
         </InlineFieldRow>
       )}
 
+      {type === 'stats' && mode === 'builder' && (
+        <InlineFieldRow>
+          <InlineField label="Split by" labelWidth={LABEL}>
+            <RadioButtonGroup
+              size="sm"
+              options={STATS_SPLITS}
+              value={query.splitBy === 'name' ? 'name' : 'none'}
+              onChange={(v) => set({ splitBy: v === 'name' ? 'name' : undefined }, true)}
+            />
+          </InlineField>
+          {query.splitBy === 'name' ? (
+            <InlineField label="Top" tooltip="Names to keep, the most runs first (default 10, at most 100)">
+              <Input
+                aria-label="Split limit"
+                type="number"
+                width={8}
+                value={query.splitLimit ?? ''}
+                placeholder="10"
+                onChange={(e: ChangeEvent<HTMLInputElement>) => set({ splitLimit: num(e.currentTarget.value) })}
+                onBlur={onRunQuery}
+              />
+            </InlineField>
+          ) : (
+            <InlineField
+              label="Compare with"
+              tooltip="Also the cost of the same range moved back by this duration, and the change: 1d is the day before"
+            >
+              <Input
+                aria-label="Compare with"
+                width={10}
+                value={query.compareTo ?? ''}
+                placeholder="1d"
+                onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                  set({ compareTo: e.currentTarget.value.trim() || undefined })
+                }
+                onBlur={onRunQuery}
+              />
+            </InlineField>
+          )}
+        </InlineFieldRow>
+      )}
+
       {type === 'metrics' && (app === CoreApp.UnifiedAlerting || app === CoreApp.CloudAlerting) && (
         <Text color="secondary" variant="bodySmall">
           {mode === 'builder' ? ALERT_HELP : ALERT_CODE_HELP}
@@ -402,6 +459,14 @@ export function QueryEditor(props: Props) {
               </InlineField>
             </>
           )}
+          <InlineField label="Format" tooltip="Time series per bucket, or a table of the whole range">
+            <RadioButtonGroup
+              size="sm"
+              options={FORMATS}
+              value={query.format ?? 'timeseries'}
+              onChange={(v) => set({ format: v === 'timeseries' ? undefined : v }, true)}
+            />
+          </InlineField>
           <InlineField label="Split by" tooltip="One series per value, the largest first">
             <Combobox<SplitBy>
               id={`${uid}split`}

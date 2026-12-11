@@ -348,7 +348,12 @@ def alerting():
     check("alert rule preview (POST /api/v1/eval): failed spans of the last 6 h", st == 200 and b == S["failedSpans"] and c == 1,
           f"{st} sum {b} (sent {S['failedSpans']}), condition {c}")
 
-    # The rule that the alert rule editor makes by default: the last 10 minutes (no span in them here), Reduce last.
+    # The rule that the alert rule editor makes by default: the last 10 minutes, Reduce last. The newest sent trace has
+    # a failed tool call a few minutes old: by the time of the check it is in the window or not.
+    def failed_spans_in_last_10_min(at):
+        return sum(1 for t in S["list"] for x in t["failedSpanStarts"] if at - 600_000 <= x <= at)
+
+    want_before = failed_spans_in_last_10_min(int(time.time() * 1000))
     ui = [dict(data[0], relativeTimeRange={"from": 600, "to": 0}),
           {"refId": "B", "datasourceUid": "__expr__", "model": {"refId": "B", "type": "reduce", "expression": "A", "reducer": "last",
                                                                "datasource": {"type": "__expr__", "uid": "__expr__"}}},
@@ -358,8 +363,14 @@ def alerting():
         b = ans["results"]["B"]["frames"][0]["data"]["values"][0][0]
     except (KeyError, IndexError, TypeError):
         b = None
-    check("alert rule preview, the editor's default (last 10 min, reduce last): no failed span, condition not met", st == 200 and b == 0,
-          f"{st} last {b} {str(ans)[:300] if st != 200 else ''}")
+    want_after = failed_spans_in_last_10_min(int(time.time() * 1000))
+    try:
+        c = ans["results"]["C"]["frames"][0]["data"]["values"][0][0]
+    except (KeyError, IndexError, TypeError):
+        c = None
+    check("alert rule preview, the editor's default (last 10 min, reduce last): the failed spans of the last 10 minutes, the condition met when some",
+          st == 200 and b in (want_before, want_after) and c == (1 if b else 0),
+          f"{st} last {b} (sent in the window: {want_before} before the request, {want_after} after), condition {c} {str(ans)[:300] if st != 200 else ''}")
 
     # The rule that the alert rule editor makes by default, as its editor stores the query: metric failed spans, the
     # last 10 minutes, Reduce Last, Threshold above 0 (Grafana runs it with a 1 s interval). On the tenant "alerts"
@@ -456,39 +467,207 @@ def alerting():
           f"health {health_}, state {state}, error {err!r}")
 
 
-# ---------------------------------------------------------------- the dashboard
-def dashboard():
+# ---------------------------------------------------------------- the dashboards
+DASHBOARDS = {"magpie-overview": "Magpie — Overview", "magpie-cost": "Magpie — Cost", "magpie-oncall": "Magpie — On-call"}
+
+
+def rank(vals, p):
+    """The nearest-rank percentile of the Magpie API (exact): the value at rank ceil(p/100 * n)."""
+    vals = sorted(vals)
+    if not vals:
+        return None
+    return vals[max(1, -(-int(p * len(vals)) // 100)) - 1]
+
+
+def runs(frm, to, trs=None):
+    """The sent traces that start in [frm, to] (Grafana's "to" is inclusive: the plugin asks for to + 1 ms)."""
+    return [t for t in (trs or S["list"]) if frm <= t["start"] <= to]
+
+
+def expect_stats(trs, frm, to):
+    n, failed = len(trs), sum(t["failed"] for t in trs)
+    cost = sum(t["costNanos"] for t in trs) / 1e9
+    tokens = sum(t["inputTokens"] + t["outputTokens"] for t in trs)
+    return {"Traces": n, "Failed traces": failed, "Error rate": failed / n if n else None,
+            "Duration p95": rank([t["end"] - t["start"] for t in trs], 95), "Duration p50": rank([t["end"] - t["start"] for t in trs], 50),
+            "Tokens": tokens, "Cost": cost, "Cost per trace": cost / n if n else None,
+            "Cost per 1k tokens": cost / tokens * 1000 if tokens else None, "Traces per minute": n / ((to + 1 - frm) / 60000)}
+
+
+def by_display(frame):
+    """{display name: values} of a frame."""
+    names = [(f.get("config") or {}).get("displayNameFromDS") or f["name"] for f in frame["schema"]["fields"]]
+    vals = frame.get("data", {}).get("values", [[] for _ in names])
+    return dict(zip(names, vals))
+
+
+def same(a, b):
+    if a is None or b is None:
+        return a is None and b is None
+    return near(float(a), float(b), 1e-6)
+
+
+def panel_query(t):
+    """A panel query as the browser sends it with the default variables: $model on All (*) is no filter; the boxes are
+    empty."""
+    q = {k: v for k, v in t.items() if k not in ("datasource", "refId")}
+    for k in list(q):
+        if q[k] == "$model":
+            del q[k]
+        elif q[k] in ("$service", "$environment", "$search"):
+            q[k] = ""
+    return q
+
+
+def judge(panel, ref, frames, frm, to):
+    """(ok, detail) of the frames of one panel query against the sent traces; None when the panel has no rule here."""
+    title, kind = panel["title"], panel["type"]
+    trs = runs(frm, to)
+    want = expect_stats(trs, frm, to)
+    first = by_display(frames[0]) if frames else {}
+    one = lambda name: (first.get(name) or [None])[0]
+    if kind == "stat":
+        names = ["Traces", "Failed traces", "Error rate", "Duration p95", "Tokens", "Cost", "Cost per trace", "Cost per 1k tokens", "Traces per minute"]
+        got = {n: one(n) for n in names}
+        ok = all(same(got[n], want[n]) for n in names)
+        if title.startswith("Per run"):
+            # No traces a day before the sent ones in this store: the earlier range cost nothing, so no change.
+            ok = ok and same(one("Cost of the earlier range"), 0) and one("Cost change") is None
+        return ok, f"{len(trs)} runs: got {got}, want {want}"
+    if kind == "timeseries" and title in ("Error rate", "Error rate, with the alert line"):
+        bars = by_display(frames[1]) if len(frames) > 1 else {}
+        c, f, r = bars.get("Traces per bar", []), bars.get("Failed traces per bar", []), bars.get("Error rate per bar", [])
+        ok = sum(c) == len(trs) and sum(f) == want["Failed traces"] and all(same(x, (b / a) if a else None) for a, b, x in zip(c, f, r))
+        return ok, f"{len(c)} bars, runs {sum(c)} failed {sum(f)} (sent {len(trs)}/{want['Failed traces']}), rates {[x for x in r if x]}"
+    if kind == "timeseries" and title == "p95 run time":
+        p = 95 if ref == "A" else 50
+        bucket = 300_000
+        exp = {}
+        for t in trs:
+            exp.setdefault(t["start"] // bucket * bucket, []).append(t["end"] - t["start"])
+        tc = cols(frames[0])
+        times, vals = tc.get("time", []), [v for k, v in tc.items() if k != "time"][0]
+        got = {int(a): v for a, v in zip(times, vals) if v is not None}
+        want_p = {k: rank(v, p) for k, v in exp.items()}
+        return got == want_p, f"p{p} per 5 min bucket: got {len(got)} buckets, want {len(want_p)}; first got {sorted(got.items())[:3]} want {sorted(want_p.items())[:3]}"
+    if title in ("Cost by model", "Cost per hour, by model"):
+        got = {labels.get("model"): round(sum(v or 0 for v in vals), 9) for labels, vals in series(frames)}
+        exp = {m: round(v["costNanos"] / 1e9, 9) for m, v in S["byModel"].items()}
+        return got == exp, f"sums {got}, sent {exp}"
+    if title == "Tokens per hour":
+        got = sum(sum(v or 0 for v in vals) for _, vals in series(frames))
+        exp = sum(t["inputTokens" if ref == "A" else "outputTokens"] for t in trs)
+        return got == exp, f"{got} vs sent {exp}"
+    if title in ("Failed runs", "Failed runs, newest first"):
+        c = cols(frames[0])
+        exp = sorted([t for t in trs if t["failed"]], key=lambda t: -t["start"])[:20]
+        rows = list(zip(c.get("traceId", []), c.get("name", []), c.get("service", []), c.get("failedStep", []), c.get("error", [])))
+        want_rows = [(t["traceId"], t["name"], t["service"], t["failedStep"], t["error"]) for t in exp]
+        return rows == want_rows, f"{len(rows)} rows; first {rows[:1]} want {want_rows[:1]}"
+    if title == "Slowest runs":
+        c = cols(frames[0])
+        p95 = want["Duration p95"]
+        exp = sorted([t["end"] - t["start"] for t in trs if t["end"] - t["start"] >= p95], reverse=True)[:20]
+        got = [int(d) for d in c.get("duration", [])]
+        return got == exp, f"durations {got}, want {exp} (p95 {p95})"
+    if title == "Most expensive runs":
+        c = cols(frames[0])
+        cost_of = {t["traceId"]: t["costNanos"] / 1e9 for t in trs}
+        got = list(zip(c.get("traceId", []), c.get("cost", [])))
+        exp = sorted(cost_of.values(), reverse=True)[:10]
+        ok = [round(x, 9) for _, x in got] == [round(x, 9) for x in exp] and all(near(x, cost_of.get(i, -1)) for i, x in got)
+        return ok, f"costs {[x for _, x in got]}, want {exp}"
+    if title == "Cost by agent":
+        c = cols(frames[0])
+        total = sum(t["costNanos"] for t in trs)
+        got = [(n, int(r), int(i), int(o), round(x, 9), round(pr, 9), round(sh, 9)) for n, r, i, o, x, pr, sh in
+               zip(c["name"], c["traces"], c["inputTokens"], c["outputTokens"], c["cost"], c["costPerTrace"], c["shareOfCost"])]
+        exp = sorted([(n, a["traces"], a["inputTokens"], a["outputTokens"], round(a["costNanos"] / 1e9, 9),
+                       round(a["costNanos"] / 1e9 / a["traces"], 9), round(a["costNanos"] / total, 9)) for n, a in S["byAgent"].items()],
+                     key=lambda r: (-r[4], r[0]))
+        return got == exp, f"rows {got}, want {exp}"
+    if title == "Failures by step":
+        c = cols(frames[0])
+        got = dict(zip(c.get("name", []), [int(v) for v in c.get("failed spans", [])]))
+        exp = {n: v["failed"] for n, v in S["steps"].items() if v["failed"]}
+        order = [int(v) for v in c.get("failed spans", [])]
+        return got == exp and order == sorted(order, reverse=True), f"{got}, sent {exp}"
+    if title == "Slowest steps (p95)":
+        c = cols(frames[0])
+        got = list(zip(c.get("name", []), [int(v) for v in c.get("spans", [])], c.get("p95 duration", [])))
+        exp = sorted([(n, v["spans"], rank(v["durations"], 95)) for n, v in S["steps"].items()], key=lambda r: (-r[2], r[0]))[:10]
+        return sorted(got, key=lambda r: (-r[2], r[0])) == exp and [r[2] for r in got] == sorted([r[2] for r in got], reverse=True), f"{got}, want {exp}"
+    return None
+
+
+def dashboards():
     st, ans = grafana("/api/plugins/magpiedb-magpie-datasource/dashboards")
     titles = [d.get("title") for d in ans] if isinstance(ans, list) else []
-    check("the plugin includes the dashboard (data source, Dashboards tab)", "Agent traces" in titles, f"{st} {titles}")
-    st, ans = grafana("/api/dashboards/uid/magpie-agent-traces")
-    check("dashboard Agent traces provisioned", st == 200, f"{st}")
-    if st != 200:
+    check("the plugin includes the three dashboards (data source, Dashboards tab)", all(t in titles for t in DASHBOARDS.values()), f"{st} {titles}")
+    variables = []
+    for uid, name in DASHBOARDS.items():
+        st, ans = grafana(f"/api/dashboards/uid/{uid}")
+        check(f"dashboard {name} provisioned", st == 200 and ans["dashboard"]["title"] == name, f"{st}")
+        if st != 200:
+            continue
+        d = ans["dashboard"]
+        variables.append([(v["name"], v["type"]) for v in d["templating"]["list"]])
+        for p in d["panels"]:
+            for t in p.get("targets", []):
+                frm, to = FROM, TO
+                if p.get("timeFrom") == "15m":
+                    to = int(time.time() * 1000)
+                    frm = to - 15 * 60_000
+                interval = 3_600_000 if p.get("interval") == "1h" else 300_000
+                label = f"dashboard {name}: {p['title']} [{t['refId']}]"
+                try:
+                    fr = ds_query(panel_query(t), interval_ms=interval, frm=frm, to=to)
+                    verdict = judge(p, t["refId"], fr, frm, to)
+                    if verdict is None:
+                        check(label + " has no rule in checks.py", False)
+                    else:
+                        check(label, verdict[0], verdict[1][:600])
+                except Exception as e:
+                    check(label, False, str(e)[:300])
+    want = [("ds", "datasource"), ("service", "textbox"), ("model", "query"), ("environment", "textbox"), ("search", "textbox")]
+    check("the three dashboards have the same variables: data source, service, model, environment, search",
+          len(variables) == 3 and all(v == want for v in variables), f"{variables}")
+    compare()
+
+
+def compare():
+    """Cost of the dashboard Magpie — Cost, "same range yesterday": the stats query with compareTo 1d, on a tenant that
+    has traces a day before too. Both batches are fixed per run (their time comes from SUMMARY), so a second Grafana
+    version sends the same spans again (an upsert)."""
+    x = S["to"] - 2 * 3600_000
+    out = {}
+    for name, n, at in (("today", 6, x), ("yesterday", 4, x - 86_400_000)):
+        sent = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "traffic.py"), "--url", MT,
+                               "--tenant", "alerts", "--traces", str(n), "--seed", f"compare-{name}", "--now-ms", str(at)],
+                              capture_output=True, text=True)
+        out[name] = json.loads(sent.stdout) if sent.returncode == 0 else None
+    if not out["today"] or not out["yesterday"]:
+        check("cost against the same range yesterday (compareTo 1d)", False, f"traffic failed: {out}")
         return
-    d = ans["dashboard"]
-    for p in d["panels"]:
-        for t in p.get("targets", []):
-            q = {k: v for k, v in t.items() if k not in ("datasource", "refId")}
-            # As the browser sends it with the default variables: $model on All (*) is no filter; the boxes are empty.
-            for k in list(q):
-                if q[k] == "$model":
-                    del q[k]
-                elif q[k] in ("$service", "$environment", "$search"):
-                    q[k] = ""
-            interval = 3_600_000 if p.get("interval") == "1h" else 300_000
-            try:
-                fr = ds_query(q, interval_ms=interval)
-                rows = sum(len((f.get("data", {}).get("values") or [[]])[0]) for f in fr)
-                check(f"dashboard panel {p['title']} [{t['refId']}]", rows > 0, f"{len(fr)} frames, {rows} rows")
-            except Exception as e:
-                check(f"dashboard panel {p['title']} [{t['refId']}]", False, str(e)[:300])
+    frm, to = out["today"]["from"] - 60_000, out["today"]["to"] + 60_000
+    now_c, was = out["today"]["costNanos"] / 1e9, out["yesterday"]["costNanos"] / 1e9
+    got = None
+    for _ in range(30):  # the server makes new spans searchable at its next commit
+        fr = ds_query({"queryType": "stats", "editorMode": "builder", "compareTo": "1d"}, frm=frm, to=to, uid="magpie-alerts")
+        c = by_display(fr[0])
+        got = (c["Cost"][0], c["Cost of the earlier range"][0], c["Cost change"][0])
+        if same(got[0], now_c) and same(got[1], was):
+            break
+        time.sleep(1)
+    check("cost against the same range yesterday (compareTo 1d): cost, cost a day before, change", got is not None and same(got[0], now_c)
+          and same(got[1], was) and same(got[2], (now_c - was) / was), f"got {got}, sent {now_c} and {was}: change {(now_c - was) / was}")
 
 
 def main():
     st, h = http(G + "/api/health")
     print("grafana", h.get("version") if isinstance(h, dict) else h, flush=True)
     for name, fn in [("health", health), ("search", search), ("traces", traces), ("trace", trace), ("metrics", metrics), ("stats", stats),
-                     ("values", values), ("code", code), ("tenant", tenant), ("alerting", alerting), ("dashboard", dashboard)]:
+                     ("values", values), ("code", code), ("tenant", tenant), ("alerting", alerting), ("dashboards", dashboards)]:
         run(name, fn)
     print(f"checks passed {passed} failed {failed}", flush=True)
     sys.exit(1 if failed else 0)

@@ -51,6 +51,22 @@
     "path": "/v1/export",
     "body": {
       "filter": {
+        "hasError": true,
+        "or": [
+          {
+            "traceId": "23f684047cd28062a8526c3ed652396b"
+          }
+        ]
+      }
+    },
+    "status": 200,
+    "answer": "{\"traceId\":\"23f684047cd28062a8526c3ed652396b\",\"spanId\":\"d4ba602eb15f5a18\",\"parentSpanId\":\"3fd020ce56d65259\",\"name\":\"execute_tool web_fetch\",\"kind\":\"tool_call\",\"model\":null,\"userId\":null,\"sessionId\":null,\"service\":\"search-api\",\"environment\":\"prod\",\"tags\":[],\"startedAt\":1796889451920,\"endedAt\":1796889457070,\"inputTokens\":0,\"outputTokens\":0,\"cost\":null,\"status\":\"error\",\"error\":\"made-up TLS handshake failed: certificate expired\",\"input\":\"order: 4405\",\"output\":\"the made-up tool failed\",\"attributes\":{\"gen_ai.operation.name\":\"execute_tool\",\"gen_ai.tool.name\":\"web_fetch\",\"magpie.mapping\":4,\"otel.scope.name\":\"magpie-grafana-e2e\",\"otel.scope.version\":\"1\"},\"events\":null}\n"
+  },
+  {
+    "method": "POST",
+    "path": "/v1/export",
+    "body": {
+      "filter": {
         "or": [
           {
             "traceId": "23f684047cd28062a8526c3ed652396b"
@@ -63,7 +79,7 @@
       }
     },
     "status": 200,
-    "answer": "{\"traceId\":\"23f684047cd28062a8526c3ed652396b\",\"spanId\":\"3fd020ce56d65259\",\"parentSpanId\":null,\"name\":\"invoke_agent support-agent\",\"kind\":\"agent_run\",\"model\":null,\"userId\":\"user-2\",\"sessionId\":\"session-2\",\"service\":\"search-api\",\"environment\":\"prod\",\"tags\":[],\"startedAt\":1796889451000,\"endedAt\":1796889457100,\"inputTokens\":0,\"outputTokens\":0,\"cost\":null,\"status\":\"ok\",\"error\":null,\"input\":\"user: please refund the blue teapot\",\"output\":\"assistant: the refund for the blue teapot is on its way\",\"attributes\":{\"gen_ai.agent.name\":\"support-agent\",\"gen_ai.operation.name\":\"invoke_agent\",\"magpie.mapping\":4,\"otel.scope.name\":\"magpie-grafana-e2e\",\"otel.scope.version\":\"1\",\"user.plan\":\"free\"},\"events\":null}\n{\"traceId\":\"95554df1137df1cbbc85be0991093180\",\"spanId\":\"c9445b7483318fab\",\"parentSpanId\":null,\"name\":\"invoke_agent support-agent\",\"kind\":\"agent_run\",\"model\":null,\"userId\":\"user-4\",\"sessionId\":\"session-5\",\"service\":\"search-api\",\"environment\":\"staging\",\"tags\":[],\"startedAt\":1796892151000,\"endedAt\":1796892157010,\"inputTokens\":0,\"outputTokens\":0,\"cost\":null,\"status\":\"ok\",\"error\":null,\"input\":\"user: is the copper kettle back in stock\",\"output\":\"assistant: the copper kettle is back next week\",\"attributes\":{\"gen_ai.agent.name\":\"support-agent\",\"gen_ai.operation.name\":\"invoke_agent\",\"magpie.mapping\":4,\"otel.scope.name\":\"magpie-grafana-e2e\",\"otel.scope.version\":\"1\",\"user.plan\":\"free\"},\"events\":null}\n"
+    "answer": "{\"traceId\":\"23f684047cd28062a8526c3ed652396b\",\"spanId\":\"3fd020ce56d65259\",\"parentSpanId\":null,\"name\":\"invoke_agent refund-agent\",\"kind\":\"agent_run\",\"model\":null,\"userId\":\"user-2\",\"sessionId\":\"session-2\",\"service\":\"search-api\",\"environment\":\"prod\",\"tags\":[],\"startedAt\":1796889451000,\"endedAt\":1796889457100,\"inputTokens\":0,\"outputTokens\":0,\"cost\":null,\"status\":\"ok\",\"error\":null,\"input\":\"user: please refund the blue teapot\",\"output\":\"assistant: the refund for the blue teapot is on its way\",\"attributes\":{\"gen_ai.agent.name\":\"refund-agent\",\"gen_ai.operation.name\":\"invoke_agent\",\"magpie.mapping\":4,\"otel.scope.name\":\"magpie-grafana-e2e\",\"otel.scope.version\":\"1\",\"user.plan\":\"free\"},\"events\":null}\n{\"traceId\":\"95554df1137df1cbbc85be0991093180\",\"spanId\":\"c9445b7483318fab\",\"parentSpanId\":null,\"name\":\"invoke_agent support-agent\",\"kind\":\"agent_run\",\"model\":null,\"userId\":\"user-4\",\"sessionId\":\"session-5\",\"service\":\"search-api\",\"environment\":\"staging\",\"tags\":[],\"startedAt\":1796892151000,\"endedAt\":1796892157010,\"inputTokens\":0,\"outputTokens\":0,\"cost\":null,\"status\":\"ok\",\"error\":null,\"input\":\"user: is the copper kettle back in stock\",\"output\":\"assistant: the copper kettle is back next week\",\"attributes\":{\"gen_ai.agent.name\":\"support-agent\",\"gen_ai.operation.name\":\"invoke_agent\",\"magpie.mapping\":4,\"otel.scope.name\":\"magpie-grafana-e2e\",\"otel.scope.version\":\"1\",\"user.plan\":\"free\"},\"events\":null}\n"
   },
   {
     "method": "POST",
@@ -85,7 +101,7 @@
       "sort": "newest"
     },
     "status": 200,
-    "answer": "{\"count\":2,\"nextCursor\":null,\"traces\":[{\"costNanos\":1686000,\"costUsd\":0.001686,\"endedAt\":1796892157010,\"endedAtIso\":\"2026-12-10T08:42:37.010Z\",\"errorCount\":0,\"inputPreview\":\"user: is the copper kettle back in stock\",\"inputTokens\":197,\"name\":\"invoke_agent support-agent\",\"outputPreview\":\"assistant: the copper kettle is back next week\",\"outputTokens\":73,\"rootSpanId\":\"c9445b7483318fab\",\"sessionId\":\"session-5\",\"spanCount\":3,\"startedAt\":1796892151000,\"startedAtIso\":\"2026-12-10T08:42:31.000Z\",\"traceId\":\"95554df1137df1cbbc85be0991093180\",\"userId\":\"user-4\"},{\"costNanos\":1290000,\"costUsd\":0.00129,\"endedAt\":1796889457100,\"endedAtIso\":\"2026-12-10T07:57:37.100Z\",\"errorCount\":1,\"inputPreview\":\"user: please refund the blue teapot\",\"inputTokens\":155,\"name\":\"invoke_agent support-agent\",\"outputPreview\":\"assistant: the refund for the blue teapot is on its way\",\"outputTokens\":55,\"rootSpanId\":\"3fd020ce56d65259\",\"sessionId\":\"session-2\",\"spanCount\":3,\"startedAt\":1796889451000,\"startedAtIso\":\"2026-12-10T07:57:31.000Z\",\"traceId\":\"23f684047cd28062a8526c3ed652396b\",\"userId\":\"user-2\"}]}"
+    "answer": "{\"count\":2,\"nextCursor\":null,\"traces\":[{\"costNanos\":1686000,\"costUsd\":0.001686,\"endedAt\":1796892157010,\"endedAtIso\":\"2026-12-10T08:42:37.010Z\",\"errorCount\":0,\"inputPreview\":\"user: is the copper kettle back in stock\",\"inputTokens\":197,\"name\":\"invoke_agent support-agent\",\"outputPreview\":\"assistant: the copper kettle is back next week\",\"outputTokens\":73,\"rootSpanId\":\"c9445b7483318fab\",\"sessionId\":\"session-5\",\"spanCount\":3,\"startedAt\":1796892151000,\"startedAtIso\":\"2026-12-10T08:42:31.000Z\",\"traceId\":\"95554df1137df1cbbc85be0991093180\",\"userId\":\"user-4\"},{\"costNanos\":1290000,\"costUsd\":0.00129,\"endedAt\":1796889457100,\"endedAtIso\":\"2026-12-10T07:57:37.100Z\",\"errorCount\":1,\"inputPreview\":\"user: please refund the blue teapot\",\"inputTokens\":155,\"name\":\"invoke_agent refund-agent\",\"outputPreview\":\"assistant: the refund for the blue teapot is on its way\",\"outputTokens\":55,\"rootSpanId\":\"3fd020ce56d65259\",\"sessionId\":\"session-2\",\"spanCount\":3,\"startedAt\":1796889451000,\"startedAtIso\":\"2026-12-10T07:57:31.000Z\",\"traceId\":\"23f684047cd28062a8526c3ed652396b\",\"userId\":\"user-2\"}]}"
   },
   {
     "method": "POST",
@@ -100,6 +116,6 @@
       }
     },
     "status": 200,
-    "answer": "{\"count\":24,\"scanned\":24,\"complete\":true,\"failed\":5,\"ended\":24,\"durationP50Ms\":3650,\"durationP95Ms\":6010,\"inputTokens\":6138,\"outputTokens\":2274,\"costNanos\":52524000,\"bucketMs\":10800000,\"from\":1796887000000,\"to\":1796898000000,\"buckets\":[{\"at\":1796882400000,\"count\":14,\"failed\":3},{\"at\":1796893200000,\"count\":10,\"failed\":2}]}"
+    "answer": "{\"count\":24,\"scanned\":24,\"complete\":true,\"failed\":8,\"ended\":24,\"durationP50Ms\":3650,\"durationP95Ms\":6010,\"inputTokens\":6138,\"outputTokens\":2274,\"costNanos\":52524000,\"bucketMs\":10800000,\"from\":1796887000000,\"to\":1796898000000,\"buckets\":[{\"at\":1796882400000,\"count\":14,\"failed\":4},{\"at\":1796893200000,\"count\":10,\"failed\":4}]}"
   }
 ]

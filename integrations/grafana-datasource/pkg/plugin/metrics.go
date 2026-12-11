@@ -186,7 +186,15 @@ func (d *Datasource) runMetrics(ctx context.Context, c *Client, q Query, tr Time
 	if q.EditorMode == ModeCode {
 		return d.runMetricsCode(ctx, c, q, tr, bucket)
 	}
-	body, def, label, err := metricsBody(q, tr, bucket, alert)
+	table := false
+	switch q.Format {
+	case "", "timeseries":
+	case "table":
+		table = !alert
+	default:
+		return nil, fmt.Errorf("unknown format %q: use timeseries or table", q.Format)
+	}
+	body, def, label, err := metricsBody(q, tr, bucket, alert || table)
 	if err != nil {
 		return nil, err
 	}
@@ -200,6 +208,9 @@ func (d *Datasource) runMetrics(ctx context.Context, c *Client, q Query, tr Time
 		name = fmt.Sprintf("p%s %s", strconv.FormatFloat(p, 'f', -1, 64), def.label)
 	}
 	split := label != ""
+	if table {
+		return data.Frames{metricTable(agg.Rows, split, label, name, def)}, nil
+	}
 	if alert {
 		// One group per row (the value of the split in key): one point each, at the start of the range.
 		at := json.Number(strconv.FormatInt(tr.From, 10))
@@ -212,6 +223,32 @@ func (d *Datasource) runMetrics(ctx context.Context, c *Client, q Query, tr Time
 		return framesAt(agg.Rows, []time.Time{time.UnixMilli(tr.From).UTC()}, split, label, name, def.unit, def.zero, def.value), nil
 	}
 	return seriesFrames(agg.Rows, tr, bucket, split, label, name, def.unit, def.zero, def.value), nil
+}
+
+// metricTable: the rows of a metric over the whole range as a table, in the order of the API (with a split: the
+// largest first): the value of the split, the spans of the row and the metric.
+func metricTable(rows []GroupRow, split bool, label, name string, def metricDef) *data.Frame {
+	keys := make([]string, len(rows))
+	counts := make([]*float64, len(rows))
+	vals := make([]*float64, len(rows))
+	for i, r := range rows {
+		if t, ok := keyText(r.Key); ok {
+			keys[i] = t
+		} else {
+			keys[i] = "(none)"
+		}
+		counts[i] = fptr(float64(r.Count))
+		vals[i] = def.value(r)
+	}
+	f := data.NewFrame("metric")
+	if split {
+		f.Fields = append(f.Fields, data.NewField(label, nil, keys))
+	}
+	f.Fields = append(f.Fields,
+		data.NewField("spans", nil, counts).SetConfig(&data.FieldConfig{DisplayNameFromDS: "Spans", Unit: "short"}),
+		data.NewField(name, nil, vals).SetConfig(&data.FieldConfig{DisplayNameFromDS: name, Unit: def.unit}))
+	f.SetMeta(&data.FrameMeta{PreferredVisualization: data.VisTypeTable})
+	return f
 }
 
 // seriesFrames: rows by bucket (and value) -> one wide frame per series, every bucket of the range.

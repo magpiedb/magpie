@@ -30,7 +30,9 @@
       }
     ],
     "screenshots": [
-      { "name": "Agent traces dashboard", "path": "img/screenshots/dashboard.png" },
+      { "name": "Dashboard Magpie — Overview", "path": "img/screenshots/dashboard-overview.png" },
+      { "name": "Dashboard Magpie — Cost", "path": "img/screenshots/dashboard-cost.png" },
+      { "name": "Dashboard Magpie — On-call", "path": "img/screenshots/dashboard-oncall.png" },
       { "name": "Trace view with the tags of a model call", "path": "img/screenshots/trace-view.png" },
       { "name": "Failed spans in Explore", "path": "img/screenshots/explore-search.png" }
     ],
@@ -38,11 +40,9 @@
     "updated": "%TODAY%"
   },
   "includes": [
-    {
-      "type": "dashboard",
-      "name": "Agent traces",
-      "path": "dashboards/agent-traces.json"
-    }
+    { "type": "dashboard", "name": "Magpie — Overview", "path": "dashboards/magpie-overview.json" },
+    { "type": "dashboard", "name": "Magpie — Cost", "path": "dashboards/magpie-cost.json" },
+    { "type": "dashboard", "name": "Magpie — On-call", "path": "dashboards/magpie-oncall.json" }
   ],
   "dependencies": {
     "grafanaDependency": ">=12.3.0",

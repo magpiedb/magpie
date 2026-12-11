@@ -2,14 +2,14 @@
 //  
 //  Frame[0] 
 //  Name: stats
-//  Dimensions: 8 Fields by 1 Rows
-//  +------------------+------------------+---------------------+-------------------+-------------------+-------------------+--------------------+------------------+
-//  | Name: traces     | Name: failed     | Name: errorRate     | Name: durationP50 | Name: durationP95 | Name: inputTokens | Name: outputTokens | Name: cost       |
-//  | Labels:          | Labels:          | Labels:             | Labels:           | Labels:           | Labels:           | Labels:            | Labels:          |
-//  | Type: []*float64 | Type: []*float64 | Type: []*float64    | Type: []*float64  | Type: []*float64  | Type: []*float64  | Type: []*float64   | Type: []*float64 |
-//  +------------------+------------------+---------------------+-------------------+-------------------+-------------------+--------------------+------------------+
-//  | 12               | 2                | 0.16666666666666666 | 3740              | 6100              | 2448              | 912                | 0.021024         |
-//  +------------------+------------------+---------------------+-------------------+-------------------+-------------------+--------------------+------------------+
+//  Dimensions: 12 Fields by 1 Rows
+//  +------------------+------------------+--------------------+-------------------+-------------------+-------------------+--------------------+------------------+-------------------+--------------------+-----------------------+-----------------------+
+//  | Name: traces     | Name: failed     | Name: errorRate    | Name: durationP50 | Name: durationP95 | Name: inputTokens | Name: outputTokens | Name: cost       | Name: totalTokens | Name: costPerTrace | Name: costPer1kTokens | Name: tracesPerMinute |
+//  | Labels:          | Labels:          | Labels:            | Labels:           | Labels:           | Labels:           | Labels:            | Labels:          | Labels:           | Labels:            | Labels:               | Labels:               |
+//  | Type: []*float64 | Type: []*float64 | Type: []*float64   | Type: []*float64  | Type: []*float64  | Type: []*float64  | Type: []*float64   | Type: []*float64 | Type: []*float64  | Type: []*float64   | Type: []*float64      | Type: []*float64      |
+//  +------------------+------------------+--------------------+-------------------+-------------------+-------------------+--------------------+------------------+-------------------+--------------------+-----------------------+-----------------------+
+//  | 12               | 4                | 0.3333333333333333 | 3740              | 6100              | 2448              | 912                | 0.021024         | 3360              | 0.001752           | 0.006257142857142858  | 0.06545454545454545   |
+//  +------------------+------------------+--------------------+-------------------+-------------------+-------------------+--------------------+------------------+-------------------+--------------------+-----------------------+-----------------------+
 //  
 //  
 //  
@@ -21,23 +21,23 @@
 //      ]
 //  }
 //  Name: traces over time
-//  Dimensions: 3 Fields by 37 Rows
-//  +-------------------------------+-----------------+-----------------+
-//  | Name: time                    | Name: traces    | Name: failed    |
-//  | Labels:                       | Labels:         | Labels:         |
-//  | Type: []time.Time             | Type: []float64 | Type: []float64 |
-//  +-------------------------------+-----------------+-----------------+
-//  | 2026-12-10 07:15:00 +0000 UTC | 0               | 0               |
-//  | 2026-12-10 07:20:00 +0000 UTC | 0               | 0               |
-//  | 2026-12-10 07:25:00 +0000 UTC | 1               | 0               |
-//  | 2026-12-10 07:30:00 +0000 UTC | 0               | 0               |
-//  | 2026-12-10 07:35:00 +0000 UTC | 0               | 0               |
-//  | 2026-12-10 07:40:00 +0000 UTC | 1               | 0               |
-//  | 2026-12-10 07:45:00 +0000 UTC | 0               | 0               |
-//  | 2026-12-10 07:50:00 +0000 UTC | 0               | 0               |
-//  | 2026-12-10 07:55:00 +0000 UTC | 1               | 1               |
-//  | ...                           | ...             | ...             |
-//  +-------------------------------+-----------------+-----------------+
+//  Dimensions: 4 Fields by 37 Rows
+//  +-------------------------------+-----------------+-----------------+------------------+
+//  | Name: time                    | Name: traces    | Name: failed    | Name: errorRate  |
+//  | Labels:                       | Labels:         | Labels:         | Labels:          |
+//  | Type: []time.Time             | Type: []float64 | Type: []float64 | Type: []*float64 |
+//  +-------------------------------+-----------------+-----------------+------------------+
+//  | 2026-12-10 07:15:00 +0000 UTC | 0               | 0               | null             |
+//  | 2026-12-10 07:20:00 +0000 UTC | 0               | 0               | null             |
+//  | 2026-12-10 07:25:00 +0000 UTC | 1               | 0               | 0                |
+//  | 2026-12-10 07:30:00 +0000 UTC | 0               | 0               | null             |
+//  | 2026-12-10 07:35:00 +0000 UTC | 0               | 0               | null             |
+//  | 2026-12-10 07:40:00 +0000 UTC | 1               | 0               | 0                |
+//  | 2026-12-10 07:45:00 +0000 UTC | 0               | 0               | null             |
+//  | 2026-12-10 07:50:00 +0000 UTC | 0               | 0               | null             |
+//  | 2026-12-10 07:55:00 +0000 UTC | 1               | 1               | 1                |
+//  | ...                           | ...             | ...             | ...              |
+//  +-------------------------------+-----------------+-----------------+------------------+
 //  
 //  
 //  🌟 This was machine generated.  Do not edit. 🌟
@@ -143,6 +143,54 @@
               "displayNameFromDS": "Cost",
               "unit": "currencyUSD"
             }
+          },
+          {
+            "name": "totalTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Tokens",
+              "unit": "short"
+            }
+          },
+          {
+            "name": "costPerTrace",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Cost per trace",
+              "unit": "currencyUSD"
+            }
+          },
+          {
+            "name": "costPer1kTokens",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Cost per 1k tokens",
+              "unit": "currencyUSD"
+            }
+          },
+          {
+            "name": "tracesPerMinute",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Traces per minute",
+              "unit": "short"
+            }
           }
         ]
       },
@@ -152,10 +200,10 @@
             12
           ],
           [
-            2
+            4
           ],
           [
-            0.16666666666666666
+            0.3333333333333333
           ],
           [
             3740
@@ -171,6 +219,18 @@
           ],
           [
             0.021024
+          ],
+          [
+            3360
+          ],
+          [
+            0.001752
+          ],
+          [
+            0.006257142857142858
+          ],
+          [
+            0.06545454545454545
           ]
         ]
       }
@@ -213,6 +273,18 @@
             "config": {
               "displayNameFromDS": "Failed traces per bar",
               "unit": "short"
+            }
+          },
+          {
+            "name": "errorRate",
+            "type": "number",
+            "typeInfo": {
+              "frame": "float64",
+              "nullable": true
+            },
+            "config": {
+              "displayNameFromDS": "Error rate per bar",
+              "unit": "percentunit"
             }
           }
         ]
@@ -309,7 +381,7 @@
             1,
             0,
             0,
-            0,
+            1,
             0,
             0,
             0,
@@ -333,8 +405,47 @@
             0,
             0,
             0,
-            0,
+            1,
             0
+          ],
+          [
+            null,
+            null,
+            0,
+            null,
+            null,
+            0,
+            null,
+            null,
+            1,
+            null,
+            null,
+            1,
+            null,
+            null,
+            0,
+            null,
+            null,
+            0,
+            null,
+            null,
+            0,
+            null,
+            null,
+            1,
+            null,
+            null,
+            0,
+            null,
+            null,
+            0,
+            null,
+            null,
+            0,
+            null,
+            null,
+            1,
+            null
           ]
         ]
       }
