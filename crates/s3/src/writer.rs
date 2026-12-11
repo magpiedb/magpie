@@ -432,7 +432,7 @@ impl std::error::Error for NotInBucket {}
 
 /// The commit points of the store and the newest one that is in the bucket: what `wait_uploaded` waits on.
 ///
-/// A record number cannot say this (H5-D-NEW-1): a merge or a purge makes a new point with the record number of
+/// A record number cannot say this (D458): a merge or a purge makes a new point with the record number of
 /// the point before it, and the uploader skips points (only the newest one waits). So each point the store hands
 /// over gets the next number here, and a manifest counts for the point it was made from.
 #[derive(Debug, Default)]
@@ -975,7 +975,7 @@ impl Up {
                 return Ok((if plant("own-id-is-enough") { m } else { stored }, point));
             }
             // An earlier manifest of this writer whose answer was lost. It is what the bucket holds: note it,
-            // then this one under the next number. It counts for ITS point, never for `point` (H5-D-NEW-2).
+            // then this one under the next number. It counts for ITS point, never for `point` (D459).
             let renewal = self.last.as_ref().is_some_and(|last| last.same_publication(&stored));
             (if renewal { &self.status.renewals } else { &self.status.uploads }).fetch_add(1, Relaxed);
             let its_point = match &self.unsure {
