@@ -31,6 +31,36 @@ use crate::wal::Bytes;
 /// A record that `keep` got can still be lost with the machine when no caller was answered yet, and a record whose
 /// call got an error can still be in the local log: at the next open the store applies its own log, as always. The
 /// sink is a second home for the accepted writes, not the judge of them.
+///
+/// A sink that keeps each call as a file of the write log in a folder on a second disk (the example of
+/// `docs/guide/log-sink.md`):
+///
+/// ```no_run
+/// use std::{fs, io::Write, path::PathBuf, sync::Arc};
+/// use magpiedb::{Durability, LogRecords, LogSink, Options, Store};
+///
+/// struct SecondDisk(PathBuf);
+///
+/// impl LogSink for SecondDisk {
+///     fn start(&self, _next_seq: u64) -> std::io::Result<()> {
+///         fs::create_dir_all(&self.0)
+///     }
+///     fn keep(&self, first: u64, _last: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
+///         let (tmp, name) = (self.0.join(format!("{first:020}.tmp")), self.0.join(format!("{first:020}.log")));
+///         let mut f = fs::File::create(&tmp)?;
+///         for block in records.blocks() {
+///             f.write_all(block)?; // at most 1 MiB each: never one buffer per record
+///         }
+///         f.sync_all()?;
+///         fs::rename(&tmp, &name)?;
+///         fs::File::open(&self.0)?.sync_all() // the new name too
+///     }
+/// }
+///
+/// let sink: Arc<dyn LogSink> = Arc::new(SecondDisk("/mnt/second-disk/log-copy".into()));
+/// let _store = Store::open("./store", Options { durability: Durability::Disk, log_sink: Some(sink), ..Default::default() })?;
+/// # Ok::<(), magpiedb::Error>(())
+/// ```
 pub trait LogSink: Send + Sync {
     /// Called once by `Store::open`, after the replay of the write log and before any record: `next_seq` is the
     /// number of the first record that `keep` will get. An `Err` fails the open. A sink that holds a copy already

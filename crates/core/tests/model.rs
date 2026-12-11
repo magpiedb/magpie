@@ -3839,6 +3839,107 @@ impl Drop for TempDir {
     }
 }
 
+/// The log sink of the stores of a case with a write log (`Options::log_sink`, ANU-122): it writes each `keep` call
+/// as a log file `<first record as 20 digits>.log` into a second folder (a temporary file, then a rename), and checks
+/// what it gets: the first record of each call follows the last one, each record has the number of its place and its
+/// header says it, and each start of a reopen gives the number after the last record (a store of this test never
+/// stops without giving the sink what it has).
+struct CopySink {
+    dir: TempDir,
+    /// The number of the next record. 0: not started yet.
+    next: std::sync::Mutex<u64>,
+    wrong: std::sync::Mutex<Option<String>>,
+}
+
+impl CopySink {
+    fn new(tag: &str) -> std::sync::Arc<CopySink> {
+        let dir = TempDir::new(tag);
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::sync::Arc::new(CopySink { dir, next: std::sync::Mutex::new(0), wrong: std::sync::Mutex::new(None) })
+    }
+
+    fn check(&self, ctx: &str) {
+        if let Some(w) = self.wrong.lock().unwrap().clone() {
+            panic!("{ctx}: THE LOG SINK GOT A WRONG CALL: {w}");
+        }
+    }
+
+    /// Every record of the sink's files: number -> bytes.
+    fn records(&self) -> BTreeMap<u64, Vec<u8>> {
+        sink_records_of(&self.dir.0).into_iter().collect()
+    }
+
+    /// The sink's files, written into the `wal/` of a store folder in place of what it has there.
+    fn put_log(&self, store: &Path) {
+        for e in std::fs::read_dir(store.join("wal")).unwrap().flatten() {
+            std::fs::remove_file(e.path()).unwrap();
+        }
+        for e in std::fs::read_dir(&self.dir.0).unwrap().flatten() {
+            if e.path().extension().is_some_and(|x| x == "log") {
+                std::fs::copy(e.path(), store.join("wal").join(e.file_name())).unwrap();
+            }
+        }
+    }
+}
+
+impl LogSink for CopySink {
+    fn start(&self, next_seq: u64) -> std::io::Result<()> {
+        let mut next = self.next.lock().unwrap();
+        if *next != 0 && *next != next_seq {
+            self.wrong.lock().unwrap().get_or_insert(format!("start({next_seq}) after the records before {}", *next));
+        }
+        *next = next_seq;
+        Ok(())
+    }
+
+    fn keep(&self, first: u64, last: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
+        let mut next = self.next.lock().unwrap();
+        let mut all = Vec::new();
+        let mut wrong = (first != *next || last + 1 - first != records.len() as u64).then(|| format!("keep({first}, {last}) of {} records, the next record is {}", records.len(), *next));
+        for (i, r) in records.iter().enumerate() {
+            let at = all.len();
+            r.blocks().for_each(|b| all.extend_from_slice(b));
+            let header = u64::from_le_bytes(all[at + 8..at + 16].try_into().unwrap());
+            if (r.seq() != first + i as u64 || header != r.seq() || all.len() - at != r.len()) && wrong.is_none() {
+                wrong = Some(format!("record {i} of keep({first}, {last}): seq {}, header {header}", r.seq()));
+            }
+        }
+        if let Some(w) = wrong {
+            self.wrong.lock().unwrap().get_or_insert(w);
+        }
+        let tmp = self.dir.0.join(format!("{first:020}.tmp"));
+        std::fs::write(&tmp, &all)?;
+        std::fs::rename(&tmp, self.dir.0.join(format!("{first:020}.log")))?;
+        *next = last + 1;
+        SINK_COUNTS[1].fetch_add(records.len(), Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+/// The records of the log files of a folder (`<n>.log`, in name order): (number, bytes), whole records only.
+fn sink_records_of(dir: &Path) -> Vec<(u64, Vec<u8>)> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "log")).collect();
+    files.sort();
+    let mut out = Vec::new();
+    for f in files {
+        let bytes = std::fs::read(&f).unwrap();
+        let mut at = 0;
+        while at + 16 <= bytes.len() {
+            let end = at + 16 + u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+            if end > bytes.len() {
+                break;
+            }
+            out.push((u64::from_le_bytes(bytes[at + 8..at + 16].try_into().unwrap()), bytes[at..end].to_vec()));
+            at = end;
+        }
+    }
+    out
+}
+
+/// The log sink in the model runs: crash checks that opened the crash copy with the log of the sink, records given
+/// to the sinks, records of a crash copy's log compared byte for byte with the sink's.
+static SINK_COUNTS: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+
 fn opts_for(seed: u64) -> Options {
     let threads = if seed % 4 == 1 { 4 } else { 1 };
     Options {
@@ -3968,12 +4069,31 @@ fn verify_prefix(ctx: &str, st: &Store, states: &[State], tids: &[String]) -> us
 /// Crash checks at a quiet point of `run_case`: `hist[0]` is the last commit, `hist[i]` that plus the first i
 /// accepted writes since. The writer may still be indexing, but nothing commits (no timer) or the copy is retried
 /// until no commit ran during it.
-fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut Gen) {
+fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut Gen, sink: Option<&CopySink>) {
     let tids = g.tids.clone();
     let all = hist.last().unwrap();
     let manual = Options { commit_interval: None, ..opts.clone() };
     let copy = TempDir::new("crash");
     crash_copy(src, &copy.0);
+    // The log sink (ANU-122). Every record of the log files of the crash copy is the sink's, byte for byte (at this
+    // quiet point every write call returned, so the sink has every record). And the crash copy with the sink's files
+    // as its log, opened with the strict log, holds every accepted write: the copy of the log replaces the log of
+    // the machine that was lost.
+    if let Some(sink) = sink {
+        sink.check(ctx);
+        let kept = sink.records();
+        for (seq, bytes) in sink_records_of(&copy.0.join("wal")) {
+            assert_eq!(kept.get(&seq), Some(&bytes), "{ctx}: record {seq} of the log file is not the bytes that the log sink got");
+            SINK_COUNTS[2].fetch_add(1, Ordering::Relaxed);
+        }
+        let from_sink = TempDir::new("from-sink");
+        copy_dir(&copy.0, &from_sink.0);
+        sink.put_log(&from_sink.0);
+        let c = Store::open(&from_sink.0, Options { strict_log: true, ..manual.clone() }).unwrap_or_else(|e| panic!("{ctx}: the crash copy with the log of the sink does not open: {e}"));
+        verify(&format!("{ctx} crash copy with the log of the sink (every accepted write)"), &c, all, &tids, &[]);
+        c.close().unwrap();
+        SINK_COUNTS[0].fetch_add(1, Ordering::Relaxed);
+    }
     let torn = TempDir::new("torn");
     copy_dir(&copy.0, &torn.0);
     {
@@ -4166,7 +4286,11 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     let mut g = Gen::new(seed, cfg, n_traces);
     let mut m = Model::default();
     (m.cur.priced, m.vis.priced) = (opts.prices.is_some(), opts.prices.is_some());
-    let mut st = Store::open(&dir.0, opts.clone()).unwrap();
+    // The store of the case (and no other store of it) gives a copy of its log to a sink, when it has a log
+    // (ANU-122): every write waits for it, and the crash checks open a crash copy with the sink's files as its log.
+    let sink = (opts.durability != Durability::None).then(|| CopySink::new(&format!("{seed}-sink")));
+    let sinked = |o: Options| Options { log_sink: sink.clone().map(|s| s as std::sync::Arc<dyn LogSink>), ..o };
+    let mut st = Store::open(&dir.0, sinked(opts.clone())).unwrap();
     // A reopen comes with other doc store settings: they hold for new files only, and no answer may change.
     let reopen = Options {
         compression: if seed % 5 == 0 { Compression::Zstd(9) } else { Compression::Lz4 },
@@ -4226,7 +4350,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 // One reopen in four of a cut case writes whole texts from here on: the store then holds texts of both
                 // kinds.
                 let pieces = if cfg.cut { g.r.chance(75) } else { reopen.pieces };
-                st = Store::open(&dir.0, Options { pieces, ..reopen.clone() }).unwrap();
+                st = Store::open(&dir.0, sinked(Options { pieces, ..reopen.clone() })).unwrap();
                 if let Some(old) = control.take() {
                     old.close().unwrap();
                     control = Some(open_control(&reopen));
@@ -4240,7 +4364,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             // (Two times as often in a case of `model_rebuild`: each is a replay with rebuilds.)
             n if n == 1 || (cfg.rebuild && n == 2) => {
                 JSON_MADE[2].fetch_add(cfg.json as usize, Ordering::Relaxed);
-                crash_checks(&ctx(c, "crash"), &dir.0, &opts, &hist, &mut g)
+                crash_checks(&ctx(c, "crash"), &dir.0, &opts, &hist, &mut g, sink.as_deref())
             }
             _ => {}
         }
@@ -4267,7 +4391,7 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 log!("REOPEN");
                 st.close().unwrap();
                 let pieces = if cfg.cut { g.r.chance(75) } else { reopen.pieces };
-                st = Store::open(&dir.0, Options { pieces, ..reopen.clone() }).unwrap();
+                st = Store::open(&dir.0, sinked(Options { pieces, ..reopen.clone() })).unwrap();
                 if let Some(old) = control.take() {
                     old.close().unwrap();
                     control = Some(open_control(&reopen));
@@ -4320,6 +4444,9 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
         }
     }
     st.close().unwrap();
+    if let Some(sink) = &sink {
+        sink.check(&ctx(commits, "the log sink at the end"));
+    }
     if let Some(control) = control {
         control.close().unwrap();
     }
@@ -4987,8 +5114,15 @@ fn model_small() {
         assert!(priced >= 40 && priced_big >= 5, "the generator makes too few spans that get a computed cost: {priced} ({priced_big} big)");
         assert!(errs_hit >= 25, "the generator makes too few error_text queries that match: {errs_hit} of {errs}");
     }
+    let sunk = SINK_COUNTS.each_ref().map(|n| n.load(Ordering::Relaxed));
+    eprintln!("the log sink (ANU-122): {} crash copies opened with the log of the sink, {} records given to sinks, {} records of a crash copy compared with the sink's bytes", sunk[0], sunk[1], sunk[2]);
+    assert!(std::env::var_os("MODEL_SEED").is_some() || (sunk[0] >= SINK_FLOOR && sunk[2] >= SINK_FLOOR), "too few crash checks with the log sink: {sunk:?}");
     eprintln!("model_small done; contains and prefix queries made by the model runs of this process so far: {}", inside_made());
 }
+
+/// The least crash checks with the log sink (and records of a crash copy compared with the sink's bytes) that
+/// `model_small` must make. This test alone (2026-12-11): see the line it prints.
+const SINK_FLOOR: usize = 5;
 
 #[test]
 fn model_long() {
