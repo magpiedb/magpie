@@ -94,8 +94,11 @@ pub struct Limits {
     pub start_bytes: usize,
     /// The load commits by itself at this much text ..
     pub commit_text: usize,
-    /// .. or when the facts of the spans that no commit holds take this much.
+    /// .. or when the facts of the spans that no commit holds take this much ..
     pub commit_facts: usize,
+    /// .. or, in a store with a write log, when the two together take this much: the open after a hard stop has every
+    /// span of the log in memory at once, and a small span is there three times its text.
+    pub commit_log: usize,
     /// A write of a load is in a commit after this time at the latest (ms), and after `commit_interval` when no other
     /// write follows it. (A commit every half second would cut every group short.)
     pub max_wait_ms: u64,
@@ -138,6 +141,7 @@ pub(crate) fn limits(opts: &crate::Options, cores: usize, waiting: usize) -> Opt
         start_bytes: START_BYTES,
         commit_text: COMMIT_TEXT.min(free / 3 * 2),
         commit_facts: facts,
+        commit_log: memory / 8 * 3,
         max_wait_ms: MAX_WAIT_MS,
         slow_ms: 0,
         fail_group: 0,
@@ -652,6 +656,7 @@ mod tests {
                 assert!(groups + l.commit_facts + (256 << 20) + BASE <= memory, "{memory} {cores} {l:?}");
                 // The open after a hard stop: every record of the log in memory.
                 assert!(l.commit_text / 2 * 3 + l.commit_facts + BASE <= memory, "{memory} {cores} {l:?}");
+                assert!(l.commit_log * 2 < memory, "{memory} {cores} {l:?}");
             }
         }
         assert_eq!(of(0, 64), None, "0 turns the groups off");

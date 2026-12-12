@@ -305,7 +305,7 @@ fn a_bulk_load_gives_the_same_store() {
     let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
     let mut made = Vec::new();
     for groups in [false, true] {
-        BULK.set(groups.then_some(BulkLimits { workers: 4, text_bytes: 24 << 10, held_bytes: 1 << 20, heap_bytes: 16 << 20, start_bytes: 4 << 10, commit_text: 200 << 10, commit_facts: 1 << 30, max_wait_ms: 10_000, slow_ms: 2, fail_group: 0 }));
+        BULK.set(groups.then_some(BulkLimits { workers: 4, text_bytes: 24 << 10, held_bytes: 1 << 20, heap_bytes: 16 << 20, start_bytes: 4 << 10, commit_text: 200 << 10, commit_facts: 1 << 30, commit_log: 1 << 30, max_wait_ms: 10_000, slow_ms: 2, fail_group: 0 }));
         let opts = Options { durability: Durability::None, commit_interval: None, load_memory_bytes: Some(0), ..Options::default() };
         let store = Store::open(work.join(format!("{groups}")), opts).unwrap();
         BULK.set(None);

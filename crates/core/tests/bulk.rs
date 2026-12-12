@@ -34,7 +34,7 @@ const MB: usize = 1 << 20;
 
 /// Groups of `text` bytes from the first span on, and nothing else that ends a group or commits.
 fn groups_of(text: usize) -> BulkLimits {
-    BulkLimits { workers: 3, text_bytes: text, held_bytes: 1 << 30, heap_bytes: 256 * MB, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, max_wait_ms: 10_000, slow_ms: 0, fail_group: 0 }
+    BulkLimits { workers: 3, text_bytes: text, held_bytes: 1 << 30, heap_bytes: 256 * MB, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 0, fail_group: 0 }
 }
 
 fn manual() -> Options {

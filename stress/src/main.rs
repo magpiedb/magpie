@@ -685,6 +685,7 @@ fn groups(seed: u64) -> testing::BulkLimits {
         start_bytes: [0, 0, 20_000][r.range(0, 3) as usize],
         commit_text: [100_000, 1 << 40][r.range(0, 2) as usize],
         commit_facts: 1 << 40,
+        commit_log: 1 << 40,
         max_wait_ms: [100, 400, 2_000][r.range(0, 3) as usize],
         slow_ms: r.range(0, 3) * 5,
         fail_group: 0,

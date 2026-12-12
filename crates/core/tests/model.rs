@@ -4448,6 +4448,7 @@ fn groups(seed: u64, cfg: Cfg, opts: &Options) -> Option<testing::BulkLimits> {
         start_bytes: [0, 0, 2_000][pick(6, 3) as usize],
         commit_text: if small_queue && pick(7, 2) == 0 { 3_000 } else { 1 << 40 },
         commit_facts: 1 << 40,
+        commit_log: 1 << 40,
         max_wait_ms: 100,
         slow_ms: pick(2, 3),
         fail_group: 0,

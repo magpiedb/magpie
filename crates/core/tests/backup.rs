@@ -379,6 +379,7 @@ fn the_span_segments_of_a_commit_are_written_before_its_first_half() -> Result<(
         start_bytes: 0,
         commit_text: usize::MAX,
         commit_facts: usize::MAX,
+        commit_log: usize::MAX,
         max_wait_ms: 60_000,
         slow_ms: 50,
         fail_group: 0,

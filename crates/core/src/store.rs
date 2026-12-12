@@ -3758,8 +3758,10 @@ impl Writer {
     fn full(&self) -> bool {
         let Some(l) = self.bulk.limits.filter(|_| self.bulk.on()) else { return self.uncommitted_bytes >= self.opts.max_queued_bytes };
         let (text, facts) = (self.uncommitted_text, self.uncommitted_bytes - self.uncommitted_text);
-        // A load: after `commit_text`, where no group is cut short, if such a place comes soon.
-        (text >= l.commit_text && (self.bulk.between_groups() || text >= l.commit_text + l.text_bytes))
+        // A load: where no group is cut short, if such a place comes soon.
+        let reached = |bytes: usize, limit: usize| bytes >= limit && (self.bulk.between_groups() || bytes >= limit.saturating_add(l.text_bytes));
+        reached(text, l.commit_text)
+            || (self.opts.durability != Durability::None && reached(self.uncommitted_bytes, l.commit_log))
             || facts >= l.commit_facts
             // As many bytes as with no load when the volume gets full: the room that a write must leave for the
             // commits (space.rs) is for what waits, and a load lets more wait.
