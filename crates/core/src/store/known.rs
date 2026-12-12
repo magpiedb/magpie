@@ -9,6 +9,7 @@
 use std::hash::{BuildHasher, RandomState};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{mpsc, Arc};
+use std::thread::JoinHandle;
 
 use tantivy::{schema::Field, Searcher};
 
@@ -40,11 +41,16 @@ pub(super) struct Build {
     /// The ids of the summaries written since that moment, with the hash of the build.
     since: Bloom,
     stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
 }
 
+/// Waits for the thread (at most 4,096 ids): it holds the files of its snapshot, and a closed store holds none.
 impl Drop for Build {
     fn drop(&mut self) {
         self.stop.store(true, Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join(); // a panic of it: no filter, as any other error
+        }
     }
 }
 
@@ -89,14 +95,16 @@ impl Known {
                     return Ok(());
                 }
                 let (tx, done) = mpsc::channel();
-                let b = Build { done, since: Bloom { hash: bloom.hash.clone(), ..Bloom::default() }, stop: Arc::default() };
+                let since = Bloom { hash: bloom.hash.clone(), ..Bloom::default() };
+                let mut b = Build { done, since, stop: Arc::default(), thread: None };
                 let (s, stop) = (s.clone(), b.stop.clone());
                 // No thread (the limit of the process): as before, and asked again when the probes cost as much again.
                 // An error of a file: exact probes, which read the same files and say it.
                 let run = move || drop(tx.send(build(&s, field, bloom, MAX_BLOCKS, &stop).unwrap_or(None)));
                 *self = match std::thread::Builder::new().name("magpie-trace-ids".into()).spawn(run) {
-                    Ok(_) => {
+                    Ok(t) => {
                         super::testing::TRACE_ID_SCANS[2].fetch_add(1, Relaxed);
+                        b.thread = Some(t);
                         Self::Building(b)
                     }
                     Err(_) => Self::Cold(0),
@@ -135,6 +143,13 @@ impl Known {
         }
     }
 
+    /// Before a purge takes the old files: no thread of this store reads them any more.
+    pub(super) fn let_go(&mut self) {
+        if let Self::Building(_) = self {
+            *self = Self::Cold(0);
+        }
+    }
+
     /// Reclaim space after churn. Count physical documents (including tombstones):
     /// a rebuild can see that many terms. Never rebuild just because segments moved.
     pub(super) fn committed(&mut self, s: &Searcher) {
@@ -151,7 +166,7 @@ impl Known {
 // low bits choose one bit in each word. One block per 16 ids. Grow by appending
 // a layer, never copy or rehash the old ones. Limit each new allocation to 32 MiB.
 type Block = [u32; 8];
-const MAX_BLOCKS: usize = 1 << 24; // 512 MiB
+const MAX_BLOCKS: usize = 1 << 24; // 512 MiB for one filter; while a thread builds there are two
 const PER_BLOCK: usize = 16;
 
 #[derive(Default)]
@@ -262,6 +277,48 @@ mod tests {
         assert!(build(&s, id, Bloom::default(), 300, &go)?.is_none(), "4,800 places for 6,000 ids");
         assert!(build(&s, id, Bloom::default(), MAX_BLOCKS, &AtomicBool::new(true))?.is_none(), "stopped");
         Ok(())
+    }
+
+    /// A build that ended with no filter (an error, a panic, no space): the ids written since it began are not all the
+    /// ids. Taken for the filter, they would say "new" of every older id.
+    #[test]
+    fn a_build_that_failed_leaves_no_filter() -> crate::Result<()> {
+        let mut schema = tantivy::schema::Schema::builder();
+        let id = schema.add_text_field("id", tantivy::schema::STRING);
+        let s = tantivy::Index::create_in_ram(schema.build()).reader()?.searcher();
+        for said in [true, false] {
+            let (tx, done) = mpsc::channel();
+            let mut known = Known::Building(Build { done, since: Bloom::default(), stop: Arc::default(), thread: None });
+            known.remember("since");
+            known.prepare(&s, id, 1, 0)?;
+            assert!(matches!(known, Known::Building(_)) && known.possible("old"), "not done yet");
+            if said {
+                tx.send(None).unwrap();
+            }
+            drop(tx); // with no word: the thread panicked
+            known.prepare(&s, id, 1, 0)?;
+            assert!(matches!(known, Known::Exact) && known.possible("old") && known.possible("since"), "{said}");
+        }
+        Ok(())
+    }
+
+    /// A drop of the store, a purge: the thread is gone, and with it its hold of the files.
+    #[test]
+    fn a_dropped_build_waits_for_its_thread() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let gone = Arc::new(AtomicBool::new(false));
+        let (_tx, done) = mpsc::channel();
+        let (s, g) = (stop.clone(), gone.clone());
+        let thread = Some(std::thread::spawn(move || {
+            while !s.load(Relaxed) {
+                std::thread::yield_now();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            g.store(true, Relaxed);
+        }));
+        let mut known = Known::Building(Build { done, since: Bloom::default(), stop, thread });
+        known.let_go();
+        assert!(gone.load(Relaxed) && matches!(known, Known::Cold(0)));
     }
 
     /// The ids written during a build join the built filter: none of either side is lost, and an id added after that

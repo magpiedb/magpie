@@ -157,6 +157,39 @@ fn repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary_i
     Ok(())
 }
 
+/// The same orphan, when a merge took the dead summary out of the traces index too: the filter then says "new", and
+/// only the spans still know the number.
+#[test]
+fn repair_finds_an_orphan_whose_summary_is_in_no_dictionary() -> Result<()> {
+    let d = Folder::new(false);
+    let st = d.open(Durability::None)?;
+    st.write([span("a", "first", 1), span("z", "guard", 1)])?;
+    st.close()?;
+    let before = d.numbers()?;
+    let st = d.open(Durability::None)?;
+    st.delete_trace("a")?;
+    testing::fail_commits(&st, 1, 1); // summary gone, spans still live, no log
+    assert!(st.commit().is_err());
+    drop(st);
+    {
+        let index = internals::open_index(d.0.join("traces"))?;
+        let mut w = index.writer_with_num_threads::<tantivy::TantivyDocument>(1, 15_000_000)?;
+        w.merge(&index.searchable_segment_ids()?).wait()?;
+        w.wait_merging_threads()?;
+        let id = index.schema().get_field("tr_id")?;
+        for seg in index.reader()?.searcher().segment_readers() {
+            assert!(seg.inverted_index(id)?.terms().get(b"a")?.is_none(), "the dead summary is still in a dictionary");
+        }
+    }
+    let st = d.open(Durability::None)?;
+    st.write([span("a", "second", 2)])?;
+    st.commit()?;
+    assert_eq!((st.trace_count(), st.span_count()), (2, 3));
+    st.close()?;
+    assert_eq!(d.numbers()?, before);
+    Ok(())
+}
+
 #[test]
 fn replay_keeps_the_number_on_either_side_of_the_traces_commit() -> Result<()> {
     [false, true].into_iter().try_for_each(replay_keeps_the_number_on_either_side_of_the_traces_commit_in)

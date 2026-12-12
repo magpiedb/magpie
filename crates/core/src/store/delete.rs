@@ -557,6 +557,7 @@ impl Writer {
         self.reader.reload()?;
         self.treader.reload()?;
         *self.snap.lock().unwrap() = (self.reader.searcher(), self.treader.searcher());
+        self.known.let_go();
         self.dead_segments()
     }
 }
