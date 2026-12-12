@@ -366,27 +366,49 @@ fn a_backup_stopped_in_the_middle_leaves_the_store_and_no_copy_that_opens() {
 /// A backup killed (SIGKILL) at moments spread over its run, while the server takes writes. After each kill the
 /// folder of the copy is absent or empty, or holds the mark (and no open takes it), or is a whole store at one
 /// commit; never files that open as a store and are not one. At least one kill must come in the middle (the
-/// mark is there), or the test proves nothing. The live store keeps every accepted trace.
+/// mark is there), or the test proves nothing: every second kill waits for the mark first. The live store keeps every accepted trace.
 #[test]
 fn a_backup_killed_at_any_moment_leaves_no_copy_that_looks_whole() {
     let dir = tempfile::tempdir().unwrap();
     let live = dir.path().join("live");
     let a = Server::start(&["--dir", s(&live), "--durability", "os"]);
     // Some megabytes first, so that a copy takes some time; then small writes go on during the kills.
+    // 300 and no more: with a client that sent until 300 were COMMITTED the store had 498 MB on a busy machine, and the
+    // stop of the server at the end waited minutes for a merge of them.
     let big = Writer::start(a.http, vec![], 1, 64 << 10);
-    wait("300 big traces committed", || count(a.http, &[]) >= 300);
+    big.wait_for(300);
     let from = big.stop() + 1;
+    wait("300 big traces committed", || count(a.http, &[]) >= 300);
     let w = Writer::start(a.http, vec![], from, 500);
 
-    let t0 = Instant::now();
-    let out = run(dir.path(), "timed", &["backup", "--dir", s(&live), "--to", s(&dir.path().join("timed"))], &[]);
-    let took = t0.elapsed();
+    // Waits for the mark of the copy (the backup makes it before its first file), or for the end of the backup.
+    let until_marked = |child: &mut Child, copy: &Path| {
+        while !copy.join(MARK).exists() && child.try_wait().unwrap().is_none() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    // A whole run has two parts: what comes before the mark (the start, and the wait for a whole commit: seconds on a
+    // busy machine, and no two runs wait the same time), and the copy.
+    let (t0, timed) = (Instant::now(), dir.path().join("timed"));
+    let (mut child, o, e) = spawn(dir.path(), "timed", &["backup", "--dir", s(&live), "--to", s(&timed)], &[]);
+    until_marked(&mut child, &timed);
+    let before = t0.elapsed();
+    let out = finish(child, &o, &e, 900);
+    let copying = t0.elapsed() - before;
     assert!(out.ok(), "{out:?}");
     let mut kinds: BTreeMap<&str, u32> = BTreeMap::new();
     for i in 0..40u32 {
         let copy = dir.path().join(format!("kill-{i}"));
         let (mut child, o, e) = spawn(dir.path(), &format!("kill-{i}"), &["backup", "--dir", s(&live), "--to", s(&copy)], &[]);
-        std::thread::sleep(took * (i % 10 + 1) / 11);
+        // Every second kill is counted from the mark, spread over the copy; the others from the start, spread over the
+        // part before the copy. Counted from the start alone, 40 of 40 kills hit the wait and none the copy (ANU-136).
+        let at = i / 2 % 5;
+        if i % 2 == 1 {
+            until_marked(&mut child, &copy);
+            std::thread::sleep(copying * at / 5);
+        } else {
+            std::thread::sleep(before * (at + 1) / 5);
+        }
         let killed = child.try_wait().unwrap().is_none();
         if killed {
             child.kill().unwrap(); // SIGKILL, by the PID of the child this test started
@@ -420,13 +442,66 @@ fn a_backup_killed_at_any_moment_leaves_no_copy_that_looks_whole() {
             break;
         }
     }
-    assert!(kinds.get("marked").copied().unwrap_or(0) >= 1, "no kill came in the middle of a backup ({took:?} for a whole one): {kinds:?}");
+    assert!(kinds.get("marked").copied().unwrap_or(0) >= 1, "no kill came in the middle of a backup ({before:?} to the mark, then {copying:?}): {kinds:?}");
     let (status, _) = req(a.http, &[], "GET", "/healthz", "");
     assert_eq!(status, 200);
     let last = w.stop();
     a.stop();
     assert!(!live.join(MARK).exists());
     holds_traces_up_to(&live, last);
+}
+
+/// ANU-136. The server of a store is between the two commits of one commit for 12 s (a busy machine; here the store is
+/// open in this process, and its writer is held there). The command waits, says on stderr why, and copies that commit.
+/// Before, it gave up after 10 s: no backup. A folder whose writer was killed there (no process holds it) is refused at
+/// once, with the way out.
+#[test]
+fn a_backup_waits_for_a_busy_server_and_not_for_a_dead_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, dead) = (dir.path().join("live"), dir.path().join("dead"));
+    let hold = Arc::new(magpiedb::testing::Hold::default());
+    let st = Arc::new(magpiedb::Store::open(&live, magpiedb::Options { durability: magpiedb::Durability::Os, commit_interval: None, ..Default::default() }).unwrap());
+    let write = |n: u32| st.write(vec![magpiedb::Span::new(&id(n), "s1", "agent_run", 1_700_000_000_000 + i64::from(n))]).unwrap();
+    write(1);
+    st.commit().unwrap();
+    write(2);
+    magpiedb::testing::hold_between_commits(&st, hold.clone());
+    let commit = {
+        let st = st.clone();
+        std::thread::spawn(move || st.commit())
+    };
+    let t0 = Instant::now();
+    while !hold.waiting.load(SeqCst) {
+        // Not for ever: a writer that waits keeps its store, and this test, from ending.
+        assert!(t0.elapsed() < Duration::from_secs(120) && !commit.is_finished(), "the writer did not come to the hold");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // What a writer that was killed here leaves: the same files, and no process that has them.
+    copy_dir(&live, &dead);
+
+    let (child, o, e) = spawn(dir.path(), "busy", &["backup", "--dir", s(&live), "--to", s(&dir.path().join("copy"))], &[]);
+    let gone = run(dir.path(), "dead", &["backup", "--dir", s(&dead), "--to", s(&dir.path().join("dead-copy"))], &[]);
+    std::thread::sleep(Duration::from_secs(12));
+    let said = std::fs::read_to_string(&e).unwrap();
+    hold.release.store(true, SeqCst);
+    let out = finish(child, &o, &e, 900);
+    commit.join().unwrap().unwrap();
+    assert!(out.ok() && out.json()["spans"] == 2, "{out:?}");
+    assert!(said.contains("between the two commits") && said.contains("waits") && said.lines().count() == 1, "one line in 12 s: {said:?}");
+    assert!(gone.status.code() == Some(1) && gone.stderr.contains("no writer runs") && gone.stderr.contains("Open the store for writing once"), "{gone:?}");
+    assert!(!dir.path().join("dead-copy").exists());
+}
+
+/// Every file of a folder of the store into another folder (a file that is gone at its copy is passed over).
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let t = to.join(e.file_name());
+        match e.file_type().unwrap().is_dir() {
+            true => copy_dir(&e.path(), &t),
+            false => drop(std::fs::copy(e.path(), &t)),
+        }
+    }
 }
 
 /// A tenants folder (`--tenants-dir`, here with `--auth trusted-header`): every tenant into `<to>/<tenant>`, the

@@ -19,6 +19,7 @@ store's last commit (the server commits every 0.5 s while writes come): a store 
 who can read its folder; it needs no API key. The JSON on stdout: the commit (walSeq), spans, traces, files, bytes.
 A store whose server was killed with writes not yet committed is refused: start the server on it once (with
 --tenants-dir: send one request for that tenant, which opens its store), then back up.
+On a busy server it waits for a whole commit, at most 10 minutes, and says so on stderr.
 Exit 0: the copy is whole; 1: no copy (a half copy is deleted; after a kill the folder holds the file
 backup-unfinished, and no store opens it); 2: wrong flags.
   [--dir <store directory>]   the store (default: the default store of magpie-server, as without --dir)
@@ -142,7 +143,7 @@ pub fn run(a: &Args) -> Result<Value, (String, Option<Value>)> {
                     return Err((format!("{}: the backup folder is inside the tenants folder {}: the copy would be a tenant of the server. Give a folder outside it", a.to.display(), root.display()), None));
                 }
             }
-            let r = magpiedb::backup_keeping(dir, &a.to, a.min_free).map_err(|e| (e.to_string(), None))?;
+            let r = magpiedb::backup_keeping(dir, &a.to, a.min_free, &mut waits).map_err(|e| (e.to_string(), None))?;
             let mut out = json!({"from": dir.display().to_string(), "to": a.to.display().to_string()});
             out.as_object_mut().unwrap().extend(report(&r).as_object().unwrap().clone());
             out["seconds"] = round(started.elapsed().as_secs_f64()).into();
@@ -150,6 +151,12 @@ pub fn run(a: &Args) -> Result<Value, (String, Option<Value>)> {
         }
         Source::Tenants(root) => tenants(root, &a.to, a.min_free, started),
     }
+}
+
+/// A line of a backup that waits for a whole commit of a busy server: on stderr, for the person who waits (stdout has
+/// the JSON only).
+fn waits(line: &str) {
+    eprintln!("magpie-server backup: {line}");
 }
 
 fn round(s: f64) -> f64 {
@@ -178,7 +185,7 @@ fn tenants(root: &Path, to: &Path, min_free: Option<u64>, started: Instant) -> R
     claim(to).map_err(fail)?;
     let (mut done, mut failed, mut no_store) = (vec![], vec![], vec![]);
     for id in &ids {
-        match magpiedb::backup_keeping(root.join(id), to.join(id), min_free) {
+        match magpiedb::backup_keeping(root.join(id), to.join(id), min_free, &mut waits) {
             Ok(r) => {
                 let mut one = json!({"tenant": id});
                 one.as_object_mut().unwrap().extend(report(&r).as_object().unwrap().clone());

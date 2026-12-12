@@ -1,4 +1,4 @@
-//! A backup of a store while its writer runs (ANU-114; docs/PLAN.md D425 to D431).
+//! A backup of a store while its writer runs (ANU-114; docs/PLAN.md D425 to D431, and D-B-1 to D-B-3 of ANU-136).
 //!
 //! The copy is the last commit of the store: both `meta.json` at one write-log number, and the segment files that
 //! they name. Those files never change once a `meta.json` names them (`CommitPoint::files`), so a copy of them is a
@@ -12,8 +12,10 @@
 //! readable while it is open. A file that is gone before its open means that the writer moved on: the backup reads
 //! the new `meta.json` and opens again (as a read-only store does, `Follow::open`). It writes nothing in the store
 //! folder and never holds a lock that a running writer needs, so it cannot block or damage the live store, also when
-//! it is killed. Only when the write log holds records after the commit does it ask the writer lock (shared, for a
-//! moment) whether a writer runs: with none, those accepted writes would be missing, and the backup is refused (D431).
+//! it is killed. In two cases it asks the writer lock (shared, for a moment, which a writer that starts waits out)
+//! whether a writer runs. The write log holds records after the commit: with no writer those accepted writes would be
+//! missing, and the backup is refused (D431). There is no whole commit to copy (the two indexes are at two
+//! commits): with a writer it waits for one, with none it is refused at once (`snapshot`).
 //!
 //! The copy goes into a new or empty folder. Its order (as the S3 download, D254): the mark `backup-unfinished` and
 //! the folder are flushed before the first byte; each file; both `.managed.json` and `meta.json` (the span index's
@@ -27,14 +29,18 @@ use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use crate::store::{commit_seq, read_wait, testing, CommitPoint, TRACES_DIR};
+use crate::store::{commit_seq, testing, CommitPoint, WriterLook, Writing, TRACES_DIR};
 use crate::{Error, Options, Result, Store};
 
 /// The mark of a backup that did not finish, in the folder of the copy. A folder with it is not a store: every open
 /// refuses it (door.rs). The backup makes it before the first byte of the copy and removes it as its last step.
 pub const UNFINISHED_BACKUP: &str = "backup-unfinished";
+
+/// The waits of a backup for a whole commit of a live writer, in ms (`snapshot`, D-B-1): [the end, the first line that
+/// says that it waits, the time between two lines].
+pub(crate) const WAIT_MS: [u64; 3] = [600_000, 2_000, 30_000];
 
 /// What a backup copied (`magpiedb::backup`, `Store::backup`).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -63,21 +69,27 @@ fn refuse(msg: String) -> Error {
 /// (`Options::commit_interval`); `Store::backup` on a writer commits first, so that every write accepted before the
 /// call is in the copy.
 ///
+/// While the writer is between the two commits of one commit there is no whole commit to copy: the call waits for it,
+/// up to 10 minutes.
+///
 /// Refused: a folder that is no store of this build (the door), a store with no commit yet, a store whose two
-/// indexes stay at two commits (a writer that stopped between them: open it for writing once), a target folder
-/// that is not empty or lies inside the store folder, a target volume with too little room (`DISK_FULL:`; on the
-/// volume of the store also the default reserve of a store there: `backup_keeping` takes another), and a store whose
-/// writer ended (a crash, a kill) with accepted writes that only its write log holds: a copy would miss them, and
-/// only the next writer applies them (open it for writing once). Unix only (elsewhere an error): the copy reads
+/// indexes are at two commits with no writer running (it stopped between them: open it for writing once), a target
+/// folder that is not empty or lies inside the store folder, a target volume with too little room (`DISK_FULL:`; on
+/// the volume of the store also the default reserve of a store there: `backup_keeping` takes another), and a store
+/// whose writer ended (a crash, a kill) with accepted writes that only its write log holds: a copy would miss them,
+/// and only the next writer applies them (open it for writing once). Unix only (elsewhere an error): the copy reads
 /// files that a merge may have deleted.
 pub fn backup(from: impl AsRef<Path>, to: impl AsRef<Path>) -> Result<BackupReport> {
-    backup_keeping(from, to, None)
+    backup_keeping(from, to, None, &mut |_| {})
 }
 
 /// `backup`, keeping `min_free_bytes` free on the volume of the store when the copy goes there: the reserve of the
 /// store (`Options::min_free_bytes`, `--min-free-mb` of magpie-server), so that the copy does not make the store
 /// refuse writes. None: the default reserve (`Options::min_free_bytes` None). `Store::backup` gives its own.
-pub fn backup_keeping(from: impl AsRef<Path>, to: impl AsRef<Path>, min_free_bytes: Option<u64>) -> Result<BackupReport> {
+///
+/// `waiting` gets a line for a person each time the backup says that it still waits for a whole commit, and why
+/// (`WAIT_MS`: after 2 s, then every 30 s): `magpie-server backup` prints it on stderr.
+pub fn backup_keeping(from: impl AsRef<Path>, to: impl AsRef<Path>, min_free_bytes: Option<u64>, waiting: &mut dyn FnMut(&str)) -> Result<BackupReport> {
     let (from, to) = (from.as_ref(), to.as_ref());
     if cfg!(not(unix)) {
         // A file that a merge deletes must stay readable while it is open: proven on Unix only.
@@ -92,7 +104,7 @@ pub fn backup_keeping(from: impl AsRef<Path>, to: impl AsRef<Path>, min_free_byt
         return Err(Error::Io(io::Error::new(io::ErrorKind::NotFound, format!("no store at {}", from.display()))));
     };
     inside(from, to)?;
-    let snap = snapshot(&live).map_err(|e| named(e, &live, from))?;
+    let snap = snapshot(from, &live, waiting).map_err(|e| named(e, &live, from))?;
     steps.step("snapshot");
     all_committed(from, &live, snap.point.wal_seq)?;
     let bytes = snap.files.iter().map(|h| h.len).sum::<u64>() + (snap.point.spans_meta.len() + snap.point.traces_meta.len()) as u64;
@@ -206,35 +218,66 @@ struct Snapshot {
     files: Vec<Held>,
 }
 
-/// Both `meta.json` at one commit, and every file they name, open. Waits up to `read_wait()` (10 s) while the
-/// writer is between its two commits, or while its merges delete files faster than they can be opened.
-fn snapshot(from: &Path) -> Result<Snapshot> {
+/// Both `meta.json` at one commit, and every file they name, open. `root`: the store folder (the writer lock); `from`:
+/// the folder of its files.
+///
+/// A LIVE writer can be between its two commits, or its merges can delete files before they are opened: it waits, and
+/// tells `waiting` why, up to `WAIT_MS` (D-B-1). Before the order of D-B-5 a busy machine was apart for up to 9.4 s of a
+/// commit (F-B-1), and for more than 10 s, the limit of before, with four test runs on it. 10 minutes is far over both,
+/// and still an end for a writer that hangs. With NO writer running nothing changes any more: refused at once, with the
+/// way out (D-B-2).
+fn snapshot(root: &Path, from: &Path, waiting: &mut dyn FnMut(&str)) -> Result<Snapshot> {
     let what = from.display().to_string();
-    let deadline = Instant::now() + read_wait();
+    let [end, first, next] = testing::BACKUP_WAIT.get().map(Duration::from_millis);
+    let mut look = WriterLook::new(Some(root));
+    let mut tell = look.started + first;
     loop {
         // Spans first: the traces index commits first, so it is then at the same commit or ahead (`Follow::newest`).
-        let spans = fs::read(from.join("meta.json"))?;
-        let traces = fs::read(from.join(TRACES_DIR).join("meta.json"))?;
-        let why = match (commit_seq(&spans, &what)?, commit_seq(&traces, &what)?) {
+        let metas = [fs::read(from.join("meta.json"))?, fs::read(from.join(TRACES_DIR).join("meta.json"))?];
+        let gone = match (commit_seq(&metas[0], &what)?, commit_seq(&metas[1], &what)?) {
             (Some(a), Some(b)) if a == b => {
-                let point = CommitPoint { wal_seq: a, spans_meta: spans, traces_meta: traces };
+                let [spans_meta, traces_meta] = metas.clone();
+                let point = CommitPoint { wal_seq: a, spans_meta, traces_meta };
                 match open_all(from, &point)? {
-                    Some(files) => return Ok(Snapshot { point, files }),
-                    None => "a merge of the writer deleted files of each commit before the backup could open them",
+                    Ok(files) => return Ok(Snapshot { point, files }),
+                    Err(gone) => Some(gone),
                 }
             }
-            (Some(_), Some(_)) => "the two indexes are at different commits: a writer is between its two commits, or stopped there (opening the store for writing repairs it)",
+            (Some(_), Some(_)) => None,
             _ => return Err(refuse(format!("{what}: the store has no commit yet: open it for writing once, then back it up"))),
         };
-        if Instant::now() >= deadline {
-            return Err(refuse(format!("{what}: no whole commit to copy in {:?}: {why}", read_wait())));
+        if look.writer(&metas)? == Writing::Stopped {
+            return Err(refuse(match gone {
+                None => format!(
+                    "{what}: the two indexes of the store are at different commits, and no writer runs: the last one stopped between its two commits (a crash or a kill). Open the store for writing once (start the server on it; a server with --tenants-dir opens a tenant at its first request, so send one request for that tenant): that repairs it. Then back it up. Nothing was copied"
+                ),
+                Some(gone) => format!("{what}: the file {} of the last commit is not there, and no writer runs: the store is damaged. Nothing was copied", gone.display()),
+            }));
         }
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        let why = match gone {
+            None => "the writer of the store runs and is between the two commits of one commit (a busy machine)",
+            Some(_) => "the writer of the store runs, and its merges deleted files of each commit before the backup could open them",
+        };
+        let now = Instant::now();
+        if now >= look.started + end {
+            return Err(refuse(format!("{what}: no whole commit to copy in {end:?}: {why}. Nothing was copied: run the backup again")));
+        }
+        if now >= tell {
+            tell = now + next;
+            waiting(&format!(
+                "{}: waits for a whole commit, {} s so far: {why}. The copy starts by itself; the backup gives up after {} min",
+                root.display(),
+                (now - look.started).as_secs(),
+                end.as_secs() / 60
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(2));
     }
 }
 
-/// Opens every file of the commit. None: one is gone (a merge or the clean-up of a later commit deleted it).
-fn open_all(from: &Path, point: &CommitPoint) -> Result<Option<Vec<Held>>> {
+/// Opens every file of the commit. The inner Err: this one is gone (a merge or the clean-up of a later commit deleted
+/// it).
+fn open_all(from: &Path, point: &CommitPoint) -> Result<std::result::Result<Vec<Held>, PathBuf>> {
     let mut out = vec![];
     let files = point.files()?;
     let n = files.len();
@@ -244,7 +287,7 @@ fn open_all(from: &Path, point: &CommitPoint) -> Result<Option<Vec<Held>>> {
                 let len = file.metadata()?.len();
                 out.push(Held { rel, file, len });
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Err(rel)),
             // EMFILE, 24 on Linux and macOS: the soft limit of open files (magpie-server raises it to the hard one).
             Err(e) if e.raw_os_error() == Some(24) => {
                 return Err(refuse(format!(
@@ -255,7 +298,7 @@ fn open_all(from: &Path, point: &CommitPoint) -> Result<Option<Vec<Held>>> {
             Err(e) => return Err(refuse(format!("{}: {e}", from.join(&rel).display()))),
         }
     }
-    Ok(Some(out))
+    Ok(Ok(out))
 }
 
 /// The bytes that a copy of `bytes` bytes needs on its volume: the bytes, a part more for the blocks of the file

@@ -50,7 +50,11 @@ The JSON on stdout has `walSeq` (the last write in the copy), `spans`, `traces`,
 
 If the server was killed (a crash, `kill -9`) with writes that it had accepted but not committed, those writes are only in its write log. A backup with no server running then copies nothing and ends with exit code 1: `1 accepted write is only in the write log`. Start the server on the store once (it applies the log when it starts), then make the backup. With `--tenants-dir`, the server opens a tenant's store only at the first request for that tenant: after the restart, send one request for that tenant (for example a count as that tenant), then make the backup.
 
-The copy holds every write that the store had committed when the backup started, and nothing after. The server commits 0.5 s after a write, so a write accepted just before the backup can be missing from it. A trace that was deleted or purged before that commit is not in the copy.
+On a busy server the backup can wait before it copies, while the server is in the middle of a commit. The command says so on stderr, after 2 s and then every 30 s, and starts to copy by itself. It gives up after 10 minutes, with exit code 1.
+
+A server that was killed in the middle of a commit leaves a store that only the next start repairs. With no server running, the backup does not wait: it ends at once with `no writer runs`. Start the server on the store once, then make the backup.
+
+The copy holds every write of one commit of the store, the last one when the copy starts, and nothing after. The server commits 0.5 s after a write, so a write accepted just before the backup can be missing from it. A trace that was deleted or purged before that commit is not in the copy.
 
 To restore, stop the server of `store` (Ctrl-C in its terminal). Then start a server on the copy, or put the copy in the place of the store folder and start the server as before:
 

@@ -333,6 +333,222 @@ fn a_backup_after_a_killed_writer_does_not_miss_accepted_writes() -> Result<()> 
     Ok(())
 }
 
+/// Lets a writer thread that a test holds go on when the test ends, also by a failed assert (its store waits for it).
+struct LetGo(Arc<testing::Hold>);
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        self.0.release.store(true, Relaxed);
+    }
+}
+
+/// A store whose writer thread stands between the two commits of its third commit: the traces index holds batches 0
+/// to 2, the span index 0 and 1. The store, the thread that asked for that commit, and the hold.
+fn between_two_commits(live: &Path) -> Result<(Arc<Store>, std::thread::JoinHandle<Result<u64>>, LetGo)> {
+    let hold = Arc::new(testing::Hold::default());
+    let st = Arc::new(Store::open(live, Options { durability: Durability::Os, commit_interval: None, ..Default::default() })?);
+    let held = LetGo(hold.clone());
+    for i in 0..2 {
+        st.write(batch(i))?;
+        st.commit()?;
+    }
+    st.write(batch(2))?;
+    testing::hold_between_commits(&st, hold.clone());
+    let commit = {
+        let st = st.clone();
+        std::thread::spawn(move || st.commit())
+    };
+    while !hold.waiting.load(Relaxed) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    Ok((st, commit, held))
+}
+
+/// ANU-136. A writer that stands between its two commits for longer than the old wait of a backup (`READ_WAIT_MS`,
+/// 10 s in the product, 200 ms here): the backup waits for it, says why it waits, and then holds that commit. Before,
+/// it ended with "no whole commit to copy in 10s": a busy server had no backup.
+#[test]
+fn a_backup_waits_for_a_writer_between_its_two_commits() -> Result<()> {
+    let root = fresh("between");
+    let live = root.join("live");
+    testing::READ_WAIT_MS.store(200, Relaxed);
+    let (st, commit, held) = between_two_commits(&live)?;
+    let (tell, told) = std::sync::mpsc::channel();
+    let backup = {
+        let (from, to) = (live.clone(), root.join("copy"));
+        std::thread::spawn(move || {
+            // The limit of the product; the first line after 300 ms, the next ones every 300 ms.
+            testing::BACKUP_WAIT.set([600_000, 300, 300]);
+            magpiedb::backup_keeping(&from, &to, None, &mut |line| tell.send(line.to_string()).unwrap())
+        })
+    };
+    // Longer than the old wait, and until it has said two times that it waits.
+    for _ in 0..2 {
+        let line = told.recv_timeout(std::time::Duration::from_secs(60)).expect("the backup ended, or said nothing");
+        assert!(line.contains("live") && line.contains("between the two commits") && line.contains("10 min"), "{line}");
+    }
+    assert!(!backup.is_finished() && !root.join("copy").exists());
+    held.0.release.store(true, Relaxed);
+    let r = backup.join().unwrap()?;
+    commit.join().unwrap()?;
+    assert_eq!((r.spans, r.traces), (3 * K as u64, 3), "the copy is the commit that was in work");
+    assert_eq!(holds_a_prefix(&root.join("copy"), &st, 3)?, 3);
+    drop((held, st));
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// The wait for a live writer has an end: a writer that never makes its second commit does not hold the backup for
+/// ever. Nothing is made, and the writer goes on.
+#[test]
+fn the_wait_of_a_backup_for_a_live_writer_has_an_end() -> Result<()> {
+    let root = fresh("end");
+    let live = root.join("live");
+    let (st, commit, held) = between_two_commits(&live)?;
+    testing::BACKUP_WAIT.set([1_500, 2_000, 30_000]);
+    let e = magpiedb::backup(&live, root.join("copy")).unwrap_err().to_string();
+    assert!(e.contains("no whole commit to copy in 1.5s") && e.contains("the writer of the store runs") && e.contains("Nothing was copied"), "{e}");
+    assert!(!root.join("copy").exists());
+    held.0.release.store(true, Relaxed);
+    commit.join().unwrap()?;
+    assert_eq!(magpiedb::backup(&live, root.join("copy"))?.traces, 3);
+    drop((held, st));
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// A copy of a folder between its two commits, with no writer on it: what a writer that was killed there leaves.
+fn stopped_between(live: &Path, to: &Path) -> Result<()> {
+    let (st, commit, held) = between_two_commits(live)?;
+    folder::copy_dir(live, to);
+    drop(held);
+    commit.join().unwrap()?;
+    drop(st);
+    Ok(())
+}
+
+/// No writer runs and the two indexes are apart (a writer was killed between its two commits): nothing will bring
+/// them together but the next writer, so the backup does not wait. It says so, and after one open for writing it
+/// works and holds every accepted write.
+#[test]
+fn a_backup_of_a_store_that_a_dead_writer_left_apart_is_refused_at_once() -> Result<()> {
+    let root = fresh("dead");
+    let dead = root.join("dead");
+    stopped_between(&root.join("live"), &dead)?;
+    let files = folder::files(&dead);
+    let t0 = std::time::Instant::now();
+    let e = magpiedb::backup(&dead, root.join("copy")).unwrap_err().to_string();
+    assert!(e.contains("no writer runs") && e.contains("Open the store for writing once") && e.contains("Nothing was copied"), "{e}");
+    assert!(t0.elapsed() < std::time::Duration::from_secs(5), "it took {:?}", t0.elapsed());
+    assert!(!root.join("copy").exists() && folder::files(&dead) == files, "the store folder changed");
+    Store::open(&dead, Options::default())?.close()?;
+    assert_eq!(magpiedb::backup(&dead, root.join("copy"))?.traces, 3);
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// A file that the last commit names is gone and no writer runs: a damaged store, not a merge. Refused at once, and
+/// the error names the file.
+#[test]
+fn a_backup_of_a_store_with_a_missing_file_names_it() -> Result<()> {
+    let root = fresh("missing");
+    let live = root.join("live");
+    small_store(&live, Compression::Zstd(3))?;
+    let gone = named_files(&live).into_iter().find(|f| f.extension().is_some_and(|x| x == "store")).unwrap();
+    std::fs::remove_file(testing::live(&live).join(&gone))?;
+    let t0 = std::time::Instant::now();
+    let e = magpiedb::backup(&live, root.join("copy")).unwrap_err().to_string();
+    assert!(e.contains(&gone.display().to_string()) && e.contains("no writer runs") && e.contains("damaged"), "{e}");
+    assert!(t0.elapsed() < std::time::Duration::from_secs(5), "it took {:?}", t0.elapsed());
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// A read-only open at its start has no commit to show: it waits for a live writer as the backup does, longer than
+/// the old 10 s (200 ms here). A reader that is open keeps its commit: its `refresh` still fails after that time.
+#[test]
+fn a_read_only_open_waits_for_a_writer_between_its_two_commits() -> Result<()> {
+    let root = fresh("open");
+    let live = root.join("live");
+    testing::READ_WAIT_MS.store(200, Relaxed);
+    let ro = || Options { read_only: true, ..Default::default() };
+    let hold = Arc::new(testing::Hold::default());
+    let st = Arc::new(Store::open(&live, Options { durability: Durability::Os, commit_interval: None, ..Default::default() })?);
+    let held = LetGo(hold.clone());
+    st.write(batch(0))?;
+    st.commit()?;
+    let reader = Store::open(&live, ro())?;
+    st.write(batch(1))?;
+    testing::hold_between_commits(&st, hold.clone());
+    let commit = {
+        let st = st.clone();
+        std::thread::spawn(move || st.commit())
+    };
+    while !hold.waiting.load(Relaxed) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let e = reader.refresh().unwrap_err().to_string();
+    assert!(e.contains("different commits"), "{e}");
+    assert_eq!(reader.trace_count(), 1, "an open reader keeps its commit");
+    let open = {
+        let live = live.clone();
+        std::thread::spawn(move || Store::open(&live, Options { read_only: true, ..Default::default() }).map(|s| s.trace_count()))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(!open.is_finished(), "the open did not wait: {:?}", open.join().unwrap());
+    // It has an end too.
+    testing::OPEN_WAIT_MS.set(800);
+    let e = Store::open(&live, ro()).err().expect("an open of a store between its two commits").to_string();
+    assert!(e.contains("the writer of the store runs"), "{e}");
+    held.0.release.store(true, Relaxed);
+    commit.join().unwrap()?;
+    assert_eq!(open.join().unwrap()?, 2);
+    // No writer runs: after the old wait, with the way out.
+    let dead = root.join("dead");
+    stopped_between(&root.join("live2"), &dead)?;
+    let e = Store::open(&dead, ro()).err().expect("an open of a store that a dead writer left apart").to_string();
+    assert!(e.contains("no writer runs") && e.contains("Open the store for writing once"), "{e}");
+    drop((held, reader, st));
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// The look of a backup at the writer lock (does a writer run?) holds that lock for a moment when none does. A writer
+/// that opens in that moment is not refused as a second writer: it sees that the lock is held for a look only, and
+/// takes it right after. A second writer is still refused.
+#[test]
+fn a_look_at_the_writer_lock_never_stops_a_writer() -> Result<()> {
+    let root = fresh("look");
+    let live = root.join("live");
+    std::fs::create_dir(&live)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let looks: Vec<_> = (0..3)
+        .map(|_| {
+            let (live, stop) = (live.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut seen = [0u32; 2];
+                while !stop.load(Relaxed) {
+                    seen[usize::from(testing::writer_runs(&live).unwrap())] += 1;
+                }
+                seen
+            })
+        })
+        .collect();
+    let mut refused = 0;
+    for _ in 0..2_000 {
+        match magpiedb::internals::writer_lock(&live) {
+            Ok(_lock) => assert!(magpiedb::internals::writer_lock(&live).is_err(), "two writers"),
+            Err(_) => refused += 1,
+        }
+    }
+    stop.store(true, Relaxed);
+    let seen: Vec<_> = looks.into_iter().map(|t| t.join().unwrap()).collect();
+    assert!(seen.iter().all(|s| s[0] > 0 && s[1] > 0), "the looks saw no writer, or only writers: {seen:?}");
+    assert_eq!(refused, 0, "a look stopped {refused} of 2,000 writers ({seen:?})");
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
 /// Every file under `root`, with its bytes (a file that is gone at the read is passed over).
 fn all_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut out = vec![];

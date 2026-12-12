@@ -1628,6 +1628,18 @@ pub mod testing {
     pub fn fail_commits(store: &super::Store, n: u64, at: usize) -> u64 {
         store.front.as_ref().map_or(0, |f| f.shared.fail_commits[at].swap(n, std::sync::atomic::Ordering::Relaxed))
     }
+    /// The writer thread of this store waits on `hold` between the two commits of its next commit (once): the traces
+    /// index has that commit, the span index not yet. A reader of the folder sees what it sees on a busy machine, and
+    /// the files are those that a writer leaves which is killed there (ANU-136).
+    pub fn hold_between_commits(store: &super::Store, hold: std::sync::Arc<Hold>) {
+        if let Some(f) = &store.front {
+            *f.shared.between.lock().unwrap() = Some(hold);
+        }
+    }
+    /// The look of a backup at the writer lock (`store::writer_runs`).
+    pub fn writer_runs(dir: &std::path::Path) -> crate::Result<bool> {
+        super::writer_runs(dir)
+    }
     /// The free space that this store sees on its volume, for its reserve (`Options::min_free_bytes`, space.rs):
     /// `Some(bytes)`, or `None` for the real volume again.
     pub fn free_bytes(store: &super::Store, bytes: Option<u64>) {
@@ -1751,6 +1763,12 @@ pub mod testing {
     /// backup: the store must stay as it was, and the copy must be refused or whole.
     pub static BACKUP_ABORT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     thread_local! {
+        /// The waits of a backup that this thread makes, in ms (backup.rs `snapshot`): [the end of its wait for a
+        /// whole commit, the first line that says that it waits, the time between two such lines].
+        pub static BACKUP_WAIT: std::cell::Cell<[u64; 3]> = const { std::cell::Cell::new(crate::backup::WAIT_MS) };
+        /// How long a read-only open of this thread waits for a live writer between its two commits, in ms
+        /// (`Follow::open`).
+        pub static OPEN_WAIT_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(super::OPEN_WAIT_MS) };
         /// When Some, the backups that this thread makes write the name of each of their steps here, in order.
         pub static BACKUP_STEPS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
         /// The next backup that this thread makes waits on the `Hold` after it copied this many files (once).
@@ -2027,6 +2045,8 @@ struct Shared {
     fail_deletes: std::sync::atomic::AtomicU64,
     /// `testing::fail_commits`: this many of the next commits fail, at the traces index, at the span index.
     fail_commits: [std::sync::atomic::AtomicU64; 2],
+    /// `testing::hold_between_commits`.
+    between: Mutex<Option<Arc<testing::Hold>>>,
     /// Bytes of spans and scores that the writer thread has handed to the index and that no commit holds yet
     /// (`Writer::uncommitted_bytes`, written here after each message): for the reserve (`pending`).
     indexed: std::sync::atomic::AtomicU64,
@@ -3422,6 +3442,10 @@ impl Writer {
         if testing::ABORT_BETWEEN_COMMITS.load(Relaxed) || abort_alone {
             std::process::abort();
         }
+        let hold = self.shared.between.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.wait();
+        }
         if !traces_only {
             let committing = testing::Committing::new();
             self.no_thread(1)?;
@@ -4172,39 +4196,96 @@ struct Follow {
     home: Option<(PathBuf, Option<u64>)>,
 }
 
+/// What a reader of the folder knows about the writer of a store whose two `meta.json` are not a whole commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Writing {
+    /// A writer holds the store, or may hold it (not asked yet, or it let go a moment ago): read both again.
+    Runs,
+    /// No writer runs: only the next one that opens the store changes these two `meta.json`.
+    Stopped,
+    /// Nobody can say: a store opened on folders (`open_on`, a bucket).
+    Unknown,
+}
+
+/// Asks, now and then, if a writer runs on a store that is not at a whole commit: for the wait of a backup
+/// (backup.rs `snapshot`) and of a read-only open (`Follow::open`). ANU-136, D-B-2.
+pub(crate) struct WriterLook<'a> {
+    /// The store folder, whose writer lock says it. None: a store opened on folders.
+    root: Option<&'a Path>,
+    pub started: Instant,
+    /// When it asks the lock next. Not at once: the time between the two commits is mostly short.
+    ask: Instant,
+    /// Both `meta.json` as they were read just before a look that found no writer.
+    rest: Option<[Vec<u8>; 2]>,
+}
+
+impl<'a> WriterLook<'a> {
+    pub(crate) fn new(root: Option<&'a Path>) -> WriterLook<'a> {
+        let now = Instant::now();
+        WriterLook { root, started: now, ask: now + Duration::from_millis(250), rest: None }
+    }
+
+    /// `metas`: both `meta.json`, just read, not a whole commit. `Stopped` is sure: they were the same before and
+    /// after a moment in which no writer held the lock, so it is not a writer that ended its commit and closed
+    /// between the read and the look.
+    pub(crate) fn writer(&mut self, metas: &[Vec<u8>; 2]) -> Result<Writing> {
+        let Some(root) = self.root else { return Ok(Writing::Unknown) };
+        let same = self.rest.as_ref() == Some(metas);
+        if Instant::now() >= self.ask {
+            self.ask = Instant::now() + Duration::from_secs(1);
+            self.rest = (!writer_runs(root)?).then(|| metas.clone());
+        }
+        Ok(if same && self.rest.is_some() { Writing::Stopped } else { Writing::Runs })
+    }
+}
+
+/// How long a read-only open waits for a LIVE writer that is between its two commits (D-B-4), in ms.
+pub(crate) const OPEN_WAIT_MS: u64 = 60_000;
+
 pub(crate) fn read_wait() -> Duration {
     Duration::from_millis(testing::READ_WAIT_MS.load(Relaxed))
 }
 
 impl Follow {
-    /// The newest `meta.json` of both indexes, if they are at one commit.
-    fn newest(dirs: &[Pinned; 2], what: &str) -> Result<Option<[Vec<u8>; 2]>> {
+    /// The newest `meta.json` of both indexes, and: are they at one commit?
+    fn newest(dirs: &[Pinned; 2], what: &str) -> Result<([Vec<u8>; 2], bool)> {
         // Spans first: the traces index commits first, so it is then at the same commit or ahead.
         let spans = dirs[0].newest().map_err(tantivy::TantivyError::from)?;
         let traces = dirs[1].newest().map_err(tantivy::TantivyError::from)?;
         match (commit_seq(&spans, what)?, commit_seq(&traces, what)?) {
-            (Some(a), Some(b)) if a == b => Ok(Some([spans, traces])),
-            (Some(_), Some(_)) => Ok(None),
+            (Some(a), Some(b)) => Ok(([spans, traces], a == b)),
             _ => Err(refuse(format!("{what}: the store has no commit yet"))),
         }
     }
 
-    fn apart(what: &str) -> Error {
-        refuse(format!(
-            "{what}: the two indexes stayed at different commits for {:?}: a writer is between its two commits, or stopped there (opening the writer repairs it)",
-            read_wait()
-        ))
+    fn apart(what: &str, waited: Duration, writer: Writing) -> Error {
+        let why = match writer {
+            Writing::Runs => "the writer of the store runs and is between its two commits (a busy machine): try again",
+            Writing::Stopped => "no writer runs: the last one stopped between its two commits. Open the store for writing once (start the server on it): that repairs it",
+            Writing::Unknown => "a writer is between its two commits, or stopped there (opening the writer repairs it)",
+        };
+        refuse(format!("{what}: the two indexes stayed at different commits for {waited:?}: {why}"))
     }
 
-    /// Opens both indexes at the newest commit that both hold. Waits up to `read_wait()` for one.
+    /// Opens both indexes at the newest commit that both hold. While they are apart it waits for one: there is no
+    /// older commit to show. Up to `OPEN_WAIT_MS` for a writer that runs (D-B-4), else up to `read_wait()`: a writer
+    /// that stopped there may start again and repair the store. A commit whose files cannot be opened is tried
+    /// again for `read_wait()`.
     fn open(spans: Packed, traces: Packed, what: String, prefetch: bool, home: Option<(PathBuf, Option<u64>)>) -> Result<Follow> {
         let dirs = [Pinned::new(spans), Pinned::new(traces)];
-        let deadline = Instant::now() + read_wait();
+        let root = home.as_ref().map(|(root, _)| root.clone());
+        let mut look = WriterLook::new(root.as_deref());
+        let mut not_opened: Option<Instant> = None;
         let mut indexes: Option<[Index; 2]> = None;
         loop {
-            let err = match Self::newest(&dirs, &what)? {
-                None => Self::apart(&what),
-                Some(metas) => {
+            let (err, deadline) = match Self::newest(&dirs, &what)? {
+                (metas, false) => {
+                    // A lock that cannot be asked (a file system with no locks): as a store on folders.
+                    let writer = look.writer(&metas).unwrap_or(Writing::Unknown);
+                    let wait = if writer == Writing::Runs { Duration::from_millis(testing::OPEN_WAIT_MS.get()) } else { read_wait() };
+                    (Self::apart(&what, wait, writer), look.started + wait)
+                }
+                (metas, true) => {
                     for (d, m) in dirs.iter().zip(&metas) {
                         d.pin(m);
                     }
@@ -4232,7 +4313,8 @@ impl Follow {
                             let snap = Arc::new(Mutex::new((readers[0].searcher(), readers[1].searcher())));
                             return Ok(Follow { dirs, indexes: ix, readers, snap, at: Mutex::new((metas, files)), prefetch, what, home });
                         }
-                        Err(e) => e, // a merge of the writer may have deleted a file of this commit already: again
+                        // A merge of the writer may have deleted a file of this commit already: again.
+                        Err(e) => (e, *not_opened.get_or_insert_with(Instant::now) + read_wait()),
                     }
                 }
             };
@@ -4274,9 +4356,9 @@ impl Follow {
         let deadline = Instant::now() + read_wait();
         loop {
             let err = match Self::newest(&self.dirs, &self.what)? {
-                None => Self::apart(&self.what),
-                Some(metas) if metas == at.0 => return Ok(()),
-                Some(metas) => match self.load(&metas, &at.1) {
+                (_, false) => Self::apart(&self.what, read_wait(), Writing::Unknown),
+                (metas, true) if metas == at.0 => return Ok(()),
+                (metas, true) => match self.load(&metas, &at.1) {
                     Ok(files) => {
                         *at = (metas, files);
                         return Ok(());
@@ -4592,17 +4674,36 @@ impl WriterLock {
         // A leading dot: Tantivy never lists or deletes such a file. It holds nothing. Opened to read and write:
         // a lock on a file that is open only to append is not given on every system.
         let file = fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(dir.join(WRITER_LOCK))?;
-        match file.try_lock() {
-            Ok(()) => Ok(WriterLock { fence: None, decoy: None, file: Some(FileLock::held(file)) }),
-            Err(fs::TryLockError::WouldBlock) => Err(refuse(format!("{}: another writer has this store open (one store = one writer process)", dir.display()))),
-            Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        let until = Instant::now() + LOOK_WAIT;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(WriterLock { fence: None, decoy: None, file: Some(FileLock::held(file)) }),
+                Err(fs::TryLockError::WouldBlock) => {}
+                Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+            }
+            // A writer holds it, or only a look at it (`writer_runs`), which takes it shared for a moment and must not
+            // stop a writer. The system gives a shared lock next to a look and never next to a writer: that tells
+            // the two apart. A look is over at once: try again.
+            match file.try_lock_shared() {
+                Ok(()) if Instant::now() < until => file.unlock()?,
+                Ok(()) | Err(fs::TryLockError::WouldBlock) => {
+                    return Err(refuse(format!("{}: another writer has this store open (one store = one writer process)", dir.display())))
+                }
+                Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+            }
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 }
 
+/// How long a writer tries again while only looks (`writer_runs`) hold the writer lock. A look holds it for a moment;
+/// this is for one whose process was stopped in that moment.
+const LOOK_WAIT: Duration = Duration::from_secs(2);
+
 /// Does a writer hold the writer lock of the store in `dir` now (in this process or another)? Makes no file: a folder
-/// with no lock file has had no writer. A free lock is taken for a moment (shared): a writer that starts in that
-/// moment is refused as a second writer (backup.rs, which asks only when it may refuse).
+/// with no lock file has had no writer. It never waits and never disturbs a writer: the lock of a running one is
+/// refused at once, and a free lock is taken shared for a moment, which a writer that starts then waits out
+/// (`WriterLock::acquire`).
 pub(crate) fn writer_runs(dir: &Path) -> Result<bool> {
     let file = match fs::File::open(dir.join(WRITER_LOCK)) {
         Ok(f) => f,
@@ -5186,7 +5287,8 @@ impl Store {
     /// (`traces/`). For a store on S3, folders that read files by range (docs/S3.md). Such a store does not watch
     /// its folders: `refresh` moves it to the newest commit. Before Tantivy opens the segments of a commit, the end
     /// of each of their files is read, all files at once. Waits up to 10 s if the two indexes are at different
-    /// commits (a writer between its two commits), then fails.
+    /// commits (a writer between its two commits), then fails. (`Store::open` read-only asks the writer lock of the
+    /// store folder: it waits up to 60 s for a writer that runs.)
     pub fn open_on(spans: impl Directory, traces: impl Directory) -> Result<Store> {
         Store::read_only(Box::new(spans), Box::new(traces), None)
     }
@@ -5374,7 +5476,7 @@ impl Store {
         if self.front.is_some() {
             self.commit()?;
         }
-        crate::backup::backup_keeping(path, to, self.front.as_ref().map(|f| f.space.min()))
+        crate::backup::backup_keeping(path, to, self.front.as_ref().map(|f| f.space.min()), &mut |_| {})
     }
 
     /// The old copy that an upgrade in place kept (docs/DESIGN-UPGRADE.md B10): its bytes, and when the upgrade
