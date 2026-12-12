@@ -9,7 +9,7 @@ bytes that the disk allocated, L: live files, exact sizes only) and both the med
 The README counts only first places, with the p50, and L for the disk.
 
 **Memory has no place.** The race did not measure the memory of the other engines, and the README claims nothing about it. Magpie's own
-peak of F105 (`peak_rss_bytes` of the bench process, mapped files included) is the number to compare with: 1.15 GB on `small`.
+peak of F105 (`peak_rss_bytes` of the bench process, mapped files included) is the number to compare with: 1.15 GB on `small`, 1.02 GB on `real-wildchat`, 0.76 GB on `heavy`.
 
 **The tight ones** (less than 10% room): `heavy` Q8 p50 (2.1%: the 2% win of the README), `heavy` A (2.6%), `small` A and L (4.6%),
 `heavy` Q1 p50 (6.1%, a second place), `real-wildchat` Q1 p50 (7.7%, a second place), `small` W (8.8%), `real-wildchat` W and L (9.8%).
