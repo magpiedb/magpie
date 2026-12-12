@@ -38,7 +38,9 @@ fn new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count() -> Result<()
         probes += actual;
         pairs += possible;
         most_segments = most_segments.max(segments);
-        if actual * 10 > possible {
+        // After an open the writer asks the dictionaries until that cost as much as reading the ids (known.rs): the
+        // first commit after it may have no filter. It counts in the whole sum below.
+        if actual * 10 > possible && !cold {
             // Finish the run so that the old writer prints every control row too.
             losses.push(c);
         }

@@ -775,13 +775,14 @@ The load at 1 B got slower with the size (F137). Step 1 takes one cause away, st
 
 ## ANU-89 step 3. Trace numbers on write (2026-12-12)
 
-[Design and alternatives](DESIGN-TRACE-LOOKUPS.md) and F-ASTRA-1. The time target of F-NEW-1 remains open.
+[Design and alternatives](DESIGN-TRACE-LOOKUPS.md) and F139. The time target of F137 remains open: the 1 B load is not run again yet.
 
 | Decision | Rule and reason |
 |---|---|
-| D-ASTRA-1 | Use one in-memory Bloom filter per writer. A merge moves ids between segments without adding any. Walk all summary terms only on first use or after discarding the filter. No change to format 14, the log or backups. |
-| D-ASTRA-2 | Before adding a summary, make its id positive. Never clear one id. Check every positive against the existing dictionaries and live postings. During repair a stale id with no summary still needs a span lookup. |
-| D-ASTRA-3 | Grow by adding layers of split blocks. Limit the blocks to 512 MiB per writer and revert to exact lookup if full or a block allocation is refused. Reclaim after shrink. Keep the scale counter keys, count actual dictionary probes and count initialization walks separately. |
+| D531 | Use one in-memory Bloom filter per writer. A merge moves ids between segments without adding any. Walk all summary terms once per open (D534) and after discarding the filter. No change to format 14, the log or backups. |
+| D532 | Before adding a summary, make its id positive. Never clear one id. Check every positive against the existing dictionaries and live postings. During repair a stale id with no summary still needs a span lookup. |
+| D533 | Grow by adding layers of split blocks. Limit the blocks to 512 MiB per writer and revert to exact lookup if full or a block allocation is refused. Reclaim after shrink. Keep the scale counter keys, count actual dictionary probes and count initialization walks separately. |
+| D534 | The walk of all trace ids never holds up a write, and a writer with few new traces never pays for it. The writer asks the dictionaries exactly until it has made one probe per 8 ids of the store, then builds the filter: by itself for at most 2^18 ids, else in a thread of its own from the snapshot of that moment, while the ids of new summaries go into a second filter that joins at the end. Why: the first design walked every id inside the first write after an open. At the 86.5 M ids of F137 that write, and every write behind it, would wait for the whole walk, and a server that opens and closes many tenant stores would pay it at each open. |
 
 ## A program that embeds the server: a write door, its own routes, and the class of a path (ANU-129, 2026-12-12)
 

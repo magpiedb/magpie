@@ -29,7 +29,7 @@ fn the_trace_number_lookups_are_counted() -> Result<()> {
     let segments = st.segments()?.iter().filter(|s| s.index == "traces").count() as u64;
     assert!(segments >= 2, "the test needs two traces segments, it has {segments}");
     let scans = || testing::TRACE_ID_SCANS.each_ref().map(|n| n.load(std::sync::atomic::Ordering::Relaxed));
-    let [streams, terms] = scans();
+    let [streams, terms, threads] = scans();
     let before = testing::commit_times();
     st.write(vec![span("t1", "a2", 1_500), span("t4", "d", 4_000), span("t5", "e", 5_000), span("t5", "f", 5_100)])?;
     st.commit()?;
@@ -43,7 +43,7 @@ fn the_trace_number_lookups_are_counted() -> Result<()> {
     assert_eq!(delta(33), 1, "t1 is in the dictionary of one segment");
     // The answers did not change: t1 has both spans, t4 and t5 are traces of their own.
     assert_eq!((st.span_count(), st.trace_count()), (7, 5));
-    assert_eq!(scans(), [streams + segments, terms + 3]);
+    assert_eq!(scans(), [streams + segments, terms + 3, threads], "a small store: the writer reads the ids itself");
     println!("first lookup after reopen: streams={segments} terms=3 probes={} hits={}", delta(32), delta(33));
     let warm = scans();
     for i in 0..24 {
@@ -81,6 +81,67 @@ fn the_trace_number_lookups_are_counted() -> Result<()> {
     assert_eq!(after[33] - before[33], 1, "the deleted term still exists");
     assert_eq!((st.span_count(), st.trace_count()), (32, 32));
     st.close()?;
+    in_the_background(&d.join("background"))?;
     std::fs::remove_dir_all(&d)?;
     Ok(())
+}
+
+/// A store with many trace ids (here: over 0) is read by a thread of its own, and only when the exact probes of the
+/// writer have cost as much: no write waits for it, and no id is lost between the two.
+fn in_the_background(d: &std::path::Path) -> Result<()> {
+    let opts = || Options { commit_interval: None, trace_cache_spans: 0, durability: Durability::None, ..Default::default() };
+    let scans = || testing::TRACE_ID_SCANS.each_ref().map(|n| n.load(std::sync::atomic::Ordering::Relaxed));
+    let probes = || testing::commit_times()[32];
+    const OLD: i64 = 4_000;
+    let st = Store::open(d, opts())?;
+    st.write((0..OLD).map(|i| span(&format!("old{i}"), "s", i)))?;
+    st.close()?;
+    testing::KNOWN_INLINE_IDS.set(0);
+    let st = Store::open(d, opts())?;
+    // 4,000 ids cost as much to read as 500 probes: the first 499 new traces (one segment) start nothing.
+    let (warm, mut n) = (scans(), 0);
+    let mut write_new = |st: &Store, k: usize| -> Result<()> {
+        st.write((0..k).map(|i| span(&format!("new{}", n + i), "s", 10_000)))?;
+        n += k;
+        Ok(())
+    };
+    write_new(&st, 499)?; // no commit: the traces index keeps its one segment
+    st.write([span("old1", "back", 20_000)])?; // the 500th
+    while scans()[1] < warm[1] + OLD as u64 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    // The build read the snapshot of its start. These ids are in no snapshot of it: they are known from their commit.
+    st.commit()?;
+    // Written until the writer has taken the filter over: then a new id costs no probe.
+    for k in 0.. {
+        assert!(k < 1_000, "the filter never came");
+        let before = probes();
+        write_new(&st, 10)?;
+        st.commit()?;
+        if probes() == before {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(scans(), [warm[0] + 1, warm[1] + OLD as u64, warm[2] + 1], "one walk of the one segment, in a thread of its own");
+    // Every id comes back, the ones of the old store and the ones written before, during and after the build.
+    let (traces, spans) = (st.trace_count(), st.span_count());
+    assert_eq!(traces, OLD as u64 + n as u64);
+    st.write((0..OLD).map(|i| span(&format!("old{i}"), "again", 30_000)).chain((0..n).map(|i| span(&format!("new{i}"), "again", 30_000))))?;
+    st.commit()?;
+    assert_eq!((st.trace_count(), st.span_count()), (traces, spans + traces), "a trace got a second number");
+    st.close()?;
+    // A writer that gets few new traces never reads the ids.
+    let st = Store::open(d, opts())?;
+    let warm = scans();
+    st.write([span("one", "s", 1), span("old7", "more", 40_000)])?;
+    st.commit()?;
+    assert_eq!(scans(), warm, "two ids do not pay for a walk of {traces}");
+    assert_eq!(st.trace_count(), traces + 1);
+    testing::KNOWN_INLINE_IDS.set(testing_default());
+    st.close()
+}
+
+fn testing_default() -> u64 {
+    std::thread::spawn(|| testing::KNOWN_INLINE_IDS.get()).join().unwrap()
 }

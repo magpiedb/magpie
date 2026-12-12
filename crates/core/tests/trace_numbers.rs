@@ -5,16 +5,17 @@ use std::path::PathBuf;
 
 use magpiedb::*;
 
-struct Folder(PathBuf);
+struct Folder(PathBuf, bool);
 
 impl Folder {
-    fn new() -> Self {
+    fn new(background: bool) -> Self {
         let d = std::env::temp_dir().join(format!("magpie-numbers-{}", tantivy::index::SegmentId::generate_random().uuid_string()));
         std::fs::create_dir(&d).unwrap();
-        Self(d)
+        Self(d, background)
     }
 
     fn open(&self, durability: Durability) -> Result<Store> {
+        testing::KNOWN_INLINE_IDS.set(if self.1 { 0 } else { 1 << 18 }); // read by a thread of their own, or not
         Store::open(&self.0, Options { trace_cache_spans: 0, commit_interval: None, durability, ..Options::default() })
     }
 
@@ -64,7 +65,11 @@ fn span(id: &str, name: &str, at: i64) -> Span {
 
 #[test]
 fn every_id_returns_after_growth_and_a_cold_start() -> Result<()> {
-    let d = Folder::new();
+    [false, true].into_iter().try_for_each(every_id_returns_after_growth_and_a_cold_start_in)
+}
+
+fn every_id_returns_after_growth_and_a_cold_start_in(background: bool) -> Result<()> {
+    let d = Folder::new(background);
     let mut ids: Vec<_> = (0..5000).map(|i| format!("id{i:08}")).collect();
     ids.extend(["A", "a", "a\0", "a\0b", "冬🐦"].map(String::from));
     ids.push("x".repeat(2048));
@@ -91,8 +96,12 @@ fn every_id_returns_after_growth_and_a_cold_start() -> Result<()> {
 
 #[test]
 fn a_survivor_keeps_its_number_through_delete_purge_and_retention() -> Result<()> {
+    [false, true].into_iter().try_for_each(a_survivor_keeps_its_number_through_delete_purge_and_retention_in)
+}
+
+fn a_survivor_keeps_its_number_through_delete_purge_and_retention_in(background: bool) -> Result<()> {
     const HOUR: i64 = 3_600_000;
-    let d = Folder::new();
+    let d = Folder::new(background);
     let st = d.open(Durability::Os)?;
     st.write([span("a", "early", 5), span("a", "keep", HOUR), span("b", "die", 4), span("c", "old", 3), span("d", "keep", HOUR)])?;
     st.close()?;
@@ -125,7 +134,11 @@ fn a_survivor_keeps_its_number_through_delete_purge_and_retention() -> Result<()
 
 #[test]
 fn repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary() -> Result<()> {
-    let d = Folder::new();
+    [false, true].into_iter().try_for_each(repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary_in)
+}
+
+fn repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary_in(background: bool) -> Result<()> {
+    let d = Folder::new(background);
     let st = d.open(Durability::None)?;
     st.write([span("a", "first", 1), span("z", "guard", 1)])?;
     st.close()?;
@@ -146,8 +159,12 @@ fn repair_finds_an_orphan_on_spans_and_a_late_write_finds_the_repaired_summary()
 
 #[test]
 fn replay_keeps_the_number_on_either_side_of_the_traces_commit() -> Result<()> {
+    [false, true].into_iter().try_for_each(replay_keeps_the_number_on_either_side_of_the_traces_commit_in)
+}
+
+fn replay_keeps_the_number_on_either_side_of_the_traces_commit_in(background: bool) -> Result<()> {
     for at in [0, 1] {
-        let d = Folder::new();
+        let d = Folder::new(background);
         let st = d.open(Durability::Disk)?;
         st.write([span("old", "first", 1)])?;
         st.close()?;

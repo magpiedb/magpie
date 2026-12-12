@@ -785,8 +785,9 @@ pub mod testing {
     /// look, cheap (some clock reads per commit and per call of a merge rule), always on. `magpie-scale` reads them
     /// after each commit. Never a test of a time.
     pub static COMMIT_TIMES: [std::sync::atomic::AtomicU64; 52] = [const { std::sync::atomic::AtomicU64::new(0) }; 52];
-    /// Trace-number filter builds: tr_id streams opened, terms read, including dead ones.
-    pub static TRACE_ID_SCANS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+    /// Trace-number filter builds (known.rs): tr_id streams opened, terms read (dead ones too), builds in a thread of
+    /// their own.
+    pub static TRACE_ID_SCANS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
     pub const COMMIT_TIME_NAMES: [&str; 52] = [
         "commits (count)",
         "commit on the writer thread, all of it",
@@ -1021,6 +1022,9 @@ pub mod testing {
         /// A store that this thread opens takes a trace with at least this many spans as a big one (`Facts`). Tests
         /// set it low, so that small traces go the way of big ones.
         pub static BIG_TRACE_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(super::BIG_TRACE_SPANS) };
+        /// A store that this thread opens reads its trace ids for the filter of `Writer::number` in a thread of their
+        /// own above this many ids (known.rs). 0: always.
+        pub static KNOWN_INLINE_IDS: std::cell::Cell<u64> = const { std::cell::Cell::new(super::known::INLINE_IDS) };
         /// The writer thread of a store that this thread opens panics at its first write.
         pub static PANIC_IN_WRITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// A store that this thread opens with a log sink waits for `LogSink::ready_at` by this clock, not by the
@@ -2071,6 +2075,8 @@ struct Writer {
     pending: HashMap<String, PendingTrace>,
     cache: FactCache,
     known: known::Known,
+    /// `known::INLINE_IDS`, or what a test set.
+    known_inline: u64,
     /// A trace with at least this many spans is a big one (`Facts`): `BIG_TRACE_SPANS`, or what a test set.
     big_from: usize,
     /// `testing::PANIC_IN_WRITER`.
@@ -2215,7 +2221,7 @@ impl Writer {
         unknown.dedup();
         let part = Instant::now();
         let searcher = self.treader.searcher();
-        self.known.prepare(&searcher, self.fields.tr_id)?;
+        self.known.prepare(&searcher, self.fields.tr_id, unknown.len(), self.known_inline)?;
         let possible: Vec<_> = unknown.iter().copied().filter(|id| self.known.possible(id)).collect();
         let (mut probes, mut hits) = (0, 0);
         let found = trace_nums_counted(&searcher, self.fields.tr_id, &possible, &mut probes, &mut hits)?;
@@ -4966,6 +4972,7 @@ impl Store {
                 pending: HashMap::new(),
                 cache: FactCache::default(),
                 known: known::Known::default(),
+                known_inline: testing::KNOWN_INLINE_IDS.get(),
                 big_from: testing::BIG_TRACE_SPANS.get(),
                 panic_in_apply: testing::PANIC_IN_WRITER.get(),
                 text_bytes,
