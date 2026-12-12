@@ -26,10 +26,10 @@ P = [
     ("the rule never builds", "const IDS_PER_PROBE: u64 = 8;", "const IDS_PER_PROBE: u64 = 0;"),
     ("the rule builds at the first id", "const IDS_PER_PROBE: u64 = 8;", "const IDS_PER_PROBE: u64 = 1 << 40;"),
     ("the writer always reads the ids itself", "if terms <= inline_ids {", "if terms <= inline_ids.max(u64::MAX) {"),
-    ("a stopped build or one with no room is a filter", "return Ok(None);", "return Ok(Some(bloom));"),
+    ("a stopped build or one with no room is a filter", "max_blocks) || (seen % 4096 == 0 && stop.load(Relaxed)) {\n                return Ok(None);", "max_blocks) || (seen % 4096 == 0 && stop.load(Relaxed)) {\n                return Ok(Some(bloom));"),
     ("the build walks the first segment only", WALK, WALK.replace("s.segment_readers()", "s.segment_readers().iter().take(1)")),
     ("a build that failed leaves the ids since then as the filter", "Ok(None) | Err(mpsc::TryRecvError::Disconnected) => *self = Self::Exact,", "Ok(None) | Err(mpsc::TryRecvError::Disconnected) => *self = Self::Ready(std::mem::take(&mut b.since)),"),
-    ("a dropped build does not wait for its thread", "let _ = t.join();", "drop(t);"),
+    ("a dropped build does not wait for its thread", "let _ = t.join(); // a panic", "drop(t); // a panic"),
     ("an orphan is looked for only when the filter knows it", "let orphans: Vec<&str> = unknown.iter()", "let orphans: Vec<&str> = possible.iter()"),
     ("no id of a new summary is remembered", "self.known.remember(trace_id);", ""),
 ]

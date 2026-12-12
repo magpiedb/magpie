@@ -1,0 +1,36 @@
+none: 15 tests ran, 0 failed
+join forgets the ids written during the build: 15 tests ran, 3 failed
+   test store::known::tests::a_joined_filter_has_the_ids_of_both_and_takes_more ... FAILED
+   test the_trace_number_lookups_are_counted ... FAILED
+   test replay_keeps_the_number_on_either_side_of_the_traces_commit ... FAILED
+join keeps the free places of the built filter: 15 tests ran, 1 failed
+   test store::known::tests::a_joined_filter_has_the_ids_of_both_and_takes_more ... FAILED
+ids written during the build are not kept: 15 tests ran, 2 failed
+   test the_trace_number_lookups_are_counted ... FAILED
+   test replay_keeps_the_number_on_either_side_of_the_traces_commit ... FAILED
+the two filters have different hashes: 15 tests ran, 2 failed
+   test the_trace_number_lookups_are_counted ... FAILED
+   test replay_keeps_the_number_on_either_side_of_the_traces_commit ... FAILED
+the rule never builds: 15 tests ran, 1 failed
+   test the_trace_number_lookups_are_counted ... FAILED
+the rule builds at the first id: 15 tests ran, 1 failed
+   test the_trace_number_lookups_are_counted ... FAILED
+the writer always reads the ids itself: 15 tests ran, 1 failed
+   test the_trace_number_lookups_are_counted ... FAILED
+a stopped build or one with no room is a filter: 15 tests ran, 1 failed
+   test store::known::tests::a_build_with_no_space_or_stopped_gives_no_filter ... FAILED
+the build walks the first segment only: 15 tests ran, 2 failed
+   test store::known::tests::a_build_with_no_space_or_stopped_gives_no_filter ... FAILED
+   test the_trace_number_lookups_are_counted ... FAILED
+a build that failed leaves the ids since then as the filter: 15 tests ran, 1 failed
+   test store::known::tests::a_build_that_failed_leaves_no_filter ... FAILED
+a dropped build does not wait for its thread: 15 tests ran, 1 failed
+   test store::known::tests::a_dropped_build_waits_for_its_thread ... FAILED
+an orphan is looked for only when the filter knows it: 15 tests ran, 1 failed
+   test repair_finds_an_orphan_whose_summary_is_in_no_dictionary ... FAILED
+no id of a new summary is remembered: 15 tests ran, 4 failed
+   test the_trace_number_lookups_are_counted ... FAILED
+   test replay_keeps_the_number_on_either_side_of_the_traces_commit ... FAILED
+   test repair_finds_an_orphan_whose_summary_is_in_no_dictionary ... FAILED
+   test every_id_returns_after_growth_and_a_cold_start ... FAILED
+13 bugs planted, 0 not found

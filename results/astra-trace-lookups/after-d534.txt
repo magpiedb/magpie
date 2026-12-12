@@ -1,0 +1,56 @@
+    Blocking waiting for file lock on package cache
+
+running 1 test
+first lookup after reopen: streams=2 terms=3 probes=2 hits=1
+24 warm one-span commits: extra streams=0 terms=0
+test the_trace_number_lookups_are_counted ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.02s
+
+
+running 1 test
+commit=0 reopen=false segments=1 new=1024 pairs=1024 probes=0
+commit=1 reopen=false segments=1 new=1024 pairs=1024 probes=0
+commit=2 reopen=true segments=2 new=1024 pairs=2048 probes=0
+commit=3 reopen=false segments=3 new=1024 pairs=3072 probes=0
+commit=4 reopen=false segments=4 new=1024 pairs=4096 probes=8
+commit=5 reopen=false segments=5 new=1024 pairs=5120 probes=5
+commit=6 reopen=false segments=6 new=1024 pairs=6144 probes=0
+commit=7 reopen=false segments=7 new=1024 pairs=7168 probes=7
+commit=8 reopen=false segments=8 new=1024 pairs=8192 probes=16
+commit=9 reopen=false segments=9 new=1024 pairs=9216 probes=18
+commit=10 reopen=false segments=3 new=1024 pairs=3072 probes=0
+commit=11 reopen=false segments=4 new=1024 pairs=4096 probes=8
+commit=12 reopen=false segments=5 new=1024 pairs=5120 probes=5
+commit=13 reopen=false segments=6 new=1024 pairs=6144 probes=0
+commit=14 reopen=false segments=7 new=1024 pairs=7168 probes=7
+commit=15 reopen=false segments=8 new=1024 pairs=8192 probes=0
+commit=16 reopen=false segments=9 new=1024 pairs=9216 probes=45
+commit=17 reopen=false segments=10 new=1024 pairs=10240 probes=10
+commit=18 reopen=false segments=4 new=1024 pairs=4096 probes=4
+commit=19 reopen=false segments=5 new=1024 pairs=5120 probes=10
+commit=20 reopen=false segments=6 new=1024 pairs=6144 probes=18
+commit=21 reopen=false segments=7 new=1024 pairs=7168 probes=0
+commit=22 reopen=false segments=8 new=1024 pairs=8192 probes=48
+commit=23 reopen=false segments=9 new=1024 pairs=9216 probes=18
+commit=24 reopen=false segments=10 new=1024 pairs=10240 probes=40
+commit=25 reopen=false segments=4 new=1024 pairs=4096 probes=4
+commit=26 reopen=false segments=5 new=1024 pairs=5120 probes=10
+commit=27 reopen=false segments=6 new=1024 pairs=6144 probes=12
+commit=28 reopen=false segments=7 new=1024 pairs=7168 probes=14
+commit=29 reopen=false segments=8 new=1024 pairs=8192 probes=24
+commit=30 reopen=true segments=2 new=1024 pairs=2048 probes=2048
+commit=31 reopen=false segments=3 new=1024 pairs=3072 probes=6
+commit=32 reopen=false segments=4 new=1024 pairs=4096 probes=8
+commit=33 reopen=false segments=5 new=1024 pairs=5120 probes=20
+commit=34 reopen=false segments=6 new=1024 pairs=6144 probes=24
+commit=35 reopen=false segments=7 new=1024 pairs=7168 probes=7
+commit=36 reopen=false segments=8 new=1024 pairs=8192 probes=16
+commit=37 reopen=false segments=9 new=1024 pairs=9216 probes=27
+commit=38 reopen=false segments=10 new=1024 pairs=10240 probes=30
+commit=39 reopen=false segments=4 new=1024 pairs=4096 probes=4
+new=40960 pairs=240640 probes=2521 most_segments=10
+test new_ids_skip_at_least_nine_in_ten_probes_at_each_segment_count ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.24s
+

@@ -12,6 +12,8 @@ Base `121eab1c14fcd78227f76be8687bf1d928e06277`. Engine and tests `c7bb209a7a2b2
 
 [Alternatives, public references, crash cases and limits](../../docs/DESIGN-TRACE-LOOKUPS.md).
 
+**This report is of the first version (`c7bb209a`). The merged code has D534 (the build waits for its need, and a big store builds it in a thread): its counts are in [after-d534.txt](after-d534.txt), its planted bugs in [plant2.txt](plant2.txt), both explained in F139.**
+
 ## Counts
 
 | Synthetic store run | Fresh ids | Possible probes | Actual probes | Skipped |
