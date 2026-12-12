@@ -1,0 +1,16 @@
+failures:
+
+---- merge::tests::running_counts_the_merges_that_hold_committed_segments stdout ----
+
+thread 'merge::tests::running_counts_the_merges_that_hold_committed_segments' (36055644) panicked at crates/core/src/merge.rs:752:9:
+assertion `left == right` failed: two merges run, 16 segments of 30
+  left: (16, 480)
+ right: (2, 480)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+failures:
+    merge::tests::running_counts_the_merges_that_hold_committed_segments
+
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 137 filtered out; finished in 5.56s
+
+error: test failed, to rerun pass `-p magpiedb --lib`

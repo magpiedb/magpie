@@ -1,0 +1,14 @@
+failures:
+
+---- a_commit_says_its_spans_its_merges_and_its_disk_reads stdout ----
+
+thread 'a_commit_says_its_spans_its_merges_and_its_disk_reads' (36029937) panicked at crates/core/tests/commit_counts.rs:118:5:
+a merge was held, and the commit saw 0 merges with 0 bytes
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+failures:
+    a_commit_says_its_spans_its_merges_and_its_disk_reads
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.64s
+
+error: test failed, to rerun pass `-p magpiedb --test commit_counts`

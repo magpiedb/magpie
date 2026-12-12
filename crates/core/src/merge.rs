@@ -117,6 +117,9 @@ pub(crate) struct CappedMerges {
     /// The committed segments that a running merge holds, each with its bytes (`compute_merge_candidates`): what
     /// the store keeps room for. A segment leaves it when its merge has ended.
     in_merge: Arc<Mutex<HashMap<SegmentId, u64>>>,
+    /// The merge of each segment in `in_merge` that this rule started: segment -> the first segment of its merge.
+    /// For `running` (a count of merges, `testing::COMMIT_TIMES`, ANU-89 step 4).
+    merge_of: Arc<Mutex<HashMap<SegmentId, SegmentId>>>,
 }
 
 /// Is there room on the volume for one more merge (space.rs, docs/agent-storage.md "A full disk")? A merge writes
@@ -133,7 +136,7 @@ pub(crate) type BytesOf = Arc<dyn Fn(&[&SegmentMeta]) -> HashMap<SegmentId, u64>
 /// The files of a segment that never change once it is written: one per extension of Tantivy 0.27's built-in plugins
 /// (`index.rs` `builtin_plugins`: the inverted index `fieldnorm`, `term`, `idx`, `pos`; the fast fields `fast`; the doc
 /// store `store`). This crate adds no plugin of its own: a plugin with a file of its own must be added here
-/// (`kept_sizes_are_the_sizes_in_the_folder` compares with a read of the whole folder and fails without it).
+/// (`kept_sizes_are_the_sizes_in_the_folder_and_the_same_merges_start` compares with a read of the whole folder and fails without it).
 const BODY: [SegmentComponent; 6] = [
     SegmentComponent::FieldNorms,
     SegmentComponent::Terms,
@@ -236,7 +239,7 @@ impl Seg {
 
 impl CappedMerges {
     pub fn new(cap: Cap, times: TimesOf, committed: Committed, retire_before: Arc<AtomicI64>) -> CappedMerges {
-        CappedMerges { cap, times, committed, retire_before, free: Arc::default(), room: None, in_merge: Arc::default() }
+        CappedMerges { cap, times, committed, retire_before, free: Arc::default(), room: None, in_merge: Arc::default(), merge_of: Arc::default() }
     }
 
     /// The same rule, with a look at the room on the disk before each merge (`Room`).
@@ -247,6 +250,17 @@ impl CappedMerges {
     /// The same rule with another cap.
     pub fn with_cap(&self, cap: Cap) -> CappedMerges {
         CappedMerges { cap, ..self.clone() }
+    }
+
+    /// The merges of committed segments that run now, as the rule last saw them, and the bytes of their segments
+    /// (ANU-89 step 4: `testing::COMMIT_TIMES`, read at the start of each commit). Known only with the room on
+    /// (`with_room`): else (0, 0). A held segment of a merge that this rule did not start (a purge) counts as a merge
+    /// of its own.
+    pub fn running(&self) -> (u64, u64) {
+        let in_merge = self.in_merge.lock().unwrap();
+        let merge_of = self.merge_of.lock().unwrap();
+        let merges: HashSet<SegmentId> = in_merge.keys().map(|id| *merge_of.get(id).unwrap_or(id)).collect();
+        (merges.len() as u64, in_merge.values().sum())
     }
 
     /// The cap in documents, and whether deleted documents count for "finished" (`Seg::open`).
@@ -445,11 +459,13 @@ impl MergePolicy for CappedMerges {
                     // names them while the merge still runs.
                     if c.0.iter().all(|id| named.contains(id)) {
                         in_merge.extend(c.0.iter().map(|id| (*id, bytes(id))));
+                        self.merge_of.lock().unwrap().extend(c.0.iter().map(|id| (*id, c.0[0])));
                     }
                 }
                 start
             });
             room(in_merge.values().sum(), 0);
+            self.merge_of.lock().unwrap().retain(|id, _| in_merge.contains_key(id));
         }
         // Tantivy asks twice: for the segments not yet committed, and for the committed ones. This is the second
         // (every segment given is a committed one): what no merge holds after it is free for `purge_plan`.
@@ -461,6 +477,7 @@ impl MergePolicy for CappedMerges {
             crate::store::testing::MERGES_STARTED.fetch_add(out.len(), std::sync::atomic::Ordering::Relaxed);
         }
         add_count(base, 1);
+        add_count(if base == 17 { 38 } else { 39 }, out.len() as u64);
         add_time(base + 1, all);
         out
     }
@@ -711,6 +728,44 @@ mod tests {
         assert_eq!(told.lock().unwrap().first().map(|t| t.0), Some(60_000));
         // `with_cap` keeps the look.
         assert!(never_room.with_cap(Cap::Docs(100_000)).compute_merge_candidates(&m).is_empty());
+    }
+
+    /// `running` counts the merges of committed segments that run, with their bytes, as the rule knows them, and the
+    /// rule counts the merges it starts (ANU-89 step 4, `testing::COMMIT_TIMES`).
+    #[test]
+    fn running_counts_the_merges_that_hold_committed_segments() {
+        let docs: BytesOf = Arc::new(|ms: &[&SegmentMeta]| ms.iter().map(|m| (m.id(), u64::from(m.max_doc()))).collect());
+        let (index, sixteen) = metas(&[30; 16]);
+        let named: Arc<Mutex<Vec<SegmentMeta>>> = Arc::new(Mutex::new(sixteen.clone()));
+        let committed: Committed = {
+            let named = named.clone();
+            Arc::new(move || named.lock().unwrap().clone())
+        };
+        // A cap of 480 documents: a merge of 8 segments of 30 is 240, so two merges of eight start.
+        let rule = CappedMerges::new(Cap::Docs(480), no_time(), committed, never()).with_room(docs, Arc::new(|_, _| true));
+        assert_eq!(rule.running(), (0, 0));
+        let started_before = crate::store::testing::COMMIT_TIMES[38].load(Relaxed);
+        let started = rule.compute_merge_candidates(&sixteen);
+        assert_eq!(started.len(), 2, "two merges of eight");
+        // The counter is of the whole process: other tests add to it, never take from it.
+        assert!(crate::store::testing::COMMIT_TIMES[38].load(Relaxed) - started_before >= 2);
+        assert_eq!(rule.running(), (2, 480), "two merges run, 16 segments of 30");
+        // A call with an empty list (every segment is in a merge): both still run.
+        rule.compute_merge_candidates(&[]);
+        assert_eq!(rule.running(), (2, 480));
+        // The first merge ends: the commit names its new segment instead of its eight.
+        let first: HashSet<SegmentId> = started[0].0.iter().copied().collect();
+        let merged = index.new_segment_meta(SegmentId::generate_random(), 240);
+        let mut now: Vec<SegmentMeta> = sixteen.iter().filter(|m| !first.contains(&m.id())).cloned().collect();
+        now.push(merged.clone());
+        *named.lock().unwrap() = now;
+        rule.compute_merge_candidates(&[merged.clone()]);
+        assert_eq!(rule.running(), (1, 240), "one merge runs");
+        // The second ends too.
+        let second = index.new_segment_meta(SegmentId::generate_random(), 240);
+        *named.lock().unwrap() = vec![merged.clone(), second.clone()];
+        rule.compute_merge_candidates(&[merged, second]);
+        assert_eq!(rule.running(), (0, 0));
     }
 
     /// A merge that has ended gives its room back (the review of 99dd8a2, M1). The rule is told the committed

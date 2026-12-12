@@ -1,0 +1,16 @@
+failures:
+
+---- a_commit_says_its_spans_its_merges_and_its_disk_reads stdout ----
+
+thread 'a_commit_says_its_spans_its_merges_and_its_disk_reads' (36006005) panicked at crates/core/tests/commit_counts.rs:87:5:
+assertion `left == right` failed: the spans of the second commit
+  left: (1040, 1040)
+ right: (1040, 40)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+failures:
+    a_commit_says_its_spans_its_merges_and_its_disk_reads
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.00s
+
+error: test failed, to rerun pass `-p magpiedb --test commit_counts`

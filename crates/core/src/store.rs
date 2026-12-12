@@ -783,8 +783,8 @@ pub mod testing {
     /// nanoseconds of wall time, or a count where the name says so, since the process started. Timers of a debug
     /// look, cheap (some clock reads per commit and per call of a merge rule), always on. `magpie-scale` reads them
     /// after each commit. Never a test of a time.
-    pub static COMMIT_TIMES: [std::sync::atomic::AtomicU64; 36] = [const { std::sync::atomic::AtomicU64::new(0) }; 36];
-    pub const COMMIT_TIME_NAMES: [&str; 36] = [
+    pub static COMMIT_TIMES: [std::sync::atomic::AtomicU64; 52] = [const { std::sync::atomic::AtomicU64::new(0) }; 52];
+    pub const COMMIT_TIME_NAMES: [&str; 52] = [
         "commits (count)",
         "commit on the writer thread, all of it",
         "rebuild of dirty hours",
@@ -825,8 +825,25 @@ pub mod testing {
         "of them, lookups whose segment has the id in its dictionary (count)",
         "span index merge rule: segment files looked at (count)",
         "traces index merge rule: segment files looked at (count)",
+        // Why a commit is slow (ANU-89 step 4): its spans, the merges next to it, its disk reads (`usage`).
+        "spans applied (count)",
+        "spans applied since the commit before, at the last commit (count, not a sum)",
+        "span index merge rule: merges started (count)",
+        "traces index merge rule: merges started (count)",
+        "span index: merges of committed segments running at the start of the last commit (count, not a sum)",
+        "span index: bytes of the segments in those merges (count, not a sum)",
+        "traces index: merges of committed segments running at the start of the last commit (count, not a sum)",
+        "process: disk reads during the commits, in 512-byte blocks on Linux (count)",
+        "process: major page faults during the commits (count)",
+        "process: minor page faults during the commits (count)",
+        "writer thread: disk reads during its commits, in 512-byte blocks, Linux only (count)",
+        "writer thread: major page faults during its commits, Linux only (count)",
+        "writer thread: minor page faults during its commits, Linux only (count)",
+        "writer thread: disk reads while it applied writes, in 512-byte blocks, Linux only (count)",
+        "writer thread: major page faults while it applied writes, Linux only (count)",
+        "writer thread: minor page faults while it applied writes, Linux only (count)",
     ];
-    pub fn commit_times() -> [u64; 36] {
+    pub fn commit_times() -> [u64; 52] {
         std::array::from_fn(|i| COMMIT_TIMES[i].load(std::sync::atomic::Ordering::Relaxed))
     }
     pub(crate) fn add_time(at: usize, since: std::time::Instant) {
@@ -834,6 +851,36 @@ pub mod testing {
     }
     pub(crate) fn add_count(at: usize, n: u64) {
         COMMIT_TIMES[at].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The disk reads, the major and the minor page faults so far (`getrusage`: one system call), of the whole process
+    /// or of the calling thread. A read that the page cache answers is no disk read. A major fault is a page of a
+    /// mapped file (Tantivy maps its files) that came from the disk; on Linux the bytes it read are in the disk reads
+    /// too. A minor fault is a page that was in memory, or new memory of the allocator. The unit of the disk reads:
+    /// 512-byte blocks on Linux (getrusage(2)), read operations on macOS. `None`: this system does not count them for
+    /// one thread (macOS), or has no `getrusage`.
+    pub(crate) fn usage(thread: bool) -> Option<[u64; 3]> {
+        #[cfg(target_os = "linux")]
+        let who = if thread { libc::RUSAGE_THREAD } else { libc::RUSAGE_SELF };
+        #[cfg(all(unix, not(target_os = "linux")))]
+        let who = if thread { return None } else { libc::RUSAGE_SELF };
+        #[cfg(unix)]
+        {
+            // SAFETY: `rusage` is numbers only (zero is a valid value), and the call writes into it and keeps nothing.
+            let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+            (unsafe { libc::getrusage(who, &mut u) } == 0).then(|| [u.ru_inblock as u64, u.ru_majflt as u64, u.ru_minflt as u64])
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = thread;
+            None
+        }
+    }
+    /// Adds what `usage` counted since `before` to the three counters from `at` on.
+    pub(crate) fn add_usage(at: usize, thread: bool, before: Option<[u64; 3]>) {
+        if let (Some(now), Some(before)) = (usage(thread), before) {
+            (0..3).for_each(|i| add_count(at + i, now[i].saturating_sub(before[i])));
+        }
     }
 
     /// Abort the process between the two commits of a store commit.
@@ -2052,6 +2099,8 @@ struct Writer {
     dirty: bool,
     /// Bytes of spans handed to the index since the last commit: text plus `FACT_BYTES` per span.
     uncommitted_bytes: usize,
+    /// Spans applied since the last commit (`testing::COMMIT_TIMES`, ANU-89 step 4).
+    applied_spans: u64,
     /// The number the next new trace gets.
     next_num: u64,
     /// Saved-sum rows of recent commits, as the last commit holds them.
@@ -2194,6 +2243,8 @@ impl Writer {
         self.dirty = true;
         match op {
             Prepared::Spans { replace, items, places } => {
+                self.applied_spans += items.len() as u64;
+                testing::add_count(36, items.len() as u64);
                 self.number(items.iter().map(|x| x.trace_id.as_str()))?;
                 let mut places = places.into_iter();
                 // The batch in work: the cut texts of its spans stay in memory until it is done (3.3).
@@ -3159,6 +3210,12 @@ impl Writer {
     /// (`delete_traces`): no trace is touched, the saved sums lose what the deleted spans gave them.
     fn commit_inner(&mut self, traces_only: bool, alone: Option<Alone>) -> Result<u64> {
         let all = Instant::now();
+        // What can make this commit wait (ANU-89 step 4): the merges that run next to it now, and the disk.
+        let (merges, bytes) = self.span_rule.running();
+        for (at, n) in [(40, merges), (41, bytes), (42, self.trace_rule.running().0), (37, std::mem::take(&mut self.applied_spans))] {
+            testing::COMMIT_TIMES[at].store(n, Relaxed);
+        }
+        let used = (testing::usage(false), testing::usage(true));
         if self.check {
             self.check_read_back()?;
         }
@@ -3398,6 +3455,8 @@ impl Writer {
         }
         testing::add_time(14, part);
         testing::add_time(1, all);
+        testing::add_usage(43, false, used.0);
+        testing::add_usage(46, true, used.1);
         testing::add_count(0, 1);
         let segments = |s: &tantivy::Searcher| s.segment_readers().len() as u64;
         testing::COMMIT_TIMES[27].store(segments(&self.reader.searcher()), Relaxed);
@@ -3485,9 +3544,10 @@ impl Writer {
             match msg {
                 Some(Msg::Op { at, bytes, op }) => {
                     if shared.failed.lock().unwrap().is_none() {
-                        let part = Instant::now();
+                        let (part, used) = (Instant::now(), testing::usage(true));
                         let applied = self.apply(op, at, bytes > self.opts.max_queued_bytes);
                         testing::add_time(15, part);
+                        testing::add_usage(49, true, used);
                         testing::add_count(29, 1);
                         if let Err(e) = applied {
                             // Gate 6 (F69): the caches of the batch go with the error, not with the store.
@@ -4912,6 +4972,7 @@ impl Store {
                 last_opstamp: 0,
                 dirty: false,
                 uncommitted_bytes: 0,
+                applied_spans: 0,
                 next_num: next_trace_num(&treader.searcher())?,
                 rows: HashMap::new(),
                 repaired_rows: HashMap::new(),

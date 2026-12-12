@@ -1,0 +1,14 @@
+failures:
+
+---- merge::tests::running_counts_the_merges_that_hold_committed_segments stdout ----
+
+thread 'merge::tests::running_counts_the_merges_that_hold_committed_segments' (36079376) panicked at crates/core/src/merge.rs:751:9:
+assertion failed: crate::store::testing::COMMIT_TIMES[38].load(Relaxed) - started_before >= 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+failures:
+    merge::tests::running_counts_the_merges_that_hold_committed_segments
+
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 137 filtered out; finished in 3.69s
+
+error: test failed, to rerun pass `-p magpiedb --lib`

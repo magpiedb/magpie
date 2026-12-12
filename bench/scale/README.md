@@ -90,6 +90,13 @@ two `prepare_commit` and `commit` calls of Tantivy, the reader reloads, the merg
 as its change since the commit before, in ms (a count where its name says so); then the commit as the harness saw it
 and the spans written. Every 100 commits the log has one such row.
 
+The columns that say WHY a commit is slow (ANU-89 step 4): read a commit time next to the spans it holds ("spans applied"),
+the merges of committed segments that ran when it began, with their bytes, and the disk reads and page faults of the
+process and of the writer thread (`getrusage`, always on). The three "running" columns and "since the commit before" are
+of the LAST store commit of the row, not a sum (a row can hold 2 or 3 store commits). The disk reads are 512-byte blocks
+on Linux and read operations on macOS. The writer-thread columns are counted on Linux only: on macOS they are 0, not
+"none". Merge and indexing threads read the disk too: their reads are in the process columns only.
+
 ## Data
 
 Vocabulary of 50,000 synthetic words, Zipf-like. Needles (not in the vocabulary): RARE (~1 span in 100,000, at least ~40
