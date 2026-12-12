@@ -287,12 +287,24 @@ fn restore_from_copy(dir: &Path) -> R<Store> {
 /// The log sink of `crash --sink`: each call as a file `<first record as 20 digits>.log` (a temporary file, then a
 /// rename: a file there is always whole, also after a kill). No flush to the disk: the test kills the process, and the
 /// system keeps what it wrote (a power cut is not tested here). It refuses a call whose records do not go on from the
-/// last one of this process (the store then fails, and the child stops: a failure of the run).
+/// last one of this process (the store then fails, and the child stops: a failure of the run). With a `linger` it has
+/// a rate limit (H7, ANU-128): `ready_at` says the end of the last call plus the linger, and the store waits for that
+/// moment before it takes the records that wait (kills 0 and 1 of every 4: a kill then can come in such a wait).
 struct DirSink {
     dir: PathBuf,
     next: Mutex<u64>,
     /// A wait in each `keep` (the even kills of `crash --sink`: the kill then comes while `keep` waits).
     slow: Duration,
+    /// Zero: no rate limit (`ready_at` is the default, None).
+    linger: Duration,
+    /// The end of the last call (with a linger).
+    last: Mutex<Option<Instant>>,
+}
+
+impl DirSink {
+    fn new(dir: PathBuf, slow: Duration, linger: Duration) -> DirSink {
+        DirSink { dir, next: Mutex::new(0), slow, linger, last: Mutex::new(None) }
+    }
 }
 
 impl LogSink for DirSink {
@@ -322,7 +334,16 @@ impl LogSink for DirSink {
         drop(f);
         fs::rename(&tmp, self.dir.join(format!("{first:020}.log")))?;
         *next = last + 1;
+        if !self.linger.is_zero() {
+            *self.last.lock().unwrap() = Some(Instant::now());
+        }
         Ok(())
+    }
+    fn ready_at(&self) -> Option<Instant> {
+        match self.linger.is_zero() {
+            true => None,
+            false => self.last.lock().unwrap().map(|l| l + self.linger),
+        }
     }
 }
 
@@ -1459,8 +1480,9 @@ fn crash(a: &[String]) -> R<()> {
     // `--sink`: records of the store's log compared with the copy, files of the copy put in place of the log, kills
     // where the in-flight write was in the copy.
     // Then: kills opened the normal way with the same copy, kills where the local log had records that the copy did
-    // not have, restores from the backup and the copy that held the state of the store.
-    let mut sunk = [0u64; 6];
+    // not have, restores from the backup and the copy that held the state of the store, kills whose child's sink had a
+    // rate limit (`ready_at`, H7).
+    let mut sunk = [0u64; 7];
     let mut r = rng(seed);
     let (mut fails, mut iters) = (vec![], vec![]);
     let (mut max_open_ms, mut max_verify_ms, mut inflight_landed, mut acked_total, mut lost_total, mut lost_kills) = (0f64, 0f64, 0u32, 0u64, 0u64, 0u32);
@@ -1509,6 +1531,11 @@ fn crash(a: &[String]) -> R<()> {
         let normal_reopen = sink() && i % 2 == 0;
         if normal_reopen {
             cmd.env("STRESS_SINK_SLOW_MS", "20");
+        }
+        // H7: kills 0 and 1 of every 4 (one of each way to reopen) have a sink with a rate limit of 30 ms.
+        if sink() && i % 4 < 2 {
+            cmd.env("STRESS_SINK_LINGER_MS", "30");
+            sunk[6] += 1;
         }
         let place = (rebuild.is_some() && i % 3 > 0).then(|| (i % 3 - 1) as usize);
         if let Some(place) = place {
@@ -1610,7 +1637,7 @@ fn crash(a: &[String]) -> R<()> {
         let opened = if normal_reopen {
             // The normal open, with a sink on the same copy: the local log as the kill left it.
             sunk[3] += 1;
-            let log_sink = std::sync::Arc::new(DirSink { dir: sink_dir(&dir), next: Mutex::new(0), slow: Duration::ZERO }) as std::sync::Arc<dyn LogSink>;
+            let log_sink = std::sync::Arc::new(DirSink::new(sink_dir(&dir), Duration::ZERO, Duration::ZERO)) as std::sync::Arc<dyn LogSink>;
             Store::open(&dir, Options { log_sink: Some(log_sink), ..base_opts() })
         } else {
             Store::open(&dir, Options { strict_log: sink(), ..base_opts() })
@@ -1774,7 +1801,7 @@ fn crash(a: &[String]) -> R<()> {
             "removed_by_a_delete_of_their_session": model.on_sessions[1], "removed_by_a_delete_of_the_last_trace_of_their_session": model.on_sessions[2],
             "removed_by_a_drop_of_the_last_trace_of_their_session": model.on_sessions[3]},
         "kills_that_lost_acknowledged_writes": lost_kills, "acknowledged_writes_lost": lost_total,
-        "log_sink": if sink() { json!({"on": true, "what": "odd kills: the store's log replaced by the copy of the log sink, opened with the strict log; even kills (a slow keep in the child): the normal open with a sink on the same copy; after every kill a restore from the first backup and the copy alone must be the state of the store", "records_of_the_log_equal_to_the_copy": sunk[0], "files_of_the_copy_put_in_place_of_the_log": sunk[1], "kills_where_the_in_flight_write_was_in_the_store": sunk[2], "kills_opened_the_normal_way_with_the_same_copy": sunk[3], "of_them_with_records_in_the_local_log_that_the_copy_lacked": sunk[4], "restores_from_the_backup_and_the_copy_equal_to_the_store": sunk[5]}) } else { json!({"on": false}) },
+        "log_sink": if sink() { json!({"on": true, "what": "odd kills: the store's log replaced by the copy of the log sink, opened with the strict log; even kills (a slow keep in the child): the normal open with a sink on the same copy; after every kill a restore from the first backup and the copy alone must be the state of the store", "records_of_the_log_equal_to_the_copy": sunk[0], "files_of_the_copy_put_in_place_of_the_log": sunk[1], "kills_where_the_in_flight_write_was_in_the_store": sunk[2], "kills_opened_the_normal_way_with_the_same_copy": sunk[3], "of_them_with_records_in_the_local_log_that_the_copy_lacked": sunk[4], "restores_from_the_backup_and_the_copy_equal_to_the_store": sunk[5], "kills_whose_child_sink_had_a_rate_limit_of_30_ms": sunk[6]}) } else { json!({"on": false}) },
         "max_reopen_ms": max_open_ms, "max_verify_ms": max_verify_ms, "failures": fails, "iterations": iters});
     finish(&name, v, &dir)
 }
@@ -1792,7 +1819,8 @@ fn commit_seqs(dir: &Path) -> Option<(u64, u64)> {
 fn child_crash(a: &[String]) -> R<()> {
     let (dir, mut k, mut j): (&str, u64, usize) = (&a[2], a[3].parse()?, a[4].parse()?);
     let slow = Duration::from_millis(std::env::var("STRESS_SINK_SLOW_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
-    let log_sink = sink().then(|| std::sync::Arc::new(DirSink { dir: sink_dir(Path::new(dir)), next: Mutex::new(0), slow }) as std::sync::Arc<dyn LogSink>);
+    let linger = Duration::from_millis(std::env::var("STRESS_SINK_LINGER_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+    let log_sink = sink().then(|| std::sync::Arc::new(DirSink::new(sink_dir(Path::new(dir)), slow, linger)) as std::sync::Arc<dyn LogSink>);
     let st = Store::open(dir, Options { commit_interval: Some(Duration::from_millis(200)), log_sink, ..base_opts() })?;
     let mut out = std::io::stdout();
     let mut groups = 0;

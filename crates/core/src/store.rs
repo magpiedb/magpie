@@ -764,6 +764,9 @@ pub mod testing {
         st.packed.counts()
     }
 
+    /// The clock of a test for the wait for `LogSink::ready_at` (`SINK_CLOCK`).
+    pub use crate::sink::TestClock;
+
     /// The bytes that wait for the log sink of this store now (`Options::max_sink_bytes`): reserved by callers, in
     /// the queue, in the `keep` call that runs. 0 with no sink.
     pub fn sink_bytes(st: &super::Store) -> usize {
@@ -953,6 +956,9 @@ pub mod testing {
         pub static BIG_TRACE_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(super::BIG_TRACE_SPANS) };
         /// The writer thread of a store that this thread opens panics at its first write.
         pub static PANIC_IN_WRITER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// A store that this thread opens with a log sink waits for `LogSink::ready_at` by this clock, not by the
+        /// time of the machine (sink.rs): a test moves it, and counts the waits of the writes by it.
+        pub static SINK_CLOCK: std::cell::RefCell<Option<std::sync::Arc<crate::sink::TestClock>>> = const { std::cell::RefCell::new(None) };
         /// The test switch of the scan search (ANU-72 build step 3; docs/DESIGN-PIECES.md 6.6): the exact and slow
         /// search that answers the spans with a pointer, and the reference of the fast search. With the switch on,
         /// a store that this thread opens answers a text condition on `input` and `output` by a scan for every span
@@ -4554,7 +4560,8 @@ impl Store {
                         let _queued = failing.queued.lock().unwrap_or_else(|e| e.into_inner());
                         failing.space.notify_all();
                     });
-                    let q = crate::sink::Queue::new(s.clone(), sink_from - 1, opts.max_sink_bytes, on_fail);
+                    let clock = testing::SINK_CLOCK.with(|c| c.borrow().clone());
+                    let q = crate::sink::Queue::new(s.clone(), sink_from - 1, opts.max_sink_bytes, on_fail, clock);
                     wal.lock().unwrap().set_sink(q.clone());
                     Some(q)
                 }

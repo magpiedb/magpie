@@ -76,7 +76,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use magpiedb::*;
@@ -3843,19 +3843,24 @@ impl Drop for TempDir {
 /// as a log file `<first record as 20 digits>.log` into a second folder (a temporary file, then a rename), and checks
 /// what it gets: the first record of each call follows the last one, each record has the number of its place and its
 /// header says it, and each start of a reopen gives the number after the last record (a store of this test never
-/// stops without giving the sink what it has).
+/// stops without giving the sink what it has). With a `linger` it has a rate limit (H7, ANU-128): `ready_at` says the
+/// end of the last call plus the linger, so the store waits for that moment before it takes the records that wait.
 struct CopySink {
     dir: TempDir,
     /// The number of the next record. 0: not started yet.
     next: std::sync::Mutex<u64>,
     wrong: std::sync::Mutex<Option<String>>,
+    /// Zero: no rate limit (`ready_at` is the default, None).
+    linger: Duration,
+    /// The end of the last call (with a linger).
+    last: std::sync::Mutex<Option<Instant>>,
 }
 
 impl CopySink {
-    fn new(tag: &str) -> std::sync::Arc<CopySink> {
+    fn new(tag: &str, linger: Duration) -> std::sync::Arc<CopySink> {
         let dir = TempDir::new(tag);
         std::fs::create_dir_all(&dir.0).unwrap();
-        std::sync::Arc::new(CopySink { dir, next: std::sync::Mutex::new(0), wrong: std::sync::Mutex::new(None) })
+        std::sync::Arc::new(CopySink { dir, next: std::sync::Mutex::new(0), wrong: std::sync::Mutex::new(None), linger, last: std::sync::Mutex::new(None) })
     }
 
     fn check(&self, ctx: &str) {
@@ -3930,7 +3935,18 @@ impl LogSink for CopySink {
         std::fs::rename(&tmp, self.dir.0.join(format!("{first:020}.log")))?;
         *next = last + 1;
         SINK_COUNTS[1].fetch_add(records.len(), Ordering::Relaxed);
+        if !self.linger.is_zero() {
+            *self.last.lock().unwrap() = Some(Instant::now());
+            SINK_COUNTS[4].fetch_add(1, Ordering::Relaxed);
+        }
         Ok(())
+    }
+
+    fn ready_at(&self) -> Option<Instant> {
+        match self.linger.is_zero() {
+            true => None,
+            false => self.last.lock().unwrap().map(|l| l + self.linger),
+        }
     }
 }
 
@@ -3956,8 +3972,8 @@ fn sink_records_of(dir: &Path) -> Vec<(u64, Vec<u8>)> {
 
 /// The log sink in the model runs: crash checks that opened the crash copy with the log of the sink, records given
 /// to the sinks, records of a crash copy's log compared byte for byte with the sink's, restores after a normal open
-/// with a sink that lacked the records of the local log.
-static SINK_COUNTS: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+/// with a sink that lacked the records of the local log, `keep` calls of sinks with a rate limit (`ready_at`, H7).
+static SINK_COUNTS: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
 
 fn opts_for(seed: u64) -> Options {
     let threads = if seed % 4 == 1 { 4 } else { 1 };
@@ -4119,7 +4135,7 @@ fn crash_checks(ctx: &str, src: &Path, opts: &Options, hist: &[State], g: &mut G
         // never got them.
         let local = sink_records_of(&copy.0.join("wal"));
         if let Some(&(first_local, _)) = local.first() {
-            let lag = CopySink::new("lag");
+            let lag = CopySink::new("lag", Duration::ZERO);
             lag.fill(&kept.range(..first_local).map(|(q, b)| (*q, b.clone())).collect::<Vec<_>>());
             let (opened, base) = (TempDir::new("lag-open"), TempDir::new("lag-base"));
             copy_dir(&copy.0, &opened.0);
@@ -4328,7 +4344,10 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
     (m.cur.priced, m.vis.priced) = (opts.prices.is_some(), opts.prices.is_some());
     // The store of the case (and no other store of it) gives a copy of its log to a sink, when it has a log
     // (ANU-122): every write waits for it, and the crash checks open a crash copy with the sink's files as its log.
-    let sink = (opts.durability != Durability::None).then(|| CopySink::new(&format!("{seed}-sink")));
+    // For one seed in three the sink has a rate limit of 2 ms (`ready_at`, H7): the store waits for its moment
+    // before it takes the records that wait.
+    let linger = if seed % 3 == 1 { Duration::from_millis(2) } else { Duration::ZERO };
+    let sink = (opts.durability != Durability::None).then(|| CopySink::new(&format!("{seed}-sink"), linger));
     let sinked = |o: Options| Options { log_sink: sink.clone().map(|s| s as std::sync::Arc<dyn LogSink>), ..o };
     let mut st = Store::open(&dir.0, sinked(opts.clone())).unwrap();
     // A reopen comes with other doc store settings: they hold for new files only, and no answer may change.
@@ -5155,8 +5174,8 @@ fn model_small() {
         assert!(errs_hit >= 25, "the generator makes too few error_text queries that match: {errs_hit} of {errs}");
     }
     let sunk = SINK_COUNTS.each_ref().map(|n| n.load(Ordering::Relaxed));
-    eprintln!("the log sink (ANU-122): {} crash copies opened with the log of the sink, {} records given to sinks, {} records of a crash copy compared with the sink's bytes, {} restores after a normal open with a sink that lacked the records of the local log", sunk[0], sunk[1], sunk[2], sunk[3]);
-    assert!(std::env::var_os("MODEL_SEED").is_some() || (sunk[0] >= SINK_FLOOR && sunk[2] >= SINK_FLOOR && sunk[3] >= SINK_FLOOR), "too few crash checks with the log sink: {sunk:?}");
+    eprintln!("the log sink (ANU-122): {} crash copies opened with the log of the sink, {} records given to sinks, {} records of a crash copy compared with the sink's bytes, {} restores after a normal open with a sink that lacked the records of the local log, {} keep calls of sinks with a rate limit (ready_at, H7)", sunk[0], sunk[1], sunk[2], sunk[3], sunk[4]);
+    assert!(std::env::var_os("MODEL_SEED").is_some() || (sunk[0] >= SINK_FLOOR && sunk[2] >= SINK_FLOOR && sunk[3] >= SINK_FLOOR && sunk[4] >= SINK_FLOOR), "too few crash checks with the log sink: {sunk:?}");
     eprintln!("model_small done; contains and prefix queries made by the model runs of this process so far: {}", inside_made());
 }
 

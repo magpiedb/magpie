@@ -14,14 +14,19 @@
 //! for `kept` to reach its number (`Queue::wait_kept`): many callers share one call, as many share one disk flush
 //! (`wal::Flusher`). A record that no caller waits for (the retention timer) goes in its place all the same.
 //!
+//! A sink with a rate limit (H7, ANU-128): before it takes the records that wait, the thread asks the sink when it
+//! can take the call (`LogSink::ready_at`) and waits until then (`Queue::linger`), so the records that come meanwhile
+//! go in the same call. The wait ends at most `MAX_SINK_READY_WAIT` after the ask, and at once when the store closes.
+//!
 //! The open (the review of H1): the sink says first what it holds (`LogSink::start`). A record can be in the local
 //! log and not in the copy: its `keep` failed, or the process died while `keep` waited. The open gives the sink
 //! every such record (`Wal::give_to_sink`) before it returns, and the log keeps each of its files until the sink has
 //! all its records (`Wal::committed` deletes up to the lesser of the commit and `Queue::kept`). A copy that holds a
 //! record the local log does not (it is ahead: the machine lost the end of its log) refuses the open (`Wal::open`).
 
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use crate::wal::Bytes;
 
@@ -109,6 +114,117 @@ pub trait LogSink: Send + Sync {
     /// in blocks of at most 1 MiB (`LogRecord::blocks`): never copy them into one buffer per record or per call for
     /// no reason, a record can be tens of megabytes. The callers of these records wait until this returns.
     fn keep(&self, first_seq: u64, last_seq: u64, records: &LogRecords<'_>) -> std::io::Result<()>;
+
+    /// When this sink can take its next `keep` call. `None` (the default): at once, as a sink with no limit.
+    ///
+    /// For a sink with a rate limit (for example at most one call per 250 ms, one object in a bucket each time):
+    /// return the moment of the last call plus 250 ms. When records wait for the sink, the store asks this once,
+    /// then waits until that moment BEFORE it takes the records that wait: the records that come meanwhile go in
+    /// the same `keep` call, and a write waits about one such wait, not two (the call of the first record, then the
+    /// sink's own wait inside `keep` with the records that came behind it).
+    ///
+    /// The wait has a bound: a moment more than `MAX_SINK_READY_WAIT` (1 s) after the ask counts as 1 s after it.
+    /// The store asks once for each call, so a moment that moves on every ask does not make a wait longer. A moment
+    /// that has passed means at once. At `close` (and when the store goes) the store does not ask and does not wait:
+    /// no record can come any more. So `keep` can come before the moment: take the records then (wait inside `keep`
+    /// if the limit must hold). The callers of the records wait too, as they wait for `keep`.
+    ///
+    /// Called from the thread of the sink, with no lock of the store held, before each `keep` call. Return at once:
+    /// the store does not bound the time of this call. A panic of it is an error of the sink: the store fails, as with
+    /// a panic of `keep`.
+    fn ready_at(&self) -> Option<Instant> {
+        None
+    }
+}
+
+/// The longest wait of the store for `LogSink::ready_at` before one `keep` call: 1 s. A later moment counts as 1 s
+/// after the ask.
+pub const MAX_SINK_READY_WAIT: Duration = Duration::from_secs(1);
+
+/// A clock that moves only when a test moves it (`testing::SINK_CLOCK`). A store opened on a thread that set it waits
+/// for `LogSink::ready_at` by this clock, not by the time of the machine. For tests only.
+#[doc(hidden)]
+pub struct TestClock {
+    base: Instant,
+    state: Mutex<ClockState>,
+    moved: Condvar,
+}
+
+#[derive(Default)]
+struct ClockState {
+    /// The time since `base`.
+    at: Duration,
+    /// The threads that wait for this clock now.
+    waiting: usize,
+    /// The waits for this clock that began, all together.
+    waits: u64,
+}
+
+impl TestClock {
+    pub fn new() -> Arc<TestClock> {
+        Arc::new(TestClock { base: Instant::now(), state: Mutex::new(ClockState::default()), moved: Condvar::new() })
+    }
+
+    /// Now by this clock: the moment it was made, plus each `advance`.
+    pub fn now(&self) -> Instant {
+        self.base + self.state.lock().unwrap().at
+    }
+
+    /// The time since the clock was made, by this clock.
+    pub fn elapsed(&self) -> Duration {
+        self.state.lock().unwrap().at
+    }
+
+    pub fn advance(&self, by: Duration) {
+        self.state.lock().unwrap().at += by;
+        self.moved.notify_all();
+    }
+
+    /// Blocks until this clock is at `until`: for a sink of a test that waits inside `keep`.
+    pub fn sleep_until(&self, until: Instant) {
+        let mut st = self.state.lock().unwrap();
+        st.waiting += 1;
+        st.waits += 1;
+        while self.base + st.at < until {
+            st = self.moved.wait(st).unwrap();
+        }
+        st.waiting -= 1;
+    }
+
+    /// The threads that wait for this clock now: the thread of a sink in its wait for `ready_at`, and `sleep_until`.
+    pub fn waiting(&self) -> usize {
+        self.state.lock().unwrap().waiting
+    }
+
+    /// The waits for this clock that began since it was made.
+    pub fn waits(&self) -> u64 {
+        self.state.lock().unwrap().waits
+    }
+
+    fn begin_wait(&self) {
+        let mut st = self.state.lock().unwrap();
+        st.waiting += 1;
+        st.waits += 1;
+    }
+
+    fn end_wait(&self) {
+        self.state.lock().unwrap().waiting -= 1;
+    }
+}
+
+/// The clock of the wait for `LogSink::ready_at`: the machine's, or a test's (`testing::SINK_CLOCK`).
+enum Clock {
+    Machine,
+    Test(Arc<TestClock>),
+}
+
+impl Clock {
+    fn now(&self) -> Instant {
+        match self {
+            Clock::Machine => Instant::now(),
+            Clock::Test(c) => c.now(),
+        }
+    }
 }
 
 impl std::fmt::Debug for dyn LogSink {
@@ -193,6 +309,8 @@ pub(crate) struct Queue {
     max_bytes: usize,
     /// Called once when `keep` fails, with the reason: fails the store (`Shared::failed`).
     on_fail: Box<dyn Fn(&str) + Send + Sync>,
+    /// The clock of the wait for `LogSink::ready_at`.
+    clock: Clock,
 }
 
 #[derive(Default)]
@@ -208,13 +326,17 @@ struct State {
     failed: Option<String>,
     /// The store closes: the thread gives the sink what is left, then ends.
     closing: bool,
+    /// The thread waits for the moment of `LogSink::ready_at` (`linger`): a record that comes does not wake it.
+    lingering: bool,
 }
 
 impl Queue {
-    /// `kept`: the sink has every record up to this number already (`LogSink::start`, `Wal::sink_from`).
-    pub fn new(sink: Arc<dyn LogSink>, kept: u64, max_bytes: usize, on_fail: Box<dyn Fn(&str) + Send + Sync>) -> Arc<Queue> {
+    /// `kept`: the sink has every record up to this number already (`LogSink::start`, `Wal::sink_from`). `clock`: a
+    /// clock of a test for the wait for `LogSink::ready_at` (`testing::SINK_CLOCK`); None: the machine's.
+    pub fn new(sink: Arc<dyn LogSink>, kept: u64, max_bytes: usize, on_fail: Box<dyn Fn(&str) + Send + Sync>, clock: Option<Arc<TestClock>>) -> Arc<Queue> {
         let state = State { kept, ..Default::default() };
-        Arc::new(Queue { sink, state: Mutex::new(state), came: Condvar::new(), moved: Condvar::new(), max_bytes, on_fail })
+        let clock = clock.map_or(Clock::Machine, Clock::Test);
+        Arc::new(Queue { sink, state: Mutex::new(state), came: Condvar::new(), moved: Condvar::new(), max_bytes, on_fail, clock })
     }
 
     /// Every record up to this number is with the sink. The log deletes no file with a later record
@@ -277,8 +399,11 @@ impl Queue {
         }
         st.queued += bytes.len();
         st.queue.push(Held { seq, bytes });
+        let wake = !st.lingering; // in its wait for `ready_at` the thread takes it at the end of the wait
         drop(st);
-        self.came.notify_one();
+        if wake {
+            self.came.notify_one();
+        }
     }
 
     /// Returns when the sink has record `seq`, or with the error of the sink.
@@ -307,7 +432,9 @@ impl Queue {
         std::thread::Builder::new().name("magpie-sink".into()).spawn(move || q.run())
     }
 
-    /// The thread of the sink: one `keep` call at a time, with everything that waits.
+    /// The thread of the sink: one `keep` call at a time, with everything that waits. Before it takes the records
+    /// that wait, it asks the sink when it can take the call (`LogSink::ready_at`) and waits until then (`linger`):
+    /// the records that come meanwhile go in the same call.
     fn run(&self) {
         loop {
             let batch = {
@@ -317,6 +444,19 @@ impl Queue {
                 }
                 if st.failed.is_some() || st.queue.is_empty() {
                     return; // failed, or closing with nothing left
+                }
+                if !st.closing {
+                    // Code of the user: with no lock (a caller appends under the lock of the log, then takes this
+                    // one). Only this thread takes records or fails the queue, so they still wait after it.
+                    let (first, last) = (st.queue[0].seq, st.queue[st.queue.len() - 1].seq);
+                    drop(st);
+                    let at = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.sink.ready_at()));
+                    let Ok(at) = at else {
+                        // A panic of the sink is an error of the sink: a caller must never wait for a thread that is gone.
+                        self.fail(self.state.lock().unwrap(), format!("ready_at panicked before the call of records {first} to {last}"));
+                        return;
+                    };
+                    st = self.linger(at);
                 }
                 std::mem::take(&mut st.queue)
             };
@@ -333,24 +473,58 @@ impl Queue {
             };
             let mut st = self.state.lock().unwrap();
             st.queued -= bytes;
-            match &why {
-                None => st.kept = last,
-                Some(why) => {
-                    st.failed = Some(why.clone());
-                    // What waits behind it is never given: those callers get the error.
-                    let left: usize = st.queue.drain(..).map(|h| h.bytes.len()).sum();
-                    st.queued -= left;
-                }
-            }
-            drop(st);
-            if let Some(why) = &why {
-                (self.on_fail)(why);
-            }
-            self.moved.notify_all();
-            if why.is_some() {
+            if let Some(why) = why {
+                self.fail(st, why);
                 return;
             }
+            st.kept = last;
+            drop(st);
+            self.moved.notify_all();
         }
+    }
+
+    /// The wait for the moment of `LogSink::ready_at`: until `at`, at most `MAX_SINK_READY_WAIT` after now, or until
+    /// the store closes (no record can come any more). `None`, or a moment that has passed: no wait. Records that
+    /// come meanwhile do not wake the thread (`State::lingering`). Returns with the lock, the records still there.
+    fn linger(&self, at: Option<Instant>) -> MutexGuard<'_, State> {
+        let mut st = self.state.lock().unwrap();
+        let now = self.clock.now();
+        let Some(until) = at.and_then(|at| Some(at.min(now.checked_add(MAX_SINK_READY_WAIT)?))) else { return st };
+        if st.closing || until <= now {
+            return st;
+        }
+        st.lingering = true;
+        if let Clock::Test(c) = &self.clock {
+            c.begin_wait();
+        }
+        loop {
+            let now = self.clock.now();
+            if st.closing || now >= until {
+                break;
+            }
+            // The clock of a test moves by hand: look at it again every millisecond.
+            let wait = match &self.clock {
+                Clock::Machine => until - now,
+                Clock::Test(_) => Duration::from_millis(1),
+            };
+            st = self.came.wait_timeout(st, wait).unwrap().0;
+        }
+        if let Clock::Test(c) = &self.clock {
+            c.end_wait();
+        }
+        st.lingering = false;
+        st
+    }
+
+    /// The sink failed (an error or a panic of `keep` or `ready_at`): no later call. What waits is never given: those
+    /// callers get the error, and the store fails (`on_fail`).
+    fn fail(&self, mut st: MutexGuard<'_, State>, why: String) {
+        st.failed = Some(why.clone());
+        let left: usize = st.queue.drain(..).map(|h| h.bytes.len()).sum();
+        st.queued -= left;
+        drop(st);
+        (self.on_fail)(&why);
+        self.moved.notify_all();
     }
 
     /// The store closes (its writer thread has ended, so no record comes any more): the thread gives the sink what

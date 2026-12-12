@@ -504,15 +504,21 @@ fn the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds() 
     st.close()?;
     let sink = TestSink::new();
     let c = Store::open(&copy, opts(Durability::Os, &sink))?;
-    assert_eq!(*sink.calls.lock().unwrap(), vec![(1, 4, 4)], "a new sink gets the 4 records of the log at the open");
+    // The 4 records reach the sink before the open returns, in order, each once (`check`), in one call or more: the
+    // thread of the sink can take the first ones before the open gives the rest (7 runs of 300 on the code before
+    // H7, `results/anu128/catch-up-race.txt`).
+    let calls = sink.calls.lock().unwrap().clone();
+    let covered = (calls.first().map(|c| c.0), calls.last().map(|c| c.1), calls.iter().map(|c| c.2).sum::<usize>());
+    assert_eq!(covered, (Some(1), Some(4), 4), "a new sink gets the 4 records of the log at the open: {calls:?}");
     assert_eq!(c.span_count(), 1, "the test is wrong: the replay");
     c.write(vec![span("x", "2", now_ms())])?;
-    assert_eq!(*sink.calls.lock().unwrap(), vec![(1, 4, 4), (5, 5, 1)]);
+    assert_eq!(sink.calls.lock().unwrap().last(), Some(&(5, 5, 1)), "the write after the open");
+    let n = sink.calls.lock().unwrap().len();
     c.close()?;
     assert!(log_records(&copy).is_empty(), "a clean close left log files that the commit and the sink both hold");
     let c = Store::open(&copy, opts(Durability::Os, &sink))?;
     assert_eq!(*sink.starts.lock().unwrap(), vec![SinkHolds::Nothing, SinkHolds::UpTo(5)]);
-    assert_eq!(sink.calls.lock().unwrap().len(), 2, "a sink that holds every record got a call at the open");
+    assert_eq!(sink.calls.lock().unwrap().len(), n, "a sink that holds every record got a call at the open");
     c.close()?;
     let sink = TestSink::new();
     let c = Store::open(&copy, opts(Durability::Os, &sink))?;
@@ -1036,4 +1042,353 @@ fn an_error_of_start_refuses_the_open() -> Result<()> {
     assert!(err.contains("cannot tell what it holds") && err.contains("the copy cannot be read"), "the error: {err}");
     assert_eq!(files_of(&a), before, "the refused open changed the store");
     Ok(())
+}
+
+// H7 (ANU-128): `LogSink::ready_at`. The store asks the sink when it can take its next call, and waits until then
+// BEFORE it takes the records that wait, so the records that come meanwhile go in the same call. The tests run the
+// wait on a clock of the test (`testing::SINK_CLOCK`): they move it by hand and count the calls and the wait of each
+// write by it, with no sleep that decides a result.
+
+/// What `ready_at` of a `ClockSink` answers.
+#[derive(Clone, Copy, Debug)]
+enum Ready {
+    /// A rate limit: the start of the last call plus this (None before the first call). A call that comes before
+    /// that moment waits inside `keep` for it, by the clock, as a sink with a rate limit must.
+    Linger(Duration),
+    /// An hour from now, at each ask.
+    Far,
+    /// This much from now, at each ask: a moment that moves on every ask.
+    Moving(Duration),
+    /// A panic.
+    Panic,
+}
+
+/// A sink of the tests on a clock of the test: `ready_at` answers by `ready`; `keep` notes the time of the call by
+/// the clock, then goes to a `TestSink` (which checks the order and keeps the bytes).
+struct ClockSink {
+    clock: Arc<testing::TestClock>,
+    ready: Ready,
+    inner: Arc<TestSink>,
+    /// The start of the last call, by the clock.
+    last: Mutex<Option<Instant>>,
+    /// (first, last, the time of the call by the clock).
+    calls: Mutex<Vec<(u64, u64, Duration)>>,
+    asked: AtomicUsize,
+    /// Calls that came before the moment of the rate limit (`Ready::Linger`).
+    early: AtomicUsize,
+}
+
+impl ClockSink {
+    fn new(clock: &Arc<testing::TestClock>, ready: Ready) -> Arc<ClockSink> {
+        Arc::new(ClockSink { clock: clock.clone(), ready, inner: TestSink::new(), last: Mutex::new(None), calls: Mutex::new(Vec::new()), asked: AtomicUsize::new(0), early: AtomicUsize::new(0) })
+    }
+    fn calls(&self) -> Vec<(u64, u64, Duration)> {
+        self.calls.lock().unwrap().clone()
+    }
+    fn asked(&self) -> usize {
+        self.asked.load(Ordering::SeqCst)
+    }
+    /// The moment that `ready_at` answers now.
+    fn moment(&self) -> Option<Instant> {
+        match self.ready {
+            Ready::Linger(d) => self.last.lock().unwrap().map(|l| l + d),
+            Ready::Far => Some(self.clock.now() + Duration::from_secs(3600)),
+            Ready::Moving(d) => Some(self.clock.now() + d),
+            Ready::Panic => panic!("the test sink panics in ready_at"),
+        }
+    }
+}
+
+impl LogSink for ClockSink {
+    fn start(&self) -> std::io::Result<SinkHolds> {
+        self.inner.start()
+    }
+    fn ready_at(&self) -> Option<Instant> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        self.moment()
+    }
+    fn keep(&self, first: u64, last: u64, records: &LogRecords<'_>) -> std::io::Result<()> {
+        if let Ready::Linger(_) = self.ready {
+            if let Some(at) = self.moment().filter(|at| self.clock.now() < *at) {
+                self.early.fetch_add(1, Ordering::SeqCst);
+                self.clock.sleep_until(at);
+            }
+        }
+        *self.last.lock().unwrap() = Some(self.clock.now());
+        self.calls.lock().unwrap().push((first, last, self.clock.elapsed()));
+        self.inner.keep(first, last, records)
+    }
+}
+
+/// Opens a store whose thread of the sink waits for `ready_at` by `clock` (`testing::SINK_CLOCK`).
+fn open_on_clock(path: &Path, clock: &Arc<testing::TestClock>, sink: Arc<dyn LogSink>, o: Options) -> Result<Store> {
+    testing::SINK_CLOCK.with(|c| *c.borrow_mut() = Some(clock.clone()));
+    let st = Store::open(path, Options { log_sink: Some(sink), ..o });
+    testing::SINK_CLOCK.with(|c| *c.borrow_mut() = None);
+    st
+}
+
+fn plain(durability: Durability) -> Options {
+    Options { durability, commit_interval: None, ..Default::default() }
+}
+
+/// Waits (at most 60 s of the machine) until `cond`.
+fn wait_for(what: &str, cond: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while !cond() {
+        assert!(Instant::now() < end, "{what}: not in 60 s");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Moves the clock by `step` each time something waits for it, until `done` (at most 20 steps). After each step it
+/// waits until `done`, or until a new wait for the clock began (of the store or of the sink).
+fn step_clock(clock: &testing::TestClock, step: Duration, done: impl Fn() -> bool) {
+    wait_for("something waits for the clock", || done() || clock.waiting() > 0);
+    for _ in 0..20 {
+        if done() {
+            return;
+        }
+        let seen = clock.waits();
+        clock.advance(step);
+        wait_for("a step of the clock", || done() || (clock.waits() > seen && clock.waiting() > 0));
+    }
+    panic!("20 steps of the clock, and the writes did not end");
+}
+
+/// Lets go of every wait for the clock when a failed assert ends the test (made inside a scope of threads that wait
+/// for the clock, which joins them): the test then ends, where it waited for those threads for ever.
+struct LetGo<'a>(&'a testing::TestClock);
+
+impl Drop for LetGo<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.advance(Duration::from_secs(7200));
+        }
+    }
+}
+
+/// Runs `f` on a thread of its own and returns its answer; fails the test when it has none in 60 s of the machine
+/// (the thread then stays, and the test process ends without it).
+fn in_time<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(Duration::from_secs(60)).unwrap_or_else(|_| panic!("{what}: no answer in 60 s"))
+}
+
+/// A sink with a rate limit (at most one call per 250 ms, by the clock) and `ready_at`: a write comes right after a
+/// call, and while the store waits for the moment of the sink, 7 more writes come. All 8 go in ONE call at 250 ms,
+/// and each waits 250 ms. Before H7 the store gave the first one alone at once, the sink waited inside `keep` until
+/// 250 ms, and the 7 others went in a second call, which waited until 500 ms: three calls, and 7 writes that waited
+/// two lingers.
+#[test]
+fn records_that_come_while_the_store_waits_for_the_sink_go_in_one_call() -> Result<()> {
+    const LINGER: Duration = Duration::from_millis(250);
+    let dir = Dir::new("linger");
+    let clock = testing::TestClock::new();
+    let sink = ClockSink::new(&clock, Ready::Linger(LINGER));
+    let st = open_on_clock(&dir.0, &clock, sink.clone(), plain(Durability::Os))?;
+    st.write(vec![span("l", "first", now_ms())])?; // no call before it: at once, at 0 ms
+    assert_eq!(sink.calls(), vec![(1, 1, Duration::ZERO)], "the first call");
+    let waits = std::thread::scope(|s| {
+        let _let_go = LetGo(&clock);
+        let write = |id: String| {
+            let (st, clock) = (&st, &clock);
+            s.spawn(move || {
+                let t0 = clock.elapsed();
+                st.write(vec![span("l", &id, now_ms())]).map(|_| clock.elapsed() - t0)
+            })
+        };
+        let mut hs = vec![write("w1".into())];
+        // Record 2 waits for the clock: for the moment of the sink in the store (H7), or in `keep` (before).
+        wait_for("record 2 waits for the sink", || clock.waiting() > 0);
+        hs.extend((2..9).map(|i| write(format!("w{i}"))));
+        wait_for("the 8 writes reach the log", || log_records(&dir.0).len() >= 9);
+        step_clock(&clock, LINGER, || hs.iter().all(|h| h.is_finished()));
+        hs.into_iter().map(|h| h.join().unwrap()).collect::<Result<Vec<_>>>()
+    })?;
+    assert_eq!(sink.calls(), vec![(1, 1, Duration::ZERO), (2, 9, LINGER)], "the calls (first, last, time by the clock): the 8 records that came during the wait go in one call at 250 ms");
+    assert_eq!(waits, vec![LINGER; 8], "the wait of each write by the clock: one linger");
+    assert_eq!(sink.early.load(Ordering::SeqCst), 0, "a call came before the moment the sink said");
+    assert_eq!(sink.asked(), 2, "the store asks once for each call");
+    sink.inner.check();
+    let kept = sink.inner.records.lock().unwrap().clone();
+    let in_files = log_records(&dir.0);
+    assert_eq!(in_files.len(), 9, "the test is wrong: the log has {} records", in_files.len());
+    for (seq, bytes) in &in_files {
+        assert_eq!(kept.get(seq), Some(bytes), "record {seq} of the log file is not the sink's");
+    }
+    st.close()
+}
+
+/// The control: a sink with the default `ready_at` (None) never makes the store wait for the clock. 20 writes, one
+/// after the other and 8 at once, end with the clock at 0 and no wait for it; the records reach the sink in order.
+#[test]
+fn a_sink_with_the_default_ready_at_makes_no_write_wait() -> Result<()> {
+    let dir = Dir::new("default-ready");
+    let clock = testing::TestClock::new();
+    let sink = TestSink::new();
+    let st = open_on_clock(&dir.0, &clock, sink.clone(), plain(Durability::Os))?;
+    for i in 0..12 {
+        st.write(vec![span("d", &format!("a{i}"), now_ms())])?;
+    }
+    std::thread::scope(|s| {
+        let hs: Vec<_> = (0..8).map(|i| {
+            let st = &st;
+            s.spawn(move || st.write(vec![span("d", &format!("b{i}"), now_ms())]))
+        }).collect();
+        hs.into_iter().try_for_each(|h| h.join().unwrap().map(drop))
+    })?;
+    assert_eq!((clock.elapsed(), clock.waits()), (Duration::ZERO, 0), "a sink with no moment made the store wait for the clock");
+    assert_eq!(sink.last(), 20, "the sink has every record");
+    sink.check();
+    st.close()
+}
+
+/// The wait for `ready_at` has a bound, `MAX_SINK_READY_WAIT` (1 s): a sink that answers an hour from now gets its
+/// call 1 s after the ask by the clock, and not before.
+#[test]
+fn a_moment_far_away_makes_the_store_wait_at_most_one_second() -> Result<()> {
+    assert_eq!(MAX_SINK_READY_WAIT, Duration::from_secs(1), "the bound of the docs");
+    let dir = Dir::new("far");
+    let clock = testing::TestClock::new();
+    let sink = ClockSink::new(&clock, Ready::Far);
+    let st = open_on_clock(&dir.0, &clock, sink.clone(), plain(Durability::Os))?;
+    let at = std::thread::scope(|s| {
+        let _let_go = LetGo(&clock);
+        let h = s.spawn(|| st.write(vec![span("f", "1", now_ms())]).map(|_| clock.elapsed()));
+        wait_for("the store waits for the moment of the sink", || clock.waiting() > 0 || h.is_finished());
+        assert!(!h.is_finished(), "the write returned at once: the store did not wait for the moment of the sink (calls {:?})", sink.calls());
+        clock.advance(MAX_SINK_READY_WAIT - Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(100)); // a call now is too early (this look can only miss one)
+        assert!(sink.calls().is_empty(), "keep came before the bound: {:?}", sink.calls());
+        clock.advance(Duration::from_millis(1));
+        wait_for("the call at the bound", || h.is_finished());
+        h.join().unwrap()
+    })?;
+    assert_eq!(at, MAX_SINK_READY_WAIT, "the write returned at {at:?} by the clock");
+    assert_eq!(sink.calls(), vec![(1, 1, MAX_SINK_READY_WAIT)]);
+    assert_eq!(sink.asked(), 1);
+    sink.inner.check();
+    st.close()
+}
+
+/// The bound on the clock of the machine: a sink that answers an hour from now. The write waits for the bound (it
+/// cannot return before it), and returns long before the hour (30 s: a busy machine).
+#[test]
+fn the_bound_holds_on_the_clock_of_the_machine() -> Result<()> {
+    struct Far;
+    impl LogSink for Far {
+        fn start(&self) -> std::io::Result<SinkHolds> {
+            Ok(SinkHolds::Nothing)
+        }
+        fn keep(&self, _: u64, _: u64, _: &LogRecords<'_>) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn ready_at(&self) -> Option<Instant> {
+            Some(Instant::now() + Duration::from_secs(3600))
+        }
+    }
+    let dir = Dir::new("far-machine");
+    let st = Arc::new(Store::open(&dir.0, Options { log_sink: Some(Arc::new(Far)), ..plain(Durability::Os) })?);
+    let s2 = st.clone();
+    let took = in_time("a write with a sink that answers an hour from now", move || {
+        let t0 = Instant::now();
+        s2.write(vec![span("m", "1", now_ms())]).map(|_| t0.elapsed())
+    })?;
+    assert!(took >= MAX_SINK_READY_WAIT && took < Duration::from_secs(30), "the write took {took:?}");
+    Arc::into_inner(st).unwrap().close()
+}
+
+/// A moment that moves on every ask (300 ms from now, each time) does not make the wait longer: the store asks once
+/// for each call. Two writes, one after the other: two asks, two calls, each 300 ms after its ask.
+#[test]
+fn a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer() -> Result<()> {
+    const MOVE: Duration = Duration::from_millis(300);
+    let dir = Dir::new("moving");
+    let clock = testing::TestClock::new();
+    let sink = ClockSink::new(&clock, Ready::Moving(MOVE));
+    let st = open_on_clock(&dir.0, &clock, sink.clone(), plain(Durability::Os))?;
+    for n in 1..=2u64 {
+        let waited = std::thread::scope(|s| {
+            let _let_go = LetGo(&clock);
+            let h = s.spawn(|| {
+                let t0 = clock.elapsed();
+                st.write(vec![span("m", &format!("{n}"), now_ms())]).map(|_| clock.elapsed() - t0)
+            });
+            wait_for("the store waits for the moment of the sink", || clock.waiting() > 0 || h.is_finished());
+            assert!(!h.is_finished(), "write {n} returned at once: the store did not wait for the moment of the sink");
+            clock.advance(MOVE);
+            wait_for("the call 300 ms after the ask (a store that asks again in its wait never calls)", || h.is_finished());
+            h.join().unwrap()
+        })?;
+        assert_eq!(waited, MOVE, "write {n} waited {waited:?} by the clock");
+    }
+    assert_eq!(sink.calls(), vec![(1, 1, MOVE), (2, 2, MOVE * 2)]);
+    assert_eq!(sink.asked(), 2, "one ask for each call");
+    sink.inner.check();
+    st.close()
+}
+
+/// `commit`, `close` and the drop of a store do not wait for the moment of the sink: a sink that answers an hour from
+/// now, and the record of the retention timer waiting for it (no caller waits for that one). A commit returns, and
+/// `close` (or the drop) gives the sink the record at once (no record can come any more): each with the clock at 0.
+#[test]
+fn commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink() -> Result<()> {
+    for close in [true, false] {
+        let dir = Dir::new("close-far");
+        {
+            let st = Store::open(&dir.0, plain(Durability::Os))?;
+            st.write(vec![span("old", "s", OLD)])?;
+            st.close()?;
+        }
+        let clock = testing::TestClock::new();
+        let sink = ClockSink::new(&clock, Ready::Far);
+        let st = open_on_clock(&dir.0, &clock, sink.clone(), Options { retention: Some(Duration::from_secs(3600)), ..plain(Durability::Os) })?;
+        wait_for("the record of the retention timer waits for the sink", || clock.waiting() > 0 || !sink.calls().is_empty());
+        let st = Arc::new(st);
+        let s2 = st.clone();
+        in_time("a commit while the store waits for the moment of the sink", move || s2.commit().map(drop))?;
+        let st = Arc::into_inner(st).unwrap();
+        let res = in_time(if close { "close" } else { "the drop" }, move || match close {
+            true => st.close(),
+            false => {
+                drop(st);
+                Ok(())
+            }
+        });
+        res?;
+        assert_eq!(clock.elapsed(), Duration::ZERO, "the test is wrong: the clock moved");
+        let calls = sink.calls();
+        assert_eq!(calls.len(), 1, "close {close}: the calls {calls:?}");
+        let bytes = sink.inner.records.lock().unwrap()[&calls[0].0].clone();
+        assert!(String::from_utf8_lossy(&bytes[16..]).starts_with("{\"DropBefore\":"), "record {} is not the drop of the timer", calls[0].0);
+        assert_eq!(sink.asked(), 1, "close {close}: the asks of the store (one for the record of the timer, none at the close)");
+        sink.inner.check();
+    }
+    Ok(())
+}
+
+/// A panic of `ready_at` is an error of the sink, as a panic of `keep`: the write gets the error and the store
+/// fails; `keep` never gets the record; the record is in the local log, and the next open applies it. A caller must
+/// never wait for a thread of the sink that is gone.
+#[test]
+fn a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep() -> Result<()> {
+    let dir = Dir::new("ready-panic");
+    let clock = testing::TestClock::new();
+    let sink = ClockSink::new(&clock, Ready::Panic);
+    let st = Arc::new(Store::open(&dir.0, Options { log_sink: Some(sink.clone()), ..plain(Durability::Os) })?);
+    let s2 = st.clone();
+    let e = in_time("a write whose ready_at panics", move || s2.write(vec![span("p", "1", now_ms())])).err().expect("the write succeeded while ready_at of the sink panicked");
+    assert!(e.to_string().contains("ready_at") && e.to_string().contains("panicked"), "{e}");
+    assert!(matches!(st.health(), Health::Failed(m) if m.contains("ready_at")), "{:?}", st.health());
+    assert!(st.write(vec![span("p", "2", now_ms())]).is_err(), "a write after the failure");
+    assert!(sink.calls().is_empty(), "keep got a call: {:?}", sink.calls());
+    let st = Arc::into_inner(st).unwrap();
+    assert!(st.close().is_err(), "the close of a store whose sink failed said Ok");
+    let st = Store::open(&dir.0, plain(Durability::Os))?;
+    assert_eq!(st.span_count(), 1, "the open applies the local log: the record");
+    st.close()
 }
