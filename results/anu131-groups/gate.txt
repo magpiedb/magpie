@@ -1,0 +1,121 @@
+
+### heavy: 6 and 10 runs of today's way, 11 of the new way
+
+Answers: every checked answer right, right after the load and after the merges.
+
+| column | place in F105 | lost at | main before D531 | today's way (main) | new, right after the load | new, after the merges | against today's way | the others today |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| disk W MB | 1 of 15 | 1968.5 (duckdb) | 1623.8 | 1623.8 | 1638.6 | 1622.7 | -0.1% | duckdb 1968.5, quickwit 2218.4 |
+| disk A MB | 1 of 15 | 1666.7 (openobserve) | 1623.9 | 1623.9 | 1640.5 | 1622.8 | -0.1% | openobserve 1666.1, quickwit 1950.0 |
+| disk L MB | 1 of 8 | 1958.2 (quickwit) | 1623.7 | 1623.7 | 1638.5 | 1622.7 | -0.1% | openobserve 1588.8, quickwit 1949.9 |
+| Q1 p50 ms | 2 of 15 | 0.0170 (sqlite) | 0.0164 | 0.0166 | 0.0824 **lost** | 0.0111 | -32.9% | tantivy 0.0110, quickwit 2.94 |
+| Q1 p99 ms | 3 of 15 | - | 0.0309 | 0.0313 | 0.1651 | 0.0168 | -46.1% | tantivy 0.0152, quickwit 3.42 |
+| Q2 p50 ms | 1 of 15 | 2.94 (latest postgres) | 0.8578 | 0.8483 | 1.57 | 0.8071 | -4.9% | tantivy 2.97, quickwit 17.99 |
+| Q2 p99 ms | 1 of 15 | 3.03 (tantivy) | 0.8909 | 0.8815 | 1.67 | 0.8773 | -0.5% | tantivy 3.02, quickwit 18.64 |
+| Q3 p50 ms | 3 of 15 | - | 0.0674 | 0.0684 | 0.4785 | 0.0484 | -29.3% | tantivy 0.0546, quickwit 2.58 |
+| Q3 p99 ms | 3 of 15 | - | 0.0789 | 0.0798 | 0.5469 | 0.0581 | -27.2% | tantivy 0.0621, quickwit 3.09 |
+| Q4 p50 ms | 3 of 15 | - | 0.7006 | 0.7050 | 0.1676 | 0.7779 | +10.3% | tantivy 0.1247, quickwit 7.51 |
+| Q4 p99 ms | 3 of 15 | - | 0.7838 | 0.7919 | 0.1775 | 0.9121 | +15.2% | tantivy 0.1262, quickwit 8.00 |
+| Q5 p50 ms | 3 of 15 | - | 0.4203 | 0.4178 | 0.7106 | 0.4163 | -0.4% | tantivy 0.1904, duckdb 2.52 |
+| Q5 p99 ms | 3 of 15 | - | 0.4394 | 0.4360 | 0.7306 | 0.4316 | -1.0% | tantivy 0.2025, duckdb 4.16 |
+| Q6 p50 ms | 1 of 13 | 1.16 (tantivy) | 0.3625 | 0.3620 | 0.7384 | 0.3561 | -1.6% | tantivy 1.16, quickwit 2.48 |
+| Q6 p99 ms | 1 of 13 | 1.24 (tantivy) | 0.3780 | 0.3786 | 0.7649 | 0.3810 | +0.7% | tantivy 1.30, quickwit 2.76 |
+| Q7 p50 ms | 1 of 15 | 7.80 (tantivy) | 0.8962 | 0.8916 | 1.30 | 0.8894 | -0.3% | tantivy 7.57, duckdb 18.68 |
+| Q7 p99 ms | 1 of 15 | 8.01 (tantivy) | 0.9141 | 0.9147 | 1.31 | 0.9100 | -0.5% | tantivy 7.63, duckdb 24.41 |
+| Q8 p50 ms | 1 of 15 | 0.2807 (tantivy) | 0.2770 | 0.2778 | 1.23 **lost** | 0.2360 | -15.0% | tantivy 0.2781, quickwit 2.14 |
+| Q8 p99 ms | 2 of 15 | 1.64 (latest postgres) | 0.2976 | 0.3003 | 1.26 | 0.2560 | -14.8% | tantivy 0.2924, quickwit 2.37 |
+
+### small: 6 and 11 runs of today's way, 12 of the new way
+
+Answers: every checked answer right, right after the load and after the merges.
+
+| column | place in F105 | lost at | main before D531 | today's way (main) | new, right after the load | new, after the merges | against today's way | the others today |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| disk W MB | 1 of 16 | 491.5 (chdb) | 451.8 | 451.8 | 472.3 | 454.4 | +0.6% | duckdb 691.3, tantivy 1037.6 |
+| disk A MB | 1 of 16 | 472.6 (quickwit) | 451.9 | 451.9 | 472.6 **lost** | 454.5 | +0.6% | duckdb 691.3, tantivy 1037.7 |
+| disk L MB | 1 of 9 | 472.5 (quickwit) | 451.7 | 451.7 | 472.2 | 454.3 | +0.6% | duckdb 691.3, tantivy 1037.6 |
+| Q1 p50 ms | 2 of 16 | 0.0160 (sqlite) | 0.0123 | 0.0123 | 0.0523 **lost** | 0.0122 | -1.1% | tantivy 0.0094, sqlite 0.0160 |
+| Q1 p99 ms | 2 of 16 | 0.0450 (sqlite) | 0.0205 | 0.0202 | 0.0900 **lost** | 0.0196 | -3.3% | tantivy 0.0113, sqlite 0.0330 |
+| Q2 p50 ms | 1 of 16 | 1.74 (tantivy) | 1.23 | 1.18 | 1.07 | 0.9566 | -19.0% | tantivy 1.59, sqlite 13.87 |
+| Q2 p99 ms | 1 of 16 | 1.85 (tantivy) | 1.39 | 1.37 | 1.12 | 1.06 | -22.5% | tantivy 1.80, sqlite 14.39 |
+| Q3 p50 ms | 2 of 16 | 0.1250 (sqlite) | 0.1014 | 0.1003 | 0.2760 **lost** | 0.0991 | -1.2% | tantivy 0.0866, sqlite 0.1260 |
+| Q3 p99 ms | 2 of 16 | 0.1440 (sqlite) | 0.1206 | 0.1210 | 0.3151 **lost** | 0.1176 | -2.8% | tantivy 0.1030, sqlite 0.1680 |
+| Q4 p50 ms | 6 of 16 | - | 0.6249 | 0.6257 | 0.0394 | 0.6245 | -0.2% | tantivy 0.0227, sqlite 0.0410 |
+| Q4 p99 ms | 6 of 16 | - | 0.6324 | 0.6355 | 0.0445 | 0.6476 | +1.9% | tantivy 0.0251, sqlite 0.0430 |
+| Q5 p50 ms | 5 of 16 | - | 1.08 | 1.07 | 0.8141 | 0.8198 | -23.4% | sqlite 0.2140, tantivy 0.8918 |
+| Q5 p99 ms | 5 of 16 | - | 1.14 | 1.10 | 0.8692 | 0.8826 | -19.9% | sqlite 0.2620, tantivy 0.9116 |
+| Q6 p50 ms | 1 of 14 | 4.00 (duckdb) | 0.3197 | 0.3174 | 0.3332 | 0.3367 | +6.1% | duckdb 3.34, tantivy 6.23 |
+| Q6 p99 ms | 1 of 14 | 4.14 (duckdb) | 0.3400 | 0.3399 | 0.3692 | 0.3694 | +8.7% | duckdb 3.45, tantivy 6.31 |
+| Q7 p50 ms | 1 of 16 | 23.38 (chdb) | 1.20 | 1.20 | 1.01 | 1.02 | -15.0% | duckdb 28.91, tantivy 41.30 |
+| Q7 p99 ms | 1 of 16 | 32.74 (duckdb) | 1.25 | 1.23 | 1.06 | 1.06 | -14.0% | duckdb 30.18, tantivy 41.76 |
+| Q8 p50 ms | 1 of 16 | 1.11 (tantivy) | 0.9315 | 0.9236 | 1.07 | 0.9222 | -0.1% | tantivy 0.9812, sqlite 16.31 |
+| Q8 p99 ms | 1 of 16 | 1.19 (tantivy) | 1.01 | 0.9583 | 1.12 | 0.9724 | +1.5% | tantivy 1.04, sqlite 17.23 |
+
+### real-wildchat: 6 and 11 runs of today's way, 12 of the new way
+
+Answers: every checked answer right, right after the load and after the merges.
+
+| column | place in F105 | lost at | main before D531 | today's way (main) | new, right after the load | new, after the merges | against today's way | the others today |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| disk W MB | 1 of 13 | 575.0 (chdb) | 523.5 | 523.5 | 543.6 | 523.1 | -0.1% | tantivy 895.5, duckdb 1535.4 |
+| disk A MB | 3 of 13 | - | 523.8 | 523.8 | 544.1 | 523.2 | -0.1% | tantivy 895.6, duckdb 1535.4 |
+| disk L MB | 2 of 7 | 575.0 (chdb) | 523.5 | 523.5 | 543.6 | 523.0 | -0.1% | tantivy 895.5, duckdb 1535.4 |
+| Q1 p50 ms | 2 of 13 | 0.0120 (sqlite) | 0.0119 | 0.0119 | 0.0295 **lost** | 0.0093 | -21.8% | tantivy 0.0072, duckdb 69.55 |
+| Q1 p99 ms | 3 of 13 | - | 0.0292 | 0.0287 | 0.0684 | 0.0199 | -30.6% | tantivy 0.0113, duckdb 71.22 |
+| Q2 p50 ms | 1 of 13 | 2.82 (tantivy) | 0.8201 | 0.8182 | 0.8981 | 0.8848 | +8.1% | tantivy 2.71, duckdb 74.10 |
+| Q2 p99 ms | 1 of 13 | 2.91 (tantivy) | 0.8444 | 0.8703 | 0.9499 | 0.9751 | +12.0% | tantivy 2.84, duckdb 77.60 |
+| Q3 p50 ms | 3 of 13 | - | 0.0493 | 0.0504 | 0.1333 | 0.0342 | -32.2% | tantivy 0.0383, duckdb 258.0 |
+| Q3 p99 ms | 3 of 13 | - | 0.0605 | 0.0619 | 0.1676 | 0.0426 | -31.2% | tantivy 0.0447, duckdb 261.1 |
+| Q4 p50 ms | 3 of 13 | - | 0.9530 | 0.9560 | 0.0268 | 0.9682 | +1.3% | tantivy 0.0122, duckdb 1.81 |
+| Q4 p99 ms | 3 of 13 | - | 0.9734 | 0.9802 | 0.0345 | 0.9914 | +1.1% | tantivy 0.0151, duckdb 1.89 |
+| Q5 p50 ms | 3 of 13 | - | 1.22 | 1.21 | 0.7723 | 0.7712 | -36.4% | tantivy 1.16, duckdb 3.68 |
+| Q5 p99 ms | 3 of 13 | - | 1.29 | 1.26 | 0.8580 | 0.8227 | -34.8% | tantivy 1.19, duckdb 4.70 |
+| Q6 p50 ms | 1 of 11 | 2.36 (tantivy) | 0.4645 | 0.4817 | 0.3704 | 0.3379 | -29.9% | tantivy 2.33, duckdb 3.25 |
+| Q6 p99 ms | 1 of 11 | 2.39 (tantivy) | 0.5232 | 0.5460 | 0.4046 | 0.3814 | -30.2% | tantivy 2.39, duckdb 3.41 |
+| Q7 p50 ms | 2 of 12 | 0.7800 (lancedb) | 0.1010 | 0.1004 | 0.0108 | 0.0106 | -89.4% | duckdb 7.30, tantivy 33.94 |
+| Q7 p99 ms | 2 of 12 | 0.8000 (lancedb) | 0.1130 | 0.1131 | 0.0126 | 0.0124 | -89.0% | duckdb 8.55, tantivy 34.22 |
+| Q8 p50 ms | 1 of 13 | 0.0110 (tantivy) | 0.0078 | 0.0078 | 0.0148 **lost** | 0.0068 | -12.9% | tantivy 0.0111, duckdb 71.91 |
+| Q8 p99 ms | 1 of 13 | 0.0127 (tantivy) | 0.0097 | 0.0098 | 0.0169 **lost** | 0.0086 | -12.2% | tantivy 0.0132, duckdb 73.64 |
+
+### real-swe-smith: 6 and 10 runs of today's way, 11 of the new way
+
+Answers: every checked answer right, right after the load and after the merges.
+
+| column | place in F105 | lost at | main before D531 | today's way (main) | new, right after the load | new, after the merges | against today's way | the others today |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| disk W MB | - | - | 333.5 | 333.5 | 344.0 | 335.1 | +0.5% | - |
+| disk A MB | - | - | 333.7 | 333.7 | 344.3 | 335.2 | +0.5% | - |
+| disk L MB | - | - | 333.4 | 333.4 | 343.9 | 335.1 | +0.5% | - |
+| Q1 p50 ms | - | - | 0.0099 | 0.0101 | 0.0298 | 0.0103 | +1.2% | - |
+| Q1 p99 ms | - | - | 0.0205 | 0.0209 | 0.0731 | 0.0211 | +1.3% | - |
+| Q2 p50 ms | - | - | 0.9872 | 0.9755 | 1.07 | 0.8937 | -8.4% | - |
+| Q2 p99 ms | - | - | 1.10 | 1.09 | 1.13 | 0.9997 | -8.3% | - |
+| Q3 p50 ms | - | - | 0.0591 | 0.0597 | 0.2180 | 0.0498 | -16.5% | - |
+| Q3 p99 ms | - | - | 0.0691 | 0.0692 | 0.2534 | 0.0607 | -12.3% | - |
+| Q4 p50 ms | - | - | 0.6537 | 0.6604 | 0.1666 | 0.6818 | +3.2% | - |
+| Q4 p99 ms | - | - | 0.6974 | 0.7003 | 0.1761 | 0.6971 | -0.5% | - |
+| Q5 p50 ms | - | - | 0.4300 | 0.4287 | 0.3770 | 0.3761 | -12.3% | - |
+| Q5 p99 ms | - | - | 0.4505 | 0.4455 | 0.3932 | 0.3915 | -12.1% | - |
+| Q6 p50 ms | - | - | 0.4373 | 0.4320 | 0.2759 | 0.2821 | -34.7% | - |
+| Q6 p99 ms | - | - | 0.4526 | 0.4541 | 0.2994 | 0.2998 | -34.0% | - |
+| Q7 p50 ms | - | - | 1.10 | 1.10 | 1.06 | 1.06 | -4.1% | - |
+| Q7 p99 ms | - | - | 1.13 | 1.12 | 1.08 | 1.07 | -4.0% | - |
+| Q8 p50 ms | - | - | 0.3347 | 0.3346 | 0.5048 | 0.3345 | -0.0% | - |
+| Q8 p99 ms | - | - | 0.3612 | 0.3673 | 0.5487 | 0.3571 | -2.8% | - |
+
+Right after the load, before the merges, these places are lost: 
+
+- heavy Q1 p50 ms: 0.0824, lost at 0.0170 (sqlite); today's way 0.0166
+- heavy Q8 p50 ms: 1.23, lost at 0.2807 (tantivy); today's way 0.2778
+- small disk A MB: 472.6, lost at 472.6 (quickwit); today's way 451.9
+- small Q1 p50 ms: 0.0523, lost at 0.0160 (sqlite); today's way 0.0123
+- small Q1 p99 ms: 0.0900, lost at 0.0450 (sqlite); today's way 0.0202
+- small Q3 p50 ms: 0.2760, lost at 0.1250 (sqlite); today's way 0.1003
+- small Q3 p99 ms: 0.3151, lost at 0.1440 (sqlite); today's way 0.1210
+- real-wildchat Q1 p50 ms: 0.0295, lost at 0.0120 (sqlite); today's way 0.0119
+- real-wildchat Q8 p50 ms: 0.0148, lost at 0.0110 (tantivy); today's way 0.0078
+- real-wildchat Q8 p99 ms: 0.0169, lost at 0.0127 (tantivy); today's way 0.0098.
+
+After the merges the gate FAILS:
+
+- heavy Q4 p50 ms: +10.3% (0.7050 to 0.7779)

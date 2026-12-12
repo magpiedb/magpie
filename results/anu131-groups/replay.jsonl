@@ -1,0 +1,4 @@
+{"bin": "main2", "set": "small", "killed_after_s": 20, "log_bytes": 72877033, "open_ms": 2145, "spans": {"count":485000}, "peak_anon_bytes": 260247552}
+{"bin": "groups", "set": "small", "killed_after_s": 5, "log_bytes": 985068328, "open_ms": 30170, "spans": {"count":650000}, "peak_anon_bytes": 2184822784}
+{"bin": "main2", "set": "small", "killed_after_s": 30, "log_bytes": 72838547, "open_ms": 2265, "spans": {"count":679000}, "peak_anon_bytes": 262455296}
+{"bin": "groups", "set": "small", "killed_after_s": 8, "log_bytes": 1042785905, "open_ms": 30863, "spans": {"count":688000}, "peak_anon_bytes": 2346737664}

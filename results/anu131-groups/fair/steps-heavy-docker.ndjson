@@ -1,0 +1,6 @@
+{"step":"quickwit:default","harness":"quickwit","variant":"default","run_id":"fair-heavy-docker-20261212T185330-1336102-237d3608","gate":{"load":1.48,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":135.901,"started_at":"2026-12-12T18:53:34.769Z","left_behind":0}
+{"step":"containers:quickwit:default","run_id":"fair-heavy-docker-20261212T185330-1336102-237d3608","code":"OK"}
+{"step":"root:quickwit:default","run_id":"fair-heavy-docker-20261212T185330-1336102-237d3608","code":"OK"}
+{"step":"openobserve:fts","harness":"openobserve","variant":"fts","run_id":"fair-heavy-docker-20261212T185330-1336102-237d3608","gate":{"load":1.33,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":262.703,"started_at":"2026-12-12T18:55:50.873Z","left_behind":0}
+{"step":"containers:openobserve:fts","run_id":"fair-heavy-docker-20261212T185330-1336102-237d3608","code":"OK"}
+{"step":"root:openobserve:fts","run_id":"fair-heavy-docker-20261212T185330-1336102-237d3608","code":"OK"}

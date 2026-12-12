@@ -1,0 +1,9 @@
+{"step":"sqlite:fts5-disk","harness":"sqlite","variant":"fts5-disk","run_id":"fair-small-nodocker-20261212T181922-1310649-bb13961e","gate":{"load":1.35,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":75.634,"started_at":"2026-12-12T18:21:48.844Z","left_behind":0}
+{"step":"containers:sqlite:fts5-disk","run_id":"fair-small-nodocker-20261212T181922-1310649-bb13961e","code":"OK"}
+{"step":"root:sqlite:fts5-disk","run_id":"fair-small-nodocker-20261212T181922-1310649-bb13961e","code":"OK"}
+{"step":"duckdb:fts-art-full","harness":"duckdb","variant":"fts-art-full","run_id":"fair-small-nodocker-20261212T181922-1310649-bb13961e","gate":{"load":1.21,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":17.234,"started_at":"2026-12-12T18:23:04.677Z","left_behind":0}
+{"step":"containers:duckdb:fts-art-full","run_id":"fair-small-nodocker-20261212T181922-1310649-bb13961e","code":"OK"}
+{"step":"root:duckdb:fts-art-full","run_id":"fair-small-nodocker-20261212T181922-1310649-bb13961e","code":"OK"}
+{"step":"tantivy:fair-lz4","harness":"tantivy","variant":"fair-lz4","run_id":"fair-small-nodocker-20261212T181922-1310649-bb13961e","gate":{"load":1.73,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":14.165,"started_at":"2026-12-12T18:23:52.135Z","left_behind":0}
+{"step":"containers:tantivy:fair-lz4","run_id":"fair-small-nodocker-20261212T181922-1310649-bb13961e","code":"OK"}
+{"step":"root:tantivy:fair-lz4","run_id":"fair-small-nodocker-20261212T181922-1310649-bb13961e","code":"OK"}

@@ -1,0 +1,35 @@
+The machine: one m7gd.4xlarge in us-east-1 (run fair-20261212T1122-66ee70, started 2026-12-12T11:27:05Z), the type of F105.
+
+instanceType=m7gd.4xlarge
+cpus=16
+memKiB=64646784
+nvme=885G
+os=Amazon Linux 2023.12.20261211
+kernel=6.18.65-133.195.amzn2023.aarch64
+rustc=rustc 1.99.1 (58cf8f9c3 2026-10-13)
+node=v24.11.0
+
+The programs (sha256). The commits of the groups before 60a15cc7 are those of the branch before its last rebase on main 6bcc29fb.
+
+magpie-bench
+083c65ea8d34b193ce1c69ffb2ef9201ccbd62269524fd10b16ae2516e477737  main              main dbb91eb9, before D531 to D550
+1ebb682de893842d53e9d5ed33c99de1b7c5eb16656e2d17d050dd99a35309b5  main2             main f86b899b (runs.jsonl and the files next to it)
+0a6a363ddcb8adb481a65e23e49ba338e4939d39e47a68b38af6928a8046399e  main2             main 2855c2f3 (rebased/, last/, log-limit/, final/)
+0122c46365294e9fc93278f1bc86a9f85a1555c81c048553f342b99961f080ee  groups            7a456922 (runs.jsonl and the files next to it)
+f2b99868de76a7f331d75819a0bc0e32f7337344d95dec9c91bb8970581f6fa1  groups            d6efbe9a (rebased/)
+cbb08743c34acd6a5bb3b9dda31c1e8943704fb13932bec7d87a7b13e0ebe6d4  groups            58fc8367 (last/)
+1aae46dde99c3997c26c38e9ef1b9f27e30ba6f8fb807192c35d95c763b8fcc2  groups            d8b930b9 (log-limit/)
+6366fc67cb9cb39cbcba5625bac79833ed8147c3edefa4f74965ce53ba8f7106  groups            60a15cc7 (final/)
+7f026b9b7be59653120340c729b2aac7a5ed53c53ffdeee7ab39669ece5eb01f  cal               7a456922 with limits of the test hook (calibration.jsonl)
+63cda9d93e6f87130dcd6d42e9a3a60ca478518d1a5e9b7fcc18795d4379c452  count             7a456922 that counts its memory (not in a result here)
+e2cd1a53e4d2d914b8715947d53fa42369d25b9fb53c18fc1a82a324df344877  scan              the try of the sums over a time range (not in a result here)
+
+magpie-server
+387f5f53f13ab9edfedcdd77711b610939d3dbcdfb4235cddf2df85a249a6d3d  main-server       dbb91eb9
+0f7e0e8ca9d318f73c128d58f2afdbda4e15bf2dd50eef3d20715d822dd99872  main2-server      f86b899b
+ec5ff24447a8204a00398d3b12fb46b27bc9e1def5c7e351d9b257311092acc1  main2-server      2855c2f3
+07b696d42c4aa5b1f966edfccbe3deb9aa01a2984d590d831a19b9283f71d468  groups-server     7a456922
+e341260f862075be06169fa3ab098eb239e529ff8027953a70f1d42e9e8ac46d  groups-server     d6efbe9a
+bfbf11f499bbdc779e3a69348494947d8c37686ac302226761f70d5f16da82a3  groups-server     58fc8367
+91ffd998a29e4b9db5ce9c30cb1bdb88bbd0c943b75d77d1ced8ce2c7373b822  groups-server     d8b930b9
+6f438f1b218b4ddbca30604aa3f0dbbba1719732f417866518e37eb241873595  groups-server     60a15cc7

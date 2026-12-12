@@ -1,0 +1,3 @@
+{"bin": "main2", "set": "small", "killed_after_s": 20, "log_bytes": 74187296, "open_ms": 2443, "spans": {"count":534000}, "peak_anon_bytes": 268464128}
+{"bin": "groups", "set": "small", "opened_by": "the library", "killed_after_s": 5, "log_bytes": 983570728, "result": {"merge_seconds":7.103726197,"open_seconds":9.326883212,"peak_rss_bytes":2963509248,"published_file_bytes":363419354,"segments_after":2,"segments_before":14,"spans":649000}, "peak_anon_bytes": 2907729920}
+{"bin": "groups", "set": "small", "killed_after_s": 5, "log_bytes": 983570728, "open_ms": 28550, "spans": {"count":649000}, "peak_anon_bytes": 2194706432}

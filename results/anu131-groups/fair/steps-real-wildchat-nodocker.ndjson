@@ -1,0 +1,6 @@
+{"step":"duckdb:fts-art-full","harness":"duckdb","variant":"fts-art-full","run_id":"fair-real-wildchat-nodocker-20261212T184348-1326439-f85a3c45","gate":{"load":1.92,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":17.174,"started_at":"2026-12-12T18:44:49.572Z","left_behind":0}
+{"step":"containers:duckdb:fts-art-full","run_id":"fair-real-wildchat-nodocker-20261212T184348-1326439-f85a3c45","code":"OK"}
+{"step":"root:duckdb:fts-art-full","run_id":"fair-real-wildchat-nodocker-20261212T184348-1326439-f85a3c45","code":"OK"}
+{"step":"tantivy:fair-lz4","harness":"tantivy","variant":"fair-lz4","run_id":"fair-real-wildchat-nodocker-20261212T184348-1326439-f85a3c45","gate":{"load":1.56,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":21.739,"started_at":"2026-12-12T18:45:37.006Z","left_behind":0}
+{"step":"containers:tantivy:fair-lz4","run_id":"fair-real-wildchat-nodocker-20261212T184348-1326439-f85a3c45","code":"OK"}
+{"step":"root:tantivy:fair-lz4","run_id":"fair-real-wildchat-nodocker-20261212T184348-1326439-f85a3c45","code":"OK"}

@@ -1,0 +1,6 @@
+{"step":"duckdb:fts-art-full","harness":"duckdb","variant":"fts-art-full","run_id":"fair-heavy-nodocker-20261212T183705-1323349-6a191ecd","gate":{"load":1.49,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":222.899,"started_at":"2026-12-12T18:38:31.625Z","left_behind":0}
+{"step":"containers:duckdb:fts-art-full","run_id":"fair-heavy-nodocker-20261212T183705-1323349-6a191ecd","code":"OK"}
+{"step":"root:duckdb:fts-art-full","run_id":"fair-heavy-nodocker-20261212T183705-1323349-6a191ecd","code":"OK"}
+{"step":"tantivy:fair-lz4","harness":"tantivy","variant":"fair-lz4","run_id":"fair-heavy-nodocker-20261212T183705-1323349-6a191ecd","gate":{"load":1.24,"free":97,"max_load":2},"exit":0,"code":"OK","seconds":33.086,"started_at":"2026-12-12T18:43:14.786Z","left_behind":0}
+{"step":"containers:tantivy:fair-lz4","run_id":"fair-heavy-nodocker-20261212T183705-1323349-6a191ecd","code":"OK"}
+{"step":"root:tantivy:fair-lz4","run_id":"fair-heavy-nodocker-20261212T183705-1323349-6a191ecd","code":"OK"}

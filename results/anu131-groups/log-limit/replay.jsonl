@@ -1,0 +1,6 @@
+{"bin": "main2", "set": "small", "killed_after_s": 20, "log_bytes": 72877033, "open_ms": 2268, "spans": {"count":485000}, "peak_anon_bytes": 260075520}
+{"bin": "groups", "set": "small", "opened_by": "the library", "killed_after_s": 5, "log_bytes": 759067987, "result": {"merge_seconds":7.103790699,"open_seconds":7.423811853,"peak_rss_bytes":2555437056,"published_file_bytes":280417874,"segments_after":2,"segments_before":11,"spans":501000}, "peak_anon_bytes": 2534342656}
+{"bin": "groups", "set": "small", "killed_after_s": 5, "log_bytes": 759067987, "open_ms": 23262, "spans": {"count":501000}, "peak_anon_bytes": 1718763520}
+{"bin": "main2", "set": "small", "killed_after_s": 30, "log_bytes": 6074320, "open_ms": 303, "spans": {"count":683000}, "peak_anon_bytes": 85819392}
+{"bin": "groups", "set": "small", "opened_by": "the library", "killed_after_s": 8, "log_bytes": 1042785937, "result": {"merge_seconds":7.103819401,"open_seconds":5.062929445,"peak_rss_bytes":1347043328,"published_file_bytes":387067436,"segments_after":4,"segments_before":18,"spans":688000}, "peak_anon_bytes": 1305128960}
+{"bin": "groups", "set": "small", "killed_after_s": 8, "log_bytes": 1042785937, "open_ms": 11013, "spans": {"count":688000}, "peak_anon_bytes": 982708224}
