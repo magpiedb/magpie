@@ -268,7 +268,7 @@ fn durability_fields(d: &str) -> (&'static str, String) {
     match d {
         "os" => ("OS-buffered", format!("MAGPIE_DURABILITY=os (Durability::Os): each write is in the write log in the OS's memory when write returns: it survives a crash of the process, not of the machine. {commit}")),
         "disk" => ("disk-synced", format!("MAGPIE_DURABILITY=disk (Durability::Disk): each write is in the write log on disk ({}) before write returns. {commit}", if cfg!(target_os = "macos") { "F_FULLFSYNC on macOS" } else { "fdatasync on Linux" })),
-        _ => ("disk-synced", format!("Durability::None (no write log, the bench default): the load is acknowledged by Store::commit, one per 64 MiB of input and a final one, as bench/tantivy. {commit} A write between two commits is in memory only.")),
+        _ => ("disk-synced", format!("Durability::None (no write log, the bench default): the load is acknowledged by the Store::commit at its end (the store commits in between by itself, F-G-1). {commit} A write that no commit holds is in memory only.")),
     }
 }
 
@@ -364,21 +364,19 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let t0 = Instant::now();
     let mut store = Store::open(dir, o)?;
     let mut r = BufReader::with_capacity(8 << 20, File::open(data.join("spans.ndjson"))?);
-    let (mut spans, mut commits, mut uncommitted) = (0u64, 0u64, 0u64);
+    let (mut spans, mut commits) = (0u64, 0u64);
     let (mut batch, mut line) = (Vec::with_capacity(BATCH), String::new());
+    // As a user loads (crates/core/README.md "Load a lot"): one caller, batches, and one commit at the end. In between
+    // the store commits by itself, where it costs least (Options::load_memory_bytes). Until F-G-1 this harness
+    // committed every 64 MiB.
     while r.read_line(&mut line)? > 0 {
-        uncommitted += line.len() as u64;
         batch.push(to_span(serde_json::from_str::<In>(&line).expect("bad span line")));
         line.clear();
         if batch.len() == BATCH {
             spans += store.write(std::mem::take(&mut batch))? as u64;
-            if uncommitted >= COMMIT_EVERY_BYTES {
-                store.commit()?;
-                (commits, uncommitted) = (commits + 1, 0);
-            }
             if before_reopen.is_none() && reopen_at.is_some_and(|n| spans >= n) {
                 store.commit()?;
-                (commits, uncommitted) = (commits + 1, 0);
+                commits += 1;
                 before_reopen = Some(json!({"at_spans": spans, "writer_counts": writer_counts(&store), "budget": ledger(&store)}));
                 store.close()?;
                 store = Store::open(dir, opts(variant, false))?;
@@ -391,7 +389,8 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let masked = store.mask_counts(); // with MAGPIE_MASK: what the policy replaced in this load
     let counts = writer_counts(&store);
     let budget = ledger(&store);
-    store.close()?; // waits for merges
+    let groups = magpiedb::testing::bulk_counts(&store);
+    store.close()?; // waits for the merges that run; those of a bulk load start at the next open
     let secs = t0.elapsed().as_secs_f64();
     let rss = peak_rss_bytes();
     let one = merge_to_one(dir, variant)?; // not in `ingest_seconds`: its own time
@@ -401,13 +400,29 @@ fn ingest(data: &Path, dir: &Path, variant: &str) -> magpiedb::Result<()> {
     let stats = json!({
         "ingest_seconds": secs, "ingest_spans_per_sec": spans as f64 / secs, "spans": spans,
         "disk_bytes": ro.disk_bytes()?, "raw_bytes": raw_bytes, "segments": ro.segment_count(),
-        "commits": commits, "writer_heap_bytes": heap, "peak_rss_bytes": rss, "mask": masked, "pieces": pieces(),
+        "commits": commits, "bulk_load": {"groups": groups[0], "segments": groups[1], "most_groups_at_once": groups[5]}, "writer_heap_bytes": heap, "peak_rss_bytes": rss, "mask": masked, "pieces": pieces(),
         "writer_counts": counts, "one_segment": one, "durability": durability, "rest": rest, "load_pid": std::process::id(),
         "reopened": before_reopen, "pieces_default_build": magpiedb::testing::PIECES_DEFAULT,
         "writer_bytes": writer_bytes(), "budget": budget,
     });
     println!("ingest {stats}");
     fs::write(dir.with_extension("ingest.json"), stats.to_string())?;
+    Ok(())
+}
+
+/// The merges after a bulk load (F-G-1): `ingest` closes its store and does not wait for them; the next process that
+/// writes starts them by itself. Opens the store, waits until they are done, closes. One line of JSON.
+fn merge(dir: &Path, variant: &str) -> magpiedb::Result<()> {
+    let store = Store::open(dir, opts(variant, false))?;
+    let (t0, before) = (Instant::now(), store.segment_count());
+    std::thread::sleep(std::time::Duration::from_millis(200)); // its writer thread runs
+    while magpiedb::testing::joining(&store) {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let secs = t0.elapsed().as_secs_f64();
+    let after = store.segment_count();
+    store.close()?;
+    println!("{}", json!({"merge_seconds": secs, "segments_before": before, "segments_after": after, "peak_rss_bytes": peak_rss_bytes()}));
     Ok(())
 }
 
@@ -892,7 +907,7 @@ fn query(data: &Path, dir: &Path, variant: &str, profile: &str, out: &Path) -> m
         "settings": format!(
             "embedded Rust library magpiedb (Tantivy 0.27), cargo --release. Only the public API is used. Ingest: {}, {} commits, Store::close (waits for merges) inside the timer; JSON parse on the same thread. Writer: {} (variant {variant}), heap {} bytes (core default). Doc store: {}. Queries: read-only Store opened in a new process, reader reloaded on open, single-threaded search. cold_ms = first run in a new process, OS file cache not cleared. Store open (not in any query time): {:.2} ms. Peak RSS of the ingest process: {} bytes.",
             if is_live { format!("LIVE: {} traces open at once, round-robin; every span Store::upsert-ed twice (start version, then end version 2 spans later in its trace); commit every {} upserts; then one score per 10th trace, commit, overwrite half, commit", ing["window"], ing["commit_every"]) }
-            else { "Store::write in batches of 1000 spans, one commit per 64 MiB of raw input + a final one".to_string() },
+            else { "Store::write in batches of 1000 spans from one thread, one Store::commit at the end".to_string() },
             ing["commits"],
             format!("{} indexing thread(s), cluster_by_trace={}{}", if one_segment(variant).0 == "zstd-t4" { 4 } else { 1 }, one_segment(variant).0 == "zstd-cluster",
                 if one_segment(variant).1 { "; after each load both indexes merged into one segment (variant -one, not in the ingest time)" } else { "" }),
@@ -1259,6 +1274,7 @@ fn main() -> magpiedb::Result<()> {
     }
     match a.get(1).map(String::as_str) {
         Some("ingest") => ingest(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
+        Some("merge") => merge(Path::new(&a[2]), &a[3]),
         Some("live") => live(Path::new(&a[2]), Path::new(&a[3]), &a[4], 200, 2000),
         Some("reimport") => reimport(Path::new(&a[2]), Path::new(&a[3]), &a[4]),
         Some("hours") => hours(Path::new(&a[2])),
