@@ -139,7 +139,7 @@ pub struct Options {
     /// goes back to one thread at the first pause. This value decides how many, and how large their parts are: it
     /// holds all that the store has in memory during the load, its queue and its caches too, but not the files that
     /// the system maps. While a load runs, a write is in a commit after 10 seconds at the latest (not after
-    /// `commit_interval`, which holds again at the first pause), or after 1 GB of text, and the merges wait for its end.
+    /// `commit_interval`, which holds again at the first pause), or after 700 MB of text (with 2 GiB; 1 GiB at most), and the merges wait for its end.
     /// None: a quarter of the memory of the machine (or of the limit of its container), at most 2 GiB, and at most 8
     /// times `max_queued_bytes` and `writer_heap_bytes` together. 0, or less than about 1.2 GB with the other
     /// options as they are, or fewer than 4 CPUs, or `pieces`: one thread, always. The threads live only while a
@@ -290,6 +290,10 @@ struct CommitInfo {
     /// store: a number is never used again, also after a delete.
     #[serde(default)]
     next_piece: u64,
+    /// A bulk load left segments that nobody has joined yet (`Writer::join_due`, D-G-9): a writer that opens the store
+    /// does it. Left out when it is not so: the payload of a store with no load is that of 0.1.0.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    after_load: bool,
 }
 
 /// Spans of one trace written since the last commit.
@@ -2309,8 +2313,11 @@ struct Writer {
     holding: bool,
     /// The merges of a load that ended run, and this store's readers have not followed them yet (`follow_merges`).
     joining: bool,
+    /// A load left segments that `join` has not looked at yet, in this process or (`CommitInfo::after_load`) in one
+    /// before it. Only then does a store merge more than the rule: one with no load merges as it always did.
+    join_due: bool,
     /// From this moment on a commit with no load running joins what a load left (`Writer::join`): some time after the
-    /// load, or after the open. None: done.
+    /// load, or after the open. None: nothing is due.
     join_at: Option<Instant>,
     /// Spans applied since the last commit (`testing::COMMIT_TIMES`, ANU-89 step 4).
     applied_spans: u64,
@@ -3380,8 +3387,9 @@ impl Writer {
     /// index's commit, so both indexes hold the same commit again.
     fn finish_spans(&mut self, seq: u64) -> Result<()> {
         let committing = testing::Committing::new();
+        let payload = self.payload(seq);
         let mut prepared = self.index.prepare_commit()?;
-        prepared.set_payload(&payload(seq, self.text_bytes, self.spans, self.next_piece));
+        prepared.set_payload(&payload);
         self.last_opstamp = prepared.commit()?;
         drop(committing);
         self.reader.reload()?;
@@ -3629,7 +3637,7 @@ impl Writer {
         record.add_text(self.fields.cm_undo, serde_json::to_string(&undo).map_err(std::io::Error::other)?);
         self.traces.add_document(record)?;
         let seq = self.applied_seq;
-        let payload = payload(self.commit_as.unwrap_or(seq), self.text_bytes, self.spans, self.next_piece);
+        let payload = self.payload(self.commit_as.unwrap_or(seq));
         testing::add_time(7, part);
         let committing = testing::Committing::new();
         Self::no_thread(&self.shared, 0)?;
@@ -3772,6 +3780,18 @@ impl Writer {
     fn hold_merges(&mut self, on: bool) {
         self.span_rule.hold(on);
         self.holding = on;
+        self.join_due |= on;
+    }
+
+    /// The payload of a commit that holds every log record up to `seq`. Merges of `join` that still run are lost if the
+    /// process dies now, so they are due until they end.
+    fn payload(&self, seq: u64) -> String {
+        let after_load = self.join_due || (self.joining && self.merges_run());
+        serde_json::to_string(&CommitInfo { format: "magpie".into(), schema_version: SCHEMA_VERSION, wal_seq: seq, text_bytes: self.text_bytes, spans: self.spans, next_piece: self.next_piece, after_load }).unwrap()
+    }
+
+    fn merges_run(&self) -> bool {
+        self.span_rule.running().0 + self.trace_rule.running().0 > 0
     }
 
     /// A commit of the writer thread. `pause`: no write came for the time of the commit timer. A load ends at a pause,
@@ -3791,7 +3811,7 @@ impl Writer {
             self.bulk.end();
         }
         // A store that never gets calm joins the groups too: at the first commit some time after the load, or after the
-        // open (the load can be of the process before).
+        // open if the load was of the process before.
         if res.is_ok() && !self.holding && !self.bulk.on() && self.join_at.is_some_and(|t| Instant::now() >= t) {
             self.join();
         }
@@ -3799,7 +3819,7 @@ impl Writer {
     }
 
     /// Some time after a load, with everything committed: its threads go, and the merges that waited start. Also after
-    /// an open, for a load that the process before ended with a `close`, which does not wait for those merges.
+    /// an open, for a load of the process before: a `close` does not wait for those merges (`CommitInfo::after_load`).
     fn end_load(&mut self) {
         self.hold_merges(false);
         self.bulk.end();
@@ -3808,7 +3828,7 @@ impl Writer {
 
     /// The merges after a load (`CappedMerges::join`), in the background.
     fn join(&mut self) {
-        self.join_at = None;
+        (self.join_due, self.join_at) = (false, None);
         for (index, rule) in [(&mut self.index, &self.span_rule), (&mut self.traces, &self.trace_rule)] {
             for ids in rule.join() {
                 drop(index.merge(&ids));
@@ -3821,7 +3841,7 @@ impl Writer {
     /// do it, and until then every query reads the many small segments, and their files keep their place on the disk.
     /// Says if a merge still runs.
     fn follow_merges(&self) -> Result<bool> {
-        let running = self.span_rule.running().0 + self.trace_rule.running().0 > 0; // asked first: a merge that ends now is looked at again
+        let running = self.merges_run(); // asked first: a merge that ends now is looked at again
         for (index, reader) in [(&self.index, &self.reader), (&self.traces, &self.treader)] {
             let now: HashSet<SegmentId> = index.index().searchable_segment_ids()?.into_iter().collect();
             if now != reader.searcher().segment_readers().iter().map(|s| s.segment_id()).collect() {
@@ -3856,15 +3876,14 @@ impl Writer {
         let mut deadline: Option<Instant> = None;
         // The retention timer: when the store opens, then every `RETENTION_PERIOD_MS`.
         let mut next_drop: Option<Instant> = self.opts.retention.map(|_| Instant::now());
-        // When the merges start that waited for the end of a load (`Writer::end_load`): `opened`, also those of a load
-        // of the process before, which ended with a `close`. And when the readers follow them (`follow_merges`).
-        let mut opened = self.reader.searcher().segment_readers().len() > 1;
-        let mut calm: Option<Instant> = opened.then(|| Instant::now() + crate::bulk::CALM);
+        // When the merges start that waited for the end of a load (`Writer::end_load`), of this process or of the one
+        // before. And when the readers follow them (`follow_merges`).
+        let mut calm: Option<Instant> = None;
         loop {
             shared.indexed.store(self.uncommitted_bytes as u64, Relaxed); // for the reserve (space.rs)
             shared.loading.store(self.bulk.on(), Relaxed);
-            shared.joining.store(self.holding || self.joining || opened, Relaxed);
-            if (self.holding || self.joining) && !self.dirty && calm.is_none() {
+            shared.joining.store(self.join_due || self.joining, Relaxed);
+            if (self.join_due || self.joining) && !self.dirty && calm.is_none() {
                 calm = Some(Instant::now() + crate::bulk::CALM);
             }
             // Looked at before every message too: under steady load the wait below never times out.
@@ -3889,7 +3908,7 @@ impl Writer {
             };
             match msg {
                 Some(Msg::Op { at, bytes, op }) => {
-                    (calm, opened) = (None, false); // a commit comes after this write, and it asks the merge rule
+                    calm = None; // a commit comes after this write, and it asks the merge rule
                     if shared.failed.lock().unwrap().is_none() {
                         let (part, used) = (Instant::now(), testing::usage(true));
                         let applied = self.apply(op, at, bytes > self.opts.max_queued_bytes);
@@ -3948,8 +3967,8 @@ impl Writer {
                     calm = None;
                     if shared.failed.lock().unwrap().is_some() {
                         self.bulk.end();
-                        (self.holding, self.joining) = (false, false);
-                    } else if std::mem::take(&mut opened) || self.holding {
+                        (self.holding, self.joining, self.join_due) = (false, false, false);
+                    } else if self.join_due {
                         self.end_load();
                     } else {
                         // An error here loses nothing: the next commit moves the readers.
@@ -4157,16 +4176,11 @@ fn copy_document(fs: &Fields, stored: &TantivyDocument, columns: &CopyColumns, d
     (new, bytes)
 }
 
-/// The payload of a commit that holds every log record up to `seq`.
-fn payload(seq: u64, text_bytes: u64, spans: u64, next_piece: u64) -> String {
-    serde_json::to_string(&CommitInfo { format: "magpie".into(), schema_version: SCHEMA_VERSION, wal_seq: seq, text_bytes, spans, next_piece }).unwrap()
-}
-
-/// `Writer::text_bytes`, `Writer::spans` and `Writer::next_piece` as the last commit of the span index holds them.
-/// All 0: a new store.
-fn span_sizes(index: &Index) -> (u64, u64, u64) {
+/// `Writer::text_bytes`, `Writer::spans`, `Writer::next_piece` and `Writer::join_due` as the last commit of the span
+/// index holds them. All 0 and false: a new store.
+fn span_sizes(index: &Index) -> (u64, u64, u64, bool) {
     let info = index.load_metas().ok().and_then(|m| m.payload).and_then(|p| serde_json::from_str::<CommitInfo>(&p).ok());
-    info.map_or((0, 0, 0), |c| (c.text_bytes, c.spans, c.next_piece))
+    info.map_or((0, 0, 0, false), |c| (c.text_bytes, c.spans, c.next_piece, c.after_load))
 }
 
 /// An index writer that waits for its merges when it goes away, however it goes: the end of the writer thread, a
@@ -5414,7 +5428,7 @@ impl Store {
             let (merges, trace_merges) = merge_threads(&opts);
             let traces = new_index_writer(&tindex, 1, TRACES_HEAP_BYTES, trace_merges)?;
             let spans = new_index_writer(&index, opts.indexing_threads, opts.writer_heap_bytes, merges)?;
-            let (text_bytes, spans_sized, next_piece) = span_sizes(&index);
+            let (text_bytes, spans_sized, next_piece, join_due) = span_sizes(&index);
             // A store that has pieces or makes them keeps a reference for each pending span: its log records come
             // with the place of each span, and with no log its spans go to a spool. A store with no piece runs
             // as it always did: no reference, no spool (docs/DESIGN-PIECES.md 3.2, 3.8, 9).
@@ -5514,7 +5528,8 @@ impl Store {
                 last_op: Instant::now(),
                 holding: false,
                 joining: false,
-                join_at: Some(Instant::now() + crate::bulk::CALM),
+                join_due,
+                join_at: join_due.then(|| Instant::now() + crate::bulk::CALM),
                 applied_spans: 0,
                 next_num: next_trace_num(&treader.searcher())?,
                 rows: HashMap::new(),

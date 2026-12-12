@@ -534,20 +534,21 @@ fn the_merges_of_a_load_start_after_it() {
 fn the_trace_summaries_of_a_load_become_one_segment() {
     let traces = |st: &Store| st.segments().unwrap().iter().filter(|s| s.index == "traces").count();
     let load = |dir: &Dir| {
-        let st = open(&dir.0, manual(), groups_of(64 << 10));
+        let st = open(&dir.0, manual(), BulkLimits { start_bytes: 400 << 10, ..groups_of(64 << 10) });
         for part in 0..4 {
-            // 3,500 traces of one span, and a new version of 500 of the part before.
-            let from = part * 3500 - if part > 0 { 500 } else { 0 };
-            st.write((from..(part + 1) * 3500).map(|i| span(&format!("t{i}"), "s", i as i64 * 1000, "a b")).collect::<Vec<_>>()).unwrap();
+            // 11,000 traces of one span, and a new version of 500 of the part before. So many that the rule does not
+            // put such a segment next to those of a few small commits (`MIN_LEVEL_DOCS`).
+            let from = part * 11_000 - if part > 0 { 500 } else { 0 };
+            st.write((from..(part + 1) * 11_000).map(|i| span(&format!("t{i}"), "s", i as i64 * 1000, "a b")).collect::<Vec<_>>()).unwrap();
             st.commit().unwrap();
         }
-        assert!(testing::bulk_counts(&st)[0] >= 4 && st.trace_count() == 14_000);
+        assert!(testing::bulk_counts(&st)[0] >= 4 && st.trace_count() == 44_000);
         st
     };
     // Every summary, in its order, and a sum.
     let answers = |st: &Store| {
         let all = st.find_traces(&TraceQuery { limit: 100_000, ..Default::default() }).unwrap().traces;
-        assert_eq!((all.len(), all.iter().filter(|t| t.span_count == 2).count()), (14_000, 1500));
+        assert_eq!((all.len(), all.iter().filter(|t| t.span_count == 2).count()), (44_000, 1500));
         (serde_json::to_string(&all).unwrap(), format!("{:?}", st.aggregate(&Filter::default(), GroupBy::All, &[Metric::DurationMs]).unwrap()))
     };
     let dir = Dir::new("summaries");
@@ -566,21 +567,77 @@ fn the_trace_summaries_of_a_load_become_one_segment() {
     wait_for("one segment of summaries after an open", || traces(&st) == 1);
     assert!(answers(&st) == want);
     st.close().unwrap();
-    // A store that gets small commits without a pause after the load joins them too.
-    let dir = Dir::new("summaries-live");
-    let st = load(&dir);
+}
+
+/// A store that gets small commits without a pause after a load joins what the load left too, at a commit. Two span
+/// segments of 50,000 spans: the rule never takes them (it waits for 8 of one size level, and the small commits are more
+/// than 4.8 times smaller), so only the join can make them one.
+#[test]
+fn a_store_that_is_never_calm_joins_a_load_too() {
+    let dir = Dir::new("never-calm");
+    let st = open(&dir.0, manual(), BulkLimits { start_bytes: 400 << 10, ..groups_of(8 * MB) });
+    for part in 0..2 {
+        for k in (0..50_000).step_by(10_000) {
+            let from = part * 50_000 + k;
+            st.write((from..from + 10_000).map(|i| span(&format!("t{}", i / 100), &format!("s{i}"), i as i64, "a b")).collect::<Vec<_>>()).unwrap();
+        }
+        st.commit().unwrap();
+    }
+    let spans = || st.segments().unwrap().iter().filter(|s| s.index == "spans").map(|s| s.docs as usize).collect::<Vec<_>>();
+    assert_eq!((testing::bulk_counts(&st)[4], spans()), (1, vec![50_000; 2]), "a load of two groups");
     let start = Instant::now();
-    let most = || st.segments().unwrap().iter().filter(|s| s.index == "traces").map(|s| s.docs).max().unwrap();
     for k in 0.. {
-        st.write(vec![span(&format!("later{k}"), "s", 20_000_000 + k, "a b")]).unwrap();
+        st.write(vec![span(&format!("later{k}"), "s", 200_000 + k, "a b")]).unwrap();
         st.commit().unwrap(); // never calm for a second
-        if most() >= 14_000 {
+        if spans().into_iter().max() >= Some(100_000) {
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(60), "the summaries stay in parts: {} of them in the largest", most());
+        assert!(start.elapsed() < Duration::from_secs(30), "the groups stay apart: {:?}", spans());
         std::thread::sleep(Duration::from_millis(200));
     }
-    assert!(start.elapsed() > Duration::from_millis(900), "a close right after the load waits for no merge");
+    st.close().unwrap();
+}
+
+/// Only a load leaves segments that are joined with no need of the rule. A store with no load keeps the merges that it
+/// always had: not one more after an open or with a later commit (it would do work that no user asked for, at every start
+/// of a server), and its commits say nothing of a load. After a load the commits say so until the segments are joined.
+#[test]
+fn a_store_with_no_load_merges_as_before() {
+    let says_load = |dir: &Dir| ["meta.json", "traces/meta.json"].map(|f| std::fs::read_to_string(dir.0.join(f)).unwrap().contains("after_load"));
+    let batch = |part: usize| (0..12_000).map(|i| span(&format!("t{part}-{i}"), "s", (part * 12_000 + i) as i64 * 1000, "a b")).collect::<Vec<_>>();
+    let parts = |st: &Store| ["spans", "traces"].map(|index| st.segments().unwrap().iter().filter(|s| s.index == index).count());
+    let dir = Dir::new("no-load");
+    // 3 neighbours of one size: the join after a load takes 2, the rule waits for 8.
+    let st = Store::open(&dir.0, manual()).unwrap();
+    for part in 0..3 {
+        st.write(batch(part)).unwrap();
+        st.commit().unwrap();
+        std::thread::sleep(Duration::from_millis(600)); // the last commit comes more than a second after the open
+    }
+    assert_eq!((testing::bulk_counts(&st)[4], parts(&st), says_load(&dir)), (0, [3, 3], [false; 2]));
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(!testing::joining(&st));
+    st.close().unwrap();
+    let st = Store::open(&dir.0, manual()).unwrap();
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!((testing::joining(&st), parts(&st)), (false, [3, 3]), "merges after an open with no load before it");
+    st.close().unwrap();
+    // The same spans as a load.
+    let dir = Dir::new("a-load");
+    let st = open(&dir.0, manual(), groups_of(256 << 10));
+    for part in 0..3 {
+        st.write(batch(part)).unwrap();
+        st.commit().unwrap();
+    }
+    assert!(testing::bulk_counts(&st)[4] >= 1);
+    st.close().unwrap();
+    assert_eq!(says_load(&dir), [true; 2], "the next open does not know of the load");
+    let st = Store::open(&dir.0, manual()).unwrap();
+    wait_for("the merges after the load", || parts(&st) == [1, 1]);
+    wait_for("the end of them", || !testing::joining(&st));
+    st.write(vec![span("later", "s", 1, "a b")]).unwrap();
+    st.commit().unwrap();
+    assert_eq!(says_load(&dir), [false; 2], "every later open would look for the groups of a load again");
     st.close().unwrap();
 }
 
