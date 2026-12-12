@@ -716,6 +716,8 @@ fn a_reader_fails_loudly_when_the_generation_changes() -> Result<()> {
     // Gate C, must 1: a read fails by itself too (it once answered the store before the upgrade, for ever).
     let e = answers(&reader).err().expect("a read of a reader of the source, after the publish").to_string();
     assert!(e.contains("the store moved to another generation: open it again"), "{e}");
+    let lists = [reader.find_traces(&TraceQuery::default()).err(), reader.find_trace_ids(&TraceQuery::default()).err()];
+    assert!(lists.iter().flatten().filter(|e| e.to_string().contains("open it again")).count() == 2, "{lists:?}");
     // A write in the new generation: a new reader sees it, the old one does not.
     let st = Store::open(&dir, opts())?;
     st.write(trace(40))?;

@@ -458,14 +458,16 @@ fn the_dictionaries_of_the_release_fixtures_agree() {
                 std::fs::copy(e.path(), dir.0.join(sub).join(e.file_name())).unwrap();
             }
         }
-        let st = Store::open(&dir.0, Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+        // A build of a later format upgrades the fixture first (the test feature `test-next-format`).
+        let upgrade = if testing::NEXT_FORMAT { crate::Upgrade::Auto } else { crate::Upgrade::Never };
+        let st = Store::open(&dir.0, Options { commit_interval: None, durability: Durability::None, upgrade, ..Default::default() }).unwrap();
         strings += check_dictionaries(&st, name)[0];
         for sort in [Sort::Newest, Sort::Oldest] {
             check_traces(&st, &TraceQuery { sort, limit: 1_000, ..Default::default() }, name);
         }
         st.close().unwrap();
     }
-    assert!(strings > 40, "{strings}");
+    assert!(strings > 20, "{strings}"); // an upgrade leaves out the deleted documents: 28 strings
 }
 
 /// A folder as a reader on a bucket is (crates/s3/src/reader.rs `S3File`): a read takes its blocks from a cache that
