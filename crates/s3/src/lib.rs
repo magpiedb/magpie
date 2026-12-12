@@ -707,6 +707,39 @@ mod tests {
         }
     }
 
+    /// The door on a manifest: a reader takes this build's format only, a writer also an older one that this build
+    /// upgrades, and nobody a manifest whose two indexes have two formats. (Two formats that this build knows exist
+    /// only in a build with the test format.)
+    #[test]
+    fn the_door_on_a_manifest() {
+        let this = magpiedb::internals::SCHEMA_VERSION;
+        let of = |spans: u32, traces: u32| -> Manifest {
+            let meta = |v: u32| json_text(&serde_json::json!({"segments": [], "payload": json_text(&serde_json::json!({"format": "magpie", "schema_version": v, "wal_seq": 7}))}));
+            serde_json::from_value(serde_json::json!({"format": MANIFEST_FORMAT, "n": 3, "writer_epoch": 1, "writer_id": "w", "made_at_ms": 1, "lease_ms": 1, "wal_seq": 7,
+                "spans_meta": meta(spans), "traces_meta": meta(traces), "files": {}}))
+            .unwrap()
+        };
+        assert_eq!(of(this, this).number("s3://b").unwrap(), this);
+        of(this, this).check("s3://b").unwrap();
+        for (spans, traces) in [(this + 1, this + 1), (13, 13), (this, this + 1), (this, 13)] {
+            assert!(of(spans, traces).number("s3://b").is_err(), "{spans} and {traces}");
+            assert!(of(spans, traces).check("s3://b").is_err(), "{spans} and {traces}");
+        }
+        if magpiedb::testing::NEXT_FORMAT {
+            assert_eq!(of(14, 14).number("s3://b").unwrap(), 14);
+            let e = of(14, 14).check("s3://b").unwrap_err().to_string();
+            assert!(e.starts_with("s3://b: manifest 3 has format version 14") && e.contains("Upgrade the writer first"), "{e}");
+            for (spans, traces) in [(14, this), (this, 14)] {
+                let e = of(spans, traces).number("s3://b").unwrap_err().to_string();
+                assert!(e.contains("not a store of one build"), "{e}");
+            }
+        }
+    }
+
+    fn json_text(v: &serde_json::Value) -> String {
+        v.to_string()
+    }
+
     #[test]
     fn a_manifest_of_a_build_before_the_grace_time_is_read() {
         let old = r#"{"format":"magpie-s3-1","n":1,"writer_epoch":1,"writer_id":"w","made_at_ms":1,"lease_ms":60000,"wal_seq":3,"spans_meta":"{}","traces_meta":"{}","files":{}}"#;
