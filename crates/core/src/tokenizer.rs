@@ -70,6 +70,18 @@ pub fn field_analyzer() -> TextAnalyzer {
     TextAnalyzer::builder(Glue { inner: WordTokenizer::default(), out: Token::default() }).filter(RemoveLongFilter::limit(MAX_WORD_BYTES)).filter(LowerCaser).build()
 }
 
+/// Gives an index the analyzer of its text fields.
+///
+/// RESTARTABLE (D-T-3): a text that starts with the text of an earlier document of its segment (the next step of a
+/// chat) is read from there on only. That is right for this tokenizer, because it carries nothing over the end of a
+/// word that an ASCII separator follows: the count of backslashes starts again after each word, a run of pairs ends
+/// there, and the word without its escape letters (`variant`) comes before the cut. The words that are not in the text
+/// (`END_MARK`, `GAP_MARK`) have the place 0 and are never a cut, and only the end of a text makes them.
+/// A change of the tokenizer that looks further back or ahead must end this (`tests/repeats.rs`).
+pub fn register(index: &tantivy::Index) {
+    index.tokenizers().register_restartable(NAME, field_analyzer());
+}
+
 /// The tokenizer of `field_analyzer`: the words of the tokenizer inside, glued to the next value.
 #[derive(Clone)]
 struct Glue<T> {

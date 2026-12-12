@@ -141,6 +141,7 @@ pub(crate) fn index_json_value<'a, V: Value<'a>>(
                     term_buffer,
                     ctx,
                     indexing_position,
+                    None,
                 );
             }
             ReferenceValueLeaf::U64(val) => {

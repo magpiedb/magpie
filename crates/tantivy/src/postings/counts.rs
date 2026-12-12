@@ -7,6 +7,8 @@ use std::sync::atomic::AtomicU64;
 pub static COUNTS: Counts = Counts {
     merged_positions: AtomicU64::new(0),
     copied_positions: AtomicU64::new(0),
+    linked_docs: AtomicU64::new(0),
+    linked_bytes: AtomicU64::new(0),
 };
 
 /// See [`COUNTS`].
@@ -15,4 +17,8 @@ pub struct Counts {
     pub merged_positions: AtomicU64,
     /// Those of them whose packed blocks were copied as they are.
     pub copied_positions: AtomicU64,
+    /// Texts that start with the text of an earlier document (repeats.rs).
+    pub linked_docs: AtomicU64,
+    /// The bytes of them that were not read again.
+    pub linked_bytes: AtomicU64,
 }

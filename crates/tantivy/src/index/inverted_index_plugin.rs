@@ -25,10 +25,11 @@ use crate::indexer::doc_id_mapping::{DocIdMapping, SegmentDocIdMapping};
 use crate::indexer::indexing_term::IndexingTerm;
 use crate::json_utils::{index_json_value, IndexingPositionsPerPath};
 use crate::plugin::{PluginMergeContext, PluginWriter, PluginWriterContext, SegmentPlugin};
+use crate::postings::repeats::{Repeats, MIN_TEXT};
 use crate::postings::{
     compute_table_memory_size, serialize_postings, IndexingContext, IndexingPosition,
     InvertedIndexSerializer, PerFieldPostingsWriter, Postings, PostingsMerger, PostingsWriter,
-    SegmentPostings,
+    SegmentPostings, POSITION_GAP,
 };
 use crate::schema::document::{Document, Value};
 use crate::schema::{Field, FieldType, Schema, DATE_TIME_PRECISION_INDEXED};
@@ -144,6 +145,10 @@ pub struct InvertedIndexPluginWriter {
     postings_serializer: InvertedIndexSerializer,
     fieldnorm_serializer: FieldNormsSerializer,
     max_doc: DocId,
+    /// Texts that start with the text of an earlier document (a change of Magpie, postings/repeats.rs), and the fields
+    /// where they are looked for: with positions, and with a tokenizer that can start in the middle of a text.
+    repeats: Repeats,
+    restartable_fields: Vec<bool>,
 }
 
 impl InvertedIndexPluginWriter {
@@ -174,6 +179,23 @@ impl InvertedIndexPluginWriter {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
+        // With a new order of the documents at the end, a document can come before the one it takes its words from.
+        let settings = segment.index().settings();
+        let keeps_order = settings.sort_by_field.is_none() && !settings.manual_doc_id_mapping;
+        let restartable_fields: Vec<bool> = schema
+            .fields()
+            .map(|(_, field_entry)| match field_entry.field_type() {
+                FieldType::Str(text_options) => {
+                    keeps_order
+                        && text_options.get_indexing_options().is_some_and(|options| {
+                            options.index_option().has_positions()
+                                && tokenizer_manager.is_restartable(options.tokenizer())
+                        })
+                }
+                _ => false,
+            })
+            .collect();
+
         let fieldnorm_path = segment.relative_path(SegmentComponent::FieldNorms);
         let fieldnorm_write = segment.index().directory().open_write(&fieldnorm_path)?;
 
@@ -188,6 +210,8 @@ impl InvertedIndexPluginWriter {
             ctx: IndexingContext::new(table_size),
             postings_serializer: InvertedIndexSerializer::open(segment)?,
             fieldnorm_serializer: FieldNormsSerializer::from_write(fieldnorm_write)?,
+            repeats: Repeats::new(ctx.memory_budget_in_bytes, restartable_fields.len()),
+            restartable_fields,
             schema,
             max_doc: 0,
         })
@@ -241,17 +265,44 @@ impl InvertedIndexPluginWriter {
                             term_buffer,
                             ctx,
                             &mut indexing_position,
+                            None,
                         );
                     }
                 }
                 FieldType::Str(_) => {
                     let mut indexing_position = IndexingPosition::default();
-                    for value in values {
+                    for (value_ord, value) in values.enumerate() {
                         let value = value.as_value();
 
                         let mut token_stream = if let Some(text) = value.as_str() {
                             let text_analyzer =
                                 &mut self.per_field_text_analyzers[field.field_id() as usize];
+                            if value_ord == 0
+                                && text.len() >= MIN_TEXT
+                                && self.restartable_fields[field.field_id() as usize]
+                            {
+                                let start = self.repeats.start(field, doc_id, text);
+                                let mut marks = self.repeats.marks(&start, text);
+                                let rest = &text[start.from.byte as usize..];
+                                if rest.is_empty() {
+                                    // No look at an empty text: a tokenizer may give it a word of its own.
+                                    indexing_position = IndexingPosition {
+                                        num_tokens: start.from.tokens,
+                                        end_position: start.from.end_position + POSITION_GAP,
+                                    };
+                                } else {
+                                    postings_writer.index_text(
+                                        doc_id,
+                                        &mut *text_analyzer.token_stream(rest),
+                                        term_buffer,
+                                        ctx,
+                                        &mut indexing_position,
+                                        Some(&mut marks),
+                                    );
+                                }
+                                self.repeats.end(start, marks);
+                                continue;
+                            }
                             text_analyzer.token_stream(text)
                         } else if let Some(tok_str) = value.into_pre_tokenized_text() {
                             BoxTokenStream::new(PreTokenizedStream::from(*tok_str.clone()))
@@ -266,6 +317,7 @@ impl InvertedIndexPluginWriter {
                             term_buffer,
                             ctx,
                             &mut indexing_position,
+                            None,
                         );
                     }
                     if field_entry.has_fieldnorms() {
@@ -421,6 +473,7 @@ impl PluginWriter for InvertedIndexPluginWriter {
             self.schema,
             &self.per_field_postings_writers,
             fieldnorm_readers,
+            &self.repeats.finish(),
             doc_id_map,
             &mut self.postings_serializer,
         )?;
@@ -429,7 +482,7 @@ impl PluginWriter for InvertedIndexPluginWriter {
     }
 
     fn mem_usage(&self) -> usize {
-        self.ctx.mem_usage() + self.fieldnorms_writer.mem_usage()
+        self.ctx.mem_usage() + self.fieldnorms_writer.mem_usage() + self.repeats.mem_usage()
     }
 
     fn as_any(&self) -> &dyn Any {

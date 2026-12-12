@@ -1432,6 +1432,9 @@ struct Gen {
     /// Random numbers for the long phrases of `cut_needles` (ANU-72 gate 4: 10 positions or more over one cut, and
     /// a phrase over two cuts): an `Rng` of their own, so the queries of the other kinds stay as they were.
     r5: Rng,
+    /// The chats of `next_step` (ANU-140): an `Rng` of their own, so every other draw stays as it was.
+    r6: Rng,
+    chats: Vec<String>,
     /// The trace of the span whose texts are being made, and the long texts made before for each trace.
     trace_now: Option<usize>,
     own_longs: Vec<Vec<String>>,
@@ -1488,7 +1491,7 @@ impl Gen {
             .collect();
         let base = (0..n_traces).map(|_| *r.pick(BASE_TIMES)).collect();
         let cutter = magpiedb::internals::Cutter::new(magpiedb::internals::TARGET);
-        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter, r2: Rng::new(seed ^ 0x5CA9), r3: Rng::new(seed ^ 0xC0B1E5), r4: Rng::new(seed ^ 0x9013), r5: Rng::new(seed ^ 0x6A7E4), trace_now: None, own_longs: vec![Vec::new(); n_traces] }
+        Gen { r, cfg, tids, base, n: 0, orphan: "orphan".into(), score_sessions: String::new(), inside: [0; 18], longs: Vec::new(), needles: Vec::new(), cutter, r2: Rng::new(seed ^ 0x5CA9), r3: Rng::new(seed ^ 0xC0B1E5), r4: Rng::new(seed ^ 0x9013), r5: Rng::new(seed ^ 0x6A7E4), r6: Rng::new(seed ^ 0xC4A7), chats: Vec::new(), trace_now: None, own_longs: vec![Vec::new(); n_traces] }
     }
 
     /// A text that a store with the switch on cuts into pieces: 300 bytes to about 14 KB. Words of every script,
@@ -1776,6 +1779,32 @@ impl Gen {
         s
     }
 
+    /// The next step of one of four chats: the text of the step before it, whole or cut somewhere, and some more. The
+    /// writer of a segment reads only the new part of such a text (the copy of Tantivy, `postings/repeats.rs`).
+    fn next_step(&mut self) -> String {
+        let i = self.r6.below(4) as usize;
+        if self.chats.len() <= i || self.chats[i].len() > 2500 {
+            let first = (0..40).map(|_| *self.r6.pick(WORDS)).collect::<Vec<_>>().join(" ");
+            self.chats.insert(i.min(self.chats.len()), first);
+            self.chats.truncate(4);
+        }
+        let i = i.min(self.chats.len() - 1);
+        let mut t = self.chats[i].clone();
+        if self.r6.chance(20) {
+            let mut at = t.len() - self.r6.below(60) as usize;
+            while !t.is_char_boundary(at) {
+                at -= 1;
+            }
+            t.truncate(at);
+        }
+        for _ in 0..self.r6.below(12) {
+            t.push_str(self.r6.pick(SEPS));
+            t.push_str(self.r6.pick(WORDS));
+        }
+        self.chats[i] = t.clone();
+        t
+    }
+
     fn leaf(&mut self) -> Value {
         match self.r.below(20) {
             0 => json!("pro"),
@@ -1857,6 +1886,9 @@ impl Gen {
         self.trace_now = Some(ti);
         s.input = self.text();
         s.output = self.text();
+        if !self.cfg.cut && self.r6.chance(15) {
+            s.input = self.next_step();
+        }
         self.trace_now = None;
         // The input of one span as the output of another of its trace (a reply that a later call sends again).
         if self.cfg.cut && !live.is_empty() && self.r4.chance(15) {
@@ -5417,10 +5449,16 @@ fn model_small() {
     let whole = print_whole_rebuilds("model_small");
     // This test alone (2026-12-11): see the lines it prints.
     assert!(std::env::var_os("MODEL_SEED").is_some() || [0, 1, 2, 6].iter().all(|i| whole[*i] >= WHOLE_REBUILD_FLOOR), "too few rebuilds of a whole store, of a kind: {whole:?}");
+    let steps = testing::texts_from_earlier()[0];
+    eprintln!("texts that took their first words from an earlier text of their segment (ANU-140): {steps}");
+    assert!(std::env::var_os("MODEL_SEED").is_some() || steps >= STEPS_FLOOR, "the generator makes too few chats: {steps}");
     let made = print_groups("model_small");
     assert!(std::env::var_os("MODEL_SEED").is_some() || made.iter().all(|n| *n >= GROUPS_FLOOR), "too few groups of bulk loads, of a kind: {made:?}");
     eprintln!("model_small done; contains and prefix queries made by the model runs of this process so far: {}", inside_made());
 }
+
+/// The least texts that take their first words from an earlier text in `model_small`.
+const STEPS_FLOOR: u64 = 200;
 
 /// The least crash checks with the log sink (and records of a crash copy compared with the sink's bytes) that
 /// `model_small` must make. This test alone (2026-12-11): see the line it prints.

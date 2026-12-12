@@ -220,7 +220,7 @@ impl Source {
                 return Err(refuse(format!("{what}: the store has no commit yet (no {}): open it for writing once", dir.join("meta.json").display())));
             }
             let index = Index::open(Packed::new(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?, &packed))?;
-            index.tokenizers().register(tokenizer::NAME, tokenizer::field_analyzer());
+            tokenizer::register(&index);
             let seq = match index.load_metas()?.payload {
                 Some(p) => payload_seq_as(&p, &what, number)?,
                 None => return Err(refuse(format!("{what}: the store has no commit yet: open it for writing once"))),

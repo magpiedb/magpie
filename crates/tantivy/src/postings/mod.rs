@@ -15,6 +15,7 @@ mod per_field_postings_writer;
 mod postings;
 mod postings_writer;
 mod recorder;
+pub(crate) mod repeats;
 mod segment_postings;
 /// Serializer module for the inverted index
 pub mod serializer;
@@ -29,7 +30,9 @@ pub use self::block_segment_postings::BlockSegmentPostings;
 pub(crate) use self::indexing_context::IndexingContext;
 pub(crate) use self::per_field_postings_writer::PerFieldPostingsWriter;
 pub use self::postings::Postings;
-pub(crate) use self::postings_writer::{serialize_postings, IndexingPosition, PostingsWriter};
+pub(crate) use self::postings_writer::{
+    serialize_postings, IndexingPosition, PostingsWriter, POSITION_GAP,
+};
 #[doc(hidden)]
 pub use self::counts::COUNTS;
 pub use self::segment_postings::SegmentPostings;

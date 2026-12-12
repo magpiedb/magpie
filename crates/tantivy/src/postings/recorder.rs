@@ -2,6 +2,7 @@ use common::read_u32_vint;
 use stacker::{ExpUnrolledLinkedList, MemoryArena};
 
 use crate::indexer::doc_id_mapping::DocIdMapping;
+use crate::postings::repeats::TreeWriter;
 use crate::postings::FieldSerializer;
 use crate::DocId;
 
@@ -78,6 +79,17 @@ pub(crate) trait Recorder: Copy + Default + Send + Sync + 'static {
         serializer: &mut FieldSerializer<'_>,
         buffer_lender: &mut BufferLender,
     );
+    /// The same for a field with documents that take words over from an earlier one (a change of Magpie, repeats.rs).
+    /// Only fields with positions have them.
+    fn serialize_linked(
+        &self,
+        _arena: &MemoryArena,
+        _tree: &mut TreeWriter,
+        _serializer: &mut FieldSerializer<'_>,
+        _buffer_lender: &mut BufferLender,
+    ) {
+        unreachable!("only a field with positions has links")
+    }
     /// Returns the number of document containing this term.
     ///
     /// Returns `None` if not available.
@@ -353,6 +365,18 @@ impl Recorder for TfAndPositionRecorder {
                 serializer.write_doc(doc_id, buffer_positions.len() as u32, buffer_positions);
             }
         }
+    }
+
+    fn serialize_linked(
+        &self,
+        arena: &MemoryArena,
+        tree: &mut TreeWriter,
+        serializer: &mut FieldSerializer<'_>,
+        buffer_lender: &mut BufferLender,
+    ) {
+        let buffer = buffer_lender.lend_u8();
+        self.stack.read_to_end(arena, buffer);
+        tree.write_term(buffer, serializer);
     }
 
     fn term_doc_freq(&self) -> Option<u32> {

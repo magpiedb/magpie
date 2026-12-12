@@ -1726,6 +1726,12 @@ pub mod testing {
         let shared = &store.front.as_ref().expect("a writer store").shared;
         std::array::from_fn(|i| shared.bulk[i].load(std::sync::atomic::Ordering::Relaxed))
     }
+    /// The texts of this process that took their first words from an earlier text of their segment, and the bytes of
+    /// them that were not read again (ANU-140; crates/tantivy/src/postings/repeats.rs).
+    pub fn texts_from_earlier() -> [u64; 2] {
+        let c = &tantivy::postings::COUNTS;
+        [&c.linked_docs, &c.linked_bytes].map(|n| n.load(std::sync::atomic::Ordering::Relaxed))
+    }
     /// Do the merges of a bulk load of this writer store wait or run, or have its readers not followed them yet? False
     /// when they are done. (Of a store that just opened: ask it some time after the open.)
     pub fn joining(store: &super::Store) -> bool {
@@ -4696,7 +4702,7 @@ impl Follow {
                             let ix = [Index::open(dirs[0].clone())?, Index::open(dirs[1].clone())?];
                             for i in &ix {
                                 check_schema(i, &what)?;
-                                i.tokenizers().register(tokenizer::NAME, tokenizer::field_analyzer());
+                                tokenizer::register(i);
                             }
                             indexes = Some(ix.clone());
                             ix
@@ -5426,7 +5432,7 @@ impl Store {
             return Err(refuse(format!("{}: the traces index is behind the spans (commit {trace_seq} < {span_seq})", root.display())));
         }
         for i in [&index, &tindex] {
-            i.tokenizers().register(tokenizer::NAME, tokenizer::field_analyzer());
+            tokenizer::register(i);
         }
         let fields = Fields::new(&index.schema())?;
         let (reader, treader) = (reader(&index)?, reader(&tindex)?);

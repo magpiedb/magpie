@@ -9,6 +9,7 @@ use crate::indexer::doc_id_mapping::DocIdMapping;
 use crate::indexer::indexing_term::IndexingTerm;
 use crate::indexer::path_to_unordered_id::OrderedPathId;
 use crate::postings::recorder::{BufferLender, Recorder};
+use crate::postings::repeats::{Links, Marks, Tree, TreeWriter};
 use crate::postings::{
     FieldSerializer, IndexingContext, InvertedIndexSerializer, PerFieldPostingsWriter,
 };
@@ -16,7 +17,7 @@ use crate::schema::{Field, Schema, Type};
 use crate::tokenizer::{Token, TokenStream, MAX_TOKEN_LEN};
 use crate::DocId;
 
-const POSITION_GAP: u32 = 1;
+pub(crate) const POSITION_GAP: u32 = 1;
 
 fn make_field_partition(
     term_offsets: &[(Field, OrderedPathId, &[u8], Addr)],
@@ -46,11 +47,15 @@ fn make_field_partition(
 /// Serialize the inverted index.
 /// It pushes all term, one field at a time, towards the
 /// postings serializer.
+///
+/// `links`, by field: the documents that take words over from an earlier one (a change of Magpie, repeats.rs). There are
+/// none when there is a `doc_id_map`.
 pub(crate) fn serialize_postings(
     ctx: IndexingContext,
     schema: Schema,
     per_field_postings_writers: &PerFieldPostingsWriter,
     fieldnorm_readers: FieldNormReaders,
+    links: &[Links],
     doc_id_map: Option<&DocIdMapping>,
     serializer: &mut InvertedIndexSerializer,
 ) -> crate::Result<()> {
@@ -82,11 +87,16 @@ pub(crate) fn serialize_postings(
     for (field, byte_offsets) in field_offsets {
         let postings_writer = per_field_postings_writers.get_for_field(field);
         let fieldnorm_reader = fieldnorm_readers.get_field(field)?;
+        let links = &links[field.field_id() as usize];
+        let tree = Tree::new(links);
+        assert!(tree.is_none() || doc_id_map.is_none());
+        let total_num_tokens = postings_writer.total_num_tokens() + links.tokens;
         let mut field_serializer =
-            serializer.new_field(field, postings_writer.total_num_tokens(), fieldnorm_reader)?;
+            serializer.new_field(field, total_num_tokens, fieldnorm_reader)?;
         postings_writer.serialize(
             &term_offsets[byte_offsets],
             &ordered_id_to_path,
+            tree,
             doc_id_map,
             &ctx,
             &mut field_serializer,
@@ -123,12 +133,16 @@ pub(crate) trait PostingsWriter: Send + Sync {
         &self,
         term_addrs: &[(Field, OrderedPathId, &[u8], Addr)],
         ordered_id_to_path: &[&str],
+        tree: Option<Tree>,
         doc_id_map: Option<&DocIdMapping>,
         ctx: &IndexingContext,
         serializer: &mut FieldSerializer,
     ) -> io::Result<()>;
 
     /// Tokenize a text and subscribe all of its token.
+    ///
+    /// `marks`: the text is the rest of one that starts with the words of an earlier document, and the places where its
+    /// own words end are wanted (a change of Magpie, repeats.rs).
     fn index_text(
         &mut self,
         doc_id: DocId,
@@ -136,10 +150,16 @@ pub(crate) trait PostingsWriter: Send + Sync {
         term_buffer: &mut IndexingTerm,
         ctx: &mut IndexingContext,
         indexing_position: &mut IndexingPosition,
+        mut marks: Option<&mut Marks<'_>>,
     ) {
         let end_of_path_idx = term_buffer.len_bytes();
         let mut num_tokens = 0;
         let mut end_position = indexing_position.end_position;
+        let mut first_position = indexing_position.end_position;
+        if let Some(marks) = &marks {
+            (num_tokens, end_position) = (marks.from.tokens, marks.from.end_position);
+            first_position = marks.from.position;
+        }
         token_stream.process(&mut |token: &Token| {
             // We skip all tokens with a len greater than u16.
             if token.text.len() > MAX_TOKEN_LEN {
@@ -153,10 +173,13 @@ pub(crate) trait PostingsWriter: Send + Sync {
             }
             term_buffer.truncate_value_bytes(end_of_path_idx);
             term_buffer.append_bytes(token.text.as_bytes());
-            let start_position = indexing_position.end_position + token.position as u32;
+            let start_position = first_position + token.position as u32;
             end_position = end_position.max(start_position + token.position_length as u32);
             self.subscribe(doc_id, start_position, term_buffer, ctx);
             num_tokens += 1;
+            if let Some(marks) = &mut marks {
+                marks.word(token, start_position, num_tokens, end_position);
+            }
         });
 
         indexing_position.end_position = end_position + POSITION_GAP;
@@ -236,11 +259,22 @@ impl<Rec: Recorder> PostingsWriter for SpecializedPostingsWriter<Rec> {
         &self,
         term_addrs: &[(Field, OrderedPathId, &[u8], Addr)],
         _ordered_id_to_path: &[&str],
+        tree: Option<Tree>,
         doc_id_map: Option<&DocIdMapping>,
         ctx: &IndexingContext,
         serializer: &mut FieldSerializer,
     ) -> io::Result<()> {
         let mut buffer_lender = BufferLender::default();
+        if let Some(tree) = tree {
+            let mut tree = TreeWriter::new(tree);
+            for (_field, _path_id, term, addr) in term_addrs {
+                let recorder: Rec = ctx.term_index.read(*addr);
+                serializer.new_term(term, 0, recorder.has_term_freq())?;
+                recorder.serialize_linked(&ctx.arena, &mut tree, serializer, &mut buffer_lender);
+                serializer.close_term()?;
+            }
+            return Ok(());
+        }
         for (_field, _path_id, term, addr) in term_addrs {
             Self::serialize_one_term(term, *addr, doc_id_map, &mut buffer_lender, ctx, serializer)?;
         }

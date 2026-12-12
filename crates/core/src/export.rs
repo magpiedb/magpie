@@ -728,7 +728,7 @@ mod tests {
         st.commit().unwrap();
         st.close().unwrap();
         let index = crate::internals::open_index(d.join("traces")).unwrap();
-        index.tokenizers().register(crate::tokenizer::NAME, crate::tokenizer::field_analyzer());
+        crate::tokenizer::register(&index);
         let fs = Fields::new(&index.schema()).unwrap();
         let payload = index.load_metas().unwrap().payload.expect("a commit of the store");
         let num = trace_nums(&index.reader().unwrap().searcher(), fs.tr_id, &["t"]).unwrap()["t"];

@@ -145,13 +145,15 @@ macro_rules! engine {
     };
 }
 
+engine!(ours, tantivy, |manager, words| manager
+    .register_restartable("words", words));
 engine!(in_full, tantivy, |manager, words| manager
     .register("words", words));
 engine!(published, tantivy_published, |manager, words| manager
     .register("words", words));
 
 fn assert_same_files(got: &Index, want: &tantivy_published::Index, what: &str) {
-    for ((name, got), (_, want)) in in_full::files(got).into_iter().zip(published::files(want)) {
+    for ((name, got), (_, want)) in ours::files(got).into_iter().zip(published::files(want)) {
         assert!(got == want, "{what}: the file of the {name} is not the same");
     }
 }
@@ -283,4 +285,80 @@ fn a_merge_with_some_deletes_has_the_documents_that_are_left() {
         let field = schema.get_field(name).unwrap();
         assert!(read(&index, field) == read(&want, field), "{name}");
     }
+}
+
+/// Chats: each text is the text before it in its chat and some more; chats take turns, some share their beginning.
+fn chats(random: &mut Random, n: usize) -> Vec<String> {
+    let marks = [" ", "\n", ". ", "\nuser: ", "-", "é ", " 東京 ", "…", "", "\\n", "\u{301} "];
+    let more = |random: &mut Random, text: &mut String, words: usize| {
+        for _ in 0..words {
+            let word = match random.next(60) {
+                0 => "x".repeat(30 + random.next(20)), // the limit of the filter is 40
+                1 => "École".to_string(),
+                2 => "K".to_string(), // the Kelvin sign: lower case is the ASCII k
+                _ => format!("w{}", random.next(500)),
+            };
+            text.push_str(&word);
+            text.push_str(marks[random.next(marks.len())]);
+        }
+    };
+    let mut open: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    while out.len() < n {
+        if open.is_empty() || random.next(8) == 0 {
+            let mut text = String::new();
+            if !open.is_empty() && random.next(2) == 0 {
+                // the beginning of another chat, cut anywhere
+                let other = &open[random.next(open.len())];
+                let mut at = random.next(other.len() + 1);
+                while !other.is_char_boundary(at) {
+                    at -= 1;
+                }
+                text.push_str(&other[..at]);
+            }
+            let words = random.next(300);
+            more(random, &mut text, words);
+            open.push(text);
+        } else {
+            let chat = random.next(open.len());
+            if random.next(20) != 0 {
+                // else: the same text again
+                let words = random.next(120);
+                more(random, &mut open[chat], words);
+            }
+        }
+        let text = open.last().unwrap().clone();
+        out.push(text);
+        let chat = random.next(open.len());
+        out.push(open[chat].clone());
+    }
+    out
+}
+
+/// A text that starts with the text of an earlier document is read from there on, and the segment has the same bytes.
+#[test]
+fn texts_that_repeat_give_the_bytes_of_texts_that_are_read_in_full() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let count = || COUNTS.linked_docs.load(Ordering::Relaxed);
+    for seed in 0..10 {
+        let mut random = Random(100 + seed);
+        let texts = chats(&mut random, 60 + 30 * seed as usize);
+        let before = count();
+        let want = published::build(&[&texts], false);
+        assert_same_files(&in_full::build(&[&texts], false), &want, &format!("seed {seed}, in full"));
+        assert_eq!(count(), before, "a tokenizer that did not promise to be restartable");
+        let got = ours::build(&[&texts], false);
+        assert!(count() - before > 20, "seed {seed}: {} links", count() - before);
+        assert_same_files(&got, &want, &format!("seed {seed}"));
+    }
+}
+
+/// The order of the documents changes at the end: no text is taken from an earlier document.
+#[test]
+fn a_sorted_segment_has_no_links() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let texts = chats(&mut Random(7), 80);
+    let before = COUNTS.linked_docs.load(Ordering::Relaxed);
+    assert_same_files(&ours::build(&[&texts], true), &published::build(&[&texts], true), "sorted");
+    assert_eq!(COUNTS.linked_docs.load(Ordering::Relaxed), before);
 }
