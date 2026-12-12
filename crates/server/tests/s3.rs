@@ -25,6 +25,18 @@
 //! writes its counts; `S3_COLD_RESULT=<file>`: where `cold_queries_count_requests` writes its counts (the files in
 //! `results/` are made this way).
 //!
+//! **The upgrade of a store in a bucket** (`s3/upgrade.rs`, ANU-118): an old server, its readers and the new server on
+//! one bucket. These tests need a build with the test format, and the server of the normal build next to it:
+//!
+//! ```sh
+//! cargo build --release -p magpie-server
+//! MAGPIE_OLD_BIN=$PWD/target/release/magpie-server MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server \
+//!     --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format --test s3 -- upgrade
+//! ```
+//!
+//! Without the two they print NOT RUN. `S3_UPGRADE_KILLS=<n>` (default 40): the kills of `upgrade_killed_at_any_moment`.
+//! `MAGPIE_OLD_BIN` can be the server of a release of format 14 too.
+//!
 //! MinIO on localhost says nothing about real S3: these tests check the rules of the code, not a real bucket.
 
 mod common;
@@ -57,6 +69,10 @@ macro_rules! ensure {
         }
     };
 }
+
+/// The upgrade in place of a store in a bucket (ANU-118, gate S).
+#[path = "s3/upgrade.rs"]
+mod upgrade;
 
 // ---------- processes ----------
 
@@ -306,6 +322,11 @@ impl Srv {
     /// Starts a server with `--s3 <prefix>` and `args`, and waits until it serves. Err: it ended; its output.
     /// `endpoint`: the S3 service (in a fault test: the proxy). None: AWS, by the region of the environment.
     fn start_at(env: &Env, endpoint: Option<&str>, name: &str, prefix: &str, args: &[&str]) -> Res<Srv> {
+        Srv::start_bin(env, Path::new(env!("CARGO_BIN_EXE_magpie-server")), endpoint, name, prefix, args, &[])?.served(name)
+    }
+
+    /// `start_at` of the server `bin` with more environment, with no wait: its port is not known yet (`served`).
+    fn start_bin(env: &Env, bin: &Path, endpoint: Option<&str>, name: &str, prefix: &str, args: &[&str], envs: &[(&str, &str)]) -> Res<Srv> {
         let log = env.dir(&format!("{name}.log"));
         let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
         // The time spans of the test, in the time of the service (`scale`).
@@ -313,29 +334,34 @@ impl Srv {
         // The keys of the MinIO that this run started. For a bucket that was there before: the variables of the
         // caller, as they are.
         let keys = env.minio.is_some().then_some([("AWS_ACCESS_KEY_ID", USER), ("AWS_SECRET_ACCESS_KEY", PASS), ("AWS_REGION", "us-east-1")]);
-        let child = Command::new(env!("CARGO_BIN_EXE_magpie-server"))
+        let child = Command::new(bin)
             .args(["--s3", &env.url(prefix)])
             .args(endpoint.iter().flat_map(|e| ["--s3-endpoint", *e]))
             .args(["--http-addr", "127.0.0.1:0", "--grpc-addr", "127.0.0.1:0"]) // its own ports: `common`
             .args(&args)
             .envs(keys.into_iter().flatten())
             .envs(env.planted.as_ref().map(|bug| ("MAGPIE_S3_PLANT", bug)))
+            .envs(envs.iter().copied())
             .stdout(Stdio::null())
             .stderr(out)
             .spawn()
             .map_err(|e| e.to_string())?;
-        let mut srv = Srv { child, port: 0, log, wire: Mutex::new(Value::Null), counted: false };
+        Ok(Srv { child, port: 0, log, wire: Mutex::new(Value::Null), counted: false })
+    }
+
+    /// Waits until the server serves its store. Err: it ended; its output.
+    fn served(mut self, name: &str) -> Res<Srv> {
         let end = Instant::now() + Duration::from_secs(60 * scale());
         loop {
             // The start line names the ports the server bound.
-            if let Some((port, _)) = srv.output().lines().find_map(common::ports) {
-                srv.port = port;
-                return Ok(srv);
+            if let Some((port, _)) = self.output().lines().find_map(common::ports) {
+                self.port = port;
+                return Ok(self);
             }
-            if let Some(status) = srv.child.try_wait().map_err(|e| e.to_string())? {
-                return Err(format!("{name} ended ({status}): {}", srv.output()));
+            if let Some(status) = self.child.try_wait().map_err(|e| e.to_string())? {
+                return Err(format!("{name} ended ({status}): {}", self.output()));
             }
-            ensure!(Instant::now() < end, "{name} did not start in {} s: {}", 60 * scale(), srv.output());
+            ensure!(Instant::now() < end, "{name} did not start in {} s: {}", 60 * scale(), self.output());
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -3075,6 +3101,8 @@ enum Needs {
     Bucket,
     /// A plain `http://` endpoint: the fault proxy stands in front of it.
     Proxy,
+    /// `Proxy`, a build with the test format, and the server of the normal build (`MAGPIE_OLD_BIN`).
+    OldBuild,
 }
 
 const TESTS: &[(&str, Test, Needs)] = &[
@@ -3119,6 +3147,14 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("a_lost_answer_is_not_in_the_bucket_for_a_wait", a_lost_answer_is_not_in_the_bucket_for_a_wait, Needs::Proxy),
     ("a_wait_after_a_skipped_point_is_answered_by_the_next_one", a_wait_after_a_skipped_point_is_answered_by_the_next_one, Needs::Proxy),
     ("many_waits_and_waits_during_a_stop", many_waits_and_waits_during_a_stop, Needs::Proxy),
+    ("a_long_upload_keeps_the_lease", upgrade::a_long_upload_keeps_the_lease, Needs::Proxy),
+    ("upgrade_of_a_writer_and_its_readers", upgrade::of_a_writer_and_its_readers, Needs::OldBuild),
+    ("upgrade_of_an_empty_folder", upgrade::of_an_empty_folder, Needs::OldBuild),
+    ("upgrade_by_the_command_and_back", upgrade::by_the_command_and_back, Needs::OldBuild),
+    ("upgrade_while_another_writer_takes_the_bucket", upgrade::while_another_writer_takes_the_bucket, Needs::OldBuild),
+    ("upgrade_and_a_lost_answer", upgrade::and_a_lost_answer, Needs::OldBuild),
+    ("upgrade_killed_after_each_step", upgrade::killed_after_each_step, Needs::OldBuild),
+    ("upgrade_killed_at_any_moment", upgrade::killed_at_any_moment, Needs::OldBuild),
 ];
 
 fn main() {
@@ -3167,6 +3203,14 @@ fn main() {
     let limit: Option<u64> = std::env::var("S3_TEST_MAX_REQUESTS").ok().and_then(|v| v.parse().ok());
     let (mut failed, mut not_run, mut results) = (Vec::new(), Vec::new(), Vec::new());
     for (name, test, needs) in &tests {
+        if *needs == Needs::OldBuild {
+            if let Err(why) = upgrade::can_run(can_proxy) {
+                println!("test {name} ... NOT RUN ({why})");
+                not_run.push(*name);
+                results.push(json!({"test": name, "result": format!("not run: {why}")}));
+                continue;
+            }
+        }
         if *needs == Needs::Proxy && !can_proxy {
             println!("test {name} ... NOT RUN (a fault test: the proxy needs a plain http:// endpoint)");
             not_run.push(*name);
@@ -3223,7 +3267,7 @@ fn main() {
         tests.len() - failed.len() - not_run.len(),
         failed.len(),
         if failed.is_empty() { String::new() } else { format!(": {}", failed.join(", ")) },
-        if not_run.is_empty() { String::new() } else { format!("; {} not run on this service (fault tests): {}", not_run.len(), not_run.join(", ")) }
+        if not_run.is_empty() { String::new() } else { format!("; {} not run here (the lines NOT RUN say why): {}", not_run.len(), not_run.join(", ")) }
     );
     std::process::exit(i32::from(!ok));
 }

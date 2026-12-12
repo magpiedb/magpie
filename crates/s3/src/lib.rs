@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 pub use reader::{Reader, ReaderOptions, CACHE_NOTE};
 pub use redact::S3Failure;
 pub use wire::Wire;
-pub use writer::{prepare, refuse_a_newer_epoch, restore, BeforeClaim, InBucket, NotInBucket, Prepared, Status, Uploader, WriterOptions};
+pub use writer::{prepare, refuse_a_newer_epoch, restore, BeforeClaim, InBucket, NeedsUpgrade, NotInBucket, Prepared, Status, Uploader, WriterOptions};
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -159,13 +159,31 @@ impl Manifest {
         CommitPoint { wal_seq: self.wal_seq, spans_meta: self.spans_meta.clone().into_bytes(), traces_meta: self.traces_meta.clone().into_bytes() }
     }
 
-    /// The door on a manifest (docs/DESIGN-UPGRADE.md A3): both `meta.json` must hold this build's compatibility
-    /// number. Asked before a manifest is downloaded, claimed or shown to a reader.
+    /// The door on a manifest (docs/DESIGN-UPGRADE.md A3), for a reader: both `meta.json` must hold this build's
+    /// compatibility number. Asked before a manifest is shown.
     pub fn check(&self, url: &str) -> Res<()> {
-        for (meta, which) in [(&self.spans_meta, "the span index"), (&self.traces_meta, "the traces index")] {
-            magpiedb::internals::check_commit(meta.as_bytes(), &format!("{url}: manifest {}, {which}", self.n))?;
+        let n = self.number(url)?;
+        if n != magpiedb::internals::SCHEMA_VERSION {
+            return Err(format!(
+                "{url}: manifest {} has format version {n}: the writer of this bucket is an older release of Magpie, or its store is not upgraded yet. This build reads format version {} only. Upgrade the writer first; when its new files are in the bucket, start this reader again. Until then a reader of the older release goes on.",
+                self.n,
+                magpiedb::internals::SCHEMA_VERSION
+            )
+            .into());
         }
         Ok(())
+    }
+
+    /// The door on a manifest for a writer and a download (docs/DESIGN-UPGRADE.md B9): the compatibility number of its
+    /// store, which is this build's, or an older one that this build upgrades in place. Every other number is refused,
+    /// and so are two `meta.json` of two numbers.
+    pub fn number(&self, url: &str) -> Res<u32> {
+        let of = |meta: &str, which: &str| magpiedb::internals::commit_number(meta.as_bytes(), &format!("{url}: manifest {}, {which}", self.n));
+        let (spans, traces) = (of(&self.spans_meta, "the span index")?, of(&self.traces_meta, "the traces index")?);
+        if spans != traces {
+            return Err(format!("{url}: manifest {}: its span index has format version {spans} and its traces index {traces}: not a store of one build", self.n).into());
+        }
+        Ok(spans)
     }
 
     /// True: `other` is the same publication as this one, made again: the same writer and epoch, the same

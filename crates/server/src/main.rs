@@ -814,8 +814,8 @@ fn parse_args(demo: bool) -> Result<Args, String> {
     if a.tenant_settings.is_some() && !a.tenants {
         return Err("--tenant-settings is for --tenants-dir: with one store, --retention is its retention".into());
     }
-    if a.upgrade == magpiedb::Upgrade::Auto && a.s3.is_some() {
-        return Err("--upgrade auto does not work with --s3 yet: the upgrade in place of a store in a bucket is not built".into());
+    if a.upgrade == magpiedb::Upgrade::Auto && a.read_only {
+        return Err("--upgrade auto is for the writer: a read-only server changes no store. Upgrade the writer of the bucket, then start this server".into());
     }
     match (&a.s3, a.read_only) {
         (None, true) => return Err("--read-only needs --s3 <s3://bucket/prefix>: a read-only server reads its store from a bucket".into()),
@@ -945,12 +945,25 @@ enum S3 {
     Reader(Arc<magpie_s3::Reader>),
 }
 
+/// Why `open_store` gives no store.
+enum NotOpen {
+    /// The store of a writer has an older format (`Error::NeedsUpgrade`). Nothing of the bucket was changed.
+    Older(magpiedb::Error),
+    Other(String),
+}
+
+impl From<String> for NotOpen {
+    fn from(e: String) -> NotOpen {
+        NotOpen::Other(e)
+    }
+}
+
 type S3Args = (String, Option<String>, bool, magpie_s3::WriterOptions, magpie_s3::ReaderOptions);
 
 /// Opens the one store of the server. With `--s3`: a writer first checks its folder against the bucket, downloads
 /// the store if the folder is empty and takes the store (`magpie_s3::prepare`); a read-only server opens the store
 /// in the bucket, with `dir` as its cache. Blocks on requests to the bucket.
-fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Result<(Store, S3), String> {
+fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Result<(Store, S3), NotOpen> {
     let local = |opts| Store::open(dir, opts).map_err(|e| format!("cannot open store {}: {e}", dir.display()));
     let Some((url, endpoint, read_only, writer, cache)) = s3 else { return Ok((local(opts)?, S3::No)) };
     let bucket = magpie_s3::Bucket::open(&url, endpoint.as_deref()).map_err(|e| format!("--s3 {url}: {e}"))?;
@@ -964,14 +977,43 @@ fn open_store(dir: &std::path::Path, opts: Options, s3: Option<S3Args>) -> Resul
     // The decision of the start, asked again right before the claim (ANU-130): a start that sees another writer
     // take the store during its download, or win the race to the claim, stops and keeps its download.
     let writer = magpie_s3::WriterOptions { before_claim: Some(magpie_s3::refuse_a_newer_epoch()), ..writer };
-    let prepared = magpie_s3::prepare(&bucket, dir, writer).map_err(|e| format!("cannot start as the writer of {url}: {e}"))?;
+    let downloaded = |n: u64| eprintln!("magpie-server: {} was empty: the store is downloaded from {url} (manifest {n})", dir.display());
+    let prepared = magpie_s3::prepare(&bucket, dir, writer).map_err(|e| match e.downcast::<magpie_s3::NeedsUpgrade>() {
+        Ok(older) => {
+            older.restored.iter().copied().for_each(downloaded);
+            NotOpen::Older(older.error)
+        }
+        Err(e) => NotOpen::Other(format!("cannot start as the writer of {url}: {e}")),
+    })?;
     if let Some(n) = prepared.restored {
-        eprintln!("magpie-server: {} was empty: the store is downloaded from {url} (manifest {n})", dir.display());
+        downloaded(n);
     }
     eprintln!("magpie-server: this server is the writer of {url} (writer epoch {})", prepared.writer_epoch());
-    let store = local(opts)?;
+    let (store, older, grace) = (local(opts)?, prepared.older, prepared.gc_grace());
     let uploader = prepared.attach(&store).map_err(|e| e.to_string())?;
+    if let Some(from) = older {
+        say_when_upgraded(uploader.status(), from, url, grace);
+    }
     Ok((store, S3::Writer(uploader)))
+}
+
+/// After an upgrade in place the whole store goes up again. The line that says that it is done tells what to do next:
+/// the readers of the bucket are of the older release.
+fn say_when_upgraded(status: Arc<magpie_s3::Status>, from: u32, url: String, grace: Duration) {
+    let to = magpiedb::internals::SCHEMA_VERSION;
+    eprintln!("magpie-server: {url} still holds the store with format version {from}. The new files (format version {to}) go up now; the read-only servers of the bucket answer from the old files until then.");
+    let wait = move || {
+        // The end of the server ends the wait too: the next start says it again.
+        if let Ok(done) = status.wait_uploaded(Duration::MAX) {
+            eprintln!(
+                "magpie-server: the upgraded store is in {url} (manifest {}, {} uploaded). Now upgrade and restart the read-only servers of this bucket: a server of the older release answers from the old files for {} more (--s3-gc-grace), then its queries fail.",
+                done.manifest,
+                size(status.bytes.load(std::sync::atomic::Ordering::Relaxed)),
+                say::took(grace)
+            );
+        }
+    };
+    let _ = std::thread::Builder::new().name("magpie-s3-upgraded".into()).spawn(wait);
 }
 
 /// Upgrades the one store of the server in `dir` when it has an older format, with both ports open and every request
@@ -1001,9 +1043,10 @@ async fn upgrade_first(a: &Args, dir: &std::path::Path, tls: &Option<tls::Tls>, 
         },
     };
     let at = |l: &TcpListener, flag| say::reach(l.local_addr().unwrap_or(flag));
+    let bucket = if a.s3.is_some() { " The read-only servers of the bucket go on with the old files." } else { "" };
     let signal = stop.get_or_insert_with(StopSignal::listen);
     eprintln!(
-        "magpie-server: {line} Until it is done every request gets 503 ({}://{} and gRPC {}), and GET /healthz says how far it is. Then the server goes on by itself. Ctrl-C stops it and leaves the store as it was.",
+        "magpie-server: {line} Until it is done every request gets 503 ({}://{} and gRPC {}), and GET /healthz says how far it is. Then the server goes on by itself.{bucket} Ctrl-C stops it and leaves the store as it was.",
         if tls.is_some() { "https" } else { "http" },
         at(&held.http, a.http),
         at(&held.grpc, a.grpc)
@@ -1379,9 +1422,24 @@ async fn main() -> ExitCode {
     } else {
         let opts = Options { durability: a.durability, retention: a.retention, on_retention_drop: Some(say::log_drops(None)), prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..magpie_server::store_options() };
         let cache = magpie_s3::ReaderOptions { refresh: Some(a.refresh), ..a.cache.clone() };
-        let (dir, s3) = (a.dir.clone(), a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, a.writer.clone(), cache)));
-        // The requests to the bucket block: not on the threads that serve.
-        let opened = tokio::task::spawn_blocking(move || open_store(&dir, opts, s3)).await.expect("open");
+        let writer = magpie_s3::WriterOptions { upgrade: a.upgrade, ..a.writer.clone() };
+        let s3 = a.s3.clone().map(|url| (url, a.s3_endpoint.clone(), a.read_only, writer, cache));
+        let mut upgraded = false;
+        let opened = loop {
+            let (dir, opts, s3) = (a.dir.clone(), opts.clone(), s3.clone());
+            // The requests to the bucket block: not on the threads that serve.
+            match tokio::task::spawn_blocking(move || open_store(&dir, opts, s3)).await.expect("open") {
+                Ok(opened) => break Ok(opened),
+                Err(NotOpen::Other(e)) => break Err(e),
+                Err(NotOpen::Older(e)) if a.upgrade == magpiedb::Upgrade::Never || upgraded => break Err(magpie_server::local::needs_upgrade(&a.dir, &e)),
+                // An older store of a writer: its upgrade runs as the one of a store with no bucket, with the ports
+                // open, before anything of the bucket changes. Then the start begins again, and takes the store there.
+                Err(NotOpen::Older(_)) => match upgrade_first(&a, &a.dir, &tls, limits, &mut ports, &mut stop).await {
+                    Ok(()) => upgraded = true,
+                    Err(code) => return code,
+                },
+            }
+        };
         match opened {
             Ok((s, how)) => {
                 let s = Arc::new(s);
