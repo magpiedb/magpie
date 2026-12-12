@@ -5455,24 +5455,44 @@ fn model_deletes() {
 /// with something to delete.
 #[test]
 fn model_refused_deletes() {
-    par(seeds(3100..3116), |seed| {
-        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 30, big_traces: false, cut: seed % 4 == 1, json: false, rebuild: seed % 8 == 2, refuse_pct: 50 };
-        run_case(seed, cfg, 4 + seed as usize % 9, 8, 20)
-    });
-    print_deletes("model_refused_deletes");
+    let cases = |from: u64, to: u64| {
+        par(seeds(from..to), |seed| {
+            let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: if seed % 3 == 0 { 5 } else { 0 }, delete_pct: 30, big_traces: false, cut: seed % 4 == 1, json: false, rebuild: seed % 8 == 2, refuse_pct: 50 };
+            run_case(seed, cfg, 4 + seed as usize % 9, 8, 20)
+        })
+    };
     // The floors: each kind 5 times, one of them with something to delete; all kinds together 20 with something to
-    // delete (a refused delete that matches nothing shows no difference when an open runs it). The counts of two
-    // runs differ by a few (stores with a commit timer): a filter of the generator seldom matches (3 of 20).
-    let (mut too_few, mut hits) = (Vec::new(), 0);
-    for (kind, row) in ["user", "session", "id list", "filter"].iter().zip(&REFUSED_AT_TURN) {
-        let [calls, hit] = [0, 1].map(|i| row[i].load(Ordering::Relaxed));
-        eprintln!("model_refused_deletes: delete_traces by {kind} refused at its turn: {calls} calls, {hit} of them would have removed a trace or a score");
-        hits += hit;
-        if calls < 5 || hit < 1 {
-            too_few.push(format!("{kind}: {calls} calls, {hit} with something to delete"));
+    // delete (a refused delete that matches nothing shows no difference when an open runs it). A filter of the
+    // generator seldom matches (3 of 20).
+    let too_few = || {
+        let (mut too_few, mut hits) = (Vec::new(), 0);
+        for (kind, row) in ["user", "session", "id list", "filter"].iter().zip(&REFUSED_AT_TURN) {
+            let [calls, hit] = [0, 1].map(|i| row[i].load(Ordering::Relaxed));
+            eprintln!("model_refused_deletes: delete_traces by {kind} refused at its turn: {calls} calls, {hit} of them would have removed a trace or a score");
+            hits += hit;
+            if calls < 5 || hit < 1 {
+                too_few.push(format!("{kind}: {calls} calls, {hit} with something to delete"));
+            }
         }
+        (!too_few.is_empty() || hits < 20).then(|| format!("{too_few:?}, {hits} with something to delete"))
+    };
+    cases(3100, 3116);
+    print_deletes("model_refused_deletes");
+    // The counts of two runs of the same seeds differ (stores with a commit timer): the id lists were refused 4, 5, 6
+    // and 7 times in six runs on a busy machine (2026-12-12), so a run can end under a floor by chance. Then more
+    // seeds run, with the same floors; a generator that stopped to make a kind still fails here.
+    let mut few = too_few();
+    if std::env::var_os("MODEL_SEED").is_none() {
+        for more in [3116, 3124] {
+            if few.is_none() {
+                break;
+            }
+            eprintln!("model_refused_deletes: too few so far, 8 more seeds: {few:?}");
+            cases(more, more + 8);
+            few = too_few();
+        }
+        assert!(few.is_none(), "too few deletes were refused at their turn: {few:?}");
     }
-    assert!(std::env::var_os("MODEL_SEED").is_some() || (too_few.is_empty() && hits >= 20), "too few deletes were refused at their turn: {too_few:?}, {hits} with something to delete");
 }
 
 /// The generator must make every kind of contains and prefix query often. The kinds that are cut from the texts
