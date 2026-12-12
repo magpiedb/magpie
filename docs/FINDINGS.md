@@ -8910,3 +8910,38 @@ The writer thread is the serial path: apply plus commit took 4.9 s of each 6.6 s
 Each test failed on the code before its fix. Five mistakes planted in `prepare` (the check before the download, the note before the check, the check in the first round only, the mark taken away, no check on an own folder) each made a test fail. Review by a second model (2026-12-12): MERGE, with the second row as an older bug to fix.
 
 **Limits.** The check is no lock: the number of the manifest decides, the check only stops a start that would take the store a second time. A service that starts again by itself with `--s3-take-over` takes the store at its next start. On a prefix with no manifest the check is not asked. If a person deletes the newest manifest after a takeover, the folder that took over is refused ("another writer wrote ... after this folder's last upload"): start it on an empty folder.
+
+## F140. The reader reload opens every segment again, in Tantivy 0.27 and on its main branch (2026-12-12, ANU-89 step 2: notes, nothing built)
+
+**What it costs at 1 B** (the rows of F137, computed by `python3 -I results/anu89-step2/reload.py`, output `results/anu89-step2/reload.json`). Each store commit reloads both readers once; a harness commit holds 2 or 3 store commits.
+
+| span reader | tenth 1 | tenth 5 | tenth 6 | tenth 10 |
+|---|---|---|---|---|
+| span segments (median) | 71 | 422 | 498 | 753 |
+| reload per store commit (mean) | 5.6 ms | 24.0 ms | 46.6 ms | 69.5 ms |
+| reload per store commit and segment | 80 us | 57 us | 94 us | 92 us |
+| share of the harness commit (mean) | 0.8% | 3.0% | 5.5% | 7.5% |
+
+It grows with the count of segments (correlation 0.96 over 3,708 rows). The traces reader stays small (20 to 27 segments, 1.8 to 3.2 ms per store commit).
+
+**A step, not explained (OPEN).** The cost per segment goes from 52 us (420 to 440 segments) to 95 us (460 to 480 segments; about 480 M to 510 M spans) and stays there (`step` in `reload.json`). This run cannot say why: it has no counts of page faults or disk reads. The counters of ANU-89 step 4 (disk reads, major and minor page faults on the writer thread during its commits) are for the next run.
+
+**What Tantivy 0.27.0 does** (source read: `src/reader/mod.rs:202` `open_segment_readers`, `:224` `create_searcher`; `src/index/segment_reader.rs:156`; `src/core/searcher.rs:286`). `IndexReader::reload` reads `meta.json`, then opens EVERY segment that it names, also the ones the searcher before already has open:
+- it opens each of the five or six files and reads its footer (a JSON text). The memory maps themselves are kept by the directory while a searcher holds them (`mmap_directory/mod.rs:134`), and `packed.rs` keeps the packed files the same way, so no file is mapped twice;
+- it reads the directories of the word lists, postings, positions and columns, and opens the doc store's index of blocks;
+- a segment with deletes: it counts the live documents of the whole delete file again;
+- the new `SegmentReader` starts with an empty cache of field readers (`inv_idx_reader_cache`), and the new `StoreReader` with an empty cache of unpacked blocks. So the first word lookup in each field of each segment after a commit opens its word list again, and the stored texts of a list are unpacked again.
+
+**Newer Tantivy does the same.** 0.27.0 (2026-10-17) is the newest release on crates.io. On the main branch (`ce201d5e`, read on 2026-12-12) `reader/mod.rs`, `index/segment_reader.rs`, `core/searcher.rs` and `reader/warming.rs` are the same files, byte for byte. Six searches of its issues and pull requests (reload, reopen, reuse of a segment reader) found nothing about it. An upgrade does not fix this.
+
+**Prior art.** Lucene's `DirectoryReader.openIfChanged` is "typically far less costly than opening a fully new DirectoryReader as it shares resources (for example sub-readers) with the provided DirectoryReader" (https://lucene.apache.org/core/10_3_0/core/org/apache/lucene/index/DirectoryReader.html). A segment's files never change, so a segment with the same id and the same delete opstamp has the same reader.
+
+**The ways to fix it.**
+1. **An own searcher in the engine (recommended).** Tantivy's `Searcher` cannot be made from readers that exist (`SearcherInner::new` is `pub(crate)`), but its parts are public: `Index::searchable_segments`, `SegmentReader::open` (and `SegmentReader` is `Clone`, with its field cache shared), `get_store_reader`, `META_LOCK`, `Executor`, `Collector::collect_segment` and `merge_fruits`. A type of the engine with the same methods (`segment_readers`, `doc`, `search_with_executor`, `num_docs` ...) keeps the reader of each segment by (id, delete opstamp) and opens only the new ones. No change of the file format, no fork. The engine never asks for scores (`EnableScoring::disabled_*` everywhere), and the only query of Tantivy that needs its `Searcher` with scores off is `MoreLikeThis`, which the engine does not use. The size: about 50 places in the core name the type `Searcher`.
+2. **The same change in Tantivy** (about 30 lines: `create_searcher` takes the readers of the searcher before by id and delete opstamp). The best place for it, and everybody gets it. But a published crate cannot carry a patched dependency, so Magpie waits for a release. It is a public step: only Anurag decides.
+3. **Fewer, larger span segments.** It helps every part that grows with the segments (`meta.json`, the merge rule, the reload, the queries over all time), and costs more merge work. A change of the merge cap needs its own measurement.
+4. **Reload only when somebody reads.** It helps a bulk load only, the first query after a commit pays, and a reader that is not renewed keeps the files of merged segments on the disk. Not recommended.
+
+**What way 1 must prove.** (a) The readers opened per commit are counted: only the new segments, and the ones with new deletes (a test that fails today). (b) The two indexes still change together (`snap`). (c) A segment that left the index gives its files back: no reader of it stays. (d) The memory: today each commit empties the caches of unpacked blocks (up to about 4 MB per segment, `doc_cache_blocks`); with readers that stay they are no longer emptied, so a store with 753 segments could hold 3 GB. One limit for the whole store comes with the change.
+
+**Limits.** No new time was measured here: the times are those of the one run of F137. How the time of one open splits into its parts is not measured.

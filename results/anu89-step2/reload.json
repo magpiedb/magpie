@@ -1,0 +1,219 @@
+{
+ "rows": 3708,
+ "span index": {
+  "tenths": [
+   {
+    "tenth": 1,
+    "segments_median": 71.0,
+    "reload_ms_per_harness_commit_mean": 11.3,
+    "reload_ms_per_store_commit_mean": 5.64,
+    "reload_us_per_store_commit_and_segment": 79.8,
+    "share_of_the_harness_commit_pct": 0.8
+   },
+   {
+    "tenth": 2,
+    "segments_median": 161,
+    "reload_ms_per_harness_commit_mean": 20.7,
+    "reload_ms_per_store_commit_mean": 10.36,
+    "reload_us_per_store_commit_and_segment": 64.7,
+    "share_of_the_harness_commit_pct": 1.3
+   },
+   {
+    "tenth": 3,
+    "segments_median": 250,
+    "reload_ms_per_harness_commit_mean": 28.7,
+    "reload_ms_per_store_commit_mean": 14.37,
+    "reload_us_per_store_commit_and_segment": 57.4,
+    "share_of_the_harness_commit_pct": 1.8
+   },
+   {
+    "tenth": 4,
+    "segments_median": 343,
+    "reload_ms_per_harness_commit_mean": 36.7,
+    "reload_ms_per_store_commit_mean": 18.33,
+    "reload_us_per_store_commit_and_segment": 53.6,
+    "share_of_the_harness_commit_pct": 2.3
+   },
+   {
+    "tenth": 5,
+    "segments_median": 422,
+    "reload_ms_per_harness_commit_mean": 48.1,
+    "reload_ms_per_store_commit_mean": 24.03,
+    "reload_us_per_store_commit_and_segment": 57.0,
+    "share_of_the_harness_commit_pct": 3.0
+   },
+   {
+    "tenth": 6,
+    "segments_median": 498.0,
+    "reload_ms_per_harness_commit_mean": 96.5,
+    "reload_ms_per_store_commit_mean": 46.55,
+    "reload_us_per_store_commit_and_segment": 93.6,
+    "share_of_the_harness_commit_pct": 5.5
+   },
+   {
+    "tenth": 7,
+    "segments_median": 563,
+    "reload_ms_per_harness_commit_mean": 113.1,
+    "reload_ms_per_store_commit_mean": 52.0,
+    "reload_us_per_store_commit_and_segment": 92.4,
+    "share_of_the_harness_commit_pct": 5.9
+   },
+   {
+    "tenth": 8,
+    "segments_median": 634,
+    "reload_ms_per_harness_commit_mean": 125.5,
+    "reload_ms_per_store_commit_mean": 57.82,
+    "reload_us_per_store_commit_and_segment": 91.4,
+    "share_of_the_harness_commit_pct": 6.6
+   },
+   {
+    "tenth": 9,
+    "segments_median": 696,
+    "reload_ms_per_harness_commit_mean": 141.7,
+    "reload_ms_per_store_commit_mean": 64.04,
+    "reload_us_per_store_commit_and_segment": 92.2,
+    "share_of_the_harness_commit_pct": 7.0
+   },
+   {
+    "tenth": 10,
+    "segments_median": 753,
+    "reload_ms_per_harness_commit_mean": 153.3,
+    "reload_ms_per_store_commit_mean": 69.54,
+    "reload_us_per_store_commit_and_segment": 92.4,
+    "share_of_the_harness_commit_pct": 7.5
+   }
+  ],
+  "line": {
+   "ms_at_0_segments": -8.29,
+   "us_per_segment": 101.5,
+   "correlation": 0.959
+  },
+  "step": [
+   {
+    "segments_from": 400,
+    "segments_below": 420,
+    "rows": 102,
+    "reload_us_per_store_commit_and_segment": 55.4
+   },
+   {
+    "segments_from": 420,
+    "segments_below": 440,
+    "rows": 104,
+    "reload_us_per_store_commit_and_segment": 52.1
+   },
+   {
+    "segments_from": 440,
+    "segments_below": 460,
+    "rows": 103,
+    "reload_us_per_store_commit_and_segment": 65.5
+   },
+   {
+    "segments_from": 460,
+    "segments_below": 480,
+    "rows": 92,
+    "reload_us_per_store_commit_and_segment": 94.6
+   },
+   {
+    "segments_from": 480,
+    "segments_below": 500,
+    "rows": 88,
+    "reload_us_per_store_commit_and_segment": 95.7
+   },
+   {
+    "segments_from": 500,
+    "segments_below": 520,
+    "rows": 113,
+    "reload_us_per_store_commit_and_segment": 92.0
+   }
+  ]
+ },
+ "traces index": {
+  "tenths": [
+   {
+    "tenth": 1,
+    "segments_median": 20.0,
+    "reload_ms_per_harness_commit_mean": 3.7,
+    "reload_ms_per_store_commit_mean": 1.83,
+    "reload_us_per_store_commit_and_segment": 93.8,
+    "share_of_the_harness_commit_pct": 0.3
+   },
+   {
+    "tenth": 2,
+    "segments_median": 22,
+    "reload_ms_per_harness_commit_mean": 4.5,
+    "reload_ms_per_store_commit_mean": 2.24,
+    "reload_us_per_store_commit_and_segment": 99.8,
+    "share_of_the_harness_commit_pct": 0.3
+   },
+   {
+    "tenth": 3,
+    "segments_median": 24,
+    "reload_ms_per_harness_commit_mean": 4.1,
+    "reload_ms_per_store_commit_mean": 2.03,
+    "reload_us_per_store_commit_and_segment": 84.5,
+    "share_of_the_harness_commit_pct": 0.3
+   },
+   {
+    "tenth": 4,
+    "segments_median": 24,
+    "reload_ms_per_harness_commit_mean": 4.1,
+    "reload_ms_per_store_commit_mean": 2.03,
+    "reload_us_per_store_commit_and_segment": 85.7,
+    "share_of_the_harness_commit_pct": 0.3
+   },
+   {
+    "tenth": 5,
+    "segments_median": 26,
+    "reload_ms_per_harness_commit_mean": 4.3,
+    "reload_ms_per_store_commit_mean": 2.16,
+    "reload_us_per_store_commit_and_segment": 84.7,
+    "share_of_the_harness_commit_pct": 0.3
+   },
+   {
+    "tenth": 6,
+    "segments_median": 26.0,
+    "reload_ms_per_harness_commit_mean": 4.2,
+    "reload_ms_per_store_commit_mean": 2.01,
+    "reload_us_per_store_commit_and_segment": 76.3,
+    "share_of_the_harness_commit_pct": 0.2
+   },
+   {
+    "tenth": 7,
+    "segments_median": 26,
+    "reload_ms_per_harness_commit_mean": 4.9,
+    "reload_ms_per_store_commit_mean": 2.24,
+    "reload_us_per_store_commit_and_segment": 86.1,
+    "share_of_the_harness_commit_pct": 0.3
+   },
+   {
+    "tenth": 8,
+    "segments_median": 27,
+    "reload_ms_per_harness_commit_mean": 4.6,
+    "reload_ms_per_store_commit_mean": 2.1,
+    "reload_us_per_store_commit_and_segment": 76.5,
+    "share_of_the_harness_commit_pct": 0.2
+   },
+   {
+    "tenth": 9,
+    "segments_median": 26,
+    "reload_ms_per_harness_commit_mean": 6.4,
+    "reload_ms_per_store_commit_mean": 2.89,
+    "reload_us_per_store_commit_and_segment": 110.3,
+    "share_of_the_harness_commit_pct": 0.3
+   },
+   {
+    "tenth": 10,
+    "segments_median": 27,
+    "reload_ms_per_harness_commit_mean": 7.1,
+    "reload_ms_per_store_commit_mean": 3.22,
+    "reload_us_per_store_commit_and_segment": 119.5,
+    "share_of_the_harness_commit_pct": 0.3
+   }
+  ],
+  "line": {
+   "ms_at_0_segments": 1.25,
+   "us_per_segment": 40.8,
+   "correlation": 0.109
+  }
+ }
+}

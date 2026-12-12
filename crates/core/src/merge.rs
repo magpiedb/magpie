@@ -155,7 +155,7 @@ const BODY: [SegmentComponent; 6] = [
 /// `looks`: the place in `testing::COMMIT_TIMES` that counts the files looked at.
 ///
 /// Before, the rule read the folder of the index, once per segment and then once per call (F125). On the 1 B load
-/// of F-NEW-1 that was still 34 reads per harness commit of a folder of 4,700 files: the rule grew 8.8 times. A read
+/// of F137 that was still 34 reads per harness commit of a folder of 4,700 files: the rule grew 8.8 times. A read
 /// of the folder also counted files that the meta no longer names (a `.del` of an older opstamp that the garbage
 /// collection has not removed yet, a `.store.temp`); these are not counted now.
 pub(crate) fn segment_bytes(dir: std::path::PathBuf, looks: usize) -> BytesOf {

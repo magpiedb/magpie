@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ANU-89 step 1, the numbers of F-NEW-1 that the review of 7a56fd29 asked to recompute, from the raw files:
+"""ANU-89 step 1, the numbers of F137 that the review of 7a56fd29 asked to recompute, from the raw files:
 
     python3 -I results/anu89-1b-aws-2026-12-12/checks.py > results/anu89-1b-aws-2026-12-12/checks.json
 

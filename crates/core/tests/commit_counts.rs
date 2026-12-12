@@ -34,7 +34,7 @@ fn of_the_process() -> [u64; 3] {
     [u.ru_inblock, u.ru_majflt, u.ru_minflt].map(|n| n as u64)
 }
 
-/// On the 1 B load of F-NEW-1 the rows of `magpie-scale` had the time of each part of a commit, and not its work: the
+/// On the 1 B load of F137 the rows of `magpie-scale` had the time of each part of a commit, and not its work: the
 /// slowest commits were the ones with the most spans, and that was found only from a second file. Whether they also
 /// waited for the disk, or for merges, no file says.
 #[cfg(unix)]

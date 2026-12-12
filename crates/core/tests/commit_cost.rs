@@ -14,7 +14,7 @@ fn dir(tag: &str) -> std::path::PathBuf {
 /// (merge.rs `BytesOf`). It read the folder of the index once for EACH segment, in each of its calls, and Tantivy
 /// calls it about twenty times per commit (once per new segment, once per commit, once per merge that ends). The fix
 /// of F125 read the folder once per call: still 34 reads per harness commit of a folder of 4,700 files on the 1 B
-/// load of F-NEW-1, and the rule grew 8.8 times. Now it keeps the bytes of each segment by its id (ANU-89 step 1): it
+/// load of F137, and the rule grew 8.8 times. Now it keeps the bytes of each segment by its id (ANU-89 step 1): it
 /// reads no folder at all, and a commit looks only at the files of the segments that are new to the rule.
 #[test]
 fn the_merge_rule_reads_no_folder_and_looks_only_at_new_segments() -> Result<()> {
