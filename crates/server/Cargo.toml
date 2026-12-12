@@ -27,6 +27,10 @@ prost = "0.14"
 # tls-ring: TLS on the gRPC port (rustls with the ring crypto provider; README "TLS").
 tonic = { version = "0.14", default-features = false, features = ["server", "router", "gzip", "tls-ring"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "matched-path"] }  # matched-path: the right a route needs (auth.rs)
+# `route_access` (auth.rs): axum's own path matcher, so a raw path finds the pattern that the router finds. The
+# version that axum 0.8.9 pins (`=0.8.4`), already in Cargo.lock: no new crate. If axum moves to another matchit,
+# move this with it; the agreement test of `route_access` (a real router of the same table) fails when they differ.
+matchit = "=0.8.4"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync", "time"] }
 # The connections of both ports (src/serve.rs): HTTP/1 with a header deadline (axum::serve sets no timer), HTTP/2 for
 # gRPC with a graceful age (tonic forces it). Both are in Cargo.lock

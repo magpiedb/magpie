@@ -31,6 +31,18 @@ curl -s localhost:4318/v1/storage
 <ResponseField name="spans" type="integer" />
 <ResponseField name="traces" type="integer" />
 <ResponseField name="diskBytes" type="integer" />
+<ResponseField name="writeDoor" type="object">
+  Not in 0.1.0, it comes with the next release. Only on a server that runs inside a Rust program which gave it a write door: the `magpie-server` program itself has none.
+
+  <Expandable title="writeDoor">
+    <ResponseField name="open" type="boolean">
+      `false`: every write gets a `503` with `Retry-After: 1` and `WRITES_CLOSED: <reason>`, and the queries still answer.
+    </ResponseField>
+    <ResponseField name="reason" type="string">
+      Why the server refuses writes. `null` while the door is open.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
 
 ## Get the mask counts
 

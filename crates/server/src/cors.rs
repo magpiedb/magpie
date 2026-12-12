@@ -149,12 +149,13 @@ pub(crate) async fn http(State(srv): State<Server>, mut req: Request, next: Next
     if req.method() == Method::OPTIONS && req.headers().contains_key(header::ACCESS_CONTROL_REQUEST_METHOD) {
         return preflight(&origin, req.headers());
     }
-    // With keys the key decides; with none, only a route that reads (`auth::ROUTES`; a GET passes `same_site` anyway).
+    // With keys the key decides; with none, only a route that reads (`auth::ROUTES` or `Server::with_route`; a GET
+    // passes `same_site` anyway).
     // The server's own keys count, whatever `Cors::new` was told: a server with no keys is read-only here.
     let pass = !(cors.read_only || srv.keys.is_none()) || {
         let method = if req.method() == Method::HEAD { "GET" } else { req.method().as_str() };
         let path = req.extensions().get::<MatchedPath>().map_or("", MatchedPath::as_str);
-        crate::auth::writes(method, path) == Some(false)
+        crate::auth::writes(&srv, method, path) == Some(false)
     };
     if pass {
         req.extensions_mut().insert(Allowed);

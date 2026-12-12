@@ -1633,6 +1633,43 @@ fn a_reader_keeps_its_manifest_and_says_why(env: &Env) -> Res<Value> {
     Ok(json!({"spans": spans}))
 }
 
+/// ANU-129 (H3): a server that reads the store from a bucket stays `405` while the write door is closed (its own
+/// reason comes first: the client must not try again), and its queries answer. (The other writes and the fenced
+/// uploader: `tests/write_door.rs`.)
+fn a_read_only_server_stays_405_with_the_write_door_closed(env: &Env) -> Res<Value> {
+    use tower::ServiceExt;
+    bucket_store(env, "write-door", &env.dir("write-door-0"))?;
+    let reader = magpie_s3::Reader::open(&env.bucket("write-door")?, &env.dir("write-door-cache"), magpie_s3::ReaderOptions::default()).map_err(s)?;
+    let store = Arc::new(reader.store().map_err(s)?);
+    let door = magpie_server::WriteDoor::new();
+    let app = magpie_server::Server::new(store, 1 << 20).with_s3_reader(reader).with_write_door(door.clone()).http();
+    let rt = tokio::runtime::Runtime::new().map_err(s)?;
+    let ask = |method: &str, path: &str, body: &str| -> Res<(u16, Value)> {
+        let req = axum::http::Request::builder().method(method).uri(path).header("content-type", "application/json").body(axum::body::Body::from(body.to_string())).map_err(s)?;
+        rt.block_on(async {
+            let resp = app.clone().oneshot(req).await.map_err(s)?;
+            let code = resp.status().as_u16();
+            let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.map_err(s)?;
+            Ok((code, serde_json::from_slice(&bytes).map_err(s)?))
+        })
+    };
+    let writes = [("/v1/traces", "{}"), ("/v1/scores", r#"{"scores": []}"#), ("/v1/traces/delete", r#"{"traceIds": ["door-1"]}"#), ("/v1/purge", "")];
+    for closed in [false, true] {
+        if closed {
+            door.close("a planned stop");
+        }
+        for (path, body) in writes {
+            let (code, v) = ask("POST", path, body)?;
+            ensure!(code == 405 && v.to_string().contains("this server is read-only") && !v.to_string().contains("a planned stop"), "closed {closed}: POST {path} answered {code} {v}");
+        }
+        let (code, v) = ask("POST", "/v1/count", "{}")?;
+        ensure!(code == 200 && v["count"] == 3, "closed {closed}: POST /v1/count answered {code} {v}");
+        let (_, v) = ask("GET", "/v1/storage", "")?;
+        ensure!(v["mode"] == "s3-reader" && v["writeDoor"]["open"] == !closed, "closed {closed}: GET /v1/storage answered {v}");
+    }
+    Ok(json!({"writes": writes.len()}))
+}
+
 /// The flush order of a restore (DESIGN-UPGRADE B9, built in gate D): the mark and its flush come before the first
 /// download; `traces/` and the store folder are flushed before the record; the mark goes only after the record. A
 /// download that fails in the middle leaves the mark and no record: every open refuses the folder, and a second
@@ -2981,6 +3018,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("prepare_changes_nothing_for_a_store_it_refuses", prepare_changes_nothing_for_a_store_it_refuses, Needs::Bucket),
     ("restore_refuses_before_the_first_byte", restore_refuses_before_the_first_byte, Needs::Bucket),
     ("a_reader_keeps_its_manifest_and_says_why", a_reader_keeps_its_manifest_and_says_why, Needs::Bucket),
+    ("a_read_only_server_stays_405_with_the_write_door_closed", a_read_only_server_stays_405_with_the_write_door_closed, Needs::Bucket),
     ("a_restore_keeps_its_mark_until_the_store_is_whole", a_restore_keeps_its_mark_until_the_store_is_whole, Needs::Bucket),
     ("a_refused_check_before_the_claim_keeps_the_download", a_refused_check_before_the_claim_keeps_the_download, Needs::Bucket),
     ("the_check_before_the_claim_sees_the_whole_download", the_check_before_the_claim_sees_the_whole_download, Needs::Bucket),

@@ -142,6 +142,8 @@ mod tests {
                         assert!(file.path == "/" || file.path.starts_with("/ui/"), "a viewer file outside /ui/: {}", file.path);
                     }
                     out.insert("/".into());
+                } else if first == "e.path" || first == "tried" {
+                    // The routes of the program that embeds the server (`Server::with_route`): not in the document.
                 } else {
                     let (_, path) = consts.iter().find(|(name, _)| *name == first).unwrap_or_else(|| panic!("{}: .route({first}, ..): add the constant to router_paths", f.display()));
                     out.insert(path.to_string());

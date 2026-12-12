@@ -2798,7 +2798,7 @@
         }
       },
       "ServiceUnavailable": {
-        "description": "The store cannot take the request now (too many open stores or threads, a full disk, a writer that restarts): send it again later (`Retry-After`).",
+        "description": "The store cannot take the request now (too many open stores or threads, a full disk, a writer that restarts), or the program that runs the server closed its write door (`WRITES_CLOSED`): send it again later (`Retry-After`).",
         "headers": {
           "Retry-After": {
             "schema": {
@@ -7677,6 +7677,27 @@
           "diskBytes": {
             "type": "integer",
             "minimum": 0
+          },
+          "writeDoor": {
+            "type": "object",
+            "description": "Only on a server inside a program that gave it a write door (README, section Use it as a library). While the door is closed, every write gets a `503` with `WRITES_CLOSED` and the reason; the queries answer.",
+            "required": [
+              "open",
+              "reason"
+            ],
+            "properties": {
+              "open": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why writes are refused. `null`: the door is open."
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": true,

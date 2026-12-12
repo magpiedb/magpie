@@ -86,10 +86,121 @@ const ROUTES: &[(&str, &str, Right)] = &[
     ("POST", "/oauth/revoke", Right::Public),
 ];
 
-/// Whether a route of `ROUTES` writes (`Some(true)`), reads (`Some(false)`), or is not there (`None`). `method` is
-/// upper case, `path` the route's pattern (`MatchedPath`).
-pub(crate) fn writes(method: &str, path: &str) -> Option<bool> {
-    ROUTES.iter().find(|(m, p, _)| *m == method && *p == path).map(|(_, _, r)| *r == Right::Write)
+/// Whether a route writes (`Some(true)`), reads or is public (`Some(false)`), or is not there (`None`): a route of
+/// `ROUTES`, or one of the program that embeds the server (`Server::with_route`). `method` is upper case, `path` the
+/// route's pattern (`MatchedPath`).
+pub(crate) fn writes(srv: &Server, method: &str, path: &str) -> Option<bool> {
+    right_of(srv, method, path).map(|r| r == Right::Write)
+}
+
+/// The right of a route: from `ROUTES`, else from the routes of the program that embeds the server (`with_route`).
+/// No path is in both (`with_route` refuses a path of `ROUTES`).
+fn right_of(srv: &Server, method: &str, path: &str) -> Option<Right> {
+    ROUTES.iter().find(|(m, p, _)| *m == method && *p == path).map(|(_, _, r)| *r).or_else(|| srv.extra.iter().find(|e| e.method == method && e.path == path).map(|e| Right::from(e.access)))
+}
+
+/// The methods of a known path, for the `Allow` of a 405 (`HEAD` with each `GET`). Empty: no route has this path.
+fn methods_of(srv: &Server, path: &str) -> Vec<&'static str> {
+    let open = ROUTES.iter().filter(|(_, p, _)| *p == path).map(|(m, _, _)| *m);
+    let embedded = srv.extra.iter().filter(|e| e.path == path).map(|e| e.method);
+    open.chain(embedded).flat_map(|m| if m == "GET" { vec!["GET", "HEAD"] } else { vec![m] }).collect()
+}
+
+/// What a request needs on an HTTP route (`Server::with_route`, `route_access`). A later version can have one more:
+/// a `match` sends a kind it does not know to the writer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Access {
+    /// No key, as `/healthz` and the MCP login. The host check and the cross-site rule still apply.
+    Public,
+    /// With keys, a key with the `read` right.
+    Read,
+    /// With keys, a key with the `write` right.
+    Write,
+}
+
+impl From<Right> for Access {
+    fn from(r: Right) -> Access {
+        match r {
+            Right::Public => Access::Public,
+            Right::Read => Access::Read,
+            Right::Write => Access::Write,
+        }
+    }
+}
+
+impl From<Access> for Right {
+    fn from(a: Access) -> Right {
+        match a {
+            Access::Public => Right::Public,
+            Access::Read => Right::Read,
+            Access::Write => Right::Write,
+        }
+    }
+}
+
+/// The patterns of `ROUTES`, each once, in the router of axum's own path matcher (`matchit`, the version axum 0.8
+/// pins): `route_access` finds the pattern of a raw path exactly as `Server::http` does.
+static MATCHER: std::sync::LazyLock<matchit::Router<&'static str>> = std::sync::LazyLock::new(|| {
+    let mut m = matchit::Router::new();
+    for path in open_paths().collect::<HashSet<_>>() {
+        m.insert(path, path).expect("the patterns of ROUTES are routes of the server's router");
+    }
+    m
+});
+
+/// The access of the open HTTP route that `method` and `path` reach: `Some(Write)` for a route of the server's
+/// table (`ROUTES`) with the write right, `Some(Read)` or `Some(Public)` likewise, and `None` when the path reaches
+/// no route of that table, or reaches one that does not take this method (`/healthz`, `/metrics`, the viewer's
+/// files, unknown paths, routes of `Server::with_route`). `path` is the raw path of the request
+/// (`/v1/traces/4bf9.../spans`); what follows a `?` does not count. The rules of the server's router (axum 0.8): a `{name}` is one segment, a fixed
+/// segment wins over a `{name}` (`/v1/traces/find` is not `/v1/traces/{id}`), `HEAD` is `GET`, and no slash is added
+/// or taken off at the end. An empty segment is a `{name}` in the middle of a path (`/v1/traces//spans`) and not at
+/// its end (`/v1/traces/`): that is what axum does, so a write is a write here too. From the table alone: `/mcp` and
+/// the MCP login are named whether or not this server serves them (`with_mcp`, `with_oauth`).
+///
+/// For a program in front of the server, such as a standby that sends writes on to the writer and answers reads
+/// itself: a new write route of the server is a write here with no change in that program.
+pub fn route_access(method: &axum::http::Method, path: &str) -> Option<Access> {
+    let method = if *method == Method::HEAD { "GET" } else { method.as_str() };
+    let path = path.split('?').next()?; // a raw path has no `?`, so this is the query of a whole request target
+    let pattern = *MATCHER.at(path).ok()?.value;
+    ROUTES.iter().find(|(m, p, _)| *m == method && *p == pattern).map(|(_, _, r)| Access::from(*r))
+}
+
+/// Whether a route with the pattern `own` would take request paths of a route of `ROUTES` (`with_route` refuses it:
+/// the open route would lose them, and `route_access` would still name the open one).
+pub(crate) fn takes_an_open_path(own: &str) -> bool {
+    ROUTES.iter().any(|(_, open, _)| takes(own, open))
+}
+
+/// Whether the router gives `own` a path that `open` matches too. Where both match, a fixed segment wins over a
+/// `{name}` and a `{name}` over a `{*rest}`, from the left: `own` takes the path when it has the fixed segment at
+/// the first difference (`/v1/traces/mine/{x}` takes `/v1/traces/mine/spans` from `/v1/traces/{id}/spans`), and
+/// `/v1/{x}` takes nothing from `/v1/search`. The same shape (`{id}`, `{trace}`) counts: the router holds one of them.
+fn takes(own: &str, open: &str) -> bool {
+    let is_name = |s: &str| s.starts_with('{') && !s.starts_with("{{");
+    let (mut own, mut open) = (own.split('/').peekable(), open.split('/'));
+    let mut fixed = false;
+    loop {
+        match (own.next(), open.next()) {
+            (None, None) => return true,
+            (Some(a), Some(_)) if a.starts_with("{*") => return fixed,
+            (Some(a), Some(b)) => match (is_name(a), is_name(b)) {
+                (false, false) if a != b => return false,
+                (false, true) if a.is_empty() && own.peek().is_none() => return false, // `/v1/traces/`: not `{id}`
+                (false, true) => fixed = true,
+                (true, false) if !fixed => return false,
+                _ => {}
+            },
+            _ => return false,
+        }
+    }
+}
+
+/// The patterns of `ROUTES` (one with two methods comes twice).
+pub(crate) fn open_paths() -> impl Iterator<Item = &'static str> {
+    ROUTES.iter().map(|(_, p, _)| *p)
 }
 
 /// Every route of `ROUTES`: method, pattern, and its right: `read`, `write` or `public` (the OpenAPI drift test,
@@ -446,29 +557,31 @@ pub(crate) async fn http(State(srv): State<Server>, mut req: Request, next: Next
     let otlp = matches!(path, "/v1/traces" | "/v1/metrics" | "/v1/logs" | LANGFUSE_TRACES);
     // Basic (the key as the password) only where an OTLP SDK of another product sends it: the trace routes.
     let basic = matches!(path, "/v1/traces" | LANGFUSE_TRACES);
-    let res = match ROUTES.iter().find(|(m, p, _)| *m == method && *p == path) {
+    // A route of `ROUTES`, or one of the program that embeds the server (`Server::with_route`) with its access.
+    let res = match right_of(&srv, method, path) {
         // A known path with another method: the 405 of a server without keys (user review F5: it was a 500 that
         // named this file). No handler runs, and nothing about the key is told.
         // `GET /v1/traces` gets the same help as without keys (api.rs `traces_get`): it holds no data and tells
         // nothing about the key.
         None if method == "GET" && path == "/v1/traces" => return crate::api::traces_get().await,
-        None if ROUTES.iter().any(|(_, p, _)| *p == path) => {
-            let allow: Vec<&str> = ROUTES.iter().filter(|(_, p, _)| *p == path).map(|(m, _, _)| *m).flat_map(|m| if m == "GET" { vec!["GET", "HEAD"] } else { vec![m] }).collect();
-            let mut resp = StatusCode::METHOD_NOT_ALLOWED.into_response();
-            resp.headers_mut().insert(header::ALLOW, HeaderValue::from_str(&allow.join(",")).expect("method names are ASCII"));
-            return resp;
-        }
-        None => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("server bug: {method} {path} has no right in auth.rs ROUTES"))),
-        // The MCP login (`oauth.rs`): no key; its handlers check what they take.
-        Some((_, _, Right::Public)) => Ok(None),
-        Some((_, _, right)) => {
+        None => match methods_of(&srv, path) {
+            allow if allow.is_empty() => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("server bug: {method} {path} has no right in auth.rs ROUTES"))),
+            allow => {
+                let mut resp = StatusCode::METHOD_NOT_ALLOWED.into_response();
+                resp.headers_mut().insert(header::ALLOW, HeaderValue::from_str(&allow.join(",")).expect("method names are ASCII"));
+                return resp;
+            }
+        },
+        // The MCP login (`oauth.rs`): no key; its handlers check what they take. A public route of the embedder too.
+        Some(Right::Public) => Ok(None),
+        Some(right) => {
             let h = req.headers();
             let (authorization, tenant) = (h.get(header::AUTHORIZATION).map(|v| v.as_bytes()), h.get(TENANT_HEADER).map(|v| v.as_bytes()));
             // An MCP login token (`mgpo_...`) works on `/mcp` only, and only with `--public-url`. On any other route it
             // is no key of the key file: 401 (D435).
             match (&srv.oauth, &srv.keys, path == crate::mcp::PATH, authorization.and_then(crate::oauth::access_token)) {
                 (Some(o), Some(keys), true, Some(token)) => o.check_access(token, keys, tenant).map(|t| srv.login_tenant(t)),
-                _ => srv.tenant(authorization, tenant, *right == Right::Write, basic),
+                _ => srv.tenant(authorization, tenant, right == Right::Write, basic),
             }
         }
     };
@@ -655,6 +768,158 @@ mod tests {
         assert!(w.starts_with("WARNING: no API keys, and the server listens on 0.0.0.0:4318 (") && w.contains("anyone who can reach it can read every prompt") && w.contains("Fix: start with --auth keys"), "{w}");
         let w = open_warning(&[a("192.168.1.20:4318"), a("[::]:4317")], false, true).unwrap();
         assert!(w.contains("x-magpie-tenant is trusted") && w.contains("192.168.1.20:4318 and [::]:4317"), "{w}");
+    }
+
+    /// A raw path that reaches `pattern`: each `{name}` filled with one segment.
+    fn sample(pattern: &str) -> String {
+        pattern.split('/').map(|seg| if seg.starts_with('{') { "4bf92f3577b34da6" } else { seg }).collect::<Vec<_>>().join("/")
+    }
+
+    fn method(m: &str) -> Method {
+        Method::from_bytes(m.as_bytes()).unwrap()
+    }
+
+    /// The right of `method` on the route of `pattern`, from the table (`HEAD` is `GET`).
+    fn right_in_table(method: &Method, pattern: &str) -> Option<Access> {
+        let m = if *method == Method::HEAD { "GET" } else { method.as_str() };
+        ROUTES.iter().find(|(rm, p, _)| *rm == m && *p == pattern).map(|(_, _, r)| Access::from(*r))
+    }
+
+    /// ANU-129 (H9): every route of `ROUTES` gives its right for a raw path of its pattern, and `HEAD` of a `GET` route
+    /// the `GET` right; one segment more or less does not reach the route (it gives `None`, or the right of another
+    /// route of the table that the longer or shorter path reaches); a fixed segment wins over a `{name}`.
+    #[test]
+    fn route_access_gives_the_right_of_every_route() {
+        let mut nones = 0;
+        for (m, pattern, right) in ROUTES {
+            let path = sample(pattern);
+            assert_eq!(route_access(&method(m), &path), Some(Access::from(*right)), "{m} {path}");
+            if *m == "GET" {
+                assert_eq!(route_access(&Method::HEAD, &path), Some(Access::from(*right)), "HEAD {path}");
+            }
+            let shorter = path.rsplit_once('/').map_or(String::new(), |(a, _)| a.to_string());
+            for other in [format!("{path}/more"), shorter, format!("{path}/")] {
+                let reached = MATCHER.at(&other).ok().map(|m| *m.value);
+                assert_ne!(reached, Some(*pattern), "{other} reaches {pattern}");
+                let want = reached.and_then(|p| right_in_table(&method(m), p));
+                assert_eq!(route_access(&method(m), &other), want, "{m} {other}");
+                nones += usize::from(want.is_none());
+            }
+        }
+        assert!(nones > 2 * ROUTES.len(), "most longer and shorter paths reach no route: {nones}");
+        for (m, path, want) in [
+            ("GET", "/v1/traces/find", None), // the fixed `POST /v1/traces/find`, not `GET /v1/traces/{id}`
+            ("POST", "/v1/traces/find", Some(Access::Read)),
+            ("GET", "/v1/traces/abc", Some(Access::Read)),
+            ("POST", "/v1/traces?x=1", Some(Access::Write)), // the query does not count: a write stays a write
+            ("GET", "/v1/traces/abc?x=/y?z", Some(Access::Read)),
+            ("GET", "/v1/traces/", None),
+            ("GET", "/v1/traces//spans", Some(Access::Read)), // as axum: an empty `{id}` before another segment
+            ("POST", "/v1/traces", Some(Access::Write)),
+            ("GET", "/v1/traces", None),
+            ("POST", "/v1/traces/", None), // no slash is taken off
+            ("POST", "/V1/TRACES", None),
+            ("POST", "/api/public/otel/v1/traces", Some(Access::Write)),
+            ("POST", "/v1/traces/delete", Some(Access::Write)),
+            ("POST", "/v1/purge", Some(Access::Write)),
+            ("GET", "/v1/storage", Some(Access::Read)),
+            ("HEAD", "/v1/storage", Some(Access::Read)),
+            ("POST", "/oauth/token", Some(Access::Public)),
+            ("GET", "/healthz", None),
+            ("GET", "/metrics", None),
+            ("GET", "/", None),
+            ("GET", "/ui/index.js", None),
+            ("GET", "/cluster/status", None),
+            ("DELETE", "/v1/traces/abc", None),
+            ("", "/v1/search", None),
+        ] {
+            let method = if m.is_empty() { Method::from_bytes(b"post").unwrap() } else { method(m) };
+            assert_eq!(route_access(&method, path), want, "{method} {path}");
+        }
+    }
+
+    /// ANU-129 (H9): `route_access` agrees with axum. A router built from the same table (every route answers its own
+    /// pattern) answers each sample path and method with a pattern whose right is what `route_access` gives, or with
+    /// no route (404, 405) where it gives `None`.
+    #[tokio::test]
+    async fn route_access_agrees_with_a_router_of_the_same_table() {
+        use axum::extract::MatchedPath;
+        use axum::routing::{on, MethodFilter};
+        use tower::ServiceExt;
+        let router = ROUTES.iter().fold(axum::Router::new(), |r, (m, p, _)| {
+            r.route(p, on(MethodFilter::try_from(method(m)).unwrap(), |mp: MatchedPath| async move { mp.as_str().to_owned() }))
+        });
+        let ask = |m: Method, path: String| {
+            let router = router.clone();
+            async move {
+                let resp = router.oneshot(Request::builder().method(m).uri(&path).body(axum::body::Body::empty()).unwrap()).await.unwrap();
+                let status = resp.status();
+                (status, String::from_utf8(axum::body::to_bytes(resp.into_body(), 1 << 16).await.unwrap().to_vec()).unwrap())
+            }
+        };
+        let mut paths = Vec::new();
+        for (_, pattern, _) in ROUTES {
+            let path = sample(pattern);
+            let shorter = path.rsplit_once('/').map_or("/".to_string(), |(a, _)| if a.is_empty() { "/".to_string() } else { a.to_string() });
+            paths.extend([format!("{path}/more"), shorter, format!("{path}/"), path.replace("4bf92f3577b34da6", "find"), path.replace("4bf92f3577b34da6", "")]);
+            paths.push(path);
+        }
+        paths.extend(["/", "/healthz", "/v1", "/v1/", "/v1/traces/find/spans", "/v1/traces/stats/scores", "/v1/sessions/find/scores", "/v1/traces/a/spans/b/c", "/.well-known/oauth-protected-resource/mcp/x"].map(String::from));
+        paths.sort();
+        paths.dedup();
+        let mut reached = 0;
+        for path in &paths {
+            for m in [Method::GET, Method::HEAD, Method::POST, Method::PUT, Method::DELETE] {
+                let (status, body) = ask(m.clone(), path.clone()).await;
+                let want = match status {
+                    StatusCode::OK if m == Method::HEAD => right_in_table(&m, &ask(Method::GET, path.clone()).await.1),
+                    StatusCode::OK => right_in_table(&m, &body),
+                    StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => None,
+                    other => panic!("{m} {path}: the router answered {other}"),
+                };
+                assert!(status != StatusCode::OK || want.is_some(), "{m} {path}: the router reached {body}, which is not in the table");
+                assert_eq!(route_access(&m, path), want, "{m} {path}: the router answered {status} {body}");
+                reached += usize::from(want.is_some());
+            }
+        }
+        // Each route's own sample reaches that route in the router.
+        for (m, pattern, _) in ROUTES {
+            assert_eq!(ask(method(m), sample(pattern)).await, (StatusCode::OK, pattern.to_string()), "{m} {pattern}");
+        }
+        assert!(reached >= ROUTES.len(), "{reached} of {} samples reached a route", paths.len() * 5);
+    }
+
+    /// ANU-129 (H9): `with_route` refuses a pattern that would take requests from an open route, and only those: with
+    /// each pattern it takes in a real router next to the table, every open route still gets its own paths (also
+    /// one whose `{name}` is the fixed word of the new pattern), and each refused one takes one of them.
+    #[tokio::test]
+    async fn a_route_of_the_program_takes_no_path_of_an_open_route() {
+        use axum::extract::MatchedPath;
+        use axum::routing::any;
+        use tower::ServiceExt;
+        let reached = |own: &'static str, path: String| async move {
+            let h = || any(|mp: MatchedPath| async move { mp.as_str().to_owned() });
+            let router = open_paths().chain([own]).collect::<HashSet<_>>().into_iter().fold(axum::Router::new(), |r, p| r.route(p, h()));
+            let resp = router.oneshot(Request::get(&path).body(axum::body::Body::empty()).unwrap()).await.unwrap();
+            String::from_utf8(axum::body::to_bytes(resp.into_body(), 1 << 16).await.unwrap().to_vec()).unwrap()
+        };
+        // The paths of every open route, its `{name}`s filled with a plain id, and with the words used below.
+        let samples = || ROUTES.iter().flat_map(|(_, p, _)| ["4bf9", "mine", "find", "notes"].map(|id| p.split('/').map(|seg| if seg.starts_with('{') { id } else { seg }).collect::<Vec<_>>().join("/")));
+        for own in ["/cluster/status", "/v1/{x}", "/v1/{x}/{y}", "/v1/traces/{trace}/notes", "/v1/traces/mine/notes", "/v1/traces/mine/spans/4bf9/raw", "/v1/cluster", "/{*rest}", "/v1/{*rest}", "/v1/traces/", "/{x}/traces"] {
+            assert!(!takes_an_open_path(own), "{own} was refused");
+            for path in samples() {
+                let want = *MATCHER.at(&path).unwrap().value;
+                assert_eq!(reached(own, path.clone()).await, want, "{own} next to the open routes: {path}");
+            }
+        }
+        for (own, taken) in [("/v1/traces/mine", "/v1/traces/mine"), ("/v1/traces/mine/{x}", "/v1/traces/mine/spans"), ("/v1/traces/{t}/spans/mine", "/v1/traces/4bf9/spans/mine"), ("/v1/sessions/mine/{*rest}", "/v1/sessions/mine/scores"), ("/v1/traces//{x}", "/v1/traces//spans")] {
+            assert!(takes_an_open_path(own), "{own} was not refused");
+            assert!(MATCHER.at(taken).is_ok(), "{taken} is a path of an open route");
+            assert_eq!(reached(own, taken.into()).await, own, "{own} takes {taken}");
+        }
+        for same_shape in ["/v1/traces/{trace}", "/v1/traces/{a}/spans/{b}", "/v1/search"] {
+            assert!(takes_an_open_path(same_shape), "{same_shape}");
+        }
     }
 
     #[test]

@@ -1091,6 +1091,7 @@ The writer deletes what no reader can need, every `--s3-gc-interval` (default 10
 Where the store is and what the uploader or the reader did. Right: read. Every answer also has `spans` and `traces` (counts of the store) and `diskBytes` (the bytes of the store's files; on a read-only server: of the files of the manifest it shows), D231.
 
 - A local store: `{"mode": "local", "spans": .., "traces": .., "diskBytes": ..}`.
+- A server in a program that gave it a write door (section "Use it as a library"): also `writeDoor`, `{"open": true, "reason": null}`, or `false` and the reason while it refuses writes.
 - A writer: `mode: "s3-writer"`, `url`, `writerEpoch`, `writerId`, `manifest` and `walSeq` (the newest manifest of this writer that IS in the bucket, and the last write in it), `localWalSeq` (the last write of the newest commit on the disk), `notUploadedForMs` (how long the oldest commit that is not in the bucket has waited; `null`: the bucket has every commit), `lastManifestAgeMs` (how long ago the writer last knew its newest manifest to be in the bucket; above the lease, another writer may start), `uploads`, `leaseRenewals`, `uploadedFiles`, `uploadedBytes`, `gc` (`runs`, `deletedFiles`, `deletedManifests`), `fenced` (`null`, or why), `lastError`, `wire`.
 - `wire` (writer and read-only server): every request to the S3 service, each try counted, by the kinds that the price list of S3 knows: `get`, `head`, `list` (each page), `put`, `multipartParts`, `multipartCalls` (the start and the end of a multipart upload), `deleteBatches`, `delete`, `other`, and `failed` (of all of them: no answer, or a status of 400 or above). A writer prints it when it stops.
 - A read-only server: `mode: "s3-reader"`, `url`, `manifest` and `walSeq` (the manifest that queries see now, and the last write in it), `writerEpoch`, `refreshes`, `requests` (GET and LIST requests to the bucket), `fetchedBytes`, `notFound` (requests for a file that was deleted), `retries` (queries that ran again), `cache`: `bytes` (in the cache dir now), `limitBytes`, `blocks`, `evicted`, `blockBytes`, `hits` (blocks that a read took from the cache dir) and `misses` (blocks it had to fetch); `lastRefreshAgeMs` (how long ago a look for a newer manifest last worked) and `lastRefreshError` (why the last one failed; `null` when it worked): while a look fails, the server answers from the manifest it has; `refreshTooSlow` (`null`, or why `--s3-refresh` is too long for the grace time of the writer that holds the store now).
@@ -1366,10 +1367,49 @@ A client that sends slowly, or opens a connection and sends nothing, holds a con
 - One list of a request has at most `--max-list-items` items (default 10,000; D271), counted before the decode, from the same count as the budget above: the attributes of a span, of the resource, of the scope, of an event or a link; the events and the links of a span; the values of an array or a kvlist in an attribute, also nested; the resources of a request, the scopes of a resource, the ids of an entity. OpenTelemetry SDKs keep 128 attributes of a span by default (`OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`), so 10,000 leaves room. More: `413 LIST_TOO_LONG` (gRPC `RESOURCE_EXHAUSTED`: the OTLP spec says not to send it again; the same request would never fit), on HTTP (protobuf and JSON), gRPC and `import` (`--max-list-items` there too). The spans of a scope are not counted as a list: `--max-spans-per-request` caps them (a Collector puts thousands in one scope). In OTLP/JSON the count is of every array but `resourceSpans[].scopeSpans[].spans` (an array under another `"spans"` key counts: D273); the JSON query API and scores count every array. A protobuf field that holds one message and comes twice is a `400` before the decode (D273): prost would join the lists of the copies. The JSON query API has the same cap, before its body is decoded: an array (`or`, `anySpan`, `traceIds`, ...), the words of a `words` text (a part ends at a space or an escape: never fewer than the engine finds), the scores of one write. Why: the macOS allocator keeps the memory of a decoded very long list after the request (F78): 16 requests of one span with 3,500,000 empty attributes left 3.4 GB before this cap; now they are refused and leave 24 MB, and 30 requests of 300 lists of 10,000 (the cap, within the decode budget) leave 258 MB with the kept blocks flat (`results/anu84-hardening/list-cap-retention.json`). Not measured on Linux.
 - Speed was not measured. Do not read numbers from the tests.
 
+## Use it as a library
+
+After 0.1.0. The server is also a Rust crate of this repo (`magpie_server`, not on crates.io). A Rust program can run the server inside itself, and then has three more things than the binary (ANU-129):
+
+```rust
+use std::sync::Arc;
+use axum::http::Method;
+use axum::routing::get;
+use magpie_server::{route_access, serve, Access, Server, WriteDoor, MAX_BODY};
+
+async fn run(store: Arc<magpiedb::Store>) -> std::io::Result<()> {
+    let door = WriteDoor::new();
+    let app = Server::new(store, MAX_BODY)
+        .with_host_check(vec![]) // no keys: only localhost and IP addresses
+        .with_write_door(door.clone())
+        .with_route(Method::GET, "/admin/status", Access::Read, get(|| async { "running" }))
+        .http();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:4318").await?;
+    let limits = serve::Limits { header_timeout: serve::HEADER_TIMEOUT, body_timeout: serve::BODY_TIMEOUT, max_body: MAX_BODY as u64 };
+    tokio::spawn(serve::http(serve::Capped::new(listener, serve::MAX_CONNECTIONS), app, limits, std::future::pending()));
+
+    door.close("a planned stop"); // new writes: 503 with this reason; the queries answer. It does not wait for writes that came before
+    // ... the work ...
+    door.open();
+    Ok(())
+}
+
+// In a program in front of the server: which requests go to the writer?
+assert_eq!(route_access(&Method::POST, "/v1/traces"), Some(Access::Write));
+assert_eq!(route_access(&Method::GET, "/v1/traces/4bf92f3577b34da6"), Some(Access::Read));
+assert_eq!(route_access(&Method::GET, "/healthz"), None);
+```
+
+(The example is also a test: `src/write_door.rs`.)
+
+- **The write door** (`WriteDoor`, `Server::with_write_door`): stop the writes and keep the queries, for a move, a planned stop, or a writer that must hand over. `close(reason)`: every write gets `503` with `Retry-After: 1` and `WRITES_CLOSED: <reason>` in the error body of its route (gRPC: `UNAVAILABLE`), so an OTLP client sends the batch again later. That is OTLP traces over HTTP and gRPC (also the Langfuse path), the log events that are stored, `/v1/scores`, `/v1/traces/delete` and `/v1/purge`. A write that passed the check before `close` ends as before: a `200` is stored, a `503` is not. It is a switch for new writes, not a wait: after `close`, a write that came before can still be in progress. The check comes after the key check (a caller with no valid key gets `401` and never the reason) and after the server's own reasons (a read-only server stays `405`, a fenced S3 writer keeps its text). Every caller with a key can read the reason, of every tenant: put no secret in it. `GET /v1/storage` shows `"writeDoor": {"open": false, "reason": ".."}`; a server with no door has no such field. `/healthz` does not change: queries still answer.
+- **Routes of the program** (`Server::with_route(method, path, access, handler)`): behind the same host check, cross-site rule, body limit, CORS, key check and request metrics as the open routes (a route merged into the router after `http()` has none of them). `Access::Read` and `Access::Write` need a key with that right, `Access::Public` none; with tenants, the handler finds the key's tenant in `x-magpie-tenant`. It panics for a path of the server itself, and for one that would take requests from it (`/v1/traces/mine` from `/v1/traces/{id}`). A route that changes something is a `POST`, `PUT`, `DELETE` or `PATCH` with `Access::Write`: a page of another site can make a browser send a `GET`. A handler that reads a body with an extractor of axum (`Bytes`, `Json`) has the body limit, not the deadline of `--body-timeout`: set one for a body that can be slow.
+- **`route_access(method, path)`**: whether a raw request path reaches a route that reads, writes or is public, from the server's own table and with the matcher of its router. For a gateway or a standby that sends writes to one server and reads to another: a write route of a later version is a write there too. It is for the HTTP port only: every call of the gRPC port is a write. The login routes of `/mcp` are `Public`, and a login changes the login file: send them to the server that owns that file. `None`: no route of the table (`/healthz`, `/metrics`, the viewer, routes of `with_route`, unknown paths, another method).
+
 ## Tests
 
 ```sh
-cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), the viewer's files and headers and `--no-ui` (tests/ui.rs), MCP on `/mcp` and `--no-mcp` (tests/mcp.rs), `scripts/send-trace.sh` and `scripts/demo.sh` when a run is not accepted (tests/scripts.rs; needs bash and curl), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), backup (tests/backup.rs; it runs the built binary while a client sends OTLP, and stops and kills backups in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
+cargo test --release -p magpie-server                  # mapping unit tests, OTLP HTTP/gRPC + query API (tests/server.rs), shared JSON examples (tests/examples.rs), the span list of a trace, one span and export (tests/export.rs), tenants (tests/tenants.rs), API keys and TLS (tests/auth.rs; needs the openssl command), the write door and the routes of a program that embeds the server (tests/write_door.rs, tests/embedded_routes.rs), the viewer's files and headers and `--no-ui` (tests/ui.rs), MCP on `/mcp` and `--no-mcp` (tests/mcp.rs), `scripts/send-trace.sh` and `scripts/demo.sh` when a run is not accepted (tests/scripts.rs; needs bash and curl), usage and a price file (tests/usage.rs), import (tests/import.rs; it runs the built binary and kills one import in the middle), backup (tests/backup.rs; it runs the built binary while a client sends OTLP, and stops and kills backups in the middle), S3 (tests/s3.rs; SKIPPED without MINIO_BIN, see below)
 cargo build --release -p magpie-server && node bench/gen.mjs dev && cd crates/server/e2e && npm ci && npx playwright install chromium firefox webkit && npm test   # the e2e run (run.mjs), then the viewer in Chromium, Firefox and WebKit on the demo data (viewer.mjs); needs the openssl command and Node 24
 pnpm --dir web/viewer install && pnpm --dir web/viewer test   # the viewer alone (Vitest): text only, the search syntax, the marks, the tree, the timeline
 ```

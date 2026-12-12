@@ -36,15 +36,19 @@ pub mod tenants;
 pub mod threads;
 pub mod tls;
 pub mod ui;
+pub mod write_door;
+
+pub use auth::{route_access, Access};
+pub use write_door::WriteDoor;
 
 use std::io::Read;
 use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, MethodFilter, MethodRouter};
 use axum::Router;
 use auth::Keys;
 use magpiedb::{Error, Store};
@@ -157,6 +161,21 @@ pub struct Server {
     cors: Option<cors::Cors>,
     /// `--public-url` with `--auth keys`: the MCP browser login (`oauth.rs`). None: off, as before.
     oauth: Option<Arc<oauth::OAuth>>,
+    /// The write door of the program that embeds the server (`with_write_door`). None: no door, as before.
+    door: Option<Arc<WriteDoor>>,
+    /// The routes of the program that embeds the server (`with_route`). Empty: none, as before.
+    extra: Arc<Vec<Extra>>,
+}
+
+/// A route of the program that embeds the server (`Server::with_route`).
+#[derive(Clone)]
+pub(crate) struct Extra {
+    /// The method, upper case (`GET`, `POST`, `PUT`, `DELETE`, `PATCH`).
+    pub(crate) method: &'static str,
+    filter: MethodFilter,
+    pub(crate) path: &'static str,
+    pub(crate) access: Access,
+    handler: MethodRouter<()>,
 }
 
 /// The places of writes (D263): at most `INGEST_SLOTS` run, at most `INGEST_QUEUE` more wait, and the rest get 429
@@ -291,19 +310,19 @@ fn tenant_of(value: Option<&[u8]>) -> Result<Option<String>, Failure> {
 impl Server {
     /// One store. `max_body`: the largest request body in bytes, before and after gzip decoding.
     pub fn new(store: Arc<Store>, max_body: usize) -> Server {
-        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None }
+        Server { stores: Stores::One(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None, door: None, extra: Arc::default() }
     }
 
     /// One store on local disk that the server can open again: a writer that failed (a full disk) is closed and
     /// opened by `Local::look`, and `/healthz` says when it takes no writes (`local.rs`).
     pub fn local(store: Arc<local::Local>, max_body: usize) -> Server {
-        Server { stores: Stores::Local(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None }
+        Server { stores: Stores::Local(store), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None, door: None, extra: Arc::default() }
     }
 
     /// One store per tenant: every request must name its tenant (`x-magpie-tenant`), which is trusted unless the
     /// server has keys (`with_keys`).
     pub fn with_tenants(tenants: Arc<Tenants>, max_body: usize) -> Server {
-        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None }
+        Server { stores: Stores::Tenants(tenants), max_body, caps: caps(max_body), admission: Admission::new(INGEST_MEMORY), body_timeout: serve::BODY_TIMEOUT, hosts: None, keys: None, storage: Storage::Local, ui: false, mcp: false, cors: None, oauth: None, door: None, extra: Arc::default() }
     }
 
     /// At most `max_spans` spans in one OTLP request, and at most `max_mapped_bytes` bytes copied by its mapping
@@ -440,7 +459,56 @@ impl Server {
         self
     }
 
-    /// Why this server takes no writes now, if it does not.
+    /// A write door (`write_door.rs`, ANU-129): while the program that embeds the server keeps it closed, every write
+    /// gets `503` with its reason (gRPC `UNAVAILABLE`), after the key check and after the reasons of the storage; the
+    /// queries go on. `GET /v1/storage` shows it (`writeDoor`); `/healthz` does not change. Left out: no door.
+    pub fn with_write_door(mut self, door: Arc<WriteDoor>) -> Server {
+        self.door = Some(door);
+        self
+    }
+
+    /// A route of the program that embeds the server, served by `http()` behind the same layers as the open routes:
+    /// the host check, the cross-site rule, the body limit (of axum's extractors, such as `Bytes` and `Json`, which have
+    /// no deadline: a handler that reads a body that can be slow sets its own), CORS,
+    /// the metrics (by its pattern), and with keys the key check of `access` (`Public`: no key; with tenants, the
+    /// key's tenant is set in `x-magpie-tenant`, as for the open routes). Only `method` reaches `handler` (a `GET`
+    /// route answers `HEAD` too); `path` is a pattern of axum 0.8 (`/cluster/status`, `/admin/{name}`). Such a route is
+    /// not in `openapi.json`, and `route_access` does not name it.
+    ///
+    /// A route that changes something is a `POST`, `PUT`, `DELETE` or `PATCH` with `Access::Write`: a `GET` passes the
+    /// cross-site rule (D260), so a page of another site could call it. Without keys nothing checks `access`, as for
+    /// the open routes (CORS alone reads it: an allowed origin may then only read).
+    ///
+    /// # Panics
+    ///
+    /// A bug of the program, which its first test shows: a method other than `GET`, `POST`, `PUT`, `DELETE` and
+    /// `PATCH`; a path of the server's own routes, with any method (`auth::ROUTES`, also those that this server does
+    /// not serve, such as `/mcp` without `with_mcp`; `/healthz`; `/metrics`; a file of the viewer with `with_ui`); a
+    /// path that would take requests from one of them (`/v1/traces/mine` from `/v1/traces/{id}`); a method and path
+    /// given before; a path that the router cannot hold next to the others (the panic of axum).
+    pub fn with_route(mut self, method: Method, path: &'static str, access: Access, handler: MethodRouter<()>) -> Server {
+        let name = match method {
+            Method::GET => "GET",
+            Method::POST => "POST",
+            Method::PUT => "PUT",
+            Method::DELETE => "DELETE",
+            Method::PATCH => "PATCH",
+            other => panic!("with_route({other} {path}): give GET (it answers HEAD too), POST, PUT, DELETE or PATCH"),
+        };
+        let viewer = || ui::FILES.iter().map(|f| f.path).filter(|_| self.ui);
+        let own = || auth::open_paths().chain(["/healthz", "/metrics"]).chain(viewer());
+        assert!(!own().any(|p| p == path), "with_route({name} {path}): a path of the server's own routes; give the route another path");
+        assert!(!auth::takes_an_open_path(path), "with_route({name} {path}): it would take requests from a route of the server (auth::ROUTES); give the route another path");
+        assert!(!self.extra.iter().any(|e| e.method == name && e.path == path), "with_route({name} {path}): given before");
+        // Every path of the router, each once, in a router of axum: a path it cannot hold panics here, not in `http()`.
+        let paths: std::collections::BTreeSet<&str> = own().chain(self.extra.iter().map(|e| e.path)).chain([path]).collect();
+        let _: Router = paths.into_iter().fold(Router::new(), |r, tried| r.route(tried, axum::routing::any(|| async {})));
+        let filter = MethodFilter::try_from(method).expect("one of the five methods above");
+        Arc::make_mut(&mut self.extra).push(Extra { method: name, filter, path, access, handler });
+        self
+    }
+
+    /// Why this server takes no writes now, if it does not: the storage first, then the write door.
     fn no_writes(&self) -> Result<(), Failure> {
         match &self.storage {
             // A store that the server holds read-only until it opens for writing again (`local.rs`): the reason.
@@ -451,16 +519,27 @@ impl Server {
             // 503: an OTLP client tries again, and a load balancer can send it to the new writer.
             Storage::S3Writer(up) => up.fenced().map_or(Ok(()), |m| Err((StatusCode::SERVICE_UNAVAILABLE, m))),
             Storage::S3Reader(_) => Err((StatusCode::METHOD_NOT_ALLOWED, "this server is read-only: it reads the store from a bucket. Send writes to the writer server.".into())),
+        }?;
+        // The door of the program that embeds the server (`with_write_door`): 503, so the client sends it again.
+        match self.door.as_ref().and_then(|d| d.closed()) {
+            Some(reason) => Err((StatusCode::SERVICE_UNAVAILABLE, format!("{WRITES_CLOSED}: {reason}"))),
+            None => Ok(()),
         }
     }
 
-    /// `GET /v1/storage`: where the store is, and what the uploader or the reader did so far.
+    /// `GET /v1/storage`: where the store is, and what the uploader or the reader did so far; with a write door, the
+    /// door (`writeDoor`).
     fn storage(&self) -> serde_json::Value {
-        match &self.storage {
+        let mut out = match &self.storage {
             Storage::Local => serde_json::json!({"mode": "local"}),
             Storage::S3Writer(up) => up.json(),
             Storage::S3Reader(r) => r.json(),
+        };
+        if let Some(door) = &self.door {
+            let reason = door.closed();
+            out["writeDoor"] = serde_json::json!({"open": reason.is_none(), "reason": reason});
         }
+        out
     }
 
     /// OTLP/HTTP on `POST /v1/traces` and the JSON query API.
@@ -473,6 +552,9 @@ impl Server {
         let routes = if self.mcp { routes.merge(mcp::routes()) } else { routes };
         // The MCP login (`oauth.rs`): only with keys and MCP. Its routes are public in `auth::ROUTES`.
         let routes = if self.oauth.is_some() && self.keys.is_some() && self.mcp { routes.merge(oauth::routes()) } else { routes };
+        // The routes of the program that embeds the server (`with_route`): before the key check, which reads their
+        // access, and before every layer below. Only their method reaches their handler.
+        let routes = self.extra.iter().fold(routes, |r, e| r.route(e.path, axum::routing::on_service(e.filter, e.handler.clone())));
         let routes = match self.keys {
             Some(_) => routes.route_layer(axum::middleware::from_fn_with_state(self.clone(), auth::http)),
             None => routes,
@@ -625,6 +707,9 @@ async fn known_host(State(srv): State<Server>, req: axum::extract::Request, next
     }
     api::ApiError(StatusCode::FORBIDDEN, HOST_NOT_ALLOWED.into()).into_response()
 }
+
+/// The start of the message of a write refused by a closed write door (`with_write_door`); the door's reason follows.
+pub const WRITES_CLOSED: &str = "WRITES_CLOSED";
 
 const HOST_NOT_ALLOWED: &str = "HOST_NOT_ALLOWED: with no API keys this server answers only to localhost, IP addresses and the names of --allowed-host";
 

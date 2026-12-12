@@ -1511,6 +1511,7 @@ dependencies = [
  "magpie-s3",
  "magpie-s3-fault",
  "magpiedb",
+ "matchit",
  "opentelemetry-proto",
  "prost",
  "regex",
