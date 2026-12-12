@@ -8896,3 +8896,17 @@ The writer thread is the serial path: apply plus commit took 4.9 s of each 6.6 s
 5. Run the 1 B load again after 1 and 2: both lines measured again, no other change.
 
 **Limits.** One machine, one run (no spread), synthetic text, spans in time order with every trace whole in its batch (a real stream where traces come back would find some ids). F106 ran older code: the A/B of the fix alone is F125 (300 M). `--durability none` and a commit every 256 MB of text: a server that commits every 0.5 s is not measured. The profile minutes are not quiet (shown above to leave the p95 the same). The p95 of a tenth is the 19th slowest of 371 commits.
+
+## F138. Two starts of an S3 writer at one moment (ANU-130), and a writer that comes back during a download (ANU-133): what the tests prove
+
+**Status: PASS on MinIO, 2026-12-12. Counts and answers, no times. Not run on Amazon S3.** Run: `MINIO_BIN=<minio> S3_TESTS=require cargo test --release -p magpie-server --test s3`: 39 passed, 0 failed, none skipped.
+
+| Case | Before | Now | Test |
+|---|---|---|---|
+| Two servers with `--s3-take-over` on two empty folders; a proxy holds both claims until both are sent | both start, the second takes the store from the first | exactly one starts, the other says why and keeps its download | `two_servers_take_over_at_once_with_the_check_before_the_claim` |
+| A start with no `--s3-take-over`; the writer of the store was silent for longer than its lease and renews during the download | the start takes the store: the live writer is fenced, and what it took after it came back stays in its folder | refused for the lease, also by the next start on that folder | `a_writer_that_comes_back_during_a_download_keeps_the_store` |
+| A download | 44 GETs for a store that needs 43 (one manifest too many) | 43 | `a_refused_check_before_the_claim_keeps_the_download` |
+
+Each test failed on the code before its fix. Five mistakes planted in `prepare` (the check before the download, the note before the check, the check in the first round only, the mark taken away, no check on an own folder) each made a test fail. Review by a second model (2026-12-12): MERGE, with the second row as an older bug to fix.
+
+**Limits.** The check is no lock: the number of the manifest decides, the check only stops a start that would take the store a second time. A service that starts again by itself with `--s3-take-over` takes the store at its next start. On a prefix with no manifest the check is not asked.

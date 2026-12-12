@@ -1036,7 +1036,7 @@ Each start of a writer is a new writer (a new epoch). So a copy of a stopped fol
 
 A refusal says what to do. The rule behind it: the server never picks a loser by itself. To go on from the bucket, give an empty `--dir` (move the old folder away; a server without `--s3` can still read it and export from it). To keep the folder's store, upload it to a prefix that has no store. `--s3-take-over` does not change these rules: it is only about the lease.
 
-A second server process on the same folder is refused (`s3-writer.lock`). A download that did not finish (the server was stopped in it) is done again at the next start.
+A second server process on the same folder is refused (`s3-writer.lock`). A download that did not finish (the server was stopped in it, or its start was refused after it) goes on at the next start, with the files that are not there yet.
 
 A start-up check: the server makes a test object twice with `If-None-Match: *`. If the service does not refuse the second one, the server does not start: without that refusal two writers could overwrite each other. When an answer of the check is lost, the server reads the test object to learn which create the service took (F88); the test object is deleted on every way out.
 
@@ -1048,6 +1048,8 @@ Only one server may write to a prefix. Two things make sure:
 
 - **The manifest number.** A manifest is made with `If-None-Match: *`: the bucket refuses a number that exists. So a writer is stopped at the point where a new manifest would become visible to readers. (That the service refuses the second create was checked on MinIO, and on Amazon S3 by every writer start of the EC2 run, F95.) A writer that starts takes the store by making the next number, with the same content and the next *writer epoch*. The writer that was there before then fails at its next upload: it is **fenced**.
 - **The lease.** A writer on an empty folder does not start while the newest manifest is younger than its writer's lease (`--s3-lease`, default 60 s): that writer may be alive. Wait for the lease to end, or start with `--s3-take-over`. A clean stop does not end the lease: after the old writer printed `the last commit is in the bucket`, `--s3-take-over` loses nothing.
+
+Two servers that start at the same moment, also with `--s3-take-over`: one gets the store. The other one stops with `another writer took the store during this start` and claims nothing. If it must be the writer, stop the first one, then start it again. Do not leave `--s3-take-over` in a service that starts again by itself (systemd, Kubernetes): each new start of the server that lost takes the store from the one that won.
 
 A fenced server:
 

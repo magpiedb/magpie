@@ -1859,6 +1859,41 @@ fn the_check_before_the_claim_sees_the_whole_download(env: &Env) -> Res<Value> {
     Ok(json!({"asked": asked.iter().map(|a| a.0).collect::<Vec<_>>()}))
 }
 
+/// ANU-133. A start with no `take_over` on an empty folder, after the writer of the store was silent for longer than
+/// its lease. The writer comes back and renews during the download: the start loses the number, looks again, and
+/// must see the fresh lease. Then the same folder again (a stop between the note and the claim leaves the same
+/// files): refused for the same lease. With `take_over` it starts, and fetches nothing twice.
+fn a_writer_that_comes_back_during_a_download_keeps_the_store(env: &Env) -> Res<Value> {
+    let p = "lease-back";
+    let m = bucket_store(env, p, &env.dir("lease-back-0"))?;
+    let b = env.bucket(p)?;
+    let silent = magpie_s3::Manifest { n: m.n + 1, lease_ms: 1, ..m.clone() };
+    ensure!(b.put_manifest(&silent).map_err(s)?, "the manifest of the silent writer: the number is taken");
+    pause(2500); // the bucket says whole seconds
+    let renewal = magpie_s3::Manifest { n: silent.n + 1, lease_ms: 600_000, made_at_ms: magpie_s3::now_ms(), ..silent.clone() };
+    {
+        let (b, renewal) = (b.clone(), renewal.clone());
+        *magpie_s3::testing::BEFORE_CLAIM.lock().unwrap() = Some(Box::new(move || {
+            let _ = b.put_manifest(&renewal);
+        }));
+    }
+    let d = env.dir("lease-back");
+    let start = |take_over: bool| prepare(&b, &d, magpie_s3::WriterOptions { take_over, before_claim: Some(magpie_s3::refuse_a_newer_epoch()), ..Default::default() });
+    let first = start(false);
+    *magpie_s3::testing::BEFORE_CLAIM.lock().unwrap() = None;
+    let second = start(false);
+    for (what, r) in [("the start", first), ("the next start on its folder", second)] {
+        let e = r.err().ok_or(format!("{what} took the store from a writer with a fresh lease of 600 s"))?.to_string();
+        ensure!(e.contains("another writer may hold") && e.contains("the lease is 600 s"), "{what} was refused for another reason: {e}");
+    }
+    let (newest, _) = b.newest().map_err(s)?.ok_or("no manifest")?;
+    ensure!((newest.n, newest.writer_epoch) == (renewal.n, m.writer_epoch), "the newest manifest is {} of epoch {}", newest.n, newest.writer_epoch);
+    ensure!(d.join("s3-restoring").exists(), "the refused start took the mark of its download away");
+    let taken = start(true).map_err(s)?;
+    ensure!(taken.writer_epoch() == m.writer_epoch + 1 && taken.restored == Some(renewal.n), "epoch {}, restored {:?}", taken.writer_epoch(), taken.restored);
+    Ok(json!({"renewal": renewal.n, "epoch": taken.writer_epoch()}))
+}
+
 /// A check that says `Ok` changes nothing: on a prefix with no manifest it is not asked; on an empty folder it is
 /// asked once, after the download, and the start downloads and claims as with no check; on its own folder it is
 /// asked once, and the start claims with no download. (`S3_TEST_BEFORE_CLAIM=ok` runs every other test with it.)
@@ -2941,6 +2976,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("a_refused_check_before_the_claim_keeps_the_download", a_refused_check_before_the_claim_keeps_the_download, Needs::Bucket),
     ("the_check_before_the_claim_sees_the_whole_download", the_check_before_the_claim_sees_the_whole_download, Needs::Bucket),
     ("a_check_before_the_claim_that_says_ok_changes_nothing", a_check_before_the_claim_that_says_ok_changes_nothing, Needs::Bucket),
+    ("a_writer_that_comes_back_during_a_download_keeps_the_store", a_writer_that_comes_back_during_a_download_keeps_the_store, Needs::Bucket),
     ("two_takeovers_at_once_with_no_check_before_the_claim", two_takeovers_at_once_with_no_check_before_the_claim, Needs::Proxy),
     ("two_takeovers_at_once_with_the_check_before_the_claim", two_takeovers_at_once_with_the_check_before_the_claim, Needs::Proxy),
     ("two_servers_take_over_at_once_with_the_check_before_the_claim", two_servers_take_over_at_once_with_the_check_before_the_claim, Needs::Proxy),

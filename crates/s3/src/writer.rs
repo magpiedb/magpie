@@ -48,6 +48,9 @@ pub struct WriterOptions {
     /// (the next `prepare` on the folder fetches only what is new), and a folder that held the store is left as it
     /// was. Not asked on a prefix with no manifest (nothing to claim). None: no check.
     ///
+    /// It runs on the thread of `prepare`, which waits for it: it may block. A panic in it goes through `prepare` and
+    /// leaves the folder as a refusal does.
+    ///
     /// For the decision of the start, asked again at the last moment: the lock of another system (etcd, a row of a
     /// database), or `refuse_a_newer_epoch`. A download can take minutes, and another writer can take the store
     /// meanwhile, or win the race to the claim; a `prepare` that loses the claim goes round again.
@@ -99,7 +102,7 @@ pub fn refuse_a_newer_epoch() -> BeforeClaim {
     Arc::new(move |m: &Manifest| {
         let seen = *first.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(m.writer_epoch);
         if m.writer_epoch > seen {
-            return Err(format!("another writer took the store during this start: manifest {} has writer epoch {}, and this start saw epoch {seen} first", m.n, m.writer_epoch));
+            return Err(format!("another writer took the store during this start: manifest {} has writer epoch {}, and this start saw epoch {seen} first. Only one writer can have the store. If it must be this one, stop the other one, then start this one again", m.n, m.writer_epoch));
         }
         Ok(())
     })
@@ -409,8 +412,11 @@ pub fn prepare(bucket: &Arc<Bucket>, dir: &Path, opts: WriterOptions) -> Res<Pre
             }
         }
         // Take the store: the same content, the next number. The note first: if this process stops right after
-        // the manifest is made, the folder still knows that the manifest is its own.
-        let note = Note { url: url.clone(), ids: vec![m.writer_id.clone(), id.clone()], manifest: Some(m.n) };
+        // the manifest is made, the folder still knows that the manifest is its own. The writer of the manifest it
+        // followed goes in only when that was this folder: after a download it is another writer, which can be alive
+        // (ANU-133: the next round, or the next start, then took it for this folder and did not look at its lease).
+        let ids = if own { vec![m.writer_id.clone(), id.clone()] } else { vec![id.clone()] };
+        let note = Note { url: url.clone(), ids, manifest: Some(m.n) };
         write_note(dir, &note, true)?;
         crate::testing::before_claim();
         let claim = Manifest { n: m.n + 1, writer_epoch: m.writer_epoch + 1, writer_id: id.clone(), made_at_ms: now_ms(), lease_ms: opts.lease.as_millis() as u64, gc_grace_ms: opts.gc_grace.as_millis() as u64, ..m.clone() };
