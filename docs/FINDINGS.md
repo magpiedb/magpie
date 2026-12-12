@@ -8837,7 +8837,7 @@ What the three sink tests of `tests/upgrade.rs` prove, on a store that stopped w
 - Not built in this gate (moved to gate C with the command): the old copy in `Store::health` and the daily log line of the server. `Store::old_copy()` gives the bytes and the time.
 - macOS only. Node and Python: only the type of the new field `oldCopyBytesRemoved` of the purge answer was added; their suites pass (F135).
 
-## F-NEW-1. The 1 B load with the fix of F125 (ANU-89 step 1): the rate falls 10.5% (the line was 10%: LOSE), the commit p95 doubles (LOSE), and every trace-number lookup finds nothing
+## F137. The 1 B load with the fix of F125 (ANU-89 step 1): the rate falls 10.5% (the line was 10%: LOSE), the commit p95 doubles (LOSE), and every trace-number lookup finds nothing
 
 **Status: MEASURED, 2026-12-12; four numbers and the slow commits corrected after the review of 7a56fd29 (`checks.py`). One c6gd.8xlarge in us-east-1, one run, synthetic data (`magpie-scale`, spans of 1 KB); times are of that machine.** Raw files: `results/anu89-1b-aws-2026-12-12/` (sha256 in `SHA256SUMS`). The checks of the review (the slow commits, the traces segments, the profile minutes, memory, the rule): `python3 -I results/anu89-1b-aws-2026-12-12/checks.py` (= `checks.json`). The tenths and the win lines: `python3 -I results/anu89-1b-aws-2026-12-12/tenths1b.py results/anu89-1b-aws-2026-12-12/scale-1b-1k-5a5e3c15adc9.json results/scale-1b-2026-12-05/scale-1b-1k-4ac8f753dcdd.json` (= `tenths1b.json`).
 
