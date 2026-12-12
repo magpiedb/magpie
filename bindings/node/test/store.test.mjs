@@ -744,3 +744,46 @@ test('upgrade: a store of this format needs nothing', async () => {
   assert.equal(await again.count({}), 1)
   await again.close()
 })
+
+// 12 runs that fail at the tool refund, all paid with a gift card; 12 good ones, paid with a visa card.
+function refunds() {
+  const spans = []
+  for (let i = 0; i < 24; i++) {
+    const failed = i % 2 === 0
+    const t = `w${i}`, at = 1000 + i * 1000
+    spans.push(
+      { traceId: t, spanId: `r${i}`, name: 'support', kind: 'agent_run', startedAt: at, endedAt: at + 900 },
+      { traceId: t, spanId: `o${i}`, parentSpanId: `r${i}`, name: 'order', kind: 'tool_call', startedAt: at + 100, endedAt: at + 200,
+        output: `order ${i} was paid with a ${failed ? 'gift' : 'visa'} card` },
+      { traceId: t, spanId: `f${i}`, parentSpanId: `r${i}`, name: 'refund', kind: 'tool_call', startedAt: at + 300, endedAt: at + 400,
+        ...(failed ? { hasError: true, error: 'no card to pay back to' } : { output: 'done' }) },
+    )
+  }
+  return spans
+}
+
+test('whyTraces: what the failed runs have before they fail, groups by ids, and wrong questions', async () => {
+  const s = await Store.open(newDir(), quiet)
+  await s.write(refunds())
+  await s.commit()
+  const w = await s.whyTraces({ a: { filter: { hasError: true } } })
+  assert.equal(w.compared, 'beforeFailure')
+  assert.deepEqual([w.a.runs, w.a.failed, w.b.runs, w.b.failed], [12, 12, 12, 0])
+  assert.equal(w.facts.length, 1)
+  const [f] = w.facts
+  assert.deepEqual([f.a, f.b], [{ with: 12, of: 12 }, { with: 0, of: 12 }])
+  assert.match(f.fact, /gift/)
+  assert.equal(f.parts[0].tool, 'order')
+  // The examples are runs of the failed group, with the step that has it.
+  for (const e of f.examples) assert.match((await s.getSpan({ traceId: e.traceId, spanId: e.spanId })).output, /gift/)
+  // The error itself is in a list of its own.
+  assert.ok(w.errors.length > 0 && w.errors.every((e) => e.a.with === 12 && e.b.with === 0))
+  // Groups that differ in nothing.
+  const ids = (n) => Array.from({ length: 12 }, (_, i) => `w${2 * i + (i < 6 ? n : 1 - n)}`)
+  const same = await s.whyTraces({ a: { traceIds: ids(0) }, b: { traceIds: ids(1) }, compare: 'whole' })
+  assert.deepEqual([same.facts, same.errors, same.nothingElse, same.notLookedAt], [[], [], true, []])
+  await assert.rejects(s.whyTraces({ a: {} }), /why: the group a has no condition/)
+  await assert.rejects(s.whyTraces({}), /missing field `a`/)
+  await assert.rejects(s.whyTraces({ a: { filter: { hasError: true } }, limit: 0 }), /why: limit must be 1 to 20/)
+  await s.close()
+})

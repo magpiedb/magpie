@@ -12,6 +12,7 @@
 //! - A condition at the top of the body that is not a field of the request but of its filter (`{"text": "refund",
 //!   "from": "1h"}`): moved into `filter` (with `and`). On a trace list, a condition of one span (`text`, `model`,
 //!   `kind`) becomes an `anySpan`.
+//! - `POST /v1/traces/why`: `q` and the conditions of a trace list stand inside its two groups, `a` and `b`.
 //!
 //! So a body that the engine reads gives the same answer as before, and a 400 of a body that cannot be read says
 //! what to write instead (an example of the route). A message never quotes the request (D262).
@@ -20,7 +21,7 @@ use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::http::StatusCode;
-use magpiedb::{Filter, SessionFilter, Span, TraceFilter};
+use magpiedb::{Filter, SessionFilter, Span, TraceFilter, WhyGroup};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -36,6 +37,8 @@ pub(crate) enum Shape {
     Traces,
     /// `filter` is a session filter: /v1/sessions/find (no `q`).
     Sessions,
+    /// `a` and `b` are groups of traces, each with the forms of `Traces`: /v1/traces/why.
+    Groups,
     /// Times and short texts only.
     Plain,
 }
@@ -72,8 +75,15 @@ pub(crate) fn read_at<T: DeserializeOwned + Send>(body: &[u8], shape: Shape, exa
     let Ok(mut v) = magpiedb::internals::plain_json(text) else { return Err(as_it_is()) };
     let mut changed = false;
     if let Value::Object(m) = &mut v {
-        take_q(m, shape, &mut changed).map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("bad request body: {e}. For example: {example}")))?;
+        let said = |e| ApiError(StatusCode::BAD_REQUEST, format!("bad request body: {e}. For example: {example}"));
+        take_q(m, shape, &mut changed).map_err(said)?;
         lift::<T>(m, shape, &mut changed);
+        for group in ["a", "b"].into_iter().filter(|_| shape == Shape::Groups) {
+            if let Some(Value::Object(g)) = m.get_mut(group) {
+                take_q(g, Shape::Traces, &mut changed).map_err(said)?;
+                lift::<WhyGroup>(g, Shape::Traces, &mut changed);
+            }
+        }
     }
     plain(&mut v, now, &mut changed).map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("bad request body: {e}")))?;
     if !changed {
@@ -464,7 +474,7 @@ fn take_q(m: &mut Map<String, Value>, shape: Shape, changed: &mut bool) -> Resul
     match shape {
         Shape::Spans => push_and(m, span_filter(&p)),
         Shape::Traces => push_and(m, trace_filter(&p)),
-        _ => return Err("q is taken by POST /v1/search, /v1/count, /v1/aggregate, /v1/export and /v1/traces/find".into()),
+        _ => return Err("q is taken by POST /v1/search, /v1/count, /v1/aggregate, /v1/export and /v1/traces/find, and by the groups a and b of /v1/traces/why".into()),
     }
     Ok(())
 }
@@ -481,7 +491,7 @@ fn has_field<T: DeserializeOwned + Send>(key: &str) -> bool {
 
 /// Moves the conditions at the top of a body that are not fields of the request `T` into its filter.
 fn lift<T: DeserializeOwned + Send>(m: &mut Map<String, Value>, shape: Shape, changed: &mut bool) {
-    if shape == Shape::Plain {
+    if matches!(shape, Shape::Plain | Shape::Groups) {
         return;
     }
     let keys: Vec<String> = m.keys().filter(|k| !has_field::<T>(k)).cloned().collect();
@@ -577,7 +587,7 @@ impl From<Span> for ReadableSpan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use magpiedb::{SearchQuery, TraceQuery};
+    use magpiedb::{SearchQuery, TraceQuery, WhyQuery};
 
     const NOW: i64 = 1_796_895_000_000; // 2026-12-10T09:30:00Z
 
@@ -699,6 +709,33 @@ mod tests {
         let deep = format!("{{\"filter\": {}{{\"from\": \"1h\"}}{}}}", "{\"not\": ".repeat(50), "}".repeat(50));
         let e = read(&deep, Shape::Spans).unwrap_err();
         assert!(!e.contains("from must be"), "a deep body is refused as it is: {e}");
+    }
+
+    /// `POST /v1/traces/why`: the short forms stand inside each group, never next to `a` and `b`.
+    #[test]
+    fn the_groups_of_why_take_the_short_forms_of_a_trace_search() {
+        let read = |body: &str| read_at::<WhyQuery>(body.as_bytes(), Shape::Groups, "{}", NOW, u64::MAX).map(|q| serde_json::to_value(q).unwrap()).map_err(|e| e.1);
+        let same = |a: &str, b: &str| assert_eq!(read(a).unwrap(), read(b).unwrap(), "{a} vs {b}");
+        same(
+            r#"{"a": {"hasError": true, "from": "24h"}, "limit": 3}"#,
+            &format!(r#"{{"a": {{"filter": {{"and": [{{"hasError": true, "from": {}}}]}}}}, "limit": 3}}"#, NOW - 86_400_000),
+        );
+        same(
+            r#"{"a": {"q": "refund user:u is:error"}, "b": {"userId": "v", "model": "m"}}"#,
+            r#"{"a": {"filter": {"and": [{"hasError": true, "userId": "u", "anySpan": [{"text": {"words": "refund"}}]}]}}, "b": {"filter": {"and": [{"userId": "v", "anySpan": [{"model": "m"}]}]}}}"#,
+        );
+        same(r#"{"a": {"traceIds": ["x"], "from": "now"}}"#, &format!(r#"{{"a": {{"traceIds": ["x"], "filter": {{"and": [{{"from": {NOW}}}]}}}}}}"#));
+        for (body, says) in [
+            (r#"{"a": {"hasError": true}, "hasError": true}"#, "an unknown field"),
+            (r#"{"q": "refund"}"#, "q is taken by"),
+            (r#"{"a": {"q": 5}}"#, "q must be a text"),
+            (r#"{"a": {"from": "yesterday"}}"#, "from must be a time"),
+            (r#"{"a": {"bogus": 1}}"#, "an unknown field"),
+            (r#"{"a": 1, "b": {"from": "1h"}}"#, ""),
+        ] {
+            let e = read(body).unwrap_err();
+            assert!(e.contains(says) && !e.contains("bogus") && !e.contains("yesterday"), "{body}: {e}");
+        }
     }
 
     #[test]

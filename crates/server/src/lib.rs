@@ -37,6 +37,7 @@ pub mod tenants;
 pub mod threads;
 pub mod tls;
 pub mod ui;
+pub mod why;
 pub mod write_door;
 
 pub use auth::{route_access, Access};

@@ -385,4 +385,18 @@ fn the_json_count_is_not_below_the_decode() {
         eprintln!("diff ({name}): body {} bytes, counted {}, decode peak {used} (x{:.2} of the count)", diff.len(), cost.bytes, used as f64 / cost.bytes as f64);
         assert!(used as u64 <= cost.bytes, "diff ({name}): the decode took {used} bytes, the count was {}", cost.bytes);
     }
+
+    // The body of `POST /v1/traces/why` and of the MCP tool `why_traces` (ANU-135): two lists of many short trace ids,
+    // read straight into `WhyQuery`; with a short form (`"from": "24h"`) it is read again with `plain_json`.
+    let ids = vec![r#""t12345""#; 100_000].join(",");
+    for (name, why) in [("ids", format!(r#"{{"a":{{"traceIds":[{ids}]}},"b":{{"traceIds":[{ids}]}}}}"#)), ("a short form", format!(r#"{{"a":{{"traceIds":[{ids}],"from":"24h"}}}}"#))] {
+        let cost = magpie_server::budget::json(why.as_bytes(), 0);
+        let (used, typed) = peak(|| match magpiedb::internals::read_json::<magpiedb::WhyQuery>(why.as_bytes()) {
+            Ok(q) => q.a.trace_ids.is_some_and(|v| v.len() == 100_000),
+            Err(_) => !magpiedb::internals::plain_json(&why).is_ok_and(|v| v.is_object()),
+        });
+        assert!(typed == (name == "ids"), "{name}");
+        eprintln!("why ({name}): body {} bytes, counted {}, decode peak {used} (x{:.2} of the count)", why.len(), cost.bytes, used as f64 / cost.bytes as f64);
+        assert!(used as u64 <= cost.bytes, "why ({name}): the decode took {used} bytes, the count was {}", cost.bytes);
+    }
 }

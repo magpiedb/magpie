@@ -235,6 +235,7 @@ async fn every_shared_example_fits_the_document_both_ways() {
             "writeScores" => ("POST", "/v1/scores".into(), Some(json!({"scores": arg}))),
             "findSessions" => ("POST", "/v1/sessions/find".into(), Some(arg.clone())),
             "diffTraces" => ("POST", "/v1/traces/diff".into(), Some(arg.clone())),
+            "whyTraces" => ("POST", "/v1/traces/why".into(), Some(arg.clone())),
             "getTrace" => ("GET", format!("/v1/traces/{}", id()), None),
             "getScores" => ("GET", format!("/v1/traces/{}/scores", id()), None),
             "getSessionScores" => ("GET", format!("/v1/sessions/{}/scores", id()), None),
@@ -294,6 +295,8 @@ async fn the_short_forms_are_in_the_document() {
         ("/v1/scores/aggregate", json!({"score": {"name": "quality", "from": "7d"}, "traces": {"from": "30d"}, "groupBy": {"time": {"bucketMs": 86400000}}})),
         ("/v1/sessions/find", json!({"userId": "u1", "from": "7d", "limit": 20})),
         ("/v1/traces/stats", json!({"query": {"filter": {"from": "24h"}, "anySpan": [{"text": "refund"}]}, "bars": 10})),
+        ("/v1/traces/why", json!({"a": {"q": "refund is:error", "from": "24h"}})),
+        ("/v1/traces/why", json!({"a": {"hasError": true, "from": "2026-12-10"}, "b": {"userId": "u1", "model": "gpt-x", "text": "refund", "filter": {"to": "now"}}, "compare": "whole", "limit": 3})),
     ] {
         let errors = api.request_errors("POST", path, &body);
         assert!(errors.is_empty(), "{path} {body}: {}", errors.join("\n"));
@@ -305,6 +308,8 @@ async fn the_short_forms_are_in_the_document() {
         ("/v1/sessions/find", json!({"q": "refund"})),
         ("/v1/scores/aggregate", json!({"q": "refund", "score": {"name": "x"}})),
         ("/v1/traces/stats", json!({"q": "refund"})),
+        ("/v1/traces/why", json!({"q": "refund"})),
+        ("/v1/traces/why", json!({"a": {"q": "refund", "limit": 5}})),
         ("/v1/traces/delete", json!({"filter": {"from": "1h"}})),
         ("/v1/traces/delete", json!({"filter": {"anySpan": [{"text": "refund"}]}})),
         ("/v1/traces/delete", json!({"userId": "u1", "sessionId": "s1"})),
@@ -371,6 +376,36 @@ async fn every_route_answers_as_the_document_says() {
     assert_eq!((a.status, &a.json()["counts"]["onlyA"]), (StatusCode::OK, &json!(1)), "{}", a.json());
     let a = checked(&api, &app, "POST", "/v1/traces/diff", &[JSON], Some(r#"{"a": "t1", "b": "t1"}"#)).await;
     assert_eq!(a.json()["firstDifference"], Value::Null);
+    // Why: facts of every field of the document (a run that fails has the word and the tool; some have a word inside).
+    let mut spans = Vec::new();
+    for i in 0..80i64 {
+        let (t, bad) = (format!("why{i:02}"), i < 40);
+        let sp = |id: &str, kind: &str, name: &str, at: i64, input: &str, output: &str| {
+            let mut s = Span::new(&t, format!("{t}-{id}"), kind, 900_000_000 + i * 1000 + at);
+            (s.name, s.ended_at, s.input, s.output) = (name.into(), Some(s.started_at + 10), input.into(), output.into());
+            s
+        };
+        let mut first = sp("1", "tool_call", "stock", 10, "item", if bad { "the old shelf list of monday" } else { "the list" });
+        first.attributes = Some(json!({"plan": if bad { "trial" } else { "paid" }}));
+        let mut last = sp("2", "tool_call", "pay", 50, if bad && i % 2 == 0 { "twice" } else { "once" }, "");
+        if bad {
+            (last.status, last.error) = (magpiedb::Status::Error, Some("card was refused by the bank".into()));
+        }
+        spans.extend([sp("0", "agent_run", "shop", 0, "buy", ""), first, last]);
+    }
+    store.write(spans).unwrap();
+    store.commit().unwrap();
+    let group = |bad: bool| (0..80).filter(|i| (*i < 40) == bad).map(|i| format!("why{i:02}")).collect::<Vec<_>>();
+    for body in [
+        json!({"a": {"traceIds": group(true)}, "b": {"traceIds": group(false)}}),
+        json!({"a": {"filter": {"hasError": true, "from": 900_000_000}}, "maxRuns": 20}),
+        json!({"a": {"traceIds": ["why00"]}, "b": {"traceIds": ["none"]}}),
+    ] {
+        let a = checked(&api, &app, "POST", "/v1/traces/why", &[JSON], Some(&body.to_string())).await;
+        assert_eq!(a.status, StatusCode::OK, "{body}: {}", a.json());
+    }
+    let a = checked(&api, &app, "POST", "/v1/traces/why", &[JSON], Some(&json!({"a": {"traceIds": group(true)}, "b": {"traceIds": group(false)}}).to_string())).await.json();
+    assert!(a["errors"][0]["fact"].is_string() && a["facts"][0]["sameRuns"][0]["field"].is_string() && a["facts"][1]["inside"].is_number(), "{a:#}");
     checked(&api, &app, "POST", "/v1/traces/stats", &[JSON], Some(r#"{"query": {"filter": {"from": 0}}, "bars": 4}"#)).await;
     checked(&api, &app, "POST", "/v1/search", &[JSON], Some(r#"{"q": "refund", "previewChars": 10}"#)).await;
     checked(&api, &app, "POST", "/v1/aggregate", &[JSON], Some(r#"{"groupBy": {"time": {"bucketMs": 1000}}, "thenBy": {"field": "model"}, "metrics": ["costNanos", "inputTokens"], "percentiles": [{"p": 50}, {"p": 99, "of": "costNanos"}]}"#)).await;
@@ -408,6 +443,9 @@ async fn every_route_answers_as_the_document_says() {
         ("POST", "/v1/traces/stats", r#"{"bars": 1}"#),
         ("POST", "/v1/traces/diff", r#"{"a": "t1"}"#),
         ("POST", "/v1/traces/diff", r#"{"a": "t1", "b": "t2", "maxSteps": 0}"#),
+        ("POST", "/v1/traces/why", r#"{}"#),
+        ("POST", "/v1/traces/why", r#"{"a": {}}"#),
+        ("POST", "/v1/traces/why", r#"{"a": {"hasError": true}, "maxRuns": 3}"#),
         ("POST", "/v1/aggregate", r#"{"metrics": ["nope"]}"#),
         ("GET", "/v1/traces/t1/spans?nope=1", ""),
         ("POST", "/v1/traces/delete", r#"{"filter": {}}"#),

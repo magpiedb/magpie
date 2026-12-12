@@ -610,6 +610,152 @@ class TraceQuery(TypedDict, total=False):
     #: come from the trace's summary (no stored span is read); with more, the stored span of each longer text is read.
     previewChars: Optional[int]
 
+class WhyGroup(TypedDict, total=False):
+    """A group of runs: the conditions of a `TraceQuery`, or trace ids. All that are set must hold; at least one is
+    set."""
+
+    #: These runs (at most 100000). An id that is not in the store is left out, and `notLookedAt` says so.
+    traceIds: Optional[List[str]]
+    filter: Optional[TraceFilter]
+    root: Optional[Filter]
+    anySpan: Optional[List[Filter]]
+    anyScore: Optional[List[ScoreFilter]]
+    steps: Optional[List[Step]]
+
+class _WhyQueryRequired(TypedDict):
+    #: The runs to explain: the failed ones, the new release.
+    a: WhyGroup
+
+class WhyQuery(_WhyQueryRequired, total=False):
+    """The arguments of `why_traces`."""
+
+    #: The runs to compare with. Left out: every other run of the same time range, and when most runs of `a` failed
+    #: (80%), only those that did not fail.
+    b: Optional[WhyGroup]
+    #: "beforeFailure": of each failed run of `a` only what it had before its first failed step, with the whole runs
+    #: of `b`. "auto" (the default): that, when at least 80% of the runs of `a` and at most 20% of `b` failed, else
+    #: "whole".
+    compare: Optional[Literal["auto", "whole", "beforeFailure"]]
+    #: Facts in the answer: 1 to 20. Default 5.
+    limit: Optional[int]
+    #: Runs read of each group: 10 to 10000. Default 2000. Of a bigger group a fixed random sample is read, and
+    #: `sample` says so.
+    maxRuns: Optional[int]
+    #: 100 to 60000. Default 10000. At the limit the answer has what was found until then, and `notLookedAt` says so.
+    timeLimitMs: Optional[int]
+
+#: "word", "phrase": in a text. "value": a field of a step has a value. "order": a step starts before another.
+#: "repeat": a step ran this often or more. "more": more tokens, or a longer time. "failedStep": the first step that
+#: failed. "together": two of these in one run.
+WhyKind = Literal["word", "phrase", "value", "order", "repeat", "more", "failedStep", "together"]
+
+class _WhyPartRequired(TypedDict):
+    kind: WhyKind
+    #: Where. Words and phrases: "input", "output", "error", "toolResult" or "attributes.<path>". Values: "name",
+    #: "kind", "model", "userId", "service", "environment", "tag", "tool" or "attributes.<path>". Orders, repeats and
+    #: the failed step: "step". More: "tokens" or "durationMs".
+    field: str
+    #: The words (lower case, as the search takes them), the value, the name of the first step, or the number.
+    text: str
+
+class WhyPart(_WhyPartRequired, total=False):
+    """One thing that a run has."""
+
+    #: Of "toolResult": the tool.
+    tool: str
+    #: Of an order: the step that starts after it.
+    then: str
+    #: Of a repeat: this many times or more.
+    times: int
+    #: How many words the whole text has that goes with these words, when it is longer.
+    words: int
+    #: The start of that text, at most 240 characters.
+    longer: str
+
+#: Runs with a fact, of the runs that were counted.
+WhyCount = TypedDict("WhyCount", {"with": int, "of": int})
+
+class _WhyExampleRequired(TypedDict):
+    traceId: str
+
+class WhyExample(_WhyExampleRequired, total=False):
+    #: The step that has it. Left out for a total of the run.
+    spanId: str
+
+class _WhyFactRequired(TypedDict):
+    #: In words: `an output has the word "quota"`.
+    fact: str
+    kind: WhyKind
+    #: One thing, or two that are in the same run.
+    parts: List[WhyPart]
+    a: WhyCount
+    b: WhyCount
+    #: True: counted on every run of both groups. False: on the runs that were read.
+    allRuns: bool
+    #: How many other words, phrases, values and steps go with this fact and say nothing more.
+    folded: int
+    #: Two runs of `a` with it (one, when there is only one).
+    examples: List[WhyExample]
+
+class WhyFact(_WhyFactRequired, total=False):
+    """Something that the runs of `a` have more often than the runs of `b`."""
+
+    #: The index of another fact of the list: this one is in some of the runs of that one. Left out when it stands
+    #: alone.
+    inside: int
+    #: Other things in the same runs. Left out when empty.
+    sameRuns: List[WhyPart]
+
+class WhyRuns(TypedDict):
+    #: The group in words.
+    what: str
+    #: Runs in the group.
+    runs: int
+    #: Of those, the runs that were read.
+    read: int
+    #: Of `runs`, those with a failed step.
+    failed: int
+    #: The middle run has this many steps.
+    steps: int
+
+class WhyWork(TypedDict):
+    spansLookedAt: int
+    spansRead: int
+    textBytes: int
+    newTextBytes: int
+    things: int
+    pairs: int
+    memoryBytes: int
+    threads: int
+    ms: int
+
+class WhyAnswer(TypedDict):
+    """The answer of `why_traces`."""
+
+    #: The answer in one or two sentences.
+    summary: str
+    #: How the runs of `a` fail: words of their errors, and the first step that failed. At most three.
+    errors: List[WhyFact]
+    #: The surest first. Empty: nothing that was compared separates the groups.
+    facts: List[WhyFact]
+    #: True: everything was looked at, and no other thing of these kinds separates the groups. False: see
+    #: `notLookedAt`.
+    nothingElse: bool
+    #: What was cut, left out or not looked at, one sentence each.
+    notLookedAt: List[str]
+    #: What else to know about the groups: they have other lengths, other days.
+    notes: List[str]
+    #: What `facts` compared of a failed run of `a`.
+    compared: Literal["whole", "beforeFailure"]
+    a: WhyRuns
+    b: WhyRuns
+    #: On how many runs the answer stands.
+    sample: str
+    #: What was compared, for a person.
+    lookedAt: List[str]
+    #: What the answer cost.
+    work: WhyWork
+
 class _TraceRefRequired(TypedDict):
     traceId: str
     #: The span with no parent. If the trace has none, its earliest span.
@@ -1151,6 +1297,11 @@ class Store:
         """Run diff: two traces lined up step by step, what differs at each pair, and the first step where they
         differ (`firstDifference`, with the reason in words). A trace with no span raises MagpieError
         (`diff: trace a not found ...`). Reads at most `maxSteps` spans of each run."""
+    def why_traces(self, query: WhyQuery) -> WhyAnswer:
+        """Why? Two groups of runs compared: what the runs of `a` have that the runs of `b` do not, as a short list of
+        plain facts, each with its counts and two example runs. `{"a": {"filter": {"hasError": True}}}`: the failed
+        runs against the others. The facts show what goes together, not what led to what. Reads the texts of at most
+        `maxRuns` runs of each group, with half of the CPUs, one question at a time in the process."""
     def export(self, query: Optional[ExportQuery] = None) -> Iterator[str]:
         """Every span that matches, oldest first, as JSON Lines: one span per line, in the shape that `write` takes.
         Each item is a str of whole lines (each ended by "\\n"), at most a few MB; the next one is made when the loop

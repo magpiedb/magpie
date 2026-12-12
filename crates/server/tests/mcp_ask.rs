@@ -165,6 +165,19 @@ async fn the_query_tool_answers_every_shared_example() {
                 assert_eq!((&v["firstDifference"], &v["counts"]), (&ex["answer"]["firstDifference"], &ex["answer"]["counts"]), "{name}");
                 continue;
             }
+            // Two groups of runs: their own tool too, with the whole answer but what it cost.
+            "whyTraces" => {
+                let out = tool(app, "why_traces", &arg).await;
+                ran += 1;
+                match ex["error"].as_str() {
+                    Some(want) => {
+                        let e = out.expect_err(name);
+                        assert!(e.contains(want) || served(want).iter().all(|p| e.contains(p.as_str())), "{name}: {e:?} does not hold {want:?}");
+                    }
+                    None => assert_eq!(out.unwrap_or_else(|e| panic!("{name}: {e}")), ex["answer"], "{name}"),
+                }
+                continue;
+            }
             "count" => json!({"filter": arg}),
             "getSession" | "getSessionScores" => json!({"sessionId": arg}),
             "getScores" => json!({"traceId": arg}),
@@ -589,7 +602,7 @@ fn the_mcp_demo_finds_the_bad_runs_and_reads_only_those() {
     let (out, err) = (std::fs::read_to_string(out).unwrap(), std::fs::read_to_string(err).unwrap());
     assert!(status.success(), "{out}\n{err}");
     for line in [
-        "tools: find_traces, search_spans, get_trace, get_span, diff_traces, find_sessions, aggregate, query",
+        "tools: find_traces, search_spans, get_trace, get_span, diff_traces, why_traces, find_sessions, aggregate, query",
         "prompts: why_did_this_run_fail, find_silent_failures, cost_spikes",
         "runs in the store: 17",
         "swallowed tool errors (step 1): run-swallowed",

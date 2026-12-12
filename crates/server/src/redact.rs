@@ -108,6 +108,11 @@ const FIXED: &[&str] = &[
     "diff: thresholds.tokenRatio must be a number of 1 or more",
     "diff: thresholds.costRatio must be a number of 1 or more",
     "diff: thresholds.cost must be a number of 0 or more",
+    // "Why?" (`why.rs` of the engine, ANU-135): no value of the request in them.
+    "why: the group a has no condition: give it a filter or traceIds",
+    "why: the group b has no condition: give it a filter or traceIds",
+    "why: another question of this kind is running, and the time limit ended. Ask again, or with a longer timeLimitMs",
+    "why: the time or memory limit ended before the first runs were read. Ask with a longer timeLimitMs, or for groups with smaller runs",
 ];
 
 /// The starts of messages of the engine that are fixed to their end (only constants of the engine follow).
@@ -122,6 +127,11 @@ const FIXED_START: &[&str] = &[
     // Run diff: a bound of the engine follows (`MAX_DIFF_STEPS`, `MAX_DIFF_PREVIEW_CHARS`).
     "diff: maxSteps must be from 1 to ",
     "diff: previewChars must be at most ",
+    // "Why?": bounds of the engine follow (`MAX_WHY_FACTS`, `MAX_WHY_RUNS`, `MAX_WHY_MS`, `MAX_WHY_IDS`).
+    "why: limit must be ",
+    "why: maxRuns must be ",
+    "why: timeLimitMs must be ",
+    "why: at most ",
 ];
 
 /// Messages of the engine with a value of the request in them: their start, and the reason given for them.
@@ -269,6 +279,29 @@ mod tests {
             assert_eq!(q(&m), format!("invalid query: {m}"));
         }
         assert_eq!(FIXED.iter().filter(|m| m.starts_with("diff: ")).count(), 7);
+    }
+
+    /// Every refusal of a "why?" question is shown whole, as the engine writes it.
+    #[test]
+    fn why_messages_are_shown_whole() {
+        let q = |m: &str| error(&Error::InvalidQuery(m.into()));
+        let dir = tempfile::tempdir().unwrap();
+        let st = magpiedb::Store::open(dir.path(), magpiedb::Options::default()).unwrap();
+        for body in [
+            r#"{"a": {}}"#.to_string(),
+            r#"{"a": {"traceIds": ["x"]}, "b": {}}"#.into(),
+            r#"{"a": {"traceIds": ["x"]}, "limit": 0}"#.into(),
+            r#"{"a": {"traceIds": ["x"]}, "maxRuns": 1}"#.into(),
+            r#"{"a": {"traceIds": ["x"]}, "timeLimitMs": 1}"#.into(),
+            serde_json::json!({"a": {"traceIds": vec!["x"; magpiedb::MAX_WHY_IDS + 1]}}).to_string(),
+        ] {
+            let Err(e @ Error::InvalidQuery(_)) = st.why_traces(&serde_json::from_str(&body).unwrap()) else { panic!("{body:.60}") };
+            assert_eq!(error(&e), e.to_string(), "{body:.60}");
+            assert!(error(&e).starts_with("invalid query: why: ") && !error(&e).contains("sha256"), "{}", error(&e));
+        }
+        for m in FIXED.iter().filter(|m| m.starts_with("why: ")) {
+            assert_eq!(q(m), format!("invalid query: {m}"));
+        }
     }
 
     #[test]

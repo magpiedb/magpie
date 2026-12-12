@@ -45,6 +45,7 @@ class Store {
   traceSpans(query) { return this.#call('traceSpans', query) }
   getSpan(key) { return this.#call('getSpan', key) }
   diffTraces(query) { return this.#call('diffTraces', query) }
+  whyTraces(query) { return this.#call('whyTraces', query) }
   export(query) { return chunks(this.#native, 'spans', query) }
   exportScores(query) { return chunks(this.#native, 'scores', query) }
   findTraces(query) { return this.#call('findTraces', query) }

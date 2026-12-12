@@ -780,6 +780,98 @@
         }
       }
     },
+    "/v1/traces/why": {
+      "post": {
+        "tags": [
+          "Traces"
+        ],
+        "operationId": "whyTraces",
+        "summary": "Why? Compare two groups of runs",
+        "description": "What do the runs of group `a` have that the runs of group `b` do not? `a`: the runs that failed, the new release, one customer. `b` left out: every other run of the same time range, and when most runs of `a` failed, only those that did not. The answer is a short list of plain facts: a word or phrase in an input, an output or the result of one tool, a value of a field, steps in an order, a step that ran again and again, more tokens or time, or two of these together. Each has its counts in both groups and two example runs. When `a` is failures, `errors` says how they fail, and `facts` only what each failed run had before its first failed step. The facts show what goes together, not what led to what. `nothingElse` is true only when nothing was cut or left out; `notLookedAt` says what was. At most `maxRuns` runs of each group are read (a fixed random sample: the same question takes the same runs). One question runs at a time and three wait; then 429.",
+        "x-magpie-right": "read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Tenant"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhyRequest"
+              },
+              "examples": {
+                "failed": {
+                  "summary": "The failed runs of a day against the others",
+                  "value": {
+                    "a": {
+                      "hasError": true,
+                      "from": "24h"
+                    }
+                  }
+                },
+                "release": {
+                  "summary": "This release against the last one",
+                  "value": {
+                    "a": {
+                      "filter": {
+                        "tag": "v2.1"
+                      }
+                    },
+                    "b": {
+                      "filter": {
+                        "tag": "v2.0"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "description": "JSON. An unknown field is a 400."
+        },
+        "responses": {
+          "200": {
+            "description": "The facts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhyAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
     "/v1/aggregate": {
       "post": {
         "tags": [
@@ -2771,7 +2863,7 @@
         }
       },
       "TooManyRequests": {
-        "description": "Too many writes at once: send it again later (`Retry-After`).",
+        "description": "Too many writes, or too many questions of `/v1/traces/why`, at once: send it again later (`Retry-After`).",
         "headers": {
           "Retry-After": {
             "schema": {
@@ -7558,6 +7650,697 @@
           },
           "thresholds": {
             "$ref": "#/components/schemas/DiffThresholds"
+          }
+        }
+      },
+      "WhyRequest": {
+        "type": "object",
+        "description": "Two groups of runs to compare. The rules: the docs page \"Why?\".",
+        "required": [
+          "a"
+        ],
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/WhyGroup"
+          },
+          "b": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WhyGroup"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The runs to compare with. Left out: every other run of the same time range, and when most runs of `a` failed (80%), only those that did not fail."
+          },
+          "compare": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "auto",
+              "whole",
+              "beforeFailure",
+              null
+            ],
+            "description": "`beforeFailure`: of each failed run of `a` only what it had before its first failed step, with the whole runs of `b`. `auto` (left out): that, when at least 80% of the runs of `a` and at most 20% of `b` failed, else `whole`."
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Facts in the answer. Left out: 5."
+          },
+          "maxRuns": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 10,
+            "maximum": 10000,
+            "description": "Runs read of each group. Of a bigger group a fixed random sample is read, and `sample` says so. Left out: 2000."
+          },
+          "timeLimitMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 100,
+            "maximum": 60000,
+            "description": "At the limit the answer has what was found until then, and `notLookedAt` says so. Left out: 10000."
+          }
+        },
+        "additionalProperties": false
+      },
+      "WhyGroup": {
+        "type": "object",
+        "description": "A group of runs: the conditions of `POST /v1/traces/find`, with its short forms, or trace ids. All that are set must hold. At least one condition.",
+        "properties": {
+          "traceIds": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100000,
+            "description": "These runs. An id that is not in the store is left out, and `notLookedAt` says so."
+          },
+          "filter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "root": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Filter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "anySpan": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          },
+          "anyScore": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ScoreFilter"
+            }
+          },
+          "steps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "maxItems": 16
+          },
+          "q": {
+            "type": "string",
+            "description": "The search syntax of the web viewer: words, `\"a phrase\"`, `word*`, `*part*`, `model:`, `kind:`, `user:`, `session:`, `name:`, `service:`, `env:`, `tag:`, `trace:`, `is:error`. Its conditions are added to `filter`."
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user of the trace: of the root span, or else of the earliest span that has one."
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the root span."
+          },
+          "hasError": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Traces with a failed span, or traces with none."
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "spanCount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorCount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inputTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outputTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totalTokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "costNanos": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumRange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "and": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TraceFilter"
+            }
+          },
+          "or": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/TraceFilter"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorText": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextQuery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rootOnly": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Only spans with no parent."
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Attributes"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "WhyKind": {
+        "type": "string",
+        "enum": [
+          "word",
+          "phrase",
+          "value",
+          "order",
+          "repeat",
+          "more",
+          "failedStep",
+          "together"
+        ],
+        "description": "`word`, `phrase`: in a text. `value`: a field of a step has a value. `order`: a step starts before another. `repeat`: a step ran this often or more. `more`: more tokens, or a longer time. `failedStep`: the first step that failed. `together`: two of these in one run."
+      },
+      "WhyPart": {
+        "type": "object",
+        "description": "One thing that a run has.",
+        "required": [
+          "kind",
+          "field",
+          "text"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/WhyKind"
+          },
+          "field": {
+            "type": "string",
+            "description": "Where. Words and phrases: `input`, `output`, `error`, `toolResult` or `attributes.<path>`. Values: `name`, `kind`, `model`, `userId`, `service`, `environment`, `tag`, `tool` or `attributes.<path>`. Orders, repeats and the failed step: `step`. More: `tokens` or `durationMs`."
+          },
+          "text": {
+            "type": "string",
+            "description": "The words (lower case, as the search takes them), the value, the name of the first step, or the number."
+          },
+          "tool": {
+            "type": "string",
+            "description": "Of `toolResult`: the tool."
+          },
+          "then": {
+            "type": "string",
+            "description": "Of an order: the step that starts after it."
+          },
+          "times": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Of a repeat: this many times or more."
+          },
+          "words": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many words the whole text has that goes with these words, when it is longer."
+          },
+          "longer": {
+            "type": "string",
+            "description": "The start of that text, at most 240 characters."
+          }
+        }
+      },
+      "WhyCount": {
+        "type": "object",
+        "description": "Runs with the fact, of the runs that were counted.",
+        "required": [
+          "with",
+          "of"
+        ],
+        "properties": {
+          "with": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "of": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "WhyExample": {
+        "type": "object",
+        "required": [
+          "traceId"
+        ],
+        "description": "A run of `a` with the fact.",
+        "properties": {
+          "traceId": {
+            "type": "string"
+          },
+          "spanId": {
+            "type": "string",
+            "description": "The step that has it. Left out for a total of the run."
+          }
+        }
+      },
+      "WhyFact": {
+        "type": "object",
+        "description": "Something that the runs of `a` have more often than the runs of `b`.",
+        "required": [
+          "fact",
+          "kind",
+          "parts",
+          "a",
+          "b",
+          "allRuns",
+          "folded",
+          "examples"
+        ],
+        "properties": {
+          "fact": {
+            "type": "string",
+            "description": "In words: `an output has the word \"quota\"`."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WhyKind"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WhyPart"
+            },
+            "minItems": 1,
+            "maxItems": 2,
+            "description": "One thing, or two that are in the same run."
+          },
+          "a": {
+            "$ref": "#/components/schemas/WhyCount"
+          },
+          "b": {
+            "$ref": "#/components/schemas/WhyCount"
+          },
+          "allRuns": {
+            "type": "boolean",
+            "description": "True: counted on every run of both groups. False: on the runs that were read."
+          },
+          "inside": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The index of another fact of the list: this one is in some of the runs of that one. Left out when it stands alone."
+          },
+          "sameRuns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WhyPart"
+            },
+            "description": "Other things in the same runs. Left out when empty."
+          },
+          "folded": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many other words, phrases, values and steps go with this fact and say nothing more."
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WhyExample"
+            },
+            "minItems": 1,
+            "maxItems": 2
+          }
+        }
+      },
+      "WhyRuns": {
+        "type": "object",
+        "description": "One group.",
+        "required": [
+          "what",
+          "runs",
+          "read",
+          "failed",
+          "steps"
+        ],
+        "properties": {
+          "what": {
+            "type": "string",
+            "description": "The group in words (the fields of its conditions, never their values)."
+          },
+          "runs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Runs in the group."
+          },
+          "read": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Of those, the runs that were read."
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Of `runs`, those with a failed step."
+          },
+          "steps": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The middle run has this many steps."
+          }
+        }
+      },
+      "WhyWork": {
+        "type": "object",
+        "description": "What the answer cost.",
+        "required": [
+          "spansLookedAt",
+          "spansRead",
+          "textBytes",
+          "newTextBytes",
+          "things",
+          "pairs",
+          "memoryBytes",
+          "threads",
+          "ms"
+        ],
+        "properties": {
+          "spansLookedAt": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Steps whose trace was looked at, to find those of the runs."
+          },
+          "spansRead": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "textBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Bytes of text read."
+          },
+          "newTextBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Of those, the bytes that had not come before."
+          },
+          "things": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Different things that were tested."
+          },
+          "pairs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Pairs of things that were tested."
+          },
+          "memoryBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "threads": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "WhyAnswer": {
+        "type": "object",
+        "description": "What the runs of `a` have and the runs of `b` do not.",
+        "required": [
+          "summary",
+          "errors",
+          "facts",
+          "nothingElse",
+          "notLookedAt",
+          "notes",
+          "compared",
+          "a",
+          "b",
+          "sample",
+          "lookedAt",
+          "work"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string",
+            "description": "The answer in one or two sentences."
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WhyFact"
+            },
+            "maxItems": 3,
+            "description": "How the runs of `a` fail: words of their errors, and the first step that failed."
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WhyFact"
+            },
+            "maxItems": 20,
+            "description": "The surest first. Empty: nothing that was compared separates the groups."
+          },
+          "nothingElse": {
+            "type": "boolean",
+            "description": "True: everything was looked at, and no other thing of these kinds separates the groups. False: see `notLookedAt`."
+          },
+          "notLookedAt": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What was cut, left out or not looked at, one sentence each."
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What else to know about the groups: they have other lengths, other days."
+          },
+          "compared": {
+            "type": "string",
+            "enum": [
+              "whole",
+              "beforeFailure"
+            ]
+          },
+          "a": {
+            "$ref": "#/components/schemas/WhyRuns"
+          },
+          "b": {
+            "$ref": "#/components/schemas/WhyRuns"
+          },
+          "sample": {
+            "type": "string",
+            "description": "On how many runs the answer stands."
+          },
+          "lookedAt": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What was compared."
+          },
+          "work": {
+            "$ref": "#/components/schemas/WhyWork"
           }
         }
       },

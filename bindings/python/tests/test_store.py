@@ -809,6 +809,44 @@ class StoreTest(unittest.TestCase):
         with Store.open(d, upgrade="never", **QUIET) as again:
             self.assertEqual(again.count({}), 1)
 
+    def test_why_traces_what_the_failed_runs_have_before_they_fail(self):
+        # 12 runs that fail at the tool refund, all paid with a gift card; 12 good ones, paid with a visa card.
+        rows = []
+        for i in range(24):
+            failed, t, at = i % 2 == 0, f"w{i}", 1000 + i * 1000
+            rows += [
+                {"traceId": t, "spanId": f"r{i}", "name": "support", "kind": "agent_run", "startedAt": at, "endedAt": at + 900},
+                {"traceId": t, "spanId": f"o{i}", "parentSpanId": f"r{i}", "name": "order", "kind": "tool_call", "startedAt": at + 100, "endedAt": at + 200,
+                 "output": f"order {i} was paid with a {'gift' if failed else 'visa'} card"},
+                {"traceId": t, "spanId": f"f{i}", "parentSpanId": f"r{i}", "name": "refund", "kind": "tool_call", "startedAt": at + 300, "endedAt": at + 400,
+                 **({"hasError": True, "error": "no card to pay back to"} if failed else {"output": "done"})},
+            ]
+        with Store.open(new_dir(), **QUIET) as s:
+            s.write(rows)
+            s.commit()
+            w = s.why_traces({"a": {"filter": {"hasError": True}}})
+            self.assertEqual(w["compared"], "beforeFailure")
+            self.assertEqual((w["a"]["runs"], w["a"]["failed"], w["b"]["runs"], w["b"]["failed"]), (12, 12, 12, 0))
+            self.assertEqual(len(w["facts"]), 1)
+            f = w["facts"][0]
+            self.assertEqual((f["a"], f["b"]), ({"with": 12, "of": 12}, {"with": 0, "of": 12}))
+            self.assertIn("gift", f["fact"])
+            self.assertEqual(f["parts"][0]["tool"], "order")
+            # The examples are runs of the failed group, with the step that has it.
+            for e in f["examples"]:
+                self.assertIn("gift", s.get_span({"traceId": e["traceId"], "spanId": e["spanId"]})["output"])
+            # The error itself is in a list of its own.
+            self.assertTrue(w["errors"] and all((e["a"]["with"], e["b"]["with"]) == (12, 0) for e in w["errors"]))
+            # Groups that differ in nothing.
+            ids = lambda n: [f"w{2 * i + (n if i < 6 else 1 - n)}" for i in range(12)]
+            same = s.why_traces({"a": {"traceIds": ids(0)}, "b": {"traceIds": ids(1)}, "compare": "whole"})
+            self.assertEqual((same["facts"], same["errors"], same["nothingElse"], same["notLookedAt"]), ([], [], True, []))
+            for bad, why in [({"a": {}}, "why: the group a has no condition"), ({}, "missing field `a`"),
+                             ({"a": {"filter": {"hasError": True}}, "limit": 0}, "why: limit must be 1 to 20")]:
+                with self.assertRaises(MagpieError) as cm:
+                    s.why_traces(bad)
+                self.assertIn(why, str(cm.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

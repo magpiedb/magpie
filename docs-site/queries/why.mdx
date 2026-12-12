@@ -1,0 +1,146 @@
+---
+title: "Why?"
+description: "Compare two groups of runs: the words, tool results and steps that the failed runs have and the good runs do not."
+---
+
+Not in 0.1.0, it comes with the next release. `POST /v1/traces/why` compares two groups of runs (traces). Give the runs to explain as `a`. With no `b`, Magpie takes the other runs of the same time range that did not fail:
+
+```sh
+curl -s localhost:4318/v1/traces/why -d '{"a": {"hasError": true, "from": "24h"}}' | jq '.summary'
+```
+
+```json
+"@@SUMMARY@@"
+```
+
+The runs are made up: 600 runs of a support agent, and 150 of them fail at the tool `issue_refund`. Most of those orders were paid with a gift card. The error says only `refund refused: no card on this payment`. The gift card is in the result of another tool, two steps before.
+
+To make the runs yourself, run `python3 scripts/why-example.py path/to/magpie-server` in a copy of the repository. It starts a server on a new folder, sends the runs, prints this answer, and deletes the folder.
+
+<Warning>
+  The answer shows what goes together. It does not prove what led to what. Open the two example runs of a fact before you change your agent.
+</Warning>
+
+## Read the answer
+
+Failed runs give two lists. `errors` says how they fail: the words of the error and the first step that failed. `facts` says what came before: each failed run counts only until its first failed step starts.
+
+```json
+@@FACT@@
+```
+
+| Field | What it holds |
+|---|---|
+| `summary` | The answer in one or two sentences. |
+| `facts` | What the runs of `a` have and the runs of `b` do not, the surest first. |
+| `errors` | How the runs of `a` fail, at most three. Empty when `a` is not about failed runs. |
+| `nothingElse` | `true`: everything was read, and no other thing of these kinds separates the groups. |
+| `notLookedAt` | What was cut, left out or not read, one sentence each. |
+| `notes` | What else to know: the groups have other lengths, other users or other days. |
+| `compared` | `beforeFailure` (the two lists above) or `whole` (whole runs). |
+| `a`, `b` | Each group: `what`, `runs`, `read`, `failed`, and `steps` of the middle run. |
+| `sample` | On how many runs the answer stands. |
+| `work` | Runs, bytes and things that were looked at, and the time. |
+
+Each fact has these fields:
+
+| Field | What it holds |
+|---|---|
+| `fact` | The fact in words. |
+| `kind` | `word`, `phrase`, `value`, `order`, `repeat`, `more`, `failedStep` or `together`. |
+| `parts` | The same as data: `kind`, `field`, `text`, and `tool`, `then` or `times`. A fact of two things has two parts. |
+| `a`, `b` | How many runs have it (`with`) `of` how many. A run counts once. |
+| `allRuns` | `true`: counted on every run of both groups. |
+| `inside` | The index of a bigger fact: this one is only in some of its runs. |
+| `sameRuns`, `folded` | Other things in the same runs: up to three, and how many more. |
+| `examples` | Two runs of `a`, with the step that has it. |
+
+## What it can find
+
+| Kind | Example |
+|---|---|
+| A word or a phrase | `an input has the words "gift card"` |
+| A word in the result of one tool | `a result of the tool "lookup_order" has the word "gift"` |
+| A value of a field, tag or attribute | `model is "gpt-x"` |
+| Steps in an order | `a step "search" starts before a step "login"` |
+| A step that runs again and again | `the step "search" ran 5 times or more` |
+| More tokens or time | `the run has more than 80,000 tokens` |
+| Two things in the same run | `model is "gpt-x", and the tool "search" was called` |
+
+When nothing separates the groups, `facts` is empty and the summary says so. With groups made at random, at most 5 of 100 answers show any fact.
+
+## Compare a release
+
+Give both groups. A new prompt is one fact, however long it is. A word that only some runs of the new release have is a fact of its own, with `inside`:
+
+```sh
+curl -s localhost:4318/v1/traces/why -d '{
+  "a": {"tag": "v2", "from": "7d"},
+  "b": {"tag": "v1", "from": "14d"}
+}' | jq -r '.facts[].fact'
+```
+
+A group takes the conditions of [trace search](/queries/traces), or `traceIds`. A run in both groups counts in `a` only.
+
+## Call it from an agent or the library
+
+The MCP tool `why_traces` takes the same body. Its answer leaves out `work`. See [MCP for agents](/guides/mcp).
+
+<CodeGroup>
+
+```js Node.js
+const w = await store.whyTraces({ a: { filter: { hasError: true } } })
+for (const f of w.facts) console.log(f.fact, f.a, f.b)
+```
+
+```python Python
+w = store.why_traces({"a": {"filter": {"hasError": True}}})
+for f in w["facts"]:
+    print(f["fact"], f["a"], f["b"])
+```
+
+```rust Rust
+let failed = WhyGroup { filter: TraceFilter { has_error: Some(true), ..Default::default() }, ..Default::default() };
+let w = store.why_traces(&WhyQuery { a: failed, ..Default::default() })?;
+println!("{}", w.summary);
+```
+
+</CodeGroup>
+
+## Options and limits
+
+| Field | Default | Limit | What it does |
+|---|---|---|---|
+| `a` | | 100,000 trace ids | The runs to explain. |
+| `b` | the other runs of the same time range | 100,000 trace ids | The runs to compare with. |
+| `compare` | `auto` | | `whole` runs, or `beforeFailure`. `auto` takes `beforeFailure` when at least 80% of `a` and at most 20% of `b` failed. |
+| `limit` | 5 | 1 to 20 | Facts in the answer. |
+| `maxRuns` | 2,000 | 10 to 10,000 | Runs read of each group. |
+| `timeLimitMs` | 10,000 | 100 to 60,000 | The time for one question. |
+
+Of a bigger group, Magpie reads a fixed random sample, and `sample` says so. It then counts the shown facts again on all runs, where the index can do that.
+
+One question runs at a time and three wait. The server answers the next one with `429`.
+
+<AccordionGroup>
+  <Accordion title="What it cannot do">
+    - It cannot say that the failed runs never did something. Ask again with `a` and `b` swapped to see what only the good runs have.
+    - It needs about ten runs in each group. With fewer, `notLookedAt` says that the groups are too small.
+    - It sees only what the store holds. A run with more than 5,000 steps is not read, and the answer says so.
+  </Accordion>
+  <Accordion title="Why is my fact not there?">
+    A fact must also hold among runs of about the same length, of one user, of one day and of one name. A word that only long runs have is not a fact when the failed runs are just longer. `notes` says how many differences fell away for that reason.
+  </Accordion>
+  <Accordion title="Deleted and masked text">
+    The answer reads the runs as they are in the store now. It never shows text of a deleted run or of another tenant, and masked text stays masked.
+  </Accordion>
+</AccordionGroup>
+
+<Columns cols={2}>
+  <Card title="Run diff" icon="code-compare" href="/queries/diff">
+    Open one failed run next to a good one, step by step.
+  </Card>
+  <Card title="Step search" icon="list-ol" href="/queries/steps">
+    Find the runs where things happened in an order.
+  </Card>
+</Columns>

@@ -40,6 +40,17 @@ Read the root `AGENTS.md` and `crates/core/AGENTS.md` first.
 - A cut run (D488): a step only in the other run counts for `firstDifference` only when a sibling pair has a later step of its run (`only_counts`), and the summary and the MCP `note` end with the words of the cut (`cut_words`, `TraceDiff::cut_note`). Test: `a_cut_run_has_no_false_difference_at_the_cut_and_says_it_was_cut`.
 - The server shows a `diff: ...` message whole only because `crates/server/redact.rs` lists each one (`FIXED`, `FIXED_START`; unit test `diff_messages_are_shown_whole`), and `api.rs` turns `diff: trace a|b not found` into a `404` by its start. A new or changed message changes both.
 
+## Why? (ANU-135, D-W-1 to D-W-12)
+
+- The code is `src/why.rs` (the question, the groups, the choice and the words of the facts) and `src/why/`: `read.rs` (the spans of the runs, their words as hashes), `mine.rs` (things that separate the groups), `score.rs` (the tests against chance). The rules are at the top of `why.rs`; `crates/server/README.md` (`POST /v1/traces/why`) and `docs-site/queries/why.mdx` say the same for users: change the three together. Tests: `tests/why.rs` (a plant of each kind on two data sets, the groups with no story, 240 shuffles, `Slow`: an independent reader that counts every fact again), the unit tests of each file, the server's `tests/why.rs`, the shared examples (`whyTraces`, without `work`). On a store that exists: `cargo run --release -p magpie-bench --example why`.
+- Every kind of fact is something that a run HAS. That is what makes the cut at the first failure safe (it only takes away from A). Never add "never did X", "fewer than", "ended at step" or a share of a run to the kinds without a new answer to that (the test that holds it: `the_cut_makes_no_story`).
+- A thing that is compared has ONE place where it is read: `Reader::visit`. The miner, the words of the answer and the examples all read through it. A new thing goes there, in `Slow` of `tests/why.rs`, in `has` of the bench example and in `Recount::query` (or it is never counted on all runs).
+- `nothingElse` is `not_looked_at.is_empty()` and nothing else. Code that cuts, skips or drops something that passed a test adds a sentence there. `folded` is for things that the shown facts explain.
+- The words of a text are read once: a text is cut at places that its bytes choose (`cut`), and a part that came before is a hash lookup. A part looks two words past its end (`reach`), so no phrase is lost at a cut: `the_parts_of_a_text_have_its_phrases`.
+- The bar (`score::Family`) counts only the sets of runs that COULD pass (Tarone): its minimal p-value depends on the size of the set, not on the labels. A filter that looks at the labels before the bar is made (for example "only things more common in A") breaks the 5% promise.
+- Two sets of threads must never wait for each other: `spread` makes threads of its own for the call; the recount goes over the search pool like any query. One question at a time per process (`ONE`); the server refuses the fifth (`why.rs` there).
+- The server shows a `why: ...` message whole only because `crates/server/src/redact.rs` lists each (`FIXED`, `FIXED_START`; `why_messages_are_shown_whole`).
+
 ## Text search and the tokenizer
 
 - A text query names its fields once, in the loop of `Store::build`. A second place that named `input` and `output` made `contains` on `errorText` search the input (F39).

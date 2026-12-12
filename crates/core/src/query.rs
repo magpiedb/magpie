@@ -1171,7 +1171,7 @@ impl Store {
     }
 
     /// "The root span of the trace meets `root`". The summary has the root's name; anything else is a join.
-    fn plan_root(&self, root: &Filter, out: &mut Vec<Plan>) -> Result<()> {
+    pub(crate) fn plan_root(&self, root: &Filter, out: &mut Vec<Plan>) -> Result<()> {
         let rest = Filter { name: None, ..root.clone() };
         if matches!(summary_fact(&rest), Some(Planned::Always)) {
             out.extend(root.name.as_deref().map(|n| Plan::Q(term(self.fields.tr_name, n))));
@@ -1183,7 +1183,7 @@ impl Store {
 
     /// "The trace has a score that meets `cond`", for each condition: always a join (scores are few). A score on a
     /// session has no trace: it meets no condition of a trace.
-    fn plan_scores(&self, conds: &[ScoreFilter], out: &mut Vec<Plan>) {
+    pub(crate) fn plan_scores(&self, conds: &[ScoreFilter], out: &mut Vec<Plan>) {
         out.extend(conds.iter().map(|sc| Plan::Scores(self.score_query(sc))));
     }
 
@@ -1284,7 +1284,7 @@ impl Store {
     }
 
     /// The summaries of these traces.
-    fn in_ids(&self, ids: HashSet<String>) -> Box<dyn Query> {
+    pub(crate) fn in_ids(&self, ids: HashSet<String>) -> Box<dyn Query> {
         Box::new(TermSetQuery::new(ids.into_iter().map(|t| Term::from_field_text(self.fields.tr_id, &t))))
     }
 
@@ -2816,7 +2816,7 @@ impl NumSet {
         self
     }
 
-    fn and(mut self, other: &NumSet) -> NumSet {
+    pub(crate) fn and(mut self, other: &NumSet) -> NumSet {
         self.words.truncate(other.words.len());
         for (a, b) in self.words.iter_mut().zip(&other.words) {
             *a &= b;

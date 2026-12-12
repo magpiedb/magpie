@@ -31,7 +31,10 @@ class ExamplesTest(unittest.TestCase):
                                 call(ex["arg"])
                             self.assertIn(ex["error"], str(cm.exception))
                         else:
-                            self.assertEqual(call(ex["arg"]), ex["answer"])
+                            got = call(ex["arg"])
+                            if ex["call"] == "whyTraces":
+                                del got["work"]  # what it cost (time, memory, threads): another number on each machine
+                            self.assertEqual(got, ex["answer"])
                             if ex["call"] == "write":
                                 s.commit()  # the examples after it see the spans
         finally:

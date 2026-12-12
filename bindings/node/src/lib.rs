@@ -199,6 +199,7 @@ fn run(s: &mc::Store, op: &str, arg: &str) -> Res<String> {
             }
             out(d)
         }
+        "whyTraces" => out(s.why_traces(&parse(arg)?).map_err(e)?),
         "getSpan" => {
             let k: mc::SpanKey = parse(arg)?;
             out(s.get_span(&k.trace_id, &k.span_id).map_err(e)?)

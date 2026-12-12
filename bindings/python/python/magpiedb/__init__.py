@@ -110,6 +110,9 @@ class Store:
     def diff_traces(self, query):
         return self._call("diff_traces", query)
 
+    def why_traces(self, query):
+        return self._call("why_traces", query)
+
     def export(self, query=None):
         return _chunks(self._native.export("spans", _dumps(query)))
 

@@ -107,6 +107,7 @@
               "queries/traces",
               "queries/steps",
               "queries/diff",
+              "queries/why",
               "queries/sums",
               "queries/sessions-scores",
               "queries/read-export",

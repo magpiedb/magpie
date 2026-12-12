@@ -37,14 +37,14 @@ const traceFilters = n => [
 // Every call that takes a JSON text, with a text n levels deep: [op, what, text].
 const OPS = ['write', 'upsert', 'writeScores', 'deleteTrace', 'dropBefore', 'deleteTraces', 'search', 'searchPage', 'count',
   'getTrace', 'getScores', 'getSessionScores', 'aggregateScores', 'traceSpans', 'getSpan', 'findTraces', 'findSessions',
-  'getSession', 'aggregate', 'diffTraces']
+  'getSession', 'aggregate', 'diffTraces', 'whyTraces']
 function calls(n) {
   const out = OPS.map(op => [op, 'lists as the argument', lists(n)])
   for (const [kind, f] of spanFilters(n)) {
     out.push(['search', kind, `{"filter":${f}}`], ['searchPage', kind, `{"filter":${f}}`], ['count', kind, f], ['aggregate', kind, `{"filter":${f}}`])
   }
   for (const [kind, f] of traceFilters(n)) {
-    out.push(['findTraces', kind, `{"filter":${f}}`], ['deleteTraces', kind, `{"filter":${f}}`], ['aggregateScores', kind, `{"score":{"name":"q"},"traces":${f}}`])
+    out.push(['findTraces', kind, `{"filter":${f}}`], ['whyTraces', kind, `{"a":{"filter":${f}}}`], ['deleteTraces', kind, `{"filter":${f}}`], ['aggregateScores', kind, `{"score":{"name":"q"},"traces":${f}}`])
   }
   for (const op of ['write', 'upsert']) {
     out.push([op, 'attributes', `[{"traceId":"t","spanId":"s","kind":"k","startedAt":1,"attributes":{"k":${lists(n)}}}]`])

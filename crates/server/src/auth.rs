@@ -55,6 +55,8 @@ const ROUTES: &[(&str, &str, Right)] = &[
     ("POST", "/v1/traces/stats", Right::Read),
     // Run diff (ANU-110): two traces lined up; a read.
     ("POST", "/v1/traces/diff", Right::Read),
+    // "Why?" (ANU-135): two groups of runs compared; a read.
+    ("POST", "/v1/traces/why", Right::Read),
     ("POST", "/v1/aggregate", Right::Read),
     ("GET", "/v1/traces/{id}", Right::Read),
     ("GET", "/v1/traces/{id}/scores", Right::Read),

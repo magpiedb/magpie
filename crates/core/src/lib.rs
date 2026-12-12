@@ -77,6 +77,7 @@ mod trace;
 #[doc(hidden)]
 pub mod upgrade;
 mod wal;
+mod why;
 
 pub use backup::{backup, backup_keeping, BackupReport, UNFINISHED_BACKUP};
 pub use diff::{
@@ -97,6 +98,10 @@ pub use score_agg::{ScoreAggregateQuery, ScoreGroupBy, ScoreRow, ScoreSort, Scor
 pub use sink::{LogRecord, LogRecords, LogSink, SinkHolds, MAX_SINK_READY_WAIT};
 pub use session::{SessionFilter, SessionList, SessionQuery, SessionRef, SessionTraces, SESSION_PREVIEW_CHARS};
 pub use span::{Span, Status};
+pub use why::{
+    WhyAnswer, WhyCompare, WhyCount, WhyExample, WhyFact, WhyGroup, WhyKind, WhyPart, WhyQuery, WhyRuns, WhyWork, DEFAULT_WHY_FACTS, DEFAULT_WHY_MS, DEFAULT_WHY_RUNS, MAX_WHY_FACTS, MAX_WHY_IDS,
+    MAX_WHY_MS, MAX_WHY_RUNS,
+};
 pub use trace::KEPT_PREVIEW_CHARS;
 pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Health, Options, PurgeReport, SegmentInfo, Store, Upgrade};
 #[doc(hidden)]
@@ -122,6 +127,8 @@ pub mod internals {
     pub use crate::steps::{with_limits as with_step_limits, StepLimits};
     /// A run of a trace diff with another bound of the text read per run on this thread (tests, diff.rs).
     pub use crate::diff::with_text_bytes as with_diff_text_bytes;
+    /// The bounds of "why?", and a question with other bounds on this thread (tests, why.rs).
+    pub use crate::why::{with_limits as with_why_limits, WhyLimits};
 
     /// A JSON text as a `Value`, with every key of an object a plain key (json.rs). `serde_json::from_str::<Value>`
     /// reads an object whose first key is `$serde_json::private::RawValue` in another way when the build has the

@@ -62,6 +62,12 @@ async fn query_examples() {
             "findSessions" => call("POST", "/v1/sessions/find".into(), Some(arg.clone())).await,
             "getSession" => call("GET", format!("/v1/sessions/{}", id()), None).await,
             "diffTraces" => call("POST", "/v1/traces/diff".into(), Some(arg.clone())).await,
+            // What it cost (time, memory, threads) is another number on each machine: not in the example.
+            "whyTraces" => {
+                let (status, mut r) = call("POST", "/v1/traces/why".into(), Some(arg.clone())).await;
+                assert!(status != StatusCode::OK || r.as_object_mut().unwrap().remove("work").is_some(), "{name}: {r}");
+                (status, r)
+            }
             // Not an HTTP route (spans come in over OTLP): to the store, as the first spans. An error is a 400 here.
             "write" => match serde_json::from_value::<Vec<Span>>(arg.clone()).map_err(|e| e.to_string()).and_then(|spans| store.write(spans).map_err(|e| e.to_string())) {
                 Ok(n) => {

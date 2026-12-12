@@ -156,7 +156,7 @@ async fn the_2025_handshake_and_every_tool_on_the_shared_examples() {
     let r = rpc(app, None, "tools/list", json!({})).await;
     let tools = r.body["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["find_traces", "search_spans", "get_trace", "get_span", "diff_traces", "find_sessions", "aggregate", "query"]);
+    assert_eq!(names, ["find_traces", "search_spans", "get_trace", "get_span", "diff_traces", "why_traces", "find_sessions", "aggregate", "query"]);
     for t in tools {
         assert_eq!((&t["inputSchema"]["type"], &t["annotations"]["readOnlyHint"]), (&json!("object"), &json!(true)), "{}", t["name"]);
         let d = t["description"].as_str().unwrap();

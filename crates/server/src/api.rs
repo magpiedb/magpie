@@ -13,7 +13,7 @@ use axum::{Json, Router};
 use magpiedb::{
     AggregateQuery, DeleteReport, DeleteTraces, DiffQuery, Error, ExportQuery, Filter, PurgeReport, Score, ScoreAggregateQuery, ScoreExportQuery, SearchQuery, SessionList, SessionQuery,
     SessionTraces,
-    SpanList, TraceList, TraceQuery, TraceSpanList, TraceSpansQuery, DEFAULT_LIMIT,
+    SpanList, TraceList, TraceQuery, TraceSpanList, TraceSpansQuery, WhyQuery, DEFAULT_LIMIT,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,7 @@ pub(crate) fn routes() -> Router<Server> {
         .route("/v1/traces/find", post(find_traces))
         .route("/v1/traces/stats", post(trace_stats))
         .route("/v1/traces/diff", post(diff_traces))
+        .route("/v1/traces/why", post(why_traces))
         .route("/v1/aggregate", post(aggregate))
         .route("/v1/traces/{id}", get(get_trace))
         .route("/v1/traces/{id}/scores", get(get_scores))
@@ -136,6 +137,7 @@ const EX_COUNT: &str = r#"{"q": "refund is:error", "from": "24h"}"#;
 const EX_FIND: &str = r#"{"q": "refund is:error", "from": "24h", "limit": 20}"#;
 const EX_AGGREGATE: &str = r#"{"q": "kind:model_generation", "from": "7d", "groupBy": {"field": "model"}, "metrics": ["costNanos"]}"#;
 const EX_EXPORT: &str = r#"{"q": "user:ana", "from": "2026-12-01", "to": "2026-12-08"}"#;
+const EX_WHY: &str = r#"{"a": {"hasError": true, "from": "24h"}}"#;
 const EX_STATS: &str = r#"{"query": {"filter": {"from": "24h"}}}"#;
 const EX_SESSIONS: &str = r#"{"userId": "ana", "from": "7d", "limit": 20}"#;
 const EX_SCORES: &str = r#"{"score": {"name": "quality", "from": "7d"}, "groupBy": "all"}"#;
@@ -245,6 +247,13 @@ async fn diff_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) 
         Err(Error::InvalidQuery(m)) if m.starts_with("diff: trace ") && m.contains(" not found") => Err(ApiError(StatusCode::NOT_FOUND, crate::redact::error(&Error::InvalidQuery(m)))),
         Err(e) => Err(e.into()),
     }
+}
+
+/// "Why?" (ANU-135): what the runs of group A have and the runs of group B do not (`magpiedb::Store::why_traces`). In
+/// its own places (`why.rs`): 429 when they are taken.
+async fn why_traces(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<magpiedb::WhyAnswer> {
+    let q: WhyQuery = input::read(&body, Shape::Groups, EX_WHY, srv.caps.items)?;
+    Ok(Json(crate::why::ask(&srv, tenant(&h)?, q).await??))
 }
 
 async fn find_sessions(State(srv): State<Server>, h: HeaderMap, Text(body): Text) -> Reply<Value> {

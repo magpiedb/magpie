@@ -54,7 +54,7 @@ def trace_filters(n):
 
 OPS = ["write", "upsert", "write_scores", "delete_trace", "drop_before", "delete_traces", "search", "search_page", "count",
        "get_trace", "get_scores", "get_session_scores", "aggregate_scores", "trace_spans", "get_span", "find_traces",
-       "find_sessions", "get_session", "aggregate", "diff_traces"]
+       "find_sessions", "get_session", "aggregate", "diff_traces", "why_traces"]
 
 
 def calls(n):
@@ -63,7 +63,7 @@ def calls(n):
     for kind, f in span_filters(n):
         out += [("search", kind, '{"filter":%s}' % f), ("search_page", kind, '{"filter":%s}' % f), ("count", kind, f), ("aggregate", kind, '{"filter":%s}' % f)]
     for kind, f in trace_filters(n):
-        out += [("find_traces", kind, '{"filter":%s}' % f), ("delete_traces", kind, '{"filter":%s}' % f),
+        out += [("find_traces", kind, '{"filter":%s}' % f), ("why_traces", kind, '{"a":{"filter":%s}}' % f), ("delete_traces", kind, '{"filter":%s}' % f),
                 ("aggregate_scores", kind, '{"score":{"name":"q"},"traces":%s}' % f)]
     for op in ["write", "upsert"]:
         out.append((op, "attributes", '[{"traceId":"t","spanId":"s","kind":"k","startedAt":1,"attributes":{"k":%s}}]' % lists(n)))
