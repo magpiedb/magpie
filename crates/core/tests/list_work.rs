@@ -54,9 +54,12 @@ fn segments(st: &Store) -> u64 {
     st.segments().unwrap().iter().filter(|s| s.index == "traces").count() as u64
 }
 
+/// The calls of this thread take the term files as files in memory, as they are after a write or a while after a start.
+/// (`testing::TERM_FILES`: on a machine with little memory the system could say no, and the counts would move.)
 /// `commits` commits, one segment of the traces index each (under 8: no merge starts). Commit `i` has the traces
 /// that `of(i)` names, and 40 traces of other users.
 fn store(tag: &str, commits: usize, of: impl Fn(usize) -> Vec<Span>) -> (Dir, Store) {
+    testing::TERM_FILES.set(Some(|_| true));
     let dir = Dir::new(tag);
     let st = Store::open(&dir.0, opts()).unwrap();
     for i in 0..commits {
@@ -143,7 +146,44 @@ fn sized() -> (Dir, Store) {
     store("sized", 3, of)
 }
 
-/// The three bounds of a short list, each at the bound and one over it (`testing::ShortList`, D-Q5-3). Over a bound
+/// A segment whose term file is not in memory (a cold disk) is read as before ANU-132: the strings from the columns, and
+/// the other segments on the search threads, so that nothing waits for one segment after another. What stays: each column
+/// is opened once.
+#[test]
+fn a_list_reads_no_terms_that_are_not_in_memory() {
+    testing::SPREAD_DOCS.set(0);
+    let (_dir, st) = store("cold", 3, |i| (0..20 + i).map(|k| trace(&format!("t-{i}-{k:02}"), "u", (i * 10_000 + k) as i64)).collect());
+    let q = of_user("u", 50);
+    let (warm, w) = work(|| st.find_traces(&q));
+    assert_eq!(w[TERM_STRINGS], 51 + 3 * 50);
+    testing::TERM_FILES.set(Some(|_| false));
+    let (cold, w) = work(|| st.find_traces(&q));
+    assert_eq!((cold.count, &cold.traces, &cold.next_cursor), (warm.count, &warm.traces, &warm.next_cursor));
+    assert_eq!((w[COLUMN_STRINGS], w[TERM_STRINGS]), (50 + 51 + 3 * 50, 0), "{w:?}");
+    assert_eq!((w[POOLED], w[SIZED]), (2, 0), "the newest segment, then the two others: {w:?}");
+    assert_eq!(w[OPENED], (2 + 16) * 3, "{w:?}");
+    let (next, w) = work(|| st.find_trace_ids(&TraceQuery { cursor: cold.next_cursor.clone(), ..q.clone() }));
+    assert_eq!((next.trace_ids.len(), w[TERM_STRINGS], w[SIZED]), (13, 0, 0), "{w:?}");
+    // The file of the newest segment only: the terms there (22 rows), the columns in the two others (28 rows and the one
+    // that tells of a next page).
+    static NEWEST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let newest = st.segments().unwrap().iter().filter(|s| s.index == "traces").map(|s| s.docs).max().unwrap();
+    NEWEST.store(newest, std::sync::atomic::Ordering::Relaxed);
+    testing::TERM_FILES.set(Some(|seg| seg.max_doc() == NEWEST.load(std::sync::atomic::Ordering::Relaxed)));
+    let (some, w) = work(|| st.find_traces(&q));
+    assert_eq!((some.count, &some.traces, &some.next_cursor), (warm.count, &warm.traces, &warm.next_cursor));
+    assert_eq!((w[TERM_STRINGS], w[COLUMN_STRINGS]), (4 * 22, 50 + 29 + 3 * 28), "{w:?}");
+    assert_eq!((w[POOLED], w[SIZED]), (2, 0), "not a short list: {w:?}");
+    // The system is asked: these files were written a moment ago.
+    testing::TERM_FILES.set(None);
+    if cfg!(unix) {
+        let (asked, w) = work(|| st.find_traces(&q));
+        assert_eq!(asked.traces, warm.traces);
+        assert_eq!((w[TERM_STRINGS], w[POOLED]), (51 + 3 * 50, 0), "{w:?}");
+    }
+}
+
+/// The three bounds of a short list, each at the bound and one over it (`testing::ShortList`, D553). Over a bound
 /// the list goes to the search threads as before, with the same answer.
 #[test]
 fn a_list_over_a_bound_is_not_short() {
@@ -213,7 +253,7 @@ fn deletes_and_scores_do_not_move_an_id() {
 }
 
 /// A list of spans opens each column once too. Its ids stay reads of the column: the terms of the span index lie in
-/// more pages of a file that may not be in memory (F-Q5-1). The sessions come from the traces index: terms.
+/// more pages of a file that may not be in memory (F142). The sessions come from the traces index: terms.
 #[test]
 fn a_list_of_spans_reads_its_ids_from_the_column() {
     testing::SPREAD_DOCS.set(0);
@@ -221,9 +261,9 @@ fn a_list_of_spans_reads_its_ids_from_the_column() {
     let q = SearchQuery { filter: Filter { user_id: Some("u".into()), ..Default::default() }, limit: 30, ..Default::default() };
     let (page, w) = work(|| st.search_query(&q));
     assert_eq!((page.spans.len(), &*page.spans[0].trace_id), (30, "t-2-19"));
-    // One term with few documents: a short list. The time and the two ids of each segment: the newest is not enough,
-    // and the next round reads the two others.
-    assert_eq!(w, [3 + 2 * 3, 2 * 31, 0, 0, 3], "{w:?}");
+    // The time and the two ids of each segment: the newest is not enough, and the next round gives the two others to the
+    // search threads, as before. It has no count, so its term is not looked up in segments that it may not need.
+    assert_eq!(w, [3 + 2 * 3, 2 * 31, 0, 2, 0], "{w:?}");
     let (sessions, w) = work(|| st.find_sessions(&SessionQuery { limit: 2, ..Default::default() }));
     assert_eq!(sessions.sessions.len(), 2);
     assert_eq!(w[COLUMN_STRINGS], 0, "{w:?}");

@@ -1133,6 +1133,69 @@ fn cold_queries_count_requests(env: &Env) -> Res<Value> {
     Ok(json!({"open": out["open"], "storeBytes": m.bytes(), "queries": rows.len(), "requestsOfAllFirstRuns": rows.iter().map(|q| q["first"]["requests"].as_u64().unwrap_or(0)).sum::<u64>(), "fetchedBytesAtTheEnd": s["fetchedBytes"]}))
 }
 
+/// What the list of one user cost a new reader before ANU-132: this test on the engine of commit 32da972b (D552, D553).
+/// [block size, then the requests and the bytes of the first list, then of the same list again].
+const LIST_OF_A_USER_BEFORE: [[u64; 5]; 3] = [[16 << 10, 42, 2_293_760, 0, 0], [64 << 10, 27, 3_407_872, 0, 0], [256 << 10, 16, 4_194_304, 0, 0]];
+
+/// The traces of one user (the first page of 50), on a new reader with an empty cache: no more requests and no more
+/// bytes than `LIST_OF_A_USER_BEFORE`, at every size of a block. 78,000 traces of 500 users in 6
+/// segments: each has 26,000 documents (a trace and a session each), more than half of the least cap of a merge
+/// (merge.rs `MIN_SHARE_DOCS`), so none is merged and the numbers are the same in every run.
+fn the_list_of_one_user_costs_a_reader_no_more_than_before(env: &Env) -> Res<Value> {
+    let dir = env.dir("list-of-a-user");
+    let b = env.bucket("list-of-a-user")?;
+    let p = prepare(&b, &dir, quick()).map_err(s)?;
+    let st = magpiedb::Store::open(&dir, store_opts()).map_err(s)?;
+    let up = p.attach(&st).map_err(s)?;
+    let mut rng = Rng(11);
+    for c in 0..6 {
+        let spans = (0..13_000).map(|i| {
+            let mut sp = magpiedb::Span::new(format!("{:016x}{:016x}", rng.next(), rng.next()), format!("{:016x}", rng.next()), "agent_run", 1_764_000_000_000 + c * 13_000 + i);
+            sp.user_id = Some(format!("user-{}", rng.next() % 500));
+            sp.session_id = Some(format!("session-{:016x}", rng.next()));
+            sp.name = format!("agent {}", rng.next() % 40);
+            sp
+        });
+        st.write(spans.collect::<Vec<_>>()).map_err(s)?;
+        st.commit().map_err(s)?;
+    }
+    let q = magpiedb::TraceQuery { filter: magpiedb::TraceFilter { user_id: Some("user-7".into()), ..Default::default() }, ..Default::default() };
+    let want = st.find_traces(&q).map_err(s)?;
+    let segments = st.segments().map_err(s)?.iter().filter(|s| s.index == "traces").count();
+    ensure!(want.traces.len() == 50 && want.next_cursor.is_some() && segments == 6, "{} traces of the user on the page, {segments} segments", want.traces.len());
+    st.close().map_err(s)?;
+    up.finish().map_err(s)?;
+    let (mut rows, mut more) = (vec![], vec![]);
+    for [block, before @ ..] in LIST_OF_A_USER_BEFORE {
+        for ids_only in [false, true] {
+            let opts = magpie_s3::ReaderOptions { block_bytes: block, ..Default::default() };
+            let r = magpie_s3::Reader::open(&b, &env.dir(&format!("list-of-a-user-{block}-{ids_only}")), opts).map_err(s)?;
+            let st = r.store().map_err(s)?;
+            let open = r.counters();
+            let mut now = [0; 4];
+            let mut had = open;
+            for call in 0..2 {
+                if ids_only {
+                    let got = st.find_trace_ids(&q).map_err(s)?;
+                    ensure!(got.count == want.count && got.next_cursor == want.next_cursor && got.trace_ids.iter().eq(want.traces.iter().map(|t| &t.trace_id)), "block {block}: the ids of the reader are not those of the writer");
+                } else {
+                    ensure!(st.find_traces(&q).map_err(s)? == want, "block {block}: the list of the reader is not that of the writer");
+                }
+                let c = r.counters();
+                (now[2 * call], now[2 * call + 1]) = (c.0 - had.0, c.1 - had.1);
+                had = c;
+            }
+            if now.iter().zip(&before).any(|(n, b)| n > b) {
+                more.push(format!("block {block}, ids only {ids_only}: {now:?}, before {before:?}"));
+            }
+            rows.push(json!({"block": block, "idsOnly": ids_only, "open": [open.0, open.1], "first": now[..2], "again": now[2..], "before": before}));
+            st.close().map_err(s)?;
+        }
+    }
+    ensure!(more.is_empty(), "the list of one user costs more than before ANU-132 (requests, bytes; first, again):\n{}", more.join("\n"));
+    Ok(json!(rows))
+}
+
 /// The rules for a folder that has a store already (README "S3": "The folder and the bucket").
 fn a_folder_and_its_bucket(env: &Env) -> Res<Value> {
     let p = "folder";
@@ -3036,6 +3099,7 @@ const TESTS: &[(&str, Test, Needs)] = &[
     ("gc_and_a_slow_reader", gc_and_a_slow_reader, Needs::Bucket),
     ("cache_stays_under_its_limit", cache_stays_under_its_limit, Needs::Bucket),
     ("cold_queries_count_requests", cold_queries_count_requests, Needs::Bucket),
+    ("the_list_of_one_user_costs_a_reader_no_more_than_before", the_list_of_one_user_costs_a_reader_no_more_than_before, Needs::Bucket),
     ("crash_loop", crash_loop, Needs::Bucket),
     ("a_prefix_with_special_characters", a_prefix_with_special_characters, Needs::Bucket),
     ("a_reader_that_refreshes_too_slowly_does_not_start", a_reader_that_refreshes_too_slowly_does_not_start, Needs::Bucket),

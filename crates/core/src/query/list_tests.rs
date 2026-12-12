@@ -97,9 +97,11 @@ fn trace_query(r: &mut Rng) -> TraceQuery {
 }
 
 /// The bounds for the next lists of this thread, so that the same small store takes every way: a short list, a list
-/// on one thread, a list on the search threads.
+/// on one thread, a list on the search threads; with the term files of all, none or some segments in memory, and as the system says.
 fn bounds(r: &mut Rng) {
     testing::SPREAD_DOCS.set(r.pick(&[0, 0, SPREAD_DOCS]));
+    let ways: [Option<fn(&SegmentReader) -> bool>; 5] = [Some(|_| true), Some(|_| true), Some(|_| false), Some(|seg| seg.max_doc() % 2 == 0), None];
+    testing::TERM_FILES.set(r.pick(&ways));
     testing::SHORT_LIST.set(ShortList { docs: r.pick(&[0, 1, 5, 20, 4_096]), segments: r.pick(&[0, 1, 3, 8, 8]), index: r.pick(&[0, 50, 1_000_000, 1_000_000]) });
 }
 
@@ -193,7 +195,7 @@ fn change(st: &Store, r: &mut Rng, long: bool) -> Result<()> {
 }
 
 /// An id of more than 65,530 bytes has no term, so the writer does not find its older spans when it comes again, and
-/// a later commit can fail: "saved sums ... would go below zero". That is older than ANU-132 (F-Q5-1, "found on the
+/// a later commit can fail: "saved sums ... would go below zero". That is older than ANU-132 (F142, "found on the
 /// way") and not a rule of the lists: such a store ends its run there. Any other error fails the test.
 fn goes_on(changed: Result<()>, long: bool, ctx: &str) -> bool {
     match changed {
@@ -214,7 +216,7 @@ fn check_dictionaries(st: &Store, ctx: &str) -> [u64; 2] {
         for seg in s.segment_readers() {
             for name in names {
                 let Some(col) = seg.fast_fields().str(name).unwrap() else { continue };
-                let strings = Strings::new(seg, name, col.clone()).unwrap();
+                let strings = Strings::new(seg, name, col.clone(), true).unwrap();
                 let inv = seg.inverted_index(seg.schema().get_field(name).unwrap()).unwrap();
                 let longest = (0..col.num_terms() as u64).map(|o| { let mut s = String::new(); assert!(col.ord_to_str(o, &mut s).unwrap()); s.len() }).max();
                 assert_eq!(strings.terms.is_some(), longest.unwrap_or(0) <= 65_530, "{ctx}: {name}: {} terms, {} strings", inv.terms().num_terms(), col.num_terms());
@@ -411,6 +413,7 @@ fn a_very_long_id_is_read_from_the_column() {
     st.commit().unwrap();
     assert_eq!(check_dictionaries(&st, "long")[1], 2 /* the trace ids of one segment of each index */);
     let q = TraceQuery { filter: TraceFilter { user_id: Some("u".into()), ..Default::default() }, ..Default::default() };
+    testing::TERM_FILES.set(Some(|_| true));
     testing::LIST_WORK.set([0; 5]);
     let l = st.find_trace_ids(&q).unwrap();
     assert_eq!(l.trace_ids, ["e".repeat(65_530), "d".into(), "c".into(), "b".repeat(65_531), "a".into()]);
@@ -433,6 +436,7 @@ fn a_term_of_a_field_with_no_terms_is_no_short_list() {
     }
     let ts = st.both().1;
     let at = st.find_traces(&TraceQuery { limit: 1, ..Default::default() }).unwrap().traces[0].started_at;
+    testing::TERM_FILES.set(Some(|_| true));
     let q = TermQuery::new(Term::from_field_i64(st.fields.tr_started_at, at), IndexRecordOption::Basic);
     let (n, rows, _) = st.count_and_page(&ts, &q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, Sort::Newest, 50, None).unwrap();
     let (old_n, old_rows, _) = st.old_count_and_page(&ts, &q, f::TR_STARTED_AT, f::TRACE_ID, LIST_TRACES, Sort::Newest, 50, None).unwrap();
@@ -462,4 +466,333 @@ fn the_dictionaries_of_the_release_fixtures_agree() {
         st.close().unwrap();
     }
     assert!(strings > 40, "{strings}");
+}
+
+/// A folder as a reader on a bucket is (crates/s3/src/reader.rs `S3File`): a read takes its blocks from a cache that
+/// starts empty and fetches each run of missing blocks with one request.
+#[derive(Clone, Debug)]
+struct Fetched {
+    inner: tantivy::directory::MmapDirectory,
+    /// Of the spans or of the traces: both have files of one name (`meta.json`).
+    traces: bool,
+    block: usize,
+    seen: Arc<Seen>,
+}
+
+#[derive(Debug, Default)]
+struct Seen {
+    have: std::sync::Mutex<HashSet<(bool, std::path::PathBuf, usize)>>,
+    requests: AtomicU64,
+    bytes: AtomicU64,
+}
+
+#[derive(Debug)]
+struct FetchedFile {
+    dir: Fetched,
+    path: std::path::PathBuf,
+    inner: Arc<dyn tantivy::directory::FileHandle>,
+}
+
+impl tantivy::HasLen for FetchedFile {
+    fn len(&self) -> usize {
+        self.inner.len()
+    }
+}
+
+impl tantivy::directory::FileHandle for FetchedFile {
+    fn read_bytes(&self, r: std::ops::Range<usize>) -> std::io::Result<tantivy::directory::OwnedBytes> {
+        if !r.is_empty() {
+            let (b, seen) = (self.dir.block, &self.dir.seen);
+            let mut have = seen.have.lock().unwrap();
+            let mut in_a_run = false;
+            for i in r.start / b..=(r.end - 1) / b {
+                let missing = have.insert((self.dir.traces, self.path.clone(), i));
+                if missing {
+                    seen.requests.fetch_add(u64::from(!in_a_run), Relaxed);
+                    seen.bytes.fetch_add((self.inner.len().min((i + 1) * b) - i * b) as u64, Relaxed);
+                }
+                in_a_run = missing;
+            }
+        }
+        Ok(tantivy::directory::OwnedBytes::new(self.inner.read_bytes(r)?.to_vec()))
+    }
+}
+
+impl tantivy::Directory for Fetched {
+    fn get_file_handle(&self, p: &std::path::Path) -> std::result::Result<Arc<dyn tantivy::directory::FileHandle>, tantivy::directory::error::OpenReadError> {
+        Ok(Arc::new(FetchedFile { dir: self.clone(), path: p.to_path_buf(), inner: self.inner.get_file_handle(p)? }))
+    }
+    fn acquire_lock(&self, l: &tantivy::directory::Lock) -> std::result::Result<tantivy::directory::DirectoryLock, tantivy::directory::error::LockError> {
+        self.inner.acquire_lock(l)
+    }
+    fn delete(&self, p: &std::path::Path) -> std::result::Result<(), tantivy::directory::error::DeleteError> {
+        self.inner.delete(p)
+    }
+    fn exists(&self, p: &std::path::Path) -> std::result::Result<bool, tantivy::directory::error::OpenReadError> {
+        self.inner.exists(p)
+    }
+    fn open_write(&self, p: &std::path::Path) -> std::result::Result<tantivy::directory::WritePtr, tantivy::directory::error::OpenWriteError> {
+        self.inner.open_write(p)
+    }
+    fn atomic_read(&self, p: &std::path::Path) -> std::result::Result<Vec<u8>, tantivy::directory::error::OpenReadError> {
+        self.inner.atomic_read(p)
+    }
+    fn atomic_write(&self, p: &std::path::Path, b: &[u8]) -> std::io::Result<()> {
+        self.inner.atomic_write(p, b)
+    }
+    fn sync_directory(&self) -> std::io::Result<()> {
+        self.inner.sync_directory()
+    }
+    fn watch(&self, c: tantivy::directory::WatchCallback) -> tantivy::Result<tantivy::directory::WatchHandle> {
+        self.inner.watch(c)
+    }
+}
+
+/// What a list reads after a cold open: the requests and the bytes of the first call, then of the same call again.
+fn fetches<T: PartialEq + std::fmt::Debug>(root: &std::path::Path, block: usize, spread: u64, list: &dyn Fn(&Store) -> T) -> (T, [u64; 4]) {
+    let seen = Arc::new(Seen::default());
+    let folder = |traces: bool| Fetched { inner: tantivy::directory::MmapDirectory::open(if traces { root.join("traces") } else { root.into() }).unwrap(), traces, block, seen: seen.clone() };
+    let st = Store::open_on(folder(false), folder(true)).unwrap();
+    testing::SPREAD_DOCS.set(spread);
+    let now = || [seen.requests.load(Relaxed), seen.bytes.load(Relaxed)];
+    let open = now();
+    let answer = list(&st);
+    let first = now();
+    assert!(list(&st) == answer);
+    let second = now();
+    testing::SPREAD_DOCS.set(SPREAD_DOCS);
+    st.close().unwrap();
+    (answer, [first[0] - open[0], first[1] - open[1], second[0] - first[0], second[1] - first[1]])
+}
+
+/// Six segments of 6,000 traces, 300 users. The first list of one of them, and the newest trace.
+fn six_segments(dir: &Dir) -> (TraceQuery, TraceRef) {
+    let st = Store::open(&dir.0, Options { commit_interval: None, durability: Durability::None, ..Default::default() }).unwrap();
+    let mut r = Rng(5);
+    let mut at = 0;
+    for _ in 0..6 {
+        let spans = (0..6_000).map(|_| {
+            at += 1;
+            let mut s = Span::new(format!("{:016x}{:016x}", r.next(), r.next()), format!("{:016x}", r.next()), "agent_run", at);
+            s.user_id = Some(format!("user-{}", r.below(300)));
+            s.session_id = Some(format!("session-{:016x}", r.next()));
+            s.name = format!("agent {}", r.below(40));
+            s
+        });
+        st.write(spans.collect::<Vec<_>>()).unwrap();
+        st.commit().unwrap();
+    }
+    let newest = st.find_traces(&TraceQuery { limit: 1, ..Default::default() }).unwrap().traces.remove(0);
+    st.close().unwrap();
+    (TraceQuery { filter: TraceFilter { user_id: Some("user-7".into()), ..Default::default() }, ..Default::default() }, newest)
+}
+
+/// A store whose folders fetch what they read (a bucket, the standby of a cluster): no list asks for more than before
+/// ANU-132, cold or warm, whatever the size of a block. The open of a term dictionary reads all of it: nothing on a
+/// memory map, every byte of it from a bucket.
+#[test]
+fn a_store_that_fetches_its_files_fetches_no_more_than_before() {
+    let dir = Dir::new("fetched");
+    let (of_user, newest) = six_segments(&dir);
+    let next = fetches(&dir.0, 16 << 10, 0, &|st| st.find_traces(&of_user).unwrap().next_cursor).0;
+    assert!(next.is_some());
+    let queries = [
+        ("the traces of one user", of_user.clone()),
+        ("the next page", TraceQuery { cursor: next, ..of_user.clone() }),
+        ("oldest first", TraceQuery { sort: Sort::Oldest, ..of_user.clone() }),
+        ("with previews", TraceQuery { preview_chars: Some(200), ..of_user.clone() }),
+        ("of everybody", TraceQuery::default()),
+        ("of one session", TraceQuery { filter: TraceFilter { session_id: newest.session_id, ..Default::default() }, ..Default::default() }),
+    ];
+    let mut more = vec![];
+    for block in [16 << 10, 64 << 10, 256 << 10] {
+        for spread in [0, u64::MAX] {
+            let mut check = |what: &str, new: [u64; 4], old: [u64; 4]| {
+                println!("block {block}, spread at {spread}, {what}: requests and bytes first, then again: {old:?} before, {new:?} now");
+                if new.iter().zip(&old).any(|(n, o)| n > o) {
+                    more.push(format!("block {block}, spread at {spread}, {what}: {old:?} before, {new:?} now"));
+                }
+            };
+            for (what, q) in &queries {
+                let (old, before) = fetches(&dir.0, block, spread, &|st| said(st.old_find_traces(q)));
+                let (new, now) = fetches(&dir.0, block, spread, &|st| said(st.find_traces(q)));
+                assert!(new == old, "{what}\n new {new:?}\n old {old:?}");
+                check(what, now, before);
+                let (ids, now) = fetches(&dir.0, block, spread, &|st| st.find_trace_ids(q).unwrap().trace_ids);
+                assert!(ids == old.unwrap().2.into_iter().map(|t| t.trace_id).collect::<Vec<_>>());
+                check(&format!("{what}, the ids"), now, before);
+            }
+            let q = SearchQuery { filter: Filter { user_id: Some("user-7".into()), ..Default::default() }, ..Default::default() };
+            let (old, before) = fetches(&dir.0, block, spread, &|st| st.old_search_query(&q).unwrap());
+            let (new, now) = fetches(&dir.0, block, spread, &|st| st.search_query(&q).unwrap());
+            assert!(new == old);
+            check("the spans of one user", now, before);
+        }
+    }
+    assert!(more.is_empty(), "{} lists fetch more than before:\n{}", more.len(), more.join("\n"));
+}
+
+/// A cold disk, as after a start of the machine: every page of the files of the store leaves the page cache of the system.
+#[cfg(target_os = "linux")]
+fn forget(dir: &std::path::Path) {
+    use std::os::fd::AsRawFd;
+    for e in std::fs::read_dir(dir).unwrap().map(std::result::Result::unwrap) {
+        if e.path().is_dir() {
+            forget(&e.path());
+        } else {
+            let f = std::fs::File::open(e.path()).unwrap();
+            f.sync_all().unwrap();
+            // SAFETY: the descriptor belongs to `f`.
+            assert_eq!(unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) }, 0);
+        }
+    }
+}
+
+/// The page faults that waited for the disk so far. `who`: RUSAGE_SELF, RUSAGE_THREAD.
+#[cfg(target_os = "linux")]
+fn waits(who: libc::c_int) -> u64 {
+    // SAFETY: `getrusage` fills the struct that it is given.
+    unsafe {
+        let mut u = std::mem::zeroed::<libc::rusage>();
+        assert_eq!(libc::getrusage(who, &mut u), 0);
+        u.ru_majflt as u64
+    }
+}
+
+/// The first list after a start of the machine waits for the disk no more often than before ANU-132, and a later one
+/// reads the terms: the system was asked to load their files.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_cold_disk_costs_no_more_than_before() {
+    let dir = Dir::new("cold");
+    let (of_user, _) = six_segments(&dir);
+    // On the thread of the test, so that the waits of the other tests do not count.
+    let cold = |list: &dyn Fn(&Store) -> Vec<String>| {
+        (0..5)
+            .map(|_| {
+                forget(&dir.0);
+                let st = Store::open(&dir.0, Options { read_only: true, ..Default::default() }).unwrap();
+                testing::SPREAD_DOCS.set(u64::MAX);
+                testing::LIST_WORK.set([0; 5]);
+                let from = waits(libc::RUSAGE_THREAD);
+                let ids = list(&st);
+                let waited = waits(libc::RUSAGE_THREAD) - from;
+                let terms = testing::LIST_WORK.get()[TERM_STRINGS];
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                while terms == 0 && testing::LIST_WORK.get()[TERM_STRINGS] == 0 {
+                    assert!(std::time::Instant::now() < end, "the lists never read the terms");
+                    assert!(st.find_trace_ids(&of_user).unwrap().trace_ids == ids);
+                }
+                st.close().unwrap();
+                (waited, terms, ids)
+            })
+            .collect::<Vec<_>>()
+    };
+    let ids = |l: Said| l.unwrap().2.into_iter().map(|t| t.trace_id).collect::<Vec<_>>();
+    let old = cold(&|st| ids(said(st.old_find_traces(&of_user))));
+    let before = old.iter().map(|r| r.0).max().unwrap();
+    if before == 0 {
+        println!("SKIPPED: the pages of this file system do not leave the memory");
+        return;
+    }
+    for (what, now) in [("find_traces", cold(&|st| ids(said(st.find_traces(&of_user))))), ("find_trace_ids", cold(&|st| st.find_trace_ids(&of_user).unwrap().trace_ids))] {
+        println!("{what}: [waits for the disk, strings from the terms] {:?}, {before} waits before", now.iter().map(|r| [r.0, r.1]).collect::<Vec<_>>());
+        assert!(now.iter().all(|r| r.2 == old[0].2));
+        assert!(now.iter().map(|r| r.0).min().unwrap() <= before);
+    }
+}
+
+/// What a list reads from a local disk right after a restart: every page of the files of the store leaves the page
+/// cache of the system first (`posix_fadvise`, Linux only), then the store is opened, then the list runs 41 times. Prints
+/// numbers, checks the answers only. `STORE=<folder>` and `OF_USER=<id>`: a store that is there; else two stores of
+/// 300,000 traces are made, with traces in time order (live traffic) and at random times (an import).
+/// `cargo test --release -p magpiedb --lib cold_lists -- --ignored --nocapture`
+#[test]
+#[ignore]
+#[cfg(target_os = "linux")]
+fn cold_lists_on_a_local_disk() {
+    /// [bytes read from the disk, page faults that waited for the disk] of this process so far.
+    fn io() -> [u64; 2] {
+        let text = std::fs::read_to_string("/proc/self/io").unwrap();
+        let bytes = text.lines().find_map(|l| l.strip_prefix("read_bytes: ")).unwrap().trim().parse().unwrap();
+        [bytes, waits(libc::RUSAGE_SELF)]
+    }
+    let mut made = vec![];
+    let stores: Vec<(String, std::path::PathBuf, String)> = match std::env::var("STORE") {
+        Ok(p) => vec![(p.clone(), p.into(), std::env::var("OF_USER").unwrap())],
+        Err(_) => [("300,000 traces in time order", true), ("300,000 traces at random times", false)]
+            .map(|(what, ordered)| {
+                let dir = Dir::new(if ordered { "cold-ordered" } else { "cold-random" });
+                let st = Store::open(&dir.0, Options { commit_interval: None, durability: Durability::Os, ..Default::default() }).unwrap();
+                let mut r = Rng(9);
+                for c in 0..6 {
+                    let spans = (0..50_000).map(|i| {
+                        let at = if ordered { c * 50_000 + i } else { r.below(300_000) as i64 };
+                        let mut s = Span::new(format!("{:016x}{:016x}", r.next(), r.next()), format!("{:016x}", r.next()), "agent_run", 1_700_000_000_000 + at * 1_000);
+                        s.user_id = Some(format!("user-{:05}", r.below(2_000)));
+                        s.session_id = Some(format!("{:016x}{:016x}", r.next(), r.next()));
+                        s.name = format!("agent {}", r.below(40));
+                        s
+                    });
+                    st.write(spans.collect::<Vec<_>>()).unwrap();
+                    st.commit().unwrap();
+                }
+                st.close().unwrap();
+                let path = dir.0.clone();
+                made.push(dir);
+                (what.to_string(), path, "user-00007".to_string())
+            })
+            .into(),
+    };
+    for (what, dir, user) in &stores {
+        let mut sizes: Vec<u64> = std::fs::read_dir(dir.join("traces")).unwrap().map(std::result::Result::unwrap).filter(|e| e.path().extension().is_some_and(|x| x == "term")).map(|e| e.metadata().unwrap().len()).collect();
+        sizes.sort_unstable();
+        println!("{what}: the term files of the traces index: {sizes:?} bytes");
+        let of_user = TraceQuery { filter: TraceFilter { user_id: Some(user.clone()), ..Default::default() }, ..Default::default() };
+        let ids = |l: Said| l.unwrap().2.into_iter().map(|t| t.trace_id).collect::<Vec<_>>();
+        type List<'a> = Box<dyn Fn(&Store) -> Vec<String> + 'a>;
+        let queries = [("one user", of_user.clone()), ("one user, previews of 200", TraceQuery { preview_chars: Some(200), ..of_user }), ("everybody", TraceQuery::default())];
+        for (name, q) in &queries {
+            let spans = SearchQuery { filter: Filter { user_id: q.filter.user_id.clone(), ..Default::default() }, preview_chars: q.preview_chars, ..Default::default() };
+            let span_ids = |l: crate::SpanList| l.spans.into_iter().map(|s| s.span_id).collect::<Vec<_>>();
+            let ways: [(&str, List); 5] = [
+                ("search_query before", Box::new(|st| span_ids(st.old_search_query(&spans).unwrap()))),
+                ("search_query now", Box::new(|st| span_ids(st.search_query(&spans).unwrap()))),
+                ("find_traces before", Box::new(|st| ids(said(st.old_find_traces(q))))),
+                ("find_traces now", Box::new(|st| ids(said(st.find_traces(q))))),
+                ("find_trace_ids", Box::new(|st| st.find_trace_ids(q).unwrap().trace_ids)),
+            ];
+            let mut answers = vec![];
+            for (way, list) in &ways {
+                let mut runs: Vec<[[u64; 2]; 5]> = vec![];
+                let mut terms = [0; 4];
+                for _ in 0..5 {
+                    forget(dir);
+                    let mut at = io();
+                    let mut part = || {
+                        let from = std::mem::replace(&mut at, io());
+                        [at[0] - from[0], at[1] - from[1]]
+                    };
+                    let st = Store::open(dir, Options { read_only: true, ..Default::default() }).unwrap();
+                    let open = part();
+                    let mut calls = |n: usize, times: usize| {
+                        testing::LIST_WORK.set([0; 5]);
+                        for _ in 0..times {
+                            answers.push(list(&st));
+                        }
+                        terms[n] += testing::LIST_WORK.get()[TERM_STRINGS];
+                        std::thread::sleep(std::time::Duration::from_millis(500)); // the system reads a term file
+                        part()
+                    };
+                    runs.push([open, calls(0, 1), calls(1, 1), calls(2, 38), calls(3, 1)]);
+                    st.close().unwrap();
+                }
+                let range = |part: usize, n: usize| (runs.iter().map(|r| r[part][n]).min().unwrap(), runs.iter().map(|r| r[part][n]).max().unwrap());
+                let show = |part: usize| format!("{:?} bytes, {:?} waits", range(part, 0), range(part, 1));
+                println!("{what}; {name}; {way}: open {}; list 1 {}; list 2 {}; lists 3 to 40 {}; list 41 {}; strings from the terms in these four parts {terms:?}", show(0), show(1), show(2), show(3), show(4));
+            }
+            let (spans, traces) = answers.split_at(2 * 5 * 41);
+            assert!([spans, traces].iter().all(|a| a.iter().all(|x| *x == a[0] && !x.is_empty())));
+        }
+    }
 }

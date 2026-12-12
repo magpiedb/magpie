@@ -70,6 +70,7 @@ mod space;
 mod span;
 mod steps;
 mod store;
+mod termfile;
 mod tokenizer;
 mod trace;
 #[doc(hidden)]

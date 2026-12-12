@@ -34,6 +34,7 @@ use tantivy::{DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, SegmentReader
 
 use crate::query::{default_limit, is_zero, limit_or_default, term, time_range, Pos, TraceColumns, LIST_SESSIONS, LIST_TRACES};
 use crate::span::{f, Fields, DOC_SESSION};
+use crate::termfile::After;
 use crate::trace::Summary;
 use crate::{Result, Sort, Store, TraceRef};
 
@@ -390,6 +391,7 @@ impl Store {
         self.still_live()?;
         let fs = &self.fields;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SESSIONS, q.sort)).transpose()?;
+        let _after = After(self.terms());
         let (spans, ts) = self.both(); // rows and previews at one commit
         let mut must = vec![self.of_type(DOC_SESSION)];
         must.extend(q.filter.user_id.as_deref().map(|u| term(fs.ss_user, u)));
@@ -405,6 +407,8 @@ impl Store {
     pub fn get_session(&self, session_id: &str) -> Result<Option<SessionTraces>> {
         self.still_live()?;
         let fs = &self.fields;
+        let terms = self.terms();
+        let _after = After(terms.clone());
         let (spans, ts) = self.both();
         let q = BooleanQuery::intersection(vec![self.of_type(DOC_SESSION), term(fs.ss_id, session_id)]);
         let Some(addr) = ts.search(&q, &DocSetCollector)?.into_iter().min() else { return Ok(None) };
@@ -416,7 +420,7 @@ impl Store {
             .map(|h| {
                 let c = match cols.entry(h.addr.segment_ord) {
                     std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => e.insert(TraceColumns::open(ts.segment_reader(h.addr.segment_ord))?),
+                    std::collections::hash_map::Entry::Vacant(e) => e.insert(TraceColumns::open(ts.segment_reader(h.addr.segment_ord), terms.as_ref())?),
                 };
                 c.trace_ref(h.id, h.time, h.addr.doc_id)
             })

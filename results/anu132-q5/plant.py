@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""ANU-132, the list of the traces of one user (D-Q5-1 to D-Q5-3, F-Q5-1). Plants one bug at a time, runs the tests,
-puts the file back. A bug is one or more edits: each replaces `code` with `planted` in crates/core/src/query.rs. The
-unchanged code must pass first, and again at the end.
+"""ANU-132, the list of the traces of one user (D551 to D553, F142). Plants one bug at a time, runs the tests, puts the
+file back. A bug is one or more edits: each replaces `code` with `planted` in a file of crates/core/src (`FILES`, each
+piece of code is in one of them once). The unchanged code must pass first, and again at the end. On Linux: the test of a
+cold disk is there only.
 Usage: plant.py <repo> <out.jsonl>   (ONLY=3,7 for some of the bugs)
 Nothing else may build in the checkout while it runs. About 1 minute for each bug
 on a machine with many cores. On a Mac set SDKROOT first (AGENTS.md, "Commands")."""
@@ -10,15 +11,15 @@ import json, os, re, subprocess, sys
 repo, out = sys.argv[1], sys.argv[2]
 env = dict(os.environ, MAGPIE_LIST_SEEDS="12")
 RUNS = [
-    ("equality", ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "--", "list_tests"]),
+    ("equality", ["cargo", "test", "--release", "-p", "magpiedb", "--lib", "--", "list_tests", "termfile"]),
     ("counts", ["cargo", "test", "--release", "-p", "magpiedb", "--test", "list_work"]),
 ]
-QUERY = os.path.join(repo, "crates/core/src/query.rs")
+FILES = [os.path.join(repo, "crates/core/src", f) for f in ("query.rs", "store.rs", "termfile.rs")]
 BUGS = [
     ("the term dictionary is used with no check that it holds the strings of the column (a very long id moves the ordinals)", [
         ("let same = terms.terms().num_terms() == col.num_terms();", "let same = true;")]),
     ("the strings of the user come from the term dictionary of the session", [
-        ("            user: strings(f::TR_USER)?,", "            user: ff.str(f::TR_USER)?.map(|col| Strings::new(seg, f::TR_SESSION, col)).transpose()?,")]),
+        ("            user: strings(f::TR_USER)?,", "            user: ff.str(f::TR_USER)?.map(|col| Strings::new(seg, f::TR_SESSION, col, there)).transpose()?,")]),
     ("the place of a cursor's id: the string found is always taken as the id itself (an id that was deleted)", [
         ("(from.term_ord(), from.key() == s.as_bytes())", "(from.term_ord(), true)")]),
     ("the place of a cursor's id that is after every id of the segment: the last one, not the end", [
@@ -53,9 +54,23 @@ BUGS = [
     ("`find_trace_ids` gives no cursor", [
         ("trace_ids: p.hits.into_iter().map(|h| h.id).collect(), next_cursor: p.next_cursor })", "trace_ids: p.hits.into_iter().map(|h| h.id).collect(), next_cursor: None })")]),
     ("a list of spans takes its ids from the terms (more pages of the file)", [
-        ("        if self.time_field == f::STARTED_AT {\n            return Ok(Strings {", "        if false && self.time_field == f::STARTED_AT {\n            return Ok(Strings {")]),
+        ("f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after, None);", "f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after, self.terms());")]),
     ("the time column is opened again by the collector", [
         ("            time: self.time(seg_ord, seg)?.clone(),", "            time: { self.work.add(OPENED, 1); seg.fast_fields().i64(self.time_field)? },")]),
+    ("a store on folders of the caller (a bucket) reads its terms too", [
+        ("term_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[1])),", "term_files: Some(crate::termfile::TermFiles::new(&follow.indexes[1])),")]),
+    ("the terms are read whatever the system says (a cold disk)", [
+        ("        let there = in_memory(&file);", "        let there = true;")]),
+    ("a row takes its strings from the terms with no question", [
+        ("let there = terms.is_some_and(|t| t.there(seg));", "let there = terms.is_some();")]),
+    ("a short list does not ask if the term files are in memory", [
+        ("if (0..).zip(segs).filter(|(ord, seg)| !c.there(*ord, seg)).count() > 0 {", "if c.terms.is_none() {")]),
+    ("one segment with its term file in memory is enough for a short list", [
+        ("if (0..).zip(segs).filter(|(ord, seg)| !c.there(*ord, seg)).count() > 0 {", "if (0..).zip(segs).filter(|(ord, seg)| !c.there(*ord, seg)).count() == segs.len() {")]),
+    ("the system is never asked to read a term file", [
+        ("            t.files.load();", "            let _ = &t.files;")]),
+    ("one page of a file in memory stands for all of it", [
+        ("const LOOKS: usize = 16;", "const LOOKS: usize = 1;")]),
 ]
 
 
@@ -75,27 +90,32 @@ def run():
 
 
 only = [int(x) for x in os.environ.get("ONLY", "").split(",") if x]
-src = open(QUERY).read()
+src = {f: open(f).read() for f in FILES}
 for n, (bug, edits) in enumerate(BUGS, 1):
     for code, _ in edits:
-        assert src.count(code) == 1, f"bug {n}: the code is there {src.count(code)} times:\n{code}"
+        found = {os.path.basename(f): s.count(code) for f, s in src.items() if code in s}
+        assert sum(found.values()) == 1, f"bug {n}: the code is there {found}:\n{code}"
 if "--check" in sys.argv:
     sys.exit(print(f"{len(BUGS)} bugs, every place found once"))
 base, err = run()
 assert base is not None and not any(base.values()), f"the unchanged code does not pass: {base} {err}"
-rows = [{"what": "Bugs planted one at a time in crates/core/src/query.rs (ANU-132, D-Q5-1 to D-Q5-3, F-Q5-1), by results/anu132-q5/plant.py: it replaces `code` with `planted`, runs the tests and puts the file back. Runs: "
+rows = [{"what": "Bugs planted one at a time in query.rs, store.rs and termfile.rs of crates/core/src (ANU-132, D551 to D553, F142), by results/anu132-q5/plant.py: it replaces `code` with `planted`, runs the tests and puts the files back. Runs: "
          + "; ".join(f"`{n}` ({' '.join(c)})" for n, c in RUNS) + ", with MAGPIE_LIST_SEEDS=12. The unchanged code passed them before the first bug and after the last."}]
 for n, (bug, edits) in enumerate(BUGS, 1):
     if only and n not in only:
         continue
-    planted = src
-    for code, new in edits:
-        planted = planted.replace(code, new)
     try:
-        open(QUERY, "w").write(planted)
+        for f, s in src.items():
+            planted = s
+            for code, new in edits:
+                planted = planted.replace(code, new)
+            if planted != s:
+                open(f, "w").write(planted)
         res, err = run()
     finally:
-        open(QUERY, "w").write(src)
+        for f, s in src.items():
+            if open(f).read() != s:
+                open(f, "w").write(s)
     assert res is not None, f"bug {n} does not compile:\n{err}"
     caught_by = {name: failed for name, failed in res.items() if failed}
     rows.append({"n": n, "bug": bug, "edits": [{"code": c, "planted": p} for c, p in edits], "caught": bool(caught_by), "caught_by": caught_by,

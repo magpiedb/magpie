@@ -20,6 +20,7 @@ use tantivy::{BitSet, DocAddress, DocId, DocSet, Searcher, SegmentOrdinal, Segme
 use crate::rollup::HOUR_MS;
 use crate::span::{f, Fields, DOC_ROLLUP, DOC_SCORE, DOC_TRACE};
 use crate::store::{column_text, testing};
+use crate::termfile::{After, Terms};
 use crate::export::{least_copy, order_copies, stored_fact};
 use crate::owners::{Counts, Texts, CALL_CACHE};
 use crate::trace::{fact, fact_cmp, kept_texts, preview, Tie, KEPT_PREVIEW_CHARS};
@@ -843,7 +844,7 @@ impl Store {
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SPANS, q.sort)).transpose()?;
         let s = self.searcher();
         let query = self.build(&q.filter)?;
-        let c = TopByTime::new(&s, f::STARTED_AT, f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after);
+        let c = TopByTime::new(&s, f::STARTED_AT, f::SPAN_ID, Some(f::TRACE_ID), q.sort, q.limit, after, None);
         let hits = c.finish(&s, &self.fields, &self.owner_counts, self.top_by_time(&s, &*query, &c, false)?.1)?;
         let (hits, next_cursor) = c.page(hits, LIST_SPANS, q.limit);
         c.work.tell();
@@ -988,6 +989,8 @@ impl Store {
     /// one term visits every match.
     pub fn find_traces(&self, tq: &TraceQuery) -> Result<TraceList> {
         let (_scope, _) = crate::fast::ask_scope(&self.scan.reader); // see `trace_page`
+        let terms = self.terms();
+        let _after = After(terms.clone());
         let Some(p) = self.trace_page(tq)? else { return Ok(TraceList { count: 0, traces: vec![], next_cursor: None }) };
         let mut cols: HashMap<SegmentOrdinal, TraceColumns> = HashMap::new(); // opened once per segment
         let addrs: Vec<DocAddress> = p.hits.iter().map(|h| h.addr).collect();
@@ -997,7 +1000,7 @@ impl Store {
             .map(|h| {
                 let c = match cols.entry(h.addr.segment_ord) {
                     std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => e.insert(TraceColumns::open(p.s.segment_reader(h.addr.segment_ord))?),
+                    std::collections::hash_map::Entry::Vacant(e) => e.insert(TraceColumns::open(p.s.segment_reader(h.addr.segment_ord), terms.as_ref())?),
                 };
                 c.trace_ref(h.id, h.time, h.addr.doc_id)
             })
@@ -1041,6 +1044,7 @@ impl Store {
     /// ```
     pub fn find_trace_ids(&self, tq: &TraceQuery) -> Result<TraceIdList> {
         let (_scope, _) = crate::fast::ask_scope(&self.scan.reader); // see `trace_page`
+        let _after = After(self.terms());
         let Some(p) = self.trace_page(tq)? else { return Ok(TraceIdList { count: 0, trace_ids: vec![], next_cursor: None }) };
         Ok(TraceIdList { count: p.count, trace_ids: p.hits.into_iter().map(|h| h.id).collect(), next_cursor: p.next_cursor })
     }
@@ -1813,7 +1817,7 @@ fn summary_fact(fl: &Filter) -> Option<Planned> {
     })
 }
 
-/// The strings of a text column of one segment, by their ordinals (ANU-132, D-Q5-2).
+/// The strings of a text column of one segment, by their ordinals (ANU-132, D552).
 ///
 /// A column has a dictionary of its own: blocks of 4,000 bytes, compressed. To read one string, its block is unpacked and
 /// walked from its start. A field that also has terms has the same strings in the term dictionary of the index (an
@@ -1829,6 +1833,9 @@ fn summary_fact(fl: &Filter) -> Option<Planned> {
 ///   both.
 ///
 /// With other numbers (a very long id in the segment) the column answers, as it always did.
+///
+/// Only while the term file of the segment is in memory (termfile.rs): from a disk a path of the FST costs more than the
+/// block, and from a bucket the open alone reads the whole FST.
 pub(crate) struct Strings {
     col: StrColumn,
     /// The index of the same field, when its dictionary has the strings of the column.
@@ -1836,8 +1843,11 @@ pub(crate) struct Strings {
 }
 
 impl Strings {
-    /// `name`: a field with a column AND terms (`raw`).
-    fn new(seg: &SegmentReader, name: &str, col: StrColumn) -> tantivy::Result<Strings> {
+    /// `name`: a field with a column AND terms (`raw`). `there`: `Terms::there` of the segment.
+    fn new(seg: &SegmentReader, name: &str, col: StrColumn, there: bool) -> tantivy::Result<Strings> {
+        if !there {
+            return Ok(Strings { col, terms: None });
+        }
         let terms = seg.inverted_index(seg.schema().get_field(name)?)?;
         let same = terms.terms().num_terms() == col.num_terms();
         Ok(Strings { col, terms: same.then_some(terms) })
@@ -1894,9 +1904,11 @@ pub(crate) struct TraceColumns {
 }
 
 impl TraceColumns {
-    pub(crate) fn open(seg: &SegmentReader) -> Result<TraceColumns> {
+    /// `terms`: `Store::terms`.
+    pub(crate) fn open(seg: &SegmentReader, terms: Option<&Terms>) -> Result<TraceColumns> {
         let ff = seg.fast_fields();
-        let strings = |name: &str| ff.str(name)?.map(|col| Strings::new(seg, name, col)).transpose();
+        let there = terms.is_some_and(|t| t.there(seg));
+        let strings = |name: &str| ff.str(name)?.map(|col| Strings::new(seg, name, col, there)).transpose();
         testing::list_work(OPENED, 16);
         Ok(TraceColumns {
             root_span_id: ff.str(f::TR_ROOT_SPAN_ID)?,
@@ -2211,11 +2223,11 @@ fn spread(s: &Searcher) -> bool {
     s.segment_readers().len() >= 2 && s.num_docs() >= testing::SPREAD_DOCS.get()
 }
 
-/// What a short list is (`Store::short`, D-Q5-3). Every bound is there for one thread that does all of the work.
+/// What a short list is (`Store::short`, D553). Every bound is there for one thread that does all of the work.
 #[derive(Clone, Copy, Debug)]
 pub struct ShortList {
     /// The most documents of the term, deleted ones too. One thread reads the times of so many with much less CPU
-    /// time than it takes to wake the search threads, also of four times as many (F-Q5-1: counted on one machine).
+    /// time than it takes to wake the search threads, also of four times as many (F142: counted on one machine).
     pub docs: u32,
     /// The most segments: as many as the search threads (up to 8). With more, the search threads read several at
     /// once, which is what a store that is not in memory needs.
@@ -2252,6 +2264,12 @@ impl ListWork {
 }
 
 impl Store {
+    /// For a list of the traces index: may it read strings from the terms of a segment? None: never (a store on
+    /// folders of the caller: a bucket, the standby of a cluster).
+    pub(crate) fn terms(&self) -> Option<Terms> {
+        self.term_files.as_ref().map(Terms::of)
+    }
+
     /// Runs a query. `parallel`: spread the segments over the search threads. Worth it for queries that visit many
     /// documents, when the index has more than one segment and enough documents: handing work to threads costs
     /// about as much as a query over a few thousand documents. (The traces index has few, large segments.)
@@ -2277,7 +2295,7 @@ impl Store {
         limit: usize,
         after: Option<Pos>,
     ) -> Result<(u64, Vec<Hit>, Option<String>)> {
-        let c = TopByTime::new(s, time_field, id_field, None, sort, limit, after);
+        let c = TopByTime::new(s, time_field, id_field, None, sort, limit, after, self.terms());
         let (count, top) = self.top_by_time(s, q, &c, true)?;
         let (top, next) = c.page(c.finish(s, &self.fields, &self.owner_counts, top)?, list, limit);
         c.work.tell();
@@ -2286,15 +2304,22 @@ impl Store {
 
     /// The segments that have the term of `q`, when `q` is one term with few documents in an index that is not
     /// large (`ShortList`; deleted documents that are still in the index count too). Such a list is short work: the
-    /// thread that asks does it, and the other segments have no match (ANU-132, D-Q5-3). None: not such a query. That
-    /// is known after 8 look-ups of the term at most, and for a term with many documents at the segment where they
-    /// pass the bound.
+    /// thread that asks does it, and the other segments have no match (ANU-132, D553). None: not such a query,
+    /// or a segment whose term file is not in memory (a cold disk, a bucket): one thread would wait for the segments one
+    /// after another. Known after 8 look-ups of the term at most, and for a term with many documents at the segment
+    /// where they pass the bound.
+    ///
+    /// Only for a list that counts its matches: the count looks the term up in every segment anyway.
     fn short(&self, s: &Searcher, q: &dyn Query, c: &TopByTime) -> Result<Option<Vec<SegmentOrdinal>>> {
         let segs = s.segment_readers();
         // `is_indexed`: a term query of a field with no terms finds its documents in the column (schema 12).
         let Some(term) = q.downcast_ref::<TermQuery>().map(TermQuery::term).filter(|t| s.schema().get_field_entry(t.field()).is_indexed()) else { return Ok(None) };
         let most = testing::SHORT_LIST.get();
         if segs.len() > most.segments || s.num_docs() > most.index {
+            return Ok(None);
+        }
+        // Every segment is asked, also after a no: the files that are not in memory are read into it (termfile.rs).
+        if (0..).zip(segs).filter(|(ord, seg)| !c.there(*ord, seg)).count() > 0 {
             return Ok(None);
         }
         let (mut docs, mut with) = (0, Vec::with_capacity(segs.len()));
@@ -2325,7 +2350,7 @@ impl Store {
     ///
     /// A short list (`short`) goes the same way, over the segments that have its term, and on this thread only.
     fn top_by_time(&self, s: &Searcher, q: &dyn Query, c: &TopByTime, count: bool) -> Result<(u64, Vec<Cand>)> {
-        let short = self.short(s, q, c)?;
+        let short = if count { self.short(s, q, c)? } else { None };
         let parallel = short.is_none() && spread(s);
         let segs = short.unwrap_or_else(|| (0..s.segment_readers().len() as SegmentOrdinal).collect());
         let weight = q.weight(EnableScoring::disabled_from_searcher(s))?;
@@ -2412,6 +2437,10 @@ struct TopByTime {
     /// One per segment of the searcher of `new`.
     open: Arc<Vec<ListColumns>>,
     work: Arc<ListWork>,
+    /// The strings of the ids can come from the terms (`Store::terms`). None: from the columns. The list of spans
+    /// always has None: a path of an FST lies in more pages of the file than a block of the column does (the newest
+    /// 50 spans of `small`: 251 pages of dictionaries for 89, F142), and next to its other work no gain was seen.
+    terms: Option<Terms>,
 }
 
 /// The columns of one segment that a list reads. Each is opened when it is first needed, and once per call: to open
@@ -2421,6 +2450,8 @@ struct TopByTime {
 struct ListColumns {
     time: OnceLock<Column<i64>>,
     ids: OnceLock<(StrColumn, Option<StrColumn>)>,
+    /// See `TopByTime::there`.
+    there: OnceLock<bool>,
 }
 
 /// The value of `cell`; `make` gives it when there is none yet.
@@ -2493,7 +2524,7 @@ impl Collector for TopByTime {
         let after = match &self.after {
             None => None,
             Some(p) => {
-                let at = |name: &str, col: &StrColumn, id: &str| self.strings(seg, name, col)?.position(id, &self.work);
+                let at = |name: &str, col: &StrColumn, id: &str| self.strings(seg_ord, seg, name, col)?.position(id, &self.work);
                 Some(SegPos {
                     rank: if self.newest { p.time } else { !p.time },
                     id: at(self.id_field, ids, &p.id)?,
@@ -2566,6 +2597,7 @@ impl SegmentCollector for TopByTimeSeg {
 }
 
 impl TopByTime {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         s: &Searcher,
         time_field: &'static str,
@@ -2574,11 +2606,12 @@ impl TopByTime {
         sort: Sort,
         page: usize,
         after: Option<Pos>,
+        terms: Option<Terms>,
     ) -> TopByTime {
         let skip = after.as_ref().map_or(0, |p| usize::try_from(p.n).unwrap_or(usize::MAX));
         let limit = if page == 0 { 0 } else { page.saturating_add(skip).saturating_add(1).min(s.num_docs() as usize) };
         let open = s.segment_readers().iter().map(|_| ListColumns::default()).collect();
-        TopByTime { time_field, id_field, id2_field, newest: sort == Sort::Newest, limit, after: after.map(Arc::new), open: Arc::new(open), work: Default::default() }
+        TopByTime { time_field, id_field, id2_field, newest: sort == Sort::Newest, limit, after: after.map(Arc::new), open: Arc::new(open), work: Default::default(), terms }
     }
 
     /// The time column of a segment.
@@ -2598,15 +2631,14 @@ impl TopByTime {
         once(&self.open[ord as usize].ids, || Ok((col(self.id_field)?, self.id2_field.map(col).transpose()?)))
     }
 
-    /// The strings of an id column: of a list of spans from the column, of the lists of the traces index from the terms
-    /// when they can (`Strings`). A path of an FST lies in more pages of the file than a block of the column does (the
-    /// newest 50 spans of `small`: 251 pages of dictionaries for 89, F-Q5-1). The large dictionaries of the span index
-    /// are the ones that may not be in memory, and next to the work of a span list the gain was not seen.
-    fn strings(&self, seg: &SegmentReader, name: &str, col: &StrColumn) -> tantivy::Result<Strings> {
-        if self.time_field == f::STARTED_AT {
-            return Ok(Strings { col: col.clone(), terms: None });
-        }
-        Strings::new(seg, name, col.clone())
+    /// The terms of a segment can be read in place of its columns: one answer for the whole list.
+    fn there(&self, ord: SegmentOrdinal, seg: &SegmentReader) -> bool {
+        *self.open[ord as usize].there.get_or_init(|| self.terms.as_ref().is_some_and(|t| t.there(seg)))
+    }
+
+    /// The strings of an id column of a segment.
+    fn strings(&self, ord: SegmentOrdinal, seg: &SegmentReader, name: &str, col: &StrColumn) -> tantivy::Result<Strings> {
+        Strings::new(seg, name, col.clone(), self.there(ord, seg))
     }
 
     /// Candidates of all segments -> the best `limit` hits, in order. Rows with one key are copies of one span
@@ -2629,8 +2661,8 @@ impl TopByTime {
                     std::collections::hash_map::Entry::Vacant(e) => {
                         let seg = s.segment_reader(addr.segment_ord);
                         let (c1, c2) = self.ids(addr.segment_ord, seg)?; // open since the collector
-                        let c2 = self.id2_field.zip(c2.as_ref()).map(|(name, c)| self.strings(seg, name, c)).transpose()?;
-                        e.insert((self.strings(seg, self.id_field, c1)?, c2))
+                        let c2 = self.id2_field.zip(c2.as_ref()).map(|(name, c)| self.strings(addr.segment_ord, seg, name, c)).transpose()?;
+                        e.insert((self.strings(addr.segment_ord, seg, self.id_field, c1)?, c2))
                     }
                 };
                 let id = c1.get(!inv1, &self.work)?;

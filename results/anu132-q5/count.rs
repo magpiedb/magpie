@@ -59,7 +59,7 @@ fn count_on_a_store() {
         for seg in s.segment_readers() {
             for name in names {
                 let Some(col) = seg.fast_fields().str(name).unwrap() else { continue };
-                let terms = Strings::new(seg, name, col.clone()).unwrap().terms;
+                let terms = Strings::new(seg, name, col.clone(), true).unwrap().terms;
                 let Some(terms) = terms else { by_column += 1; continue };
                 let (mut a, mut b, mut buf) = (col.dictionary().stream().unwrap(), terms.terms().stream().unwrap(), vec![]);
                 while a.advance() {

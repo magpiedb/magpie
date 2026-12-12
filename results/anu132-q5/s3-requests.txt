@@ -1,0 +1,20 @@
+The first list of one user on a new reader of a store in a bucket (MinIO), in requests and bytes (F142, D552). 2026-12-12,
+Linux arm64 machine (AWS). The test `the_list_of_one_user_costs_a_reader_no_more_than_before` of crates/server/tests/s3.rs
+(the real magpie_s3::Reader with an empty cache folder). The newest 50 traces of one user, 6 segments of the traces index,
+synthetic traces. Each list ran twice: the second one made 0 requests in every run. The answers were equal to the writer's.
+
+before: commit 32da972b. reviewed: commit 0c6271df (the code that the review read). now: the strings come from the terms only
+where the term file of the segment is in memory, and never on folders of the caller.
+
+78,000 traces, 500 users (the numbers of the test: 3 runs of "before" and 3 of "now", all the same)
+block      before                    reviewed                  now                       now, find_trace_ids
+ 16 KiB    42 requests   2,293,760   54 requests   3,833,856   42 requests   2,293,760   30 requests   1,572,864
+ 64 KiB    27 requests   3,407,872   35 requests   4,980,736   27 requests   3,407,872   21 requests   2,752,512
+256 KiB    16 requests   4,194,304   22 requests   5,767,168   16 requests   4,194,304   12 requests   3,145,728
+
+300,000 traces, 2,000 users (the same test with 50,000 traces for each commit; one run each)
+ 16 KiB    39 requests   6,569,984   57 requests  12,140,544   39 requests   6,569,984   27 requests   4,276,224
+ 64 KiB    35 requests   7,471,104   49 requests  13,238,272   35 requests   7,471,104   27 requests   5,111,808
+256 KiB    25 requests   9,961,472   35 requests  16,252,928   25 requests   9,961,472   21 requests   7,864,320
+
+Run again: cargo test --release -p magpie-server --test s3 -- the_list_of_one_user   (needs MinIO: MINIO_BIN)

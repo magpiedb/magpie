@@ -1070,6 +1070,9 @@ pub mod testing {
         /// The bounds of a short list for the lists called on this thread (query.rs `ShortList`). Tests set them low,
         /// so that small stores pass them.
         pub static SHORT_LIST: std::cell::Cell<crate::query::ShortList> = const { std::cell::Cell::new(crate::query::ShortList::DEFAULT) };
+        /// For the lists called on this thread: is the term file of this segment in memory (termfile.rs)? None: ask the
+        /// system.
+        pub static TERM_FILES: std::cell::Cell<Option<fn(&tantivy::SegmentReader) -> bool>> = const { std::cell::Cell::new(None) };
         /// A store that this thread opens takes a trace with at least this many spans as a big one (`Facts`). Tests
         /// set it low, so that small traces go the way of big ones.
         pub static BIG_TRACE_SPANS: std::cell::Cell<usize> = const { std::cell::Cell::new(super::BIG_TRACE_SPANS) };
@@ -4609,6 +4612,8 @@ pub struct Store {
     accounts: Option<crate::plan::Budget>,
     /// The cache of the unpacked blocks of the packed `.idx` and `.pos` files of both indexes (packed.rs).
     packed: Arc<PackedCache>,
+    /// The term files of the traces index, for the lists. None: the folders are not our own (`open_on`).
+    pub(crate) term_files: Option<Arc<crate::termfile::TermFiles>>,
 }
 
 /// The scan search of one store (scan.rs, scan_stream.rs): if its test switch is on (`testing::SCAN_SEARCH`), its
@@ -5293,6 +5298,7 @@ impl Store {
                     planned: planned.clone(),
                     accounts: None,
                     packed: packed.clone(),
+                    term_files: None, // the writer asks for no list
                 },
                 opts: opts.clone(),
                 back,
@@ -5428,6 +5434,7 @@ impl Store {
                 _lock: lock,
             })
         };
+        let term_files = crate::termfile::TermFiles::new(&tindex);
         Ok(Store {
             index,
             tindex,
@@ -5435,6 +5442,7 @@ impl Store {
             front,
             commits: Some(commits),
             follow: None,
+            term_files: Some(term_files),
             _watches: vec![],
             snap,
             executor,
@@ -5514,6 +5522,7 @@ impl Store {
         Ok(Store {
             index: follow.indexes[0].clone(),
             tindex: follow.indexes[1].clone(),
+            term_files: path.is_some().then(|| crate::termfile::TermFiles::new(&follow.indexes[1])),
             fields: Fields::new(&follow.indexes[0].schema())?,
             front: None,
             commits: None,

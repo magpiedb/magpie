@@ -1,0 +1,62 @@
+The first lists after a start of the machine, on a local disk: bytes read from the disk and page faults that waited for it
+(F142, D552). 2026-12-12, Linux arm64 machine (AWS), a local file system with 128 KiB of read-ahead. The ignored test
+`cold_lists_on_a_local_disk` of crates/core/src/query/list_tests.rs: two synthetic stores of 300,000 traces and 2,000 users in
+6 segments. Every page of the store's files leaves the page cache of the system, then the store is opened (77 waits, the
+same for all), then the list runs 41 times. 5 runs of each row; every run of a row gave the same numbers. No times: other
+jobs ran on the machine.
+
+before: the code of commit 32da972b (list_reference.rs), in the same build. reviewed: commit 0c6271df (an earlier run with the
+same harness; its second store has other random times). now: the strings come from the terms only where the term file of the
+segment is in memory.
+
+The first list: waits for the disk (bytes read)
+                                                                        before          reviewed               now
+in time order; one user; find_traces                            86 (9,515,008)  141 (15,511,552)    86 (9,515,008)
+in time order; one user; find_trace_ids                         86 (9,515,008)    75 (8,527,872)    47 (5,570,560)
+in time order; one user; search_query                           44 (5,099,520)       not counted    44 (5,099,520)
+in time order; one user, previews of 200; find_traces         108 (11,943,936)  160 (17,965,056)  108 (11,943,936)
+in time order; one user, previews of 200; find_trace_ids      108 (11,943,936)    75 (8,527,872)    47 (5,570,560)
+in time order; one user, previews of 200; search_query         63 (12,148,736)       not counted   63 (12,148,736)
+in time order; everybody; find_traces                           50 (5,627,904)    74 (8,097,792)    50 (5,627,904)
+in time order; everybody; find_trace_ids                        50 (5,627,904)    44 (4,890,624)    35 (4,071,424)
+in time order; everybody; search_query                          20 (2,252,800)       not counted    20 (2,252,800)
+at random times; one user; find_traces                        141 (16,203,776)  245 (27,471,872)  141 (16,203,776)
+at random times; one user; find_trace_ids                     141 (16,203,776)  113 (13,139,968)    62 (7,733,248)
+at random times; one user; search_query                         82 (9,568,256)       not counted    82 (9,568,256)
+at random times; one user, previews of 200; find_traces       178 (20,533,248)  281 (31,883,264)  178 (20,533,248)
+at random times; one user, previews of 200; find_trace_ids    178 (20,533,248)  113 (13,139,968)    62 (7,733,248)
+at random times; one user, previews of 200; search_query      124 (24,068,096)       not counted  124 (24,068,096)
+at random times; everybody; find_traces                       138 (15,470,592)  247 (27,525,120)  138 (15,470,592)
+at random times; everybody; find_trace_ids                    138 (15,470,592)  109 (12,111,872)    63 (7,540,736)
+at random times; everybody; search_query                        73 (8,134,656)       not counted    73 (8,134,656)
+
+(For find_trace_ids "before" is find_traces: there was no list of ids. search_query: the spans of the same user, or of everybody.)
+
+The lists after the first one, now: waits (bytes). List 2 read 0 bytes in every row, before and now. Before, lists 3 to 41 read
+0 bytes too. The term files of the traces index are 10,683,234 to 10,687,623 bytes for each segment of 50,000 traces. A file is
+read when lists did not find it in memory 16 times (termfile.rs `MISSES`), on a thread of its own, one file for one list.
+                                                                     lists 3 to 40         list 41  strings from the terms, sum of the 5 runs [list 1, list 2, 3 to 40, 41]
+in time order; one user; find_traces                                6 (63,590,400)           0 (0)  [0, 0, 13422, 1005]
+in time order; one user; find_trace_ids                             0 (62,926,848)     3 (393,216)  [0, 0, 0, 255]
+in time order; one user; search_query                                        0 (0)           0 (0)  [0, 0, 0, 0]
+in time order; one user, previews of 200; find_traces               6 (63,590,400)           0 (0)  [0, 0, 18006, 1005]
+in time order; one user, previews of 200; find_trace_ids            0 (62,926,848)     3 (393,216)  [0, 0, 0, 255]
+in time order; one user, previews of 200; search_query                       0 (0)           0 (0)  [0, 0, 0, 0]
+in time order; everybody; find_traces                               2 (63,188,992)           0 (0)  [0, 0, 27384, 1005]
+in time order; everybody; find_trace_ids                            0 (62,926,848)           0 (0)  [0, 0, 0, 255]
+in time order; everybody; search_query                                       0 (0)           0 (0)  [0, 0, 0, 0]
+at random times; one user; find_traces                             12 (64,245,760)           0 (0)  [0, 0, 12153, 1005]
+at random times; one user; find_trace_ids                           0 (62,918,656)     6 (786,432)  [0, 0, 0, 255]
+at random times; one user; search_query                                      0 (0)           0 (0)  [0, 0, 0, 0]
+at random times; one user, previews of 200; find_traces            12 (64,245,760)           0 (0)  [0, 0, 16007, 1005]
+at random times; one user, previews of 200; find_trace_ids          0 (62,918,656)     6 (786,432)  [0, 0, 0, 255]
+at random times; one user, previews of 200; search_query                     0 (0)           0 (0)  [0, 0, 0, 0]
+at random times; everybody; find_traces                            12 (64,491,520)           0 (0)  [0, 0, 24481, 1005]
+at random times; everybody; find_trace_ids                          0 (62,918,656)           0 (0)  [0, 0, 2811, 255]
+at random times; everybody; search_query                                     0 (0)           0 (0)  [0, 0, 0, 0]
+
+Larger segments (500,000 traces each, 3,000,000 traces), the first list of one user, before and reviewed only: 418 and 613
+waits in time order, 515 and 771 at random times; find_trace_ids 324 and 379, and 227 and 245 with its ids from the column.
+
+Run again (Linux): cargo test --release -p magpiedb --lib cold_lists -- --ignored --nocapture
+(TMPDIR=<folder on the disk to look at>; STORE=<folder> OF_USER=<user id> for a store that is there)
