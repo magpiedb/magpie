@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 
 use folder::{changes, copy_dir, files};
-use magpiedb::upgrade::{finalize, rebuild_same, undo};
+use magpiedb::upgrade::{finalize, rebuild_same, rebuild_same_with, undo, UpgradeProgress};
 use magpiedb::{
     testing, DeleteTraces, Durability, ExportQuery, Filter, GroupBy, MaskPolicy, MaskRule, Metric, Options, Result, Score, ScoreExportQuery, Span, Store, Text, TraceQuery,
 };
@@ -417,6 +417,18 @@ fn upgrade_child() -> Result<()> {
         "rebuild" => {
             testing::UPGRADE_ABORT_AT.store(arg.parse().unwrap(), Relaxed);
             rebuild_same(dir, &opts())?;
+        }
+        "rebuild-auto" => {
+            testing::UPGRADE_ABORT_AT.store(arg.parse().unwrap(), Relaxed);
+            rebuild_auto(dir, &UpgradeProgress::new())?;
+        }
+        // Two records that no commit holds, the first one a delete that matches nothing.
+        "tail-no-sink" => {
+            let st = Store::open(dir, opts())?;
+            let none: DeleteTraces = serde_json::from_str(r#"{"filter": {"anySpan": [{"userId": "nobody-at-all"}]}}"#).unwrap();
+            st.delete_traces(&none)?;
+            st.write(trace(50))?;
+            std::process::abort();
         }
         "finalize" => {
             testing::UPGRADE_ABORT_AT.store(arg.parse().unwrap(), Relaxed);
@@ -1536,5 +1548,265 @@ fn a_cleanup_that_fails_does_not_hide_the_cause() -> Result<()> {
     Store::open(&dir, opts())?.close()?;
     assert!(!new_gen.exists(), "the writer open removes the leftover");
     std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+/// A store that a person does not stand next to: the upgrade of an open (`Upgrade::Auto`), here of a store that has
+/// the format of this build already.
+fn rebuild_auto(dir: &Path, progress: &UpgradeProgress) -> Result<magpiedb::upgrade::UpgradeReport> {
+    rebuild_same_with(dir, &opts(), false, progress)
+}
+
+/// The rebuild of a larger store reads it on several threads and builds its segments side by side (groups, bulk.rs).
+/// The answers, the order of the export and the order of the copies of a span are those of one thread; a span that is
+/// larger than a part of the walk, and scores, come through; and each new segment covers one stretch of time.
+#[test]
+fn a_rebuild_on_many_threads_gives_the_store_of_one_thread() -> Result<()> {
+    let root = fresh("threads");
+    let source = root.join("store");
+    let st = Store::open(&source, opts())?;
+    // Segments that all cover the same time: the walk takes its rows from all of them.
+    for part in 0..5 {
+        for i in (part..400).step_by(5) {
+            st.write(trace(i))?;
+            st.write_scores(vec![Score::new(&format!("t{i:04}"), "quality", 0.25 * (i % 4) as f64, T0 + i as i64)])?;
+        }
+        st.commit()?;
+    }
+    let mut huge = span(7, 9);
+    huge.input = "a huge text ".repeat(500_000); // 6 MB: over one part
+    st.write(vec![huge, span(7, 1), span(7, 1)])?; // and two more copies of one span
+    st.commit()?;
+    st.delete_trace("t0011")?;
+    st.close()?;
+    let lines = |dir: &Path| -> Result<String> { Store::open(dir, read_only())?.export(&ExportQuery::default())?.collect() };
+    let (want, want_lines) = (answers_of(&source)?, lines(&source)?);
+    let limits = testing::BulkLimits { workers: 3, text_bytes: 16 << 10, held_bytes: 1 << 30, heap_bytes: 64 << 20, start_bytes: 0, commit_text: 1 << 40, commit_facts: 1 << 40, commit_log: 1 << 40, max_wait_ms: 10_000, slow_ms: 0, fail_group: 0 };
+    for threads in [1, 4] {
+        let dir = root.join(format!("with-{threads}"));
+        copy_dir(&source, &dir);
+        testing::UPGRADE_WORKERS.store(threads, Relaxed);
+        testing::BULK.set((threads > 1).then_some(limits));
+        let report = rebuild_same(&dir, &opts());
+        testing::BULK.set(None);
+        testing::UPGRADE_WORKERS.store(0, Relaxed);
+        let report = report?;
+        assert_eq!(report.spans, 399 * 3 + 3, "{threads} threads");
+        assert!(lines(&dir)? == want_lines, "{threads} threads: the export in its order");
+        assert!(answers_of(&dir)? == want, "{threads} threads: the answers");
+        if threads > 1 {
+            let st = Store::open(&dir, read_only())?;
+            let mut times: Vec<(i64, i64)> = st.segments()?.iter().filter(|s| s.index == "spans").map(|s| (s.from.unwrap(), s.to.unwrap())).collect();
+            times.sort();
+            assert!(times.len() > 5, "the rebuild made {} segments: no groups", times.len());
+            assert!(times.windows(2).all(|w| w[0].1 <= w[1].0), "segments that cover the same time: {times:?}");
+        }
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// `UpgradeProgress`: the steps that a person sees come in order with a share that grows, and a stop ends the
+/// upgrade at once with the store as it was. A stop in the last moment, after the publish, changes nothing.
+#[test]
+fn an_upgrade_says_how_far_it_is_and_stops_when_asked() -> Result<()> {
+    let root = fresh("progress");
+    let source = root.join("store");
+    small(&source, 0, 9)?;
+    let want = answers_of(&source)?;
+    let (before, had) = (files(&source), gens(&source).len());
+    let hook = |h: Option<std::rc::Rc<dyn Fn(&str)>>| testing::UPGRADE_HOOK.with_borrow_mut(|s| *s = h);
+    for step in ["inspect", "prepare", "build", "verify", "copy-tail", "recover", "publish-rename-record"] {
+        let dir = root.join(step);
+        copy_dir(&source, &dir);
+        let progress = std::sync::Arc::new(UpgradeProgress::new());
+        assert_eq!(progress.now(), None);
+        let (p, seen) = (progress.clone(), std::rc::Rc::new(std::cell::RefCell::new(Vec::new())));
+        let s = seen.clone();
+        hook(Some(std::rc::Rc::new(move |name: &str| {
+            s.borrow_mut().extend(p.now().map(|n| n.step));
+            if name == step {
+                p.stop();
+            }
+        })));
+        let res = rebuild_same_with(&dir, &opts(), true, &progress);
+        hook(None);
+        let steps = seen.borrow().clone();
+        assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{step}: {steps:?}");
+        let now = progress.now().unwrap();
+        assert!(now.steps == 5 && !now.what.is_empty() && now.percent <= 100, "{now:?}");
+        if step == "publish-rename-record" {
+            assert_eq!((res?.generation, now.step), (had as u64 + 2, 5));
+        } else {
+            let e = res.expect_err("a stopped upgrade");
+            assert!(matches!(&e, magpiedb::Error::Io(io) if io.kind() == std::io::ErrorKind::Interrupted), "{step}: {e}");
+            assert!(e.to_string().contains("was stopped in step") && e.to_string().contains("as it was before"), "{step}: {e}");
+            assert_eq!(changes(&before, &files(&dir)), Vec::<String>::new(), "{step}: the store after a stop");
+        }
+        assert_eq!(answers_of(&dir)?, want, "{step}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// An upgrade that runs by itself and never comes to its end (a kill each time: a limit on the time of a start, no
+/// memory) does not start again for ever: after three starts the call says so, names the command and changes
+/// nothing. A stop counts, an error does not (it is an end), an upgrade by a person always runs, and its end clears
+/// the count.
+#[test]
+fn an_upgrade_by_itself_that_never_ends_is_not_started_for_ever() -> Result<()> {
+    let root = fresh("starts with a space");
+    let dir = root.join("my store");
+    small(&dir, 0, 6)?;
+    let want = answers_of(&dir)?;
+    let starts = dir.join(".magpie-upgrade-starts.json");
+    // An error is an end.
+    for _ in 0..4 {
+        testing::UPGRADE_FAIL_AT.set(3);
+        let e = rebuild_auto(&dir, &UpgradeProgress::new()).expect_err("a failed step").to_string();
+        testing::UPGRADE_FAIL_AT.set(0);
+        assert!(e.contains("UPGRADE_FAIL_AT") && !starts.exists(), "{e}");
+    }
+    let stop = UpgradeProgress::new();
+    stop.stop();
+    assert!(rebuild_auto(&dir, &stop).is_err() && starts.exists(), "a stop counts");
+    stopped("rebuild-auto", &dir, "3");
+    stopped("rebuild-auto", &dir, "4");
+    let before = files(&dir);
+    let e = rebuild_auto(&dir, &UpgradeProgress::new()).expect_err("the fourth start").to_string();
+    assert!(e.contains("was started 3 times") && e.contains(&format!("magpie-server upgrade --dir '{}'", dir.display())) && e.contains(".magpie-upgrade-starts.json"), "{e}");
+    let mut left = files(&dir);
+    left.remove(Path::new(".magpie-writer.lock"));
+    // (The folder that the last kill left is gone: every call under the lock removes it first.)
+    assert!(left.iter().all(|(p, b)| before.get(p) == Some(b)), "the refused start changed the store");
+    assert_eq!(answers_of(&dir)?, want);
+    // A person runs it: it ends, and the count is gone.
+    rebuild_same(&dir, &opts())?;
+    assert!(!starts.exists(), "the count after an upgrade that ended");
+    finalize(&dir)?;
+    rebuild_auto(&dir, &UpgradeProgress::new())?;
+    assert_eq!(answers_of(&dir)?, want);
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// Point 2 of the last review: an upgrade with no old copy that stops between its publish and the removal of the old
+/// files left them until a finalize by hand, when the next open did not say `Upgrade::Auto` (a server opens the
+/// stores of its tenants with `Never`). Every open for writing removes them now. An old copy that a person keeps
+/// stays.
+#[test]
+fn any_writer_open_removes_the_old_files_of_an_upgrade_with_no_old_copy() -> Result<()> {
+    let root = fresh("finish");
+    let source = root.join("store");
+    small(&source, 0, 9)?;
+    let want = answers_of(&source)?;
+    for step in RENAME..RENAME + 4 {
+        let dir = root.join(format!("at-{step}"));
+        copy_dir(&source, &dir);
+        stopped("rebuild-auto", &dir, &step.to_string());
+        let new_gen = gens(&dir).pop().unwrap();
+        assert_eq!(answers_of(&dir)?, want, "step {step}: a read-only open");
+        let st = Store::open(&dir, opts())?; // `Upgrade::Never`, the default
+        assert_eq!(answers(&st)?, want, "step {step}");
+        st.close()?;
+        assert!(old_files(&dir, &new_gen).is_empty(), "step {step}: the old files after a writer open: {:?}", old_files(&dir, &new_gen).keys().collect::<Vec<_>>());
+    }
+    let kept = root.join("kept");
+    copy_dir(&source, &kept);
+    rebuild_same(&kept, &opts())?;
+    Store::open(&kept, opts())?.close()?;
+    assert!(!old_files(&kept, &gens(&kept).pop().unwrap()).is_empty(), "the old copy that a person keeps");
+    undo(&kept, false)?;
+    std::fs::remove_dir_all(&root).unwrap();
+    Ok(())
+}
+
+/// Point 7: the counts of a read-only store cannot fail, so a store that moved to other files since would give its old
+/// numbers with no word. `check_live` says so, and both packages ask it first.
+#[test]
+fn a_reader_of_a_moved_store_can_ask_before_it_counts() -> Result<()> {
+    let dir = fresh("counts");
+    small(&dir, 0, 6)?;
+    let reader = Store::open(&dir, read_only())?;
+    reader.check_live()?;
+    let had = reader.span_count();
+    rebuild_same(&dir, &opts())?;
+    let st = Store::open(&dir, opts())?;
+    st.write(trace(40))?;
+    st.commit()?;
+    st.check_live()?; // a writer is always in its own files
+    assert_eq!((reader.span_count(), st.span_count()), (had, had + 3), "the counts of the two");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let e = loop {
+        match reader.check_live() {
+            Err(e) => break e.to_string(),
+            Ok(()) => assert!(std::time::Instant::now() < until, "the reader does not say that its store moved"),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert!(e.contains("moved to another generation: open it again"), "{e}");
+    st.close()?;
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+/// Point 10: after a finalize that stopped in the middle, the old copy is there and is no store any more: an undo
+/// refuses. Nothing may say "go back with undo" then: not `check`, not the refusal of the next upgrade.
+#[test]
+fn after_a_finalize_that_stopped_nothing_offers_an_undo() -> Result<()> {
+    let dir = fresh("half-finalized");
+    small(&dir, 0, 9)?;
+    rebuild_same(&dir, &opts())?;
+    let c = magpiedb::upgrade::check(&dir, &opts())?;
+    assert!(c.old_copy_bytes > 0 && c.can_undo, "{c:?}");
+    let e = rebuild_same(&dir, &opts()).expect_err("an old copy").to_string();
+    assert!(e.contains("--finalize") && e.contains("--undo"), "{e}");
+    stopped("finalize", &dir, "1");
+    let c = magpiedb::upgrade::check(&dir, &opts())?;
+    assert!(c.old_copy_bytes > 0 && !c.can_undo, "{c:?}");
+    let e = rebuild_same(&dir, &opts()).expect_err("an old copy").to_string();
+    assert!(e.contains("--finalize") && !e.contains("--undo"), "{e}");
+    assert!(undo(&dir, false).is_err());
+    finalize(&dir)?;
+    let c = magpiedb::upgrade::check(&dir, &opts())?;
+    assert!(c.old_copy_bytes == 0 && !c.can_undo, "{c:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+    Ok(())
+}
+
+/// Point 11: a step that changes what a query means writes the tail of the log again, with a record that does nothing
+/// in the place of a delete. A sink that lacked that delete got the changed record from the NEW generation, before the
+/// publish: a stop there left the source, whose log has the delete, and a copy with another record under its number.
+/// Such a sink is refused now, before a byte is written. After an open with the sink the upgrade runs.
+#[test]
+fn a_step_that_changes_queries_never_gives_the_sink_a_changed_record() -> Result<()> {
+    let root = fresh("sink-changed");
+    let (store, copy) = (root.join("store"), root.join("copy"));
+    small(&store, 0, 6)?;
+    let with_sink = || Options { log_sink: Some(CopySink::on(&copy) as std::sync::Arc<dyn magpiedb::LogSink>), ..opts() };
+    Store::open(&store, with_sink())?.close()?;
+    // A delete that matches nothing and a write, in the log and in no commit, made without the sink; then a kill.
+    let crash = root.join("crash");
+    copy_dir(&store, &crash);
+    stopped("tail-no-sink", &crash, "-");
+    let has = |dir: &Path| log_records(dir).into_iter().map(|(n, b)| (n, String::from_utf8_lossy(&b[16..]).into_owned())).collect::<Vec<_>>();
+    let log = has(&live_of(&crash).join("wal"));
+    assert!(log.iter().any(|(_, r)| r.contains("nobody-at-all")), "the test is wrong: no delete in the tail: {log:?}");
+    let (before, copy_before) = (files(&crash), files(&copy));
+    testing::QUERIES_CHANGE.set(true);
+    testing::UPGRADE_FAIL_AT.set(7); // the first step after `recover`
+    let res = rebuild_same(&crash, &with_sink());
+    testing::UPGRADE_FAIL_AT.set(0);
+    let e = res.expect_err("an upgrade with a sink that lacks the tail").to_string();
+    assert_eq!(files(&copy), copy_before, "the sink got records of a generation that never was the store: {:?}", has(&copy));
+    assert!(e.contains("the sink must have all of the old one first") && e.contains("Open the store once with the sink"), "{e}");
+    assert_eq!(changes(&before, &files(&crash)), Vec::<String>::new());
+    testing::QUERIES_CHANGE.set(false);
+    Store::open(&crash, with_sink())?.close()?;
+    testing::QUERIES_CHANGE.set(true);
+    let res = rebuild_same(&crash, &with_sink());
+    testing::QUERIES_CHANGE.set(false);
+    res?;
+    std::fs::remove_dir_all(&root).unwrap();
     Ok(())
 }

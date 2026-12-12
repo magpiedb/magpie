@@ -9,7 +9,7 @@ use std::path::Path;
 
 use crate::{Error, Options, Result};
 
-pub use crate::store::upgrade::{UpgradeCheck, UpgradeReport};
+pub use crate::store::upgrade::{UpgradeCheck, UpgradeNow, UpgradeProgress, UpgradeReport};
 
 /// The rebuild of a store to the format of THIS build, in place (docs/DESIGN-UPGRADE.md B12, gate R): every live
 /// span and score is read and written again into the next generation folder, the tail of the write log is applied,
@@ -20,7 +20,14 @@ pub use crate::store::upgrade::{UpgradeCheck, UpgradeReport};
 /// old copy until `finalize`; `undo` goes back to them.
 #[doc(hidden)]
 pub fn rebuild_same(path: impl AsRef<Path>, opts: &Options) -> Result<UpgradeReport> {
-    crate::store::upgrade::rebuild(path.as_ref(), opts, true, true)
+    crate::store::upgrade::rebuild(path.as_ref(), opts, true, true, &UpgradeProgress::new())
+}
+
+/// `rebuild_same`, as `run_with`: for the tests of an upgrade that nobody stands next to, in a build whose format is
+/// the format of the store.
+#[doc(hidden)]
+pub fn rebuild_same_with(path: impl AsRef<Path>, opts: &Options, keep_old: bool, progress: &UpgradeProgress) -> Result<UpgradeReport> {
+    crate::store::upgrade::rebuild(path.as_ref(), opts, true, keep_old, progress)
 }
 
 /// The upgrade in place of the store in `path` to the format of this build (docs/DESIGN-UPGRADE.md B4): the steps
@@ -33,7 +40,7 @@ pub fn rebuild_same(path: impl AsRef<Path>, opts: &Options) -> Result<UpgradeRep
 /// old copy until `finalize`; `undo` goes back to them. From the publish on, the build that wrote the store
 /// refuses it.
 pub fn run(path: impl AsRef<Path>, opts: &Options) -> Result<UpgradeReport> {
-    crate::store::upgrade::rebuild(path.as_ref(), opts, false, true)
+    crate::store::upgrade::rebuild(path.as_ref(), opts, false, true, &UpgradeProgress::new())
 }
 
 /// What an upgrade of the store in `path` to the format of this build would do, and what the folder holds of an
@@ -43,11 +50,33 @@ pub fn check(path: impl AsRef<Path>, opts: &Options) -> Result<UpgradeCheck> {
     crate::store::upgrade::check(path.as_ref(), opts)
 }
 
-/// `run` with no old copy kept: the old files are removed right after the store moved to the new ones, as the
-/// upgrade of an open with `Options::upgrade: Auto` does. There is no `undo` after it.
+/// `run`, with `progress` for another thread: it says how far the upgrade is, and it can stop it.
+///
+/// `keep_old` false: no old copy is kept, the old files are removed right after the store moved to the new ones, as
+/// the upgrade of an open with `Options::upgrade: Auto` does. There is no `undo` after it. Such an upgrade runs with
+/// nobody next to it, so a start that does not end (a kill, no memory, a stop) is counted in the store folder: after
+/// three of them the call is refused, and `run` is the way on.
+pub fn run_with(path: impl AsRef<Path>, opts: &Options, keep_old: bool, progress: &UpgradeProgress) -> Result<UpgradeReport> {
+    crate::store::upgrade::rebuild(path.as_ref(), opts, false, keep_old, progress)
+}
+
+/// A command of `magpie-server` for the store folder `dir`, to copy into a shell: the folder is quoted when it must
+/// be (the default folder of macOS has a space). `what`: "upgrade"; `more`: the flags after the folder.
 #[doc(hidden)]
-pub fn run_no_old_copy(path: impl AsRef<Path>, opts: &Options) -> Result<UpgradeReport> {
-    crate::store::upgrade::rebuild(path.as_ref(), opts, false, false)
+pub fn command(what: &str, dir: &Path, more: &str) -> String {
+    let gap = if more.is_empty() { "" } else { " " };
+    format!("magpie-server {what} --dir {}{gap}{more}", quoted(&dir.display().to_string()))
+}
+
+/// A word for a shell (sh, and the shells that read its quotes): as it is when no character of it means something to
+/// a shell, else in single quotes.
+#[doc(hidden)]
+pub fn quoted(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+=:@%,".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        return word.to_string();
+    }
+    format!("'{}'", word.replace('\'', r"'\''"))
 }
 
 /// What a store needs for one step of the number (B2). There is no kind "nothing": a step that changed nothing

@@ -448,7 +448,7 @@ impl Tenants {
             let mut next = Some(first);
             while let Some((id, dir)) = next {
                 eprintln!("magpie-server: the store of tenant {id:?} has an older format: its upgrade in place starts (--upgrade auto). The tenant answers 503 until it is done; no old copy is kept.");
-                let done = magpiedb::upgrade::run_no_old_copy(&dir, &opts);
+                let done = magpiedb::upgrade::run_with(&dir, &opts, false, &magpiedb::upgrade::UpgradeProgress::new());
                 let mut up = upgrades.lock().unwrap();
                 match done {
                     Ok(r) => eprintln!("magpie-server: the store of tenant {id:?} is upgraded to format version {} ({} spans, {} scores): its requests are taken again.", r.to, r.spans, r.scores),

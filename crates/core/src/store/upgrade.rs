@@ -9,8 +9,9 @@
 //! 1. Inspect: the door, the marks, the whole tail read, the room, the checksums of the source. Only reads.
 //! 2. Prepare: `gen-N+1/` is made, empty.
 //! 3. Build: every live span and score of the source is read (`Source`, the read path of `Export`) and written
-//!    into a store on `gen-N+1` (`Store::open_in`, `Store::replay`). Every commit of that store holds the commit
-//!    number of the source.
+//!    into a store on `gen-N+1` (`Store::open_in`, `Store::prepare_replay`). Every commit of that store holds the
+//!    commit number of the source. Several threads read and prepare, and one puts the parts in their order
+//!    (`Source::walk`).
 //! 4. Verify: the new generation is walked with the same code: the counts and the sums of the lines are equal.
 //! 5. Recover: the log files of the source are copied byte for byte, and a normal open of `gen-N+1` applies them.
 //! 6. Publish: the record is replaced (one rename), with the flush order of B4.
@@ -21,17 +22,20 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tantivy::collector::{Count, DocSetCollector};
 use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
 use tantivy::schema::{IndexRecordOption, Value};
-use tantivy::{Index, Searcher, TantivyDocument, Term};
+use tantivy::{Directory, HasLen, Index, Searcher, TantivyDocument, Term};
 
 use super::delete::ByNum;
 use super::{commit_seq, commit_seq_as, live_files, payload_seq_as, reader, refuse, span_sizes, testing, Durability, Options, Store, Undo, WriterLock, TRACES_DIR};
 use crate::dir::IndexDir;
-use crate::export::{Entry, Export};
+use crate::export::{Entry, Export, Rows};
+use crate::ordered::{ordered, Out};
 use crate::packed::{Cache as PackedCache, Packed};
 use crate::query::{time_range, NumSet};
 use crate::span::{f, Fields, DOC_COMMIT, DOC_SCORE, DOC_SPAN, DOC_TRACE, SCHEMA_VERSION};
@@ -105,6 +109,121 @@ fn yes() -> bool {
     true
 }
 
+/// How far an upgrade is, and the way to stop it: for another thread than the one that runs the upgrade
+/// (`upgrade::run_with`).
+#[derive(Debug, Default)]
+pub struct UpgradeProgress {
+    /// The step (from 1; 0: not started), and the part of it that `done` of `total` covers, in percent.
+    at: Mutex<(u32, [u32; 2])>,
+    done: AtomicU64,
+    total: AtomicU64,
+    stop: std::sync::atomic::AtomicBool,
+}
+
+/// Where an upgrade is now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpgradeNow {
+    /// The step that runs, from 1 to `steps`.
+    pub step: u32,
+    pub steps: u32,
+    /// What the step does, in words for a person.
+    pub what: &'static str,
+    /// How much of the step is done. The steps do not take equally long.
+    pub percent: u32,
+}
+
+/// The steps that a person sees (`UpgradeNow::what`). Not the steps of `UpgradeReport::steps`: those are many and
+/// short.
+const SHOWN: [&str; 5] = ["reading the old files", "copying the spans and scores", "comparing the copy with the old files", "applying the write log", "switching to the new files"];
+
+impl UpgradeProgress {
+    pub fn new() -> UpgradeProgress {
+        UpgradeProgress::default()
+    }
+
+    /// None: the upgrade has not started.
+    pub fn now(&self) -> Option<UpgradeNow> {
+        let (step, [from, to]) = *self.at.lock().unwrap_or_else(|e| e.into_inner());
+        let what = SHOWN.get((step as usize).checked_sub(1)?)?;
+        let (done, total) = (self.done.load(Relaxed), self.total.load(Relaxed).max(1));
+        let part = (done.min(total) as u128 * (to - from) as u128 / total as u128) as u32;
+        Some(UpgradeNow { step, steps: SHOWN.len() as u32, what, percent: from + part })
+    }
+
+    /// Asks the upgrade to end. It ends with an error within a moment, and the store is as it was before; only the
+    /// last step (the write log, the switch) runs to its end.
+    pub fn stop(&self) {
+        self.stop.store(true, Relaxed);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stop.load(Relaxed)
+    }
+
+    fn part(&self, step: u32, percent: [u32; 2], total: u64) {
+        let mut at = self.at.lock().unwrap_or_else(|e| e.into_inner());
+        self.done.store(0, Relaxed);
+        self.total.store(total, Relaxed);
+        *at = (step, percent);
+    }
+
+    fn add(&self, done: u64) {
+        self.done.fetch_add(done, Relaxed);
+    }
+
+    /// The question of every loop of the upgrade: an error when someone asked it to end.
+    fn go_on(&self) -> Result<()> {
+        if !self.stopped() {
+            return Ok(());
+        }
+        let step = self.now().map_or(0, |n| n.step);
+        Err(Error::Io(std::io::Error::new(std::io::ErrorKind::Interrupted, format!("the upgrade was stopped in step {step} of {}: the store is as it was before it, and the next start begins it again", SHOWN.len()))))
+    }
+}
+
+/// How often an upgrade of an open (`Upgrade::Auto`) may start and not end (a kill, no memory, a stop) before the
+/// opens refuse to start it again. Without a limit, a machine that stops a long upgrade at a fixed time starts it
+/// again for ever, and the store never opens.
+const MAX_STARTS: u32 = 3;
+
+/// The file in the store folder that counts those starts. The store folder may hold it: every look at the folder
+/// passes over a name with a dot (door.rs).
+const STARTS: &str = ".magpie-upgrade-starts.json";
+
+/// What `STARTS` holds.
+#[derive(Serialize, Deserialize)]
+struct Starts {
+    from: u32,
+    to: u32,
+    starts: u32,
+    last_at_ms: i64,
+}
+
+impl Starts {
+    /// One more start, on the drive before the work begins. An error after `MAX_STARTS` starts with no end.
+    fn count(root: &Path, from: u32) -> Result<()> {
+        let path = root.join(STARTS);
+        // A file that cannot be read counts as none: it is not part of the store, and nothing else writes it.
+        let before = fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Starts>(&b).ok()).filter(|s| (s.from, s.to) == (from, SCHEMA_VERSION)).map_or(0, |s| s.starts);
+        if before >= MAX_STARTS {
+            return Err(refuse(format!(
+                "{}: the upgrade of this store was started {before} times and stopped each time before its end (a kill, no memory, a limit on the time of a start), so it is not started again by itself. The store is as it was. Run it by hand, where nothing stops it: {}. (Or delete {} to let it start by itself again.)",
+                root.display(),
+                crate::upgrade::command("upgrade", root, ""),
+                path.display()
+            )));
+        }
+        let mut file = File::create(&path)?;
+        file.write_all(&serde_json::to_vec(&Starts { from, to: SCHEMA_VERSION, starts: before + 1, last_at_ms: now_ms() }).map_err(std::io::Error::other)?)?;
+        file.sync_all()?;
+        flush_quietly(root)
+    }
+
+    fn forget(root: &Path) {
+        let _ = fs::remove_file(root.join(STARTS));
+    }
+}
+
 /// The steps of one call, for the tests of a crash or an error in the middle (`testing::UPGRADE_ABORT_AT`,
 /// `testing::UPGRADE_FAIL_AT`, `testing::UPGRADE_STEPS`).
 struct Steps {
@@ -157,6 +276,11 @@ fn flushed(file: &File, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `flush` of a folder for a file that is not part of the store: the tests of the order of publish do not see it.
+fn flush_quietly(path: &Path) -> Result<()> {
+    Ok(File::open(path)?.sync_all()?)
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
@@ -182,6 +306,54 @@ fn hash(line: &str) -> u128 {
     b.write(line.as_bytes());
     ((a.finish() as u128) << 64) | b.finish() as u128
 }
+
+impl Sums {
+    fn and(&mut self, o: Sums) {
+        self.spans += o.spans;
+        self.scores += o.scores;
+        self.span_sum = self.span_sum.wrapping_add(o.span_sum);
+        self.score_sum = self.score_sum.wrapping_add(o.score_sum);
+    }
+}
+
+/// Some spans or some scores of a source, in the order of the walk.
+enum Part {
+    Spans(Vec<Span>),
+    Scores(Vec<Score>),
+}
+
+/// How a walk shares its work out (`Source::walk`).
+struct Workers {
+    /// The threads that read the stored documents and make something of them. 1: no thread of its own.
+    threads: usize,
+    /// What the parts of all threads may hold in memory together.
+    memory: u64,
+}
+
+impl Workers {
+    /// Of a rebuild with these options. One thread when the store that it builds takes no groups (`bulk::limits`: a
+    /// small machine, or a caller who wants a small store, as a server with many tenants): its one index worker is
+    /// then the slow part, and the threads would only take CPU from others.
+    /// `alone`: nothing else works meanwhile (the walk of `verify`).
+    fn of(opts: &Options, source: &Source, alone: bool) -> Workers {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let many = source.next_piece == 0 && crate::bulk::limits(opts, cores).is_some();
+        let threads = match testing::UPGRADE_WORKERS.load(Relaxed) {
+            0 if !many => 1,
+            0 if alone => cores.clamp(1, 16),
+            // The groups of the new store have three of four CPUs (bulk.rs).
+            0 => (cores / 4).clamp(2, 8),
+            n if source.next_piece == 0 => n,
+            _ => 1,
+        };
+        Workers { threads, memory: (threads as u64 * 4 * PART_LINES).min(256 << 20) }
+    }
+}
+
+/// A thread of a walk takes rows for about this much text at a time.
+const PART_LINES: u64 = 4 << 20;
+/// What a part holds in memory for each byte of its lines: the values, their documents and the lines.
+const PART_COST: u64 = 3;
 
 /// How a source that stopped between the two commits of a commit is read (B5): the three rules of
 /// `Writer::repair`, with no write to the source.
@@ -301,63 +473,153 @@ impl Source {
         }
     }
 
+    /// The spans and the scores of both indexes: what a walk reads (about: a source between its two commits).
+    fn rows(&self) -> Result<u64> {
+        Ok(self.spans.num_docs() + self.traces.search(&*self.of_type(DOC_SCORE), &Count)? as u64)
+    }
+
     fn trace_count(&self) -> Result<u64> {
         Ok(self.traces.search(&*self.of_type(DOC_TRACE), &Count)? as u64)
     }
 
-    /// Every live span (by start) and every score of the store, in batches, with the sums of their lines. A span
-    /// is read with the read path of `Export`: a text with a pointer comes back whole, and the costs are the
-    /// stored whole nano-dollars.
-    fn walk(&self, mut spans: impl FnMut(Vec<Span>) -> Result<()>, mut scores: impl FnMut(Vec<Score>) -> Result<()>) -> Result<Sums> {
+    /// Every live span (by start) and every score of the store, in parts, with the sums of their lines. `make` gets
+    /// each part on one of several threads, and `take` what it made, on the thread of the caller and in the order of
+    /// the walk. A span is read with the read path of `Export`: a text with a pointer comes back whole, and the costs
+    /// are the stored whole nano-dollars.
+    fn walk<T: Send>(&self, w: &Workers, progress: &UpgradeProgress, make: impl Fn(Part) -> Result<T> + Sync, mut take: impl FnMut(T) -> Result<()>) -> Result<Sums> {
         let mut sums = Sums::default();
-        let mut export = Export::spans_of(&self.spans, &*self.span_query(), self.fields)?;
-        while let Some(rows) = export.entries()? {
-            let mut batch = Vec::with_capacity(rows.len());
-            for (entry, line) in rows {
-                let Entry::Span(span) = entry else { return Err(refuse("the walk of the spans gave a score".into())) };
-                (sums.spans, sums.span_sum) = (sums.spans + 1, sums.span_sum.wrapping_add(hash(&line)));
-                batch.push(*span);
-            }
-            spans(batch)?;
-        }
-        drop(export);
-        let mut one = |score: Score, line: &str, batch: &mut Vec<Score>| {
-            (sums.scores, sums.score_sum) = (sums.scores + 1, sums.score_sum.wrapping_add(hash(line)));
-            batch.push(score);
+        let mut took = |(made, part): (T, Sums)| {
+            progress.go_on()?;
+            take(made)?;
+            progress.add(part.spans + part.scores);
+            sums.and(part);
+            Ok(())
         };
-        let mut export = Export::scores_of(&self.traces, &*self.of_type(DOC_SCORE), self.fields)?;
-        while let Some(rows) = export.entries()? {
-            let mut batch = Vec::with_capacity(rows.len());
-            for (entry, line) in rows {
-                let Entry::Score(score) = entry else { return Err(refuse("the walk of the scores gave a span".into())) };
-                if let Some(Apart::Plain { score_keys, .. }) = &self.apart {
-                    // A score that the commit wrote which is taken back.
-                    if self.fields.score_key(&score).value().as_str().is_some_and(|k| score_keys.contains(k)) {
-                        continue;
+        let exports = [Export::spans_of(&self.spans, &*self.span_query(), self.fields)?, Export::scores_of(&self.traces, &*self.of_type(DOC_SCORE), self.fields)?];
+        for mut export in exports {
+            let part = |rows: Vec<(Entry, String)>| -> Result<(T, Sums)> {
+                let (part, sums) = self.part(rows)?;
+                Ok((make(part)?, sums))
+            };
+            if w.threads <= 1 {
+                while let Some(rows) = export.entries()? {
+                    took(part(rows)?)?;
+                }
+                continue;
+            }
+            // Lines and rows read so far: they say how many rows hold about `PART_LINES`. The first ones are a guess.
+            let (lines, read) = (AtomicU64::new(PART_LINES), AtomicU64::new(512));
+            let next = || -> Result<Option<(Rows, u64)>> {
+                progress.go_on()?;
+                let one = (lines.load(Relaxed) / read.load(Relaxed).max(1)).max(1);
+                Ok(export.rows((PART_LINES / one).clamp(1, 16_384) as usize)?.map(|rows| {
+                    let bytes = (rows.len() as u64 * one).min(PART_LINES) * PART_COST;
+                    (rows, bytes)
+                }))
+            };
+            let work = |mut rows: Rows, out: &Out<'_, Result<(T, Sums)>>| {
+                // The item holds the memory of one part. A part that is larger (a huge text) asks for the rest.
+                let mut first = true;
+                loop {
+                    let (entries, bytes) = match rows.part() {
+                        Ok(Some(p)) => p,
+                        Ok(None) => return,
+                        Err(e) => return out.put(Err(e)),
+                    };
+                    lines.fetch_add(bytes as u64, Relaxed);
+                    read.fetch_add(entries.len() as u64, Relaxed);
+                    let more = (bytes as u64).saturating_sub(if first { PART_LINES } else { 0 }) * PART_COST;
+                    if more > 0 {
+                        out.room(more);
+                    }
+                    first = false;
+                    let made = part(entries);
+                    let bad = made.is_err();
+                    out.put(made);
+                    if bad {
+                        return;
                     }
                 }
-                one(*score, &line, &mut batch);
-            }
-            scores(batch)?;
+            };
+            ordered(w.threads, w.memory, next, work, |made| took(made?))?;
         }
         if let Some(Apart::Plain { old_scores, .. }) = &self.apart {
-            let mut batch = Vec::with_capacity(old_scores.len());
+            let mut part = Sums::default();
             for score in old_scores {
-                let line = crate::export::score_line(score)?;
-                one(score.clone(), &line, &mut batch);
+                (part.scores, part.score_sum) = (part.scores + 1, part.score_sum.wrapping_add(hash(&crate::export::score_line(score)?)));
             }
-            scores(batch)?;
+            took((make(Part::Scores(old_scores.clone()))?, part))?;
         }
         Ok(sums)
     }
 
-    /// Tantivy's checksum of every file that the two `meta.json` name (and that Tantivy manages).
-    fn checksums(&self, what: &str) -> Result<()> {
-        for (index, sub) in [(&self.index, ""), (&self.tindex, TRACES_DIR)] {
-            let bad = index.validate_checksum()?;
-            if let Some(file) = bad.iter().min() {
-                return Err(refuse(format!("{what}: the checksum of {} is wrong ({} files of {} damaged): the files of the store are damaged. Nothing was changed", Path::new(sub).join(file).display(), bad.len(), if sub.is_empty() { "the span index" } else { "the traces index" })));
+    /// Rows of one export as a part of the walk, with the sums of their lines.
+    fn part(&self, rows: Vec<(Entry, String)>) -> Result<(Part, Sums)> {
+        let mut sums = Sums::default();
+        let (mut spans, mut scores) = (Vec::new(), Vec::new());
+        for (entry, line) in rows {
+            match entry {
+                Entry::Span(span) => {
+                    (sums.spans, sums.span_sum) = (sums.spans + 1, sums.span_sum.wrapping_add(hash(&line)));
+                    spans.push(*span);
+                }
+                Entry::Score(score) => {
+                    if let Some(Apart::Plain { score_keys, .. }) = &self.apart {
+                        // A score that the commit wrote which is taken back.
+                        if self.fields.score_key(&score).value().as_str().is_some_and(|k| score_keys.contains(k)) {
+                            continue;
+                        }
+                    }
+                    (sums.scores, sums.score_sum) = (sums.scores + 1, sums.score_sum.wrapping_add(hash(&line)));
+                    scores.push(*score);
+                }
             }
+        }
+        // An export has rows of one kind.
+        Ok((if spans.is_empty() { Part::Scores(scores) } else { Part::Spans(spans) }, sums))
+    }
+
+    /// Tantivy's checksum of every file that the two `meta.json` name (and that Tantivy manages), as
+    /// `Index::validate_checksum` asks it, on `threads` threads: the largest files first.
+    fn checksums(&self, what: &str, threads: usize, progress: &UpgradeProgress) -> Result<()> {
+        let mut files: Vec<(u64, usize, PathBuf)> = Vec::new();
+        let indexes = [&self.index, &self.tindex];
+        for (i, index) in indexes.iter().enumerate() {
+            let managed = index.directory().list_managed_files();
+            for file in live_files(&index.load_metas()?) {
+                if managed.contains(&file) {
+                    let size = index.directory().open_read(&file).map_or(0, |f| f.len() as u64);
+                    files.push((size, i, file));
+                }
+            }
+        }
+        files.sort_by(|a, b| b.cmp(a));
+        let at = std::sync::atomic::AtomicUsize::new(0);
+        let look = || -> Result<Vec<(usize, &Path)>> {
+            let mut bad = Vec::new();
+            while let Some((size, i, file)) = files.get(at.fetch_add(1, Relaxed)) {
+                progress.go_on()?;
+                if !indexes[*i].directory().validate_checksum(file).map_err(tantivy::TantivyError::from)? {
+                    bad.push((*i, file.as_path()));
+                }
+                progress.add(*size);
+            }
+            Ok(bad)
+        };
+        let mut bad = Vec::new();
+        std::thread::scope(|s| -> Result<()> {
+            // A thread that the system does not give is work for the others.
+            let others: Vec<_> = (1..threads.min(files.len())).map_while(|_| std::thread::Builder::new().name("magpie-checksum".into()).spawn_scoped(s, look).ok()).collect();
+            bad.extend(look()?);
+            for t in others {
+                bad.extend(t.join().map_err(|_| refuse(format!("{what}: a thread that read a file of the store panicked")))??);
+            }
+            Ok(())
+        })?;
+        if let Some((i, file)) = bad.iter().min() {
+            let (sub, name) = [("", "the span index"), (TRACES_DIR, "the traces index")][*i];
+            let n = bad.iter().filter(|b| b.0 == *i).count();
+            return Err(refuse(format!("{what}: the checksum of {} is wrong ({n} files of {name} damaged): the files of the store are damaged. Nothing was changed", Path::new(sub).join(file).display())));
         }
         Ok(())
     }
@@ -418,6 +680,26 @@ impl OldCopy {
 
     fn bytes(&self) -> u64 {
         self.root.iter().chain(&self.gens).map(|p| tree_bytes(p)).sum()
+    }
+}
+
+/// The folder of the old copy that the upgrade which made the live generation kept, when that copy is still a store
+/// (`undo` can go back to it). None: there is none, or a finalize began to remove it (it removes `meta.json` first).
+fn whole_old_copy(root: &Path, live: &Path) -> Option<PathBuf> {
+    let state: State = serde_json::from_slice(&fs::read(live.join(STATE)).ok()?).ok()?;
+    let live_gen = crate::upgrade::generation(root, live);
+    if state.generation != live_gen || state.from_generation >= live_gen {
+        return None;
+    }
+    let old = old_folder(root, &state);
+    old.join("meta.json").exists().then_some(old)
+}
+
+/// The live folder of the store before the upgrade that wrote `state`.
+fn old_folder(root: &Path, state: &State) -> PathBuf {
+    match state.from_generation {
+        1 => root.to_path_buf(),
+        g => root.join(door::gen_name(g)),
     }
 }
 
@@ -518,9 +800,10 @@ fn also(first: Error, second: &Error) -> Error {
 /// an upgrade writes no text that the source does not hold (U5). The old files stay as the old copy, until
 /// `finalize` (or `undo`).
 ///
-/// `keep_old` false (`Upgrade::Auto`): the old files are removed right after the publish.
-pub(crate) fn rebuild(root: &Path, opts: &Options, same: bool, keep_old: bool) -> Result<UpgradeReport> {
-    let mut steps = Steps::new();
+/// `keep_old` false (`Upgrade::Auto`): the old files are removed right after the publish, and the starts that do not
+/// end are counted (`Starts`).
+pub(crate) fn rebuild(root: &Path, opts: &Options, same: bool, keep_old: bool, progress: &UpgradeProgress) -> Result<UpgradeReport> {
+    let steps = Steps::new();
     let (lock, live, from) = enter(root)?;
     // What an upgrade that did not finish left: under the lock and after the door, as a writer open.
     crate::upgrade::remove_leftovers(root, &live)?;
@@ -530,16 +813,35 @@ pub(crate) fn rebuild(root: &Path, opts: &Options, same: bool, keep_old: bool) -
     let plan = crate::upgrade::plan(from);
     let old = OldCopy::of(root, &live)?;
     if !old.is_empty() {
+        let back = match whole_old_copy(root, &live) {
+            Some(_) => format!("Finalize that upgrade first ({}), or go back to it ({})", crate::upgrade::command("upgrade", root, "--finalize"), crate::upgrade::command("upgrade", root, "--undo")),
+            None => format!("A finalize began to remove it and did not end: run it again ({})", crate::upgrade::command("upgrade", root, "--finalize")),
+        };
         return Err(refuse(format!(
-            "{}: the old copy of an earlier upgrade is still there ({} MB): a store keeps one old copy at most. Finalize that upgrade first (`upgrade --finalize`), or go back to it (`upgrade --undo`). Nothing was changed",
+            "{}: the old copy of an earlier upgrade is still there ({} MB): a store keeps one old copy at most. {back}. Nothing was changed",
             root.display(),
             old.bytes().div_ceil(1 << 20)
         )));
     }
+    if !keep_old {
+        Starts::count(root, from)?;
+    }
+    let done = rebuild_now(root, live, from, opts, plan, keep_old, steps, progress);
+    // An upgrade that was stopped did not end; every other answer is an end, and the next start counts from 0. (A
+    // kill and a panic leave the count too.)
+    if !(done.is_err() && progress.stopped()) {
+        Starts::forget(root);
+    }
+    drop(lock);
+    done
+}
+
+/// `rebuild` after its questions, under the writer lock that it holds.
+#[allow(clippy::too_many_arguments)] // one caller
+fn rebuild_now(root: &Path, live: PathBuf, from: u32, opts: &Options, plan: crate::upgrade::Plan, keep_old: bool, mut steps: Steps, progress: &UpgradeProgress) -> Result<UpgradeReport> {
     let from_gen = crate::upgrade::generation(root, &live);
     let gen = root.join(door::gen_name(from_gen + 1));
     let what = root.display().to_string();
-
     // 1. Inspect. Only reads.
     let (source, tail, source_bytes) = steps.run("inspect", || {
         let source = Source::open(&live, from)?;
@@ -550,7 +852,8 @@ pub(crate) fn rebuild(root: &Path, opts: &Options, same: bool, keep_old: bool) -
         // The log sink of the caller: what the open of the new generation (`recover`) would refuse is refused
         // here, before a byte is written.
         sink_fits(root, &live, opts, &tail, source.base_seq(), plan.queries_change)?;
-        source.checksums(&what)?;
+        progress.part(1, [0, 100], source_bytes);
+        source.checksums(&what, Workers::of(opts, &source, true).threads, progress)?;
         Ok((source, tail, source_bytes))
     })?;
     let mut report = UpgradeReport {
@@ -575,9 +878,11 @@ pub(crate) fn rebuild(root: &Path, opts: &Options, same: bool, keep_old: bool) -
 
     // 3 to 5, and the first steps of publish: a failure removes the new folder, and the store is the source.
     let built = (|| -> Result<State> {
-        let sums = steps.run("build", || build(root, &gen, &source, opts))?;
+        let sums = steps.run("build", || build(root, &gen, &source, opts, progress))?;
         (report.spans, report.scores) = (sums.spans, sums.scores);
-        report.traces = steps.run("verify", || verify(&gen, &source, &sums))?;
+        report.traces = steps.run("verify", || verify(&gen, &source, &sums, opts, progress))?;
+        progress.go_on()?;
+        progress.part(4, [0, 100], 1);
         if plan.queries_change {
             // The step changes what a query means: no delete of the tail is run from its old record (B7).
             report.deletes_not_run = steps.run("write-tail-again", || {
@@ -596,6 +901,8 @@ pub(crate) fn rebuild(root: &Path, opts: &Options, same: bool, keep_old: bool) -
         })?;
         let seq = commit_seq(&fs::read(gen.join("meta.json"))?, &what)?.ok_or_else(|| refuse(format!("{}: the new generation has no commit", gen.display())))?;
         let state = State { from_compat: from, to_compat: SCHEMA_VERSION, from_generation: from_gen, generation: from_gen + 1, last_record: seq + wal::records_after(&gen, seq)?, published_at_ms: now_ms(), keep_old };
+        progress.go_on()?;
+        progress.part(5, [0, 100], 1);
         // Publish, steps 1 to 4 (B4). The files that the upgrade wrote itself: the copies of the tail were flushed
         // at their copy; the files of an index commit are flushed by the commit.
         steps.run("publish-flush-files", || {
@@ -634,18 +941,19 @@ pub(crate) fn rebuild(root: &Path, opts: &Options, same: bool, keep_old: bool) -
     report.wal_seq = state.last_record;
     report.old_copy_bytes = OldCopy::of(root, &gen)?.bytes();
     if !keep_old {
-        // The upgrade of an open: no old copy. (A stop from here on: `finish_auto` of the next such open.)
+        // The upgrade of an open: no old copy. (A stop from here on: `finish_auto` of the next open for writing.)
+        Starts::forget(root);
         remove_old(root, &gen, &mut steps)?;
         report.old_copy_bytes = 0;
     }
     report.steps = steps.names;
-    drop(lock);
     Ok(report)
 }
 
-/// An open for writing with `Upgrade::Auto`, under the writer lock of the store: the old files that an upgrade of
-/// such an open left when it stopped before it removed them all go now. The old copy that a person keeps (the
-/// command; `keep_old`) stays.
+/// Every open for writing of a store in a generation folder, under the writer lock of the store: the old files that
+/// an upgrade of an open (`Upgrade::Auto`) left when it stopped before it removed them all go now, whatever this open
+/// says about upgrades (a server opens the stores of its tenants with `Never`, and upgrades them itself). The old
+/// copy that a person keeps (the command; `keep_old`) stays.
 pub(super) fn finish_auto(root: &Path, live: &Path) -> Result<()> {
     if live == root || OldCopy::of(root, live)?.is_empty() {
         return Ok(());
@@ -653,16 +961,18 @@ pub(super) fn finish_auto(root: &Path, live: &Path) -> Result<()> {
     let auto = fs::read(live.join(STATE)).ok().and_then(|b| serde_json::from_slice::<State>(&b).ok()).is_some_and(|s| !s.keep_old);
     if auto {
         remove_old(root, live, &mut Steps::new())?;
+        Starts::forget(root);
     }
     Ok(())
 }
 
 /// State 3: every live span and score of the source into a store on `gen`.
-fn build(root: &Path, gen: &Path, source: &Source, opts: &Options) -> Result<Sums> {
+fn build(root: &Path, gen: &Path, source: &Source, opts: &Options, progress: &UpgradeProgress) -> Result<Sums> {
     let build = Options {
         durability: Durability::None,
         commit_interval: None,
-        // One indexing thread: the spans of a trace stay together (D4, D53).
+        // One indexing thread of Tantivy: the spans of a trace stay together (D4, D53). (A large store is built with
+        // groups, several segments side by side, each of one stretch of the walk: bulk.rs. They do not change this.)
         indexing_threads: 1,
         read_only: false,
         retention: None,
@@ -680,21 +990,27 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options) -> Result<Sum
         ..opts.clone()
     };
     // Every commit of the build store holds the commit number of the source.
-    let store = Store::open_in(root, gen, build, Some(source.base_seq()))?;
-    let mut change = testing::UPGRADE_CHANGE.get();
+    let store = Store::open_in(root, gen, build.clone(), Some(source.base_seq()))?;
+    let change = AtomicU8::new(testing::UPGRADE_CHANGE.get());
+    progress.part(2, [0, 100], source.rows()?);
     let sums = source.walk(
-        |mut spans| {
-            // The test switch: a span that is not the span of the source goes into the new generation.
-            for s in spans.iter_mut() {
-                match change {
-                    1 => (s.output.push('!'), change = 0).1,
-                    2 if s.trace_id == "t0000" && s.span_id == "s1" => s.output.push('!'),
-                    _ => {}
+        &Workers::of(&build, source, false),
+        progress,
+        |part| match part {
+            Part::Spans(mut spans) => {
+                // The test switch: a span that is not the span of the source goes into the new generation.
+                for s in spans.iter_mut() {
+                    match change.load(Relaxed) {
+                        1 if change.swap(0, Relaxed) == 1 => s.output.push('!'),
+                        2 if s.trace_id == "t0000" && s.span_id == "s1" => s.output.push('!'),
+                        _ => {}
+                    }
                 }
+                store.prepare_replay(spans)
             }
-            store.replay(spans).map(drop)
+            Part::Scores(scores) => store.prepare_replay_scores(scores),
         },
-        |scores| store.replay_scores(scores).map(drop),
+        |batch| batch.map_or(Ok(()), |b| store.put(b).map(drop)),
     )?;
     store.close()?;
     // `Wal::open` made an empty current file: no file is in `wal/` of the new generation before the tail is copied.
@@ -713,13 +1029,15 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options) -> Result<Sum
 }
 
 /// State 4: the new generation is walked with the code that read the source. Returns its count of traces.
-fn verify(gen: &Path, source: &Source, sums: &Sums) -> Result<u64> {
+fn verify(gen: &Path, source: &Source, sums: &Sums, opts: &Options, progress: &UpgradeProgress) -> Result<u64> {
     let new = Source::open(gen, SCHEMA_VERSION)?;
     let what = gen.display().to_string();
     if new.apart.is_some() || new.span_seq != source.base_seq() {
         return Err(refuse(format!("{what}: the new generation is not at the commit of the source ({} and {}, the source {})", new.span_seq, new.trace_seq, source.base_seq())));
     }
-    let got = new.walk(|_| Ok(()), |_| Ok(()))?;
+    let w = Workers::of(opts, &new, true);
+    progress.part(3, [0, 80], new.rows()?);
+    let got = new.walk(&w, progress, |_| Ok(()), Ok)?;
     if got != *sums {
         return Err(refuse(format!(
             "{what}: the new generation does not hold what the source holds: {} spans and {} scores read from the source, {} spans and {} scores in the new generation{}. The store is the source; nothing of it was changed",
@@ -740,7 +1058,8 @@ fn verify(gen: &Path, source: &Source, sums: &Sums) -> Result<u64> {
     if !matches!(source.apart, Some(Apart::Plain { .. })) && traces != source.trace_count()? {
         return Err(refuse(format!("{what}: the new generation has {traces} traces, the source {}", source.trace_count()?)));
     }
-    new.checksums(&what)?;
+    progress.part(3, [80, 100], new.bytes(gen)?);
+    new.checksums(&what, w.threads, progress)?;
     Ok(traces)
 }
 
@@ -854,14 +1173,23 @@ fn sink_fits(root: &Path, live: &Path, opts: &Options, tail: &wal::Tail, committ
     // refusal (restore from the copy) is wrong when the undo went back to another format.
     sink_after_undo(root, live, Some(holds), false, false)?;
     wal::sink_from(live, Some(holds), tail.last_seq, tail.oldest, committed_seq)?;
-    // A tail that is written again starts after the commit: a copy that lacks a record of the commit cannot be
-    // filled from the new log.
-    if let (true, crate::SinkHolds::UpTo(kept)) = (queries_change, holds) {
-        if kept < committed_seq {
-            return Err(refuse(format!(
-                "{what}: the log sink (Options::log_sink) holds the records up to {kept}, and the last commit of the store holds the records up to {committed_seq}: this upgrade writes the write log again from the commit on, so the copy would have a gap. Open the store once with the sink in the build that wrote it (the open gives the sink the records), then run the upgrade. Nothing was changed"
-            )));
-        }
+    // A tail that is written again (B7) has a record that does nothing in the place of each delete that is not
+    // carried. The sink must never get such a record from a generation that is not the store yet: a stop before the
+    // publish leaves the source, whose log has the delete under that number, and no later open would see that the
+    // copy is different. So the sink must hold the whole log before: `recover` then has nothing to give it.
+    let lacks = match holds {
+        crate::SinkHolds::UpTo(kept) => kept < tail.last_seq,
+        crate::SinkHolds::Nothing => tail.oldest.is_some(),
+    };
+    if queries_change && lacks {
+        let has = match holds {
+            crate::SinkHolds::UpTo(kept) => format!("holds the records up to {kept}"),
+            crate::SinkHolds::Nothing => "holds no record".to_string(),
+        };
+        return Err(refuse(format!(
+            "{what}: the log sink (Options::log_sink) {has}, and the write log of this store goes to record {}: this upgrade writes the end of the write log again, so the sink must have all of the old one first. Open the store once with the sink in the build that wrote it (the open gives the sink the records), close it, then run the upgrade. Nothing was changed",
+            tail.last_seq
+        )));
     }
     Ok(())
 }
@@ -895,6 +1223,9 @@ pub struct UpgradeCheck {
     /// The old copy that an earlier upgrade kept: its bytes (0: none), and when that upgrade was published (ms).
     pub old_copy_bytes: u64,
     pub old_copy_since_ms: Option<i64>,
+    /// `undo` can go back to that copy. false with `old_copy_bytes` over 0: a finalize began to remove it and did
+    /// not end; only `finalize` goes on from there.
+    pub can_undo: bool,
     /// Folders of an upgrade that did not finish (each holds a copy of text of the store). The next `upgrade`,
     /// `finalize`, `undo` or writer open of this build removes them.
     pub leftovers: Vec<PathBuf>,
@@ -928,6 +1259,7 @@ pub(crate) fn check(root: &Path, opts: &Options) -> Result<UpgradeCheck> {
         enough_room: true,
         old_copy_bytes: old.map_or(0, |o| o.0),
         old_copy_since_ms: old.and_then(|o| o.1),
+        can_undo: whole_old_copy(root, &live).is_some(),
         leftovers,
         ..Default::default()
     };
@@ -1030,7 +1362,7 @@ pub(crate) fn undo(root: &Path, lose_writes: bool) -> Result<UpgradeReport> {
     if state.generation != live_gen || state.from_generation >= live_gen {
         return Err(refuse(format!("{}: it names generation {} made from {}, and the live generation is {live_gen}. Nothing was changed", live.join(STATE).display(), state.generation, state.from_generation)));
     }
-    let old = if state.from_generation == 1 { root.to_path_buf() } else { root.join(door::gen_name(state.from_generation)) };
+    let old = old_folder(root, &state);
     // `finalize` removes this file first.
     if !old.join("meta.json").exists() {
         return Err(refuse(format!("{what}: the old copy of the store is gone (the upgrade was finalized, or a purge removed it): there is nothing to go back to. Nothing was changed")));

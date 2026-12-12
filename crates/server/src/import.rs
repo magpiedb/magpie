@@ -24,7 +24,7 @@
 //!   the line number and the reason of the first few. With `strict` it stops the import. Bad lines are found in
 //!   pass 1, before the store is written to; only a score that the store refuses is found in pass 2.
 //! - **Several threads, one order (ANU-131, D604).** Parsing is the slow part of both passes next to the store, so
-//!   some threads parse and prepare, and the results come back in the order of the input (`ordered.rs`): the report,
+//!   some threads parse and prepare, and the results come back in the order of the input (`ordered.rs` of the core): the report,
 //!   the winner of two copies and the order of the writes are those of one thread.
 //! - **Memory:** `Options::memory_bytes` bounds pass 1. In pass 2 the store has three quarters of it (`store_options`).
 //! - **Disk:** the temporary folder holds every span once as JSON (about the size of the input; more for a
@@ -36,7 +36,6 @@
 // if the speed of F155 is not enough.
 
 mod langsmith;
-mod ordered;
 mod sort;
 
 use std::fs::{self, File};
@@ -45,9 +44,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 
-use magpiedb::internals::{loading, prepare_upsert, put};
+use magpiedb::internals::{loading, ordered, prepare_upsert, put, Out};
 use magpiedb::{Score, Span, Store};
-use ordered::{ordered, Out};
 use serde::Serialize;
 use serde_json::Value;
 use sort::{Key, Merge, Rec, Sorter};

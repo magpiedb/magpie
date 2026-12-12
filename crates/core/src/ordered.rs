@@ -1,4 +1,5 @@
-//! Work side by side with the results in order, in a fixed amount of memory (ANU-131, D604).
+//! Work side by side with the results in order, in a fixed amount of memory (ANU-131, D604): the import of
+//! `magpie-server`, and the rebuild of an upgrade in place (`store/upgrade.rs`).
 //!
 //! One thread reads the items, some threads work on them, and the caller takes the results: item after item, and of
 //! one item in the order it gave them. So the report of an import, the winner of two copies of a span, and the order
@@ -61,7 +62,7 @@ impl Drop for Stop<'_> {
 }
 
 /// Where the work on one item puts its results.
-pub(super) struct Out<'a, O> {
+pub struct Out<'a, O> {
     gate: &'a Gate,
     limit: u64,
     item: u64,
@@ -95,7 +96,7 @@ enum Next<O, E> {
 
 /// Takes the items of `next` with their bytes until it gives None, does `work` on each on at most `workers` threads,
 /// and gives the results to `take` in the order of the items. The first error of `next` or of `take` ends it.
-pub(super) fn ordered<I: Send, O: Send, E: Send + From<io::Error>>(
+pub fn ordered<I: Send, O: Send, E: Send + From<io::Error>>(
     workers: usize,
     limit: u64,
     mut next: impl FnMut() -> Result<Option<(I, u64)>, E> + Send,
@@ -120,7 +121,7 @@ pub(super) fn ordered<I: Send, O: Send, E: Send + From<io::Error>>(
                     }
                 }
             };
-            if let Err(e) = std::thread::Builder::new().name(format!("magpie-import-{i}")).spawn_scoped(s, run) {
+            if let Err(e) = std::thread::Builder::new().name(format!("magpie-work-{i}")).spawn_scoped(s, run) {
                 // The system has no more threads: the ones that run do the work.
                 started = if i == 0 { Err(e) } else { Ok(()) };
                 break;
@@ -145,7 +146,7 @@ pub(super) fn ordered<I: Send, O: Send, E: Send + From<io::Error>>(
                 let _ = jobs.send((what, Out { gate, limit, item, results, waiting, more: Cell::new(0) }));
             }
         };
-        std::thread::Builder::new().name("magpie-import-read".into()).spawn_scoped(s, read)?;
+        std::thread::Builder::new().name("magpie-work-read".into()).spawn_scoped(s, read)?;
         let _stop = Stop(gate);
         let done = (|| {
             for next in items {

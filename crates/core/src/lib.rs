@@ -52,6 +52,7 @@ mod mask;
 mod merge;
 mod narrow;
 mod one_span;
+mod ordered;
 mod owners;
 mod packed;
 mod plan;
@@ -210,6 +211,9 @@ pub mod internals {
     pub fn loading(store: &crate::Store) -> bool {
         store.loading()
     }
+
+    /// Work side by side with the results in order (ordered.rs): the import of `magpie-server` uses it too.
+    pub use crate::ordered::{ordered, Out};
 
     /// The memory of a bulk load on this machine when nobody says one (`Options::load_memory_bytes`): a quarter of the
     /// memory of the machine or of the limit of its container, at most 2 GiB.

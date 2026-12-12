@@ -510,20 +510,11 @@ impl Export {
     fn entry(&mut self, (_, slot, doc): (i64, usize, DocId)) -> Result<(Entry, String)> {
         let o = self.open[slot].as_ref().expect("a row keeps its segment open");
         let d: TantivyDocument = o.store.get(doc)?;
-        match self.kind {
-            Kind::Spans => {
-                let d = self.texts.whole(&o.seg, doc, d)?;
-                let span = exact_span(&self.fields, &d)?;
-                drop(d); // one copy of a big span less while its JSON is made
-                let line = span_line(&span)?;
-                Ok((Entry::Span(Box::new(span)), line))
-            }
-            Kind::Scores => {
-                let score = self.fields.score_from_doc(&d);
-                let line = score_line(&score)?;
-                Ok((Entry::Score(Box::new(score)), line))
-            }
-        }
+        let d = match self.kind {
+            Kind::Spans => self.texts.whole(&o.seg, doc, d)?,
+            Kind::Scores => d,
+        };
+        entry_of(&self.fields, self.kind, d)
     }
 
     /// Lets go of every segment of the owners whose last hour no row that is not a line yet starts in: the rows not
@@ -554,6 +545,28 @@ impl Export {
         self.chunk_of(|e, row| e.entry(row).map(|x| (x.1.len(), x)))
     }
 
+    /// The next rows (at most `n`) in the order of the export, NOT read yet: another thread reads them, next to the
+    /// threads that read the rows before and after (the rebuild of an upgrade in place). Not for a store with pieces
+    /// (an owner of a text can be in a segment that these rows do not name). None: the end.
+    pub(crate) fn rows(&mut self, n: usize) -> Result<Option<Rows>> {
+        let mut out = Rows { fields: self.fields, kind: self.kind, rows: Vec::with_capacity(n.min(CHUNK_ROWS)), segs: Vec::new(), at: 0, batch: n };
+        let mut place: HashMap<usize, usize> = HashMap::new();
+        while out.rows.len() < n {
+            let Some((_, slot, doc)) = self.next_row()? else { break };
+            let o = self.open[slot].as_mut().expect("a row keeps its segment open");
+            let seg = *place.entry(slot).or_insert_with(|| {
+                out.segs.push((o.seg.clone(), None));
+                out.segs.len() - 1
+            });
+            out.rows.push((seg, doc));
+            o.out -= 1;
+            if o.out == 0 && o.rows.is_empty() {
+                self.open[slot] = None; // the rows keep its files open until they are read
+            }
+        }
+        Ok((!out.rows.is_empty()).then_some(out))
+    }
+
     /// The rows of one chunk, each read with `read` (which says how many bytes its row holds).
     fn chunk_of<T>(&mut self, mut read: impl FnMut(&mut Export, (i64, usize, DocId)) -> Result<(usize, T)>) -> Result<Option<Vec<T>>> {
         let mut rows: Vec<(i64, usize, DocId)> = self.pending.drain(..self.batch.min(self.pending.len())).collect();
@@ -566,26 +579,10 @@ impl Export {
         if rows.is_empty() {
             return Ok(None);
         }
-        // Read in the order of the document store, so that rows of one block follow each other. Stop when the
-        // lines hold `CHUNK_BYTES`: the chunk is then the rows from the first up to the first one not read.
-        let mut by_place: Vec<usize> = (0..rows.len()).collect();
-        by_place.sort_unstable_by_key(|&i| (rows[i].1, rows[i].2));
-        let mut lines: Vec<Option<T>> = (0..rows.len()).map(|_| None).collect();
-        let (mut held, mut done) = (0, 0);
-        for i in by_place {
-            if held >= CHUNK_BYTES {
-                break;
-            }
-            let (bytes, line) = read(self, rows[i])?;
-            (held, done) = (held + bytes, done + 1);
-            lines[i] = Some(line);
-        }
-        if lines[0].is_none() {
-            lines[0] = Some(read(self, rows[0])?.1); // every chunk has at least one line
-        }
-        let n = lines.iter().take_while(|l| l.is_some()).count();
+        let (lines, held, done) = read_rows(&rows, |r| (r.1, r.2), |r| read(self, r))?;
+        let n = lines.len();
         let mut out = Vec::with_capacity(n);
-        for (line, &(_, slot, _)) in lines.drain(..n).flatten().zip(&rows) {
+        for (line, &(_, slot, _)) in lines.into_iter().zip(&rows) {
             out.push(line);
             let o = self.open[slot].as_mut().expect("a row keeps its segment open");
             o.out -= 1;
@@ -609,6 +606,95 @@ impl Export {
         self.drop_owners();
         Ok(Some(out))
     }
+}
+
+/// Reads rows in the order of the document store (`place`), so that rows of one block follow each other. It stops when
+/// the values hold `CHUNK_BYTES`: the answer is then the values of the rows from the first up to the first one not
+/// read, at least one. With them: the bytes of all that was read, and how many rows were.
+fn read_rows<R: Copy, T>(rows: &[R], place: impl Fn(&R) -> (usize, DocId), mut read: impl FnMut(R) -> Result<(usize, T)>) -> Result<(Vec<T>, usize, usize)> {
+    let mut by_place: Vec<usize> = (0..rows.len()).collect();
+    by_place.sort_unstable_by_key(|&i| place(&rows[i]));
+    let mut values: Vec<Option<T>> = (0..rows.len()).map(|_| None).collect();
+    let (mut held, mut done) = (0, 0);
+    for i in by_place {
+        if held >= CHUNK_BYTES {
+            break;
+        }
+        let (bytes, value) = read(rows[i])?;
+        (held, done) = (held + bytes, done + 1);
+        values[i] = Some(value);
+    }
+    if let Some(first @ None) = values.first_mut() {
+        *first = Some(read(rows[0])?.1);
+    }
+    Ok((values.into_iter().map_while(|v| v).collect(), held, done))
+}
+
+/// Rows of an export that are not read yet (`Export::rows`), in its order.
+pub(crate) struct Rows {
+    fields: Fields,
+    kind: Kind,
+    /// (place in `segs`, document).
+    rows: Vec<(usize, DocId)>,
+    /// Each segment, with its reader of stored documents (it keeps one unpacked block) once a row of it was read.
+    segs: Vec<(SegmentReader, Option<StoreReader>)>,
+    /// The first row that is in no part yet.
+    at: usize,
+    /// Rows to try for the next part.
+    batch: usize,
+}
+
+impl Rows {
+    pub(crate) fn len(&self) -> usize {
+        self.rows.len() - self.at
+    }
+
+    /// The next rows as values with their lines: at most `CHUNK_BYTES` of lines, and one line more. With them: the
+    /// bytes of the lines. None: all rows are read.
+    pub(crate) fn part(&mut self) -> Result<Option<(Vec<(Entry, String)>, usize)>> {
+        if self.len() == 0 {
+            return Ok(None);
+        }
+        let (fields, kind, segs) = (self.fields, self.kind, &mut self.segs);
+        let rows = &self.rows[self.at..(self.at + self.batch).min(self.rows.len())];
+        let (part, _, done) = read_rows(
+            rows,
+            |r| *r,
+            |(seg, doc)| {
+                let (seg, store) = &mut segs[seg];
+                let store = match store {
+                    Some(s) => s,
+                    None => store.insert(seg.get_store_reader(1)?),
+                };
+                let x = entry_of(&fields, kind, store.get(doc)?)?;
+                Ok((x.1.len(), x))
+            },
+        )?;
+        if done < rows.len() {
+            self.batch = (done / 2).max(1); // as `chunk_of`: rows that were read and not given are read again
+        }
+        self.at += part.len();
+        let bytes = part.iter().map(|x| x.1.len()).sum();
+        Ok(Some((part, bytes)))
+    }
+}
+
+/// A whole stored document (no text of it has a pointer) as the value that `write` or `write_scores` takes, and its
+/// line.
+fn entry_of(fields: &Fields, kind: Kind, d: TantivyDocument) -> Result<(Entry, String)> {
+    Ok(match kind {
+        Kind::Spans => {
+            let span = exact_span(fields, &d)?;
+            drop(d); // one copy of a big span less while its JSON is made
+            let line = span_line(&span)?;
+            (Entry::Span(Box::new(span)), line)
+        }
+        Kind::Scores => {
+            let score = fields.score_from_doc(&d);
+            let line = score_line(&score)?;
+            (Entry::Score(Box::new(score)), line)
+        }
+    })
 }
 
 /// The bindings and the server move an export to other threads.
