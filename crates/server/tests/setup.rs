@@ -115,7 +115,7 @@ fn another_project_gets_the_plain_setup() {
     let s = &r["setups"][0];
     assert_eq!((s["language"].as_str(), s["install"].is_null(), s["code"].is_null()), (Some("python"), true, true));
     assert_eq!(env(s), plain);
-    assert!(s["notes"].to_string().contains("An example: an app in Python"));
+    assert!(s["notes"].to_string().contains("https://docs.magpiedb.com/guides/opentelemetry"));
     assert!(r["frameworks"].as_array().unwrap().is_empty());
 
     let r = setup(&[("Cargo.toml", "[package]\nname = \"agent\"\n")], &[]);

@@ -40,7 +40,7 @@ Magpie runs on your machine as one program, and you look at your agent runs in t
   Magpie listens on the standard OpenTelemetry ports, so an app on the same machine finds it with no address and no key.
 
   <Tabs>
-    <Tab title="OpenAI, Python">
+    <Tab title="OpenAI (Python)">
       ```sh
       pip install openinference-instrumentation-openai opentelemetry-distro opentelemetry-exporter-otlp
       opentelemetry-instrument python app.py
@@ -48,7 +48,7 @@ Magpie runs on your machine as one program, and you look at your agent runs in t
 
       `app.py` is your own app. Its code does not change.
     </Tab>
-    <Tab title="Anthropic, Python">
+    <Tab title="Anthropic (Python)">
       ```sh
       pip install openinference-instrumentation-anthropic opentelemetry-distro opentelemetry-exporter-otlp
       opentelemetry-instrument python app.py
@@ -59,10 +59,10 @@ Magpie runs on your machine as one program, and you look at your agent runs in t
     <Tab title="Node.js">
       Node.js needs one small file next to your app: [OpenAI](/guides/openai-anthropic), [Anthropic](/guides/openai-anthropic), [Vercel AI SDK](/guides/opentelemetry#set-up-your-framework).
     </Tab>
-    <Tab title="An agent framework">
+    <Tab title="Frameworks">
       LangChain, LangGraph, LlamaIndex, the OpenAI Agents SDK and others: [the setup for each one](/guides/opentelemetry#set-up-your-framework).
     </Tab>
-    <Tab title="It has OpenTelemetry">
+    <Tab title="OpenTelemetry">
       Start your app as you do now. If its traces go to another place today, set these two:
 
       ```sh
