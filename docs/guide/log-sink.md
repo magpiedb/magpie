@@ -55,6 +55,7 @@ This example is compiled by `cargo test -p magpiedb --doc` (the docs of `LogSink
 - `keep(first_seq, last_seq, records)` gets every record: in order, with no gap, each record once, one call at a time. The bytes are the bytes of the log file. Written one after the other into a file named `<first_seq as 20 digits>.log`, they are a file of the write log.
 - The bytes come in blocks of at most 1 MiB (`records.blocks()`, or `record.blocks()` for one record). A record can be tens of MB: do not copy it into one buffer.
 - One call can hold the records of many callers: they share it, as they share one disk flush.
+- Before each call the store asks `ready_at()` when your sink can take it (the default: at once). See "A sink with a rate limit" below.
 
 ## When the open is refused
 
@@ -79,6 +80,30 @@ So a slow `keep` makes every write slow. A sink that wants to try again after an
 - **Memory.** The records stay in memory until `keep` returns. `Options::max_sink_bytes` (default 256 MiB) is the limit: at the limit a new write waits. A record larger than the limit waits until the sink holds nothing, then goes in alone. The open gives the records the copy lacks with the same limit.
 - **No sink without a log.** `Durability::None` has no write log: a sink with it is refused at open.
 
+## A sink with a rate limit (`ready_at`)
+
+Not in 0.1.0, it comes with the next release.
+
+Some sinks must not take calls too often: for example at most one object in a bucket every 250 ms, for the cost of the requests. If such a sink waits inside `keep`, a write under steady load waits about two of those waits: the store gives the first record alone, the sink waits with it, and the records that come meanwhile wait for the next call.
+
+Tell the store when your sink can take its next call:
+
+```rust
+fn ready_at(&self) -> Option<std::time::Instant> {
+    // The start of the last call plus 250 ms (None before the first call: at once).
+    self.last_call.lock().unwrap().map(|t| t + std::time::Duration::from_millis(250))
+}
+```
+
+When records wait, the store asks `ready_at` once, then waits until that moment BEFORE it takes the records. The records that come meanwhile go in the same `keep` call. So a write waits about one wait, not two. In the test of this (`records_that_come_while_the_store_waits_for_the_sink_go_in_one_call`, on a clock that the test moves): 8 writes that came during one wait of 250 ms went in one call, and each waited 250 ms. Before, they went in two calls, and 7 of them waited 500 ms.
+
+- **The default changes nothing.** `None` means at once. A sink with no `ready_at` works as before.
+- **A bound of 1 s.** A moment more than 1 s after the ask counts as 1 s after it (`magpiedb::MAX_SINK_READY_WAIT`). The store asks once for each call, so a moment that moves later at each ask does not make a wait longer. A moment that has passed means at once.
+- **`keep` can come early.** At `close`, and when the store is dropped, the store does not ask and does not wait: no record can come any more. After the bound of 1 s it calls too. If your limit must always hold, wait inside `keep` for the rest of it.
+- **Return at once.** The store calls `ready_at` from the thread of the sink, with no lock of the store held. It does not limit the time of this call. A panic of `ready_at` fails the store, as a panic of `keep` does.
+- **The writes wait too.** A write returns only after `keep` returned for its record, as always. With a moment 250 ms away, a write waits up to 250 ms more.
+- **What stays the same:** every record, in order, with no gap, each once; `start` and the open; `strict_log`; an error of `keep` fails the store; the memory limit (`max_sink_bytes`).
+
 ## Get the writes back
 
 1. Take the last backup of the store (`Store::backup` or `magpiedb::backup`; `BackupReport::wal_seq` is the last record it holds). Or take the store folder as it is.
@@ -96,6 +121,6 @@ Do not open a store with `strict_log` after a crash of its own process: the end 
 - Rust only. The server, Node and Python have no sink.
 - The store does not make your copy durable: your `keep` must (the example flushes each file and its folder).
 - A record that `keep` got can be one that no caller was told about (the process died before the answer, or `keep` died before it returned). A restore from the copy can then hold a write that got no success.
-- No time limit for `keep` (above).
-- Tested on one Mac (macOS, Apple silicon), with a sink that writes to a local folder: the tests of `crates/core/tests/log_sink.rs` (with a sink error and a kill while `keep` waits, each followed by a normal open, a new write and a restore from an older backup and the copy; a copy ahead of the log; a copy with a gap; an error of `start`), the case of `crates/core/tests/record_memory.rs` (a record of 40 MB, no allocation above 1 MiB), the model test (`crates/core/tests/model.rs`: crash copies opened from the sink's bytes, and a sink that stops with records it does not have) and the crash test `magpie-stress crash --sink` (`kill -9`; after a kill the store is opened the normal way with the same copy, or its log is replaced by the copy; after each kill a restore from the first backup and the copy alone must equal the store). No test with a bucket or a network, and no test of a machine that stops (a copy ahead of the store is made by hand in the tests).
-- Decisions: `D489` to `D500` in [`docs/PLAN.md`](../PLAN.md); what the tests prove: `F132` and `F133` in [`docs/FINDINGS.md`](../FINDINGS.md).
+- No time limit for `keep` (above). The wait for `ready_at` is at most 1 s for each call; the call of `ready_at` itself has no time limit.
+- Tested on one Mac (macOS, Apple silicon), with a sink that writes to a local folder: the tests of `crates/core/tests/log_sink.rs` (with a sink error and a kill while `keep` waits, each followed by a normal open, a new write and a restore from an older backup and the copy; a copy ahead of the log; a copy with a gap; an error of `start`), the case of `crates/core/tests/record_memory.rs` (a record of 40 MB, no allocation above 1 MiB), the model test (`crates/core/tests/model.rs`: crash copies opened from the sink's bytes, and a sink that stops with records it does not have) and the crash test `magpie-stress crash --sink` (`kill -9`; after a kill the store is opened the normal way with the same copy, or its log is replaced by the copy; after each kill a restore from the first backup and the copy alone must equal the store). No test with a bucket or a network, and no test of a machine that stops (a copy ahead of the store is made by hand in the tests). `ready_at`: the tests count the calls and the wait of each write on a clock that the test moves; the model test (one seed in three) and the crash test (kills 0 and 1 of every 4) run a sink with a rate limit on the clock of the machine. No timed run.
+- Decisions: `D489` to `D500` and `D-H7-1` to `D-H7-4` in [`docs/PLAN.md`](../PLAN.md); what the tests prove: `F132`, `F133` and `F-NEW-1` in [`docs/FINDINGS.md`](../FINDINGS.md).

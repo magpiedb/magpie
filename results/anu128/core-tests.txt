@@ -1,0 +1,1091 @@
+   Compiling magpiedb v0.1.0 (<checkout>/crates/core)
+    Finished `release` profile [optimized] target(s) in 45.98s
+     Running unittests src/lib.rs (target/release/deps/magpiedb-72d4641add180dc1)
+
+running 154 tests
+test contains::tests::counts ... ignored
+test backup::tests::the_room_of_a_copy_has_a_margin ... ok
+test cut::tests::runs_of_numbers ... ok
+test cut::tests::end_bytes_and_texts_with_no_word ... ok
+test backup::tests::a_path_is_made_absolute_through_the_folders_that_are_there ... ok
+test cut::tests::the_cut_is_forced_at_eight_times_the_target ... ok
+test diff::tests::a_preview_counts_characters ... ok
+test diff::tests::attributes_by_flat_and_nested_paths ... ok
+test diff::tests::ids_and_times_are_taken_out_of_the_loose_hash ... ok
+test cut::tests::the_cut_follows_the_content ... ok
+test diff::tests::much_needs_the_ratio_and_the_floor ... ok
+test diff::tests::lcs_takes_the_most_pairs_then_the_most_alike ... ok
+test diff::tests::names_are_compared_without_model_and_tool ... ok
+test disk::docs ... ignored
+test disk::idlists ... ignored
+test disk::keys ... ignored
+test disk::merge_one ... ignored
+test disk::page ... ignored
+test disk::parts ... ignored
+test disk::recompress ... ignored
+test disk::reindex ... ignored
+test disk::rival ... ignored
+test disk::same_export ... ignored
+test disk::shared_w ... ignored
+test disk::split ... ignored
+test door::tests::the_numbers_of_tantivy_and_of_the_store_change_together ... ok
+test door::tests::the_record_is_one_line_of_json ... ok
+test cut::tests::the_identity_of_a_piece ... ok
+test export::tests::a_cost_comes_back_as_the_same_nanos ... ok
+test export::tests::a_line_has_no_line_break ... ok
+test expand::tests::lowercasing_grows_a_text_at_most_by_half ... ok
+test fast::admission_tests::a_refusal_of_the_store_gives_the_count_back ... ok
+test fast::admission_tests::two_admissions_never_pass_the_limit ... ok
+test group::tests::no_runs_merge_to_no_parts ... ok
+test dir::tests::an_ended_segment_file_gives_back_its_slack ... ok
+test json::tests::a_key_is_a_key ... ok
+test json::tests::a_lone_surrogate_is_read_as_the_replacement_character ... ok
+test json::tests::the_depth_of_a_value ... ok
+test json::tests::the_items_of_a_package_call_are_read_straight_into_spans ... ok
+test json::tests::the_tests_run_with_the_feature_that_changes_the_reader ... ok
+test json::tests::this_build_reads_back_what_it_writes ... ok
+test export::tests::no_copy_starts_with_the_kept_preview_is_an_error ... ok
+test group::tests::the_merge_of_runs_is_the_sum_of_the_groups ... ok
+test cut::tests::the_pieces_have_the_words_of_the_text ... ok
+test load::preflight::tests::vints_read_as_tantivy_writes_them ... ok
+test load::preflight::tests::a_walk_gives_the_text_values_tantivy_gives ... ok
+test mask::tests::a_json_escape_inside_a_value_hides_it ... ok
+test mask::tests::builtin_rules ... ok
+test mask::tests::dropped_attribute_paths ... ok
+test mask::tests::invalid_policies ... ok
+test mask::tests::luhn_check ... ok
+test mask::tests::overlaps ... ok
+test mask::tests::start_and_end_of_the_text ... ok
+test merge::tests::a_merge_that_has_ended_gives_its_room_back ... ok
+test merge::tests::a_merge_with_no_room_does_not_start ... ok
+test merge::tests::a_purge_joins_what_the_rule_would_join_after_it ... ok
+test merge::tests::a_purge_keeps_the_walls_and_takes_a_clean_neighbour ... ok
+test load::tests::a_load_holds_what_its_open_reserved ... ok
+test merge::tests::a_purge_plans_the_second_step_too ... ok
+test merge::tests::a_segment_in_a_running_merge_is_a_wall ... ok
+test merge::tests::a_segment_that_crosses_the_retention_cutoff_keeps_its_dead_documents ... ok
+test merge::tests::a_segment_with_many_deletes_is_merged_alone ... ok
+test merge::tests::a_share_keeps_big_segments_out ... ok
+test merge::tests::a_small_delete_does_not_open_finished_segments ... ok
+test merge::tests::neighbours_of_two_sizes_merge_together_and_a_big_one_does_not_pull_small_ones ... ok
+test merge::tests::no_merge_goes_over_the_cap ... ok
+test merge::tests::open_segments_with_deletes_wait_for_their_neighbours ... ok
+test merge::tests::parts_are_neighbours_in_time_and_the_newest_end_waits ... ok
+test merge::tests::segment_bytes_sums_the_files_of_each_segment_in_one_read ... ok
+test merge::tests::with_a_share_cap_only_live_documents_count ... ok
+test owners::tests::counts_of_the_shape_of_real_lmcache ... ignored
+test packed::tests::a_file_made_again_with_the_same_name_is_read_again ... ok
+test packed::tests::a_file_of_another_level_is_read_alike ... ok
+test packed::tests::a_logical_length_longer_than_the_blocks_is_an_error ... ok
+test packed::tests::a_merge_keeps_nothing_in_the_cache ... ok
+test packed::tests::a_raw_block_changed_after_a_read_is_an_error ... ok
+test packed::tests::a_short_read_is_an_error_not_a_panic ... ok
+test packed::tests::a_write_after_the_end_fails ... ok
+test packed::tests::every_damage_is_refused ... ok
+test packed::tests::every_range_of_every_size_comes_back ... ok
+test packed::tests::only_postings_and_positions_are_packed ... ok
+test packed::tests::the_cache_keeps_its_budget ... ok
+test percentile::tests::nearest_rank_rule ... ok
+test merge::tests::a_purge_plan_holds_its_rules_on_random_segments ... ok
+test piece_memory::tests::a_refusal_above_leaves_nothing_below ... ok
+test piece_memory::tests::sizes_are_upper_bounds_of_their_layouts ... ok
+test piece_memory::tests::the_handoff_of_a_load_cannot_be_refused ... ok
+test percentile::tests::sketch_within_one_percent ... ok
+test plan::tests::a_missing_entry_below_the_stop_place_is_a_doubt ... ok
+test plan::tests::failed_keep_has_no_side_effects ... ok
+test plan::tests::the_layout_of_a_table ... ok
+test plan::tests::a_full_cache_is_emptied ... ok
+test prices::tests::a_bad_table_is_refused ... ok
+test prices::tests::cost_from_the_table ... ok
+test prices::tests::days ... ok
+test prices::tests::names_of_a_model_that_find_takes ... ok
+test prices::tests::names_that_gateways_send ... ok
+test prices::tests::prices_on_a_date_and_above_a_count ... ok
+test prim::tests::every_primitive_is_charged_its_work ... ok
+test scan::tests::the_list_of_pieces_reads_what_the_index_has ... ok
+test plan::tests::the_plan_is_the_reference ... ok
+test score::tests::types_and_targets ... ok
+test score_agg::tests::exact_sum ... ok
+test space::tests::a_volume_that_reports_no_size_has_no_reserve ... ok
+test space::tests::the_reserve_and_its_error ... ok
+test space::tests::the_room_of_an_open ... ok
+test space::tests::the_volume_of_a_folder_is_read ... ok
+test span::tests::a_long_text_is_cut_and_put_back_in_its_place ... ok
+test span::tests::a_text_is_all_its_values ... ok
+test span::tests::the_events_of_an_older_build_read_back ... ok
+test span::tests::the_fields_of_pieces ... ok
+test store::tests::a_closed_store_opens_again_while_a_child_has_copies_of_its_lock_files ... ok
+test load::preflight::tests::the_block_of_a_document_is_the_one_tantivy_unpacks ... ok
+test store::tests::a_delete_in_the_log_is_applied_again_in_its_place ... ok
+test store::tests::a_forked_child_does_not_free_the_lock_of_its_parent ... ok
+test store::tests::a_forked_child_gets_a_search_pool_of_its_own ... ok
+test store::tests::a_drop_in_the_log_is_applied_again_in_its_place ... ok
+test store::tests::a_rebuild_copies_every_field_that_is_not_stored ... ok
+test store::tests::a_refused_load_stops_at_its_limit ... ok
+test store::tests::a_writer_that_panics_fails_the_callers ... ok
+test store::tests::cache_memory ... ignored
+test load::preflight::tests::a_column_allocates_no_more_than_its_bound ... ok
+test scan_stream::store_stream::tests::the_blocks_and_the_documents_of_the_pinned_format ... ok
+test store::tests::the_block_cache_is_bounded_in_bytes ... ok
+test tokenizer::tests::count_tokens ... ignored
+test tokenizer::tests::field_analyzer_words ... ok
+test tokenizer::tests::json_escapes_before_a_word ... ok
+test tokenizer::tests::marks_stay_in_the_word ... ok
+test tokenizer::tests::marks_table ... ignored
+test tokenizer::tests::one_value_has_the_positions_of_the_plain_analyzer ... ok
+test tokenizer::tests::pairs_for_scripts_without_spaces ... ok
+test tokenizer::tests::splits_words_cjk_and_long_tokens ... ok
+test tokenizer::tests::three_case_rules ... ok
+test store::tests::facts_are_the_plain_list ... ok
+test tokenizer::tests::values_follow_each_other ... ok
+test trace::tests::summary_picks_root_and_stands_in_when_there_is_none ... ok
+test trace::tests::summary_sums_the_parts_and_takes_the_earliest_first_token ... ok
+test wal::tests::a_record_deeper_than_the_reader_goes_stops_the_open ... ok
+test wal::tests::a_record_has_the_bytes_of_main_and_a_record_of_main_reads_back ... ok
+test store::tests::copies_on_a_pick_stay_inside_the_count ... ok
+test wal::tests::a_record_of_spans_is_coded_span_by_span ... ok
+test wal::tests::a_record_too_long_for_its_length_field_is_refused ... ok
+test wal::tests::a_span_is_read_back_by_its_reference ... ok
+test wal::tests::a_whole_record_that_cannot_be_read_stops_open ... ok
+test wal::tests::no_record_follows_an_append_that_failed ... ok
+test wal::tests::no_record_of_this_build_is_deeper_than_100_levels ... ok
+test wal::tests::record_reads_back_exactly ... ok
+test wal::tests::a_record_of_many_blocks_goes_through_the_log ... ok
+test wal::tests::the_bytes_of_a_record_are_in_blocks ... ok
+test wal::tests::the_reader_reads_a_record_of_127_levels ... ok
+test wal::tests::the_stack_of_the_replay_is_enough ... ok
+test wal::tests::the_mark_and_the_spool ... ok
+test store::tests::a_load_holds_no_more_than_it_charges ... ok
+test trace::tests::running_summary_is_the_summary_from_scratch ... ok
+
+test result: ok. 137 passed; 0 failed; 17 ignored; 0 measured; 0 filtered out; finished in 3.51s
+
+     Running tests/admission.rs (target/release/deps/admission-4be74dad6c45304d)
+
+running 1 test
+test two_workers_never_pass_the_direct_count ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+
+     Running tests/alloc.rs (target/release/deps/alloc-314fcfeac94d4dc6)
+
+running 1 test
+test the_temporaries_are_reserved ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.36s
+
+     Running tests/alloc_cols.rs (target/release/deps/alloc_cols-837de4fd0281afb0)
+
+running 1 test
+test the_preflight_and_the_open_of_a_kept_column ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.33s
+
+     Running tests/alloc_direct.rs (target/release/deps/alloc_direct-092e4bd92606f7c3)
+
+running 1 test
+test every_buffer_of_the_direct_path_is_reserved_before_it_is_made ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+
+     Running tests/alloc_gate5.rs (target/release/deps/alloc_gate5-4352480d886513fa)
+
+running 1 test
+test the_work_of_gate_5_reserves_what_grows_with_the_data ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+     Running tests/alloc_whole.rs (target/release/deps/alloc_whole-a48b2945c0b29c82)
+
+running 1 test
+test the_whole_answer_reserves_its_lists_before_it_makes_them ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/anchors.rs (target/release/deps/anchors-fd304aaa76bb1415)
+
+running 1 test
+test each_field_tests_its_own_anchor ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.62s
+
+     Running tests/backup.rs (target/release/deps/backup-f0aa5d4efabce7c4)
+
+running 11 tests
+test a_backup_after_a_killed_writer_does_not_miss_accepted_writes ... ok
+test a_backup_holds_no_bytes_that_a_purge_removed ... ok
+test a_crash_at_any_step_of_a_backup_child ... ok
+test a_killed_writer_child ... ok
+test a_backup_while_another_thread_writes_holds_one_commit ... ok
+test a_merge_that_deletes_the_files_during_the_copy_does_not_change_the_copy ... ok
+test a_copy_opens_for_writing_and_takes_writes ... ok
+test what_a_backup_refuses ... ok
+test a_crash_at_any_step_of_a_backup ... ok
+test disk::a_volume_that_fills_during_the_backup_ends_it_and_its_copy_goes ... ok
+test disk::a_backup_onto_a_volume_with_too_little_room_is_refused_before_it_starts ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.50s
+
+     Running tests/bigtrace_work.rs (target/release/deps/bigtrace_work-162a848827387448)
+
+running 1 test
+test the_work_of_a_batch_does_not_grow_with_the_trace ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+
+     Running tests/budget.rs (target/release/deps/budget-b7b4b3e442347d2d)
+
+running 2 tests
+test the_texts_of_trace_ids_are_reserved ... ok
+test every_buffer_of_the_direct_path_and_the_matcher_is_reserved ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+
+     Running tests/build_check.rs (target/release/deps/build_check-d5d717f93ff9e329)
+
+running 1 test
+test a_build_that_reads_json_in_another_way_opens_no_store ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/cold_reads.rs (target/release/deps/cold_reads-cf14d22445593f26)
+
+running 2 tests
+test the_check_of_the_recipes_is_paid_once_for_a_segment ... ok
+test a_cold_recipe_check_reads_nothing_before_its_charge ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+
+     Running tests/commit_cost.rs (target/release/deps/commit_cost-a16be04682d13417)
+
+running 1 test
+test a_call_of_the_merge_rule_reads_the_folder_at_most_once ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+     Running tests/compat.rs (target/release/deps/compat-777ba51810a0f2a0)
+
+running 6 tests
+test a_delete_that_changed_something_is_committed_when_it_returns ... ok
+test a_delete_that_matched_nothing_leaves_nothing_to_do ... ok
+test a_log_file_of_another_form_stops_the_open ... ok
+test a_folder_that_is_not_a_store_is_refused ... ok
+test a_new_store_writes_its_record_first ... ok
+test a_refused_open_changes_nothing ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
+
+     Running tests/copies.rs (target/release/deps/copies-6cf4a5631b8a6874)
+
+running 10 tests
+test a_root_filter_takes_the_least_copy_of_the_root ... ignored, ANU-81: a root filter that needs the spans takes any copy of the root, not the least (D140)
+test a_merge_between_two_reads_changes_no_answer ... ok
+test a_page_ends_inside_the_copies_of_one_key ... ok
+test a_store_with_no_copies_reads_what_it_read ... ok
+test a_summary_read_again_from_the_index_is_the_same ... ok
+test copies_with_another_root_flag_or_end ... ok
+test copies_with_one_start_and_two_texts ... ok
+test get_span_and_get_trace_order_copies ... ok
+test pages_of_one_commit_survive_a_merge ... ok
+test the_two_previews_take_the_same_copy ... ok
+
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 12.99s
+
+     Running tests/defaults.rs (target/release/deps/defaults-ba6b54d83a0f5b62)
+
+running 1 test
+test rust_default_of_a_query_is_its_json_default ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/delete.rs (target/release/deps/delete-c76b7390419b2d43)
+
+running 7 tests
+test crash_between_the_two_commits_of_a_delete_child ... ok
+test delete_by_user_session_filter_and_ids ... ok
+test crash_between_the_two_commits_of_a_delete ... ok
+test the_bytes_of_pointed_pieces_are_gone_after_a_purge ... ok
+test the_bytes_are_gone_after_a_purge ... ok
+test the_bytes_of_stored_pieces_are_gone_after_a_purge ... ok
+test deletes_and_purges_race_with_writes ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.26s
+
+     Running tests/depth.rs (target/release/deps/depth-5b95648ea3947db9)
+
+running 12 tests
+test a_query_with_a_very_deep_filter_is_an_error ... ok
+test a_delete_by_a_very_deep_filter_is_an_error ... ok
+test a_very_deep_value_in_an_attribute_filter_is_an_error ... ok
+test a_filter_of_32_levels_is_taken_and_33_are_refused ... ok
+test a_write_of_a_very_deep_span_is_an_error ... ok
+test the_deepest_record_child ... ok
+test a_record_deeper_than_the_reader_goes_stops_the_open_with_an_error ... ok
+test every_query_type_asks_the_depth_of_its_filter ... ok
+test the_reader_of_json_stops_a_deeper_text_by_itself ... ok
+test the_depth_rule_comes_before_every_other_return ... ok
+test a_delete_of_an_older_build_with_a_deeper_filter_is_applied_again ... ok
+test the_deepest_record_of_each_kind_is_applied_again_after_a_crash ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.32s
+
+     Running tests/diff.rs (target/release/deps/diff-b4d4b1b3bc724839)
+
+running 35 tests
+test a_difference_deep_in_nested_children_comes_before_its_parents ... ok
+test a_long_run_is_cut_at_max_steps_and_at_the_text_bound ... ok
+test a_cut_run_has_no_false_difference_at_the_cut_and_says_it_was_cut ... ok
+test a_repeated_call_with_one_changed_in_the_middle_is_one_changed_pair ... ok
+test a_chain_of_2000_nested_spans_needs_no_deep_stack ... ok
+test a_retry_with_another_input_pairs_with_the_attempt_most_alike ... ok
+test a_repeated_call_with_other_steps_between_and_one_changed_is_one_changed_pair ... ok
+test a_step_before_a_same_call_in_a_is_not_paired_with_a_step_after_it_in_b ... ok
+test a_step_before_a_same_call_in_b_is_not_paired_with_a_step_after_it_in_a ... ok
+test a_slow_step_is_a_difference_and_a_bit_slower_is_not ... ok
+test a_step_of_0_ms_comes_before_the_step_that_starts_with_it ... ok
+test a_step_only_in_a_takes_its_children_with_it ... ok
+test a_tool_changed_at_step_3 ... ok
+test a_loop_of_one_call_with_one_changed_is_one_changed_pair ... ok
+test an_error_only_in_b_is_found_before_what_it_changes_after_it ... ok
+test an_extra_retry_step_is_only_in_b ... ok
+test mirror_rate_of_made_up_runs ... ignored
+test bad_queries_are_refused_with_a_clear_message ... ok
+test copies_of_a_span_id_are_one_step ... ok
+test crossed_steps_with_one_name_are_paired ... ok
+test parallel_calls_in_another_order_and_one_again_later_are_paired ... ok
+test previews_are_cut_and_counted ... ok
+test runs_with_other_inputs_differ_first_in_what_they_did ... ok
+test other_models_are_paired_by_name_without_the_model ... ok
+test steps_are_in_tree_order_whatever_the_write_order ... ok
+test steps_of_one_kind_between_two_pairs_are_paired_in_order ... ok
+test steps_on_two_sides_of_a_same_call_are_not_a_pair ... ok
+test texts_that_differ_only_in_ids_and_times_are_the_same ... ok
+test the_named_cases_of_the_re_checks_have_their_counts ... ok
+test the_same_run_on_another_day_has_no_difference ... ok
+test the_same_tool_twice_in_another_order_is_paired_by_input ... ok
+test the_two_top_steps_are_a_pair_and_kinds_pair_between_names ... ok
+test tools_that_start_in_the_same_millisecond_are_paired_by_what_they_are ... ok
+test two_flat_runs_of_2000_steps_each_are_lined_up ... ok
+test one_edit_on_made_up_runs_has_the_known_answer ... ok
+
+test result: ok. 34 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 17.22s
+
+     Running tests/disk_space.rs (target/release/deps/disk_space-84a1a672c566915d)
+
+running 16 tests
+test an_open_removes_the_files_of_no_commit_before_it_makes_a_file ... ok
+test real_disk::a_child_that_forgets_its_disk ... ignored, the child of a_disk_goes_when_its_test_process_ends_without_the_drop
+test an_accepted_write_keeps_room_for_its_commit ... ok
+test a_store_opens_and_makes_room_under_the_reserve ... ok
+test a_finished_merge_must_give_back_its_room ... ok
+test real_disk::the_helper_does_not_wait_for_a_pid_that_is_not_its_parent ... ok
+test real_disk::a_disk_goes_when_its_test_process_ends_without_the_drop ... ok
+test scores_must_count_their_text_and_pending_commit ... ok
+test the_reopen_reserve_must_keep_the_default_cap ... ok
+test the_reserve_is_an_option_and_health_says_every_state ... ok
+test real_disk::a_dropped_disk_leaves_no_process ... ok
+test the_room_of_a_write_is_never_less_than_its_record ... ok
+test real_disk::the_reserve_keeps_a_store_alive_on_a_disk_that_fills ... ok
+test real_disk::a_write_on_a_full_disk_fails_the_writer_and_the_next_open_has_every_accepted_span ... ok
+test under_the_reserve_new_data_is_refused_and_nothing_else ... ok
+test under_the_reserve_no_merge_starts ... ok
+
+test result: ok. 15 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.68s
+
+     Running tests/door.rs (target/release/deps/door-1eca96710be43fe3)
+
+running 4 tests
+test the_door_stops_where_the_reader_stops ... ok
+test sixteen_levels_need_little_stack ... ok
+test span_docs_asks_the_depth_rule ... ok
+test a_deep_text_is_read_as_the_reader_reads_it_on_a_small_stack ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+     Running tests/export.rs (target/release/deps/export-ae67b041214ec3ab)
+
+running 8 tests
+test export_of_big_spans_keeps_chunks_small ... ok
+test export_of_a_filter_in_time_order ... ok
+test a_filtered_export_needs_an_owner_it_does_not_match ... ok
+test export_loads_back_as_the_same_store ... ok
+test export_order_with_segments_in_any_time_order ... ok
+test export_reads_one_commit ... ok
+test light_list_pages_are_the_trace ... ok
+test one_span_by_its_ids ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.26s
+
+     Running tests/fast.rs (target/release/deps/fast-f8c0a39c4f48edad)
+
+running 22 tests
+test a_phrase_of_10_positions_is_not_looked_for_in_the_stitches ... ok
+test a_pointer_text_with_an_empty_w ... ok
+test a_query_that_falls_back_after_it_filled_cells ... ok
+test a_lease_over_a_commit_that_replaces_the_searcher ... ok
+test a_source_segment_over_the_budget ... ok
+test a_filter_that_picks_few_spans_next_to_the_text ... ok
+test a_word_in_every_span ... ok
+test an_owner_text_of_two_runs ... ok
+test an_owner_with_a_gap ... ok
+test compressed_dictionary_reservation_counts_live_capacity ... ok
+test d_finds_an_owner_before_its_cursors ... ok
+test d_tests_every_word_of_the_phrase ... ok
+test d_tests_only_the_spans_in_the_time_range ... ok
+test escape_variants_at_one_position_with_pointers ... ok
+test dead_owners_and_dead_pointers ... ok
+test parallel_segment_fallback_releases_query_leases ... ok
+test the_fast_search_answers_as_the_scan_and_the_control ... ok
+test the_places_of_a_word_in_an_owner_are_reserved ... ok
+test merges_that_change_the_order ... ok
+test within_reads_the_lists_of_the_text_and_of_w ... ok
+test two_searches_under_one_budget ... ok
+test the_work_of_d_starts_again_past_what_it_keeps ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.47s
+
+     Running tests/fixtures.rs (target/release/deps/fixtures-b7dca83e18f2127c)
+
+running 6 tests
+test damaged_child ... ok
+test fixtures_are_not_changed ... ok
+test make_the_fixtures ... ignored
+test a_later_build_keeps_the_release_fixtures ... ok
+test every_open_refuses_the_newer_fixture_and_changes_no_byte ... ok
+test fixtures_are_what_their_seed_makes ... ok
+
+test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.92s
+
+     Running tests/fuel.rs (target/release/deps/fuel-875538ba1b94ecd1)
+
+running 3 tests
+test no_read_before_its_charge ... ok
+test the_dictionary_of_trace_ids_is_charged_its_work ... ok
+test the_setup_of_the_slots_of_a_phrase_is_paid ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+
+     Running tests/gate6_alloc.rs (target/release/deps/gate6_alloc-da49e3998d51328f)
+
+running 8 tests
+test a_sublimit_is_checked_against_its_own_blocks ... ok
+test a_buffer_near_its_limit_grows_by_steps ... ok
+test an_insert_of_a_key_it_has_does_not_grow_a_full_map ... ok
+test a_refused_growth_changes_nothing ... ok
+test full_growth_is_charged_before_it_is_made ... ok
+test racing_admissions_stay_inside_every_limit ... ok
+test the_bytes_of_a_table_are_an_upper_bound ... ok
+test the_final_holder_gives_the_bytes_back ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/gate6_load.rs (target/release/deps/gate6_load-119744b738cf5e65)
+
+running 9 tests
+test a_packed_read_is_reserved_before_it_is_made ... ok
+test a_long_string_of_another_trace_stays_inside_the_reservation ... ok
+test a_published_load_leaves_the_sublimit_for_w ... ok
+test real_data_reopen_and_second_import ... ignored
+test a_load_never_holds_more_than_it_reserved ... ok
+test a_string_over_its_limit_refuses_the_load ... ok
+test each_budget_is_refused_at_its_step_or_admitted ... ok
+test small_blocks_mixed_traces_and_deletes_stay_inside_the_reservation ... ok
+test the_writer_loads_inside_their_reservation ... ok
+
+test result: ok. 8 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 14.89s
+
+     Running tests/gate6_scan.rs (target/release/deps/gate6_scan-8be76bfabd99f293)
+
+running 12 tests
+test scans_at_once_take_turns ... ok
+test a_scorer_keeps_its_matches_in_the_workspace ... ok
+test the_real_stores ... ignored
+test a_lost_owner_is_an_error_of_both_scans ... ok
+test the_scan_of_today_holds_the_budget ... ignored
+test a_refused_reservation_is_a_slower_way_or_an_error ... ok
+test the_matcher_is_todays_query ... ok
+test the_scan_of_the_store_keeps_a_list_of_its_matches_only_for_a_scorer ... ok
+test the_streaming_scan_holds_the_budget ... ok
+test the_streaming_scan_is_the_scan_of_today_on_stores_by_hand has been running for over 60 seconds
+test the_streaming_scan_is_the_scan_of_today_on_written_stores has been running for over 60 seconds
+test the_words_of_a_text_in_parts has been running for over 60 seconds
+test the_streaming_scan_is_the_scan_of_today_on_stores_by_hand ... ok
+test the_streaming_scan_is_the_scan_of_today_on_written_stores ... ok
+test the_words_of_a_text_in_parts ... ok
+
+test result: ok. 10 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 191.28s
+
+     Running tests/gate6_writer.rs (target/release/deps/gate6_writer-83846994061e97b4)
+
+running 17 tests
+test a_kept_text_keeps_the_seam_between_two_texts ... ok
+test a_load_is_refused_whole_or_published_whole_at_every_refusal_of_w ... ok
+test a_refusal_inside_the_words_of_one_batch ... ok
+test a_refused_trial_is_a_changed_text ... ok
+test a_store_with_a_small_w_still_loads ... ok
+test f69_many_pieces_with_few_words ... ignored, heavy: 2 x 240 MB of text; run with --ignored
+test f69_one_text_of_five_million_words ... ignored, heavy: 2 x 60 MB of text with 5 million words; run with --ignored
+test a_tiny_budget_holds_and_answers_the_same ... ok
+test real_compare ... ignored, GATE6_REAL_COMPARE=<store on>:<store off>:<sample>:<result>
+test real_load ... ignored, a real load: GATE6_REAL=<data>:<on|off>:<store>:<result>
+test a_trace_that_alone_outgrows_w_is_told_from_many_that_fill_it ... ok
+test f69_an_error_keeps_no_cache ... ok
+test pressure_at_every_reserve_point ... ok
+test seams_everywhere_and_a_long_word_are_charged_first ... ok
+test the_hidden_w_of_the_window_and_its_ledger ... ok
+test the_tables_of_a_load_are_in_w_once_and_its_facts_are_not ... ok
+test w_counts_what_the_tables_of_a_small_trace_hold ... ok
+
+test result: ok. 13 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 90.09s
+
+     Running tests/group_sums.rs (target/release/deps/group_sums-5f5dd8c144af84a2)
+
+running 2 tests
+test a_sum_over_64_bits_is_an_error_also_in_a_cut_row ... ok
+test every_group_shape_is_the_reference ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.88s
+
+     Running tests/ids.rs (target/release/deps/ids-ec13b67572b88210)
+
+running 8 tests
+test the_decode_of_a_trace_id_is_reserved_with_its_context ... ok
+test the_kept_ids_are_reserved_and_follow_a_merge ... ok
+test the_ids_of_the_whole_answer_keep_the_room_of_an_id_not_of_a_block ... ok
+test the_trace_id_column_is_kept ... ok
+test the_whole_answer_reserves_the_decode_of_a_trace_id ... ok
+test the_bound_holds_at_every_stop ... ok
+test a_stop_makes_nothing_and_the_fuel_pays_the_making ... ok
+test the_whole_answer_reserves_the_open_of_the_column_of_trace_ids ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.93s
+
+     Running tests/ids_owned.rs (target/release/deps/ids_owned-aaa34009b67d2da9)
+
+running 1 test
+test an_owned_read_of_the_column_of_trace_ids_is_reserved ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+
+     Running tests/languages.rs (target/release/deps/languages-5fc116b9be160aeb)
+
+running 8 tests
+test every_language ... ok
+test inside_a_word_every_script ... ok
+test marks_and_normal_forms ... ok
+test inside_a_word_limit ... ok
+test size_on_text ... ignored
+test mixed_prompt ... ok
+test no_space_means_together ... ok
+test inside_a_word ... ok
+
+test result: ok. 7 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.07s
+
+     Running tests/limit.rs (target/release/deps/limit-5c6033aca853c80d)
+
+running 16 tests
+test a_refused_delete_by_filter_leaves_a_store_that_opens ... ok
+test a_delete_by_filter_gives_the_error_of_the_limit ... ok
+test a_delete_that_the_limit_refuses_at_its_turn_is_an_answer_in_both_stores ... ok
+test a_contains_walks_each_word_list_once ... ok
+test deleted_pointer_matches_by_the_real_writer ... ok
+test not_through_deleted_pointer_matches ... ok
+test every_call_gives_the_error_of_the_limit ... ok
+test the_cap_never_stops_a_long_lowercased_word ... ok
+test deleted_matches_and_the_refusal ... ok
+test the_limit_depends_on_the_segments ... ok
+test the_limit_is_the_targets_alone ... ok
+test the_limit_is_asked_where_the_text_is_reached ... ok
+test validator_cost ... ignored
+test the_real_writer_keeps_the_limit ... ok
+test the_own_answer_keeps_its_reservation_while_its_scorer_lives ... ok
+test the_limit_counts_the_whole_text_of_a_segment ... ok
+
+test result: ok. 15 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 8.06s
+
+     Running tests/log_sink.rs (target/release/deps/log_sink-1ce9bec842876d40)
+
+running 27 tests
+test a_commit_while_keep_waits_loses_nothing_of_the_record ... ok
+test a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer ... ok
+test a_panic_of_the_sink_at_the_open_is_an_error_of_the_open ... ok
+test a_moment_far_away_makes_the_store_wait_at_most_one_second ... ok
+test a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep ... ok
+test a_sink_needs_a_write_log ... ok
+test a_commit_while_keep_waits_keeps_the_log_file_for_the_sink ... ok
+test a_sink_with_the_default_ready_at_makes_no_write_wait ... ok
+test a_record_that_the_sink_lacks_after_a_kill_reaches_it_at_the_next_open ... ok
+test a_record_that_the_sink_lacks_after_an_error_reaches_it_at_the_next_open ... ok
+test an_error_of_start_refuses_the_open ... ok
+test a_write_waits_while_the_sink_holds_max_sink_bytes ... ok
+test an_error_of_the_sink_fails_the_store ... ok
+test an_open_refuses_a_copy_that_is_ahead_of_the_log ... ok
+test child_writes_while_keep_waits ... ok
+test an_open_refuses_a_copy_that_lacks_records_the_log_has_deleted ... ok
+test commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink ... ok
+test a_strict_open_refuses_a_log_that_does_not_go_on_by_one ... ok
+test many_callers_share_one_keep_call ... ok
+test every_record_reaches_the_sink_once_in_order_with_the_bytes_of_the_log ... ok
+test records_that_come_while_the_store_waits_for_the_sink_go_in_one_call ... ok
+test the_drop_of_the_retention_timer_goes_to_the_sink_and_nobody_waits ... ok
+test the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds ... ok
+test the_options_stay_unwind_safe ... ok
+test the_bound_holds_on_the_clock_of_the_machine ... ok
+test a_store_made_from_the_bytes_of_the_sink_holds_the_accepted_writes ... ok
+test every_kind_of_write_waits_for_the_sink ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.79s
+
+     Running tests/mask.rs (target/release/deps/mask-f9e3b4abb35f2560)
+
+running 4 tests
+test a_wrong_policy_fails_the_open ... ok
+test ids_names_and_labels_are_not_masked ... ok
+test counts_and_what_a_policy_leaves_alone ... ok
+test nothing_private_reaches_the_store ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.56s
+
+     Running tests/model.rs (target/release/deps/model-a02109c9e4779ea8)
+
+running 22 tests
+test inside_text_kinds ... ok
+test date_string_attribute ... ok
+test lifecycle ... ok
+test cursor_walk_many_ties ... ok
+test concurrent_writers ... ok
+test model_cursor_walk_with_writes ... ok
+test model_big_traces has been running for over 60 seconds
+test model_cut has been running for over 60 seconds
+test model_deletes has been running for over 60 seconds
+test model_json has been running for over 60 seconds
+test model_deletes ... ok
+test model_json ... ok
+test model_long has been running for over 60 seconds
+test model_cut ... ok
+test model_long ... ok
+test model_big_traces ... ok
+test model_rebuild has been running for over 60 seconds
+test model_refused_deletes has been running for over 60 seconds
+test model_retention has been running for over 60 seconds
+test model_small has been running for over 60 seconds
+test model_refused_deletes ... ok
+test negative_zero_score ... ok
+test model_retention ... ok
+test reopen_keeps_the_current_log_file ... ok
+test summary_rules ... ok
+test tokenizer_mirror ... ok
+test torn_record_does_not_hide_later_log_files ... ok
+test whole_float_attribute_filter ... ok
+test no_deadlock_with_a_tiny_queue ... ok
+test model_small ... ok
+test model_rebuild ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 381.77s
+
+     Running tests/narrow.rs (target/release/deps/narrow-812463cebb26734d)
+
+running 14 tests
+test a_number_with_no_live_owner_is_an_error ... ok
+test escape_variants_han_thai_and_long_words_in_the_direct_test ... ok
+test a_phrase_next_to_a_trace_id_tests_the_trace_only ... ok
+test an_old_query_across_a_merge_and_a_late_part ... ok
+test k_t_and_a_time_range ... ok
+test no_pieces_and_the_joins_of_a_trace_query ... ok
+test four_cold_calls_and_a_read_only_refresh ... ok
+test segments_with_input_only_and_output_only ... ok
+test the_direct_test_of_a_phrase_with_pointers ... ok
+test one_ask_for_a_call_and_the_leases_go_first ... ok
+test the_scope_of_a_key ... ok
+test the_fuel ... ok
+test the_columns_of_a_segment_are_kept ... ok
+test two_copies_of_one_span_id_and_a_cursor ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.49s
+
+     Running tests/owners.rs (target/release/deps/owners-66c4b091d35ff76e)
+
+running 14 tests
+test a_pointer_text_next_to_a_plain_text ... ok
+test a_scan_of_a_trace_with_many_owners ... ok
+test a_waiting_scan_gets_its_turn ... ok
+test escape_variants_at_one_position ... ok
+test a_rebuild_of_an_hour_with_pointers_writes_whole_texts ... ok
+test a_pointer_with_no_owner_is_an_error ... ok
+test one_pointer_run_crosses_many_owners ... ok
+test every_read_gives_the_whole_texts ... ok
+test pointer_only_refund_policy ... ok
+test one_text_repeats_one_owner_beyond_cache ... ok
+test scan_runs_are_closed_by_text_bytes ... ok
+test the_columns_of_a_trace_hour_are_visited_once ... ok
+test parallel_segment_fallback_releases_query_leases ... ok
+test the_hand_writer_lays_out_what_it_is_given ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.16s
+
+     Running tests/packed.rs (target/release/deps/packed-55ff3dbd5c4f4e3c)
+
+running 7 tests
+test a_file_left_one_byte_longer_by_a_crash_is_never_read_and_goes ... ok
+test a_store_of_schema_13_is_refused_and_not_changed ... ok
+test a_merge_through_open_index_writes_packed_files ... ok
+test a_replay_writes_packed_files ... ok
+test every_postings_file_is_packed_and_reads_back ... ok
+test the_cache_of_a_store_keeps_its_budget ... ok
+test damage_is_an_error_never_another_answer ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.40s
+
+     Running tests/pfast.rs (target/release/deps/pfast-cc516c6a82656130)
+
+running 4 tests
+test the_answer_keeps_its_reservation_while_its_scorer_lives ... ok
+test b_needs_the_pieces_in_their_order ... ok
+test the_prefix_fast_search_falls_back_and_keeps_dead_texts_out ... ok
+test a_prefix_of_several_pieces_is_answered_without_the_scan ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.62s
+
+     Running tests/pieces.rs (target/release/deps/pieces-b5f8078294e9c6be)
+
+running 27 tests
+test a_query_that_ends_with_a_long_word ... ok
+test a_hole_of_63_64_65 ... ok
+test a_phrase_has_a_limit ... ok
+test an_empty_text_has_no_value ... ok
+test each_index_alone_refuses_another_schema ... ok
+test long_words_on_both_sides_of_a_seam ... ok
+test a_scan_of_more_text_than_one_small_index ... ok
+test next_piece_missing_or_wrong_in_a_payload ... ok
+test next_piece_survives_a_crash_child ... ok
+test escape_variants_at_one_position ... ok
+test a_cut_text_reads_back_everywhere ... ok
+test pointer_only_refund_policy ... ok
+test scan_keeps_the_word_limit_of_the_segment ... ok
+test schema13_keeps_no_terms_of_parent_and_root_ids ... ok
+test schema12_keeps_no_fieldnorms_and_no_terms_of_range_fields ... ok
+test schema13_rejected_per_index_and_open_api ... ok
+test next_piece_survives_a_reopen ... ok
+test next_piece_survives_a_crash ... ok
+test the_columns_say_what_the_document_has ... ok
+test the_list_of_pieces_of_a_store ... ok
+test the_option_makes_pointers_and_changes_no_answer ... ok
+test the_scan_reads_each_cut_text_whole ... ok
+test the_switch_is_taken_at_open ... ok
+test words_gap_guard_per_part ... ok
+test the_index_of_a_cut_text_is_the_index_of_the_whole_text ... ok
+test the_scan_search_answers_every_call ... ok
+test the_scan_reads_large_texts_in_runs ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.24s
+
+     Running tests/pointers.rs (target/release/deps/pointers-4a3d40ac253bae09)
+
+running 45 tests
+test a_batch_with_a_pointer_another_trace_and_an_owner_update_child ... ok
+test a_copy_that_differs_in_one_batch_is_not_kept ... ok
+test a_failed_trial_runs_the_other_again ... ok
+test a_chat_reads_back_and_holds_the_invariants ... ok
+test a_kept_text_next_to_a_hard_text ... ok
+test a_large_recipe_is_refused ... ok
+test a_loaded_gap_is_no_glued_pair ... ok
+test a_long_live_run_and_a_dead_run_with_a_larger_start ... ok
+test a_pointer_text_next_to_a_plain_text ... ok
+test a_pending_version_of_a_dirty_hour_is_not_looked_up ... ok
+test a_pointer_to_the_span_itself_loads_without_pointed ... ok
+test a_refused_load_leaves_nothing ... ok
+test a_mixed_hour_after_a_reopen ... ok
+test a_reopen_then_the_parent_pattern_keeps ... ok
+test a_batch_with_a_pointer_another_trace_and_an_owner_update ... ok
+test a_second_import_rebuilds_no_hour ... ok
+test a_stored_preview_after_an_own_han_start ... ok
+test a_retry_keeps_every_text ... ok
+test a_text_is_not_kept_over_an_hour_line ... ok
+test a_text_is_not_kept_with_two_copies ... ok
+test a_trace_over_the_table_limit_is_not_loaded ... ok
+test a_text_that_differs_in_a_copy_is_not_kept ... ok
+test a_trace_that_does_not_share_keeps_no_text ... ok
+test an_equal_hash_is_not_an_equal_piece ... ok
+test an_own_only_text_in_a_new_order ... ok
+test an_owner_after_its_pointer_in_the_index ... ok
+test a_trace_that_left_the_cache_loads_again ... ok
+test exhaustion_survives_a_reopen ... ok
+test an_upsert_after_the_table_is_full ... ok
+test crossing_trace_cache_limit ... ok
+test an_owner_moves_to_another_hour ... ok
+test kept_owner_at_piece_number_exhaustion ... ok
+test own_text_over_its_limit_is_refused ... ok
+test piece_numbers_above_u32 ... ok
+test one_batch_over_the_table_limit ... ok
+test row_1_after_a_reopen_with_a_load ... ok
+test row_2_after_a_reopen ... ok
+test texts_of_pointers_only_load ... ok
+test the_parent_pattern ... ok
+test plain_is_the_end ... ok
+test two_copies_of_one_span_id_and_an_upsert ... ok
+test many_traces_under_a_small_weighted_cache ... ok
+test two_kept_texts_of_one_span_set_no_pointed ... ok
+test two_owners_with_numbers_that_follow_each_other ... ok
+test uncached_plain_trace_shares_again_only_when_it_fits ... ok
+
+test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.75s
+
+     Running tests/previews.rs (target/release/deps/previews-1be54bbb6b6f72c0)
+
+running 12 tests
+test a_page_of_50_rows_reads_no_stored_span ... ok
+test a_span_that_starts_before_the_root ... ok
+test a_drop_of_old_data ... ok
+test a_root_that_comes_later_and_a_root_that_is_replaced ... ok
+test a_span_written_twice_with_write ... ok
+test deleted_traces_and_traces_that_change_their_session ... ok
+test fifty_rows_with_an_own_han_start_and_a_pointer ... ok
+test text_at_the_cut_and_empty_text ... ok
+test the_cache_does_not_keep_the_texts_of_committed_spans ... ok
+test the_output_of_the_span_that_ended_last ... ok
+test the_traces_index_keeps_small_blocks ... ok
+test the_writer_reads_a_stored_span_only_when_it_must ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.86s
+
+     Running tests/purge.rs (target/release/deps/purge-155e33afee94a6dc)
+
+running 3 tests
+test a_delete_writes_nothing_again_and_a_purge_writes_each_document_once ... ok
+test a_purge_next_to_a_slow_meta_save ... ok
+test a_purge_that_loses_a_race_still_removes_every_deleted_document ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 46.70s
+
+     Running tests/real_reads.rs (target/release/deps/real_reads-d5f3ef3f01889125)
+
+running 1 test
+test reads ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/real_search.rs (target/release/deps/real_search-280d882cfb8000d6)
+
+running 4 tests
+test cold ... ignored
+test profile ... ignored
+test search ... ignored
+test split ... ignored
+
+test result: ok. 0 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/rebuild.rs (target/release/deps/rebuild-6b8026a8225cf626)
+
+running 16 tests
+test a_panic_in_a_rebuild ... ok
+test a_long_preview_takes_the_same_copy_after_a_rebuild ... ok
+test a_read_error_in_a_rebuild ... ok
+test a_rebuild_after_a_delete_trace_adds_no_committed_document ... ok
+test error_heavy_batches ... ok
+test one_oversized_batch_and_a_rebuild ... ok
+test rebuild_preserves_exact_cost_columns ... ok
+test pending_rebuild_keeps_trace_num ... ok
+test a_replay_with_a_rebuild ... ok
+test rebuild_extreme_timestamp_hours ... ok
+test the_hook_marks_by_a_seed ... ok
+test two_texts_of_one_span_id_and_a_rebuild ... ok
+test the_reproducer_of_the_pieces_review ... ok
+test two_copies_of_one_span_id_survive_a_rebuild ... ok
+test the_export_of_a_store_with_rebuilds_has_the_same_bytes ... ok
+test upsert_then_write_in_two_hours ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.87s
+
+     Running tests/record_memory.rs (target/release/deps/record_memory-c475187d8f594c9c)
+
+running 3 tests
+test the_block_size_is_set_only_in_a_build_with_the_test_feature ... ok
+test a_record_of_40_mb_reaches_the_sink_in_blocks_of_at_most_one_mib ... ok
+test a_record_asks_for_blocks_of_one_size_and_not_for_one_buffer ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.15s
+
+     Running tests/references.rs (target/release/deps/references-45dafae4fe10fa3f)
+
+running 28 tests
+test a_delete_filter_nested_too_deep_child ... ok
+test a_delete_filter_nested_too_deep_is_refused_before_the_log ... ok
+test a_log_file_that_a_commit_cannot_delete_is_reported ... ok
+test a_bad_checksum_at_read_back_marks_the_store ... ok
+test a_failed_store_does_not_commit_on_the_timer ... ok
+test a_marked_store_opens_after_the_mark_is_removed ... ok
+test a_span_read_back_is_not_priced_or_masked_again ... ok
+test a_spool_that_cannot_be_emptied_stops_the_open ... ok
+test an_interrupted_spool_record ... ok
+test a_record_of_an_older_build_with_a_deeper_value_still_replays ... ok
+test damaged_bytes_in_the_spool_leave_no_mark ... ok
+test a_span_nested_deeper_than_64_levels_is_refused_before_the_log ... ok
+test a_transient_read_failure_replays ... ok
+test inflight_submit_after_partial_append_is_refused ... ok
+test only_a_store_with_pieces_keeps_references ... ok
+test json_values_survive_recovery ... ok
+test repair_keeps_the_references_child ... ok
+test log_rotation_with_a_queued_tail ... ok
+test spool_cleanup_after_kill ... ok
+test spool_cleanup_after_kill_child ... ok
+test pending_spans_are_read_back ... ok
+test spool_full_disk_before_ack ... ok
+test second_writer_cannot_clear_spool ... ok
+test repair_keeps_the_references ... ok
+test wrong_bytes_in_one_try_leave_the_mark ... ok
+test the_spool_holds_masked_text_and_is_purged ... ok
+test twins_in_one_batch_keep_their_own_references ... ok
+test wrong_bytes_then_a_good_read_give_the_span ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.64s
+
+     Running tests/refused_delete.rs (target/release/deps/refused_delete-ab2015ef4616fb60)
+
+running 14 tests
+test a_delete_in_the_log_that_is_refused_when_it_is_applied_again ... ok
+test a_delete_refused_at_its_turn_is_an_answer_and_is_behind_a_commit ... ok
+test a_delete_refused_at_its_turn_is_never_applied_by_a_later_open ... ok
+test a_filter_refused_at_the_call_puts_nothing_in_the_log ... ok
+test a_process_killed_between_the_log_and_the_turn_opens_again ... ok
+test a_read_that_fails_in_the_search_is_a_failure_and_the_next_open_does_the_delete ... ok
+test a_store_of_another_build_with_such_a_record_opens ... ignored
+test killed_between_the_log_and_the_turn_child ... ok
+test leave_the_store_of_the_bug ... ignored
+test a_refused_delete_by_filter_leaves_a_store_that_opens ... ok
+test stopped_inside_the_commit_past_child ... ok
+test a_stop_before_the_commit_past_a_refused_delete ... ok
+test a_stop_inside_the_commit_past_a_refused_delete ... ok
+test no_value_of_a_filter_fails_the_writer ... ok
+
+test result: ok. 12 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 11.81s
+
+     Running tests/scan_reads.rs (target/release/deps/scan_reads-a415f6a9fc99b3ba)
+
+running 1 test
+test reads ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/scores.rs (target/release/deps/scores-caa700d9d256a8d3)
+
+running 11 tests
+test a_root_span_stored_twice_counts_once ... ok
+test a_drop_takes_the_scores_of_a_session_with_no_trace_left ... ok
+test crash_between_the_two_commits_with_scores_child ... ok
+test crash_in_a_delete_with_session_scores_child ... ok
+test crash_in_a_drop_with_session_scores_child ... ok
+test old_scores_stay_valid ... ok
+test crash_between_the_two_commits_of_a_drop_with_session_scores ... ok
+test crash_between_the_two_commits_of_a_delete_with_session_scores ... ok
+test scores_on_a_session ... ok
+test crash_between_the_two_commits_with_scores ... ok
+test sums_by_hand ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.85s
+
+     Running tests/second_writer.rs (target/release/deps/second_writer-a4ca5c1743e4e0c1)
+
+running 1 test
+test two_writers_on_one_folder ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.93s
+
+     Running tests/smoke.rs (target/release/deps/smoke-1c48523957d8c0d7)
+
+running 27 tests
+test crash_between_the_two_commits_child ... ok
+test crash_between_the_two_commits ... ok
+test crash_between_the_two_commits_of_a_drop_child ... ok
+test a_reopened_store_keeps_its_merge_limit ... ok
+test drop_before_keeps_summaries_sessions_scores_and_sums_exact ... ok
+test crash_between_the_two_commits_of_a_drop ... ok
+test doc_store_settings_change_the_size_and_no_answer ... ok
+test drop_before_removes_whole_segments_without_a_merge ... ok
+test files_of_an_unfinished_commit_are_removed ... ok
+test filter_trees_root_and_total_ranges ... ok
+test json_text_and_dotted_attribute_keys ... ok
+test read_only_keeps_its_commit_while_the_traces_index_is_ahead ... ok
+test commit_points_open_as_their_commit ... ok
+test retention_drops_on_a_timer ... ok
+test saved_sums_follow_updates ... ok
+test segments_have_their_time_range ... ok
+test session_rows ... ok
+test smoke ... ok
+test text_in_any_language_and_long_tokens ... ok
+test drop_then_open_again_at_once ... ok
+test time_series_by_field_tag_and_attribute ... ok
+test the_retention_of_an_open_store_changes ... ok
+test write_log_keeps_floats_exact ... ok
+test updates_scores_delete ... ok
+test write_log_replays_once ... ok
+test read_only_sees_both_indexes_at_one_commit ... ok
+test drops_race_with_writes ... ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 37.41s
+
+     Running tests/start.rs (target/release/deps/start-fc9d941c4cfb2f89)
+
+running 4 tests
+test the_word_check_before_holds ... ok
+test the_word_start_unites_four_lists ... ok
+test the_start_is_the_shorter_list ... ok
+test sweeps_through_the_word_start_and_the_check ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.51s
+
+     Running tests/steps.rs (target/release/deps/steps-e36f24f09063b2b1)
+
+running 11 tests
+test inside_a_step ... ok
+test bounds_give_an_error ... ok
+test count_of_a_step ... ok
+test deleted_and_late_spans ... ok
+test none_between_two_steps ... ok
+test none_after ... ok
+test same_start_counts_both_ways ... ok
+test steps_in_order ... ok
+test steps_with_other_conditions_and_pages ... ok
+test wrong_steps_are_refused ... ok
+test model_random_small_traces ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.47s
+
+     Running tests/steps_speed.rs (target/release/deps/steps_speed-a324f781e352d1a0)
+
+running 1 test
+test step_search_speed ... ignored
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/usage.rs (target/release/deps/usage-0b6437ae6b8e9a81)
+
+running 8 tests
+test a_span_of_before_these_fields_loads_and_is_written_the_same ... ok
+test a_part_above_its_whole_is_refused ... ok
+test export_and_load_keep_the_usage_fields ... ok
+test percentiles_of_the_usage_fields ... ok
+test a_replaced_span_leaves_no_sum_behind ... ok
+test text_search_in_error_messages ... ok
+test cost_from_a_price_table_is_computed_once ... ok
+test the_parts_are_never_added_to_a_total ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.92s
+
+     Running tests/walks.rs (target/release/deps/walks-d1a1375641e0c6b7)
+
+running 4 tests
+test the_walk_is_bounded_by_the_letters_of_its_lists ... ok
+test the_matcher_works_in_steps_when_the_places_do_not_fit ... ok
+test the_kept_words_answer_as_the_control ... ok
+test no_room_for_the_kept_words ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.40s
+
+   Doc-tests magpiedb
+
+running 2 tests
+test crates/core/src/lib.rs - (line 9) - compile ... ok
+test crates/core/src/sink.rs - sink::LogSink (line 61) - compile ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+

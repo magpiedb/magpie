@@ -1,0 +1,24 @@
+
+running 7 tests
+test a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer ... ok
+test records_that_come_while_the_store_waits_for_the_sink_go_in_one_call ... ok
+test a_sink_with_the_default_ready_at_makes_no_write_wait ... ok
+test a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep ... ok
+test a_moment_far_away_makes_the_store_wait_at_most_one_second ... ok
+test the_bound_holds_on_the_clock_of_the_machine ... ok
+test commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink has been running for over 60 seconds
+test commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink ... FAILED
+
+failures:
+
+---- commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink stdout ----
+
+thread 'commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink' (30946152) panicked at crates/core/tests/log_sink.rs:1178:65:
+close: no answer in 60 s
+
+
+failures:
+    commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 60.55s
+

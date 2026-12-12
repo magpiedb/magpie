@@ -1,0 +1,18 @@
+The test the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds (crates/core/tests/log_sink.rs)
+failed once in the full suite of this branch (2026-12-12):
+
+  assertion `left == right` failed: a new sink gets the 4 records of the log at the open
+    left: [(1, 3, 3), (4, 4, 1)]
+   right: [(1, 4, 4)]
+
+The open gives the 4 records one at a time (Wal::give_to_sink -> Queue::give) while the thread of the sink, started
+just before, takes what waits. If it wakes after record 3, the records go in two calls. The contract never promised
+one call (every record before the open returns, in order, once: that still holds in the run above).
+
+The same test alone, 4 loops at once, 75 runs each (race.sh: the test binary of each build, --exact):
+  the code before H7 (origin/main e7cb0e2e, its own worktree and target folder): failed 7 of 300
+  this branch (H7):                                                                failed 6 of 300
+Every failure has the same form: the 4 records in two calls.
+
+So the race is older than H7. The test now checks what the contract says: the calls cover the records 1 to 4 with no
+gap before the open returns (TestSink::check: in order, once), and the write after the open is the next call.

@@ -1,0 +1,109 @@
+warning: unused import: `MutexGuard`
+  --> crates/core/src/sink.rs:23:38
+   |
+23 | use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+   |                                      ^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: methods `begin_wait` and `end_wait` are never used
+   --> crates/core/src/sink.rs:200:8
+    |
+159 | impl TestClock {
+    | -------------- methods in this implementation
+...
+200 |     fn begin_wait(&self) {
+    |        ^^^^^^^^^^
+...
+206 |     fn end_wait(&self) {
+    |        ^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `0` is never read
+   --> crates/core/src/sink.rs:214:10
+    |
+214 |     Test(Arc<TestClock>),
+    |     ---- ^^^^^^^^^^^^^^
+    |     |
+    |     field in this variant
+    |
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+    |
+214 -     Test(Arc<TestClock>),
+214 +     Test(()),
+    |
+
+warning: method `now` is never used
+   --> crates/core/src/sink.rs:218:8
+    |
+217 | impl Clock {
+    | ---------- method in this implementation
+218 |     fn now(&self) -> Instant {
+    |        ^^^
+
+warning: field `clock` is never read
+   --> crates/core/src/sink.rs:309:5
+    |
+297 | pub(crate) struct Queue {
+    |                   ----- field in this struct
+...
+309 |     clock: Clock,
+    |     ^^^^^
+
+warning: `magpiedb` (lib) generated 5 warnings (run `cargo fix --lib -p magpiedb` to apply 1 suggestion)
+   Compiling magpiedb v0.1.0 (<checkout>/crates/core)
+    Finished `release` profile [optimized] target(s) in 1.65s
+     Running tests/log_sink.rs (target/release/deps/log_sink-1ce9bec842876d40)
+
+running 6 tests
+test a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer ... FAILED
+test a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep ... FAILED
+test a_moment_far_away_makes_the_store_wait_at_most_one_second ... FAILED
+test a_sink_with_the_default_ready_at_makes_no_write_wait ... ok
+test records_that_come_while_the_store_waits_for_the_sink_go_in_one_call ... FAILED
+test commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink ... FAILED
+
+failures:
+
+---- a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer stdout ----
+
+thread 'a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer' (30682053) panicked at crates/core/tests/log_sink.rs:1287:13:
+write 1 returned at once: the store did not wait for the moment of the sink
+
+---- a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep stdout ----
+
+thread 'a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep' (30682054) panicked at crates/core/tests/log_sink.rs:1349:110:
+the write succeeded while ready_at of the sink panicked
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_moment_far_away_makes_the_store_wait_at_most_one_second stdout ----
+
+thread 'a_moment_far_away_makes_the_store_wait_at_most_one_second' (30682052) panicked at crates/core/tests/log_sink.rs:1255:9:
+the write returned at once: the store did not wait for the moment of the sink (calls [(1, 1, 0ns)])
+
+---- records_that_come_while_the_store_waits_for_the_sink_go_in_one_call stdout ----
+
+thread 'records_that_come_while_the_store_waits_for_the_sink_go_in_one_call' (30682157) panicked at crates/core/tests/log_sink.rs:1204:5:
+assertion `left == right` failed: the calls (first, last, time by the clock): the 8 records that came during the wait go in one call at 250 ms
+  left: [(1, 1, 0ns), (2, 2, 250ms), (3, 9, 500ms)]
+ right: [(1, 1, 0ns), (2, 9, 250ms)]
+
+---- commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink stdout ----
+
+thread 'commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink' (30682156) panicked at crates/core/tests/log_sink.rs:1333:9:
+assertion `left == right` failed: close true: the asks of the store (one for the record of the timer, none at the close)
+  left: 0
+ right: 1
+
+
+failures:
+    a_moment_far_away_makes_the_store_wait_at_most_one_second
+    a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer
+    a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep
+    commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink
+    records_that_come_while_the_store_waits_for_the_sink_go_in_one_call
+
+test result: FAILED. 1 passed; 5 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.60s
+
+error: test failed, to rerun pass `-p magpiedb --test log_sink`

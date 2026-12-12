@@ -1,0 +1,48 @@
+
+running 7 tests
+test records_that_come_while_the_store_waits_for_the_sink_go_in_one_call ... FAILED
+test a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer ... FAILED
+test a_sink_with_the_default_ready_at_makes_no_write_wait ... ok
+test a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep ... ok
+test commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink ... FAILED
+test the_bound_holds_on_the_clock_of_the_machine ... ok
+test a_moment_far_away_makes_the_store_wait_at_most_one_second has been running for over 60 seconds
+test a_moment_far_away_makes_the_store_wait_at_most_one_second ... FAILED
+
+failures:
+
+---- records_that_come_while_the_store_waits_for_the_sink_go_in_one_call stdout ----
+
+thread 'records_that_come_while_the_store_waits_for_the_sink_go_in_one_call' (30948781) panicked at crates/core/tests/log_sink.rs:1215:5:
+assertion `left == right` failed: the store asks once for each call
+  left: 16
+ right: 2
+
+---- a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer stdout ----
+
+thread 'a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer' (30948777) panicked at crates/core/tests/log_sink.rs:1330:5:
+assertion `left == right` failed: one ask for each call
+  left: 4
+ right: 2
+
+---- commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink stdout ----
+
+thread 'commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink' (30948780) panicked at crates/core/tests/log_sink.rs:1368:9:
+assertion `left == right` failed: close true: the asks of the store (one for the record of the timer, none at the close)
+  left: 73
+ right: 1
+
+---- a_moment_far_away_makes_the_store_wait_at_most_one_second stdout ----
+
+thread 'a_moment_far_away_makes_the_store_wait_at_most_one_second' (30948776) panicked at crates/core/tests/log_sink.rs:1139:9:
+the call at the bound: not in 60 s
+
+
+failures:
+    a_moment_far_away_makes_the_store_wait_at_most_one_second
+    a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer
+    commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink
+    records_that_come_while_the_store_waits_for_the_sink_go_in_one_call
+
+test result: FAILED. 3 passed; 4 failed; 0 ignored; 0 measured; 20 filtered out; finished in 60.46s
+

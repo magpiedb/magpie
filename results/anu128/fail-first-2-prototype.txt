@@ -1,0 +1,43 @@
+=== records_that_come_while
+rc=101
+test records_that_come_while_the_store_waits_for_the_sink_go_in_one_call ... 
+thread 'records_that_come_while_the_store_waits_for_the_sink_go_in_one_call' (30682999) panicked at crates/core/tests/log_sink.rs:1204:5:
+assertion `left == right` failed: the calls (first, last, time by the clock): the 8 records that came during the wait go in one call at 250 ms
+  left: [(1, 1, 0ns), (2, 2, 250ms), (3, 9, 500ms)]
+ right: [(1, 1, 0ns), (2, 9, 250ms)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.76s
+
+=== a_sink_with_the_default_ready_at
+rc=0
+test a_sink_with_the_default_ready_at_makes_no_write_wait ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.12s
+
+=== a_moment_far_away
+KILLED after 100 s: the test did not end
+test a_moment_far_away_makes_the_store_wait_at_most_one_second ... 
+thread 'a_moment_far_away_makes_the_store_wait_at_most_one_second' (30683142) panicked at crates/core/tests/log_sink.rs:1133:9:
+the store waits for the moment of the sink: not in 60 s
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+=== a_moment_that_moves
+KILLED after 100 s: the test did not end
+test a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer ... 
+thread 'a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer' (30684799) panicked at crates/core/tests/log_sink.rs:1287:13:
+write 1 returned at once: the store did not wait for the moment of the sink
+=== commit_close_and_drop
+KILLED after 100 s: the test did not end
+test commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink ... 
+thread 'commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink' (30686202) panicked at crates/core/tests/log_sink.rs:1133:9:
+the record of the retention timer waits for the sink: not in 60 s
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+=== a_panic_of_ready_at
+rc=101
+test a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep ... 
+thread 'magpie-sink' (30687843) panicked at crates/core/tests/log_sink.rs:1091:29:
+the test sink panics in ready_at
+thread 'a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep' (30687817) panicked at crates/core/tests/log_sink.rs:1170:65:
+a write whose ready_at panics: no answer in 60 s
+FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 25 filtered out; finished in 60.08s
+

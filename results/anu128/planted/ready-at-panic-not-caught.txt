@@ -1,0 +1,28 @@
+
+running 7 tests
+test a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer ... ok
+test a_sink_with_the_default_ready_at_makes_no_write_wait ... ok
+test records_that_come_while_the_store_waits_for_the_sink_go_in_one_call ... ok
+test a_moment_far_away_makes_the_store_wait_at_most_one_second ... ok
+test commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink ... ok
+test the_bound_holds_on_the_clock_of_the_machine ... ok
+test a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep has been running for over 60 seconds
+test a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep ... FAILED
+
+failures:
+
+---- a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep stdout ----
+
+thread 'magpie-sink' (30950614) panicked at crates/core/tests/log_sink.rs:1097:29:
+the test sink panics in ready_at
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep' (30950498) panicked at crates/core/tests/log_sink.rs:1178:65:
+a write whose ready_at panics: no answer in 60 s
+
+
+failures:
+    a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 60.28s
+

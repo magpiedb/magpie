@@ -8722,3 +8722,51 @@ The crash runs and the model run above are of the branch after its rebase on ANU
 Also run again on the fix (commit `5fadf7ee`): `cargo test --release -p magpiedb -- --test-threads=4`, 615 passed, 0 failed, 38 ignored (`results/anu122/h1-review/core-tests.txt`; the compiled example of `LogSink` passed); `cargo test --release -p magpie-server` with MinIO, 411 passed, 0 failed, 3 ignored, 0 skipped; `cargo check --workspace --all-targets` passed; `bench/magpie/run.sh dev zstd9-b1048576` (22 answers right of 22) and `... live` (12 of 12), exit 0, untimed (gate 6 runs on this machine).
 
 **Limits.** One Mac (macOS, Apple silicon), other jobs running; no timed numbers. Every sink in the tests writes to a local folder. No test of a machine that stops: the copy ahead of the store is made by hand (a copy of the store folder before the last record). Not tested: a drop or delete cut between its two commits, with the end of the log lost with the machine; the open then refuses at the catch-up (the record is in no file) with the advice to start a new copy (D499). No time limit for `keep`: a `keep` that never returns holds every write and `close` for good; said in the guide, on the list ANU-81, no code.
+
+## F-NEW-1. The log sink waits for the moment of a sink with a rate limit (H7, ANU-128)
+
+**The problem.** A log sink with a rate limit (a linger: at most one `keep` call per 250 ms, for example one object in a bucket each time) waits inside `keep`. The thread of the sink cut its batch at the first record that waited and called `keep`; the sink then waited out its linger with that small batch, and the records that came meanwhile waited for the next call. A write under steady load waited about two lingers. The hook: `LogSink::ready_at() -> Option<Instant>` (default `None`, at once); the thread asks it once, with no lock, and waits until that moment BEFORE it takes the records (`Queue::linger`), at most `MAX_SINK_READY_WAIT` (1 s) after the ask, and not at all at close. Decisions D-H7-1 to D-H7-4 in `docs/PLAN.md`; the guide: `docs/guide/log-sink.md`, "A sink with a rate limit".
+
+The tests count on a clock of the test (`testing::SINK_CLOCK`, `TestClock`): it moves only when the test moves it, so the counts of calls and the wait of each write do not depend on the speed of the machine. No timed run: gate 6 runs on this machine.
+
+**First, the new tests on the code before H7** (the trait method, the clock and the tests, the thread of the sink unchanged; `results/anu128/fail-first-1-before-h7.txt`):
+
+| test | on the code before H7 |
+|---|---|
+| `records_that_come_while_the_store_waits_for_the_sink_go_in_one_call` (linger 250 ms; 1 write, then 8 that come while record 2 waits) | calls `[(1, 1, 0 ms), (2, 2, 250 ms), (3, 9, 500 ms)]`, want `[(1, 1, 0 ms), (2, 9, 250 ms)]`: 7 writes waited 500 ms |
+| `a_moment_far_away_makes_the_store_wait_at_most_one_second` | the write returned at once |
+| `a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer` | the write returned at once |
+| `commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink` | no ask (0, want 1) |
+| `a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep` | the write succeeded |
+| `a_sink_with_the_default_ready_at_makes_no_write_wait` (the control) | passed |
+
+**Then the prototype** (a `sleep` until the moment on the clock of the machine: `git -C <private repo> show main:results/phase1/g6-linger/prototype-engine-sink.diff`, never reviewed; `results/anu128/fail-first-2-prototype.txt`): the far moment, the moving moment and commit/close/drop did not end in 100 s and were killed (a moment an hour away is an hour of sleep; close cannot cut a `sleep`); a panic of `ready_at` killed the thread of the sink, and the write had no answer in 60 s. Its grouping test failed too, but only because a `sleep` on the clock of the machine does not see the clock of the test: that line says nothing of the prototype on a real clock.
+
+**After H7** (the same tests, and more):
+
+- `crates/core/tests/log_sink.rs`: 27 passed (20 before, 7 new: the 6 above and `the_bound_holds_on_the_clock_of_the_machine`, a write with a moment an hour away takes at least 1 s and less than 30 s). The 6 new tests on the test clock: 20 runs of 20 passed.
+- `cargo test --release -p magpiedb -- --test-threads=4`: 666 passed, 0 failed, 39 ignored, with the compiled example of `LogSink` (`results/anu128/core-tests.txt`).
+- `model_small` (`results/anu128/model-small.txt`): one seed in three has a sink with a rate limit of 2 ms by `ready_at`: 271 `keep` calls of such sinks; 16 crash copies opened with the log of the sink, 813 records given to sinks, 24 records of a crash copy compared with the sink's bytes, 8 restores after a normal open with a sink that lacked records of the local log.
+- `magpie-stress crash --sink`, 20 kills each; kills 0 and 1 of every 4 have a child sink with a rate limit of 30 ms (`results/anu128/stress-crash-sink-os.json`, `-disk.json`):
+
+| durability | kills | acknowledged writes | lost | kills with a rate limit in the child | normal opens with the same copy | of them with records the copy lacked | restores from the backup and the copy equal to the store |
+|---|---|---|---|---|---|---|---|
+| `os` | 20 | 330 | 0 | 10 | 10 | 9 | 20 |
+| `disk` | 20 | 295 | 0 | 10 | 10 | 6 | 20 |
+
+- `cargo test --release -p magpie-server` with MinIO (`S3_TESTS=require`): 423 passed, 0 failed, 3 ignored (`results/anu128/server-tests.txt`).
+
+**Planted bugs** (`results/anu128/plant.py`, on the final code; outputs in `results/anu128/planted/`). The baseline passed the 7 H7 tests.
+
+| planted bug | tests that fail |
+|---|---|
+| `no-close-cut` (the wait does not end at close) | `commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink` (close: no answer in 60 s) |
+| `no-bound` (the store waits until the moment, however far) | `a_moment_far_away_makes_the_store_wait_at_most_one_second`, `the_bound_holds_on_the_clock_of_the_machine` |
+| `ask-again-in-the-wait` | 4 tests, among them the moving moment ("one ask for each call": 4, want 2) |
+| `only-the-records-of-the-ask` (a call takes only what waited at the ask) | `records_that_come_while_the_store_waits_for_the_sink_go_in_one_call` (the calls of the code before H7) |
+| `ready-at-panic-not-caught` | `a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep` (no answer in 60 s) |
+| `ask-at-close` | none: at close the wait ends at once anyway, and a record that waits at close comes only from a race of the retention timer with the close; nothing a caller can see |
+
+**A race older than H7.** `the_open_gives_the_sink_the_records_of_the_log_after_the_last_one_it_holds` failed once in the full suite of this branch: the 4 records that the open gives went in two calls, `[(1, 3, 3), (4, 4, 1)]`, where the test wanted one. The open gives them one at a time while the thread of the sink, just started, takes what waits. The same test alone, 4 loops of 75 at once: 7 of 300 failed on the code before H7 (its own worktree and target folder), 6 of 300 on H7, each in the same form (`results/anu128/catch-up-race.txt`). The contract never promised one call. The test now checks what the contract says: the calls cover records 1 to 4 with no gap before the open returns, in order, once.
+
+**Limits.** One Mac (macOS, Apple silicon), other jobs running; no timed numbers, so how much a write waits less on a real clock and a real sink is not measured here (the prototype's numbers on MinIO are in the private repo and were not run again). Every sink in the tests writes to a local folder or to memory; no test with a bucket or a network. The bound is 1 s for each call, a constant; the call of `ready_at` itself has no time limit, as `keep` has none.

@@ -1,0 +1,25 @@
+
+running 7 tests
+test a_moment_that_moves_on_every_ask_does_not_make_the_wait_longer ... ok
+test records_that_come_while_the_store_waits_for_the_sink_go_in_one_call ... FAILED
+test a_sink_with_the_default_ready_at_makes_no_write_wait ... ok
+test a_panic_of_ready_at_fails_the_store_as_a_panic_of_keep ... ok
+test a_moment_far_away_makes_the_store_wait_at_most_one_second ... ok
+test commit_close_and_drop_do_not_wait_for_the_moment_of_the_sink ... ok
+test the_bound_holds_on_the_clock_of_the_machine ... ok
+
+failures:
+
+---- records_that_come_while_the_store_waits_for_the_sink_go_in_one_call stdout ----
+
+thread 'records_that_come_while_the_store_waits_for_the_sink_go_in_one_call' (30949963) panicked at crates/core/tests/log_sink.rs:1212:5:
+assertion `left == right` failed: the calls (first, last, time by the clock): the 8 records that came during the wait go in one call at 250 ms
+  left: [(1, 1, 0ns), (2, 2, 250ms), (3, 9, 500ms)]
+ right: [(1, 1, 0ns), (2, 9, 250ms)]
+
+
+failures:
+    records_that_come_while_the_store_waits_for_the_sink_go_in_one_call
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 1.33s
+
