@@ -8,7 +8,13 @@ description: "POST /v1/traces/find: whole traces that match conditions on the tr
 <RequestExample>
 
 ```sh Request
-curl -s localhost:4318/v1/traces/find -d '{"anySpan": [{"kind": "tool_call", "hasError": true}, {"kind": "model_generation", "model": "gpt-x"}], "limit": 10}'
+curl localhost:4318/v1/traces/find -d '{
+  "anySpan": [
+    {"kind": "tool_call", "hasError": true},
+    {"kind": "model_generation", "model": "gpt-x"}
+  ],
+  "limit": 10
+}'
 ```
 
 </RequestExample>
@@ -16,7 +22,26 @@ curl -s localhost:4318/v1/traces/find -d '{"anySpan": [{"kind": "tool_call", "ha
 <ResponseExample>
 
 ```json 200
-{"count":1,"traces":[{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000}],"nextCursor":null}
+{
+  "count": 1,
+  "traces": [
+    {
+      "traceId": "t1",
+      "rootSpanId": "r1",
+      "startedAt": 1000,
+      "endedAt": 5000,
+      "name": "chat",
+      "userId": "u1",
+      "sessionId": "s1",
+      "spanCount": 3,
+      "errorCount": 1,
+      "inputTokens": 100,
+      "outputTokens": 50,
+      "costNanos": 1500000
+    }
+  ],
+  "nextCursor": null
+}
 ```
 
 </ResponseExample>
@@ -42,7 +67,7 @@ All set conditions must hold.
 </ParamField>
 
 <ParamField body="steps" type="object[]">
-  Not in 0.1.0, it comes with the next release. Spans of the trace that meet these steps: in order, inside another step, a number of times, or a step that never came. At most 16 steps. The guide: [Step search](/queries/steps).
+  From the next release. Spans of the trace that meet these steps: in order, inside another step, a number of times, or a step that never came. At most 16 steps. The guide: [Step search](/queries/steps).
 
   <Expandable title="step">
     <ParamField body="span" type="object" default="{}">
@@ -143,7 +168,7 @@ All set conditions must hold.
       Only with `previewChars`. So is `outputPreview`.
     </ResponseField>
     <ResponseField name="stepSpans" type="string[][]">
-      Not in 0.1.0, it comes with the next release. Only with `steps`: for each step, the span ids of the earliest match. A `count` step gives the spans it counted, by start, and a `none` step gives none.
+      From the next release. Only with `steps`: for each step, the span ids of the earliest match. A `count` step gives the spans it counted, by start, and a `none` step gives none.
     </ResponseField>
   </Expandable>
 </ResponseField>

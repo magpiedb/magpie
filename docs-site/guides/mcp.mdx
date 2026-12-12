@@ -9,54 +9,114 @@ icon: "plug"
 
 ## Connect your agent
 
-Not in 0.1.0, it comes with the next release: `magpie-server mcp configure` writes the config of each agent below for you ([Use Magpie with AI tools](/ai-tools)). To do it by hand:
-
-With API keys on the server, give the agent a key with only the `read` right ([API keys](/operations/keys-tls)). The server reads the key file again every 2 s:
-
-```sh
-magpie-server keygen --rights read >> keys.jsonl 2> key.txt   # keys.jsonl: the server's --keys-file
-export MAGPIE_KEY=$(tail -n 1 key.txt)
-```
+Pick your agent. These entries are for a server with no API keys, on the same machine:
 
 <Tabs>
   <Tab title="Claude Code">
     ```sh
     claude mcp add --transport http magpie http://127.0.0.1:4318/mcp
     ```
-
-    With API keys, add a key that has the `read` right:
-
-    ```sh
-    claude mcp add --transport http magpie http://127.0.0.1:4318/mcp --header "Authorization: Bearer $MAGPIE_KEY"
+  </Tab>
+  <Tab title="Codex">
+    ```toml ~/.codex/config.toml
+    [mcp_servers.magpie]
+    url = "http://127.0.0.1:4318/mcp"
     ```
   </Tab>
   <Tab title="Cursor">
     In `.cursor/mcp.json` of the project, or `~/.cursor/mcp.json`:
 
-    ```json
-    {"mcpServers": {"magpie": {"url": "http://127.0.0.1:4318/mcp", "headers": {"Authorization": "Bearer ${env:MAGPIE_KEY}"}}}}
+    ```json .cursor/mcp.json
+    {
+      "mcpServers": {
+        "magpie": {"url": "http://127.0.0.1:4318/mcp"}
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="VS Code">
+    In the project:
+
+    ```json .vscode/mcp.json
+    {
+      "servers": {
+        "magpie": {"type": "http", "url": "http://127.0.0.1:4318/mcp"}
+      }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Then ask the agent a question, for example: "Find the runs of the last hour with a failed tool call, and tell me why the tool failed."
+
+From the next release, `magpie-server mcp configure` writes the entry for Claude Code, Codex and Cursor for you ([Use Magpie with AI tools](/ai-tools)).
+
+### With API keys on the server
+
+Make a key with only the `read` right. It is printed only this once ([API keys](/operations/keys-tls)):
+
+```sh
+magpie-server keygen --rights read >> keys.jsonl
+```
+
+`keys.jsonl` is the server's `--keys-file`; a running server sees the new key within about 2 s. Put the key in the shell that starts your agent:
+
+```sh
+export MAGPIE_KEY=mgp_...
+```
+
+<Tabs>
+  <Tab title="Claude Code">
+    ```sh
+    claude mcp add --transport http magpie http://127.0.0.1:4318/mcp \
+      --header "Authorization: Bearer $MAGPIE_KEY"
     ```
   </Tab>
   <Tab title="Codex">
-    In `~/.codex/config.toml`:
-
-    ```toml
+    ```toml ~/.codex/config.toml
     [mcp_servers.magpie]
     url = "http://127.0.0.1:4318/mcp"
     bearer_token_env_var = "MAGPIE_KEY"
     ```
   </Tab>
-  <Tab title="VS Code">
-    In `.vscode/mcp.json` of the project. VS Code asks for the key once and keeps it:
-
-    ```json
+  <Tab title="Cursor">
+    ```json .cursor/mcp.json
     {
-      "inputs": [{"type": "promptString", "id": "magpie-key", "description": "Magpie read key", "password": true}],
-      "servers": {"magpie": {"type": "http", "url": "http://127.0.0.1:4318/mcp", "headers": {"Authorization": "Bearer ${input:magpie-key}"}}}
+      "mcpServers": {
+        "magpie": {
+          "url": "http://127.0.0.1:4318/mcp",
+          "headers": {"Authorization": "Bearer ${env:MAGPIE_KEY}"}
+        }
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="VS Code">
+    VS Code asks for the key once and keeps it, so you need no variable:
+
+    ```json .vscode/mcp.json
+    {
+      "inputs": [
+        {
+          "type": "promptString",
+          "id": "magpie-key",
+          "description": "Magpie read key",
+          "password": true
+        }
+      ],
+      "servers": {
+        "magpie": {
+          "type": "http",
+          "url": "http://127.0.0.1:4318/mcp",
+          "headers": {"Authorization": "Bearer ${input:magpie-key}"}
+        }
+      }
     }
     ```
   </Tab>
 </Tabs>
+
+### With TLS or tenants
 
 With TLS, use `https://`. With tenants and `--auth trusted-header`, the client sends the header `x-magpie-tenant` (without it, each tool answers `x-magpie-tenant is required`):
 
@@ -66,14 +126,18 @@ With TLS, use `https://`. With tenants and `--auth trusted-header`, the client s
 | Cursor | `"x-magpie-tenant": "acme"` in `headers` |
 | Codex | `http_headers = { "x-magpie-tenant" = "acme" }` under `[mcp_servers.magpie]` |
 
-Then ask the agent a question, for example: "Find the runs of the last hour with a failed tool call, and tell me why the tool failed."
-
 ## Log in from the browser
 
-Not in 0.1.0, it comes with the next release. Start the server with `--auth keys` and `--public-url`, the address your agents use. Then an agent needs only the URL: no key in its config. The first time, the agent opens a Magpie page in the browser. You type a key with the `read` right, or a login code from your admin, and you allow the agent. The agent then gets its own token: read-only, for your tenant, and only for MCP.
+From the next release. Start the server with `--auth keys` and `--public-url`, the address your agents use. Then an agent needs only the URL: no key in its config. The first time, the agent opens a Magpie page in the browser. You type a key with the `read` right, or a login code from your admin, and you allow the agent. The agent then gets its own token: read-only, for your tenant, and only for MCP.
 
 ```sh
-magpie-server --tenants-dir ./tenants --auth keys --keys-file /etc/magpie/keys.jsonl --public-url https://magpie.acme.com --tls-cert cert.pem --tls-key key.pem --http-addr 0.0.0.0:443
+magpie-server --tenants-dir tenants \
+  --auth keys \
+  --keys-file /etc/magpie/keys.jsonl \
+  --public-url https://magpie.acme.com \
+  --tls-cert cert.pem \
+  --tls-key key.pem \
+  --http-addr 0.0.0.0:443
 ```
 
 <Tabs>
@@ -95,17 +159,25 @@ magpie-server --tenants-dir ./tenants --auth keys --keys-file /etc/magpie/keys.j
   <Tab title="Cursor">
     In `.cursor/mcp.json` of the project, or `~/.cursor/mcp.json`:
 
-    ```json
-    {"mcpServers": {"magpie": {"url": "https://magpie.acme.com/mcp"}}}
+    ```json .cursor/mcp.json
+    {
+      "mcpServers": {
+        "magpie": {"url": "https://magpie.acme.com/mcp"}
+      }
+    }
     ```
 
     Cursor marks `magpie` as needing a login in its MCP settings. Log in there; the browser opens.
   </Tab>
   <Tab title="VS Code">
-    In `.vscode/mcp.json` of the project:
+    In the project:
 
-    ```json
-    {"servers": {"magpie": {"type": "http", "url": "https://magpie.acme.com/mcp"}}}
+    ```json .vscode/mcp.json
+    {
+      "servers": {
+        "magpie": {"type": "http", "url": "https://magpie.acme.com/mcp"}
+      }
+    }
     ```
 
     VS Code asks you to allow the login, then opens the browser.
@@ -123,10 +195,22 @@ Type the key or code into the page; it is not put in any URL, and the agent neve
 
 ### For the admin
 
+Make a one-time code for a person who has no key:
+
 ```sh
-magpie-server mcp login-code --tenant acme --keys-file /etc/magpie/keys.jsonl    # a one-time code for a person with no key
-magpie-server mcp logins --keys-file /etc/magpie/keys.jsonl                      # every login: tenant, app, who approved it, last use
-magpie-server mcp revoke ml_0123456789abcdef --keys-file /etc/magpie/keys.jsonl  # take one back (or --tenant acme, --all)
+magpie-server mcp login-code --tenant acme --keys-file /etc/magpie/keys.jsonl
+```
+
+See every login, with its tenant, its app, who approved it and its last use:
+
+```sh
+magpie-server mcp logins --keys-file /etc/magpie/keys.jsonl
+```
+
+Take one back by its id (or all of a tenant with `--tenant acme`, or every one with `--all`):
+
+```sh
+magpie-server mcp revoke ml_0123456789abcdef --keys-file /etc/magpie/keys.jsonl
 ```
 
 - A login code works once, for 10 minutes (`--valid` from `1m` to `24h`). It is printed only then.
@@ -150,16 +234,16 @@ magpie-server mcp revoke ml_0123456789abcdef --keys-file /etc/magpie/keys.jsonl 
 
 | Tool | What it does | Same as |
 |---|---|---|
-| `find_traces` | Finds runs by their spans, root or scores. Gives totals and previews. With no arguments: the newest runs. Not in 0.1.0, it comes with the next release: [steps](/queries/steps), and `stepSpans` in the answer. | `POST /v1/traces/find` |
+| `find_traces` | Finds runs by their spans, root or scores. Gives totals and previews. With no arguments: the newest runs. From the next release: [steps](/queries/steps), and `stepSpans` in the answer. | `POST /v1/traces/find` |
 | `search_spans` | Finds spans by text (`words`, `phrase`, `contains`, `prefix`) and filters. | `POST /v1/search` |
 | `get_trace` | One run: its spans in start order, the first characters of each text, and its scores. | `GET /v1/traces/:id/spans` |
 | `get_span` | One span, with its full texts read in parts (`textChars`, `textOffset`). | `GET /v1/traces/:id/spans/:spanId` |
-| `diff_traces` | Not in 0.1.0, it comes with the next release. Two runs lined up step by step: the first step where they differ and why, with both steps, and the rows that differ ([Run diff](/queries/diff)). | `POST /v1/traces/diff` |
+| `diff_traces` | From the next release. Two runs lined up step by step: the first step where they differ and why, with both steps, and the rows that differ ([Run diff](/queries/diff)). | `POST /v1/traces/diff` |
 | `find_sessions` | Sessions of a user or a time range. | `POST /v1/sessions/find` |
 | `aggregate` | Sums: tokens, cost, counts, percentiles, by a field. | `POST /v1/aggregate` |
-| `query` | Not in 0.1.0, it comes with the next release. Any read query as JSON: `call` (`search`, `count`, `findTraces`, `aggregate`, `findSessions`, `getSession`, `getScores`, `getSessionScores`, `aggregateScores`) and `query`, its body. | the route of the call |
+| `query` | From the next release. Any read query as JSON: `call` (`search`, `count`, `findTraces`, `aggregate`, `findSessions`, `getSession`, `getScores`, `getSessionScores`, `aggregateScores`) and `query`, its body. | the route of the call |
 
-Not in 0.1.0, it comes with the next release: the prompts `why_did_this_run_fail`, `find_silent_failures` and `cost_spikes` give the agent a plan of these tool calls, in order ([Use Magpie with AI tools](/ai-tools)).
+From the next release, the prompts `why_did_this_run_fail`, `find_silent_failures` and `cost_spikes` give the agent a plan of these tool calls, in order ([Use Magpie with AI tools](/ai-tools)).
 
 The arguments are the bodies of the query routes. An unknown field is refused. Tokens and cost per model: `aggregate` with `{"groupBy": {"field": "model"}, "metrics": ["inputTokens", "outputTokens", "costNanos"]}`.
 
@@ -174,7 +258,7 @@ The limits keep each answer small enough for an agent's context.
 | Spans of `get_trace` | 25 | 50 |
 | Groups of `aggregate` and `aggregateScores` | 50 | 200 |
 | Scores of `getScores`, traces of `getSession` | | 100, 50 |
-| Tool calls that run at once in the server (not in 0.1.0: no cap there) | | 4 (another waits up to 10 s, then is told to ask again) |
+| Tool calls that run at once in the server (from the next release; 0.1.0 has no cap) | | 4 (another waits up to 10 s, then is told to ask again) |
 | Preview characters (`previewChars`) | 200 | 1,000 |
 | Text characters of `get_trace` | 500 | 5,000 |
 | Text characters of `get_span` | 10,000 | 40,000 |
@@ -189,17 +273,17 @@ A bad argument, a value over a limit, or a trace that is not there gives a tool 
 
 <AccordionGroup>
   <Accordion title="Keys, tenants and safety">
-    - With `--auth keys`, `/mcp` needs a key with the `read` right (or, not in 0.1.0, the token of a [browser login](#log-in-from-the-browser)): `401` with no key or an unknown key, `403` for a key with only `write`.
+    - With `--auth keys`, `/mcp` needs a key with the `read` right (or, from the next release, the token of a [browser login](#log-in-from-the-browser)): `401` with no key or an unknown key, `403` for a key with only `write`.
     - With tenants, the tools read the key's tenant.
     - Nothing the tools do writes. `/mcp` gives a key only what the query API on the same port gives it.
-    - A request from a web page of another site is refused (`403`). Use a client that is a program. Not in 0.1.0, it comes with the next release: a page of an origin that `--cors-origin` names may call `/mcp` with its key ([Build your own UI](/guides/build-your-own-ui)).
+    - A request from a web page of another site is refused (`403`). Use a client that is a program. From the next release, a page of an origin that `--cors-origin` names may call `/mcp` with its key ([Build your own UI](/guides/build-your-own-ui)).
     - To turn MCP off, start the server with `--no-mcp`.
   </Accordion>
   <Accordion title="Protocol">
     - Streamable HTTP with no session. Each POST is one JSON-RPC message and gets one JSON answer.
     - Both protocol eras on one endpoint: 2025 clients (`initialize`; 2025-03-26, 2025-06-18, 2025-11-25) and 2026-07-28 clients.
     - A request body is at most 1 MiB. A batch (a JSON array) is refused with `400`.
-    - OAuth: not in 0.1.0, it comes with the next release. With `--public-url`, the `401` of `/mcp` points to the metadata of the MCP authorization spec, and the server is its own authorization server ([Log in from the browser](#log-in-from-the-browser)). Without it, the clients send a fixed key in a header.
+    - OAuth: from the next release. With `--public-url`, the `401` of `/mcp` points to the metadata of the MCP authorization spec, and the server is its own authorization server ([Log in from the browser](#log-in-from-the-browser)). Without it, the clients send a fixed key in a header.
   </Accordion>
 </AccordionGroup>
 

@@ -7,10 +7,12 @@ description: "Write scores on traces, spans and sessions, read them, add them up
 ```js Node.js
 const at = Date.now()
 await store.writeScores([
-  { traceId: 't1', name: 'quality', value: 0.8, source: 'llm-judge', at },         // on a trace
-  { traceId: 't1', spanId: 's2', name: 'tool-ok', value: 0, type: 'boolean', at }, // on a span
-  { sessionId: 'chat-1', name: 'resolved', value: 1, type: 'boolean', at },        // on a session
-  { traceId: 't1', name: 'tone', label: 'polite', at },                            // a category
+  // on a trace, on a span, on a session
+  { traceId: 't1', name: 'quality', value: 0.8, source: 'llm-judge', at },
+  { traceId: 't1', spanId: 's2', name: 'tool-ok', value: 0, type: 'boolean', at },
+  { sessionId: 'chat-1', name: 'resolved', value: 1, type: 'boolean', at },
+  // a category: a label, no number
+  { traceId: 't1', name: 'tone', label: 'polite', at },
 ])
 await store.commit()
 const scores = await store.getScores('t1')                // on the trace and on its spans
@@ -21,10 +23,12 @@ import time
 
 at = int(time.time() * 1000)
 store.write_scores([
-    {"traceId": "t1", "name": "quality", "value": 0.8, "source": "llm-judge", "at": at},          # on a trace
-    {"traceId": "t1", "spanId": "s2", "name": "tool-ok", "value": 0, "type": "boolean", "at": at},  # on a span
-    {"sessionId": "chat-1", "name": "resolved", "value": 1, "type": "boolean", "at": at},         # on a session
-    {"traceId": "t1", "name": "tone", "label": "polite", "at": at},                               # a category
+    # on a trace, on a span, on a session
+    {"traceId": "t1", "name": "quality", "value": 0.8, "source": "llm-judge", "at": at},
+    {"traceId": "t1", "spanId": "s2", "name": "tool-ok", "value": 0, "type": "boolean", "at": at},
+    {"sessionId": "chat-1", "name": "resolved", "value": 1, "type": "boolean", "at": at},
+    # a category: a label, no number
+    {"traceId": "t1", "name": "tone", "label": "polite", "at": at},
 ])
 store.commit()
 scores = store.get_scores("t1")                   # on the trace and on its spans
@@ -34,11 +38,20 @@ on_session = store.get_session_scores("chat-1")   # on the session itself
 use magpiedb::{Score, ScoreType};
 
 let at = 1_764_547_300_000;
+let yes_no = Some(ScoreType::Boolean);
 store.write_scores(vec![
-    Score { source: Some("llm-judge".into()), ..Score::new("t1", "quality", 0.8, at) }, // on a trace
-    Score { span_id: Some("s2".into()), score_type: Some(ScoreType::Boolean), ..Score::new("t1", "tool-ok", 0.0, at) }, // on a span
-    Score { score_type: Some(ScoreType::Boolean), ..Score::on_session("chat-1", "resolved", 1.0, at) }, // on a session
-    Score { label: Some("polite".into()), ..Score::new("t1", "tone", f64::NAN, at) }, // a category: NaN is no value
+    // on a trace
+    Score { source: Some("llm-judge".into()), ..Score::new("t1", "quality", 0.8, at) },
+    // on a span
+    Score {
+        span_id: Some("s2".into()),
+        score_type: yes_no,
+        ..Score::new("t1", "tool-ok", 0.0, at)
+    },
+    // on a session
+    Score { score_type: yes_no, ..Score::on_session("chat-1", "resolved", 1.0, at) },
+    // a category: a label, and NaN is no value
+    Score { label: Some("polite".into()), ..Score::new("t1", "tone", f64::NAN, at) },
 ])?;
 store.commit()?;
 let scores = store.get_scores("t1")?;                  // on the trace and on its spans
@@ -76,12 +89,18 @@ To find traces by their scores, use `anyScore` in [`findTraces`](/libraries/quer
 <CodeGroup>
 ```js Node.js
 // the average quality per day
-const perDay = await store.aggregateScores({ score: { name: 'quality' }, groupBy: { time: { bucketMs: 86400000 } } })
+const perDay = await store.aggregateScores({
+  score: { name: 'quality' },
+  groupBy: { time: { bucketMs: 86400000 } },
+})
 // one row per day: { key, count, avg, labels }; key is the start of the day
 ```
 ```python Python
 # the average quality per day
-per_day = store.aggregate_scores({"score": {"name": "quality"}, "groupBy": {"time": {"bucketMs": 86_400_000}}})
+per_day = store.aggregate_scores({
+    "score": {"name": "quality"},
+    "groupBy": {"time": {"bucketMs": 86_400_000}},
+})
 # one row per day: {key, count, avg, labels}; key is the start of the day
 ```
 ```rust Rust
@@ -113,7 +132,10 @@ The trace side is read when the query runs, so a group follows the trace as it i
 
 <CodeGroup>
 ```js Node.js
-const { count, sessions, nextCursor } = await store.findSessions({ filter: { userId: 'user-7' }, limit: 20 })
+const { count, sessions, nextCursor } = await store.findSessions({
+  filter: { userId: 'user-7' },
+  limit: 20,
+})
 const one = await store.getSession('chat-1') // { session, traces }, or null
 ```
 ```python Python

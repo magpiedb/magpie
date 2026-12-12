@@ -3,18 +3,33 @@ title: "Read and export"
 description: "Read one trace or one span, read a big trace in pages, and export spans and scores as JSON Lines."
 ---
 
-The examples use the [sample data](/queries/overview#the-sample-data). Every field: [Read a trace](/reference/api/read-trace) and [Export](/reference/api/export).
+The answers come from the [sample data](/queries/overview#the-sample-data), cut to the main fields. The id of your own trace is in the answer of [`/v1/traces/find`](/queries/traces). Every field: [Read a trace](/reference/api/read-trace) and [Export](/reference/api/export).
 
 ## Read one trace
 
 Every span, with its text:
 
 ```sh
-curl -s localhost:4318/v1/traces/t2
+curl localhost:4318/v1/traces/t2
 ```
 
 ```json
-{"spans":[{"traceId":"t2","spanId":"r2","parentSpanId":null,"name":"","kind":"agent_run","model":null,"userId":"u2","sessionId":null,"service":null,"environment":null,"tags":[],"startedAt":2000,"endedAt":3000,"inputTokens":0,"outputTokens":0,"cost":null,"status":"unset","error":null,"input":"hello world","output":"","attributes":null,"events":null},{"traceId":"t2","spanId":"m2","parentSpanId":"r2","name":"","kind":"model_generation","model":"gpt-y","userId":"u2","sessionId":null,"service":null,"environment":null,"tags":[],"startedAt":2100,"endedAt":2600,"inputTokens":10,"outputTokens":5,"cost":0.0001,"status":"unset","error":null,"input":"policy refund","output":"","attributes":null,"events":null}]}
+{
+  "spans": [
+    {
+      "spanId": "r2",
+      "parentSpanId": null,
+      "kind": "agent_run",
+      "input": "hello world"
+    },
+    {
+      "spanId": "m2",
+      "parentSpanId": "r2",
+      "kind": "model_generation",
+      "input": "policy refund"
+    }
+  ]
+}
 ```
 
 ## Read a big trace in pages
@@ -22,11 +37,18 @@ curl -s localhost:4318/v1/traces/t2
 A trace with very many spans (an agent that ran for hours) can be hundreds of MB. Read its tree in pages, without the text:
 
 ```sh
-curl -s 'localhost:4318/v1/traces/t1/spans?limit=2'
+curl 'localhost:4318/v1/traces/t1/spans?limit=2'
 ```
 
 ```json
-{"count":3,"spans":[{"spanId":"r1","parentSpanId":null,"name":"chat","kind":"agent_run","model":null,"startedAt":1000,"endedAt":5000,"hasError":false,"inputTokens":0,"outputTokens":0,"cost":null},{"spanId":"m1","parentSpanId":"r1","name":"","kind":"model_generation","model":"gpt-x","startedAt":1100,"endedAt":1600,"hasError":false,"inputTokens":100,"outputTokens":50,"cost":0.0015}],"nextCursor":"eyJsaXN0IjoidHJhY2Ugc3BhbnMiLCJzb3J0Ijoib2xkZXN0IiwidGltZSI6MTEwMCwiaWQiOiJtMSIsImlkMiI6IiIsIm4iOjF9"}
+{
+  "count": 3,
+  "spans": [
+    {"spanId": "r1", "parentSpanId": null, "kind": "agent_run", "startedAt": 1000},
+    {"spanId": "m1", "parentSpanId": "r1", "kind": "model_generation", "startedAt": 1100}
+  ],
+  "nextCursor": "eyJsaXN0IjoidHJhY2Ug..."
+}
 ```
 
 ## Read one span
@@ -34,38 +56,56 @@ curl -s 'localhost:4318/v1/traces/t1/spans?limit=2'
 Then get the text of one span:
 
 ```sh
-curl -s localhost:4318/v1/traces/t1/spans/m1
+curl localhost:4318/v1/traces/t1/spans/m1
 ```
 
 ```json
-{"traceId":"t1","spanId":"m1","parentSpanId":"r1","name":"","kind":"model_generation","model":"gpt-x","userId":"u1","sessionId":"s1","service":null,"environment":null,"tags":[],"startedAt":1100,"endedAt":1600,"inputTokens":100,"outputTokens":50,"cost":0.0015,"status":"unset","error":null,"input":"what is the refund policy","output":"the refund policy is thirty days","attributes":null,"events":null}
+{
+  "traceId": "t1",
+  "spanId": "m1",
+  "kind": "model_generation",
+  "model": "gpt-x",
+  "inputTokens": 100,
+  "outputTokens": 50,
+  "cost": 0.0015,
+  "input": "what is the refund policy",
+  "output": "the refund policy is thirty days"
+}
 ```
 
 ## Export spans
 
-`POST /v1/export` sends every span that matches a span filter, one JSON object per line, oldest first. The lines have the shape that a write takes, so they load back into a store (`magpie-server import --format magpie`). It streams: the server holds only a few MB, for a store of any size.
+`POST /v1/export` sends every span that matches a span filter, one JSON object per line, oldest first. This writes every span of the store to a file:
 
 ```sh
-curl -sN localhost:4318/v1/export -d '{"filter": {"traceId": "t2"}}' | jq -c '{traceId, spanId, kind, input}'
+curl localhost:4318/v1/export -d '{}' -o spans.ndjson
 ```
 
-```json
-{"traceId":"t2","spanId":"r2","kind":"agent_run","input":"hello world"}
-{"traceId":"t2","spanId":"m2","kind":"model_generation","input":"policy refund"}
+With a filter, only those spans:
+
+```sh
+curl localhost:4318/v1/export -d '{"filter": {"traceId": "t2"}}' -o t2.ndjson
 ```
+
+```json t2.ndjson
+{"traceId": "t2", "spanId": "r2", "kind": "agent_run", "input": "hello world"}
+{"traceId": "t2", "spanId": "m2", "kind": "model_generation", "input": "policy refund"}
+```
+
+The lines have the shape that a write takes, so they load back into a store ([import](/reference/import)). The export streams: the server holds only a few MB, for a store of any size.
 
 ## Export scores
 
 `POST /v1/export/scores` does the same for scores. `from` and `to` are on the time of the score:
 
 ```sh
-curl -sN localhost:4318/v1/export/scores -d '{"from": 0, "to": 5}'
+curl localhost:4318/v1/export/scores -d '{"from": 0, "to": 5}' -o scores.ndjson
 ```
 
-```json
-{"traceId":"t1","spanId":"m1","name":"hallucination","value":1.0,"label":null,"source":null,"comment":null,"at":2}
-{"traceId":"t1","spanId":null,"name":"quality","value":0.4,"label":null,"source":null,"comment":null,"at":3}
-{"traceId":"t2","spanId":null,"name":"quality","value":0.2,"label":"fail","source":"human","comment":"wrong","at":1}
+```json scores.ndjson
+{"traceId": "t1", "spanId": "m1", "name": "hallucination", "value": 1.0, "at": 2}
+{"traceId": "t1", "spanId": null, "name": "quality", "value": 0.4, "at": 3}
+{"traceId": "t2", "spanId": null, "name": "quality", "value": 0.2, "at": 1}
 ```
 
 The scores come in no promised order.

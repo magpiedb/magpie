@@ -1,21 +1,33 @@
 ---
 title: "Quick queries"
-description: "Not in 0.1.0 (next release). Type a query by hand: the search syntax of the viewer in q, times like 1h or 2026-12-10, and the short text form. Answers show ISO times and dollars next to the raw numbers."
+description: "From the next release. Type a query by hand: the search syntax of the viewer in q, times like 1h or 2026-12-10, and the short text form. Answers show ISO times and dollars next to the raw numbers."
 ---
 
-Write the search as you type it in the viewer, in `q`. The server makes it into the JSON of the engine.
+From the next release. In 0.1.0, write the full JSON of [Find text](/queries/text-search) and [Filter spans](/queries/filters), with times in ms since 1970.
 
-Not in 0.1.0, it comes with the next release: everything on this page. In 0.1.0, write the full JSON of [Find text](/queries/text-search) and [Filter spans](/queries/filters), with times in ms since 1970.
+Write the search as you type it in the viewer, in `q`. The server makes it into the JSON of the engine:
 
 ```sh
-curl -s localhost:4318/v1/traces/find -d '{"q": "refund user:u1 is:error", "limit": 5}'
+curl localhost:4318/v1/traces/find -d '{"q": "refund user:u1 is:error", "limit": 5}'
 ```
 
 ```json
-{"count":1,"nextCursor":null,"traces":[{"costNanos":1500000,"costUsd":0.0015,"endedAt":5000,"endedAtIso":"1970-01-01T00:00:05.000Z","errorCount":1,"inputTokens":100,"name":"chat","outputTokens":50,"rootSpanId":"r1","sessionId":"s1","spanCount":3,"startedAt":1000,"startedAtIso":"1970-01-01T00:00:01.000Z","traceId":"t1","userId":"u1"}]}
+{
+  "count": 1,
+  "traces": [
+    {
+      "traceId": "t1",
+      "name": "chat",
+      "startedAtIso": "1970-01-01T00:00:01.000Z",
+      "errorCount": 1,
+      "costUsd": 0.0015
+    }
+  ],
+  "nextCursor": null
+}
 ```
 
-The examples use the [sample data](/queries/overview#the-sample-data). Its traces are from 1970, so a time like `"1h"` finds nothing in it: on your own traces, add `"from": "1h"`.
+The answers come from the [sample data](/queries/overview#the-sample-data), cut to the main fields. Its traces are from 1970, so a time like `"1h"` finds nothing in it: on your own traces, add `"from": "1h"`.
 
 ## Search as in the viewer
 
@@ -35,11 +47,11 @@ The examples use the [sample data](/queries/overview#the-sample-data). Its trace
 `q` works on `POST /v1/traces/find`, `/v1/search`, `/v1/count`, `/v1/aggregate` and `/v1/export`. On a span route every part must hold on the same span, and `name:` is the span's name. Other fields of the body still hold too: `q` is added with `and`.
 
 ```sh
-curl -s localhost:4318/v1/count -d '{"q": "refund kind:tool_call"}'
+curl localhost:4318/v1/count -d '{"q": "refund kind:tool_call"}'
 ```
 
 ```json
-{"count":1}
+{"count": 1}
 ```
 
 ## Write a time as you say it
@@ -56,11 +68,16 @@ curl -s localhost:4318/v1/count -d '{"q": "refund kind:tool_call"}'
 They work in every filter of the query API: spans, traces, sessions, scores and exports.
 
 ```sh
-curl -s localhost:4318/v1/count -d '{"filter": {"from": "1970-01-01T00:00:02Z", "to": "1970-01-01T00:00:03Z"}}'
+curl localhost:4318/v1/count -d '{
+  "filter": {
+    "from": "1970-01-01T00:00:02Z",
+    "to": "1970-01-01T00:00:03Z"
+  }
+}'
 ```
 
 ```json
-{"count":2}
+{"count": 2}
 ```
 
 ## Leave out the wrappers
@@ -70,11 +87,14 @@ curl -s localhost:4318/v1/count -d '{"filter": {"from": "1970-01-01T00:00:02Z", 
 - On `/v1/traces/find`, a condition of one span at the top (`text`, `model`, `kind`) means some span of the trace: `{"model": "gpt-x", "userId": "u1"}` finds the traces of `u1` with a call to `gpt-x`.
 
 ```sh
-curl -s localhost:4318/v1/search -d '{"text": "refund", "kind": "tool_call"}'
+curl localhost:4318/v1/search -d '{"text": "refund", "kind": "tool_call"}'
 ```
 
 ```json
-{"nextCursor":null,"spans":[{"spanId":"tl3","startedAt":3100,"startedAtIso":"1970-01-01T00:00:03.100Z","traceId":"t3"}]}
+{
+  "spans": [{"traceId": "t3", "spanId": "tl3", "startedAtIso": "1970-01-01T00:00:03.100Z"}],
+  "nextCursor": null
+}
 ```
 
 The Rust, Node and Python packages take the full JSON only.
@@ -111,11 +131,13 @@ magpie-server query --from 1970-01-01 'refund user:u1'
 A `400` names what is wrong and says what to write instead: the forms of a time, or an example body for the route. It never quotes your request.
 
 ```sh
-curl -s localhost:4318/v1/count -d '{"filter": {"from": "last tuesday"}}'
+curl localhost:4318/v1/count -d '{"filter": {"from": "last tuesday"}}'
 ```
 
-```json
-{"error":"bad request body: from must be a time: ms since 1970 (1796895000000), a day or a day and time in UTC or with an offset (2026-12-10, 2026-12-10T09:30:00Z, 2026-12-10T15:00:00+05:30), or a time back from now (now, 30s, 15m, 1h, 7d, 2w)"}
+```json wrap
+{
+  "error": "bad request body: from must be a time: ms since 1970 (1796895000000), a day or a day and time in UTC or with an offset (2026-12-10, 2026-12-10T09:30:00Z, 2026-12-10T15:00:00+05:30), or a time back from now (now, 30s, 15m, 1h, 7d, 2w)"
+}
 ```
 
 `GET /v1/traces` lists nothing: that path is where OTLP exporters send spans. Its `405` says to use `POST /v1/traces/find`, with an example. With API keys, and in 0.1.0, the `405` has no body.

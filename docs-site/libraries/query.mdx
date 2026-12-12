@@ -10,9 +10,15 @@ const rows = await store.search({ filter: { text: { words: 'refund order' } }, l
 // spans that failed with "timeout" in the error message
 const failed = await store.count({ errorText: { words: 'timeout' } })
 // traces with a failed tool call
-const { count, traces } = await store.findTraces({ anySpan: [{ kind: 'tool_call', hasError: true }], limit: 10 })
+const { count, traces } = await store.findTraces({
+  anySpan: [{ kind: 'tool_call', hasError: true }],
+  limit: 10,
+})
 // tokens per model
-const perModel = await store.aggregate({ groupBy: { field: 'model' }, metrics: ['inputTokens', 'outputTokens'] })
+const perModel = await store.aggregate({
+  groupBy: { field: 'model' },
+  metrics: ['inputTokens', 'outputTokens'],
+})
 ```
 ```python Python
 # spans with both words, newest first
@@ -22,23 +28,37 @@ failed = store.count({"errorText": {"words": "timeout"}})
 # traces with a failed tool call
 found = store.find_traces({"anySpan": [{"kind": "tool_call", "hasError": True}], "limit": 10})
 # tokens per model
-per_model = store.aggregate({"groupBy": {"field": "model"}, "metrics": ["inputTokens", "outputTokens"]})
+per_model = store.aggregate({
+    "groupBy": {"field": "model"},
+    "metrics": ["inputTokens", "outputTokens"],
+})
 ```
 ```rust Rust
 use magpiedb::{Filter, GroupBy, Metric, Sort, StrField, Text, TraceQuery};
 
 // spans with both words, newest first
-let rows = store.search(&Filter { text: Some(Text::words("refund order")), ..Default::default() }, Sort::Newest, 10)?;
+let words = Filter { text: Some(Text::words("refund order")), ..Default::default() };
+let rows = store.search(&words, Sort::Newest, 10)?;
+
 // spans that failed with "timeout" in the error message
-let failed = store.count(&Filter { error_text: Some(Text::words("timeout")), ..Default::default() })?;
+let timeout = Filter { error_text: Some(Text::words("timeout")), ..Default::default() };
+let failed = store.count(&timeout)?;
+
 // traces with a failed tool call
+let failed_tool = Filter {
+    kind: Some("tool_call".into()),
+    has_error: Some(true),
+    ..Default::default()
+};
 let found = store.find_traces(&TraceQuery {
-    any_span: vec![Filter { kind: Some("tool_call".into()), has_error: Some(true), ..Default::default() }],
+    any_span: vec![failed_tool],
     limit: 10,
     ..Default::default()
 })?;
+
 // tokens per model
-let per_model = store.aggregate(&Filter::default(), GroupBy::Field(StrField::Model), &[Metric::InputTokens, Metric::OutputTokens])?;
+let metrics = [Metric::InputTokens, Metric::OutputTokens];
+let per_model = store.aggregate(&Filter::default(), GroupBy::Field(StrField::Model), &metrics)?;
 ```
 </CodeGroup>
 
@@ -73,14 +93,20 @@ Put a shape in `text` to look in `input` and `output`, or in `errorText` to look
 ```js Node.js
 // traces that failed or cost a dollar or more, and have no tool call
 const found = await store.findTraces({
-  filter: { or: [{ hasError: true }, { costNanos: { min: 1e9 } }], not: { anySpan: [{ kind: 'tool_call' }] } },
+  filter: {
+    or: [{ hasError: true }, { costNanos: { min: 1e9 } }],
+    not: { anySpan: [{ kind: 'tool_call' }] },
+  },
   limit: 20,
 })
 ```
 ```python Python
 # traces that failed or cost a dollar or more, and have no tool call
 found = store.find_traces({
-    "filter": {"or": [{"hasError": True}, {"costNanos": {"min": 10**9}}], "not": {"anySpan": [{"kind": "tool_call"}]}},
+    "filter": {
+        "or": [{"hasError": True}, {"costNanos": {"min": 10**9}}],
+        "not": {"anySpan": [{"kind": "tool_call"}]},
+    },
     "limit": 20,
 })
 ```
@@ -88,16 +114,17 @@ found = store.find_traces({
 use magpiedb::{NumRange, TraceFilter};
 
 // traces that failed or cost a dollar or more, and have no tool call
+let failed = TraceFilter { has_error: Some(true), ..Default::default() };
+let dollar = NumRange { min: Some(1_000_000_000), max: None };
+let expensive = TraceFilter { cost_nanos: Some(dollar), ..Default::default() };
+let with_tool = TraceFilter {
+    any_span: vec![Filter { kind: Some("tool_call".into()), ..Default::default() }],
+    ..Default::default()
+};
 let found = store.find_traces(&TraceQuery {
     filter: TraceFilter {
-        or: Some(vec![
-            TraceFilter { has_error: Some(true), ..Default::default() },
-            TraceFilter { cost_nanos: Some(NumRange { min: Some(1_000_000_000), max: None }), ..Default::default() },
-        ]),
-        not: Some(Box::new(TraceFilter {
-            any_span: vec![Filter { kind: Some("tool_call".into()), ..Default::default() }],
-            ..Default::default()
-        })),
+        or: Some(vec![failed, expensive]),
+        not: Some(Box::new(with_tool)),
         ..Default::default()
     },
     limit: 20,
@@ -114,13 +141,21 @@ let found = store.find_traces(&TraceQuery {
 ```js Node.js
 // the 10 users with the highest cost, with the p95 duration of their spans
 const top = await store.aggregate({
-  groupBy: { field: 'userId' }, metrics: ['costNanos'], percentiles: [{ p: 95 }], sort: { by: { sum: 0 } }, limit: 10,
+  groupBy: { field: 'userId' },
+  metrics: ['costNanos'],
+  percentiles: [{ p: 95 }],
+  sort: { by: { sum: 0 } },
+  limit: 10,
 })
 ```
 ```python Python
 # the 10 users with the highest cost, with the p95 duration of their spans
 top = store.aggregate({
-    "groupBy": {"field": "userId"}, "metrics": ["costNanos"], "percentiles": [{"p": 95}], "sort": {"by": {"sum": 0}}, "limit": 10,
+    "groupBy": {"field": "userId"},
+    "metrics": ["costNanos"],
+    "percentiles": [{"p": 95}],
+    "sort": {"by": {"sum": 0}},
+    "limit": 10,
 })
 ```
 ```rust Rust
@@ -146,7 +181,11 @@ Each row has `key` (the group), `count`, and `sums`: one exact integer per metri
 ```js Node.js
 let cursor = null
 do {
-  const page = await store.searchPage({ filter: { text: { words: 'refund' } }, limit: 100, cursor })
+  const page = await store.searchPage({
+    filter: { text: { words: 'refund' } },
+    limit: 100,
+    cursor,
+  })
   for (const row of page.spans) console.log(row.traceId, row.spanId)
   cursor = page.nextCursor
 } while (cursor)
@@ -154,7 +193,11 @@ do {
 ```python Python
 cursor = None
 while True:
-    page = store.search_page({"filter": {"text": {"words": "refund"}}, "limit": 100, "cursor": cursor})
+    page = store.search_page({
+        "filter": {"text": {"words": "refund"}},
+        "limit": 100,
+        "cursor": cursor,
+    })
     for row in page["spans"]:
         print(row["traceId"], row["spanId"])
     cursor = page["nextCursor"]
@@ -164,7 +207,11 @@ while True:
 ```rust Rust
 use magpiedb::SearchQuery;
 
-let mut q = SearchQuery { filter: Filter { text: Some(Text::words("refund")), ..Default::default() }, limit: 100, ..Default::default() };
+let mut q = SearchQuery {
+    filter: Filter { text: Some(Text::words("refund")), ..Default::default() },
+    limit: 100,
+    ..Default::default()
+};
 loop {
     let page = store.search_query(&q)?;
     for row in &page.spans {
@@ -204,7 +251,7 @@ With `previewChars: 80` (Rust: `preview_chars: Some(80)`), each row also has `in
 | `sort` | `'newest'`; or `'oldest'` |
 
 <Warning>
-In Rust 0.1.0, `..Default::default()` gives `limit: 0` in `SearchQuery`, `TraceQuery` and `SessionQuery`: no rows. Set `limit`, for example to `magpiedb::DEFAULT_LIMIT` (50). Not in 0.1.0, it comes with the next release: the default is `limit: 50`, the same as in JSON.
+In Rust 0.1.0, `..Default::default()` gives `limit: 0` in `SearchQuery`, `TraceQuery` and `SessionQuery`: no rows. Set `limit`, for example to `magpiedb::DEFAULT_LIMIT` (50). From the next release, the default is `limit: 50`, the same as in JSON.
 </Warning>
 
 <Columns cols={2}>

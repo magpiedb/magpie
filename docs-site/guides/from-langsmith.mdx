@@ -8,11 +8,15 @@ Magpie does not speak the LangSmith API. It takes the OpenTelemetry spans that t
 
 ## New runs: LangSmith's OpenTelemetry mode
 
-Set three variables and add an OTLP exporter to Magpie. The code is in the LangChain tab of [Send traces with OpenTelemetry](/guides/opentelemetry#set-up-your-framework):
+```sh
+pip install "langsmith[otel]" langchain
+```
+
+Add an OTLP exporter to Magpie in your app: copy the code from the LangChain tab of [Send traces with OpenTelemetry](/guides/opentelemetry#set-up-your-framework). Then run the app with three variables:
 
 ```sh
-# pip install "langsmith[otel]" langchain
-LANGSMITH_OTEL_ENABLED=true LANGSMITH_TRACING=true LANGSMITH_OTEL_ONLY=true python app.py
+export LANGSMITH_TRACING=true LANGSMITH_OTEL_ENABLED=true LANGSMITH_OTEL_ONLY=true
+python app.py
 ```
 
 `LANGSMITH_OTEL_ONLY=true` sends to your OpenTelemetry exporter only, not to LangSmith. Tested with `langsmith` 0.16.8 and 0.16.9, `langchain` 1.5.2 and `langgraph` 1.2.25.

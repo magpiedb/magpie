@@ -1,0 +1,22 @@
+{"traceId":"t1","spanId":"r1","name":"chat","kind":"agent_run","userId":"u1","sessionId":"s1","service":"api","environment":"prod","tags":["beta"],"startedAt":1000,"endedAt":5000,"input":"please refund my order","output":"refund policy applies"}
+{"traceId":"t1","spanId":"m1","parentSpanId":"r1","kind":"model_generation","model":"gpt-x","userId":"u1","sessionId":"s1","startedAt":1100,"endedAt":1600,"inputTokens":100,"outputTokens":50,"cost":0.0015,"input":"what is the refund policy","output":"the refund policy is thirty days"}
+{"traceId":"t1","spanId":"tl1","parentSpanId":"r1","name":"lookup","kind":"tool_call","userId":"u1","sessionId":"s1","startedAt":1700,"endedAt":1900,"status":"error","error":"timeout","input":"lookup order","output":"{\"role\":\"user\",\"content\":\"Translate to English:\\nคนทุกคนมีสิทธิในการดำรงชีวิต เสรีภาพ และความมั่นคงแห่งตัวตน 🙏\\nReply as JSON.\"}","attributes":{"user":{"plan":"pro"},"retries":2},"events":[{"name":"retry"}]}
+{"traceId":"t2","spanId":"r2","kind":"agent_run","userId":"u2","startedAt":2000,"endedAt":3000,"input":"hello world"}
+{"traceId":"t2","spanId":"m2","parentSpanId":"r2","kind":"model_generation","model":"gpt-y","userId":"u2","startedAt":2100,"endedAt":2600,"inputTokens":10,"outputTokens":5,"cost":0.0001,"input":"policy refund"}
+{"traceId":"t3","spanId":"r3","kind":"agent_run","userId":"u1","startedAt":3000,"input":"refund"}
+{"traceId":"t3","spanId":"tl3","parentSpanId":"r3","kind":"tool_call","userId":"u1","startedAt":3100,"endedAt":3200,"input":"refund lookup"}
+{"traceId":"t1","name":"quality","value":0.4,"at":3}
+{"traceId":"t2","name":"quality","value":0.2,"at":1,"source":"human","label":"fail","comment":"wrong"}
+{"traceId":"t1","spanId":"m1","name":"hallucination","value":1.0,"at":2}
+{"traceId":"t2","name":"depth","value":0.5,"at":10}
+{"traceId":"t3","name":"depth","value":0.25,"at":86400030}
+{"traceId":"t3","spanId":"tl3","name":"depth","value":0.75,"at":86400040}
+{"traceId":"t2","name":"helpful","value":1,"type":"boolean","source":"human","authorId":"ann","at":86400005}
+{"traceId":"t3","name":"helpful","value":0,"type":"boolean","source":"human","authorId":"ann","at":86400010}
+{"traceId":"t3","name":"helpful","value":1,"type":"boolean","source":"human","authorId":"bob","at":172800000}
+{"traceId":"t9","name":"helpful","value":1,"type":"boolean","at":172800001}
+{"sessionId":"s1","name":"helpful","value":0,"type":"boolean","at":86400020}
+{"sessionId":"s1","name":"resolved","value":1,"type":"boolean","comment":"the user said thanks","at":9}
+{"traceId":"t2","name":"tone","label":"polite","evalId":"run-1","at":5}
+{"traceId":"t3","name":"tone","label":"rude","evalId":"run-1","at":6}
+{"traceId":"t3","name":"tone","label":"polite","evalId":"run-2","at":7}

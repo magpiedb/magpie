@@ -3,21 +3,23 @@ title: "Export"
 description: "POST /v1/export and POST /v1/export/scores: every span of a filter, or every score of a time range, as JSON Lines that load back into a store."
 ---
 
-The two export routes send JSON Lines (`application/x-ndjson`): one JSON object per line. Right: `read`. The server sends the body in chunks while it makes it, so an export of any size fits in a few MB of server memory. The answer comes from the [sample data](/queries/overview#the-sample-data).
+The two export routes send JSON Lines (`application/x-ndjson`): one JSON object per line. Right: `read`. The server sends the body in chunks while it makes it, so an export of any size fits in a few MB of server memory. The answer comes from the [sample data](/queries/overview#the-sample-data), cut to the main fields.
 
 <RequestExample>
 
 ```sh Request
-curl -sN localhost:4318/v1/export -d '{"filter": {"traceId": "t2"}}'
+curl localhost:4318/v1/export \
+  -d '{"filter": {"traceId": "t2"}}' \
+  -o t2.ndjson
 ```
 
 </RequestExample>
 
 <ResponseExample>
 
-```json 200
-{"traceId":"t2","spanId":"r2","parentSpanId":null,"name":"","kind":"agent_run","model":null,"userId":"u2","sessionId":null,"service":null,"environment":null,"tags":[],"startedAt":2000,"endedAt":3000,"inputTokens":0,"outputTokens":0,"cost":null,"status":"unset","error":null,"input":"hello world","output":"","attributes":null,"events":null}
-{"traceId":"t2","spanId":"m2","parentSpanId":"r2","name":"","kind":"model_generation","model":"gpt-y","userId":"u2","sessionId":null,"service":null,"environment":null,"tags":[],"startedAt":2100,"endedAt":2600,"inputTokens":10,"outputTokens":5,"cost":0.0001,"status":"unset","error":null,"input":"policy refund","output":"","attributes":null,"events":null}
+```json t2.ndjson
+{"spanId": "r2", "kind": "agent_run", "input": "hello world"}
+{"spanId": "m2", "kind": "model_generation", "input": "policy refund"}
 ```
 
 </ResponseExample>
@@ -32,11 +34,13 @@ curl -sN localhost:4318/v1/export -d '{"filter": {"traceId": "t2"}}'
 
 Each line is a [span](/reference/api/read-trace#get-every-span-of-a-trace) with every field. That is the shape that the library's `write` takes, so the lines load back into a store (`magpie-server import --format magpie`).
 
-```sh
-curl -sN localhost:4318/v1/export -d '{"filter": {"from": 1764000000000, "to": 1764086400000}}' > spans.ndjson
-```
+The spans that started in one day (times in ms since 1970):
 
-The times of the sample are near 1970, so there this range gives an empty file. `{"filter": {"from": 2000, "to": 3000}}` gives the 2 spans of `t2`.
+```sh
+curl localhost:4318/v1/export -o day.ndjson -d '{
+  "filter": {"from": 1764000000000, "to": 1764086400000}
+}'
+```
 
 ## Export scores
 

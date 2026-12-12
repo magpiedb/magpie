@@ -1,14 +1,14 @@
 ---
 title: "Node.js reference"
 sidebarTitle: "Node.js reference"
-description: "Every method of the magpiedb package for Node.js: arguments, returns, and how to build and test it."
+description: "Every method of the magpiedb package for Node.js: arguments, returns and what it does."
 ---
 
 ```sh
 npm install magpiedb
 ```
 
-npm also installs the one `magpiedb-<platform>` package that holds the prebuilt binary for your machine. Systems and how to build from source: [overview](/libraries/overview). How each task looks in Node.js, Python and Rust: the task pages, from [write spans](/libraries/write-spans) on.
+npm also installs the one `magpiedb-<platform>` package that holds the prebuilt binary for your machine. Systems: [overview](/libraries/overview). How each task looks in Node.js, Python and Rust: the task pages, from [write spans](/libraries/write-spans) on.
 
 Every method returns a Promise, but `export` and `exportScores`, which return an async generator. The work runs on a worker thread, not on the JavaScript thread. The types of every call and every field are in `index.d.ts`. Names are camelCase; the shapes are the JSON shapes of the server query API.
 
@@ -78,17 +78,7 @@ How to use them: [delete and maintain](/libraries/delete-maintenance). Errors: [
 
 ## Build and test
 
-You need Rust (stable) and Node 24. From the folder of the repo:
-
-```sh
-cd bindings/node
-npm ci
-npm run build    # release build: magpiedb.<platform>.node and binding.js
-npm test         # node --test: test/store.test.mjs and the shared examples (test/examples.test.mjs)
-node ../../bench/node/run.mjs dev   # the 8 benchmark checks; first run `node bench/gen.mjs dev` in the repo root
-```
-
-[`testdata/query-examples.json`](https://github.com/magpiedb/magpie/blob/main/testdata/query-examples.json) has query examples with their answers; the tests of Node.js, Python and the server run them. The workflow `.github/workflows/node-release.yml` builds the binaries for macOS arm64 and x64 and Linux x64 and arm64, packs the npm packages, and installs them in a new folder as a user does. How a release is made: [`docs/RELEASE.md`](https://github.com/magpiedb/magpie/blob/main/docs/RELEASE.md).
+To build the package from source: [Install, "Build from source"](/install#build-from-source). To change Magpie itself: [the guide for contributors](https://github.com/magpiedb/magpie/blob/main/CONTRIBUTING.md).
 
 <Columns cols={2}>
   <Card title="Write spans" icon="pen" href="/libraries/write-spans">

@@ -3,40 +3,43 @@
 The Python package of Magpie (the Rust crate `magpiedb`): a trace store for AI agents in one folder. Full-text search over span input and output, whole-trace queries, and sums. Built with pyo3 and maturin. One wheel (abi3) for CPython 3.9 and newer.
 
 ```sh
-python3 -m venv .venv && source .venv/bin/activate   # a virtual environment
 pip install magpiedb
 ```
+
+If pip says `externally-managed-environment`, make a virtual environment for your app first: `python3 -m venv .venv`, then `source .venv/bin/activate`.
 
 The import name is `magpiedb` too (the name `magpie` is taken on PyPI by another project). There are wheels for macOS arm64 and x64 and for Linux x64 and arm64 (manylinux). On another system pip builds the package from its source package, which needs Rust (stable): install Rust first. Without it, pip stops with `metadata-generation-failed` (seen on Alpine).
 
 ## Example
 
 ```python
+# app.py
 import time
 from magpiedb import Store
 
 now = int(time.time() * 1000)  # times are Unix milliseconds
-with Store.open("./traces") as store:
-    store.upsert([  # upsert: a second run replaces the spans, it does not add copies
-        {"traceId": "t1", "spanId": "s1", "kind": "agent_run", "startedAt": now, "input": "please refund my order"},
-        {"traceId": "t1", "spanId": "s2", "parentSpanId": "s1", "kind": "tool_call", "startedAt": now, "error": "timeout"},
+
+with Store.open("traces") as store:
+    # upsert: a second run replaces the spans, it does not add copies
+    store.upsert([
+        {"traceId": "run-1", "spanId": "agent", "kind": "agent_run", "startedAt": now,
+         "input": "Please refund my order"},
+        {"traceId": "run-1", "spanId": "tool", "parentSpanId": "agent", "kind": "tool_call", "startedAt": now,
+         "error": "timeout"},
     ])
-    store.commit()
-    print(store.search({"filter": {"text": {"words": "refund"}}, "limit": 10}))
-    print(store.find_traces({"anySpan": [{"kind": "tool_call", "hasError": True}], "limit": 10}))
+    store.commit()  # now it can be found
+
+    found = store.find_traces({"anySpan": [{"text": {"words": "refund"}}]})
+    for run in found["traces"]:
+        print(run["traceId"], run["spanCount"], "steps,", run["errorCount"], "failed")
 ```
 
-## Install from source
-
-Needs Rust (stable) and `uv` (or any Python 3.9+ with a venv).
-
 ```sh
-cd bindings/python
-uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2"
-.venv/bin/maturin develop --release --uv          # builds the module and installs it into .venv
-.venv/bin/python -m unittest discover -s tests    # tests/test_store.py and the shared examples (tests/test_examples.py)
-.venv/bin/python ../../bench/python/run.py dev    # the 8 benchmark checks; first run `node bench/gen.mjs dev` in the repo root
-.venv/bin/maturin build --release -o dist         # a wheel for this machine: dist/magpiedb-0.1.0-cp39-abi3-<platform>.whl
+python app.py
+```
+
+```text
+run-1 2 steps, 1 failed
 ```
 
 ## API
@@ -65,7 +68,7 @@ Every call blocks until the engine is done, and releases the GIL while the engin
 | `aggregate_scores({"score", "traces", "groupBy", "thenBy", "percentiles", "sort", "limit"})` | `[{key, key2, count, avg, percentiles, labels}]`: sums of the scores with one name |
 | `trace_spans({"traceId", "limit", "cursor"})` | `{count, spans: [lightSpan], nextCursor}`: the spans of a trace without their text, oldest first |
 | `get_span({"traceId", "spanId"})` | one span with every key, or `None` |
-| `diff_traces({"a", "b", "maxSteps", "previewChars", "thresholds"})` | `{firstDifference, counts, a, b, alignment, thresholds}`: two runs (trace ids) lined up step by step, what differs at each pair, and the first step where they differ. Not in 0.1.0, it comes with the next release. The rules: `POST /v1/traces/diff` in the `magpie-server` README. A trace with no span raises `MagpieError` (`diff: trace b not found ...`). |
+| `diff_traces({"a", "b", "maxSteps", "previewChars", "thresholds"})` | `{firstDifference, counts, a, b, alignment, thresholds}`: two runs (trace ids) lined up step by step, what differs at each pair, and the first step where they differ. From the next release. The rules: `POST /v1/traces/diff` in the `magpie-server` README. A trace with no span raises `MagpieError` (`diff: trace b not found ...`). |
 | `export({"filter"})` | an iterator of `str`: JSON Lines, one span per line, oldest first |
 | `export_scores({"from", "to"})` | an iterator of `str`: JSON Lines, one score per line |
 | `find_traces({"filter", "root", "anySpan", "anyScore", "sort", "limit", "cursor", "previewChars"})` | `{count, traces: [summary], nextCursor}` |
@@ -139,6 +142,10 @@ Options are keyword arguments of `Store.open`, in snake_case:
 - One writer per folder. Other processes can open it with `read_only=True`.
 - Retention: `drop_before(cutoff_ms)` removes every span with `startedAt` before the cutoff. The cutoff is rounded DOWN to a whole hour (the answer's `cutoff` is the time used), so the sums per hour stay exact. A trace with no span left goes with its summary and its scores (`tracesDropped`). A trace with spans on both sides keeps the later ones, and its summary is made again from them, so its start, its root and its sums can change (`tracesCut`). Session rows and sums are exact after it. The call commits what was written before it, then the drop, and returns when the drop is durable. Old data goes as whole files (`segmentsRemoved`); the one file that crosses the cutoff keeps its old spans on disk, not in any answer, until all of it is old (if that is more than 7 days away, the file is written again without them when a third of it is old). With `retention_ms` a span is gone at most 1 hour and 10 minutes after it got too old, plus the time of the drop, while the store is open. A store that is not open drops nothing.
 - Deletes for privacy: `delete_traces(what)` removes whole traces: every span, the summary and the scores. `{"userId": ...}` is every trace that has a span of that user (a trace with spans of two users goes whole); `{"sessionId": ...}` is every trace that has a span of that session; `{"traceIds": [...]}` is those traces (their scores also when a trace has no span); `{"filter": {...}}` is every trace that `find_traces` gives for that filter (a filter with no condition is an error). A filter whose text is over the word limit of `contains` and `prefix` (above) is an error too: nothing is deleted, the store goes on, and no later open runs that delete. A full disk: the store keeps free space on its volume (5% of it, at least 16 MiB and at most 1 GiB), and `write`, `upsert` and `write_scores` fail with an error whose text starts with `io: DISK_FULL:` before the disk is full; queries, deletes, drops and the purge still work then, and writes pass again when there is room. The call commits what was written before it, then the delete, and returns when the delete is durable: from then on no list, count, sum, session, `get_trace`, `get_scores` or text search gives the data. A crash leaves the store before the delete or after it, never between. A span that is written after the call stays, also of the same user: to keep a user out, refuse their spans before they reach the store. The bytes: a deleted span is hidden at once, but its text stays in its file until that file is written again (`segmentsWithDeleted` in the answer counts those files). `purge_deleted()` writes those files again now and waits for it; with `segmentsWithDeleted: 0` in its answer, no file of the store holds data that was deleted before the call (the write log too: the call commits first). It costs the live spans of those files (`docsRewritten`): for a user with traces at all times, that is the whole store. So delete all users of one request first, then purge once. Copies outside the store folder (backups, S3) are not touched.
-- The upgrade in place (not in 0.1.0, it comes with the next release): a store of an older file format is refused by `open`, with an error that says so and changes nothing. `upgrade.check(path)` says what it takes (it only reads), `upgrade.run(path)` upgrades and keeps the old files as the old copy, `upgrade.finalize(path)` removes the old copy, `upgrade.undo(path, lose_writes=False)` goes back. `upgrade="auto"` of `open` upgrades at the open and keeps NO old copy. The next release has the same format as 0.1.0, so it has nothing to upgrade yet. More: [Durability and upgrades](https://docs.magpiedb.com/operations/durability-upgrades).
+- The upgrade in place (from the next release): a store of an older file format is refused by `open`, with an error that says so and changes nothing. `upgrade.check(path)` says what it takes (it only reads), `upgrade.run(path)` upgrades and keeps the old files as the old copy, `upgrade.finalize(path)` removes the old copy, `upgrade.undo(path, lose_writes=False)` goes back. `upgrade="auto"` of `open` upgrades at the open and keeps NO old copy. The next release has the same format as 0.1.0, so it has nothing to upgrade yet. More: [Durability and upgrades](https://docs.magpiedb.com/operations/durability-upgrades).
 - Use a `with` block or call `close()`. It commits what is left and frees the folder.
 - Each call sends its argument as JSON text to the engine and gets the answer back as JSON text (`json` from the standard library). No asyncio API, and no wheel for the free-threaded Python build (abi3 does not support it).
+
+## Build and test
+
+To build the package from source (Windows, Alpine): [Install, "Build from source"](https://docs.magpiedb.com/install#build-from-source). To change Magpie itself: [CONTRIBUTING.md](https://github.com/magpiedb/magpie/blob/main/CONTRIBUTING.md).

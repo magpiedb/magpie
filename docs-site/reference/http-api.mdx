@@ -5,23 +5,29 @@ description: "Every route of magpie-server, the right each route needs, and the 
 
 `magpie-server` serves OTLP/HTTP and the query API on `--http-addr` (default `127.0.0.1:4318`), and OTLP/gRPC on `--grpc-addr` (default `127.0.0.1:4317`). Flags: [server reference](/reference/server).
 
+How many spans failed?
+
 ```sh
-curl -s localhost:4318/v1/count -d '{"filter": {"hasError": true}}'
+curl localhost:4318/v1/count -d '{"filter": {"hasError": true}}'
 ```
 
-The answers on the API pages come from the [sample data](/queries/overview#the-sample-data): load it first. The delete, purge and storage answers are those of a fresh sample, before any other write. The example of [Ingest traces](/reference/api/otlp) adds a trace, and then other answers differ: send it to another store, or load the sample into a new folder after it.
+```json
+{"count": 1}
+```
+
+The server answers in one line; the API pages show it formatted. The answers come from the [sample data](/queries/overview#the-sample-data). The delete, purge and storage answers are those of a fresh sample, before any other write.
 
 ## Routes
 
 | Method | Path | Right | What it does |
 |---|---|---|---|
-| `POST` | `/v1/traces` | `write` | [Take spans over OTLP](/reference/api/otlp). Not in 0.1.0, it comes with the next release: a `GET` gets `405` with a message that points to `POST /v1/traces/find`. |
+| `POST` | `/v1/traces` | `write` | [Take spans over OTLP](/reference/api/otlp). From the next release, a `GET` gets `405` with a message that points to `POST /v1/traces/find`. |
 | `POST` | `/v1/metrics`, `/v1/logs` | `write` | [Answer OTLP metrics and logs, store nothing](/reference/api/otlp#metrics-and-logs) |
 | `POST` | `/v1/search` | `read` | [Find spans](/reference/api/search) |
 | `POST` | `/v1/count` | `read` | [Count spans](/reference/api/count) |
 | `POST` | `/v1/traces/find` | `read` | [Find traces](/reference/api/traces-find) |
 | `POST` | `/v1/traces/stats` | `read` | [Summary numbers of a trace query](/reference/api/traces-stats) |
-| `POST` | `/v1/traces/diff` | `read` | [Two runs lined up step by step](/queries/diff). Not in 0.1.0, it comes with the next release. |
+| `POST` | `/v1/traces/diff` | `read` | [Two runs lined up step by step](/queries/diff). From the next release. |
 | `POST` | `/v1/aggregate` | `read` | [Sums, top N and percentiles of spans](/reference/api/aggregate) |
 | `GET` | `/v1/traces/:id` | `read` | [Every span of a trace, with text](/reference/api/read-trace#get-every-span-of-a-trace) |
 | `GET` | `/v1/traces/:id/spans` | `read` | [The spans of a trace without text, in pages](/reference/api/read-trace#list-the-spans-of-a-trace-in-pages) |
@@ -39,19 +45,19 @@ The answers on the API pages come from the [sample data](/queries/overview#the-s
 | `GET` | `/v1/storage` | `read` | [Where the store is, and its size](/reference/api/storage-health#get-the-store-size) |
 | `GET` | `/v1/mask` | `read` | [What the mask policy replaced](/reference/api/storage-health#get-the-mask-counts) |
 | `GET` | `/v1/version` | `read` | The server's name and version, its store format and GenAI mapping: `{"genaiMapping":3,"name":"magpie-server","storeFormat":14,"version":"0.1.0"}`. `magpie-server doctor` uses it. |
-| `GET` | `/v1/openapi.json` | `read` | The OpenAPI 3.1 document of every route: bodies, answers, errors and the right of each route (`x-magpie-right`). Not in 0.1.0, it comes with the next release. See [Build your own UI](/guides/build-your-own-ui#get-typescript-types). |
+| `GET` | `/v1/openapi.json` | `read` | The OpenAPI 3.1 document of every route: bodies, answers, errors and the right of each route (`x-magpie-right`). From the next release. See [Build your own UI](/guides/build-your-own-ui#get-typescript-types). |
 | `POST` | `/mcp` | `read` | [Read-only tools for AI agents (MCP)](/guides/mcp). `--no-mcp` turns it off. |
 | `GET` | `/healthz` | none | [Health check](/reference/api/storage-health#check-health) |
-| `GET` | `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server` | none | The metadata of the MCP browser login (RFC 9728, RFC 8414). Only with `--public-url`. Not in 0.1.0, it comes with the next release. See [Log in from the browser](/guides/mcp#log-in-from-the-browser). |
-| `POST` | `/oauth/register` | none | An agent registers itself (RFC 7591). Only with `--public-url`. Not in 0.1.0. |
-| `GET`, `POST` | `/oauth/authorize` | none | The consent page and its form. Only with `--public-url`. Not in 0.1.0. |
-| `POST` | `/oauth/token`, `/oauth/revoke` | none | Tokens for an approved agent, and the end of a login (RFC 6749, RFC 7009). Only with `--public-url`. Not in 0.1.0. |
+| `GET` | `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server` | none | The metadata of the MCP browser login (RFC 9728, RFC 8414). Only with `--public-url`. From the next release. See [Log in from the browser](/guides/mcp#log-in-from-the-browser). |
+| `POST` | `/oauth/register` | none | An agent registers itself (RFC 7591). Only with `--public-url`. From the next release. |
+| `GET`, `POST` | `/oauth/authorize` | none | The consent page and its form. Only with `--public-url`. From the next release. |
+| `POST` | `/oauth/token`, `/oauth/revoke` | none | Tokens for an approved agent, and the end of a login (RFC 6749, RFC 7009). Only with `--public-url`. From the next release. |
 
 The rights apply only with API keys (`--auth keys`).
 
 ## API keys and rights
 
-Start the server with `--auth keys --keys-file keys.jsonl`. Then every request needs a key, except `GET /healthz` and the routes of the MCP browser login (with `--public-url`; not in 0.1.0). `POST /mcp` also takes the token of a browser login; no other route does.
+Start the server with `--auth keys --keys-file keys.jsonl`. Then every request needs a key, except `GET /healthz` and the routes of the MCP browser login (with `--public-url`, from the next release). `POST /mcp` also takes the token of a browser login; no other route does.
 
 <ParamField header="Authorization" type="string">
   `Bearer <key>`. Over gRPC: the metadata `authorization: Bearer <key>`. The OpenTelemetry SDKs send it from `OTEL_EXPORTER_OTLP_HEADERS="authorization=Bearer%20<key>"`.
@@ -63,7 +69,7 @@ Start the server with `--auth keys --keys-file keys.jsonl`. Then every request n
 
 - A key belongs to one tenant. It has the right `read`, `write`, or both. An app that only sends traces needs `write`. A dashboard needs `read`.
 - No key, an unknown key, or not `Bearer <key>`: `401` with `WWW-Authenticate: Bearer`. A key without the right, or another tenant in `x-magpie-tenant`: `403`, and the server reads and writes nothing.
-- Not in 0.1.0, it comes with the next release: a client that sends its whole body before it reads the answer (such as Python's `urllib`) gets the `401` or `403`. The server reads the rest of the body and drops it, at most `--max-body-bytes` and within `--body-timeout` ([How a refused body is read](/reference/server-limits#writes-at-a-time)). In 0.1.0 such a client gets `Connection reset by peer` or `Broken pipe` when its body is 1 MB or more.
+- From the next release, a client that sends its whole body before it reads the answer (such as Python's `urllib`) gets the `401` or `403`. The server reads the rest of the body and drops it, at most `--max-body-bytes` and within `--body-timeout` ([How a refused body is read](/reference/server-limits#writes-at-a-time)). In 0.1.0 such a client gets `Connection reset by peer` or `Broken pipe` when its body is 1 MB or more.
 - A key never reaches more than the store of its own tenant.
 
 Make keys and set up tenants: [Tenants, API keys and TLS](/reference/tenants-and-keys).
@@ -73,16 +79,16 @@ Make keys and set up tenants: [Tenants, API keys and TLS](/reference/tenants-and
 - Every body is JSON. The field names are the Rust names in camelCase, the same as the Node package (the types are in `index.d.ts` of the npm package `magpiedb`: [the file of 0.1.0](https://github.com/magpiedb/magpie/blob/v0.1.0/bindings/node/index.d.ts)).
 - `null` is the same as a missing field. An empty body is `{}`.
 - The server refuses an unknown field with `400`, with its line and column. A typo is never a filter that matches everything.
-- Not in 0.1.0, it comes with the next release: the server also takes what a person types ([Quick queries](/queries/quick-queries)): `q` in the search syntax of the viewer, a time as `"1h"` or `"2026-12-10T09:30:00Z"` in `from` and `to`, `"text": "refund"`, and a condition of the filter at the top of the body. A body in the full shape is read as it always was. The library takes the full shape only.
+- From the next release, the server also takes what a person types ([Quick queries](/queries/quick-queries)): `q` in the search syntax of the viewer, a time as `"1h"` or `"2026-12-10T09:30:00Z"` in `from` and `to`, `"text": "refund"`, and a condition of the filter at the top of the body. A body in the full shape is read as it always was. The library takes the full shape only.
 - The routes that write (`POST /v1/scores`, `POST /v1/traces/delete`, `POST /v1/purge`) need `Content-Type: application/json`, also with an empty body. Else: `415`. With curl, add `-H 'content-type: application/json'`: `-d` alone sends a form type.
 
 Examples with their answers: [`testdata/query-examples.json`](https://github.com/magpiedb/magpie/blob/main/testdata/query-examples.json). The server, Node and Python tests run every example in that file.
 
 ## Errors
 
-An error of the query API is `{"error": "message"}`. Not in 0.1.0, it comes with the next release: a `400` says what to write instead. Two have no body: a `405` (wrong method; `GET /v1/traces` has a message in the next release) and a `404` for a path that is not a route. The message [never quotes the request](/reference/api/errors#why-does-a-message-never-quote-my-request). A page of another site cannot send a `POST` ([cross-site rule](/reference/api/errors#why-was-my-request-refused-as-cross-site)), unless `--cors-origin` names its origin ([Build your own UI](/guides/build-your-own-ui); not in 0.1.0, it comes with the next release). Status codes and limits: [Errors and limits](/reference/api/errors).
+An error of the query API is `{"error": "message"}`. From the next release, a `400` says what to write instead. Two have no body: a `405` (wrong method; `GET /v1/traces` has a message from the next release) and a `404` for a path that is not a route. The message [never quotes the request](/reference/api/errors#why-does-a-message-never-quote-my-request). A page of another site cannot send a `POST` ([cross-site rule](/reference/api/errors#why-was-my-request-refused-as-cross-site)), unless `--cors-origin` names its origin ([Build your own UI](/guides/build-your-own-ui), from the next release). Status codes and limits: [Errors and limits](/reference/api/errors).
 
-Not in 0.1.0, it comes with the next release: answers add `startedAtIso`, `endedAtIso` (UTC) next to `startedAt`, `endedAt`, and `costUsd`, `inputCostUsd`, `outputCostUsd` next to `costNanos`, `inputCostNanos`, `outputCostNanos` ([Read the answer](/queries/quick-queries#read-the-answer)). The raw fields stay.
+From the next release, answers add `startedAtIso`, `endedAtIso` (UTC) next to `startedAt`, `endedAt`, and `costUsd`, `inputCostUsd`, `outputCostUsd` next to `costNanos`, `inputCostNanos`, `outputCostNanos` ([Read the answer](/queries/quick-queries#read-the-answer)). The raw fields stay.
 
 Lists come in pages: [Lists and cursors](/reference/api/pagination#what-a-cursor-promises). An export streams: [How an export behaves](/reference/api/export#how-an-export-behaves).
 

@@ -3,12 +3,12 @@ title: "Lists and cursors"
 description: "sort, limit and cursor: how magpie-server returns long lists of spans, traces and sessions in pages."
 ---
 
-Four routes return lists in pages: [`/v1/search`](/reference/api/search), [`/v1/traces/find`](/reference/api/traces-find), [`/v1/sessions/find`](/reference/api/sessions#find-sessions) and [`GET /v1/traces/:id/spans`](/reference/api/read-trace#list-the-spans-of-a-trace-in-pages). Give the `nextCursor` of one page as the `cursor` of the next. The answer comes from the [sample data](/queries/overview#the-sample-data).
+Four routes return lists in pages: [`/v1/search`](/reference/api/search), [`/v1/traces/find`](/reference/api/traces-find), [`/v1/sessions/find`](/reference/api/sessions#find-sessions) and [`GET /v1/traces/:id/spans`](/reference/api/read-trace#list-the-spans-of-a-trace-in-pages). Give the `nextCursor` of one page as the `cursor` of the next. The answer comes from the [sample data](/queries/overview#the-sample-data), cut to two fields per trace.
 
 <RequestExample>
 
 ```sh Request
-curl -s localhost:4318/v1/traces/find -d '{"limit": 2}'
+curl localhost:4318/v1/traces/find -d '{"limit": 2}'
 ```
 
 </RequestExample>
@@ -16,7 +16,14 @@ curl -s localhost:4318/v1/traces/find -d '{"limit": 2}'
 <ResponseExample>
 
 ```json 200
-{"count":3,"traces":[{"traceId":"t3","rootSpanId":"r3","startedAt":3000,"endedAt":3200,"name":null,"userId":"u1","sessionId":null,"spanCount":2,"errorCount":0,"inputTokens":0,"outputTokens":0,"costNanos":0},{"traceId":"t2","rootSpanId":"r2","startedAt":2000,"endedAt":3000,"name":null,"userId":"u2","sessionId":null,"spanCount":2,"errorCount":0,"inputTokens":10,"outputTokens":5,"costNanos":100000}],"nextCursor":"eyJsaXN0IjoidHJhY2VzIiwic29ydCI6Im5ld2VzdCIsInRpbWUiOjIwMDAsImlkIjoidDIiLCJpZDIiOiIiLCJuIjoxfQ"}
+{
+  "count": 3,
+  "traces": [
+    {"traceId": "t3", "startedAt": 3000},
+    {"traceId": "t2", "startedAt": 2000}
+  ],
+  "nextCursor": "eyJsaXN0IjoidHJhY2Vz..."
+}
 ```
 
 </ResponseExample>

@@ -1,6 +1,6 @@
 # A copy of the write log (Rust library)
 
-Not in 0.1.0, it comes with the next release. Only in the Rust crate `magpiedb`: the server, Node and Python do not have it.
+From the next release. Only in the Rust crate `magpiedb`: the server, Node and Python do not have it.
 
 A store keeps every accepted write in its write log until a commit puts it in the indexes. If the disk or the machine of the store is lost, the writes after the last backup are lost with it. A **log sink** is your code that gets a copy of every record of the write log, and a write returns success only after your code has its record. Put the copy where the store's disk is not: a second disk, a volume in another zone, your own bucket. With the last backup and the copy, you get every accepted write back.
 
@@ -71,7 +71,7 @@ The open checks the answer of `start` against its write log before it changes an
 
 ## An upgrade in place and the sink
 
-Not in 0.1.0, it comes with the next release (`magpiedb::upgrade`, ANU-118). A later build can upgrade a store in place for a new file format: it writes every span and score again into new files, copies the write log, and opens the new files once.
+From the next release (`magpiedb::upgrade`, ANU-118). A later build can upgrade a store in place for a new file format: it writes every span and score again into new files, copies the write log, and opens the new files once.
 
 - **Give the upgrade your sink.** Call `magpiedb::upgrade::run` with the same `Options` as your normal open, with your sink (`Options::upgrade: Auto` runs inside your open, so it has the sink of that open). Its open gives the sink every record that the copy lacks, as every open does, and the copy has no gap. The command `magpie-server upgrade` has no sink: do not use it on a store with a sink.
 - **A bad state of the sink stops the upgrade in its first step**, before a byte is written: a copy that is ahead of the store, a copy with a gap, `Durability::None`, or a `start` that fails. The errors are those of the open (above, "When the open is refused").
@@ -104,7 +104,7 @@ So a slow `keep` makes every write slow. A sink that wants to try again after an
 
 ## A sink with a rate limit (`ready_at`)
 
-Not in 0.1.0, it comes with the next release.
+From the next release.
 
 Some sinks must not take calls too often: for example at most one object in a bucket every 250 ms, for the cost of the requests. If such a sink waits inside `keep`, a write under steady load waits about two of those waits: the store gives the first record alone, the sink waits with it, and the records that come meanwhile wait for the next call.
 

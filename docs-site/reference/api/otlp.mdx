@@ -10,7 +10,46 @@ You do not call this route by hand: point an OpenTelemetry SDK or Collector at t
 <RequestExample>
 
 ```sh Request
-curl -s localhost:4318/v1/traces -H 'content-type: application/json' -d '{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"checkout"}}]},"scopeSpans":[{"spans":[{"traceId":"5b8efff798038103d269b633813fc60c","spanId":"eee19b7ec3c1b174","name":"chat gpt-4o","kind":3,"startTimeUnixNano":"1764000000000000000","endTimeUnixNano":"1764000001000000000","attributes":[{"key":"gen_ai.operation.name","value":{"stringValue":"chat"}},{"key":"gen_ai.request.model","value":{"stringValue":"gpt-4o"}}]}]}]}]}'
+curl localhost:4318/v1/traces \
+  -H 'content-type: application/json' \
+  -d '{
+    "resourceSpans": [
+      {
+        "resource": {
+          "attributes": [
+            {
+              "key": "service.name",
+              "value": {"stringValue": "checkout"}
+            }
+          ]
+        },
+        "scopeSpans": [
+          {
+            "spans": [
+              {
+                "traceId": "5b8efff798038103d269b633813fc60c",
+                "spanId": "eee19b7ec3c1b174",
+                "name": "chat gpt-4o",
+                "kind": 3,
+                "startTimeUnixNano": "1764000000000000000",
+                "endTimeUnixNano": "1764000001000000000",
+                "attributes": [
+                  {
+                    "key": "gen_ai.operation.name",
+                    "value": {"stringValue": "chat"}
+                  },
+                  {
+                    "key": "gen_ai.request.model",
+                    "value": {"stringValue": "gpt-4o"}
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }'
 ```
 
 </RequestExample>
@@ -52,8 +91,13 @@ Over HTTP, an error body (but for a `415` of an unknown content type, which is p
 
 The server refuses a bad span alone. The answer is `200` with `partialSuccess` (`rejectedSpans`, `errorMessage`), and the other spans are stored.
 
-```json
-{"partialSuccess":{"errorMessage":"1 span(s) refused. span 1: traceId must be 16 bytes and not all zero","rejectedSpans":"1"}}
+```json wrap
+{
+  "partialSuccess": {
+    "rejectedSpans": "1",
+    "errorMessage": "1 span(s) refused. span 1: traceId must be 16 bytes and not all zero"
+  }
+}
 ```
 
 - A span is refused for bad ids (not 16 or 8 bytes, or all zero; in JSON also an id that is not hex), no start time, or an end before its start.
@@ -65,8 +109,13 @@ The server refuses a bad span alone. The answer is `200` with `partialSuccess` (
 
 Magpie stores traces only. `POST /v1/metrics`, `POST /v1/logs` and the gRPC services `MetricsService` and `LogsService` answer `200` (gRPC `OK`) with a partial success. Every data point or log record is counted as rejected, and nothing is stored. An SDK does not send such a request again.
 
-```json
-{"partialSuccess":{"errorMessage":"Magpie stores traces only: the 1 metric data point of this request is not stored. Turn off the app's metrics exporter (OTEL_METRICS_EXPORTER=none) or send metrics to another backend.","rejectedDataPoints":"1"}}
+```json wrap
+{
+  "partialSuccess": {
+    "rejectedDataPoints": "1",
+    "errorMessage": "Magpie stores traces only: the 1 metric data point of this request is not stored. Turn off the app's metrics exporter (OTEL_METRICS_EXPORTER=none) or send metrics to another backend."
+  }
+}
 ```
 
 - Logs get `rejectedLogRecords` and `OTEL_LOGS_EXPORTER=none` in the message.

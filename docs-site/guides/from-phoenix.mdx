@@ -8,17 +8,22 @@ Arize Phoenix takes OpenTelemetry spans with the OpenInference names. Magpie rea
 
 ## Change the exporter
 
-With the plain OpenTelemetry SDK, set the address of the exporter to Magpie:
+With the plain OpenTelemetry SDK, set the address of the exporter to Magpie. For the OpenAI Agents SDK:
 
-```python
-# pip install openinference-instrumentation-openai-agents opentelemetry-sdk opentelemetry-exporter-otlp
+```sh
+pip install openinference-instrumentation-openai-agents \
+  opentelemetry-sdk opentelemetry-exporter-otlp
+```
+
+```python app.py
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from openinference.instrumentation.openai_agents import OpenAIAgentsInstrumentor
 
+exporter = OTLPSpanExporter(endpoint="http://127.0.0.1:4318/v1/traces")
 provider = TracerProvider()
-provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint="http://127.0.0.1:4318/v1/traces")))
+provider.add_span_processor(BatchSpanProcessor(exporter))
 OpenAIAgentsInstrumentor().instrument(tracer_provider=provider)
 ```
 
@@ -32,7 +37,7 @@ If your app uses `from phoenix.otel import register`, give it Magpie's address: 
 
 | Phoenix feature | In Magpie |
 |---|---|
-| Span annotations and evals sent to the Phoenix API | No. Send scores to `POST /v1/scores` ([Scores](/queries/sessions-scores)), or as `gen_ai.evaluation.result` events (Not in 0.1.0, it comes with the next release; [GenAI text in log events](/guides/genai-events)). |
+| Span annotations and evals sent to the Phoenix API | No. Send scores to `POST /v1/scores` ([Scores](/queries/sessions-scores)), or as `gen_ai.evaluation.result` events (from the next release: [GenAI text in log events](/guides/genai-events)). |
 | Datasets, experiments, prompts, the playground | No |
 | Projects | Tenants are the nearest ([Tenants](/operations/tenants)) |
 | Import of Phoenix data | No |

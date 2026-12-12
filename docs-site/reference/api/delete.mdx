@@ -8,7 +8,9 @@ Deletes are for privacy: they remove whole traces, with every span, the summary 
 <RequestExample>
 
 ```sh Request
-curl -s localhost:4318/v1/traces/delete -H 'content-type: application/json' -d '{"traceIds": ["t2"]}'
+curl localhost:4318/v1/traces/delete \
+  -H 'content-type: application/json' \
+  -d '{"traceIds": ["t2"]}'
 ```
 
 </RequestExample>
@@ -16,7 +18,13 @@ curl -s localhost:4318/v1/traces/delete -H 'content-type: application/json' -d '
 <ResponseExample>
 
 ```json 200
-{"tracesDeleted":1,"spansDeleted":2,"scoresDeleted":4,"segmentsTouched":1,"segmentsWithDeleted":2}
+{
+  "tracesDeleted": 1,
+  "spansDeleted": 2,
+  "scoresDeleted": 4,
+  "segmentsTouched": 1,
+  "segmentsWithDeleted": 2
+}
 ```
 
 </ResponseExample>
@@ -61,7 +69,8 @@ curl -s localhost:4318/v1/traces/delete -H 'content-type: application/json' -d '
 The bytes of deleted spans stay in the files of the store until the server writes those files again. `POST /v1/purge` writes them again now, and answers when it is done. On a large store that takes minutes: give the client a long timeout. It takes no body.
 
 ```sh
-curl -s -X POST localhost:4318/v1/purge -H 'content-type: application/json'
+curl -X POST localhost:4318/v1/purge \
+  -H 'content-type: application/json'
 ```
 
 <ResponseField name="segmentsRewritten" type="integer">
@@ -80,10 +89,10 @@ curl -s -X POST localhost:4318/v1/purge -H 'content-type: application/json'
   Bytes of all files of the store before the purge. `bytesAfter`: after it.
 </ResponseField>
 <ResponseField name="oldCopyBytesRemoved" type="integer">
-  Bytes of the old copy of an upgrade in place that the purge removed first. `0`: the store had none. Not in 0.1.0, it comes with the next release.
+  Bytes of the old copy of an upgrade in place that the purge removed first. `0`: the store had none. From the next release.
 </ResponseField>
 
-Each segment that a purge writes has a fixed part of a few KB. So on a very small store, `bytesAfter` can be larger than `bytesBefore`: on the fresh sample, a delete of `t2` and then a purge gave `"bytesBefore":80182,"bytesAfter":90129`.
+Each segment that a purge writes has a fixed part of a few KB. So on a very small store, `bytesAfter` can be larger than `bytesBefore`: on the fresh sample, a delete of `t2` and then a purge gave `"bytesBefore": 80182, "bytesAfter": 90129`.
 
 <Columns cols={2}>
   <Card title="Data lifecycle" icon="trash-can" href="/operations/data-lifecycle">

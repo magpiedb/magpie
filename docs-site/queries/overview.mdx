@@ -1,40 +1,25 @@
 ---
 title: "Queries"
-description: "Ask Magpie questions in JSON: find text, filter spans, find whole traces, add up tokens and cost, and read sessions, scores and exports. Load the sample data first."
+description: "Ask Magpie questions in JSON: find text, filter spans, find whole traces, add up tokens and cost, and read sessions, scores and exports."
 ---
 
-Every query is JSON. The server, the Node package and the Python package take the same JSON. These pages use the server and `curl`; the [library calls](/queries/library) have their own page.
+How many spans have the word "refund" in their prompt or their answer?
 
 ```sh
-curl -s localhost:4318/v1/count -d '{"filter": {"text": {"words": "refund"}}}'
+curl localhost:4318/v1/count -d '{"filter": {"text": {"words": "refund"}}}'
 ```
 
 ```json
-{"count":5}
+{"count": 5}
 ```
 
-## The sample data
+Every question is JSON, sent to a route of the server. Try the examples of these pages on your own traces: put in your own words, users and models. The Node.js and Python packages take the same JSON ([library calls](/queries/library)).
 
-Every answer on these pages comes from a small sample: 3 traces with 7 spans, and 15 scores. Times are small numbers (milliseconds after 1970), so the answers are easy to read.
-
-| Trace | Spans | What is in it |
-|---|---|---|
-| `t1` | `r1` agent run, `m1` model call (`gpt-x`, 150 tokens, $0.0015), `tl1` tool call that failed (`timeout`) | user `u1`, session `s1`, tag `beta`, service `api`, environment `prod`; `tl1` has the attributes `{"user": {"plan": "pro"}, "retries": 2}` |
-| `t2` | `r2` agent run, `m2` model call (`gpt-y`, 15 tokens, $0.0001) | user `u2` |
-| `t3` | `r3` agent run (not ended), `tl3` tool call | user `u1` |
-
-The texts: `r1` "please refund my order" / "refund policy applies"; `m1` "what is the refund policy" / "the refund policy is thirty days"; `m2` "policy refund"; `r3` "refund"; `tl3` "refund lookup"; `r2` "hello world"; `tl1` "lookup order" and a JSON text with Thai in it.
-
-Load it into a new store and start a server on it. You need `jq`, and `magpie-server` on your `PATH` ([quick start](/quickstart)):
+The server answers in one line. To read a long answer as it is shown on these pages, add `| jq`. The 3 newest traces:
 
 ```sh
-curl -fsSLo query-examples.json https://raw.githubusercontent.com/magpiedb/magpie/v0.1.0/testdata/query-examples.json
-jq -c '.spans[], .scores[]' query-examples.json > sample.ndjson
-magpie-server import --dir ./sample --format magpie sample.ndjson > /dev/null
-magpie-server --dir ./sample
+curl -s localhost:4318/v1/traces/find -d '{"limit": 3}' | jq
 ```
-
-The import prints 3 lines of progress. Keep the server open, and run the queries in a second terminal. To run the block again, stop the server first: an import needs the store to itself. The sample is [`testdata/query-examples.json`](https://github.com/magpiedb/magpie/blob/main/testdata/query-examples.json): the server, Node and Python tests run every example in it and check each answer. The answers on these pages were checked again on 2026-12-06.
 
 ## What do you want to find?
 
@@ -49,21 +34,45 @@ The import prints 3 lines of progress. Keep the server open, and run the queries
 
 Every route and field: [HTTP API reference](/reference/http-api).
 
+## The sample data
+
+The answers on these pages come from a small made-up sample: 3 traces with 7 spans, and 15 scores. You need it only to get the same answers. Times are small numbers (milliseconds after 1970), so the answers are easy to read.
+
+Stop your own server first, because both use port 4318. The sample goes into a folder of its own, so your traces stay as they are:
+
+```sh
+curl -O https://raw.githubusercontent.com/magpiedb/magpie/main/testdata/sample.jsonl
+magpie-server import --dir sample --format magpie sample.jsonl
+magpie-server --dir sample
+```
+
+Leave the server open, and ask in a second terminal. To load the sample again, stop the server first: an import needs the store to itself.
+
+| Trace | Spans | What is in it |
+|---|---|---|
+| `t1` | `r1` agent run, `m1` model call (`gpt-x`, 150 tokens, $0.0015), `tl1` tool call that failed (`timeout`) | user `u1`, session `s1`, tag `beta`, service `api`, environment `prod`; `tl1` has the attributes `{"user": {"plan": "pro"}, "retries": 2}` |
+| `t2` | `r2` agent run, `m2` model call (`gpt-y`, 15 tokens, $0.0001) | user `u2` |
+| `t3` | `r3` agent run (not ended), `tl3` tool call | user `u1` |
+
+The texts: `r1` "please refund my order" / "refund policy applies"; `m1` "what is the refund policy" / "the refund policy is thirty days"; `m2` "policy refund"; `r3` "refund"; `tl3` "refund lookup"; `r2` "hello world"; `tl1` "lookup order" and a JSON text with Thai in it.
+
+The sample is a part of [`testdata/query-examples.json`](https://github.com/magpiedb/magpie/blob/main/testdata/query-examples.json): the server, Node and Python tests run every example in that file and check each answer. The answers on these pages were checked again on 2026-12-06.
+
 ## What if a query is wrong?
 
 A query with an unknown field, or a value of the wrong type, gets `400`. The server never reads it as "match everything".
 
 ```sh
-curl -s -w ' %{http_code}\n' localhost:4318/v1/count -d '{"filter": {"text": "refund"}}'
+curl localhost:4318/v1/count -d '{"filter": {"text": "refund"}}'
 ```
 
-```text
-{"error":"bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 28 (detail sha256=..., 101 bytes)"} 400
+```json wrap
+{"error": "bad request body: an unknown name, expected one of `words`, `phrase`, `contains`, `prefix` at line 1 column 28 (detail sha256=1c37738e4800cdf9, 101 bytes)"}
 ```
-
-Not in 0.1.0, it comes with the next release: the server takes this short form as `{"words": "refund"}` ([Quick queries](/queries/quick-queries)), and the message of a body that it cannot read ends with an example body of the route.
 
 The message gives the place and what the server expected. It never quotes the request, because a prompt can be private: it gives a short hash and a length instead. The library (Rust, Node, Python) gives the full message. More: [Errors and limits](/reference/api/errors).
+
+From the next release, the server takes this short form as `{"words": "refund"}` ([Quick queries](/queries/quick-queries)), and the message of a body that it cannot read ends with an example body of the route.
 
 <Columns cols={2}>
   <Card title="Find text" icon="magnifying-glass" href="/queries/text-search">

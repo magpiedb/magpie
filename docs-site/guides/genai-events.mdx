@@ -6,16 +6,18 @@ sidebarTitle: "GenAI text in log events"
 
 The OpenTelemetry GenAI instrumentations of Python (`opentelemetry-instrumentation-openai-v2` and the other `opentelemetry-instrumentation-*` packages built on `opentelemetry-util-genai`) do not put the prompt on the span by default. With content capture on, they send it as OTLP **log events**. Magpie 0.1.0 drops logs, so the prompt is lost: a search does not find it.
 
-There are two ways, and both were tested. Way 1 works with 0.1.0. Way 2 is not in 0.1.0, it comes with the next release.
+There are two ways, and both were tested. Way 1 works with 0.1.0. Way 2 works from the next release.
 
 ## Way 1: the text on the span (best)
 
 Tell the instrumentation to put the text on the span:
 
 ```sh
-export OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental   # needed by older versions; harmless on new ones
+export OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental
 export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_only
 ```
+
+Older versions need the first variable. On new ones it does no harm.
 
 <Warning>
 `opentelemetry-instrumentation-openai-v2` 2.4b0 (the newest on 2026-12-10) does not start with `opentelemetry-util-genai` 1.2b0 or 1.3b0, which `pip` installs by default: `ModuleNotFoundError: No module named 'opentelemetry.util.genai.instruments'`. Pin `opentelemetry-util-genai==1.1b0`.
@@ -36,14 +38,16 @@ The names come from the source of `opentelemetry-util-genai` 1.1b0 and `opentele
 
 ## Way 2: send the log events too
 
-Not in 0.1.0, it comes with the next release. With 0.1.0, use way 1.
+From the next release. With 0.1.0, use way 1.
 
 Keep your settings and add a log exporter to the same address. `magpie-server` keeps the GenAI events of a span:
 
-```python
-# pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http opentelemetry-instrumentation-openai-v2 opentelemetry-util-genai==1.1b0
-# OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=event_only python app.py
-# (an app on openai-v2 2.3b0 or older sends its events with =true)
+```sh
+pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http \
+  opentelemetry-instrumentation-openai-v2 opentelemetry-util-genai==1.1b0
+```
+
+```python app.py
 from opentelemetry import _logs, trace
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
@@ -67,6 +71,13 @@ tracer_provider.shutdown()   # before a short script ends
 logger_provider.shutdown()
 ```
 
+```sh
+export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=event_only
+python app.py
+```
+
+An app on `openai-v2` 2.3b0 or older sends its events with `true` in place of `event_only`.
+
 What Magpie does with them:
 
 - The GenAI events of one model call that come in one request become one span of their own, a child of the call: `kind` `gen_ai.events`, with the prompt in `input` and the answer in `output`. A search finds it, and the viewer shows it under the call. A long call whose events come in two requests (the prompt at the start, the answer at the end) gives two such spans.
@@ -81,7 +92,7 @@ Other log records (not GenAI events) are not stored. The answer counts them in `
 
 ## Evaluation results become scores
 
-Not in 0.1.0, it comes with the next release. A `gen_ai.evaluation.result` event (GenAI conventions) inside a span becomes a [score](/queries/sessions-scores) of that span:
+From the next release. A `gen_ai.evaluation.result` event (GenAI conventions) inside a span becomes a [score](/queries/sessions-scores) of that span:
 
 | Event attribute | Score field |
 |---|---|

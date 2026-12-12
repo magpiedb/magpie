@@ -3,18 +3,32 @@ title: "Sessions and scores"
 description: "Find sessions (conversations), and write, read and add up scores for evals and feedback."
 ---
 
-A session is a conversation: the traces with one `sessionId`. A score is a number, a yes or no, or a label on a trace, a span or a session. The examples use the [sample data](/queries/overview#the-sample-data).
+A session is a conversation: the traces with one `sessionId`. A score is a number, a yes or no, or a label on a trace, a span or a session. The answers come from the [sample data](/queries/overview#the-sample-data), cut to the main fields.
 
 ## List sessions
 
 Newest first, with sums, the first input and the last output:
 
 ```sh
-curl -s localhost:4318/v1/sessions/find -d '{}'
+curl localhost:4318/v1/sessions/find -d '{}'
 ```
 
 ```json
-{"count":1,"sessions":[{"sessionId":"s1","userId":"u1","startedAt":1000,"endedAt":5000,"traceCount":1,"spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"firstTraceId":"t1","lastTraceId":"t1","firstInput":"please refund my order","lastOutput":"refund policy applies"}],"nextCursor":null}
+{
+  "count": 1,
+  "sessions": [
+    {
+      "sessionId": "s1",
+      "userId": "u1",
+      "traceCount": 1,
+      "errorCount": 1,
+      "costNanos": 1500000,
+      "firstInput": "please refund my order",
+      "lastOutput": "refund policy applies"
+    }
+  ],
+  "nextCursor": null
+}
 ```
 
 The filter takes `userId`, `from` and `to` (the start of the session). Every field: [Sessions](/reference/api/sessions).
@@ -24,37 +38,51 @@ The filter takes `userId`, `from` and `to` (the start of the session). Every fie
 The session with its traces, oldest first:
 
 ```sh
-curl -s localhost:4318/v1/sessions/s1
+curl localhost:4318/v1/sessions/s1
 ```
 
 ```json
-{"session":{"sessionId":"s1","userId":"u1","startedAt":1000,"endedAt":5000,"traceCount":1,"spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"firstTraceId":"t1","lastTraceId":"t1","firstInput":"please refund my order","lastOutput":"refund policy applies"},"traces":[{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000}]}
+{
+  "session": {"sessionId": "s1", "userId": "u1", "traceCount": 1, "costNanos": 1500000},
+  "traces": [{"traceId": "t1", "name": "chat", "spanCount": 3, "errorCount": 1}]
+}
 ```
 
 ## Write a score
 
-A score can come long after the trace: from a person, an LLM judge or a test. `at` is the time of the score. Leave it out, and it is the time the server gets the score.
+A score can come long after the trace: from a person, an LLM judge or a test.
 
 ```sh
-curl -s localhost:4318/v1/scores -H 'content-type: application/json' -d '{"scores": [{"traceId": "t3", "name": "quality", "value": 0.9, "source": "llm-judge", "at": 4000}]}'
+curl localhost:4318/v1/scores \
+  -H 'content-type: application/json' \
+  -d '{
+    "scores": [
+      {"traceId": "t3", "name": "quality", "value": 0.9, "source": "llm-judge"}
+    ]
+  }'
 ```
 
 ```json
-{"written":1}
+{"written": 1}
 ```
 
-The score can be read after the next commit, 0.5 s or more later ([commits](/reference/server#start-stop-and-commits)). Every field of a score: [Scores](/reference/api/scores#the-score-object).
+The time of the score is the time the server gets it. For another time, give `at` in ms since 1970. The score can be read after the next commit, 0.5 s or more later ([commits](/reference/server#start-stop-and-commits)). Every field of a score: [Scores](/reference/api/scores#the-score-object).
 
 ## Read the scores of a trace
 
 By time, then name:
 
 ```sh
-curl -s localhost:4318/v1/traces/t1/scores
+curl localhost:4318/v1/traces/t1/scores
 ```
 
 ```json
-{"scores":[{"at":2,"comment":null,"label":null,"name":"hallucination","source":null,"spanId":"m1","traceId":"t1","value":1.0},{"at":3,"comment":null,"label":null,"name":"quality","source":null,"spanId":null,"traceId":"t1","value":0.4}]}
+{
+  "scores": [
+    {"spanId": "m1", "name": "hallucination", "value": 1.0, "at": 2},
+    {"spanId": null, "name": "quality", "value": 0.4, "at": 3}
+  ]
+}
 ```
 
 ## Find traces by their scores
@@ -62,11 +90,13 @@ curl -s localhost:4318/v1/traces/t1/scores
 `anyScore` takes score filters (`name`, `min`, `max`, `label`, `source`, ...):
 
 ```sh
-curl -s localhost:4318/v1/traces/find -d '{"anyScore": [{"name": "quality", "label": "fail", "source": "human"}]}'
+curl localhost:4318/v1/traces/find -d '{
+  "anyScore": [{"name": "quality", "label": "fail", "source": "human"}]
+}'
 ```
 
 ```json
-{"count":1,"traces":[{"traceId":"t2","rootSpanId":"r2","startedAt":2000,"endedAt":3000,"name":null,"userId":"u2","sessionId":null,"spanCount":2,"errorCount":0,"inputTokens":10,"outputTokens":5,"costNanos":100000}],"nextCursor":null}
+{"count": 1, "traces": [{"traceId": "t2", "userId": "u2"}], "nextCursor": null}
 ```
 
 ## Add up scores per group
@@ -74,31 +104,47 @@ curl -s localhost:4318/v1/traces/find -d '{"anyScore": [{"name": "quality", "lab
 `POST /v1/scores/aggregate` gives the average and the count per label of the scores with one name. Per model of the trace:
 
 ```sh
-curl -s localhost:4318/v1/scores/aggregate -d '{"score": {"name": "tone"}, "groupBy": {"traceField": "model"}}'
+curl localhost:4318/v1/scores/aggregate -d '{
+  "score": {"name": "tone"},
+  "groupBy": {"traceField": "model"}
+}'
 ```
 
 ```json
-{"rows":[{"avg":null,"count":2,"key":null,"labels":{"polite":1,"rude":1}},{"avg":null,"count":1,"key":"gpt-y","labels":{"polite":1}}]}
+{
+  "rows": [
+    {"key": null, "count": 2, "labels": {"polite": 1, "rude": 1}},
+    {"key": "gpt-y", "count": 1, "labels": {"polite": 1}}
+  ]
+}
 ```
 
 The average of a yes or no score is the share of yes (here 3 of 5):
 
 ```sh
-curl -s localhost:4318/v1/scores/aggregate -d '{"score": {"name": "helpful"}}'
+curl localhost:4318/v1/scores/aggregate -d '{"score": {"name": "helpful"}}'
 ```
 
 ```json
-{"rows":[{"avg":0.6,"count":5,"key":null,"labels":{}}]}
+{"rows": [{"key": null, "count": 5, "avg": 0.6}]}
 ```
 
 The average per day, by the score's own time:
 
 ```sh
-curl -s localhost:4318/v1/scores/aggregate -d '{"score": {"name": "depth"}, "groupBy": {"time": {"bucketMs": 86400000}}}'
+curl localhost:4318/v1/scores/aggregate -d '{
+  "score": {"name": "depth"},
+  "groupBy": {"time": {"bucketMs": 86400000}}
+}'
 ```
 
 ```json
-{"rows":[{"avg":0.5,"count":1,"key":0,"labels":{}},{"avg":0.5,"count":2,"key":86400000,"labels":{}}]}
+{
+  "rows": [
+    {"key": 0, "count": 1, "avg": 0.5},
+    {"key": 86400000, "count": 2, "avg": 0.5}
+  ]
+}
 ```
 
 ## Compare two experiments

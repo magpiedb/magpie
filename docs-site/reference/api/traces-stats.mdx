@@ -8,7 +8,10 @@ description: "POST /v1/traces/stats: the numbers of the viewer's summary strip f
 <RequestExample>
 
 ```sh Request
-curl -s localhost:4318/v1/traces/stats -d '{"query": {"filter": {"userId": "u1"}}, "bars": 4}'
+curl localhost:4318/v1/traces/stats -d '{
+  "query": {"filter": {"userId": "u1"}},
+  "bars": 4
+}'
 ```
 
 </RequestExample>
@@ -16,7 +19,26 @@ curl -s localhost:4318/v1/traces/stats -d '{"query": {"filter": {"userId": "u1"}
 <ResponseExample>
 
 ```json 200
-{"count":2,"scanned":2,"complete":true,"failed":1,"ended":2,"durationP50Ms":200,"durationP95Ms":4000,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"bucketMs":1000,"from":1000,"to":3001,"buckets":[{"at":1000,"count":1,"failed":1,"inputTokens":60,"outputTokens":30,"costNanos":900000},{"at":2000,"count":0,"failed":0,"inputTokens":0,"outputTokens":0,"costNanos":0},{"at":3000,"count":1,"failed":0,"inputTokens":40,"outputTokens":20,"costNanos":600000}]}
+{
+  "count": 2,
+  "scanned": 2,
+  "complete": true,
+  "failed": 1,
+  "ended": 2,
+  "durationP50Ms": 200,
+  "durationP95Ms": 4000,
+  "inputTokens": 100,
+  "outputTokens": 50,
+  "costNanos": 1500000,
+  "bucketMs": 1000,
+  "from": 1000,
+  "to": 3001,
+  "buckets": [
+    {"at": 1000, "count": 1, "failed": 1},
+    {"at": 2000, "count": 0, "failed": 0},
+    {"at": 3000, "count": 1, "failed": 0}
+  ]
+}
 ```
 
 </ResponseExample>
@@ -87,13 +109,13 @@ curl -s localhost:4318/v1/traces/stats -d '{"query": {"filter": {"userId": "u1"}
       Of those, traces with a failed span.
     </ResponseField>
     <ResponseField name="inputTokens" type="integer">
-      The input tokens of those traces. Not in 0.1.0, it comes with the next release.
+      The input tokens of those traces. From the next release.
     </ResponseField>
     <ResponseField name="outputTokens" type="integer">
-      The output tokens of those traces. Not in 0.1.0, it comes with the next release.
+      The output tokens of those traces. From the next release.
     </ResponseField>
     <ResponseField name="costNanos" type="integer">
-      The cost of those traces, in billionths of a dollar. Not in 0.1.0, it comes with the next release.
+      The cost of those traces, in billionths of a dollar. From the next release.
     </ResponseField>
   </Expandable>
 </ResponseField>

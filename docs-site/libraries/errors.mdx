@@ -7,16 +7,21 @@ description: "What Node.js, Python and Rust raise when a call fails, the rules e
 <CodeGroup>
 ```js Node.js
 try {
-  await store.write([{ traceId: 't1', spanId: 's1', kind: 'agent_run', startedAt: Date.now(), inputToken: 5 }])
+  await store.write([
+    { traceId: 't1', spanId: 's1', kind: 'agent_run', startedAt: Date.now(), inputToken: 5 },
+  ])
 } catch (err) {
-  console.error(err instanceof Error ? err.message : err) // span 0: unknown field `inputToken`, expected one of ...
+  console.error(err.message) // span 0: unknown field `inputToken`, expected one of ...
 }
 ```
 ```python Python
 from magpiedb import MagpieError
 
 try:
-    store.write([{"traceId": "t1", "spanId": "s1", "kind": "agent_run", "startedAt": 1764547200000, "inputToken": 5}])
+    store.write([
+        {"traceId": "t1", "spanId": "s1", "kind": "agent_run", "startedAt": 1764547200000,
+         "inputToken": 5},
+    ])
 except MagpieError as err:
     print(err)  # span 0: unknown field `inputToken`, expected one of ...
 ```

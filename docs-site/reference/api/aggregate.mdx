@@ -8,7 +8,12 @@ description: "POST /v1/aggregate: the count, exact sums and percentiles of spans
 <RequestExample>
 
 ```sh Request
-curl -s localhost:4318/v1/aggregate -d '{"groupBy": {"field": "userId"}, "metrics": ["costNanos"], "sort": {"by": {"sum": 0}}, "limit": 1}'
+curl localhost:4318/v1/aggregate -d '{
+  "groupBy": {"field": "userId"},
+  "metrics": ["costNanos"],
+  "sort": {"by": {"sum": 0}},
+  "limit": 1
+}'
 ```
 
 </RequestExample>
@@ -16,7 +21,9 @@ curl -s localhost:4318/v1/aggregate -d '{"groupBy": {"field": "userId"}, "metric
 <ResponseExample>
 
 ```json 200
-{"rows":[{"count":5,"key":"u1","sums":[1500000]}]}
+{
+  "rows": [{"key": "u1", "count": 5, "sums": [1500000]}]
+}
 ```
 
 </ResponseExample>

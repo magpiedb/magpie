@@ -8,7 +8,18 @@ A score is a number, a yes or no, or a label on one trace, one span or one sessi
 <RequestExample>
 
 ```sh Request
-curl -s localhost:4318/v1/scores -H 'content-type: application/json' -d '{"scores": [{"traceId": "t3", "name": "quality", "value": 0.9, "source": "llm-judge", "at": 4000}]}'
+curl localhost:4318/v1/scores \
+  -H 'content-type: application/json' \
+  -d '{
+    "scores": [
+      {
+        "traceId": "t3",
+        "name": "quality",
+        "value": 0.9,
+        "source": "llm-judge"
+      }
+    ]
+  }'
 ```
 
 </RequestExample>
@@ -16,7 +27,7 @@ curl -s localhost:4318/v1/scores -H 'content-type: application/json' -d '{"score
 <ResponseExample>
 
 ```json 200
-{"written":1}
+{"written": 1}
 ```
 
 </ResponseExample>
@@ -35,7 +46,7 @@ curl -s localhost:4318/v1/scores -H 'content-type: application/json' -d '{"score
 
 - A score replaces the score with the same target, name, source, author and eval id.
 - A score that breaks a rule gets `400`, and the server writes nothing of its request.
-- A new score can be read after the next commit, 0.5 s or more after `{"written":1}` ([commits](/reference/server#start-stop-and-commits)).
+- A new score can be read after the next commit, 0.5 s or more after `{"written": 1}` ([commits](/reference/server#start-stop-and-commits)).
 - A busy server answers `429` with `Retry-After: 1`.
 
 ## Get the scores of a trace

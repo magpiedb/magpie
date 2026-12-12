@@ -21,7 +21,8 @@ print(purge["segmentsWithDeleted"])               # 0: no file holds deleted dat
 use magpiedb::{DeleteTraces, TraceFilter};
 
 let report = store.delete_user("user-7")?; // every trace with a span of this user
-store.delete_traces(&DeleteTraces::Filter(TraceFilter { environment: Some("staging".into()), ..Default::default() }))?;
+let staging = TraceFilter { environment: Some("staging".into()), ..Default::default() };
+store.delete_traces(&DeleteTraces::Filter(staging))?;
 let purge = store.purge_deleted()?; // the bytes leave the disk
 println!("{}", purge.segments_with_deleted); // 0: no file holds deleted data
 ```
@@ -62,13 +63,16 @@ The cost is the live spans of those files (`docsRewritten`). For a user with tra
 
 <CodeGroup>
 ```js Node.js
-const drop = await store.dropBefore(Date.now() - 30 * 86400000) // { cutoff, spansDropped, tracesDropped, tracesCut, segmentsRemoved }
+const drop = await store.dropBefore(Date.now() - 30 * 86400000)
+// { cutoff, spansDropped, tracesDropped, tracesCut, segmentsRemoved }
+
 // or let the store do it: Store.open('./traces', { retentionMs: 30 * 86400000 })
 ```
 ```python Python
 import time
 
 drop = store.drop_before(int(time.time() * 1000) - 30 * 86_400_000)
+
 # or let the store do it: Store.open("./traces", retention_ms=30 * 86_400_000)
 ```
 ```rust Rust
@@ -76,7 +80,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
 let drop = store.drop_before(now - 30 * 86_400_000)?;
-// or let the store do it: Options { retention: Some(Duration::from_secs(30 * 86_400)), ..Default::default() }
+
+// or let the store do it, with an option of Store::open:
+// retention: Some(Duration::from_secs(30 * 86_400))
 ```
 </CodeGroup>
 

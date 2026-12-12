@@ -5,25 +5,33 @@ description: "The Magpie data source for Grafana: search spans, trace tables, th
 icon: "chart-line"
 ---
 
-```sh
-cd integrations/grafana-datasource
-npm ci && npm run build && mage -v
-```
-
-That builds the Magpie data source for Grafana from the repo. It runs your queries on Grafana's server, so the API key stays there and alert rules work. It needs Grafana 12.3.0 or newer and `magpie-server` 0.1.0 or newer.
+Search your agent traces, open them as waterfalls, and graph and alert on cost, tokens, errors and time in Grafana. The Magpie data source runs your queries on Grafana's server, so the API key stays there and alert rules work. It needs Grafana 12.3.0 or newer and `magpie-server` 0.1.0 or newer.
 
 <img src="/images/grafana/dashboard-overview.png" alt="The dashboard Magpie — Overview in Grafana: runs, failed runs, error rate, p95 run time, tokens, cost, cost by model, error rate with an alert line, run time, failed and slowest runs" />
 
 ## Install the plugin
 
-The plugin is not signed and not in the Grafana catalog yet. Copy `dist/` to Grafana's plugin folder as `magpiedb-magpie-datasource` and allow it:
+The plugin is not signed and not in the Grafana catalog yet, so you build it from the repo. You need Node.js 24, Go 1.27 and [mage](https://magefile.org).
+
+```sh
+git clone https://github.com/magpiedb/magpie
+cd magpie/integrations/grafana-datasource
+```
+
+```sh
+npm ci
+npm run build
+mage -v
+```
+
+The plugin is now in `dist/`. Copy that folder to Grafana's plugin folder as `magpiedb-magpie-datasource`, and allow it:
 
 ```ini grafana.ini
 [plugins]
 allow_loading_unsigned_plugins = magpiedb-magpie-datasource
 ```
 
-With Docker, mount the folder and set the variable instead. Restart Grafana after a change.
+With Docker, mount the folder and set the variable instead:
 
 ```sh
 docker run -d -p 3000:3000 \
@@ -31,6 +39,8 @@ docker run -d -p 3000:3000 \
   -v "$PWD/dist:/var/lib/grafana/plugins/magpiedb-magpie-datasource:ro" \
   grafana/grafana:13.4.0
 ```
+
+Restart Grafana after a change.
 
 ## Connect it to magpie-server
 
@@ -60,7 +70,7 @@ Each query has a type, a filter builder and Grafana's time range. The filters ar
 | Metrics | A number over time for time series panels and alert rules: spans, cost, tokens, failed spans, error rate, or a percentile of duration. Split by model, kind, name, user, session, tag, trace or an attribute; the spans with no value make a `(none)` series, left out when it is 0 everywhere. Format Table gives the whole range, one row per value of the split. | Cost (USD), kind `model_generation`, split by Model |
 | Stats | Totals of the traces in the range, for stat panels: traces, failed traces, error rate, duration p50 and p95, tokens, cost, cost per trace, cost per 1k tokens, traces per minute; and traces, failed traces, error rate, tokens and cost per bar over time: at most 48 bars, or at most the panel's Max data points when it is lower (the number tiles ask for 25; tokens and cost per bar need a `magpie-server` after 0.1.0). "Compare with" `1d` adds the cost of the same range a day earlier and the change. Split by name gives one row per agent (the name of the root span). | no filter |
 
-The search words box takes the search syntax of the viewer (`refund model:gpt-4o is:error`). Not in 0.1.0, it comes with the next release: with 0.1.0 use the filters.
+The search words box takes the search syntax of the viewer (`refund model:gpt-4o is:error`). From the next release; with 0.1.0 use the filters.
 
 <img src="/images/grafana/trace-view.png" alt="A Magpie trace in Grafana's trace view, a model call open with its tokens and cost" />
 
@@ -95,7 +105,7 @@ An agent is the name of the root span of a run. With the OpenTelemetry GenAI nam
 - Service and environment are text boxes: `magpie-server` cannot list their values yet. Commas give a list: `checkout-api, search-api` shows both services.
 - The alert line is a fixed threshold of the dashboard (5% on Overview, 3% on On-call). No alert rule comes with the plugin. The error rate panels show a Stats query: failed runs divided by runs, where a run fails when one of its spans failed. An alert rule takes a Metrics query, and no Metrics query gives that number: metric Error rate is failed spans divided by spans. For an alert on runs, use Metrics, metric Error rate, Root spans only (failed root spans divided by root spans). It is the number of the panel when your agent marks the root span failed when a step fails; else it is lower. Set the dashed line (Edit, Thresholds) to the threshold of that rule, and link the rule to the panel: Grafana then draws its state changes there.
 - Panels about steps (spans with a parent) and the run time chart do not use the model filter: a tool step and a root span have no model.
-- The number tiles stay dark. A number is grey until it passes its threshold, then it turns orange or red. Runs, failed runs, tokens and cost have a thin line of their bars under the number: the number is the sum of that line. Error rate, p95 run time, runs per minute and the cost ratios have no line, because a rate or a percentile is not a sum of bars. The lines of tokens and cost need a `magpie-server` after 0.1.0 (not in 0.1.0, it comes with the next release); with 0.1.0 these tiles show the same number with no line. A tile shows its name and number at the top left and the line under them. It has no panel title: point at the tile to see its header, with the description (i) and the menu.
+- The number tiles stay dark. A number is grey until it passes its threshold, then it turns orange or red. Runs, failed runs, tokens and cost have a thin line of their bars under the number: the number is the sum of that line. Error rate, p95 run time, runs per minute and the cost ratios have no line, because a rate or a percentile is not a sum of bars. The lines of tokens and cost need a `magpie-server` after 0.1.0 (from the next release); with 0.1.0 these tiles show the same number with no line. A tile shows its name and number at the top left and the line under them. It has no panel title: point at the tile to see its header, with the description (i) and the menu.
 
 <img src="/images/grafana/dashboard-oncall.png" alt="The dashboard Magpie — On-call: failed runs and error rate of the last 15 minutes, the failed runs with their failed step and error, failures by step, slowest steps" />
 

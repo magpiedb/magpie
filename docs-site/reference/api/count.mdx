@@ -8,7 +8,8 @@ description: "POST /v1/count: the number of spans that match a filter."
 <RequestExample>
 
 ```sh Request
-curl -s localhost:4318/v1/count -d '{"filter": {"text": {"words": "refund policy"}}}'
+curl localhost:4318/v1/count \
+  -d '{"filter": {"text": {"words": "refund policy"}}}'
 ```
 
 </RequestExample>
@@ -16,7 +17,7 @@ curl -s localhost:4318/v1/count -d '{"filter": {"text": {"words": "refund policy
 <ResponseExample>
 
 ```json 200
-{"count":3}
+{"count": 3}
 ```
 
 </ResponseExample>

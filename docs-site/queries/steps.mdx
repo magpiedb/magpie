@@ -3,28 +3,42 @@ title: "Step search"
 description: "Find traces where things happened in an order: a step, then another, inside a step, a number of times, or a step that never came."
 ---
 
-Not in 0.1.0, it comes with the next release. `steps` in `POST /v1/traces/find` is a list of steps. Each step is one span condition. A trace matches when its spans meet the steps in order. The word "refund", then a failed tool call:
+From the next release. `steps` in `POST /v1/traces/find` is a list of steps. Each step is one span condition. A trace matches when its spans meet the steps in order. The word "refund", then a failed tool call:
 
 ```sh
-curl -s localhost:4318/v1/traces/find -d '{"steps": [{"span": {"text": {"words": "refund"}}}, {"span": {"kind": "tool_call", "hasError": true}}]}'
+curl localhost:4318/v1/traces/find -d '{
+  "steps": [
+    {"span": {"text": {"words": "refund"}}},
+    {"span": {"kind": "tool_call", "hasError": true}}
+  ]
+}'
 ```
 
 ```json
-{"count":1,"traces":[{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"stepSpans":[["r1"],["tl1"]]}],"nextCursor":null}
+{
+  "count": 1,
+  "traces": [{"traceId": "t1", "name": "chat", "stepSpans": [["r1"], ["tl1"]]}],
+  "nextCursor": null
+}
 ```
 
-`stepSpans` has the span ids of each step: here `r1` said "refund", then `tl1` failed. The examples use the [sample data](/queries/overview#the-sample-data).
+`stepSpans` has the span ids of each step: here `r1` said "refund", then `tl1` failed. The answers come from the [sample data](/queries/overview#the-sample-data), cut to the fields that the question is about.
 
 ## Steps in order
 
 A step starts at or after the start of the step above it. Each step takes a span of its own: one span never takes two steps. Turn the steps around, and no trace matches, because no span with "refund" starts after `tl1`:
 
 ```sh
-curl -s localhost:4318/v1/traces/find -d '{"steps": [{"span": {"kind": "tool_call", "hasError": true}}, {"span": {"text": {"words": "refund"}}}]}'
+curl localhost:4318/v1/traces/find -d '{
+  "steps": [
+    {"span": {"kind": "tool_call", "hasError": true}},
+    {"span": {"text": {"words": "refund"}}}
+  ]
+}'
 ```
 
 ```json
-{"count":0,"traces":[],"nextCursor":null}
+{"count": 0, "traces": [], "nextCursor": null}
 ```
 
 `span` takes every field of a [span filter](/reference/api/filters): text, kind, name, model, user, attributes, `or`, `not`. `filter`, `root`, `anySpan` and `anyScore` of the query still apply, and the steps check only the traces that meet them.
@@ -34,11 +48,20 @@ curl -s localhost:4318/v1/traces/find -d '{"steps": [{"span": {"kind": "tool_cal
 Give a step a name with `as`. A later step names it in a relation, and then that relation replaces the order. A failed tool call inside the span named `chat`:
 
 ```sh
-curl -s localhost:4318/v1/traces/find -d '{"steps": [{"as": "run", "span": {"name": "chat"}}, {"span": {"kind": "tool_call", "hasError": true}, "descendantOf": "run"}]}'
+curl localhost:4318/v1/traces/find -d '{
+  "steps": [
+    {"as": "run", "span": {"name": "chat"}},
+    {"span": {"kind": "tool_call", "hasError": true}, "descendantOf": "run"}
+  ]
+}'
 ```
 
 ```json
-{"count":1,"traces":[{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"stepSpans":[["r1"],["tl1"]]}],"nextCursor":null}
+{
+  "count": 1,
+  "traces": [{"traceId": "t1", "stepSpans": [["r1"], ["tl1"]]}],
+  "nextCursor": null
+}
 ```
 
 The relations are in the table below. A step can have more than one, and each one names a step above it.
@@ -48,11 +71,20 @@ The relations are in the table below. A step can have more than one, and each on
 `count` is a range of how many spans meet the step. "refund" in 2 or more spans of one trace (`t2` has it in 1):
 
 ```sh
-curl -s localhost:4318/v1/traces/find -d '{"steps": [{"span": {"text": {"words": "refund"}}, "count": {"min": 2}}]}'
+curl localhost:4318/v1/traces/find -d '{
+  "steps": [{"span": {"text": {"words": "refund"}}, "count": {"min": 2}}]
+}'
 ```
 
 ```json
-{"count":2,"traces":[{"traceId":"t3","rootSpanId":"r3","startedAt":3000,"endedAt":3200,"name":null,"userId":"u1","sessionId":null,"spanCount":2,"errorCount":0,"inputTokens":0,"outputTokens":0,"costNanos":0,"stepSpans":[["r3","tl3"]]},{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"stepSpans":[["r1","m1"]]}],"nextCursor":null}
+{
+  "count": 2,
+  "traces": [
+    {"traceId": "t3", "stepSpans": [["r3", "tl3"]]},
+    {"traceId": "t1", "stepSpans": [["r1", "m1"]]}
+  ],
+  "nextCursor": null
+}
 ```
 
 A count step gives all the spans it counted, by start. It counts spans by their span id, so a span written two times counts one time.
@@ -62,11 +94,16 @@ A count step gives all the spans it counted, by start. It counts spans by their 
 `none: true` means no span meets the step. A failed tool call with no call of the same tool after it, so no retry:
 
 ```sh
-curl -s localhost:4318/v1/traces/find -d '{"steps": [{"as": "fail", "span": {"kind": "tool_call", "hasError": true}}, {"span": {"kind": "tool_call"}, "after": "fail", "same": ["name"], "none": true}]}'
+curl localhost:4318/v1/traces/find -d '{
+  "steps": [
+    {"as": "fail", "span": {"kind": "tool_call", "hasError": true}},
+    {"span": {"kind": "tool_call"}, "after": "fail", "same": ["name"], "none": true}
+  ]
+}'
 ```
 
 ```json
-{"count":1,"traces":[{"traceId":"t1","rootSpanId":"r1","startedAt":1000,"endedAt":5000,"name":"chat","userId":"u1","sessionId":"s1","spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"stepSpans":[["tl1"],[]]}],"nextCursor":null}
+{"count": 1, "traces": [{"traceId": "t1", "stepSpans": [["tl1"], []]}], "nextCursor": null}
 ```
 
 `same: ["name"]` asks for a span with the same name as the `fail` span. A trace matches when some failed call has no later call of the same tool. A trace where every failed call was tried again does not match.
@@ -92,7 +129,13 @@ A step with no relation comes after the last step above it that has no `count` a
 So in `[A, {X, none}, B]` the `none` step means "no X after A at all", not "no X between A and B": B is after A, and the `none` step does not stand between them. For "no X between A and B", put the `none` step below both and give it both relations (a step names only steps above it):
 
 ```json
-{"steps": [{"as": "a", "span": {"name": "plan"}}, {"as": "b", "span": {"name": "answer"}}, {"span": {"name": "lookup"}, "none": true, "after": "a", "before": "b"}]}
+{
+  "steps": [
+    {"as": "a", "span": {"name": "plan"}},
+    {"as": "b", "span": {"name": "answer"}},
+    {"span": {"name": "lookup"}, "none": true, "after": "a", "before": "b"}
+  ]
+}
 ```
 
 ## Limits

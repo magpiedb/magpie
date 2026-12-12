@@ -10,8 +10,11 @@ To try Magpie without leaving your current tool, send every span to both. Nothin
 
 An OpenTelemetry `TracerProvider` can have more than one exporter. Each gets every span.
 
-```python
-# pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+```sh
+pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+```
+
+```python app.py
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.trace import TracerProvider
@@ -32,18 +35,19 @@ Give each exporter its own address and key in the code: the `OTEL_EXPORTER_OTLP_
 
 ### With the Langfuse SDK
 
-Not in 0.1.0, it comes with the next release: Magpie 0.1.0 does not take the Langfuse SDK's spans ([Coming from Langfuse](/guides/from-langfuse)). The plain OpenTelemetry way above works with 0.1.0.
+From the next release. Magpie 0.1.0 does not take the Langfuse SDK's spans ([Coming from Langfuse](/guides/from-langfuse)). The plain OpenTelemetry way above works with 0.1.0.
 
 The Langfuse SDK adds its own exporter to a `TracerProvider` you give it. Add Magpie's exporter to that provider:
 
-```python
+```python app.py
 from langfuse import Langfuse, get_client
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
+magpie = OTLPSpanExporter(endpoint="http://127.0.0.1:4318/v1/traces")
 provider = TracerProvider()
-provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint="http://127.0.0.1:4318/v1/traces")))
+provider.add_span_processor(BatchSpanProcessor(magpie))
 Langfuse(tracer_provider=provider)   # Langfuse still reads LANGFUSE_BASE_URL and its keys
 langfuse = get_client()
 

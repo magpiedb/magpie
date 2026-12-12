@@ -8,7 +8,7 @@ Three routes read one trace. Right: `read`. A trace of 100,000 spans is hundreds
 <RequestExample>
 
 ```sh Request
-curl -s 'localhost:4318/v1/traces/t1/spans?limit=2'
+curl 'localhost:4318/v1/traces/t1/spans?limit=2'
 ```
 
 </RequestExample>
@@ -16,7 +16,38 @@ curl -s 'localhost:4318/v1/traces/t1/spans?limit=2'
 <ResponseExample>
 
 ```json 200
-{"count":3,"spans":[{"spanId":"r1","parentSpanId":null,"name":"chat","kind":"agent_run","model":null,"startedAt":1000,"endedAt":5000,"hasError":false,"inputTokens":0,"outputTokens":0,"cost":null},{"spanId":"m1","parentSpanId":"r1","name":"","kind":"model_generation","model":"gpt-x","startedAt":1100,"endedAt":1600,"hasError":false,"inputTokens":100,"outputTokens":50,"cost":0.0015}],"nextCursor":"eyJsaXN0IjoidHJhY2Ugc3BhbnMiLCJzb3J0Ijoib2xkZXN0IiwidGltZSI6MTEwMCwiaWQiOiJtMSIsImlkMiI6IiIsIm4iOjF9"}
+{
+  "count": 3,
+  "spans": [
+    {
+      "spanId": "r1",
+      "parentSpanId": null,
+      "name": "chat",
+      "kind": "agent_run",
+      "model": null,
+      "startedAt": 1000,
+      "endedAt": 5000,
+      "hasError": false,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cost": null
+    },
+    {
+      "spanId": "m1",
+      "parentSpanId": "r1",
+      "name": "",
+      "kind": "model_generation",
+      "model": "gpt-x",
+      "startedAt": 1100,
+      "endedAt": 1600,
+      "hasError": false,
+      "inputTokens": 100,
+      "outputTokens": 50,
+      "cost": 0.0015
+    }
+  ],
+  "nextCursor": "eyJsaXN0IjoidHJhY2Ug..."
+}
 ```
 
 </ResponseExample>

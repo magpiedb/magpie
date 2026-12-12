@@ -8,7 +8,7 @@ A session is a conversation: the traces with one `sessionId`. The session of a t
 <RequestExample>
 
 ```sh Request
-curl -s localhost:4318/v1/sessions/find -d '{}'
+curl localhost:4318/v1/sessions/find -d '{}'
 ```
 
 </RequestExample>
@@ -16,7 +16,28 @@ curl -s localhost:4318/v1/sessions/find -d '{}'
 <ResponseExample>
 
 ```json 200
-{"count":1,"sessions":[{"sessionId":"s1","userId":"u1","startedAt":1000,"endedAt":5000,"traceCount":1,"spanCount":3,"errorCount":1,"inputTokens":100,"outputTokens":50,"costNanos":1500000,"firstTraceId":"t1","lastTraceId":"t1","firstInput":"please refund my order","lastOutput":"refund policy applies"}],"nextCursor":null}
+{
+  "count": 1,
+  "sessions": [
+    {
+      "sessionId": "s1",
+      "userId": "u1",
+      "startedAt": 1000,
+      "endedAt": 5000,
+      "traceCount": 1,
+      "spanCount": 3,
+      "errorCount": 1,
+      "inputTokens": 100,
+      "outputTokens": 50,
+      "costNanos": 1500000,
+      "firstTraceId": "t1",
+      "lastTraceId": "t1",
+      "firstInput": "please refund my order",
+      "lastOutput": "refund policy applies"
+    }
+  ],
+  "nextCursor": null
+}
 ```
 
 </ResponseExample>

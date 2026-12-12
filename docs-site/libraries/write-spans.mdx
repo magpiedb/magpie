@@ -7,8 +7,10 @@ description: "Write spans from your app with write or upsert, commit them, compu
 ```js Node.js
 const now = Date.now() // times are Unix milliseconds
 await store.write([
-  { traceId: 't1', spanId: 's1', kind: 'agent_run', startedAt: now, userId: 'user-7', input: 'please refund my order' },
-  { traceId: 't1', spanId: 's2', parentSpanId: 's1', kind: 'tool_call', name: 'lookup_order', startedAt: now, error: 'timeout' },
+  { traceId: 't1', spanId: 's1', kind: 'agent_run', startedAt: now,
+    userId: 'user-7', input: 'please refund my order' },
+  { traceId: 't1', spanId: 's2', parentSpanId: 's1', kind: 'tool_call', startedAt: now,
+    name: 'lookup_order', error: 'timeout' },
 ])
 await store.commit() // or wait for the commit timer (500 ms)
 ```
@@ -17,8 +19,10 @@ import time
 
 now = int(time.time() * 1000)  # times are Unix milliseconds
 store.write([
-    {"traceId": "t1", "spanId": "s1", "kind": "agent_run", "startedAt": now, "userId": "user-7", "input": "please refund my order"},
-    {"traceId": "t1", "spanId": "s2", "parentSpanId": "s1", "kind": "tool_call", "name": "lookup_order", "startedAt": now, "error": "timeout"},
+    {"traceId": "t1", "spanId": "s1", "kind": "agent_run", "startedAt": now,
+     "userId": "user-7", "input": "please refund my order"},
+    {"traceId": "t1", "spanId": "s2", "parentSpanId": "s1", "kind": "tool_call", "startedAt": now,
+     "name": "lookup_order", "error": "timeout"},
 ])
 store.commit()  # or wait for the commit timer (500 ms)
 ```
@@ -44,27 +48,33 @@ A span is one step of an agent run: the run itself, a model call, a tool call. E
 
 <CodeGroup>
 ```js Node.js
-const call = { traceId: 't2', spanId: 'm1', kind: 'model_generation', model: 'gpt-4o', startedAt: Date.now() }
+const call = {
+  traceId: 't2', spanId: 'm1', kind: 'model_generation',
+  model: 'gpt-4o', startedAt: now,
+}
 await store.upsert([call]) // the span starts
-await store.upsert([{ ...call, endedAt: Date.now(), inputTokens: 120, outputTokens: 40 }]) // it ends: this version replaces the first
+
+// it ends: this version replaces the first
+await store.upsert([{ ...call, endedAt: Date.now(), inputTokens: 120, outputTokens: 40 }])
 ```
 ```python Python
-from typing import TYPE_CHECKING
-if TYPE_CHECKING:
-    from magpiedb import Span  # the type of a span, for mypy and pyright
-
-call: "Span" = {"traceId": "t2", "spanId": "m1", "kind": "model_generation", "model": "gpt-4o", "startedAt": now}
+call = {"traceId": "t2", "spanId": "m1", "kind": "model_generation", "startedAt": now,
+        "model": "gpt-4o"}
 store.upsert([call])  # the span starts
-store.upsert([{**call, "endedAt": now + 2000, "inputTokens": 120, "outputTokens": 40}])  # it ends: this version replaces the first
+
+# it ends: this version replaces the first
+store.upsert([{**call, "endedAt": now + 2000, "inputTokens": 120, "outputTokens": 40}])
 ```
 ```rust Rust
 let mut call = Span::new("t2", "m1", "model_generation", now);
 call.model = Some("gpt-4o".into());
 store.upsert(vec![call.clone()])?; // the span starts
+
+// it ends: this version replaces the first
 call.ended_at = Some(now + 2_000);
 call.input_tokens = 120;
 call.output_tokens = 40;
-store.upsert(vec![call])?; // it ends: this version replaces the first
+store.upsert(vec![call])?;
 ```
 </CodeGroup>
 
@@ -114,16 +124,28 @@ An answer leaves out the usage fields that are 0 or not set. Read them with a de
 <CodeGroup>
 ```js Node.js
 const store = await Store.open('./traces', {
-  prices: { perMillionTokens: { 'my-model': { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } } },
+  prices: {
+    perMillionTokens: {
+      'my-model': { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+    },
+  },
 })
 ```
 ```python Python
-store = Store.open("./traces", prices={"perMillionTokens": {"my-model": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75}}})
+store = Store.open("./traces", prices={
+    "perMillionTokens": {
+        "my-model": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75},
+    },
+})
 ```
 ```rust Rust
 // needs serde_json in your Cargo.toml
 let prices: magpiedb::Prices = serde_json::from_str(
-    r#"{"perMillionTokens": {"my-model": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75}}}"#,
+    r#"{
+        "perMillionTokens": {
+            "my-model": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75}
+        }
+    }"#,
 )?;
 let store = Store::open("traces", Options { prices: Some(prices), ..Default::default() })?;
 ```
@@ -143,18 +165,28 @@ With this table, a `my-model` span with 1,000,000 input tokens and 1,000 output 
 ```js Node.js
 const store = await Store.open('./traces', {
   mask: {
-    rules: [{ builtin: 'email' }, { builtin: 'secret' }, { name: 'order', pattern: 'ORD-[0-9]{8}', replace: '[ORDER]' }],
+    rules: [
+      { builtin: 'email' },
+      { builtin: 'secret' },
+      { name: 'order', pattern: 'ORD-[0-9]{8}', replace: '[ORDER]' },
+    ],
     dropAttributes: ['user.address'],
   },
 })
-console.log(await store.maskCounts()) // { rules: [{ name: 'email', masked: 0 }, ...], droppedAttributes: 0 }
+console.log(await store.maskCounts())
+// { rules: [{ name: 'email', masked: 0 }, ...], droppedAttributes: 0 }
 ```
 ```python Python
 store = Store.open("./traces", mask={
-    "rules": [{"builtin": "email"}, {"builtin": "secret"}, {"name": "order", "pattern": "ORD-[0-9]{8}", "replace": "[ORDER]"}],
+    "rules": [
+        {"builtin": "email"},
+        {"builtin": "secret"},
+        {"name": "order", "pattern": "ORD-[0-9]{8}", "replace": "[ORDER]"},
+    ],
     "dropAttributes": ["user.address"],
 })
-print(store.mask_counts())  # {'rules': [{'name': 'email', 'masked': 0}, ...], 'droppedAttributes': 0}
+print(store.mask_counts())
+# {'rules': [{'name': 'email', 'masked': 0}, ...], 'droppedAttributes': 0}
 ```
 ```rust Rust
 use magpiedb::{MaskPolicy, MaskRule};

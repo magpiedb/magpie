@@ -5,16 +5,26 @@ description: "Call magpie-server from your own dashboard in the browser: a read-
 icon: "chart-line"
 ---
 
-Not in 0.1.0, it comes with the next release.
+From the next release.
 
-Your dashboard calls the [query API](/reference/http-api) of `magpie-server` with `fetch`. Make a key that can only read, and name the origin of your app:
+Your dashboard calls the [query API](/reference/http-api) of `magpie-server` with `fetch`. Make a key that can only read:
 
 ```sh
-magpie-server keygen --rights read >> keys.jsonl 2> read-key.txt
-magpie-server --dir ./traces --auth keys --keys-file keys.jsonl --cors-origin http://localhost:5173
+magpie-server keygen --rights read >> keys.jsonl
 ```
 
-`read-key.txt` holds the key (`mgp_` and 64 hex characters). The key file holds only its hash. After its start line, the server prints one line that names the origin:
+It prints the key (`mgp_` and 64 hex characters) only this once: copy it. `keys.jsonl` holds only its hash.
+
+Start the server with that file, and name the origin of your app:
+
+```sh
+magpie-server --dir traces \
+  --auth keys \
+  --keys-file keys.jsonl \
+  --cors-origin http://localhost:5173
+```
+
+After its start line, the server prints one line that names the origin:
 
 ```text
 magpie-server: CORS: pages of http://localhost:5173 may call the HTTP API, with the key their code sends
@@ -39,7 +49,7 @@ Never put a key with the `write` right in a browser. Every script of the page, a
 Check it with a preflight, the request the browser sends before the real one:
 
 ```sh
-curl -si -X OPTIONS http://127.0.0.1:4318/v1/traces/find \
+curl -i -X OPTIONS http://127.0.0.1:4318/v1/traces/find \
   -H 'Origin: http://localhost:5173' \
   -H 'Access-Control-Request-Method: POST' \
   -H 'Access-Control-Request-Headers: authorization, content-type'
@@ -53,7 +63,6 @@ access-control-allow-headers: authorization, content-type, x-magpie-tenant, mcp-
 access-control-max-age: 600
 vary: origin, access-control-request-method, access-control-request-headers
 allow: POST
-date: Fri, 11 Dec 2026 03:42:51 GMT
 ```
 
 An origin that is not on the list gets `405` and no `access-control-allow-origin` header, so the browser stops the request. If your app and the server are behind one proxy on the same origin, you need no `--cors-origin` at all.
@@ -69,7 +78,10 @@ const KEY = process.env.MAGPIE_READ_KEY; // in a page: the read key your app giv
 async function call(path, body) {
   const res = await fetch(BASE + path, {
     method: body ? "POST" : "GET",
-    headers: { authorization: `Bearer ${KEY}`, ...(body && { "content-type": "application/json" }) },
+    headers: {
+      authorization: `Bearer ${KEY}`,
+      ...(body && { "content-type": "application/json" }),
+    },
     body: body && JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`${res.status} ${(await res.json().catch(() => ({}))).error ?? ""}`);
@@ -89,14 +101,18 @@ if (page.nextCursor) {
 
 // Traces that say "refund", in the last 7 days
 const hits = await call("/v1/traces/find", { q: "refund", from: "7d" });
+console.log(hits.count, "traces say refund");
 
-// One trace, with every span
-const { spans } = await call(`/v1/traces/${hits.traces[0].traceId}`);
+// The newest trace, with every span
+const { spans } = await call(`/v1/traces/${page.traces[0].traceId}`);
 for (const s of spans) console.log(s.startedAtIso, s.kind, s.name, s.model ?? "", s.cost ?? 0);
 ```
 
+Run it with your read key:
+
 ```sh
-MAGPIE_READ_KEY=$(tail -n 1 read-key.txt) node magpie.mjs
+export MAGPIE_READ_KEY=mgp_...
+node magpie.mjs
 ```
 
 `q` takes the search syntax of the [viewer](/reference/viewer): `refund model:gpt-4o is:error`. `from` and `to` take `"1h"`, `"7d"` or a date. Every route and field: [HTTP API](/reference/http-api).
@@ -106,7 +122,9 @@ MAGPIE_READ_KEY=$(tail -n 1 read-key.txt) node magpie.mjs
 The server serves an [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html) document of every route at `GET /v1/openapi.json`. It needs the `read` right. Make types from it with [openapi-typescript](https://openapi-ts.dev):
 
 ```sh
-curl -s -H "authorization: Bearer $(tail -n 1 read-key.txt)" http://127.0.0.1:4318/v1/openapi.json -o magpie-openapi.json
+curl http://127.0.0.1:4318/v1/openapi.json \
+  -H "authorization: Bearer $MAGPIE_READ_KEY" \
+  -o magpie-openapi.json
 npx -y openapi-typescript@7.13.0 magpie-openapi.json -o magpie.d.ts
 ```
 
@@ -116,7 +134,8 @@ import type { components } from "./magpie";
 type TraceList = components["schemas"]["TraceList"]; // the answer of /v1/traces/find
 type Span = components["schemas"]["ReadableSpan"]; // a span of GET /v1/traces/{traceId}
 
-export const costOfPage = (page: TraceList) => page.traces.reduce((sum, t) => sum + (t.costUsd ?? 0), 0);
+export const costOfPage = (page: TraceList) =>
+  page.traces.reduce((sum, t) => sum + (t.costUsd ?? 0), 0);
 export const failed = (spans: Span[]) => spans.filter((s) => s.status === "error");
 ```
 

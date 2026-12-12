@@ -5,24 +5,28 @@ sidebarTitle: "From Langfuse"
 ---
 
 <Note>
-Not in 0.1.0, it comes with the next release. `magpie-server` 0.1.0 answers the Langfuse SDK with `401` (with keys) or `404` (without keys), and stores nothing. With 0.1.0, send OpenTelemetry spans instead: [Send traces with OpenTelemetry](/guides/opentelemetry).
+From the next release. `magpie-server` 0.1.0 answers the Langfuse SDK with `401` (with keys) or `404` (without keys), and stores nothing. With 0.1.0, send OpenTelemetry spans instead: [Send traces with OpenTelemetry](/guides/opentelemetry).
 </Note>
 
 The Langfuse SDK sends OpenTelemetry spans, and `magpie-server` takes them as they are: its `Basic` header, its path `/api/public/otel/v1/traces` and its `langfuse.*` names. Change three variables:
 
 ```sh
-export LANGFUSE_BASE_URL=http://127.0.0.1:4318   # the HTTP port of magpie-server
-export LANGFUSE_PUBLIC_KEY=magpie                # any text: Magpie does not use it
-export LANGFUSE_SECRET_KEY=mgp_...               # a Magpie key with the write right
+export LANGFUSE_BASE_URL=http://127.0.0.1:4318
+export LANGFUSE_PUBLIC_KEY=magpie
+export LANGFUSE_SECRET_KEY=mgp_...
 ```
 
-Your code stays the same: `get_client()`, `@observe`, `start_as_current_observation`, `propagate_attributes`, and the OpenAI wrapper `from langfuse.openai import OpenAI`. With no keys on the server (`magpie-server --dir ./traces`), the secret key can be any text.
+The public key can be any text: Magpie does not use it. The secret key is a Magpie key with the `write` right. With no keys on the server, it can be any text too.
 
-Find a run by a word of its prompt:
+Your code stays the same: `get_client()`, `@observe`, `start_as_current_observation`, `propagate_attributes`, and the OpenAI wrapper `from langfuse.openai import OpenAI`.
+
+Run your app once. Then open [http://127.0.0.1:4318](http://127.0.0.1:4318) and search for a word of its prompt, or ask with curl:
 
 ```sh
-curl -s localhost:4318/v1/search -H "authorization: Bearer $READ_KEY" -d '{"filter": {"text": {"words": "parcel"}}}'
+curl localhost:4318/v1/search -d '{"filter": {"text": {"words": "parcel"}}}'
 ```
+
+With keys on the server, add `-H "authorization: Bearer mgp_..."` with a key that has the `read` right.
 
 ## How the key works
 

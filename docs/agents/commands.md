@@ -36,6 +36,7 @@ node bench/node/run.mjs dev                         # the 8 checks through the N
 (cd bindings/python && uv venv --clear .venv && uv pip install --python .venv/bin/python "maturin>=1.9.4,<2" && .venv/bin/maturin develop --release --uv && .venv/bin/python -m unittest discover -s tests)   # Python package (checked 2026-11-29)
 bindings/python/.venv/bin/python bench/python/run.py dev   # the 8 checks through the Python package; exits 1 on a wrong answer
 (cd bindings/python && .venv/bin/maturin build --release -o dist && .venv/bin/maturin sdist -o dist)   # wheel magpiedb-*.whl and source package (checked 2026-11-29)
+jq -c '.spans[], .scores[]' testdata/query-examples.json > testdata/sample.jsonl   # after a change of the spans or scores of query-examples.json: the sample that the docs load (docs-site/queries/overview.mdx)
 ```
 
 ## The web viewer (web/viewer, D-ui-1)

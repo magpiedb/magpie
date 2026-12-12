@@ -3,28 +3,40 @@ title: "Find text"
 description: "Search the input and output of spans with words, phrase, contains and prefix, and search the error messages of failed spans."
 ---
 
-`text` looks in the `input` and the `output` of a span. The examples use the [sample data](/queries/overview#the-sample-data). Every field: [Filters, `text`](/reference/api/filters#text).
+`text` looks in the `input` and the `output` of a span. The answers come from the [sample data](/queries/overview#the-sample-data): on your own traces, put in your own words. Every field: [Filters, `text`](/reference/api/filters#text).
 
 ## Find spans that have every word
 
 `words` finds every word, in any order. The newest spans come first.
 
 ```sh
-curl -s localhost:4318/v1/search -d '{"filter": {"text": {"words": "refund"}}, "limit": 3}'
+curl localhost:4318/v1/search -d '{
+  "filter": {"text": {"words": "refund"}},
+  "limit": 3
+}'
 ```
 
 ```json
-{"spans":[{"traceId":"t3","spanId":"tl3","startedAt":3100},{"traceId":"t3","spanId":"r3","startedAt":3000},{"traceId":"t2","spanId":"m2","startedAt":2100}],"nextCursor":"eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"}
+{
+  "spans": [
+    {"traceId": "t3", "spanId": "tl3", "startedAt": 3100},
+    {"traceId": "t3", "spanId": "r3", "startedAt": 3000},
+    {"traceId": "t2", "spanId": "m2", "startedAt": 2100}
+  ],
+  "nextCursor": "eyJsaXN0Ijoic3BhbnMi..."
+}
 ```
+
+A row has the ids and the time, not the text. Add `"previewChars": 80` next to `limit` to get the first 80 characters of the input and the output too. `nextCursor` (cut here) gives [the next page](/queries/traces#read-the-next-page).
 
 Each word can be in another place: `m2` has "policy refund", and it counts.
 
 ```sh
-curl -s localhost:4318/v1/count -d '{"filter": {"text": {"words": "refund policy"}}}'
+curl localhost:4318/v1/count -d '{"filter": {"text": {"words": "refund policy"}}}'
 ```
 
 ```json
-{"count":3}
+{"count": 3}
 ```
 
 ## Find an exact phrase
@@ -32,11 +44,17 @@ curl -s localhost:4318/v1/count -d '{"filter": {"text": {"words": "refund policy
 `phrase` finds the words next to each other, in this order. `m2` has "policy refund", so it is not found.
 
 ```sh
-curl -s localhost:4318/v1/search -d '{"filter": {"text": {"phrase": "refund policy"}}, "limit": 10}'
+curl localhost:4318/v1/search -d '{"filter": {"text": {"phrase": "refund policy"}}}'
 ```
 
 ```json
-{"spans":[{"traceId":"t1","spanId":"m1","startedAt":1100},{"traceId":"t1","spanId":"r1","startedAt":1000}],"nextCursor":null}
+{
+  "spans": [
+    {"traceId": "t1", "spanId": "m1", "startedAt": 1100},
+    {"traceId": "t1", "spanId": "r1", "startedAt": 1000}
+  ],
+  "nextCursor": null
+}
 ```
 
 ## Find a piece inside a word
@@ -44,21 +62,21 @@ curl -s localhost:4318/v1/search -d '{"filter": {"text": {"phrase": "refund poli
 `contains` works like SQL `LIKE '%efun%'`. Upper and lower case are the same.
 
 ```sh
-curl -s localhost:4318/v1/count -d '{"filter": {"text": {"contains": "efun"}}}'
+curl localhost:4318/v1/count -d '{"filter": {"text": {"contains": "efun"}}}'
 ```
 
 ```json
-{"count":5}
+{"count": 5}
 ```
 
 With a space, the first piece is the end of a word and the last piece is the start of a word. `fund pol` is in "refund policy" (`r1`, `m1`), not in "policy refund" (`m2`):
 
 ```sh
-curl -s localhost:4318/v1/count -d '{"filter": {"text": {"contains": "fund pol"}}}'
+curl localhost:4318/v1/count -d '{"filter": {"text": {"contains": "fund pol"}}}'
 ```
 
 ```json
-{"count":2}
+{"count": 2}
 ```
 
 ## Find words by their start
@@ -66,11 +84,11 @@ curl -s localhost:4318/v1/count -d '{"filter": {"text": {"contains": "fund pol"}
 `prefix` finds whole words, and the last word may go on. `look` finds "lookup":
 
 ```sh
-curl -s localhost:4318/v1/count -d '{"filter": {"text": {"prefix": "look"}}}'
+curl localhost:4318/v1/count -d '{"filter": {"text": {"prefix": "look"}}}'
 ```
 
 ```json
-{"count":2}
+{"count": 2}
 ```
 
 ## Search error messages
@@ -78,11 +96,11 @@ curl -s localhost:4318/v1/count -d '{"filter": {"text": {"prefix": "look"}}}'
 `text` does not look in the error message of a span. Use `errorText`, with the same four kinds. `tl1` failed with "timeout":
 
 ```sh
-curl -s localhost:4318/v1/count -d '{"filter": {"errorText": {"words": "timeout"}}}'
+curl localhost:4318/v1/count -d '{"filter": {"errorText": {"words": "timeout"}}}'
 ```
 
 ```json
-{"count":1}
+{"count": 1}
 ```
 
 ## What counts as a word?

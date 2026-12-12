@@ -14,7 +14,23 @@ A filter is JSON. Every field that you set must hold. A filter with no field mat
 <RequestExample>
 
 ```sh Request
-curl -s localhost:4318/v1/count -d '{"filter": {"and": [{"or": [{"kind": "tool_call"}, {"kind": "model_generation"}]}, {"not": {"or": [{"hasError": true}, {"model": "gpt-y"}]}}]}}'
+curl localhost:4318/v1/count -d '{
+  "filter": {
+    "and": [
+      {
+        "or": [
+          {"kind": "tool_call"},
+          {"kind": "model_generation"}
+        ]
+      },
+      {
+        "not": {
+          "or": [{"hasError": true}, {"model": "gpt-y"}]
+        }
+      }
+    ]
+  }
+}'
 ```
 
 </RequestExample>
@@ -22,7 +38,7 @@ curl -s localhost:4318/v1/count -d '{"filter": {"and": [{"or": [{"kind": "tool_c
 <ResponseExample>
 
 ```json 200
-{"count":2}
+{"count": 2}
 ```
 
 </ResponseExample>

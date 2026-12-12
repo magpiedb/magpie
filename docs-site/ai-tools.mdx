@@ -10,9 +10,17 @@ Your AI coding tool can read your traces and these docs. To let an agent set up 
 
 Your coding agent (Claude Code, Codex, Cursor) can read your traces through the MCP server of `magpie-server`. The traces stay on your machine, and no AI service of ours reads them.
 
-Not in 0.1.0, it comes with the next release: the command `magpie-server mcp configure`, the tools `query` and `diff_traces`, and the prompts below. With 0.1.0, connect your agent by hand and use the six tools of [MCP for agents](/guides/mcp).
+Claude Code, with a server on the same machine and no API keys:
 
-One command connects the agents it finds:
+```sh
+claude mcp add --transport http magpie http://127.0.0.1:4318/mcp
+```
+
+Codex, Cursor, VS Code, and a server with API keys: [MCP for agents](/guides/mcp).
+
+### One command for every agent
+
+From the next release: the command `magpie-server mcp configure`, the tools `query` and `diff_traces`, and the prompts below. The command connects the agents it finds:
 
 ```sh
 magpie-server mcp configure
@@ -101,7 +109,7 @@ If an answer of a tool and a page of these docs do not agree, the page is right.
 
 <Columns cols={2}>
   <Card title="Let an agent set up Magpie" icon="terminal" href="/agent-setup">
-    One prompt for your coding agent: it builds the server, adds the OpenTelemetry setup and checks a trace.
+    One prompt for your coding agent: it downloads the server, adds the OpenTelemetry setup and checks a trace.
   </Card>
   <Card title="Quick start" icon="rocket" href="/quickstart">
     Do it yourself in 5 minutes.

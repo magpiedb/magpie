@@ -5,21 +5,34 @@ description: "Read a whole trace, page through a very large one, and export span
 
 <CodeGroup>
 ```js Node.js
-const spans = await store.getTrace('t1')                             // every span, with its text
-const page = await store.traceSpans({ traceId: 't1', limit: 1000 })  // { count, spans, nextCursor }, no text
-const step = await store.getSpan({ traceId: 't1', spanId: 's2' })    // one span with its text, or null
+// every span, with its text
+const spans = await store.getTrace('t1')
+// { count, spans, nextCursor }: the spans without their text
+const page = await store.traceSpans({ traceId: 't1', limit: 1000 })
+// one span with its text, or null
+const step = await store.getSpan({ traceId: 't1', spanId: 's2' })
 ```
 ```python Python
-spans = store.get_trace("t1")                              # every span, with its text
-page = store.trace_spans({"traceId": "t1", "limit": 1000})  # {count, spans, nextCursor}, no text
-step = store.get_span({"traceId": "t1", "spanId": "s2"})    # one span with its text, or None
+# every span, with its text
+spans = store.get_trace("t1")
+# {count, spans, nextCursor}: the spans without their text
+page = store.trace_spans({"traceId": "t1", "limit": 1000})
+# one span with its text, or None
+step = store.get_span({"traceId": "t1", "spanId": "s2"})
 ```
 ```rust Rust
 use magpiedb::TraceSpansQuery;
 
-let spans = store.get_trace("t1")?; // every span, with its text
-let page = store.trace_spans(&TraceSpansQuery { trace_id: "t1".into(), limit: 1000, ..Default::default() })?; // no text
-let step = store.get_span("t1", "s2")?; // one span with its text, or None
+// every span, with its text
+let spans = store.get_trace("t1")?;
+// the spans without their text
+let page = store.trace_spans(&TraceSpansQuery {
+    trace_id: "t1".into(),
+    limit: 1000,
+    ..Default::default()
+})?;
+// one span with its text, or None
+let step = store.get_span("t1", "s2")?;
 ```
 </CodeGroup>
 
@@ -41,7 +54,8 @@ import fs from 'node:fs'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
-await pipeline(Readable.from(store.export({ filter: { from: 1764547200000 } })), fs.createWriteStream('spans.ndjson'))
+const lines = store.export({ filter: { from: 1764547200000 } })
+await pipeline(Readable.from(lines), fs.createWriteStream('spans.ndjson'))
 ```
 ```python Python
 with open("spans.ndjson", "w") as f:
@@ -52,8 +66,9 @@ with open("spans.ndjson", "w") as f:
 use std::io::Write;
 use magpiedb::{ExportQuery, Filter};
 
+let filter = Filter { from: Some(1_764_547_200_000), ..Default::default() };
 let mut file = std::fs::File::create("spans.ndjson")?;
-for chunk in store.export(&ExportQuery { filter: Filter { from: Some(1_764_547_200_000), ..Default::default() } })? {
+for chunk in store.export(&ExportQuery { filter })? {
     file.write_all(chunk?.as_bytes())?;
 }
 ```
@@ -101,7 +116,7 @@ target.commit()?;
 
 `exportScores({ from, to })` (Python and Rust: `export_scores`) works the same way for scores. `from` and `to` are a time range on the score's time `at`. The lines come in no promised order, in the shape that `writeScores` takes.
 
-Backups and imports with the server: [backup and import](/operations/backup-import). Not in 0.1.0, it comes with the next release: in Rust, `store.backup(to)` copies a running store into a new folder ([Rust](/libraries/rust#delete-and-maintain)).
+Backups and imports with the server: [backup and import](/operations/backup-import). From the next release, in Rust, `store.backup(to)` copies a running store into a new folder ([Rust](/libraries/rust#delete-and-maintain)).
 
 <Columns cols={2}>
   <Card title="Delete and maintain" icon="trash" href="/libraries/delete-maintenance">

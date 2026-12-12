@@ -9,13 +9,16 @@ Helicone sees your model calls because your app sends them through its proxy (a 
 1. Call the model provider directly again: take out Helicone's `base_url` and headers.
 2. Add an OpenTelemetry instrumentation of the model client, and send its spans to Magpie.
 
-For the OpenAI Python client, the instrumentation of the OpenTelemetry project, with the prompt and the answer on the span:
+For the OpenAI Python client, use the instrumentation of the OpenTelemetry project:
 
-```python
-# pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http opentelemetry-instrumentation-openai-v2 opentelemetry-util-genai==1.1b0
-# OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
-# OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental
-# OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_only
+```sh
+pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http \
+  opentelemetry-instrumentation-openai-v2 opentelemetry-util-genai==1.1b0
+```
+
+Add this at the start of your app:
+
+```python app.py
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.openai_v2 import OpenAIInstrumentor
@@ -27,6 +30,16 @@ provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
 trace.set_tracer_provider(provider)
 OpenAIInstrumentor().instrument()
 ```
+
+Run the app with these two variables. They put the prompt and the answer on the span:
+
+```sh
+export OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental
+export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=span_only
+python app.py
+```
+
+Before a short script ends, call `provider.shutdown()`: it sends the last spans. For a server on another machine, set `OTEL_EXPORTER_OTLP_ENDPOINT` to its address.
 
 This setup was tested with `opentelemetry-instrumentation-openai-v2` 2.4b0, `opentelemetry-util-genai` 1.1b0 (2.4b0 does not start with 1.2b0 or newer) and a fake OpenAI endpoint ([GenAI text in log events](/guides/genai-events)). Other frameworks: [Send traces with OpenTelemetry](/guides/opentelemetry#set-up-your-framework).
 

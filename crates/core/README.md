@@ -21,19 +21,35 @@ fn main() -> Result<(), magpiedb::Error> {
     let mut span = Span::new("trace-1", "span-1", "tool_call", 1_700_000_000_000);
     span.input = "look up the refund policy".into();
     span.error = Some("timeout".into());
-    store.upsert(vec![span])?;          // write again when the span ends: it replaces this version
-    store.commit()?;                     // or wait: the store commits on a timer
+    store.upsert(vec![span])?; // write it again when the span ends: it replaces this version
+    store.commit()?;           // or wait: the store commits on a timer
 
-    let hits = store.count(&Filter { text: Some(Text::phrase("refund policy")), ..Default::default() })?;
-    let failed = store.find_traces(&TraceQuery {
-        any_span: vec![Filter { kind: Some("tool_call".into()), has_error: Some(true), ..Default::default() }],
+    let phrase = Filter { text: Some(Text::phrase("refund policy")), ..Default::default() };
+    println!("{} span with the phrase", store.count(&phrase)?);
+
+    let failed_tool = Filter {
+        kind: Some("tool_call".into()),
+        has_error: Some(true),
+        ..Default::default()
+    };
+    let found = store.find_traces(&TraceQuery {
+        any_span: vec![failed_tool],
         limit: 50,
         ..Default::default()
     })?;
-    println!("{hits} spans with the phrase, {} traces with a failed tool call", failed.count);
-    Ok(())
+    for trace in &found.traces {
+        println!("failed tool call in {}", trace.trace_id);
+    }
+    store.close()
 }
 ```
+
+```text
+1 span with the phrase
+failed tool call in trace-1
+```
+
+Use `cargo run --release`: the default debug build is not optimized. The first build compiles the engine, which takes some minutes.
 
 ## Status
 

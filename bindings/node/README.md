@@ -6,24 +6,39 @@ The Node.js package of Magpie (the Rust crate `magpiedb`): a trace store for AI 
 npm install magpiedb
 ```
 
-npm also installs the one `magpiedb-<platform>` package that holds the prebuilt binary for your machine: macOS arm64 and x64, Linux x64 and arm64 with glibc 2.17 or newer. Other systems (Windows, Linux with musl such as Alpine) have no prebuilt binary yet: build from the repository ("Build and test", below). There, `npm install magpiedb` passes, but the import fails with `Cannot find native binding`: retrying `npm i`, as that message says, does not help.
+npm also installs the one `magpiedb-<platform>` package that holds the prebuilt binary for your machine: macOS arm64 and x64, Linux x64 and arm64 with glibc 2.17 or newer. Other systems (Windows, Linux with musl such as Alpine) have no prebuilt binary yet: build it from source ("Build and test", below). There, `npm install magpiedb` passes, but the import fails with `Cannot find native binding`: retrying `npm i`, as that message says, does not help.
 
 ## Example
 
 Save it as `example.mjs` and run `node example.mjs`: the `import` and the top-level `await` need an ES module. As `example.js` in a project of `npm init -y` (CommonJS), Node stops with `Cannot use import statement outside a module`.
 
 ```js
+// app.mjs
 import { Store } from 'magpiedb'
 
-const store = await Store.open('./traces')
-await store.upsert([ // upsert: a second run replaces the spans, it does not add copies
-  { traceId: 't1', spanId: 's1', kind: 'agent_run', startedAt: Date.now(), input: 'please refund my order' },
-  { traceId: 't1', spanId: 's2', parentSpanId: 's1', kind: 'tool_call', startedAt: Date.now(), error: 'timeout' },
+const now = Date.now()
+const store = await Store.open('traces')
+
+// upsert: a second run replaces the spans, it does not add copies
+await store.upsert([
+  { traceId: 'run-1', spanId: 'agent', kind: 'agent_run', startedAt: now, input: 'Please refund my order' },
+  { traceId: 'run-1', spanId: 'tool', parentSpanId: 'agent', kind: 'tool_call', startedAt: now, error: 'timeout' },
 ])
-await store.commit()
-console.log(await store.search({ filter: { text: { words: 'refund' } }, limit: 10 }))
-console.log(await store.findTraces({ anySpan: [{ kind: 'tool_call', hasError: true }], limit: 10 }))
+await store.commit() // now it can be found
+
+const found = await store.findTraces({ anySpan: [{ text: { words: 'refund' } }] })
+for (const run of found.traces) {
+  console.log(run.traceId, run.spanCount, 'steps,', run.errorCount, 'failed')
+}
 await store.close()
+```
+
+```sh
+node app.mjs
+```
+
+```text
+run-1 2 steps, 1 failed
 ```
 
 ## API
@@ -52,7 +67,7 @@ Every call returns a Promise. The work runs on a worker thread, not on the JavaS
 | `aggregateScores({ score, traces, groupBy, thenBy, percentiles, sort, limit })` | `[{ key, key2, count, avg, percentiles, labels }]`: sums of the scores with one name |
 | `traceSpans({ traceId, limit, cursor })` | `{ count, spans: [lightSpan], nextCursor }`: the spans of a trace without their text, oldest first |
 | `getSpan({ traceId, spanId })` | one span with every field, or `null` |
-| `diffTraces({ a, b, maxSteps, previewChars, thresholds })` | `{ firstDifference, counts, a, b, alignment, thresholds }`: two runs (trace ids) lined up step by step, what differs at each pair, and the first step where they differ. Not in 0.1.0, it comes with the next release. The rules: `POST /v1/traces/diff` in the `magpie-server` README. A trace with no span is an error (`diff: trace b not found ...`). |
+| `diffTraces({ a, b, maxSteps, previewChars, thresholds })` | `{ firstDifference, counts, a, b, alignment, thresholds }`: two runs (trace ids) lined up step by step, what differs at each pair, and the first step where they differ. From the next release. The rules: `POST /v1/traces/diff` in the `magpie-server` README. A trace with no span is an error (`diff: trace b not found ...`). |
 | `export({ filter })` | an async iterator of strings: JSON Lines, one span per line, oldest first |
 | `exportScores({ from, to })` | an async iterator of strings: JSON Lines, one score per line |
 | `findTraces({ filter, root, anySpan, anyScore, sort, limit, cursor, previewChars })` | `{ count, traces: [summary], nextCursor }` |
@@ -104,7 +119,7 @@ Names are the camelCase names of the `magpiedb` fields (`traceId`, `startedAt`, 
 - options: `durability` (`'none'`, `'os'`, `'disk'`), `commitInterval` (ms, `null` = no timer), `compression` (`'lz4'` or `{ zstd: 9 }`, the default), `docstoreBlockBytes` (the block of stored spans that is compressed as one; default 1048576; trace summaries with their previews are not in these blocks), `readOnly`, `retentionMs`, `prices`, `mask`, `pieces` (keep a repeated piece of a long text once, as a pointer; a store opens with either value; default `false`), and the other `magpiedb` options
 - retention: `dropBefore(cutoffMs)` removes every span with `startedAt` before the cutoff. The cutoff is rounded DOWN to a whole hour (the answer's `cutoff` is the time used), so the sums per hour stay exact. A trace with no span left goes with its summary and its scores (`tracesDropped`). A trace with spans on both sides keeps the later ones, and its summary is made again from them, so its start, its root and its sums can change (`tracesCut`). Session rows and sums are exact after it. The call commits what was written before it, then the drop, and resolves when the drop is durable. Old data goes as whole files (`segmentsRemoved`); the one file that crosses the cutoff keeps its old spans on disk, not in any answer, until all of it is old (if that is more than 7 days away, the file is written again without them when a third of it is old). With the option `retentionMs` the store calls `dropBefore(Date.now() - retentionMs)` itself, when it opens and then every 10 minutes: a span is gone at most 1 hour and 10 minutes after it got too old, plus the time of the drop, while the store is open. A store that is not open drops nothing
 - deletes for privacy: `deleteTraces(what)` removes whole traces: every span, the summary and the scores. `{ userId }` is every trace that has a span of that user (a trace with spans of two users goes whole); `{ sessionId }` is every trace that has a span of that session; `{ traceIds: [...] }` is those traces (their scores also when a trace has no span); `{ filter }` is every trace that `findTraces` gives for that filter (a filter with no condition is an error). A filter whose text is over the word limit of `contains` and `prefix` (above) is an error too: nothing is deleted, the store goes on, and no later open runs that delete. A full disk: the store keeps free space on its volume (5% of it, at least 16 MiB and at most 1 GiB), and `write`, `upsert` and `writeScores` fail with an error whose text starts with `io: DISK_FULL:` before the disk is full; queries, deletes, drops and the purge still work then, and writes pass again when there is room. The call commits what was written before it, then the delete, and resolves when the delete is durable: from then on no list, count, sum, session, `getTrace`, `getScores` or text search gives the data. A crash leaves the store before the delete or after it, never between. A span that is written after the call stays, also of the same user: to keep a user out, refuse their spans before they reach the store. The bytes: a deleted span is hidden at once, but its text stays in its file until that file is written again (`segmentsWithDeleted` in the answer counts those files). `purgeDeleted()` writes those files again now and waits for it; with `segmentsWithDeleted: 0` in its answer, no file of the store holds data that was deleted before the call (the write log too: the call commits first). It costs the live spans of those files (`docsRewritten`): for a user with traces at all times, that is the whole store. So delete all users of one request first, then purge once. Copies outside the store folder (backups, S3) are not touched
-- the upgrade in place (not in 0.1.0, it comes with the next release): a store of an older file format is refused by `open`, with an error that says so and changes nothing. `upgrade.check(path)` says what it takes (it only reads), `upgrade.run(path)` upgrades and keeps the old files as the old copy, `upgrade.finalize(path)` removes the old copy, `upgrade.undo(path, { loseWrites })` goes back. The option `upgrade: 'auto'` of `open` upgrades at the open and keeps NO old copy. The next release has the same format as 0.1.0, so it has nothing to upgrade yet. More: [Durability and upgrades](https://docs.magpiedb.com/operations/durability-upgrades).
+- the upgrade in place (from the next release): a store of an older file format is refused by `open`, with an error that says so and changes nothing. `upgrade.check(path)` says what it takes (it only reads), `upgrade.run(path)` upgrades and keeps the old files as the old copy, `upgrade.finalize(path)` removes the old copy, `upgrade.undo(path, { loseWrites })` goes back. The option `upgrade: 'auto'` of `open` upgrades at the open and keeps NO old copy. The next release has the same format as 0.1.0, so it has nothing to upgrade yet. More: [Durability and upgrades](https://docs.magpiedb.com/operations/durability-upgrades).
 
 
 Rules:
@@ -117,16 +132,4 @@ Rules:
 
 ## Build and test
 
-Needs Rust (stable) and Node 24.
-
-```sh
-cd bindings/node
-npm ci
-npm run build    # release build: magpiedb.<platform>.node and binding.js
-npm test         # node --test: test/store.test.mjs and the shared examples (test/examples.test.mjs)
-node ../../bench/node/run.mjs dev   # the 8 benchmark checks; first run `node bench/gen.mjs dev` in the repo root
-```
-
-To use this build in your app, run `npm install <path of the repo>/bindings/node` in the folder of your app.
-
-`.github/workflows/node-release.yml` (manual run) builds the binary for macOS arm64 and x64, and Linux x64 and arm64 (glibc 2.17 or newer), then packs the five npm tarballs with `scripts/pack.mjs` (one per platform in `npm/`, and the main package) and installs them in a new folder as a user does (`scripts/smoke.mjs`). How to publish them: `docs/RELEASE.md` in the repository.
+To build the package from source (Windows, Alpine): [Install, "Build from source"](https://docs.magpiedb.com/install#build-from-source). To change Magpie itself: [CONTRIBUTING.md](https://github.com/magpiedb/magpie/blob/main/CONTRIBUTING.md).

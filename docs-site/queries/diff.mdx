@@ -3,31 +3,32 @@ title: "Run diff"
 description: "Compare two runs of an agent step by step: which steps changed, and the first step where the run that failed went another way."
 ---
 
-Not in 0.1.0, it comes with the next release. `POST /v1/traces/diff` lines up two runs (traces) step by step. Give the run that worked as `a` and the run that failed as `b`:
+From the next release. `POST /v1/traces/diff` lines up two runs (traces) step by step. Give the trace id of the run that worked as `a` and of the run that failed as `b`:
 
 ```sh
-curl -s localhost:4318/v1/traces/diff -d '{"a": "4bf92f3577b34da6a3ce929d0e0e4736", "b": "0af7651916cd43dd8448eb211c80319c"}' | jq '.firstDifference'
+curl localhost:4318/v1/traces/diff -d '{
+  "a": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "b": "0af7651916cd43dd8448eb211c80319c"
+}'
 ```
 
-```json
+The answer starts with the first difference (the rest is [below](#read-the-whole-answer)):
+
+```json wrap
 {
-  "row": 2,
-  "a": 2,
-  "b": 2,
-  "change": "changed",
-  "differs": [
-    "output",
-    "error",
-    "duration"
-  ],
-  "at": "end",
-  "summary": "A[2] and B[2], tool_call \"execute_tool lookup_order\": another output; failed only in B; time 200 ms in A, 7300 ms in B (36.5x)"
+  "firstDifference": {
+    "row": 2,
+    "a": 2,
+    "b": 2,
+    "change": "changed",
+    "differs": ["output", "error", "duration"],
+    "at": "end",
+    "summary": "A[2] and B[2], tool_call \"execute_tool lookup_order\": another output; failed only in B; time 200 ms in A, 7300 ms in B (36.5x)"
+  }
 }
 ```
 
 The two runs are made up: a support agent with a model call, the tool `lookup_order` and a last model call, sent over OTLP. `A[2]` is `a.steps[2]`. In both runs the agent called the tool `lookup_order`. In `b` the call failed after 7.3 s, so the agent then answered another way. The diff names the tool, not the agent's answer, because the tool came first.
-
-To make the two runs yourself, run `python3 scripts/diff-example.py path/to/magpie-server` in a copy of the repository. It starts a server on a new folder, sends the runs, prints this answer, and deletes the folder.
 
 ## Read the whole answer
 
@@ -42,124 +43,40 @@ To make the two runs yourself, run `python3 scripts/diff-example.py path/to/magp
 
 A step has `index`, `spanId`, `parentSpanId`, `depth`, `name`, `kind`, `tool`, `model`, `startedAt`, `offsetMs` (from the run's first start), `endedAt`, `durationMs`, `hasError`, `errorPreview`, the tokens and `cost`. Its texts come as previews: `inputPreview` has the first `previewChars` characters, `inputChars` the length of the whole input, and `inputCut` is `true` when the preview is shorter. The same holds for the output, and for the error with `errorPreview` and `errorCut`.
 
-The alignment of the example, with `jq -c '.alignment[]'`. The agent's run took 2.25 times as long, and its second model call answered another way:
-
-```json
-{"a":0,"b":0,"depth":0,"change":"changed","differs":["duration"],"durationRatio":2.25}
-{"a":1,"b":1,"depth":1,"change":"same"}
-{"a":2,"b":2,"depth":1,"change":"changed","differs":["output","error","duration"],"durationRatio":36.5}
-{"a":3,"b":3,"depth":1,"change":"changed","differs":["output"]}
-```
-
-<Accordion title="The whole answer of the example">
+The alignment of the example. The agent's run took 2.25 times as long, and its second model call answered another way:
 
 ```json
 {
-  "firstDifference": {
-    "row": 2,
-    "a": 2,
-    "b": 2,
-    "change": "changed",
-    "differs": [
-      "output",
-      "error",
-      "duration"
-    ],
-    "at": "end",
-    "summary": "A[2] and B[2], tool_call \"execute_tool lookup_order\": another output; failed only in B; time 200 ms in A, 7300 ms in B (36.5x)"
-  },
+  "alignment": [
+    {
+      "a": 0,
+      "b": 0,
+      "depth": 0,
+      "change": "changed",
+      "differs": ["duration"],
+      "durationRatio": 2.25
+    },
+    {"a": 1, "b": 1, "depth": 1, "change": "same"},
+    {
+      "a": 2,
+      "b": 2,
+      "depth": 1,
+      "change": "changed",
+      "differs": ["output", "error", "duration"],
+      "durationRatio": 36.5
+    },
+    {"a": 3, "b": 3, "depth": 1, "change": "changed", "differs": ["output"]}
+  ]
+}
+```
+
+<Accordion title="The other parts of this answer">
+Run `b`, cut to one of its 4 steps. Run `a` has the same shape. A step leaves out what it does not have: its model, its tokens, its cost, an error.
+
+```json
+{
   "sameInput": true,
-  "counts": {
-    "same": 1,
-    "changed": 3,
-    "onlyA": 0,
-    "onlyB": 0
-  },
-  "a": {
-    "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
-    "spanCount": 4,
-    "stepCount": 4,
-    "truncated": false,
-    "durationMs": 4000,
-    "errors": 0,
-    "inputTokens": 460,
-    "outputTokens": 50,
-    "cost": 0.00165,
-    "steps": [
-      {
-        "index": 0,
-        "spanId": "014bf92f3577b34d",
-        "depth": 0,
-        "name": "invoke_agent support",
-        "kind": "agent_run",
-        "startedAt": 1796895000000,
-        "offsetMs": 0,
-        "endedAt": 1796895004000,
-        "durationMs": 4000,
-        "inputPreview": "",
-        "inputChars": 0,
-        "outputPreview": "",
-        "outputChars": 0
-      },
-      {
-        "index": 1,
-        "spanId": "024bf92f3577b34d",
-        "parentSpanId": "014bf92f3577b34d",
-        "depth": 1,
-        "name": "chat gpt-4o",
-        "kind": "model_generation",
-        "model": "gpt-4o",
-        "startedAt": 1796895000100,
-        "offsetMs": 100,
-        "endedAt": 1796895000600,
-        "durationMs": 500,
-        "inputTokens": 200,
-        "outputTokens": 20,
-        "cost": 0.0007,
-        "inputPreview": "",
-        "inputChars": 0,
-        "outputPreview": "",
-        "outputChars": 0
-      },
-      {
-        "index": 2,
-        "spanId": "034bf92f3577b34d",
-        "parentSpanId": "014bf92f3577b34d",
-        "depth": 1,
-        "name": "execute_tool lookup_order",
-        "kind": "tool_call",
-        "tool": "lookup_order",
-        "startedAt": 1796895000700,
-        "offsetMs": 700,
-        "endedAt": 1796895000900,
-        "durationMs": 200,
-        "inputPreview": "order_id: A-17",
-        "inputChars": 14,
-        "outputPreview": "shipped on monday",
-        "outputChars": 17
-      },
-      {
-        "index": 3,
-        "spanId": "044bf92f3577b34d",
-        "parentSpanId": "014bf92f3577b34d",
-        "depth": 1,
-        "name": "chat gpt-4o",
-        "kind": "model_generation",
-        "model": "gpt-4o",
-        "startedAt": 1796895001000,
-        "offsetMs": 1000,
-        "endedAt": 1796895001500,
-        "durationMs": 500,
-        "inputTokens": 260,
-        "outputTokens": 30,
-        "cost": 0.00095,
-        "inputPreview": "",
-        "inputChars": 0,
-        "outputPreview": "your order shipped on monday",
-        "outputChars": 28
-      }
-    ]
-  },
+  "counts": {"same": 1, "changed": 3, "onlyA": 0, "onlyB": 0},
   "b": {
     "traceId": "0af7651916cd43dd8448eb211c80319c",
     "spanCount": 4,
@@ -171,41 +88,6 @@ The alignment of the example, with `jq -c '.alignment[]'`. The agent's run took 
     "outputTokens": 50,
     "cost": 0.00165,
     "steps": [
-      {
-        "index": 0,
-        "spanId": "010af7651916cd43",
-        "depth": 0,
-        "name": "invoke_agent support",
-        "kind": "agent_run",
-        "startedAt": 1796895000000,
-        "offsetMs": 0,
-        "endedAt": 1796895009000,
-        "durationMs": 9000,
-        "inputPreview": "",
-        "inputChars": 0,
-        "outputPreview": "",
-        "outputChars": 0
-      },
-      {
-        "index": 1,
-        "spanId": "020af7651916cd43",
-        "parentSpanId": "010af7651916cd43",
-        "depth": 1,
-        "name": "chat gpt-4o",
-        "kind": "model_generation",
-        "model": "gpt-4o",
-        "startedAt": 1796895000100,
-        "offsetMs": 100,
-        "endedAt": 1796895000600,
-        "durationMs": 500,
-        "inputTokens": 200,
-        "outputTokens": 20,
-        "cost": 0.0007,
-        "inputPreview": "",
-        "inputChars": 0,
-        "outputPreview": "",
-        "outputChars": 0
-      },
       {
         "index": 2,
         "spanId": "030af7651916cd43",
@@ -224,68 +106,9 @@ The alignment of the example, with `jq -c '.alignment[]'`. The agent's run took 
         "inputChars": 14,
         "outputPreview": "",
         "outputChars": 0
-      },
-      {
-        "index": 3,
-        "spanId": "040af7651916cd43",
-        "parentSpanId": "010af7651916cd43",
-        "depth": 1,
-        "name": "chat gpt-4o",
-        "kind": "model_generation",
-        "model": "gpt-4o",
-        "startedAt": 1796895008100,
-        "offsetMs": 8100,
-        "endedAt": 1796895008600,
-        "durationMs": 500,
-        "inputTokens": 260,
-        "outputTokens": 30,
-        "cost": 0.00095,
-        "inputPreview": "",
-        "inputChars": 0,
-        "outputPreview": "sorry, I could not look it up",
-        "outputChars": 29
       }
     ]
   },
-  "alignment": [
-    {
-      "a": 0,
-      "b": 0,
-      "depth": 0,
-      "change": "changed",
-      "differs": [
-        "duration"
-      ],
-      "durationRatio": 2.25
-    },
-    {
-      "a": 1,
-      "b": 1,
-      "depth": 1,
-      "change": "same"
-    },
-    {
-      "a": 2,
-      "b": 2,
-      "depth": 1,
-      "change": "changed",
-      "differs": [
-        "output",
-        "error",
-        "duration"
-      ],
-      "durationRatio": 36.5
-    },
-    {
-      "a": 3,
-      "b": 3,
-      "depth": 1,
-      "change": "changed",
-      "differs": [
-        "output"
-      ]
-    }
-  ],
   "thresholds": {
     "durationRatio": 2.0,
     "durationMs": 250,
@@ -297,6 +120,7 @@ The alignment of the example, with `jq -c '.alignment[]'`. The agent's run took 
 }
 ```
 
+To see the whole answer, run `python3 scripts/diff-example.py path/to/magpie-server` in a copy of the repository. It starts a server on a new folder, sends the two runs, prints the answer, and deletes the folder.
 </Accordion>
 
 ## How the steps are lined up
@@ -347,7 +171,13 @@ print(d["firstDifference"] and d["firstDifference"]["summary"])
 ```
 
 ```rust Rust
-let d = store.diff_traces(&DiffQuery { a: "run-that-worked".into(), b: "run-that-failed".into(), ..Default::default() })?;
+use magpiedb::DiffQuery;
+
+let d = store.diff_traces(&DiffQuery {
+    a: "run-that-worked".into(),
+    b: "run-that-failed".into(),
+    ..Default::default()
+})?;
 println!("{:?}", d.first_difference.map(|f| f.summary));
 ```
 

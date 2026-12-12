@@ -8,7 +8,10 @@ description: "POST /v1/scores/aggregate: the count, average, percentiles and lab
 <RequestExample>
 
 ```sh Request
-curl -s localhost:4318/v1/scores/aggregate -d '{"score": {"name": "tone"}, "groupBy": {"traceField": "model"}}'
+curl localhost:4318/v1/scores/aggregate -d '{
+  "score": {"name": "tone"},
+  "groupBy": {"traceField": "model"}
+}'
 ```
 
 </RequestExample>
@@ -16,7 +19,22 @@ curl -s localhost:4318/v1/scores/aggregate -d '{"score": {"name": "tone"}, "grou
 <ResponseExample>
 
 ```json 200
-{"rows":[{"avg":null,"count":2,"key":null,"labels":{"polite":1,"rude":1}},{"avg":null,"count":1,"key":"gpt-y","labels":{"polite":1}}]}
+{
+  "rows": [
+    {
+      "key": null,
+      "count": 2,
+      "avg": null,
+      "labels": {"polite": 1, "rude": 1}
+    },
+    {
+      "key": "gpt-y",
+      "count": 1,
+      "avg": null,
+      "labels": {"polite": 1}
+    }
+  ]
+}
 ```
 
 </ResponseExample>

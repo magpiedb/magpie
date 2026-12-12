@@ -8,7 +8,10 @@ description: "POST /v1/search: the spans that match a filter, newest first, in p
 <RequestExample>
 
 ```sh Request
-curl -s localhost:4318/v1/search -d '{"filter": {"text": {"words": "refund"}}, "limit": 3}'
+curl localhost:4318/v1/search -d '{
+  "filter": {"text": {"words": "refund"}},
+  "limit": 3
+}'
 ```
 
 </RequestExample>
@@ -16,7 +19,14 @@ curl -s localhost:4318/v1/search -d '{"filter": {"text": {"words": "refund"}}, "
 <ResponseExample>
 
 ```json 200
-{"spans":[{"traceId":"t3","spanId":"tl3","startedAt":3100},{"traceId":"t3","spanId":"r3","startedAt":3000},{"traceId":"t2","spanId":"m2","startedAt":2100}],"nextCursor":"eyJsaXN0Ijoic3BhbnMiLCJzb3J0IjoibmV3ZXN0IiwidGltZSI6MjEwMCwiaWQiOiJtMiIsImlkMiI6InQyIiwibiI6MX0"}
+{
+  "spans": [
+    {"traceId": "t3", "spanId": "tl3", "startedAt": 3100},
+    {"traceId": "t3", "spanId": "r3", "startedAt": 3000},
+    {"traceId": "t2", "spanId": "m2", "startedAt": 2100}
+  ],
+  "nextCursor": "eyJsaXN0Ijoic3BhbnMi..."
+}
 ```
 
 </ResponseExample>
