@@ -24,6 +24,8 @@ compile_error!("the feature `pieces-default` of magpiedb is for the tests of the
 compile_error!("the feature `test-record-blocks` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
 #[cfg(all(feature = "test-gen-layout", not(magpiedb_repo)))]
 compile_error!("the feature `test-gen-layout` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
+#[cfg(all(feature = "test-next-format", not(magpiedb_repo)))]
+compile_error!("the feature `test-next-format` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
 #[cfg(all(feature = "test-pieces-by-hand", not(magpiedb_repo)))]
 compile_error!("the feature `test-pieces-by-hand` of magpiedb is for the tests of the magpie repository only: the published crate refuses it");
 
@@ -94,7 +96,7 @@ pub use sink::{LogRecord, LogRecords, LogSink, SinkHolds, MAX_SINK_READY_WAIT};
 pub use session::{SessionFilter, SessionList, SessionQuery, SessionRef, SessionTraces, SESSION_PREVIEW_CHARS};
 pub use span::{Span, Status};
 pub use trace::KEPT_PREVIEW_CHARS;
-pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Health, Options, PurgeReport, SegmentInfo, Store};
+pub use store::{CommitPoint, Compression, DeleteReport, DeleteTraces, Durability, DropReport, Health, Options, PurgeReport, SegmentInfo, Store, Upgrade};
 #[doc(hidden)]
 pub use store::testing;
 /// Gate 6 step 3: the marks of a load for a test's allocator (`load.rs` `probe`). Not an API.
@@ -322,6 +324,11 @@ pub enum Error {
     InvalidMask(String),
     #[error("store is read-only")]
     ReadOnly,
+    /// The store has an older format that this build upgrades in place (`magpiedb::upgrade`). The open changed
+    /// nothing. `what`: the file that holds the number. `kind`: what the upgrade does ("rebuild": every span and
+    /// score is read and written again).
+    #[error("{what}: this store has format version {from}, and this build of magpiedb works with format version {to}. It needs an upgrade in place (a {kind}) before this build opens it: `magpie-server upgrade --check --dir <store folder>` says what it takes, `magpie-server upgrade --dir <store folder>` does it (the library: `magpiedb::upgrade`). The build that wrote the store still opens it. Nothing was changed.")]
+    NeedsUpgrade { what: String, from: u32, to: u32, kind: &'static str },
 }
 
 impl Error {

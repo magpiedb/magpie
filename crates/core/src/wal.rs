@@ -628,6 +628,10 @@ pub(crate) struct Tail {
     pub records: u64,
     /// Of those: deletes by filter.
     pub deletes_by_filter: u64,
+    /// The number of the last record (the commit's, with no record after it), and of the oldest record that the
+    /// files can give a log sink: what `sink_from` asks.
+    pub last_seq: u64,
+    pub oldest: Option<u64>,
 }
 
 pub(crate) fn tail(store_dir: &Path, committed_seq: u64, strict: bool) -> Result<Tail> {
@@ -644,9 +648,89 @@ pub(crate) fn tail(store_dir: &Path, committed_seq: u64, strict: bool) -> Result
     for f in &files {
         bytes += fs::metadata(f)?.len();
     }
-    let (replay, _, _) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, false, strict))??;
+    let (replay, last_seq, oldest) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, false, strict))??;
     let deletes_by_filter = replay.iter().filter(|r| matches!(r.op, Op::Delete(DeleteTraces::Filter(_)))).count() as u64;
-    Ok(Tail { files, bytes, records: replay.len() as u64, deletes_by_filter })
+    Ok(Tail { files, bytes, records: replay.len() as u64, deletes_by_filter, last_seq, oldest })
+}
+
+/// The tail of a store, WRITTEN AGAIN for an upgrade whose step changes what a query means (docs/DESIGN-UPGRADE.md
+/// B7): the records that the commit `committed_seq` does not hold are read as an open reads them, and written
+/// record by record, with their numbers, into one new log file in `to/wal/`. Spans, scores, a drop and a delete of
+/// one trace are written as they are. A delete that runs a query (by a filter, a user id, a session id, trace ids)
+/// is NOT carried: a record that does nothing takes its number (a delete of an empty list of trace ids), so the
+/// numbers have no gap, and the text of the delete is not in the new log. Returns how many deletes were not
+/// carried, and the file that it wrote (flushed; None: no record).
+pub(crate) fn rewrite_tail(store_dir: &Path, committed_seq: u64, strict: bool, to: &Path) -> Result<(u64, Option<PathBuf>)> {
+    let dir = store_dir.join("wal");
+    let mut files: Vec<PathBuf> = match fs::read_dir(&dir) {
+        Ok(list) => list.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "log")).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e.into()),
+    };
+    files.sort();
+    let (replay, _, _) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, false, strict))??;
+    let out_dir = to.join("wal");
+    fs::create_dir_all(&out_dir)?;
+    let nothing = DeleteTraces::TraceIds(Vec::new());
+    let (mut not_run, mut out) = (0, None);
+    for r in &replay {
+        let op = match &r.op {
+            Op::Spans { replace, spans } => OpRef::Spans { replace: *replace, spans },
+            Op::Scores(scores) => OpRef::Scores(scores),
+            Op::DeleteTrace(id) => OpRef::DeleteTrace(id),
+            Op::DropBefore(t) => OpRef::DropBefore(*t),
+            Op::Delete(_) => {
+                not_run += 1;
+                OpRef::Delete(&nothing)
+            }
+        };
+        let mut record = Wal::encode(&op, false)?;
+        record.bytes.header()[8..16].copy_from_slice(&r.seq.to_le_bytes());
+        let (file, _): &mut (File, PathBuf) = match &mut out {
+            Some(out) => out,
+            None => {
+                let path = file_for(&out_dir, r.seq);
+                out.insert((fs::OpenOptions::new().write(true).create_new(true).open(&path)?, path))
+            }
+        };
+        record.bytes.blocks().try_for_each(|block| file.write_all(block))?;
+    }
+    Ok(match out {
+        Some((file, path)) => {
+            file.sync_all()?;
+            (not_run, Some(path))
+        }
+        None => (not_run, None),
+    })
+}
+
+/// What a log sink holds (`LogSink::start`), checked against the records of the log files: the number of the first
+/// record that the sink lacks (`u64::MAX`: no sink). A copy ahead of the log (it holds a record that the files do
+/// not), or one that ends before the oldest record of the files (a gap), is refused. It reads nothing and changes
+/// nothing: `Wal::open` asks it before it changes a file, and an upgrade in its step `inspect`, before it writes a
+/// byte (docs/DESIGN-UPGRADE.md, gate C).
+pub(crate) fn sink_from(store_dir: &Path, sink: Option<crate::SinkHolds>, last_seq: u64, oldest: Option<u64>, committed_seq: u64) -> Result<u64> {
+    Ok(match sink {
+        None => u64::MAX,
+        Some(crate::SinkHolds::Nothing) => oldest.unwrap_or(last_seq + 1),
+        Some(crate::SinkHolds::UpTo(kept)) if kept > last_seq => {
+            return Err(refuse(format!(
+                "{}: the log sink (Options::log_sink) holds the records up to {kept}, and the write log of this store ends at record {last_seq}: the copy is ahead of this store (its disk lost the end of its log, which the copy has). The open is refused before it changes anything, so that no new record is written next to or over the records of the copy. Restore the store from the copy first: put the files of the copy in place of the files of wal/ and open with Options::strict_log (docs/guide/log-sink.md)",
+                store_dir.display()
+            )));
+        }
+        Some(crate::SinkHolds::UpTo(kept)) => {
+            if kept < last_seq && oldest.is_none_or(|o| o > kept + 1) {
+                let has = oldest.map_or("no record that goes on to its end".to_string(), |o| format!("its records from {o} on"));
+                return Err(refuse(format!(
+                    "{}: the log sink (Options::log_sink) holds the records up to {kept}, and the write log of this store no longer has record {} (it has {has}; the last commit holds the records up to {committed_seq}): the copy cannot go on with no gap. Was the store opened without this sink? Make a new backup of the store and start a new copy (a sink that holds nothing) (docs/guide/log-sink.md)",
+                    store_dir.display(),
+                    kept + 1
+                )));
+            }
+            kept + 1
+        }
+    })
 }
 
 impl Wal {
@@ -670,27 +754,7 @@ impl Wal {
         files.sort();
         // The records are read on a thread with a stack of a known size (`REPLAY_STACK`).
         let (replay, last_seq, oldest) = on_stack(REPLAY_STACK, || read_files(&dir, &files, committed_seq, refs, strict))??;
-        let sink_from = match sink {
-            None => u64::MAX,
-            Some(crate::SinkHolds::Nothing) => oldest.unwrap_or(last_seq + 1),
-            Some(crate::SinkHolds::UpTo(kept)) if kept > last_seq => {
-                return Err(refuse(format!(
-                    "{}: the log sink (Options::log_sink) holds the records up to {kept}, and the write log of this store ends at record {last_seq}: the copy is ahead of this store (its disk lost the end of its log, which the copy has). The open is refused before it changes anything, so that no new record is written next to or over the records of the copy. Restore the store from the copy first: put the files of the copy in place of the files of wal/ and open with Options::strict_log (docs/guide/log-sink.md)",
-                    store_dir.display()
-                )));
-            }
-            Some(crate::SinkHolds::UpTo(kept)) => {
-                if kept < last_seq && oldest.is_none_or(|o| o > kept + 1) {
-                    let has = oldest.map_or("no record that goes on to its end".to_string(), |o| format!("its records from {o} on"));
-                    return Err(refuse(format!(
-                        "{}: the log sink (Options::log_sink) holds the records up to {kept}, and the write log of this store no longer has record {} (it has {has}; the last commit holds the records up to {committed_seq}): the copy cannot go on with no gap. Was the store opened without this sink? Make a new backup of the store and start a new copy (a sink that holds nothing) (docs/guide/log-sink.md)",
-                        store_dir.display(),
-                        kept + 1
-                    )));
-                }
-                kept + 1
-            }
-        };
+        let sink_from = sink_from(store_dir, sink, last_seq, oldest, committed_seq)?;
         // The spool of the last run: never read, never applied again. What it held was not committed, and a store
         // with no log promises nothing of that over a restart. (`Store::open` has emptied it already, before it
         // made or changed anything: this is for a caller that comes here alone.)

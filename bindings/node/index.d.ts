@@ -939,6 +939,87 @@ export interface Options {
    * format: a store opens with either value. Default false.
    */
   pieces?: boolean
+  /**
+   * Not in 0.1.0, it comes with the next release. A store that an older release wrote (an older file format):
+   * `'never'` (default): `open` fails with an error that names the upgrade (`upgrade.check`, `upgrade.run`), and
+   * changes nothing. `'auto'`: an open for writing upgrades the store in place first. With `'auto'` no old copy is
+   * kept: there is no `upgrade.undo`, and the older release refuses the store from then on. A read-only open never
+   * upgrades.
+   */
+  upgrade?: 'never' | 'auto'
+}
+
+/** What `upgrade.check` says. Byte counts are numbers. */
+export interface UpgradeCheck {
+  /** The format number of the store, and of this package. */
+  from: number
+  to: number
+  /** false: the store has the format of this package. */
+  needed: boolean
+  /** `'rebuild'` (every span and score is read and written again) or `'none'`. */
+  kind: string
+  /** 1: the files are in the store folder itself. 2 and up: in its folder `gen-<number>`, after an upgrade. */
+  generation: number
+  sourceBytes: number
+  tailBytes: number
+  /** The records of the write log that the upgrade applies; of those, the deletes by filter. */
+  tailRecords: number
+  deletesByFilter: number
+  /** true: the upgrade changes what a query means, and no delete of the write log that runs a query is run. */
+  queriesChange: boolean
+  /** What the upgrade needs free on the volume of the store, and what is free (null: the volume gives no numbers). */
+  needBytes: number | null
+  freeBytes: number | null
+  enoughRoom: boolean
+  /** The old copy of an earlier upgrade (0: none), and when that upgrade was done (ms). */
+  oldCopyBytes: number
+  oldCopySinceMs: number | null
+  /** Folders of an upgrade that did not finish. The next `upgrade.run`, `finalize`, `undo` or open for writing removes them. */
+  leftovers: string[]
+}
+
+/** What `upgrade.run`, `upgrade.finalize` and `upgrade.undo` say. */
+export interface UpgradeReport {
+  from: number
+  to: number
+  /** `'rebuild'`, `'none'` (the store had the format already), `'finalize'` or `'undo'`. */
+  kind: string
+  generation: number
+  spans: number
+  scores: number
+  traces: number
+  sourceBytes: number
+  tailBytes: number
+  tailRecords: number
+  deletesByFilter: number
+  /** Deletes of the write log that were not run, because the upgrade changes what a query means. Send them again. */
+  deletesNotRun: number
+  walSeq: number
+  /** `run`: the bytes of the old copy that is kept. `finalize`: the bytes removed. `undo`: the bytes of the new files removed. */
+  oldCopyBytes: number
+  /** `undo`: the writes after the upgrade that are lost. */
+  writesLost: number
+}
+
+/**
+ * Not in 0.1.0, it comes with the next release. The upgrade in place of a store that an older release wrote. No
+ * store may be open for writing on the folder (the calls but `check` take its writer lock).
+ */
+export declare const upgrade: {
+  /** What an upgrade would do. It only reads: no lock, no file. */
+  check(path: string, options?: Options): Promise<UpgradeCheck>
+  /**
+   * The upgrade. Until its last step the store is as it was (a failure changes nothing). After it the old files
+   * stay in the store folder as the old copy, until `finalize`; `undo` goes back to them.
+   */
+  run(path: string, options?: Options): Promise<UpgradeReport>
+  /** Removes the old copy. After it there is no `undo`. */
+  finalize(path: string): Promise<UpgradeReport>
+  /**
+   * Goes back to the old copy. Writes after the upgrade are lost: the call fails when there is one, unless
+   * `loseWrites`.
+   */
+  undo(path: string, options?: { loseWrites?: boolean }): Promise<UpgradeReport>
 }
 
 /** What to mask (`Options.mask`). `{ rules: [{ builtin: 'email' }], dropAttributes: ['user.address'] }` */

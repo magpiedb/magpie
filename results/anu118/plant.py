@@ -3,7 +3,7 @@
 time in a scratch worktree of the branch, runs the runs of the bug, puts the files back. A bug is one or more edits:
 each replaces `code` with `planted` in `file`. The unchanged code must pass every run first, and again at the end.
 
-Usage: plant.py <gate: L or R> <scratch worktree> <out.jsonl>   (ONLY=3,5 for some of the bugs; CHECK=1: no run, only a
+Usage: plant.py <gate: L, R, N or C> <scratch worktree> <out.jsonl>   (ONLY=3,5 for some of the bugs; FEW=1: one run for each bug; CHECK=1: no run, only a
        look that the code of every bug is in its file once)
        MINIO_BIN=<the MinIO binary> for the runs with S3 (without it those runs are refused, not skipped).
 Nothing else may build in that worktree while it runs. Every folder that the runs make is in the system's temporary
@@ -15,6 +15,7 @@ env = dict(os.environ, SDKROOT="/Library/Developer/CommandLineTools/SDKs/MacOSX2
 NICE = ["nice", "-n", "15"]
 CORE = ["cargo", "test", "--release", "-p", "magpiedb"]
 S3 = ["cargo", "test", "--release", "-p", "magpie-server", "--features", "magpiedb/test-gen-layout", "--target-dir", "target/test-feature-test-gen-layout", "--test", "s3"]
+NEXT = ["--features", "test-next-format", "--target-dir", "target/test-feature-test-next-format"]
 # (the command, more environment). GEN 1: every new store in a generation with a decoy old store in its store
 # folder. GEN 2: in a generation with nothing else in the store folder (as after `--finalize`).
 RUNS = {
@@ -30,11 +31,25 @@ RUNS = {
     "replay_unit": (CORE + ["--lib", "--", "replay_carries"], {}),
     # On a small volume of its own (macOS: an APFS image).
     "upgrade_disk": (CORE + ["--test", "disk_space", "--", "--test-threads=2", "upgrade", "a_disk_that_fills_in_the_build"], {}),
+    # Gate N. The build with the test format 15 (its own target folder), on the fixtures of format 14; and the unit
+    # tests of the door and of the step table in both builds.
+    "next": (CORE + NEXT + ["--test", "fixtures", "--test", "fixtures_more", "--", "--test-threads=4"], {}),
+    "next_unit": (CORE + NEXT + ["--lib", "--", "door::tests", "upgrade::tests"], {}),
+    "unit": (CORE + ["--lib", "--", "door::tests", "upgrade::tests"], {}),
+    # Gate C. The command and the server through the real binary: in the build with the test format (the fixtures
+    # of format 14 are the old stores), and in the normal build (a store that a server has open, the flags).
+    "server_next": (["cargo", "test", "--release", "-p", "magpie-server"] + ["--features", "magpiedb/test-next-format", "--target-dir", "target/test-feature-test-next-format"] + ["--test", "upgrade", "--", "--test-threads=2"], {}),
+    "server": (["cargo", "test", "--release", "-p", "magpie-server", "--test", "upgrade", "--", "--test-threads=2"], {}),
 }
+SRV_UP, MAIN, LOCAL, TENANTS = "crates/server/src/upgrade.rs", "crates/server/src/main.rs", "crates/server/src/local.rs", "crates/server/src/tenants.rs"
+C = ["upgrade", "next", "server", "server_next"]
 DOOR, STORE, UPGRADE, BACKUP, SPACE, S3W = "crates/core/src/door.rs", "crates/core/src/store.rs", "crates/core/src/upgrade.rs", "crates/core/src/backup.rs", "crates/core/src/space.rs", "crates/s3/src/writer.rs"
 BOTH = ["generations", "gen_layout_core"]
 UP, DELETE = "crates/core/src/store/upgrade.rs", "crates/core/src/store/delete.rs"
 R = ["upgrade", "upgrade_gen"]
+WAL, SPAN = "crates/core/src/wal.rs", "crates/core/src/span.rs"
+N = ["upgrade", "next", "next_unit", "unit"]
+NOT_RUN = "            Op::Delete(_) => {\n                not_run += 1;\n                OpRef::Delete(&nothing)\n            }"
 REC = "        let mut record = self.record(&OpRef::Spans { replace: false, spans: &spans })?;"  # of `Store::replay`
 # (the bug, its edits, the runs)
 BUGS = {"L": [
@@ -125,6 +140,56 @@ BUGS = {"L": [
     ("the open that applies the tail has no log sink (the copy of the sink gets a gap)",
      [(UP, "mask: None, prices: None, pieces: source.next_piece > 0, ..opts.clone() };\n            Store::open_in(root, &gen, opts, None)?.close()", "mask: None, prices: None, log_sink: None, pieces: source.next_piece > 0, ..opts.clone() };\n            Store::open_in(root, &gen, opts, None)?.close()")], R),
     ("a clean-up that fails hides the cause of the failed rebuild", [(UP, "                Err(clean) => also(e, &clean),", "                Err(clean) => clean,")], R),
+], "N": [
+    ("the door takes a store of a number below the oldest source as a store to upgrade",
+     [(DOOR, "(u64::from(OLDEST_SOURCE)..u64::from(SCHEMA_VERSION)).contains(&n)", "(0..u64::from(SCHEMA_VERSION)).contains(&n)")], N),
+    ("an open with no word about an upgrade (Never) upgrades an older store",
+     [(STORE, "Err(Error::NeedsUpgrade { .. }) if opts.upgrade == Upgrade::Auto => {", "Err(Error::NeedsUpgrade { .. }) if opts.upgrade == Upgrade::Auto || !opts.read_only => {")], N),
+    ("the source is read with the fields of the schema of the build, not of its own schema",
+     [(UP, "        let fields = Fields::new(&index.schema())?;\n        let (spans, traces)", "        let fields = Fields::new(&crate::span::schema())?;\n        let (spans, traces)")], N),
+    ("the schema of the build is asked of the source (check_schema)",
+     [(UP, "            index.tokenizers().register(tokenizer::NAME, tokenizer::field_analyzer());\n            let seq = match", "            index.tokenizers().register(tokenizer::NAME, tokenizer::field_analyzer());\n            super::check_schema(&index, &what)?;\n            let seq = match")], N),
+    ("the build asks the rules of this build for a span of the source",
+     [(STORE, "prepare_spans_how(&self.fields, spans, false, self.hasher.as_deref(), places, self.keep, false)?;", "prepare_spans_how(&self.fields, spans, false, self.hasher.as_deref(), places, self.keep, true)?;")], N),
+    ("a delete by user id of the tail is carried when queries change",
+     [(WAL, NOT_RUN, "            Op::Delete(d @ DeleteTraces::UserId(_)) => OpRef::Delete(d),\n" + NOT_RUN)], N),
+    ("a delete by filter of the tail is carried when queries change (its text is in the new log)",
+     [(WAL, NOT_RUN, "            Op::Delete(d @ DeleteTraces::Filter(_)) => OpRef::Delete(d),\n" + NOT_RUN)], N),
+    ("a delete by trace ids of the tail is carried when queries change",
+     [(WAL, NOT_RUN, "            Op::Delete(d @ DeleteTraces::TraceIds(_)) => OpRef::Delete(d),\n" + NOT_RUN)], N),
+    ("the record that does nothing is left out: the numbers of the new log have a gap",
+     [(WAL, NOT_RUN, "            Op::Delete(_) => {\n                not_run += 1;\n                continue;\n            }")], N),
+    ("the tail is copied byte for byte also when queries change", [(UP, "        if plan.queries_change {\n            // The step", "        if plan.queries_change && root.as_os_str().is_empty() {\n            // The step")], N),
+    ("an undo puts back a record with the number of this build, not of the old copy",
+     [(UP, "door::record_with(state.from_compat, (state.from_generation > 1)", "door::record_with(SCHEMA_VERSION, (state.from_generation > 1)")], N),
+    ("the writer of the new format does not set its new column", [(SPAN, "            if m.contains_key(NEXT_ATTRIBUTE) {", "            if m.contains_key(NEXT_ATTRIBUTE) && m.is_empty() {")], N),
+    ("the upgrade of an open (Auto) keeps the old files", [(UP, "    if !keep_old {\n        // The upgrade of an open", "    if !keep_old && root.as_os_str().is_empty() {\n        // The upgrade of an open")], N),
+    ("a store whose commit payload has another number than its record is taken as a source",
+     [(STORE, "    if info.schema_version != number {\n        if number == SCHEMA_VERSION {", "    if info.schema_version != number && number == SCHEMA_VERSION {\n        if number == SCHEMA_VERSION {")], N),
+    ("the step table has no step for the test format", [(UPGRADE, "    #[cfg(feature = \"test-next-format\")]\n    Step { from: 14, kind: Kind::Rebuild, queries_change: false, rules_change: false },", "")], N),
+], "C": [
+    ("`--check` takes the writer lock", [(UP, "    door::not_a_generation(root)?;\n    let (live, from) = door::look_source(root)?;", "    door::not_a_generation(root)?;\n    let _lock = WriterLock::acquire(root)?;\n    let (live, from) = door::look_source(root)?;")], C),
+    ("`--check` makes a file", [(UP, "    let (live, from) = door::look_source(root)?;\n    let generation", "    let (live, from) = door::look_source(root)?;\n    fs::write(root.join(\"checked\"), b\"\")?;\n    let generation")], C),
+    ("a failed tenant ends the run", [(SRV_UP, "                failed.push(json!({\"tenant\": id, \"error\": e.to_string()}));", "                failed.push(json!({\"tenant\": id, \"error\": e.to_string()}));\n                break;")], ["server_next"]),
+    ("exit code 0 after a failed tenant", [(SRV_UP, "    let ok = failed.is_empty();", "    let ok = true;")], ["server_next"]),
+    ("`--undo` without the count of the writes after the upgrade", [(UP, "    if writes > 0 && !lose_writes {", "    if writes > 0 && !lose_writes && root.as_os_str().is_empty() {")], C),
+    ("the server upgrades without the flag",
+     [(MAIN, "pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, ..Options::default() };\n        let dir = a.dir.clone();", "pieces: a.pieces, upgrade: magpiedb::Upgrade::Auto, min_free_bytes: a.min_free, ..Options::default() };\n        let dir = a.dir.clone();")], ["server_next"]),
+    ("the message of a refused start has no command",
+     [(LOCAL, "            Err(e @ magpiedb::Error::NeedsUpgrade { .. }) => return Err(needs_upgrade(dir, &e)),", "            Err(magpiedb::Error::NeedsUpgrade { .. }) => return Err(format!(\"cannot open store {}: it needs an upgrade\", dir.display())),")], ["server_next"]),
+    ("a tenant that needs an upgrade answers the error of the open (a path), not the fixed text",
+     [(TENANTS, "            Err(magpiedb::Error::NeedsUpgrade { from, to, .. }) => return Err(self.needs_upgrade(id, &dir, from, to)),", "            Err(e @ magpiedb::Error::NeedsUpgrade { .. }) => return Err(unavailable(format!(\"cannot open the store of tenant {id:?}: {e}\"))),")], ["server_next"]),
+    ("a tenant that needs an upgrade gets a log line at every request", [(TENANTS, "            if up.said.insert(id.to_string()) {", "            if up.said.insert(id.to_string()) || true {")], ["server_next"]),
+    ("a read of a read-only store does not ask the record for the generation", [(STORE, "            Some(f) => f.still_live(),", "            Some(_) => Ok(()),")], C),
+    ("finalize leaves the folder of a killed upgrade",
+     [(UP, "    // What an upgrade that did not finish left (a full copy of the text of the store): every command removes it.\n    crate::upgrade::remove_leftovers(root, &live)?;\n", "")], C),
+    ("undo leaves the folder of a killed upgrade", [(UP, "    let (lock, live, number) = enter(root)?;\n    crate::upgrade::remove_leftovers(root, &live)?;\n    let what = root.display().to_string();", "    let (lock, live, number) = enter(root)?;\n    let what = root.display().to_string();")], C),
+    ("an undo that loses writes leaves no mark", [(UP, "    if writes > 0 {\n        // The lost records keep", "    if writes > 0 && root.as_os_str().is_empty() {\n        // The lost records keep")], C),
+    ("an open with no sink removes the mark of the undo (the copy with the lost records is taken later)", [(UP, "        Some(_) if remove => {\n            fs::remove_file(&path)?;\n            flush(root)", "        _ if remove => {\n            fs::remove_file(&path)?;\n            flush(root)")], C),
+    ("the sink is not asked in the first step of the upgrade", [(UP, "        sink_fits(root, &live, opts, &tail, source.base_seq(), plan.queries_change)?;\n", "")], C),
+    ("after an undo to another format the refusal names the restore from the copy", [(UP, "    if mark.from_compat == mark.to_compat {\n        format!(\"Two ways out.", "    if mark.from_compat <= mark.to_compat || true {\n        format!(\"Two ways out.")], C),
+    ("the old copy has no log line in the server", [(LOCAL, "    if let Ok(Some((bytes, since))) = store.old_copy() {", "    if let Ok(Some((bytes, since))) = store.old_copy().map(|_| None::<(u64, Option<i64>)>) {")], ["server_next"]),
+    ("the upgrade of the command keeps no old copy", [(SRV_UP, "            let r = magpiedb::upgrade::run(dir, opts)?;", "            let r = magpiedb::upgrade::run_no_old_copy(dir, opts)?;")], ["server_next"]),
 ]}[gate]
 
 
@@ -155,6 +220,15 @@ def run(names, keep=None):
     return res, ""
 
 
+# FEW=1 (gates N and C): each bug runs only the run whose test is made for it (one build in place of four). A bug
+# that this run does not catch counts as NOT CAUGHT; the row names the run.
+FEW = {
+    "N": {1: "next_unit", 2: "next", 3: "next", 4: "next", 5: "upgrade", 6: "upgrade", 7: "upgrade", 8: "upgrade", 9: "upgrade", 10: "upgrade", 11: "next", 12: "next", 13: "next", 14: "next", 15: "next_unit"},
+    "C": {1: "server", 2: "next", 3: "server_next", 4: "server_next", 5: "upgrade", 6: "server_next", 7: "server_next", 8: "server_next", 9: "server_next", 10: "upgrade", 11: "upgrade", 12: "upgrade", 13: "upgrade",
+          14: "upgrade", 15: "upgrade", 16: "next", 17: "server_next", 18: "server_next"},
+}
+if os.environ.get("FEW"):
+    BUGS = [(bug, edits, [FEW[gate][n]]) for n, (bug, edits, _) in enumerate(BUGS, 1)]
 only = [int(x) for x in os.environ.get("ONLY", "").split(",") if x]
 if os.environ.get("CHECK"):
     for n, (bug, edits, names) in enumerate(BUGS, 1):

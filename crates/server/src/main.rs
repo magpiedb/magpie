@@ -62,6 +62,13 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  stored (README: Masking). One policy for all tenants. `mask-test` tries one
   [--pieces]                     keep a repeated piece of a long text once (a pointer), in every store; default
                                  off. A store opens with either value
+  [--upgrade auto|never]         a store that an older release of Magpie wrote (an older file format): never
+                                 (default): the server does not start on it (with --tenants-dir: that tenant
+                                 answers 503) and names the command `magpie-server upgrade`. auto: the server
+                                 upgrades it in place at the start (with --tenants-dir: at the first request of
+                                 the tenant, one tenant at a time; it answers 503 until it is done). With auto NO
+                                 old copy is kept: there is no undo, and the older release refuses the store
+                                 from then on. Make your own copy first
   [--min-free-mb N]              the free space that every store keeps on its volume: under it, new spans and
                                  scores are refused (503 DISK_FULL) while queries, deletes, drops and the purge
                                  go on, and /healthz is 503. Default: 5% of the volume, at least 16, at most
@@ -138,6 +145,10 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
    or: magpie-server query [--url http://127.0.0.1:4318] [--from 24h] '<search>'
                                  prints the traces of a running server that match a search in the syntax of the
                                  web viewer (refund model:<m> is:error). `magpie-server query --help`: every flag
+   or: magpie-server upgrade [--check | --finalize | --undo] (--dir <store directory> | --tenants-dir <directory>)
+                                 the upgrade in place of a store that an older release wrote: what it takes
+                                 (--check), the upgrade, the removal of the old copy (--finalize), the way back
+                                 (--undo). `magpie-server upgrade --help`: every flag
    or: magpie-server --version   the build and the store format it reads
    or: magpie-server mask-test --mask <json file>
                                  reads a text on the standard input and prints it masked (stdout) and the count of
@@ -229,6 +240,8 @@ struct Args {
     mask: Option<PathBuf>,
     /// `Options::pieces`, for every store.
     pieces: bool,
+    /// `--upgrade auto`: a store of an older format is upgraded in place by the server (`Options::upgrade`).
+    upgrade: magpiedb::Upgrade,
     /// `--min-free-mb` in bytes (`Options::min_free_bytes`). None: the default of the store.
     min_free: Option<u64>,
     max_body: usize,
@@ -659,6 +672,7 @@ fn parse_args(demo: bool) -> Result<Args, String> {
         no_builtin_prices: false,
         mask: None,
         pieces: false,
+        upgrade: magpiedb::Upgrade::Never,
         min_free: None,
         max_body: magpie_server::MAX_BODY,
         max_spans: magpie_server::MAX_SPANS,
@@ -718,6 +732,13 @@ fn parse_args(demo: bool) -> Result<Args, String> {
             "--prices" => a.prices = Some(PathBuf::from(&value)),
             "--mask" => a.mask = Some(PathBuf::from(&value)),
             "--pieces" => a.pieces = value == "true",
+            "--upgrade" => {
+                a.upgrade = match value.as_str() {
+                    "auto" => magpiedb::Upgrade::Auto,
+                    "never" => magpiedb::Upgrade::Never,
+                    _ => return Err(bad(&"must be auto or never")),
+                }
+            }
             "--no-builtin-prices" => a.no_builtin_prices = value == "true",
             "--min-free-mb" => a.min_free = Some(value.parse::<u64>().ok().filter(|m| *m < 1 << 40).ok_or_else(|| bad(&"a whole number of megabytes (0: no reserve)"))? << 20),
             "--auth" => {
@@ -753,6 +774,9 @@ fn parse_args(demo: bool) -> Result<Args, String> {
     }
     if a.tenant_settings.is_some() && !a.tenants {
         return Err("--tenant-settings is for --tenants-dir: with one store, --retention is its retention".into());
+    }
+    if a.upgrade == magpiedb::Upgrade::Auto && a.s3.is_some() {
+        return Err("--upgrade auto does not work with --s3 yet: the upgrade in place of a store in a bucket is not built".into());
     }
     match (&a.s3, a.read_only) {
         (None, true) => return Err("--read-only needs --s3 <s3://bucket/prefix>: a read-only server reads its store from a bucket".into()),
@@ -1001,6 +1025,33 @@ async fn main() -> ExitCode {
             }
         };
     }
+    if std::env::args().nth(1).as_deref() == Some("upgrade") {
+        let a = match magpie_server::upgrade::args(std::env::args().skip(2), demo::default_store()) {
+            Ok(a) => a,
+            Err(e) if e == magpie_server::upgrade::USAGE => {
+                println!("{e}");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => {
+                eprintln!("magpie-server: {e}\nRun `magpie-server upgrade --help` for every flag.");
+                return ExitCode::from(2);
+            }
+        };
+        // For the tests of a kill in the middle of an upgrade (`tests/upgrade.rs`), as MAGPIE_BACKUP_ABORT_AT_STEP.
+        if let Some(n) = std::env::var("MAGPIE_UPGRADE_ABORT_AT_STEP").ok().and_then(|v| v.parse().ok()) {
+            magpiedb::testing::UPGRADE_ABORT_AT.store(n, std::sync::atomic::Ordering::Relaxed);
+        }
+        magpie_server::backup::raise_open_files();
+        let out = tokio::task::spawn_blocking(move || magpie_server::upgrade::run(&a)).await.expect("upgrade");
+        // The plain lines first (what happened, what to do now), then the numbers.
+        for line in &out.lines {
+            eprintln!("magpie-server upgrade: {line}");
+        }
+        if let Some(json) = &out.json {
+            println!("{json}");
+        }
+        return if out.ok { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+    }
     if std::env::args().nth(1).as_deref() == Some("backup") {
         let a = match magpie_server::backup::args(std::env::args().skip(2), demo::default_store()) {
             Ok(a) => a,
@@ -1138,7 +1189,7 @@ async fn main() -> ExitCode {
     let (mut uploader, mut reader) = (None, None);
     let mut local = None;
     let (srv, store, tenants) = if a.tenants {
-        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, writer_heap_bytes: 32 << 20, max_queued_bytes: 32 << 20, ..Options::default() };
         // The settings per tenant: a file that is wrong stops the start, before any store opens (a store that
         // opens with the wrong retention drops at once).
         let settings = match a.tenant_settings.clone().map(magpie_server::tenant_settings::Settings::open) {
@@ -1183,7 +1234,7 @@ async fn main() -> ExitCode {
     } else if a.s3.is_none() {
         // One store on local disk: the server can open it again when its writer failed, and starts read-only on a
         // disk with no room (`local.rs`).
-        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, min_free_bytes: a.min_free, ..Options::default() };
+        let opts = Options { durability: a.durability, retention: a.retention, prices, mask, pieces: a.pieces, upgrade: a.upgrade, min_free_bytes: a.min_free, ..Options::default() };
         let dir = a.dir.clone();
         match tokio::task::spawn_blocking(move || magpie_server::local::Local::open(&dir, opts)).await.expect("open") {
             Ok(l) => {

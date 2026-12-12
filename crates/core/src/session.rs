@@ -387,6 +387,7 @@ impl Store {
     /// One page of sessions, newest first by default, with their sums and previews. Reads one session row per
     /// matching session, and for the previews the summaries of the first and the last trace of the returned ones.
     pub fn find_sessions(&self, q: &SessionQuery) -> Result<SessionList> {
+        self.still_live()?;
         let fs = &self.fields;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SESSIONS, q.sort)).transpose()?;
         let (spans, ts) = self.both(); // rows and previews at one commit
@@ -402,6 +403,7 @@ impl Store {
     /// One session and its traces (oldest first: start, then trace id), all at one commit. None: no trace has this
     /// session id.
     pub fn get_session(&self, session_id: &str) -> Result<Option<SessionTraces>> {
+        self.still_live()?;
         let fs = &self.fields;
         let (spans, ts) = self.both();
         let q = BooleanQuery::intersection(vec![self.of_type(DOC_SESSION), term(fs.ss_id, session_id)]);

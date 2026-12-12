@@ -1,0 +1,7 @@
+{
+  "case": "apart-drop",
+  "format": "v14",
+  "maker": "crates/core/tests/more_maker/mod.rs, built at the tag v0.1.0",
+  "next": 1,
+  "what": "stopped between the two commits of a drop"
+}

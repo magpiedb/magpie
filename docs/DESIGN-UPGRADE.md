@@ -1,6 +1,6 @@
 # Design: a store of an older format opens in a newer build, with no export and import (ANU-73, ANU-118). Version 3
 
-**Status: part A is BUILT (gate T 2026-12-02, F66; gates D and F 2026-12-03, F76, D250 to D255; see "Built" in each gate). Part B: gates L and R are built (2026-12-12, F135, F136, a test and tool call only); the rest of part B is a design.** Part A below is the text of version 2.1 as it was written (design date 2026-12-02, base `00c2c58`); where the code differs, the "Built" notes say so. Part B is version 3 (2026-12-11, ANU-118, base `a585f1a0`): written again for the code of today, with its gates in build order. Every statement about the code names its file and function, read on the base commit of its part. Every time, size and memory number is **not measured**.
+**Status: part A is BUILT (gate T 2026-12-02, F66; gates D and F 2026-12-03, F76, D250 to D255; see "Built" in each gate). Part B: gates L and R are built (2026-12-12, F135, F136), and gates N and C (2026-12-12, F-N-1, F-C-1: the command, the server, the packages); gates S and M are a design.** Part A below is the text of version 2.1 as it was written (design date 2026-12-02, base `00c2c58`); where the code differs, the "Built" notes say so. Part B is version 3 (2026-12-11, ANU-118, base `a585f1a0`): written again for the code of today, with its gates in build order. Every statement about the code names its file and function, read on the base commit of its part. Every time, size and memory number is **not measured**.
 
 **The document has two parts, with a hard line between them.**
 
@@ -719,6 +719,14 @@ In the normal build, format 14 to format 14: `upgrade::rebuild_same(path)` (a te
   - `magpie-stress upgrade-crash --old-bin <stress of the normal build>`: the old binary writes and is killed, the new one upgrades and is killed, the new one checks against the reference (the operations come from a seed, so both binaries know them).
 - **Planted bugs:** the door takes a number below `OLDEST_SOURCE`; the door takes an older store with `Never`; a reader of S3 takes an older manifest; the source is opened with the schema of the build; `check_schema` is asked on the source; the build asks `Span::rules`; a delete by user id is carried with `QUERIES_CHANGE`; a delete by filter is carried with `QUERIES_CHANGE`; the record that does nothing is left out (a gap); the text of the filter is in the new log.
 - **Stop rule:** 0.1.0 changes one byte of a published generation, or opens it. A fixture whose answers after the upgrade are not its expected files. A source format whose walk needs a column that the new build cannot read (B5).
+- **Built (2026-12-12, branch `t3/anu118-nc`, F-N-1, D-N-1 to D-N-5).** Where the code is not as this section says, the code is right; the differences:
+  - The flags of a step are fields of its row in `upgrade::STEPS`, and `testing::QUERIES_CHANGE` / `testing::RULES_CHANGE` set them for one thread of a test.
+  - The five more fixtures are made by `crates/core/tests/more_maker/` (`tests/fixtures_more.rs`), in a worktree at the tag `v0.1.0`. Their tests are in `tests/fixtures_more.rs`, not in `a_later_build_keeps_the_release_fixtures`.
+  - `Options::upgrade: Auto` keeps no old copy (D-N-3).
+  - A store with two numbers (the record and a commit payload) is never a source (D-N-5): not in the design.
+  - The model test of two builds is `model_two_builds` (`MAGPIE_MODEL_KEEP` in the older build, `MAGPIE_MODEL_OLD` in the newer one): not in the design, asked by the task.
+  - Not planted: "a reader of S3 takes an older manifest" (gate S).
+  - Not built here: a relink (B6). `an_old_read_only_server_answers_during_the_upgrade` cannot be built: see gate C.
 
 ### Gate C. The command, the server, the packages, the docs
 
@@ -736,6 +744,15 @@ In the normal build, format 14 to format 14: `upgrade::rebuild_same(path)` (a te
   3. **Two ways out after an undo that loses writes, and the guide must name both.** `docs/guide/log-sink.md` named only the restore from the copy, which brings the lost writes back. The other way is a new backup and a new, empty copy (the lost writes stay lost). With a real format change (gate N and later) the first way is WRONG: the records after the upgrade are records of the new format, and they must never go into the old store. Gate C: the refusal of the open and the guide say which way holds, and a restore from a copy refuses records of another format.
 - **Decided (Anurag, 2026-12-12): a rebuild without the sink stays an open without the sink.** Gate C passes the sink through the open.
 - **Decided (Anurag, 2026-12-12): one old copy at most.** A second upgrade is refused until the first is finalized or undone.
+- **Built (2026-12-12, branch `t3/anu118-nc`, F-C-1, D-C-1 to D-C-7).** Where the code is not as this section says, the code is right; the differences:
+  - Every answer of the command starts with one plain line on stderr (what happened, what to do now, the command to copy); stdout is one JSON object (D-C-1).
+  - `Store::health` is not changed: `Store::old_copy()` and one log line a day in the server (D-C-7). No metric.
+  - `openapi.json` is not changed: no route changed. The three answers of a tenant are 503 with a fixed text.
+  - Must 1 of the review of gate R: built as "fail loudly" in every read call of a read-only store (D-C-4). **`magpie-server --read-only` needs `--s3`, in 0.1.0 too: no server reads a local store while another process upgrades it.** So the test with `magpie-server --read-only` and `an_old_read_only_server_answers_during_the_upgrade` do not exist; the tests are on the library (`tests/upgrade.rs`).
+  - Must 2: D-C-5. The three musts of the log sink: D-C-6 (the mark `.magpie-undo.json`).
+  - "A full disk" through the command: the room check with a large `--min-free-mb` (refused, no byte changed). A disk that fills inside the build is tested in the core only (`tests/disk_space.rs`).
+  - `UpgradeReport.spans` and `.scores` count what the build wrote from the old files, before the records of the write log are applied; the first line of the command says so.
+  - The script with the published 0.1.0 binary: `scripts/upgrade-from-release.sh` (not part of `cargo test`).
 
 ### Gate S. S3
 

@@ -29,7 +29,7 @@ use tantivy::schema::{IndexRecordOption, Value};
 use tantivy::{Index, Searcher, TantivyDocument, Term};
 
 use super::delete::ByNum;
-use super::{commit_seq, live_files, payload_seq, reader, refuse, span_sizes, testing, Durability, Options, Store, Undo, WriterLock, TRACES_DIR};
+use super::{commit_seq, commit_seq_as, live_files, payload_seq_as, reader, refuse, span_sizes, testing, Durability, Options, Store, Undo, WriterLock, TRACES_DIR};
 use crate::dir::IndexDir;
 use crate::export::{Entry, Export};
 use crate::packed::{Cache as PackedCache, Packed};
@@ -66,6 +66,10 @@ pub struct UpgradeReport {
     /// Records of the tail that the open of the new generation applied, and how many of them are deletes by filter.
     pub tail_records: u64,
     pub deletes_by_filter: u64,
+    /// Deletes of the tail that the upgrade did NOT carry, because the step changes what a query means (B7): a
+    /// delete in a tail matched nothing or did not finish, and with the rules of the new build it could delete
+    /// traces that the old build did not promise to delete. Run them again when this is not 0.
+    pub deletes_not_run: u64,
     /// The source stopped between the two commits of a commit ("plain", "drop", "delete"), and the rebuild read
     /// it as its open would have repaired it.
     pub apart: Option<String>,
@@ -91,6 +95,14 @@ struct State {
     generation: u64,
     last_record: u64,
     published_at_ms: i64,
+    /// false: the upgrade of an open (`Upgrade::Auto`), which removes the old files right after its publish. When
+    /// a stop left them, the next such open removes them (`finish_auto`).
+    #[serde(default = "yes")]
+    keep_old: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// The steps of one call, for the tests of a crash or an error in the middle (`testing::UPGRADE_ABORT_AT`,
@@ -199,7 +211,8 @@ struct Source {
 impl Source {
     /// Opens the two indexes of `live` with the schema that their own `meta.json` hold, through the folder of the
     /// packed files. It writes nothing: the caller holds the writer lock of the store, so no file goes away.
-    fn open(live: &Path) -> Result<Source> {
+    /// `number`: the format number of the store (this build's, or that of an older store: `door::look_source`).
+    fn open(live: &Path, number: u32) -> Result<Source> {
         let what = live.display().to_string();
         let packed = PackedCache::new(crate::packed::CACHE_BYTES);
         let one = |dir: &Path| -> Result<(Index, u64)> {
@@ -209,7 +222,7 @@ impl Source {
             let index = Index::open(Packed::new(IndexDir::open(dir).map_err(tantivy::TantivyError::from)?, &packed))?;
             index.tokenizers().register(tokenizer::NAME, tokenizer::field_analyzer());
             let seq = match index.load_metas()?.payload {
-                Some(p) => payload_seq(&p, &what)?,
+                Some(p) => payload_seq_as(&p, &what, number)?,
                 None => return Err(refuse(format!("{what}: the store has no commit yet: open it for writing once"))),
             };
             Ok((index, seq))
@@ -425,29 +438,35 @@ fn tree_bytes(path: &Path) -> u64 {
     fs::read_dir(path).map_or(0, |list| list.filter_map(|e| e.ok()).map(|e| tree_bytes(&e.path())).sum())
 }
 
-/// The store folder under its writer lock, after the door: the live folder.
-fn enter(root: &Path) -> Result<(WriterLock, PathBuf)> {
+/// The store folder under its writer lock, after the door: the live folder, and the format number of the store
+/// (this build's, or the number of an older store that this build upgrades).
+fn enter(root: &Path) -> Result<(WriterLock, PathBuf, u32)> {
     crate::json::check_build()?;
     if !root.is_dir() {
         return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", root.display()))));
     }
     door::not_a_generation(root)?;
     let lock = WriterLock::acquire(root)?;
-    let door::Look::Store { live } = door::look(root, false)? else {
-        return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", root.display()))));
-    };
+    let (live, number) = door::look_source(root)?;
     wal::refuse_damaged(&live)?;
-    Ok((lock, live))
+    Ok((lock, live, number))
+}
+
+/// What a rebuild needs on the volume of the store, what the volume has free, and the reserve of the store (in
+/// the need), in bytes. None: the volume gives no numbers.
+fn room_numbers(root: &Path, source_bytes: u64, tail_bytes: u64, min_free: Option<u64>) -> Option<(u64, u64, u64)> {
+    let (free, total) = crate::space::volume(root).ok()?;
+    let free = testing::FREE_BYTES.get().unwrap_or(free);
+    let reserve = min_free.unwrap_or_else(|| crate::space::default_reserve(total));
+    let need = source_bytes.saturating_mul(BUILD_ROOM).saturating_add(tail_bytes.saturating_mul(crate::space::COMMIT_ROOM)).saturating_add(reserve);
+    Some((need, free, reserve))
 }
 
 /// The room check of a rebuild (B15), on the volume of the store: the live files of the source times `BUILD_ROOM`,
 /// the tail times `COMMIT_ROOM` (the commit of its replay), and the reserve of the store. A volume that gives no
 /// numbers is not looked at.
 fn room(root: &Path, source_bytes: u64, tail_bytes: u64, min_free: Option<u64>) -> Result<()> {
-    let Ok((free, total)) = crate::space::volume(root) else { return Ok(()) };
-    let free = testing::FREE_BYTES.get().unwrap_or(free);
-    let reserve = min_free.unwrap_or_else(|| crate::space::default_reserve(total));
-    let need = source_bytes.saturating_mul(BUILD_ROOM).saturating_add(tail_bytes.saturating_mul(crate::space::COMMIT_ROOM)).saturating_add(reserve);
+    let Some((need, free, reserve)) = room_numbers(root, source_bytes, tail_bytes, min_free) else { return Ok(()) };
     if free < need {
         let mb = |b: u64| b.div_ceil(1 << 20);
         return Err(Error::Io(std::io::Error::new(
@@ -490,16 +509,25 @@ fn also(first: Error, second: &Error) -> Error {
     Error::Io(std::io::Error::new(kind, format!("{words}. ALSO: {second}")))
 }
 
+/// `same`: a store that has this build's format already is rebuilt too (`upgrade::rebuild_same`); without it
+/// nothing is done for such a store, and the report says so (`kind` "none").
+///
 /// The rebuild of the store in `root` to the format of this build, into the next generation folder: states 1 to 6
 /// of B4. `opts`: the options of the store (the doc store settings, `min_free_bytes`, the durability of the open
 /// that applies the tail). The mask, the price table, the retention and the commit timer of `opts` are not used:
 /// an upgrade writes no text that the source does not hold (U5). The old files stay as the old copy, until
 /// `finalize` (or `undo`).
-pub(crate) fn rebuild(root: &Path, opts: &Options) -> Result<UpgradeReport> {
+///
+/// `keep_old` false (`Upgrade::Auto`): the old files are removed right after the publish.
+pub(crate) fn rebuild(root: &Path, opts: &Options, same: bool, keep_old: bool) -> Result<UpgradeReport> {
     let mut steps = Steps::new();
-    let (lock, live) = enter(root)?;
+    let (lock, live, from) = enter(root)?;
     // What an upgrade that did not finish left: under the lock and after the door, as a writer open.
     crate::upgrade::remove_leftovers(root, &live)?;
+    if from == SCHEMA_VERSION && !same {
+        return Ok(UpgradeReport { from, to: SCHEMA_VERSION, kind: "none".into(), generation: crate::upgrade::generation(root, &live), ..Default::default() });
+    }
+    let plan = crate::upgrade::plan(from);
     let old = OldCopy::of(root, &live)?;
     if !old.is_empty() {
         return Err(refuse(format!(
@@ -514,18 +542,21 @@ pub(crate) fn rebuild(root: &Path, opts: &Options) -> Result<UpgradeReport> {
 
     // 1. Inspect. Only reads.
     let (source, tail, source_bytes) = steps.run("inspect", || {
-        let source = Source::open(&live)?;
+        let source = Source::open(&live, from)?;
         // The whole tail, read as an open reads it: a whole record that cannot be read stops the upgrade here.
         let tail = wal::tail(&live, source.base_seq(), opts.strict_log)?;
         let source_bytes = source.bytes(&live)?;
         room(root, source_bytes, tail.bytes, opts.min_free_bytes)?;
+        // The log sink of the caller: what the open of the new generation (`recover`) would refuse is refused
+        // here, before a byte is written.
+        sink_fits(root, &live, opts, &tail, source.base_seq(), plan.queries_change)?;
         source.checksums(&what)?;
         Ok((source, tail, source_bytes))
     })?;
     let mut report = UpgradeReport {
-        from: SCHEMA_VERSION,
+        from,
         to: SCHEMA_VERSION,
-        kind: "rebuild".into(),
+        kind: plan.kind.name().into(),
         generation: from_gen,
         source_bytes,
         tail_bytes: tail.bytes,
@@ -547,13 +578,24 @@ pub(crate) fn rebuild(root: &Path, opts: &Options) -> Result<UpgradeReport> {
         let sums = steps.run("build", || build(root, &gen, &source, opts))?;
         (report.spans, report.scores) = (sums.spans, sums.scores);
         report.traces = steps.run("verify", || verify(&gen, &source, &sums))?;
-        steps.run("copy-tail", || copy_tail(&tail.files, &gen))?;
+        if plan.queries_change {
+            // The step changes what a query means: no delete of the tail is run from its old record (B7).
+            report.deletes_not_run = steps.run("write-tail-again", || {
+                let (not_run, file) = wal::rewrite_tail(&live, source.base_seq(), opts.strict_log, &gen)?;
+                if let Some(file) = file {
+                    flush(&file)?;
+                }
+                Ok(not_run)
+            })?;
+        } else {
+            steps.run("copy-tail", || copy_tail(&tail.files, &gen))?;
+        }
         steps.run("recover", || {
             let opts = Options { read_only: false, retention: None, commit_interval: None, mask: None, prices: None, pieces: source.next_piece > 0, ..opts.clone() };
             Store::open_in(root, &gen, opts, None)?.close()
         })?;
         let seq = commit_seq(&fs::read(gen.join("meta.json"))?, &what)?.ok_or_else(|| refuse(format!("{}: the new generation has no commit", gen.display())))?;
-        let state = State { from_compat: SCHEMA_VERSION, to_compat: SCHEMA_VERSION, from_generation: from_gen, generation: from_gen + 1, last_record: seq + wal::records_after(&gen, seq)?, published_at_ms: now_ms() };
+        let state = State { from_compat: from, to_compat: SCHEMA_VERSION, from_generation: from_gen, generation: from_gen + 1, last_record: seq + wal::records_after(&gen, seq)?, published_at_ms: now_ms(), keep_old };
         // Publish, steps 1 to 4 (B4). The files that the upgrade wrote itself: the copies of the tail were flushed
         // at their copy; the files of an index commit are flushed by the commit.
         steps.run("publish-flush-files", || {
@@ -591,9 +633,28 @@ pub(crate) fn rebuild(root: &Path, opts: &Options) -> Result<UpgradeReport> {
     report.generation = state.generation;
     report.wal_seq = state.last_record;
     report.old_copy_bytes = OldCopy::of(root, &gen)?.bytes();
+    if !keep_old {
+        // The upgrade of an open: no old copy. (A stop from here on: `finish_auto` of the next such open.)
+        remove_old(root, &gen, &mut steps)?;
+        report.old_copy_bytes = 0;
+    }
     report.steps = steps.names;
     drop(lock);
     Ok(report)
+}
+
+/// An open for writing with `Upgrade::Auto`, under the writer lock of the store: the old files that an upgrade of
+/// such an open left when it stopped before it removed them all go now. The old copy that a person keeps (the
+/// command; `keep_old`) stays.
+pub(super) fn finish_auto(root: &Path, live: &Path) -> Result<()> {
+    if live == root || OldCopy::of(root, live)?.is_empty() {
+        return Ok(());
+    }
+    let auto = fs::read(live.join(STATE)).ok().and_then(|b| serde_json::from_slice::<State>(&b).ok()).is_some_and(|s| !s.keep_old);
+    if auto {
+        remove_old(root, live, &mut Steps::new())?;
+    }
+    Ok(())
 }
 
 /// State 3: every live span and score of the source into a store on `gen`.
@@ -652,7 +713,7 @@ fn build(root: &Path, gen: &Path, source: &Source, opts: &Options) -> Result<Sum
 
 /// State 4: the new generation is walked with the code that read the source. Returns its count of traces.
 fn verify(gen: &Path, source: &Source, sums: &Sums) -> Result<u64> {
-    let new = Source::open(gen)?;
+    let new = Source::open(gen, SCHEMA_VERSION)?;
     let what = gen.display().to_string();
     if new.apart.is_some() || new.span_seq != source.base_seq() {
         return Err(refuse(format!("{what}: the new generation is not at the commit of the source ({} and {}, the source {})", new.span_seq, new.trace_seq, source.base_seq())));
@@ -694,6 +755,193 @@ fn copy_tail(files: &[PathBuf], gen: &Path) -> Result<()> {
         flushed(&out, &to)?;
     }
     Ok(())
+}
+
+/// The mark of an undo that lost writes, in the store folder (gate C, the musts of the log sink). A copy of a log
+/// sink can hold the lost records, under numbers that the store gives to new writes after the undo.
+pub(crate) const UNDO_MARK: &str = ".magpie-undo.json";
+
+#[derive(Serialize, Deserialize)]
+struct UndoMark {
+    /// The format that the undo left, and the format that the store has again.
+    from_compat: u32,
+    to_compat: u32,
+    /// The generation that the undo removed, and when that generation was published. A mark that names the LIVE
+    /// generation (the same number and the same moment) is of an undo that stopped before it changed the record:
+    /// it says nothing. (A later upgrade makes a generation of the same number, at another moment.)
+    generation: u64,
+    published_at_ms: i64,
+    /// The write-log numbers of the lost records.
+    first_lost: u64,
+    last_lost: u64,
+    at_ms: i64,
+}
+
+fn undo_mark(root: &Path, live: &Path) -> Result<Option<UndoMark>> {
+    let path = root.join(UNDO_MARK);
+    let mark: UndoMark = match fs::read(&path) {
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| refuse(format!("{}: the mark of an undo of an upgrade cannot be read ({e}). Nothing was changed", path.display())))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let not_done = mark.generation == crate::upgrade::generation(root, live)
+        && fs::read(live.join(STATE)).ok().and_then(|b| serde_json::from_slice::<State>(&b).ok()).is_some_and(|s| s.published_at_ms == mark.published_at_ms);
+    Ok((!not_done).then_some(mark))
+}
+
+/// The two ways out after an undo that lost writes, for a refusal. The restore from the copy holds only when the
+/// undo changed no format.
+fn ways_out(mark: &UndoMark) -> String {
+    let new_copy = "make a new backup of the store and start a new, empty copy (LogSink::start returns Nothing): the lost writes stay lost";
+    if mark.from_compat == mark.to_compat {
+        format!("Two ways out. (1) To leave the writes lost: {new_copy}. (2) To get them back: restore the store from the copy (docs/guide/log-sink.md, \"Get the writes back\"), then open it with the sink")
+    } else {
+        format!(
+            "One way out: {new_copy}. Do NOT restore the store from the copy: its records {} to {} were written in format version {}, and this store has format version {} again; they must never go into it",
+            mark.first_lost, mark.last_lost, mark.from_compat, mark.to_compat
+        )
+    }
+}
+
+/// A writer open of a store whose last undo lost writes (`UNDO_MARK`), before the log is read. `holds`: what the
+/// log sink of the open holds (None: no sink). A copy that holds a lost record is refused, with the ways out: the
+/// numbers of the copy and of the log can be equal again while their records are not (the open compares
+/// numbers). A new copy, or a copy that ends before the first lost record, ends the mark. An open with no sink
+/// leaves it. `strict`: `Options::strict_log`, the open of a restore from a copy: refused when the undo went back
+/// to another format, because the copy can hold records of that format. Changes nothing but the mark.
+pub(super) fn sink_after_undo(root: &Path, live: &Path, holds: Option<crate::SinkHolds>, strict: bool, remove: bool) -> Result<()> {
+    let path = root.join(UNDO_MARK);
+    let Some(mark) = undo_mark(root, live)? else {
+        if remove && path.exists() {
+            // Of an undo that did not happen.
+            fs::remove_file(&path)?;
+        }
+        return Ok(());
+    };
+    let what = root.display().to_string();
+    let lost = format!("an undo of an upgrade lost the writes with the write-log numbers {} to {}", mark.first_lost, mark.last_lost);
+    match holds {
+        Some(crate::SinkHolds::UpTo(kept)) if kept >= mark.first_lost => Err(refuse(format!(
+            "{what}: {lost}, and the log sink (Options::log_sink) holds the records up to {kept}: the copy holds lost writes, under numbers that this store gives to new writes. The open is refused before it changes anything. {} (the file {} is the mark of the undo; the open with a new copy removes it)",
+            ways_out(&mark),
+            path.display()
+        ))),
+        None if strict && mark.from_compat != mark.to_compat => Err(refuse(format!(
+            "{what}: {lost}, and this open reads the write log as a copy (Options::strict_log). {}. If the files in wal/ are the store's own, open it without strict_log. The open is refused before it changes anything (the file {} is the mark of the undo; the open with a new copy removes it)",
+            ways_out(&mark),
+            path.display()
+        ))),
+        Some(_) if remove => {
+            fs::remove_file(&path)?;
+            flush(root)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The log sink of an upgrade, asked in `inspect` (gate C): what the open of the new generation would refuse after
+/// the whole build is refused before a byte is written. Reads only.
+fn sink_fits(root: &Path, live: &Path, opts: &Options, tail: &wal::Tail, committed_seq: u64, queries_change: bool) -> Result<()> {
+    // With no sink: an open that reads the log as a copy (`strict_log`) after an undo to another format.
+    let Some(sink) = &opts.log_sink else { return sink_after_undo(root, live, None, opts.strict_log, false) };
+    let what = root.display().to_string();
+    if opts.durability == Durability::None {
+        return Err(Error::InvalidQuery(format!("{what}: a log sink (Options::log_sink) needs a write log: Durability::None has none. Nothing was changed")));
+    }
+    let holds = super::sink_start(sink.as_ref()).map_err(|e| refuse(format!("{what}: the log sink cannot tell what it holds (LogSink::start), and the upgrade is refused: {e}. Nothing was changed")))?;
+    // The mark of an undo first: after an undo that lost writes the copy is also "ahead", and the advice of that
+    // refusal (restore from the copy) is wrong when the undo went back to another format.
+    sink_after_undo(root, live, Some(holds), false, false)?;
+    wal::sink_from(live, Some(holds), tail.last_seq, tail.oldest, committed_seq)?;
+    // A tail that is written again starts after the commit: a copy that lacks a record of the commit cannot be
+    // filled from the new log.
+    if let (true, crate::SinkHolds::UpTo(kept)) = (queries_change, holds) {
+        if kept < committed_seq {
+            return Err(refuse(format!(
+                "{what}: the log sink (Options::log_sink) holds the records up to {kept}, and the last commit of the store holds the records up to {committed_seq}: this upgrade writes the write log again from the commit on, so the copy would have a gap. Open the store once with the sink in the build that wrote it (the open gives the sink the records), then run the upgrade. Nothing was changed"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// What `check` says of a store: what an upgrade to this build would do, and what the store folder holds of an
+/// earlier one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UpgradeCheck {
+    /// The format number of the store, and of this build.
+    pub from: u32,
+    pub to: u32,
+    /// false: the store has the format of this build; the numbers of the source below are 0.
+    pub needed: bool,
+    /// "rebuild", or "none".
+    pub kind: String,
+    /// The live generation of the store (1: its files are in the store folder itself).
+    pub generation: u64,
+    /// The live files of the store, and its write log, in bytes.
+    pub source_bytes: u64,
+    pub tail_bytes: u64,
+    /// The records of the write log that the upgrade applies; of those, the deletes by filter.
+    pub tail_records: u64,
+    pub deletes_by_filter: u64,
+    /// The upgrade changes what a query means: no delete of the write log that runs a query is carried.
+    pub queries_change: bool,
+    /// What the upgrade needs free on the volume of the store, and what is free, in bytes (None: the volume gives
+    /// no numbers). `enough_room`: free is at least the need.
+    pub need_bytes: Option<u64>,
+    pub free_bytes: Option<u64>,
+    pub enough_room: bool,
+    /// The old copy that an earlier upgrade kept: its bytes (0: none), and when that upgrade was published (ms).
+    pub old_copy_bytes: u64,
+    pub old_copy_since_ms: Option<i64>,
+    /// Folders of an upgrade that did not finish (each holds a copy of text of the store). The next `upgrade`,
+    /// `finalize`, `undo` or writer open of this build removes them.
+    pub leftovers: Vec<PathBuf>,
+}
+
+/// What an upgrade of the store in `root` would do. Only reads: no lock, no file made, also on a store that a
+/// server has open (the numbers are then of the moment). `opts`: `min_free_bytes` and `strict_log` of the store.
+pub(crate) fn check(root: &Path, opts: &Options) -> Result<UpgradeCheck> {
+    crate::json::check_build()?;
+    if !root.is_dir() {
+        return Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", root.display()))));
+    }
+    door::not_a_generation(root)?;
+    let (live, from) = door::look_source(root)?;
+    let generation = crate::upgrade::generation(root, &live);
+    let mut leftovers = Vec::new();
+    for e in fs::read_dir(root)? {
+        let e = e?;
+        if door::gen_number(&e.file_name().to_string_lossy()).is_some_and(|g| g > generation) && e.file_type()?.is_dir() {
+            leftovers.push(e.path());
+        }
+    }
+    leftovers.sort();
+    let old = old_copy(root, &live)?;
+    let mut out = UpgradeCheck {
+        from,
+        to: SCHEMA_VERSION,
+        needed: from != SCHEMA_VERSION,
+        kind: "none".into(),
+        generation,
+        enough_room: true,
+        old_copy_bytes: old.map_or(0, |o| o.0),
+        old_copy_since_ms: old.and_then(|o| o.1),
+        leftovers,
+        ..Default::default()
+    };
+    if !out.needed {
+        return Ok(out);
+    }
+    let plan = crate::upgrade::plan(from);
+    let source = Source::open(&live, from)?;
+    let tail = wal::tail(&live, source.base_seq(), opts.strict_log)?;
+    (out.kind, out.queries_change) = (plan.kind.name().into(), plan.queries_change);
+    (out.source_bytes, out.tail_bytes, out.tail_records, out.deletes_by_filter) = (source.bytes(&live)?, tail.bytes, tail.records, tail.deletes_by_filter);
+    if let Some((need, free, _)) = room_numbers(root, out.source_bytes, out.tail_bytes, opts.min_free_bytes) {
+        (out.need_bytes, out.free_bytes, out.enough_room) = (Some(need), Some(free), free >= need);
+    }
+    Ok(out)
 }
 
 /// Removes the old copy (B10): `meta.json` of the old span index first (flushed: from here an undo refuses), then
@@ -752,8 +1000,10 @@ pub(super) fn old_copy(root: &Path, live: &Path) -> Result<Option<(u64, Option<i
 /// Removes the old copy of the store in `root`, under its writer lock. A store with no old copy: nothing to do.
 pub(crate) fn finalize(root: &Path) -> Result<UpgradeReport> {
     let mut steps = Steps::new();
-    let (lock, live) = enter(root)?;
-    let mut report = UpgradeReport { from: SCHEMA_VERSION, to: SCHEMA_VERSION, kind: "finalize".into(), generation: crate::upgrade::generation(root, &live), ..Default::default() };
+    let (lock, live, number) = enter(root)?;
+    // What an upgrade that did not finish left (a full copy of the text of the store): every command removes it.
+    crate::upgrade::remove_leftovers(root, &live)?;
+    let mut report = UpgradeReport { from: number, to: number, kind: "finalize".into(), generation: crate::upgrade::generation(root, &live), ..Default::default() };
     if !OldCopy::of(root, &live)?.is_empty() {
         report.old_copy_bytes = remove_old(root, &live, &mut steps)?;
     }
@@ -767,7 +1017,8 @@ pub(crate) fn finalize(root: &Path) -> Result<UpgradeReport> {
 /// when there is one, unless `lose_writes`.
 pub(crate) fn undo(root: &Path, lose_writes: bool) -> Result<UpgradeReport> {
     let mut steps = Steps::new();
-    let (lock, live) = enter(root)?;
+    let (lock, live, number) = enter(root)?;
+    crate::upgrade::remove_leftovers(root, &live)?;
     let what = root.display().to_string();
     let state: State = match fs::read(live.join(STATE)) {
         Ok(b) => serde_json::from_slice(&b).map_err(|e| refuse(format!("{}: it cannot be read ({e}). Nothing was changed", live.join(STATE).display())))?,
@@ -784,8 +1035,8 @@ pub(crate) fn undo(root: &Path, lose_writes: bool) -> Result<UpgradeReport> {
         return Err(refuse(format!("{what}: the old copy of the store is gone (the upgrade was finalized, or a purge removed it): there is nothing to go back to. Nothing was changed")));
     }
     // The door on the old copy: both payloads, the names of its log.
-    door::look_live(&old)?;
-    let seq = commit_seq(&fs::read(live.join("meta.json"))?, &what)?.unwrap_or(0);
+    door::look_live_as(&old, state.from_compat)?;
+    let seq = commit_seq_as(&fs::read(live.join("meta.json"))?, &what, number)?.unwrap_or(0);
     let last = seq + wal::records_after(&live, seq)?;
     let writes = last.saturating_sub(state.last_record);
     if writes > 0 && !lose_writes {
@@ -795,6 +1046,19 @@ pub(crate) fn undo(root: &Path, lose_writes: bool) -> Result<UpgradeReport> {
         )));
     }
     let bytes = tree_bytes(&live);
+    if writes > 0 {
+        // The lost records keep their numbers in a copy of a log sink, and the store gives the numbers to new
+        // writes: the mark lets the next open with a sink see it (`sink_after_undo`). Before the record: a stop
+        // between the two leaves a mark of an undo that did not happen, which names the live generation and is
+        // not read.
+        steps.run("undo-write-mark", || {
+            let mark = UndoMark { from_compat: state.to_compat, to_compat: state.from_compat, generation: live_gen, published_at_ms: state.published_at_ms, first_lost: state.last_record + 1, last_lost: last, at_ms: now_ms() };
+            let mut file = File::create(root.join(UNDO_MARK))?;
+            file.write_all(&serde_json::to_vec(&mark).map_err(std::io::Error::other)?)?;
+            flushed(&file, &root.join(UNDO_MARK))?;
+            flush(root)
+        })?;
+    }
     steps.run("undo-write-temporary-record", || {
         let mut file = File::create(root.join(door::RECORD_TMP_NAME))?;
         file.write_all(&door::record_with(state.from_compat, (state.from_generation > 1).then_some(state.from_generation)))?;

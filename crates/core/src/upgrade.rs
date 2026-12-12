@@ -9,7 +9,7 @@ use std::path::Path;
 
 use crate::{Error, Options, Result};
 
-pub use crate::store::upgrade::UpgradeReport;
+pub use crate::store::upgrade::{UpgradeCheck, UpgradeReport};
 
 /// The rebuild of a store to the format of THIS build, in place (docs/DESIGN-UPGRADE.md B12, gate R): every live
 /// span and score is read and written again into the next generation folder, the tail of the write log is applied,
@@ -20,18 +20,105 @@ pub use crate::store::upgrade::UpgradeReport;
 /// old copy until `finalize`; `undo` goes back to them.
 #[doc(hidden)]
 pub fn rebuild_same(path: impl AsRef<Path>, opts: &Options) -> Result<UpgradeReport> {
-    crate::store::upgrade::rebuild(path.as_ref(), opts)
+    crate::store::upgrade::rebuild(path.as_ref(), opts, true, true)
+}
+
+/// The upgrade in place of the store in `path` to the format of this build (docs/DESIGN-UPGRADE.md B4): the steps
+/// of `STEPS` from the number of the store on. Today every step is a rebuild: every live span and score is read
+/// with the schema of the store and written again into the next generation folder, the tail of the write log is
+/// applied, and the record is moved. A store that has this build's format already: nothing is done, and the report
+/// says so (`kind` "none").
+///
+/// The store must have no writer (the call holds the writer lock). The old files stay in the store folder as the
+/// old copy until `finalize`; `undo` goes back to them. From the publish on, the build that wrote the store
+/// refuses it.
+pub fn run(path: impl AsRef<Path>, opts: &Options) -> Result<UpgradeReport> {
+    crate::store::upgrade::rebuild(path.as_ref(), opts, false, true)
+}
+
+/// What an upgrade of the store in `path` to the format of this build would do, and what the folder holds of an
+/// earlier upgrade (docs/DESIGN-UPGRADE.md B8). Only reads: it takes no lock and makes no file, so it also runs on
+/// a store that a server has open. `opts`: `min_free_bytes` and `strict_log` of the store.
+pub fn check(path: impl AsRef<Path>, opts: &Options) -> Result<UpgradeCheck> {
+    crate::store::upgrade::check(path.as_ref(), opts)
+}
+
+/// `run` with no old copy kept: the old files are removed right after the store moved to the new ones, as the
+/// upgrade of an open with `Options::upgrade: Auto` does. There is no `undo` after it.
+#[doc(hidden)]
+pub fn run_no_old_copy(path: impl AsRef<Path>, opts: &Options) -> Result<UpgradeReport> {
+    crate::store::upgrade::rebuild(path.as_ref(), opts, false, false)
+}
+
+/// What a store needs for one step of the number (B2). There is no kind "nothing": a step that changed nothing
+/// would not have raised the number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// Every span and every score is read and written again.
+    Rebuild,
+}
+
+impl Kind {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Kind::Rebuild => "rebuild",
+        }
+    }
+}
+
+/// One step of the number, from `from` to `from + 1`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Step {
+    pub from: u32,
+    pub kind: Kind,
+    /// A query of the new build can give another answer over the same documents (a tokenizer, a rule of exact
+    /// fields). Then no delete of the tail is run from its old record (B7): the tail is written again.
+    pub queries_change: bool,
+    /// `Span::rules` or `Score::normalized` of the new build refuse or change something that the old build took.
+    /// A rebuild never asks the rules for a span of the source; the flag names the steps whose test must show it.
+    pub rules_change: bool,
+}
+
+/// Every step from `door::OLDEST_SOURCE` to `SCHEMA_VERSION` of this build, in order. A real change of the format
+/// adds its row here, its fixture of the release before it, and its own test (B16). The one row today is the test
+/// format 15, in a build with the test feature `test-next-format` only.
+pub(crate) const STEPS: &[Step] = &[
+    #[cfg(feature = "test-next-format")]
+    Step { from: 14, kind: Kind::Rebuild, queries_change: false, rules_change: false },
+];
+
+/// What the steps from `from` to this build's number need together: the heaviest kind, and a flag is true when it
+/// is true for one step. The test switches `testing::QUERIES_CHANGE` and `testing::RULES_CHANGE` set the flags too.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Plan {
+    pub kind: Kind,
+    pub queries_change: bool,
+    #[allow(dead_code)] // read by the tests of a step with new rules
+    pub rules_change: bool,
+}
+
+pub(crate) fn plan(from: u32) -> Plan {
+    let steps = STEPS.iter().filter(|s| s.from >= from);
+    Plan {
+        // The heaviest kind of the steps. There is one kind today.
+        kind: steps.clone().map(|s| s.kind).next().unwrap_or(Kind::Rebuild),
+        queries_change: steps.clone().any(|s| s.queries_change) || crate::store::testing::QUERIES_CHANGE.get(),
+        rules_change: steps.clone().any(|s| s.rules_change) || crate::store::testing::RULES_CHANGE.load(std::sync::atomic::Ordering::Relaxed),
+    }
+}
+
+/// The name of the kind of the upgrade from `from` (`Error::NeedsUpgrade`).
+pub(crate) fn kind_from(from: u32) -> &'static str {
+    plan(from).kind.name()
 }
 
 /// Removes the old copy that an upgrade in place kept. After it the store has one generation, and `undo` refuses.
-#[doc(hidden)]
 pub fn finalize(path: impl AsRef<Path>) -> Result<UpgradeReport> {
     crate::store::upgrade::finalize(path.as_ref())
 }
 
 /// Goes back to the old copy that an upgrade in place kept, and removes the new generation. Writes that the store
 /// accepted after the upgrade are lost: the call refuses when there is one, unless `lose_writes`.
-#[doc(hidden)]
 pub fn undo(path: impl AsRef<Path>, lose_writes: bool) -> Result<UpgradeReport> {
     crate::store::upgrade::undo(path.as_ref(), lose_writes)
 }
@@ -67,4 +154,17 @@ pub(crate) fn remove_leftovers(root: &Path, live: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::span::SCHEMA_VERSION;
+
+    /// The table has one step for each number from the oldest source to this build's, in order, and no other.
+    #[test]
+    fn every_number_from_the_oldest_source_has_its_step() {
+        let numbers: Vec<u32> = STEPS.iter().map(|s| s.from).collect();
+        assert_eq!(numbers, (crate::door::OLDEST_SOURCE..SCHEMA_VERSION).collect::<Vec<u32>>());
+    }
 }

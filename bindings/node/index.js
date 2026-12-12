@@ -71,4 +71,17 @@ async function* chunks(native, kind, query) {
   }
 }
 
-module.exports = { Store }
+// The upgrade in place of a store that an older release wrote (an older file format). Each call takes the path of
+// the store folder, with no store open on it in this process.
+const upgradeCall = async (op, path, options, loseWrites) => {
+  if (typeof path !== 'string') throw new TypeError(`upgrade.${op}: path must be a string`)
+  return JSON.parse(await native.upgrade(op, path, JSON.stringify(options ?? null), loseWrites === true))
+}
+const upgrade = {
+  check: (path, options) => upgradeCall('check', path, options),
+  run: (path, options) => upgradeCall('run', path, options),
+  finalize: (path) => upgradeCall('finalize', path),
+  undo: (path, options) => upgradeCall('undo', path, undefined, options?.loseWrites),
+}
+
+module.exports = { Store, upgrade }

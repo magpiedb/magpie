@@ -11,8 +11,9 @@ import os
 
 from ._native import MagpieError
 from ._native import open as _open
+from ._native import upgrade as _upgrade
 
-__all__ = ["Store", "MagpieError"]
+__all__ = ["Store", "MagpieError", "upgrade"]
 
 # Compact JSON. NaN and infinity are refused (ValueError): they are not JSON, and no span field means them.
 _dumps = json.JSONEncoder(allow_nan=False, separators=(",", ":")).encode
@@ -153,3 +154,30 @@ class Store:
 
     def __exit__(self, *exc):
         self.close()
+
+
+class upgrade:
+    """The upgrade in place of a store that an older release wrote (an older file format). Not in 0.1.0, it comes
+    with the next release. Each call takes the path of the store folder; no store may be open for writing on it
+    (the calls but `check` take its writer lock)."""
+
+    @staticmethod
+    def check(path, **options):
+        """What an upgrade would do. It only reads: no lock, no file."""
+        return _loads(_upgrade("check", os.fspath(path), _dumps(options), False))
+
+    @staticmethod
+    def run(path, **options):
+        """The upgrade. The old files stay in the store folder as the old copy, until `finalize`."""
+        return _loads(_upgrade("run", os.fspath(path), _dumps(options), False))
+
+    @staticmethod
+    def finalize(path):
+        """Removes the old copy. After it there is no `undo`."""
+        return _loads(_upgrade("finalize", os.fspath(path), _dumps({}), False))
+
+    @staticmethod
+    def undo(path, lose_writes=False):
+        """Goes back to the old copy. Writes after the upgrade are lost: the call fails when there is one, unless
+        `lose_writes`."""
+        return _loads(_upgrade("undo", os.fspath(path), _dumps({}), bool(lose_writes)))

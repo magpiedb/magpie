@@ -7,7 +7,7 @@ import path from 'node:path'
 import readline from 'node:readline'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { Store } from '../index.js'
+import { Store, upgrade } from '../index.js'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magpie-node-test-'))
 after(() => fs.rmSync(root, { recursive: true, force: true }))
@@ -714,4 +714,33 @@ test('a mask policy: private data is replaced before it is stored, and counted',
   await assert.rejects(Store.open(newDir(), { ...quiet, mask: { rules: [{ builtin: 'person_name' }] } }), /invalid mask policy: rule 1 .*no built-in rule/)
   await assert.rejects(Store.open(newDir(), { ...quiet, mask: { rules: [{ name: 'x', pattern: '(' }] } }), /invalid mask policy: rule 1 \("x"\): pattern/)
   await assert.rejects(Store.open(newDir(), { ...quiet, mask: { rules: [{ builtin: 'email', action: 'hash' }] } }), /unknown field `action`/)
+})
+
+// The upgrade in place (ANU-118). This package has no older format to upgrade from, so a store of its own format
+// is what the calls can be shown on: nothing to do, and nothing changed. (A real upgrade: the tests of the engine
+// and of the server in the build with the test format.)
+test('upgrade: a store of this format needs nothing', async () => {
+  const dir = newDir()
+  const s = await Store.open(dir, { ...quiet, upgrade: 'auto' })
+  await s.write([{ traceId: 't', spanId: 'a', kind: 'llm_call', startedAt: 1000 }])
+  // The check only reads: it runs while the store is open for writing.
+  const open = await upgrade.check(dir)
+  assert.deepEqual([open.needed, open.kind, open.from, open.to, open.oldCopyBytes, open.leftovers], [false, 'none', open.to, open.to, 0, []])
+  // The other calls take the writer lock: refused while the store is open.
+  await assert.rejects(upgrade.run(dir), /another writer/)
+  await s.close()
+  const files = () => fs.readdirSync(dir, { recursive: true }).sort().join('\n')
+  const before = files()
+  const run = await upgrade.run(dir, quiet)
+  assert.deepEqual([run.kind, run.from, run.to, run.generation], ['none', open.to, open.to, 1])
+  assert.deepEqual([(await upgrade.finalize(dir)).oldCopyBytes, (await upgrade.check(dir)).needed], [0, false])
+  await assert.rejects(upgrade.undo(dir), /no upgrade to undo/)
+  await assert.rejects(upgrade.undo(dir, { loseWrites: true }), /no upgrade to undo/)
+  assert.equal(files(), before)
+  await assert.rejects(upgrade.check(newDir()), /no store at/)
+  await assert.rejects(upgrade.check(42), /path must be a string/)
+  await assert.rejects(Store.open(newDir(), { ...quiet, upgrade: 'always' }), /unknown variant `always`/)
+  const again = await Store.open(dir, { ...quiet, upgrade: 'never' })
+  assert.equal(await again.count({}), 1)
+  await again.close()
 })

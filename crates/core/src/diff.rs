@@ -385,6 +385,7 @@ impl Store {
     /// `MAX_DIFF_TEXT_BYTES` of text per run (looked at before each span: the last span read can pass it). The alignment: at most 4 bytes for each pair of steps of two lists
     /// lined up (16 MB at 2,000 and 2,000).
     pub fn diff_traces(&self, q: &DiffQuery) -> Result<TraceDiff> {
+        self.still_live()?;
         if q.a.is_empty() || q.b.is_empty() {
             return Err(bad("diff: a and b must be trace ids (not empty)"));
         }

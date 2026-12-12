@@ -9,7 +9,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from magpiedb import MagpieError, Store
+from magpiedb import MagpieError, Store, upgrade
 
 ROOT = tempfile.mkdtemp(prefix="magpie-python-test-")
 _n = 0
@@ -775,6 +775,39 @@ class StoreTest(unittest.TestCase):
             Store.open(new_dir(), mask={"rules": [{"name": "x", "pattern": "("}]}, **QUIET)
         with self.assertRaisesRegex(MagpieError, "unknown field `action`"):
             Store.open(new_dir(), mask={"rules": [{"builtin": "email", "action": "hash"}]}, **QUIET)
+
+    # The upgrade in place (ANU-118). This package has no older format to upgrade from, so a store of its own
+    # format is what the calls can be shown on: nothing to do, and nothing changed. (A real upgrade: the tests of
+    # the engine and of the server in the build with the test format.)
+    def test_upgrade_a_store_of_this_format_needs_nothing(self):
+        d = new_dir()
+        with Store.open(d, upgrade="auto", **QUIET) as s:
+            s.write([{"traceId": "t", "spanId": "a", "kind": "llm_call", "startedAt": 1000}])
+            # The check only reads: it runs while the store is open for writing.
+            c = upgrade.check(d)
+            self.assertEqual([c["needed"], c["kind"], c["from"], c["oldCopyBytes"], c["leftovers"]], [False, "none", c["to"], 0, []])
+            # The other calls take the writer lock: refused while the store is open.
+            with self.assertRaisesRegex(MagpieError, "another writer"):
+                upgrade.run(d)
+
+        def files():
+            return sorted(os.path.join(r, f) for r, _, fs in os.walk(d) for f in fs)
+
+        before = files()
+        run = upgrade.run(d, **QUIET)
+        self.assertEqual([run["kind"], run["from"], run["to"], run["generation"]], ["none", c["to"], c["to"], 1])
+        self.assertEqual(upgrade.finalize(d)["oldCopyBytes"], 0)
+        with self.assertRaisesRegex(MagpieError, "no upgrade to undo"):
+            upgrade.undo(d)
+        with self.assertRaisesRegex(MagpieError, "no upgrade to undo"):
+            upgrade.undo(d, lose_writes=True)
+        self.assertEqual(files(), before)
+        with self.assertRaisesRegex(MagpieError, "no store at"):
+            upgrade.check(new_dir())
+        with self.assertRaisesRegex(MagpieError, "unknown variant `always`"):
+            Store.open(new_dir(), upgrade="always", **QUIET)
+        with Store.open(d, upgrade="never", **QUIET) as again:
+            self.assertEqual(again.count({}), 1)
 
 
 if __name__ == "__main__":

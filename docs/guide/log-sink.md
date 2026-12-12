@@ -71,7 +71,25 @@ The open checks the answer of `start` against its write log before it changes an
 
 ## An upgrade in place and the sink
 
-Not in 0.1.0, and not a public call yet (ANU-118). A later build can rebuild a store in place for a new file format. The rebuild copies the write log into the new files and opens them once. Give that call the same `Options` as your normal open, with your sink: its open gives the sink every record that the copy lacks, as every open does, and the copy has no gap. A rebuild without the sink is an open without the sink (below, "The copy has a gap"): the next open with the sink is refused and says so. Before the old files are removed (`finalize`), an `undo` puts the store back with its log, and an open with the sink then gives it the records. An `undo` after new writes loses them in the store; the copy has them, so the copy is ahead, and the open with the sink is refused. There are two ways out. To get the lost writes back: restore from the copy (below, "Get the writes back"). To leave them lost: make a new backup of the store and start a new, empty copy (`start` returns `Nothing`). Never open the store without the sink and then with the old copy again: the copy would hold the lost records under the numbers of new ones.
+Not in 0.1.0, it comes with the next release (`magpiedb::upgrade`, ANU-118). A later build can upgrade a store in place for a new file format: it writes every span and score again into new files, copies the write log, and opens the new files once.
+
+- **Give the upgrade your sink.** Call `magpiedb::upgrade::run` with the same `Options` as your normal open, with your sink (`Options::upgrade: Auto` runs inside your open, so it has the sink of that open). Its open gives the sink every record that the copy lacks, as every open does, and the copy has no gap. The command `magpie-server upgrade` has no sink: do not use it on a store with a sink.
+- **A bad state of the sink stops the upgrade in its first step**, before a byte is written: a copy that is ahead of the store, a copy with a gap, `Durability::None`, or a `start` that fails. The errors are those of the open (above, "When the open is refused").
+- **An upgrade without the sink is an open without the sink** (above, "The copy has a gap"): the next open with the sink is refused and says so. Before the old files are removed (`finalize`), an `undo` puts the store back with its log, and an open with the sink then gives it the records.
+- **An upgrade that changes what a query means** does not carry the deletes of the write log that run a query (the report counts them, `deletes_not_run`). The copy keeps the old bytes of those records: a restore from the copy would run them. Send those deletes again after the upgrade, and after a restore.
+
+### After an undo that lost writes
+
+An `undo` after new writes loses them in the store (`undo(path, true)`). The copy has them. The store then gives their numbers to new writes, so the numbers of the copy and of the log can be equal again while their records are not. The undo leaves a mark in the store folder (`.magpie-undo.json`, with the numbers of the lost records), and **every open with a copy that holds a lost record is refused**, also after the store ran without the sink for a while. The error names the ways out:
+
+| the undo went back to | to leave the writes lost | to get the writes back |
+|---|---|---|
+| the same file format | Make a new backup of the store and start a new, empty copy (`start` returns `Nothing`). The open takes it and removes the mark. | Restore from the copy (below, "Get the writes back"), then open with the sink. |
+| an older file format | The same: a new backup and a new, empty copy. **This is the only way.** | **Not possible.** The lost records were written in the newer format, and they must never go into the store of the older format. The error says "Do NOT restore the store from the copy". An open of that store with `strict_log` (the open of a restore) is refused while the mark is there. |
+
+Never delete the mark by hand to open with the old copy: the copy would hold the lost records under the numbers of new ones.
+
+A limit: the mark is in the store folder. A build of the older release does not read it, and a backup made before the upgrade does not have it. When you restore such a backup with the older release, use only the files of the copy that were written before the upgrade.
 
 ## What a write waits for
 

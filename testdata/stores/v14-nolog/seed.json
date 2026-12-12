@@ -1,0 +1,7 @@
+{
+  "case": "nolog",
+  "format": "v14",
+  "maker": "crates/core/tests/more_maker/mod.rs, built at the tag v0.1.0",
+  "next": 4,
+  "what": "Durability::None with pieces, stopped with writes that no commit holds"
+}

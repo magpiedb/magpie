@@ -817,6 +817,7 @@ pub struct GroupRow {
 impl Store {
     /// The first `limit` matching spans, sorted. Ids come from columns; no stored text is read.
     pub fn search(&self, filter: &Filter, sort: Sort, limit: usize) -> Result<Vec<SpanRef>> {
+        self.still_live()?;
         filter.check_depth()?; // before the clone, which calls itself for each level
         Ok(self.search_query(&SearchQuery { filter: filter.clone(), sort, limit, ..Default::default() })?.spans)
     }
@@ -824,6 +825,7 @@ impl Store {
     /// One page of matching spans, sorted, from `q.cursor` on. Ids come from columns; stored text is read only for
     /// previews (one stored span per row).
     pub fn search_query(&self, q: &SearchQuery) -> Result<SpanList> {
+        self.still_live()?;
         q.filter.check_depth()?;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_SPANS, q.sort)).transpose()?;
         let s = self.searcher();
@@ -855,6 +857,7 @@ impl Store {
     }
 
     pub fn count(&self, filter: &Filter) -> Result<u64> {
+        self.still_live()?;
         filter.check_depth()?;
         let s = self.searcher();
         Ok(s.search(&*self.build(filter)?, &Count)? as u64)
@@ -863,6 +866,7 @@ impl Store {
     /// Every span of one trace with all fields, ordered by started_at, then span_id. Copies of one span id with one
     /// start (`write` twice) by the copy order (D140: the fact part, the kept texts, the line of `export`).
     pub fn get_trace(&self, trace_id: &str) -> Result<Vec<Span>> {
+        self.still_live()?;
         let s = self.searcher();
         let q = term(self.fields.trace_id, trace_id);
         let mut addrs: Vec<DocAddress> = s.search(&*q, &DocSetCollector)?.into_iter().collect();
@@ -926,6 +930,7 @@ impl Store {
 
     /// Every score of one trace (on the trace and on its spans), ordered by time, then name.
     pub fn get_scores(&self, trace_id: &str) -> Result<Vec<Score>> {
+        self.still_live()?;
         self.scores_of(term(self.fields.trace_id, trace_id))
     }
 
@@ -933,6 +938,7 @@ impl Store {
     /// (`Score::session_id`): the scores of its traces are in `get_scores`. A session can have scores before it has
     /// a trace.
     pub fn get_session_scores(&self, session_id: &str) -> Result<Vec<Score>> {
+        self.still_live()?;
         self.scores_of(term(self.fields.sc_session, session_id))
     }
 
@@ -967,6 +973,7 @@ impl Store {
     /// The list reads the newest segments only (`top_by_time`) with every shape; the count of a query that is not
     /// one term visits every match.
     pub fn find_traces(&self, tq: &TraceQuery) -> Result<TraceList> {
+        self.still_live()?;
         // The depth rule: the filter, and the span conditions of the query itself (each is one level).
         let conds = tq.root.iter().chain(&tq.any_span).chain(crate::steps::filters(&tq.steps));
         check_levels([(Levels::Trace(&tq.filter), 0)].into_iter().chain(conds.map(|c| (Levels::Span(c), 1))), "")?;
@@ -1328,6 +1335,7 @@ impl Store {
     /// Count and exact integer sums per group, over matching spans. Rows are sorted by key.
     /// The same as `aggregate_query` with no percentiles, sort or limit.
     pub fn aggregate(&self, filter: &Filter, group_by: GroupBy, metrics: &[Metric]) -> Result<Vec<GroupRow>> {
+        self.still_live()?;
         filter.check_depth()?; // before the clone
         self.aggregate_query(&AggregateQuery { filter: filter.clone(), group_by, metrics: metrics.to_vec(), ..Default::default() })
     }
@@ -1343,6 +1351,7 @@ impl Store {
     /// and `model` only. Anything else visits every matching span: any other field, a tag, an attribute, a bucket
     /// that is not whole hours, any percentile.
     pub fn aggregate_query(&self, q: &AggregateQuery) -> Result<Vec<GroupRow>> {
+        self.still_live()?;
         crate::group::aggregate(self, q) // group.rs (ANU-53)
     }
 

@@ -43,6 +43,49 @@ pub async fn open(path: String, options: String) -> napi::Result<NativeStore> {
     .await
 }
 
+/// `upgrade.check`, `upgrade.run`, `upgrade.finalize`, `upgrade.undo` of the package (`upgrade_json`).
+#[napi]
+pub async fn upgrade(op: String, path: String, options: String, lose_writes: bool) -> napi::Result<String> {
+    blocking(move || {
+        let opts = parse::<Option<OptionsJs>>(&options)?.unwrap_or_default().into_core()?;
+        upgrade_json(&op, &path, opts, lose_writes)
+    })
+    .await
+}
+
+/// The upgrade in place of a store of an older file format (magpiedb `upgrade`, ANU-118). `op`: "check" (only
+/// reads: what an upgrade would do), "run" (the upgrade; the old files stay as the old copy), "finalize" (removes
+/// the old copy), "undo" (goes back to the old copy; `lose_writes`: also when writes came after the upgrade).
+/// `options`: the options of the store, as `open` takes them. The answer is JSON.
+fn upgrade_json(op: &str, path: &str, opts: mc::Options, lose_writes: bool) -> Res<String> {
+    if path.is_empty() {
+        return Err("path must not be empty".into());
+    }
+    let report = |r: mc::upgrade::UpgradeReport| {
+        serde_json::json!({
+            "from": r.from, "to": r.to, "kind": r.kind, "generation": r.generation, "spans": r.spans, "scores": r.scores, "traces": r.traces,
+            "sourceBytes": r.source_bytes, "tailBytes": r.tail_bytes, "tailRecords": r.tail_records, "deletesByFilter": r.deletes_by_filter,
+            "deletesNotRun": r.deletes_not_run, "walSeq": r.wal_seq, "oldCopyBytes": r.old_copy_bytes, "writesLost": r.writes_lost,
+        })
+    };
+    let out = match op {
+        "check" => {
+            let c = mc::upgrade::check(path, &opts).map_err(|e| e.to_string())?;
+            serde_json::json!({
+                "from": c.from, "to": c.to, "needed": c.needed, "kind": c.kind, "generation": c.generation, "sourceBytes": c.source_bytes,
+                "tailBytes": c.tail_bytes, "tailRecords": c.tail_records, "deletesByFilter": c.deletes_by_filter, "queriesChange": c.queries_change,
+                "needBytes": c.need_bytes, "freeBytes": c.free_bytes, "enoughRoom": c.enough_room, "oldCopyBytes": c.old_copy_bytes,
+                "oldCopySinceMs": c.old_copy_since_ms, "leftovers": c.leftovers.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+            })
+        }
+        "run" => report(mc::upgrade::run(path, &opts).map_err(|e| e.to_string())?),
+        "finalize" => report(mc::upgrade::finalize(path).map_err(|e| e.to_string())?),
+        "undo" => report(mc::upgrade::undo(path, lose_writes).map_err(|e| e.to_string())?),
+        _ => return Err(format!("upgrade: no such call: {op}")),
+    };
+    Ok(out.to_string())
+}
+
 #[napi]
 impl NativeStore {
     /// Runs call `op` with its argument `arg` (JSON). Returns the answer as JSON.
@@ -278,6 +321,16 @@ struct OptionsJs {
     mask: Option<mc::MaskPolicy>,
     /// `Options::pieces` (ANU-72): keep a repeated piece of a long text once, as a pointer. Absent: the default.
     pieces: Option<bool>,
+    /// `Options::upgrade` (ANU-118): "never" (the default: the open of a store of an older file format is an error
+    /// that names the upgrade) or "auto" (a writer open upgrades the store first, and keeps no old copy).
+    upgrade: Option<UpgradeJs>,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+enum UpgradeJs {
+    Never,
+    Auto,
 }
 
 /// A field that is present, even as `null`, is `Some`. Absent stays `None` (`#[serde(default)]`).
@@ -324,6 +377,11 @@ impl OptionsJs {
             log_sink: None,
             max_sink_bytes: d.max_sink_bytes,
             strict_log: d.strict_log,
+            upgrade: match self.upgrade {
+                None => d.upgrade,
+                Some(UpgradeJs::Never) => mc::Upgrade::Never,
+                Some(UpgradeJs::Auto) => mc::Upgrade::Auto,
+            },
         })
     }
 }

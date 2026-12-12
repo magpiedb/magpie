@@ -67,8 +67,11 @@ fn dir(name: &str) -> PathBuf {
     d
 }
 
+/// In a build of a later format (today: the test feature `test-next-format`, format 15) an open for writing
+/// upgrades a fixture in place first (`Upgrade::Auto`): "whatever its upgrade is, with no step of a person".
 fn opts() -> Options {
-    Options { commit_interval: None, durability: Durability::Os, pieces: false, ..Options::default() }
+    let upgrade = if testing::NEXT_FORMAT { magpiedb::Upgrade::Auto } else { magpiedb::Upgrade::Never };
+    Options { commit_interval: None, durability: Durability::Os, pieces: false, upgrade, ..Options::default() }
 }
 
 // ---------------------------------------------------------------- the writes
@@ -385,7 +388,9 @@ fn a_later_build_keeps_the_release_fixtures() -> Result<()> {
         assert!(got.0 == want.0, "{case}: the spans and scores are not the expected ones:\n{}", got.0);
         assert!(got.1 == want.1, "{case}: the traces are not the expected ones:\n{}", got.1);
         std::fs::remove_dir_all(&copy)?;
-        if case == "clean" {
+        // A read-only open never upgrades: in a build of a later format it is `Error::NeedsUpgrade`
+        // (`tests/fixtures_more.rs`, `with_never_a_release_fixture_needs_an_upgrade_and_no_byte_changes`).
+        if case == "clean" && !testing::NEXT_FORMAT {
             let read = dir("keep-clean-read");
             copy_dir(&fixture(case), &read);
             let folder = |p: PathBuf| MmapDirectory::open(p).unwrap();

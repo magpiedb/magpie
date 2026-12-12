@@ -283,6 +283,10 @@ impl Span {
         if self.ended_at.is_some_and(|e| e < self.started_at) {
             return bad("ended_at is before started_at");
         }
+        // The test switch of a build whose rules refuse what an older build took (docs/DESIGN-UPGRADE.md B2).
+        if self.kind == crate::store::testing::RULES_CHANGE_KIND && crate::store::testing::RULES_CHANGE.load(std::sync::atomic::Ordering::Relaxed) {
+            return bad("testing::RULES_CHANGE: the rules of this build refuse this kind");
+        }
         if self.input_tokens.checked_add(self.output_tokens).is_none() {
             return bad("input_tokens + output_tokens does not fit in 64 bits");
         }
@@ -453,6 +457,8 @@ pub(crate) mod f {
     pub const PIECE_STITCHES: [&str; 2] = ["x_in", "x_out"];
     /// The first 200 characters of a text, when a pointer piece starts inside them. Stored only.
     pub const PIECE_PREVIEWS: [&str; 2] = ["pv_in", "pv_out"];
+    /// The one field that the test format 15 adds, at the end of the schema (`schema`): a number column.
+    pub const X_NEXT: &str = "x_next";
     // saved sums (rollup.rs); a row also has `kind` and `model`
     pub const RU_KEY: &str = "ru_key";
     pub const RU_HOUR: &str = "ru_hour";
@@ -598,6 +604,9 @@ pub(crate) struct Fields {
     pub w: [Field; 2],
     pub x: [Field; 2],
     pub pv: [Field; 2],
+    /// The column of the test format 15 (`f::X_NEXT`). None: a schema of format 14 (every release build, and the
+    /// source of an upgrade).
+    pub x_next: Option<Field>,
 }
 
 /// The schema. Changing it changes the file format: bump `SCHEMA_VERSION`.
@@ -625,6 +634,11 @@ pub(crate) fn schema() -> Schema {
     }
     for name in f::PIECE_PREVIEWS {
         b.add_text_field(name, STORED);
+    }
+    // The test format 15 (the test feature `test-next-format`; docs/DESIGN-UPGRADE.md B12, gate N): one more field
+    // at the end. A column with no terms and no fieldnorms.
+    if crate::store::testing::next_format() {
+        b.add_u64_field(f::X_NEXT, FAST);
     }
     b.build()
 }
@@ -763,7 +777,13 @@ fn before_pieces() -> SchemaBuilder {
 /// `tr_root_span_id` a column only (D282, F80).
 /// 14: the postings (`.idx`) and positions (`.pos`) files of both indexes are packed: blocks of 16 KiB, each zstd
 /// level 1 or raw, with a checked table (packed.rs, D-s2-1). The schema is the schema of 13.
-pub(crate) const SCHEMA_VERSION: u32 = 14;
+/// 15: ONLY in a build with the test feature `test-next-format` (no release has it): the column `x_next`, set for a
+/// span with the attribute `NEXT_ATTRIBUTE`. The format that the tests of the upgrade in place upgrade to
+/// (docs/DESIGN-UPGRADE.md B12, gate N).
+pub(crate) const SCHEMA_VERSION: u32 = if cfg!(feature = "test-next-format") { 15 } else { 14 };
+
+/// The attribute of a span for which the writer of the test format 15 sets the column `x_next` to 1.
+pub(crate) const NEXT_ATTRIBUTE: &str = "magpie.test.next";
 
 impl Fields {
     pub fn new(s: &Schema) -> Result<Fields> {
@@ -892,6 +912,7 @@ impl Fields {
             w: [g(f::PIECE_WORDS[0])?, g(f::PIECE_WORDS[1])?],
             x: [g(f::PIECE_STITCHES[0])?, g(f::PIECE_STITCHES[1])?],
             pv: [g(f::PIECE_PREVIEWS[0])?, g(f::PIECE_PREVIEWS[1])?],
+            x_next: s.get_field(f::X_NEXT).ok(),
         })
     }
 
@@ -998,6 +1019,11 @@ impl Fields {
                 }
                 None if !text.is_empty() => d.add_text(field, text),
                 None => {}
+            }
+        }
+        if let (Some(x), Some(serde_json::Value::Object(m))) = (self.x_next, &s.attributes) {
+            if m.contains_key(NEXT_ATTRIBUTE) {
+                d.add_u64(x, 1);
             }
         }
         if let Some(serde_json::Value::Object(m)) = s.attributes {
@@ -1274,15 +1300,20 @@ mod tests {
     fn the_fields_of_pieces() {
         let (all, before) = (schema(), before_pieces().build());
         let names = |s: &Schema| s.fields().map(|(_, e)| e.name().to_string()).collect::<Vec<_>>();
-        let new = ["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "r_in_end", "r_out_end", "r_piece", "w_in", "w_out", "x_in", "x_out", "pv_in", "pv_out"];
-        assert_eq!(names(&all), names(&before).into_iter().chain(new.map(str::to_string)).collect::<Vec<_>>());
+        let mut new = vec!["p_in", "p_out", "o_in", "o_out", "r_in", "r_out", "r_in_end", "r_out_end", "r_piece", "w_in", "w_out", "x_in", "x_out", "pv_in", "pv_out"];
+        // The test format 15 (the test feature `test-next-format`): one more column, the last field.
+        if cfg!(feature = "test-next-format") {
+            new.push(f::X_NEXT);
+        }
+        assert_eq!(names(&all), names(&before).into_iter().chain(new.into_iter().map(str::to_string)).collect::<Vec<_>>());
         let options: Vec<serde_json::Value> = all.fields().skip(before.fields().count()).map(|(_, e)| serde_json::to_value(e).unwrap()["options"].clone()).collect();
         let column = serde_json::json!({"indexed": false, "fieldnorms": false, "fast": true, "stored": false});
         let end = serde_json::json!({"stored": true, "fast": false});
         let words = serde_json::json!({"indexing": {"record": "basic", "fieldnorms": false, "tokenizer": "whitespace"}, "stored": false, "fast": false});
         let terms = serde_json::json!({"indexed": true, "fieldnorms": false, "fast": false, "stored": false});
         let stitches = serde_json::json!({"indexing": {"record": "position", "fieldnorms": false, "tokenizer": "raw"}, "stored": false, "fast": false});
-        let want: Vec<serde_json::Value> = [vec![column; 6], vec![end.clone(); 2], vec![terms], vec![words; 2], vec![stitches; 2], vec![end; 2]].concat();
+        let next = vec![column.clone(); cfg!(feature = "test-next-format") as usize];
+        let want: Vec<serde_json::Value> = [vec![column; 6], vec![end.clone(); 2], vec![terms], vec![words; 2], vec![stitches; 2], vec![end; 2], next].concat();
         assert_eq!(options, want);
     }
 }

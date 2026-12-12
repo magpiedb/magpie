@@ -228,6 +228,9 @@ fn child_flags() -> Vec<String> {
     if sink() {
         v.push("--sink".into());
     }
+    if let Some(old) = old_bin() {
+        v.extend(["--old-bin".to_string(), old.display().to_string()]);
+    }
     v
 }
 
@@ -239,6 +242,19 @@ fn child_flags() -> Vec<String> {
 /// slow `keep`, so the kill comes while it waits): the normal open with a sink on the same copy, the local log as it
 /// is (the review of H1: the copy must get every record that the local log has and the copy lacks). After every
 /// kill: a restore from the first backup of the store (`.base`) and the copy alone must be the state of the store.
+/// `upgrade-crash --old-bin <magpie-stress of an OLDER build>` (ANU-118 gate N): the writer of every kill is that
+/// binary, which writes the older store format; this binary (a build with a newer format, today the test feature
+/// `test-next-format`) upgrades the store in place, is killed in it, checks the store, and takes the upgrade back
+/// (`undo`) so that the older build can write again. None: one build does everything.
+fn old_bin() -> Option<PathBuf> {
+    static OLD: OnceLock<Option<PathBuf>> = OnceLock::new();
+    OLD.get_or_init(|| {
+        let a: Vec<String> = std::env::args().collect();
+        sflag(&a, "--old-bin").map(PathBuf::from)
+    })
+    .clone()
+}
+
 fn sink() -> bool {
     static SINK: OnceLock<bool> = OnceLock::new();
     *SINK.get_or_init(|| std::env::args().any(|a| a == "--sink"))
@@ -1482,7 +1498,21 @@ fn crash(a: &[String]) -> R<()> {
     let mut upgrades = [0u32; 3];
     let name = format!("{}crash{}", if upgrade { "upgrade-" } else { "" }, sflag(a, "--tag").map(|t| format!("-{t}")).unwrap_or_else(|| format!("-{}", dur_name())));
     let dir = fresh("crash")?;
-    Store::open(&dir, Options { cluster_by_trace: cluster, ..base_opts() })?.close()?;
+    // Upgrades from the format of the older build that ended; undos back to it; opens of the older build on the
+    // upgraded store that were refused with no byte changed.
+    let mut two = [0u32; 3];
+    match old_bin() {
+        // The store of the older build: its first writer makes it.
+        Some(old) => {
+            if !upgrade || sink() || cluster {
+                return Err("--old-bin is for `upgrade-crash`, without --sink and --cluster".into());
+            }
+            if !old.is_file() {
+                return Err(format!("--old-bin: no file {}", old.display()).into());
+            }
+        }
+        None => Store::open(&dir, Options { cluster_by_trace: cluster, ..base_opts() })?.close()?,
+    }
     if sink() {
         if none {
             return Err("--sink needs a write log: --durability os or disk".into());
@@ -1538,7 +1568,7 @@ fn crash(a: &[String]) -> R<()> {
     let rebuild = std::env::var("STRESS_REBUILD").ok();
     let mut in_rebuild = [0u32; 2];
     for i in 0..n {
-        let mut cmd = Command::new(exe());
+        let mut cmd = Command::new(old_bin().unwrap_or_else(exe));
         cmd.args(["child-crash", dir.to_str().unwrap(), &s(pos.0), &s(pos.1)]).stdout(Stdio::piped());
         cmd.args(child_flags()); // `--pieces` and the workload: the child makes the same texts and opens the same way
         let normal_reopen = sink() && i % 2 == 0;
@@ -1593,6 +1623,16 @@ fn crash(a: &[String]) -> R<()> {
         while Instant::now() < until && stopped_itself.is_none() {
             thread::sleep(Duration::from_millis(if itself { 5 } else { delay }));
             stopped_itself = ch.try_wait()?;
+        }
+        // Two builds: the first writer makes the store (this build cannot: it has another format). Its kill waits
+        // for its first acknowledged write, so that there is a store to upgrade. (On a busy machine a kill after
+        // 120 ms came before the store was made: "no store at".)
+        if old_bin().is_some() && acked_total == 0 {
+            let end = Instant::now() + Duration::from_secs(60);
+            while ack.lock().unwrap().1 == 0 && Instant::now() < end && stopped_itself.is_none() {
+                thread::sleep(Duration::from_millis(5));
+                stopped_itself = ch.try_wait()?;
+            }
         }
         match (stopped_itself, place) {
             // The abort of the kill point: the kill of this iteration.
@@ -1683,6 +1723,19 @@ fn crash(a: &[String]) -> R<()> {
                 }
             }
             upgrade_note = json!({"kill_after_ms": kill_after, "ended_before_the_kill": ended.is_some(), "record_changed": record(&dir) != before});
+            if let Some(old) = old_bin() {
+                // The upgrade that the kill stopped is run to its end (a published one: nothing to do).
+                let report = magpiedb::upgrade::run(&dir, &base_opts())?;
+                two[0] += (report.kind != "none" || record(&dir) != before) as u32;
+                // The door of the OLDER build on the upgraded store: its writer is refused, and no byte changes.
+                let files = folder_hash(&dir)?;
+                let out = Command::new(&old).args(["child-crash", dir.to_str().unwrap(), &s(pos.0), &s(pos.1)]).args(child_flags()).output()?;
+                if out.status.success() || folder_hash(&dir)? != files {
+                    fails.push(format!("iter {i}: THE OLDER BUILD OPENED OR CHANGED THE UPGRADED STORE (exit {}, files changed: {})", out.status, folder_hash(&dir)? != files));
+                    break;
+                }
+                two[2] += 1;
+            }
         }
         let t = Instant::now();
         let opened = if normal_reopen {
@@ -1784,6 +1837,17 @@ fn crash(a: &[String]) -> R<()> {
         if found.is_none() {
             break;
         }
+        if old_bin().is_some() {
+            // Back to the store of the older build, for its next writer: nothing was written after the upgrade,
+            // so the undo loses nothing, and the next kill checks that against the reference.
+            let report = magpiedb::upgrade::undo(&dir, false)?;
+            if report.writes_lost != 0 {
+                fails.push(format!("iter {i}: the undo lost {} writes", report.writes_lost));
+                break;
+            }
+            two[1] += 1;
+            continue;
+        }
         if sink() {
             // A restore from the first backup and the copy alone: the state of the store, also after a normal open
             // (the copy then got the records that only the local log had).
@@ -1845,6 +1909,10 @@ fn crash(a: &[String]) -> R<()> {
         },
         // `cut_texts`: the name of the result files of `--cut` (the test switch before `Options::pieces`), kept so
         // that old and new files compare: the texts that a store with pieces cuts, and their pieces.
+        "two_builds": match old_bin() {
+            Some(_) => json!({"on": true, "store_format_of_this_build": magpiedb::internals::SCHEMA_VERSION, "upgrades_from_the_older_format": two[0], "undos_back_to_it": two[1], "opens_of_the_older_build_refused_with_no_byte_changed": two[2]}),
+            None => json!({"on": false}),
+        },
         "rebuilds_of_the_whole_store": if upgrade { json!({"on": true, "ended": upgrades[0], "killed": upgrades[1], "killed_after_the_record_named_the_new_generation": upgrades[2]}) } else { json!({"on": false}) },
         "pieces": pieces(),
         "cut_texts": if pieces() { json!({"on": true, "texts_cut": cut_texts, "pieces": cut_pieces}) } else { json!({"on": false}) },
@@ -1876,8 +1944,36 @@ fn commit_seqs(dir: &Path) -> Option<(u64, u64)> {
     Some((seq(live.join("meta.json"))?, seq(live.join("traces/meta.json"))?))
 }
 
+/// Every file of a store folder with its bytes hashed, but the writer lock (an open that is refused may make the
+/// empty lock file).
+fn folder_hash(dir: &Path) -> R<Vec<(PathBuf, u64)>> {
+    fn walk(d: &Path, out: &mut Vec<(PathBuf, u64)>) -> R<()> {
+        for e in fs::read_dir(d)? {
+            let p = e?.path();
+            if p.is_dir() {
+                walk(&p, out)?;
+            } else if p.file_name().is_some_and(|n| n != ".magpie-writer.lock") {
+                use std::hash::Hasher;
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                h.write(&fs::read(&p)?);
+                out.push((p, h.finish()));
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(dir, &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
 /// The child of `upgrade-crash`: the old copy of an earlier rebuild goes, then the whole store is rebuilt in place.
+/// With `--old-bin`: the upgrade of the store of the older build (`upgrade::run`).
 fn child_upgrade(a: &[String]) -> R<()> {
+    if old_bin().is_some() {
+        magpiedb::upgrade::run(&a[2], &base_opts())?;
+        return Ok(());
+    }
     magpiedb::upgrade::finalize(&a[2])?;
     // With `--sink`: the sink of the store, on the same copy. The rebuild gives it the records that it lacks.
     let log_sink = sink().then(|| std::sync::Arc::new(DirSink::new(sink_dir(Path::new(&a[2])), Duration::ZERO, Duration::ZERO)) as std::sync::Arc<dyn LogSink>);

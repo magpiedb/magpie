@@ -20,6 +20,7 @@ target/release/magpie-server --tenants-dir ./tenants --auth keys --keys-file key
 target/release/magpie-server --dir ./traces --s3 s3://my-bucket/traces                # the writer: the store is also in the bucket
 target/release/magpie-server --s3 s3://my-bucket/traces --read-only --cache-dir ./cache --http-addr 127.0.0.1:4320 --grpc-addr 127.0.0.1:4319   # queries from the bucket
 target/release/magpie-server backup --dir ./traces --to ./backup-1   # not in 0.1.0: a copy while the server runs (section "Backup")
+target/release/magpie-server upgrade --check --dir ./traces          # not in 0.1.0: a store of an older release (section "Upgrade a store in place")
 ```
 
 With no `--dir` (after 0.1.0), the store is `magpie/traces` in the data folder of the user: `~/Library/Application Support` on macOS, `$XDG_DATA_HOME` or `~/.local/share` on Linux, `%LOCALAPPDATA%` on Windows; the start line names it. With no home folder (`HOME` not set) `--dir` is required, and `--s3` always needs `--dir`. `magpie-server demo` takes the flags of the server: it writes 22 made-up agent runs (sessions, tool calls, a retry loop, errors, tokens, costs, scores) into `magpie/demo` (or `--dir`), prints the viewer address first, and starts the server on that store. A second run replaces the samples. A `--dir` whose store has real traces and not the samples (a span with no environment `demo`, and no sample run) is refused, and nothing is written: the made-up runs would mix with real traces and their sums. A demo store keeps the traces sent to it (and the test span of `doctor`) when the demo runs again. When the server makes the data folder `magpie` itself, it is for the user alone (mode 700): traces hold prompts. With port 4318 or 4317 in use, it listens on free ports and says so. Not with `--tenants-dir`, `--s3` or `--no-ui`.
@@ -513,6 +514,40 @@ magpie-server --dir ./backup-1                                               # r
 - Rights (D: D428): the command reads the store folder, so it runs on the machine of the store as a user who can read the folder, and needs no API key. There is no backup route in the API: a key holder cannot make files on the server's disk. With `--auth keys` nothing changes.
 - S3: back up the `--dir` of the writer (a whole local store; the copy is not a writer of the bucket). The `--cache-dir` of a read-only server is not a store: refused, nothing made. The bucket is a copy too (section "S3").
 - Limits: each backup copies the whole store (no incremental backup). While it copies, files that a merge removes keep their disk space until it ends. Its speed was not measured.
+
+## Upgrade a store in place
+
+Not in 0.1.0, it comes with the next release. `magpie-server upgrade` moves a store that an older release wrote (an older file format) to the format of this build, in its folder, with no export and import (ANU-118, `src/upgrade.rs`; the work itself is `magpiedb::upgrade`, `crates/core/src/store/upgrade.rs`). The next release reads the format of 0.1.0 (14), so it has nothing to upgrade yet: the command does its work at the first release that changes the format. It was tested with a test format (15) on stores made by the code of release 0.1.0 (`tests/upgrade.rs`). The guide for an operator: `docs-site/operations/durability-upgrades.mdx`.
+
+```sh
+magpie-server upgrade --check --dir ./traces            # what it takes; only reads, also while a server runs
+magpie-server upgrade --dir ./traces                    # the upgrade (stop the server first); the old files stay as the old copy
+magpie-server upgrade --finalize --dir ./traces         # remove the old copy, when you are sure
+magpie-server upgrade --undo --dir ./traces             # or go back to the old copy
+magpie-server upgrade --tenants-dir ./tenants           # every tenant, one after another
+magpie-server --dir ./traces --upgrade auto             # or: the server upgrades at its start (no old copy, no undo)
+```
+
+| flag | default | meaning |
+|---|---|---|
+| `--check` | | What the upgrade would do: the format numbers, the bytes, the room it needs and the room that is free, the old copy or the leftover of an earlier upgrade. No lock, no file. |
+| (no flag) | | The upgrade. |
+| `--finalize` | | Removes the old copy. After it there is no undo. |
+| `--undo` | | Goes back to the old copy and removes the new files. Refused when the store took writes after the upgrade, unless `--lose-writes`. |
+| `--dir` | the default store | The store. |
+| `--tenants-dir` | | Every tenant of the folder, one after another. `--tenant <id>`: that one. |
+| `--min-free-mb` | 5% of the volume, at least `16`, at most `1024` | The free space that the store keeps. Give the value of the server. |
+| `--pieces` | off | Give it when the server has it. |
+| `--durability` | `disk` | `disk` or `os`: how the upgrade flushes what it applies from the write log. |
+
+- Output: the first line on stderr says what happened and what to do now, in plain words (with `--tenants-dir`: one line for the folder, then one per tenant). Stdout has one JSON object. `--check`: `from`, `to`, `needed`, `kind`, `generation`, `sourceBytes`, `tailBytes`, `tailRecords`, `deletesByFilter`, `queriesChange`, `needBytes`, `freeBytes`, `enoughRoom`, `oldCopyBytes`, `oldCopySinceMs`, `leftovers`. The upgrade: `from`, `to`, `kind` (`rebuild`, or `none` for a store that has the format already), `generation`, `spans`, `scores`, `traces`, `sourceBytes`, `tailBytes`, `tailRecords`, `deletesByFilter`, `deletesNotRun`, `walSeq`, `oldCopyBytes`. `--finalize`: `format`, `generation`, `freedBytes`. `--undo`: `from`, `to`, `generation`, `writesLost`, `removedBytes`. Each with `action`, `dir`, `seconds`. With `--tenants-dir`: `tenants` (one object per tenant), `failed` (`tenant`, `error`), `noStore`; `--check` adds `needUpgrade`, `oldCopiesBytes`, `needBytesWithOldCopies`. Exit code 0: done; 1: a store failed and is as it was (no JSON for one store); 2: wrong flags.
+- What the upgrade does: under the writer lock of the store (a store that a server has open is refused), it asks for room before the first byte (2 times the files, 2 times the write log, the reserve), reads every live span and score and writes it into `gen-<number>/` inside the store folder, checks the counts and a sum of every line against the old files, applies the write log, and moves the record `store.json` to the new folder in one rename. Until the rename the store is the old files, untouched: a failure removes the new folder, a kill leaves it for the next command.
+- The old copy: after the upgrade the old files stay in the store folder until `--finalize`. They use disk, and they hold text that was deleted or dropped since the upgrade: finalize before your retention period ends. `POST /v1/purge` removes the old copy too. The server writes one log line a day while a store has one. A store keeps one old copy at most.
+- A killed upgrade leaves a folder `gen-<number>` with a copy of text of the store. `--check` names it; the next `upgrade`, `--finalize`, `--undo` or start of a server of this build removes it (a folder that cannot be removed is an error that names it). Before you go back to an older release after a killed upgrade, run `--finalize` once, or delete the folder by hand.
+- The server and an older store: with no `--upgrade auto` the server does not start, changes nothing, and its message has the commands. With `--tenants-dir`, a tenant that needs an upgrade answers `503` with the fixed text `UPGRADE: the store of this tenant needs an upgrade: run magpie-server upgrade`, the log has one line for it, and the other tenants work.
+- `--upgrade auto`: the server upgrades the store at its start (one store), or at the first request of a tenant (tenants: one upgrade at a time in the server; the tenant answers `503` with `UPGRADE: the store of this tenant is being upgraded: send the request again later` until it is done; a tenant whose upgrade failed answers `503` until the server starts again). No old copy is kept: there is no undo. Not with `--s3`.
+- Rights: as `backup`, the command works on the folder, on the machine of the store, as a user who can write it. It needs no API key, and there is no route for it.
+- Limits: the store takes no writes and no reads during the upgrade. A store in a bucket has no upgrade in place yet. The time of an upgrade was not measured. Tested on one Mac.
 
 ## Query API
 

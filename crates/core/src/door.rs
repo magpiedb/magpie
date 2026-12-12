@@ -82,9 +82,23 @@ fn refuse(msg: String) -> Error {
     Error::Io(std::io::Error::other(msg))
 }
 
-/// The error for a store of another number: both numbers, and what to do.
+/// The oldest number that this build upgrades in place (docs/DESIGN-UPGRADE.md B2): 14, the format of the first
+/// release. It rises only by a decision in docs/PLAN.md, when the reader of an old format costs too much.
+pub(crate) const OLDEST_SOURCE: u32 = 14;
+
+/// Is `n` the number of an older store that this build upgrades in place (`crate::upgrade`)? Never in a build whose
+/// number is `OLDEST_SOURCE`: there no older store has a way in.
+pub(crate) fn is_source(n: u64) -> bool {
+    (u64::from(OLDEST_SOURCE)..u64::from(SCHEMA_VERSION)).contains(&n)
+}
+
+/// The error for a store of another number: both numbers, and what to do. An older store that this build upgrades
+/// in place: `Error::NeedsUpgrade`.
 pub(crate) fn version_error(what: &str, n: u64) -> Error {
     let r = SCHEMA_VERSION;
+    if is_source(n) {
+        return Error::NeedsUpgrade { what: what.to_string(), from: n as u32, to: r, kind: crate::upgrade::kind_from(n as u32) };
+    }
     let todo = if n > u64::from(r) {
         "A later build of Magpie wrote it: open it with that build, or a later one."
     } else {
@@ -127,11 +141,21 @@ pub(crate) fn read_record(bytes: &[u8], what: &str) -> Result<(u32, Option<u64>)
 /// The record of a store folder, checked: its generation (None: the store folder holds the files). Ok(None) also
 /// for a folder with no record.
 pub(crate) fn generation_of(dir: &Path) -> Result<Option<u64>> {
+    Ok(record_of_folder(dir, false)?.and_then(|r| r.1))
+}
+
+/// The record of a store folder, checked: its number and its generation. None: no record. `older_ok`: the number
+/// of an older store that this build upgrades is taken (only the upgrade in place asks so); without it that store
+/// is `Error::NeedsUpgrade`. Every other number that is not this build's is refused.
+fn record_of_folder(dir: &Path, older_ok: bool) -> Result<Option<(u32, Option<u64>)>> {
     match fs::read(dir.join(RECORD)) {
         Ok(b) => {
             let what = dir.join(RECORD).display().to_string();
-            check_record(&b, &what)?;
-            Ok(read_record(&b, &what)?.1)
+            let (n, generation) = read_record(&b, &what)?;
+            if n != SCHEMA_VERSION && !(older_ok && is_source(n.into())) {
+                return Err(version_error(&what, n.into()));
+            }
+            Ok(Some((n, generation)))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
@@ -144,6 +168,15 @@ pub(crate) fn generation_of(dir: &Path) -> Result<Option<u64>> {
 /// of another number. A folder with no record: `dir`.
 pub(crate) fn live(dir: &Path) -> Result<std::path::PathBuf> {
     Ok(match generation_of(dir)? {
+        Some(g) => dir.join(gen_name(g)),
+        None => dir.to_path_buf(),
+    })
+}
+
+/// `live` for a test that copies the files of a store by hand: also of a store of an older number that this build
+/// upgrades (a store that an older build left in a generation; `tests/model.rs` `model_two_builds`).
+pub(crate) fn live_or_source(dir: &Path) -> Result<std::path::PathBuf> {
+    Ok(match record_of_folder(dir, true)?.and_then(|r| r.1) {
         Some(g) => dir.join(gen_name(g)),
         None => dir.to_path_buf(),
     })
@@ -168,10 +201,24 @@ fn nothing_of_a_store(name: &str) -> bool {
 /// and writes nothing. `download_ok`: the S3 writer, which finishes a download itself, takes a folder with the mark
 /// (and no record yet); a record in it must still be of this build's number.
 pub(crate) fn look(path: &Path, download_ok: bool) -> Result<Look> {
+    look_how(path, download_ok, false).map(|l| l.0)
+}
+
+/// The door for the upgrade in place (`store/upgrade.rs`): as `look`, and a store of an older number that this
+/// build upgrades is taken too (the record and both payloads must then hold that one number). Returns the live
+/// folder and the number of the store. A folder with no store: an error.
+pub(crate) fn look_source(path: &Path) -> Result<(std::path::PathBuf, u32)> {
+    match look_how(path, false, true)? {
+        (Look::Store { live }, n) => Ok((live, n)),
+        (Look::Empty, _) => Err(Error::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no store at {}", path.display())))),
+    }
+}
+
+fn look_how(path: &Path, download_ok: bool, older_ok: bool) -> Result<(Look, u32)> {
     not_a_generation(path)?;
     let names: Vec<String> = match fs::read_dir(path) {
         Ok(list) => list.map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned())).collect::<std::io::Result<_>>()?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Look::Empty),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((Look::Empty, SCHEMA_VERSION)),
         Err(e) => return Err(e.into()),
     };
     // A backup that did not finish (backup.rs): never a store, whatever else is in the folder, also for the S3 writer
@@ -189,7 +236,8 @@ pub(crate) fn look(path: &Path, download_ok: bool) -> Result<Look> {
     let record = names.iter().any(|n| n == RECORD);
     // The live folder: the store folder, or the generation that the record names. Its folder must be there: a
     // record that names a generation with no folder is a store that lost its files, never a new store.
-    let live = match generation_of(path)? {
+    let (number, generation) = record_of_folder(path, older_ok)?.unwrap_or((SCHEMA_VERSION, None));
+    let live = match generation {
         Some(g) => {
             let live = path.join(gen_name(g));
             if !live.is_dir() {
@@ -209,7 +257,7 @@ pub(crate) fn look(path: &Path, download_ok: bool) -> Result<Look> {
     for meta in metas {
         match fs::read(&meta) {
             Ok(b) => {
-                crate::store::commit_seq(&b, &meta.display().to_string())?;
+                crate::store::commit_seq_as(&b, &meta.display().to_string(), number)?;
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
@@ -217,10 +265,10 @@ pub(crate) fn look(path: &Path, download_ok: bool) -> Result<Look> {
     }
     crate::wal::refuse_other_forms(&live)?;
     if record || restoring {
-        return Ok(Look::Store { live });
+        return Ok((Look::Store { live }, number));
     }
     if names.iter().all(|n| nothing_of_a_store(n)) {
-        return Ok(Look::Empty);
+        return Ok((Look::Empty, number));
     }
     Err(refuse(format!(
         "{}: the folder has files and no {RECORD}: it is not a Magpie store of this build (a store has its record from \
@@ -235,10 +283,15 @@ pub(crate) fn look(path: &Path, download_ok: bool) -> Result<Look> {
 /// `Store::open_in`): the payloads of both commits and the names in `wal/`. It reads only. (The record and the
 /// marks are of the store folder: the caller, who holds its writer lock, asked `look` there.)
 pub(crate) fn look_live(live: &Path) -> Result<()> {
+    look_live_as(live, SCHEMA_VERSION)
+}
+
+/// `look_live` on the live files of a store of the number `number` (the old copy that an undo goes back to).
+pub(crate) fn look_live_as(live: &Path, number: u32) -> Result<()> {
     for meta in [live.join("meta.json"), live.join(crate::store::TRACES_DIR).join("meta.json")] {
         match fs::read(&meta) {
             Ok(b) => {
-                crate::store::commit_seq(&b, &meta.display().to_string())?;
+                crate::store::commit_seq_as(&b, &meta.display().to_string(), number)?;
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
@@ -292,7 +345,9 @@ mod tests {
     /// another index format is a new store format. Change both numbers in one change, never one alone.
     #[test]
     fn the_numbers_of_tantivy_and_of_the_store_change_together() {
-        assert_eq!((tantivy::INDEX_FORMAT_VERSION, SCHEMA_VERSION), (7, 14));
+        assert_eq!((tantivy::INDEX_FORMAT_VERSION, SCHEMA_VERSION), (7, if cfg!(feature = "test-next-format") { 15 } else { 14 }));
+        // No number below the first release has a way in, and a build of that number upgrades nothing.
+        assert_eq!((OLDEST_SOURCE, is_source(13), is_source(14), is_source(15)), (14, false, cfg!(feature = "test-next-format"), false));
     }
 
     #[test]

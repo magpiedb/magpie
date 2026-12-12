@@ -9001,3 +9001,73 @@ No backup was refused here, also on main: the longest time apart was 9.4 s, just
 | `--durability os --pieces --rebuild 7` | 24 | 3 | 277 | 0 |
 
 **Limits.** One laptop (Apple M5, 10 CPUs, macOS 26.5.2) that other work used at the same time: the writes per run differ by 1.5 times between the rounds (`compare.txt`), so nothing here says how fast a load is. Synthetic text. Not measured: Linux, a slow network disk, the rate of a load on a quiet machine with the new order, a store in a bucket.
+
+## F-N-1. The upgrade in place, gate N (ANU-118): a test format 15, a rebuild from 14 to 15, and the door of the older build on the newer store
+
+**Status: BUILT and checked, 2026-12-12 (branch `t3/anu118-nc`). Counts, no times. One Mac. The decisions: D-N-1 to D-N-5.**
+
+What is built (docs/DESIGN-UPGRADE.md B12, gate N): the step table (`door::OLDEST_SOURCE`, `upgrade::STEPS`), the error `Error::NeedsUpgrade`, `Options::upgrade` (`Never`, `Auto`), the rebuild from a source of an older format, the write log written again when a step changes what a query means, and the test feature `test-next-format` (format 15: one more column, `x_next`; the rules of D340; never in a package). In the normal build the step table is empty: no store needs an upgrade. Every real upgrade below runs in the build with the feature, in its own target folder.
+
+The old side is never the new build. The fixtures of format 14 (`testdata/stores/v14-*`, eight) were made by the code of the tag `v0.1.0`; five of them are new (a store that stopped in a drop, in a delete, a store with no write log, with pieces, with a delete by filter in its write log).
+
+| What | Where | Result |
+|---|---|---|
+| The fixtures of 0.1.0, upgraded: every answer is the expected file; with `Never`: `NeedsUpgrade` and no byte changed | `cargo test --release -p magpiedb --features test-next-format --target-dir target/test-feature-test-next-format --test fixtures --test fixtures_more -- --test-threads=4` | 5 passed and 9 passed, 0 failed (1 ignored in each: the maker of the fixtures) |
+| The tests of the upgrade machine in the feature build (the tail written again, a delete not run, the record that does nothing, an old span that new rules refuse) | the same build, `--test upgrade`, `--lib` | 30 passed, 0 failed; the unit tests: 139 passed, 0 failed, 17 ignored |
+| The same tests in the normal build, store in its folder and in a generation | `cargo test --release -p magpiedb --test upgrade -- --test-threads=4`; `MAGPIE_TESTING_GEN_LAYOUT=1` and `=2` | 30 passed, 0 failed, three times |
+| The model test of two builds: 24 cases; the normal build keeps each store two times (as a kill leaves it; closed), the feature build upgrades all 48 in place and checks every answer of the model | `model_two_builds` (`MAGPIE_MODEL_KEEP`, then `MAGPIE_MODEL_OLD`; `docs/agents/commands.md`) | passed, two times: 48 stores of the older build upgraded and checked; 7 with a tail in the write log; 16 with pieces; 16 in a generation with an old copy (finalized first); 0 that stopped between the two commits of a commit; 0 spans with the new column (the fixtures have those) |
+| The crash test of two builds: the binary of the normal build writes and is killed; the feature build upgrades (killed at a random time), checks, undoes; the old binary is started on the upgraded store | `results/stress-upgrade-crash-anu118-two-builds-os.json` (`magpie-stress upgrade-crash --old-bin ... --durability os --n 20`) | pass; 0 of 113 acknowledged writes lost; 20 upgrades from format 14 ended; 20 undos back to it; 20 opens of the older build refused with no byte changed. Of the 20 upgrade processes 19 were killed before their end and 1 ended (a busy machine); each killed one was run again to its end |
+| The published `magpie-server` 0.1.0 against the feature build | `scripts/upgrade-from-release.sh <the server of the feature build>` (it downloads the release binary and checks its SHA-256) | OK, 7 steps: 0.1.0 stores 75 spans through OTLP; `--check` changes no file; the new server does not start, names the command and changes no file; after an upgrade killed after its step 3, 0.1.0 opens the store and answers 75 spans; after the upgrade 0.1.0 is refused and no file changes; the new server answers 75 spans and takes a write; after `--undo --lose-writes` 0.1.0 answers 75 spans |
+| Planted bugs | `results/planted-bugs-anu118.jsonl`, the rows of gate N (`FEW=1 results/anu118/plant.py N`: one run for each bug) | 14 of 15 caught. First run: bug 13 ("the upgrade of an open keeps the old files") was not caught, because the open after the upgrade removes them too (`finish_auto`); the new test `an_upgrade_with_no_old_copy_leaves_no_old_file` catches it (second run). Bug 15 did not compile in the first run (the script; fixed, caught). **Not caught: bug 3, "the source is read with the fields of the schema of the build".** The test format adds one column at the END of the schema, so every field of format 14 has the same place in both schemas, and the answers are the same. A format that moves or removes a field would show it; no test of today can |
+
+Found on the way, each seen to fail first:
+
+- `model_two_builds`, the newer half. (1) The test helper `testing::live` did not find the files of an older store that is in a generation (the door of the newer build refuses the record): every such store failed with "No such file". It now reads the record of a source too (`door::live_or_source`). (2) An older store with an old copy is refused ("a store keeps one old copy at most") and changes nothing; the test now finalizes it first, as the message says. (3) The case was not the same in two runs: the crash checks of a model case take random numbers by what a kill left in the write log. One seed in one build gave another list of operations in 1 run of 5 (seed 9018), and the upgraded store was then compared with writes that the older build never made. A normal open of that store and its upgrade gave the same 29 spans. The crash checks are out of the cases of this test (they stay in every other model test).
+- `magpie-stress upgrade-crash --old-bin`: on a busy machine the first kill came before the old binary had made the store ("no store at"). The first kill now waits for the first acknowledged write.
+
+**Limits.**
+- The format 15 is a test format: one more column, at the end. A source read with the wrong schema is not seen by any test (planted bug 3). A real format change can need more (a relink is not built, B6).
+- One Mac, small stores. No time, no size and no memory number (gate M).
+- The crash test of two builds ran with `--durability os` only (not `disk`, not `--pieces`).
+- The script with the published 0.1.0 kills the upgrade at one step (after step 3), not after each step, and does not use `import`. The kill after each step is tested with the fixtures of 0.1.0 (the server test `a_kill_at_each_step_of_the_upgrade`), where the reader after the kill is the new build.
+- S3 is gate S: "a reader of S3 takes an older manifest" is not planted.
+- `Options::upgrade: Auto` keeps no old copy: no undo.
+
+## F-C-1. The upgrade in place, gate C (ANU-118): the command, the server, the packages, the docs
+
+**Status: BUILT and checked, 2026-12-12 (branch `t3/anu118-nc`). Counts, no times. One Mac. The decisions: D-C-1 to D-C-7.**
+
+What is built: `magpie-server upgrade --check | (no flag) | --finalize | --undo [--lose-writes]` for `--dir`, `--tenants-dir` and `--tenant`; `--upgrade auto` of the server; `magpiedb::upgrade::{check, run, finalize, undo}` and `Options::upgrade` in Rust, Node and Python. Every answer of the command starts with one plain line on stderr (what happened, what to do now, with the command to copy); stdout has one JSON object. A refusal changes nothing; the room is asked before the first byte.
+
+The musts of the design for gate C:
+
+| Must | What is built | The test |
+|---|---|---|
+| A read-only store never saw the new generation by itself | Every read call asks the record (at most every 50 ms) and fails with "the store moved to another generation: open it again" (D-C-4) | `a_reader_fails_loudly_when_the_generation_changes`, `a_reader_of_the_source_answers_until_finalize` (a child process, no `refresh`) |
+| The folder of a killed upgrade stayed | `upgrade`, `--finalize`, `--undo` remove it; `--check` names it (D-C-5) | `check_only_reads_and_every_command_removes_a_leftover`; server: `every_command_removes_what_a_killed_upgrade_left` |
+| After an undo that loses writes the copy of a log sink can mix two timelines | The mark `.magpie-undo.json`; every writer open reads it (D-C-6) | `an_undo_after_writes_that_the_sink_kept_leaves_a_copy_that_is_ahead` |
+| A bad state of the sink was found after the whole build | Asked in the first step | `a_bad_sink_stops_the_upgrade_before_a_byte` |
+| Two ways out, and with another format the restore from the copy is wrong | The refusal names the way that holds; `strict_log` is refused | `after_an_undo_to_another_format_a_restore_from_the_copy_is_refused` |
+
+| What | Where | Result |
+|---|---|---|
+| The command and the server through the real binary, on copies of the fixtures of 0.1.0 | `cargo test --release -p magpie-server --features magpiedb/test-next-format --target-dir target/test-feature-test-next-format --test upgrade -- --test-threads=2` | 9 passed, 0 failed: the flags; a store that a server has open (the check reads, the upgrade is refused at the lock); the check of an older store changes no file; a server on an older store stops and names the commands, with `--upgrade auto` it upgrades and serves; upgrade, undo (refused after a write, then with `--lose-writes`), finalize; a kill after each step; the leftover; tenants (a failed tenant does not stop the others, exit 1); a server with `--upgrade auto` and tenants |
+| The same file in the normal build | `cargo test --release -p magpie-server --test upgrade` | 9 passed: the tests that need an older store print SKIPPED (not a pass); the flags and the open store run |
+| The whole server suite, normal build, with MinIO | `cargo test --release -p magpie-server --no-fail-fast` | every test binary passed but `backup`: `a_backup_killed_at_any_moment_leaves_no_copy_that_looks_whole` failed two times in the suite ("no kill came in the middle of a backup", load of the machine 20 to 29) and passed alone. Not code of this change |
+| Every command of the new docs page | run by hand on a copy of `v14-tail-filter` and on two tenants; the lines of the page are the lines that came | as the page says |
+| Node, Python | `npm test`; the Python unit tests | Node: 309 tests, 309 pass. Python: 30 tests, OK. Each has one new test: a store of this format needs nothing, every call changes nothing, the option `upgrade` (a real upgrade is not run through the packages: they have no build with the test format) |
+| `cargo check --workspace --all-targets` | | clean |
+| Planted bugs | `results/planted-bugs-anu118.jsonl`, the rows of gate C (`FEW=1 results/anu118/plant.py C`: one run for each bug) | 18 of 18 caught |
+
+Found on the way, seen to fail first: after a `refresh` that failed ("moved to another generation") a read in the next 50 ms answered the generation that was gone (`a_reader_fails_loudly_when_the_generation_changes` failed once, after a fast undo). A check that finds another generation now makes every next read ask again.
+
+**Limits.**
+- **`magpie-server --read-only` needs `--s3`, in 0.1.0 too.** No server reads a local store while another process upgrades it, so the design's test "an old read-only server answers during the upgrade" cannot exist. During an upgrade the store takes no reads and no writes.
+- A read of a read-only store can answer the old generation for up to 50 ms after the record moved.
+- `UpgradeReport.spans` and `.scores` count what the build wrote from the old files, before the records of the write log are applied (the fixture with a delete in its log: 10 written, 8 live after). The first line of the command says so.
+- The older release does not read the mark of an undo, and a backup from before the upgrade does not have it.
+- No metric for the old copy: one log line a day.
+- A disk that fills inside the build is tested in the core, not through the command (the command: the room check refuses, no byte changed).
+- A store in a bucket (`--s3`) has no upgrade (gate S). `--upgrade auto` is refused with `--s3`.
+- One Mac, a test format, small stores. No time of an upgrade is measured (gate M).
+- The planted bugs of gates N and C ran one run each (the run whose test is made for the bug), not all four runs.

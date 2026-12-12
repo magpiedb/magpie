@@ -222,6 +222,7 @@ impl Store {
     // span: 30 MB) to read one id. A column for `parent_span_id` ends that; it changes the file format
     // (`SCHEMA_VERSION`).
     pub fn trace_spans(&self, q: &TraceSpansQuery) -> Result<TraceSpanList> {
+        self.still_live()?;
         let after = q.cursor.as_deref().map(|c| Pos::decode(c, LIST_TRACE_SPANS, Sort::Oldest)).transpose()?;
         let s = self.searcher();
         let query = term(self.fields.trace_id, &q.trace_id);
@@ -256,6 +257,7 @@ impl Store {
     /// last is returned; of copies that start together, the least by the copy order (D140: the fact part, the kept
     /// texts, the line of `export`), so the answer does not depend on where the copies lie in the index.
     pub fn get_span(&self, trace_id: &str, span_id: &str) -> Result<Option<Span>> {
+        self.still_live()?;
         let s = self.searcher();
         let q = BooleanQuery::intersection(vec![term(self.fields.trace_id, trace_id), term(self.fields.span_id, span_id)]);
         let mut latest: Vec<(i64, DocAddress)> = Vec::new(); // the copies with the latest start
@@ -323,6 +325,7 @@ impl Store {
     // ponytail: in a store written in no time order, the rows of a chunk are spread over the whole document store,
     // so nearly every span costs the decompression of one block (16 KB). A bigger look-ahead if such exports show.
     pub fn export(&self, q: &ExportQuery) -> Result<Export> {
+        self.still_live()?;
         q.filter.check_depth()?;
         let query = self.build(&q.filter)?;
         Export::new(&self.searcher(), &*query, self.fields, Kind::Spans, self.owner_counts.clone())
@@ -336,6 +339,7 @@ impl Store {
     /// Chunks, lines, the commit it reads and the disk it holds: as `export`. Memory: one segment of the traces
     /// index at a time, 16 bytes per score of that segment, and one chunk.
     pub fn export_scores(&self, q: &ScoreExportQuery) -> Result<Export> {
+        self.still_live()?;
         let mut must = vec![self.of_type(DOC_SCORE)];
         must.extend(time_range(self.fields.sc_at, q.from, q.to));
         Export::new(&self.tsearcher(), &BooleanQuery::intersection(must), self.fields, Kind::Scores, crate::owners::counts())

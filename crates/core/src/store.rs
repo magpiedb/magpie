@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::JoinHandle;
@@ -74,6 +74,19 @@ pub enum Durability {
     Os,
     /// The write is in the log on disk before `write` returns. It survives a crash of the machine.
     Disk,
+}
+
+/// What an open does with a store of an older format that this build upgrades in place (`Options::upgrade`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Upgrade {
+    /// The open fails with `Error::NeedsUpgrade` and changes nothing. A person runs the upgrade (`magpie-server
+    /// upgrade`, `magpiedb::upgrade::run`), which keeps the old files until its finalize.
+    #[default]
+    Never,
+    /// An open for WRITING runs the upgrade first, then opens the store. The old files are removed right after the
+    /// upgrade: there is no way back but a copy that the user made before. A read-only open never upgrades: it
+    /// fails with `Error::NeedsUpgrade`.
+    Auto,
 }
 
 #[derive(Clone, Debug)]
@@ -178,6 +191,11 @@ pub struct Options {
     /// a damaged record ends its file and a number out of order ends the replay, the rule for the torn tail of a
     /// crash (a store comes back after a power cut with the accepted writes up to the damage).
     pub strict_log: bool,
+    /// What an open does with a store of an older format (`Upgrade`). `Never` (the default): the open fails with
+    /// `Error::NeedsUpgrade` and changes nothing; an upgrade is a decision (from its publish on, the build that
+    /// wrote the store refuses it, the store takes no writes while it runs, and it needs room for a second copy).
+    /// `Auto`: an open for writing upgrades first, and removes the old files.
+    pub upgrade: Upgrade,
 }
 
 // `Options` was `UnwindSafe` and `RefUnwindSafe` before it held a sink, and callers depend on it (`catch_unwind`
@@ -213,6 +231,7 @@ impl Default for Options {
             log_sink: None,
             max_sink_bytes: 256 << 20,
             strict_log: false,
+            upgrade: Upgrade::Never,
         }
     }
 }
@@ -1096,6 +1115,31 @@ pub mod testing {
             layout
         })
     }
+    /// The test feature `test-next-format` of this crate is on: the format of the store is 15, with the column
+    /// `x_next` (span.rs `SCHEMA_VERSION`). A release must never have it: `.github/release-check.sh` looks for
+    /// `NEXT_FORMAT_MARK` in the built library.
+    pub const NEXT_FORMAT: bool = cfg!(feature = "test-next-format");
+    /// The words that only a build with the test feature `test-next-format` has in its file.
+    #[cfg(feature = "test-next-format")]
+    pub static NEXT_FORMAT_MARK: &str = "magpiedb-built-with-test-feature:test-next-format";
+    /// `NEXT_FORMAT`, read where every store passes (the schema): that keeps the mark in the built library.
+    pub(crate) fn next_format() -> bool {
+        #[cfg(feature = "test-next-format")]
+        return !std::hint::black_box(NEXT_FORMAT_MARK).is_empty();
+        #[cfg(not(feature = "test-next-format"))]
+        false
+    }
+    /// How many live span documents of the store have a value in the column `x_next` of the test format 15. 0 in
+    /// every build without the test feature (no such column).
+    pub fn x_next_count(store: &super::Store) -> crate::Result<u64> {
+        let searcher = store.searcher();
+        let mut n = 0;
+        for seg in searcher.segment_readers() {
+            let Some(column) = seg.fast_fields().column_opt::<u64>(crate::span::f::X_NEXT)? else { continue };
+            n += (0..seg.max_doc()).filter(|d| !seg.is_deleted(*d) && column.first(*d).is_some()).count() as u64;
+        }
+        Ok(n)
+    }
     /// The test feature `pieces-default` of this crate is on: `Options::default().pieces` is true. For runs of whole
     /// test suites only. A release must never have it:
     /// `.github/release-check.sh` looks for `TEST_FEATURE_MARK` in the built library.
@@ -1777,6 +1821,12 @@ pub mod testing {
     /// Every upgrade, finalize and undo of this process (store/upgrade.rs) stops the process (`abort`, no clean-up)
     /// right after its step with this number (1: the first; the names: `UPGRADE_STEPS`). 0: never.
     pub static UPGRADE_ABORT_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// The rules of this build refuse a span that an older build took (`upgrade::Step::rules_change`): with this
+    /// on, `Span::rules` refuses a span of the kind `RULES_CHANGE_KIND`. For the whole process (the rules are asked
+    /// on the thread of the caller and on the writer thread).
+    pub static RULES_CHANGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// The kind of a span that `Span::rules` refuses while `RULES_CHANGE` is on.
+    pub const RULES_CHANGE_KIND: &str = "magpie.test.old-rule";
     /// What `UPGRADE_HOOK` holds.
     pub type UpgradeHook = std::rc::Rc<dyn Fn(&str)>;
     thread_local! {
@@ -1793,6 +1843,9 @@ pub mod testing {
         /// finds it: 1: the first span (one more character in its output). 2: every copy of the span `s1` of the
         /// trace `t0000` in the same way (two equal copies stay equal: a sum by XOR does not see it). 0: nothing.
         pub static UPGRADE_CHANGE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+        /// The upgrades of this thread act as a step that changes what a query means (docs/DESIGN-UPGRADE.md B2,
+        /// B7; `upgrade::Step::queries_change`): the tail is written again, and no delete of it is run.
+        pub static QUERIES_CHANGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// Called with the name of each step of such a call of this thread, before the step runs.
         pub static UPGRADE_HOOK: std::cell::RefCell<Option<UpgradeHook>> = const { std::cell::RefCell::new(None) };
     }
@@ -1832,9 +1885,10 @@ pub mod testing {
     }
     /// The folder of the live files of the store in `dir`, for a test that looks into the files of a store (its
     /// `meta.json`, `traces/`, `wal/`, `spool/`, a segment file): the store folder, or its generation (door.rs
-    /// `live`). A folder with no record, or with a record that this build refuses: `dir`.
+    /// `live`), also of a store of an older number that this build upgrades. A folder with no record, or with a record
+    /// that this build refuses: `dir`.
     pub fn live(dir: impl AsRef<std::path::Path>) -> std::path::PathBuf {
-        crate::door::live(dir.as_ref()).unwrap_or_else(|_| dir.as_ref().to_path_buf())
+        crate::door::live_or_source(dir.as_ref()).unwrap_or_else(|_| dir.as_ref().to_path_buf())
     }
     /// For a test that copies the files of a store by hand into `dst` (a "crash copy"): keeps the layout of the
     /// store in `src`. A store in the generation layout: everything of its store folder but the live generation
@@ -1942,7 +1996,7 @@ pub mod testing {
                     }
                     // Files of the store folder itself: the record, the locks and marks (names with a dot), the
                     // files of the S3 writer, the file of an upgrade.
-                    None if sub.is_empty() && (name.starts_with('.') || [crate::door::RECORD, "s3-writer.lock", "s3-writer.json", "s3-writer.json.tmp", crate::upgrade::STATE].contains(&name.as_str())) => {}
+                    None if sub.is_empty() && (name.starts_with('.') || [crate::door::RECORD, "s3-writer.lock", "s3-writer.json", "s3-writer.json.tmp", crate::upgrade::STATE, crate::store::upgrade::UNDO_MARK].contains(&name.as_str())) => {}
                     None => changes.push(format!("{key}: a new file")),
                 }
             }
@@ -3765,6 +3819,8 @@ impl Writer {
 struct CopyColumns {
     numbers: [(Field, tantivy::columnar::Column<u64>); 4],
     flags: [(Field, tantivy::columnar::Column<bool>); 4],
+    /// The column of the test format 15 (`f::X_NEXT`), when the schema and the segment have it.
+    next: Option<(Field, tantivy::columnar::Column<u64>)>,
 }
 
 /// The fields of a span document that are not stored: `copy_document` takes them from their columns. A new field
@@ -3782,6 +3838,10 @@ impl CopyColumns {
         Ok(CopyColumns {
             numbers: [number(COPIED_NUMBERS[0])?, number(COPIED_NUMBERS[1])?, number(COPIED_NUMBERS[2])?, number(COPIED_NUMBERS[3])?],
             flags: [flag(COPIED_FLAGS[0])?, flag(COPIED_FLAGS[1])?, flag(COPIED_FLAGS[2])?, flag(COPIED_FLAGS[3])?],
+            next: match schema.get_field(f::X_NEXT) {
+                Ok(field) => ff.column_opt::<u64>(f::X_NEXT)?.map(|column| (field, column)),
+                Err(_) => None,
+            },
         })
     }
 }
@@ -3821,6 +3881,11 @@ fn copy_document(fs: &Fields, stored: &TantivyDocument, columns: &CopyColumns, d
     for (field, column) in &columns.flags {
         if let Some(b) = column.first(doc) {
             new.add_bool(*field, b);
+        }
+    }
+    if let Some((field, column)) = &columns.next {
+        if let Some(n) = column.first(doc) {
+            new.add_u64(*field, n);
         }
     }
     (new, bytes)
@@ -3934,12 +3999,21 @@ fn remove_unfinished(index: &Index, dir: &Path, lock: bool) -> Result<()> {
 /// The write-log number in a commit payload. Refuses another format, and another compatibility number (the door,
 /// `door::version_error`).
 fn payload_seq(payload: &str, what: &str) -> Result<u64> {
+    payload_seq_as(payload, what, SCHEMA_VERSION)
+}
+
+/// `payload_seq` for a store of the number `number`: this build's, or the number of an older store that the
+/// upgrade in place reads (`door::look_source`, upgrade.rs `Source`).
+fn payload_seq_as(payload: &str, what: &str, number: u32) -> Result<u64> {
     let info: CommitInfo = serde_json::from_str(payload).map_err(|_| refuse(format!("{what}: not a magpie store")))?;
     if info.format != "magpie" {
         return Err(refuse(format!("{what}: format {:?}, not a magpie store", info.format)));
     }
-    if info.schema_version != SCHEMA_VERSION {
-        return Err(crate::door::version_error(what, info.schema_version.into()));
+    if info.schema_version != number {
+        if number == SCHEMA_VERSION {
+            return Err(crate::door::version_error(what, info.schema_version.into()));
+        }
+        return Err(refuse(format!("{what}: format version {}, and the record of the store says format version {number}: the files of the store are of two formats. Nothing was changed.", info.schema_version)));
     }
     Ok(info.wal_seq)
 }
@@ -3947,6 +4021,11 @@ fn payload_seq(payload: &str, what: &str) -> Result<u64> {
 /// The write-log number of the commit in a `meta.json`. None: no commit of ours yet (a new index). It reads the
 /// file as JSON, not with Tantivy: the door asks it before anything opens an index (door.rs).
 pub(crate) fn commit_seq(meta: &[u8], what: &str) -> Result<Option<u64>> {
+    commit_seq_as(meta, what, SCHEMA_VERSION)
+}
+
+/// `commit_seq` for a store of the number `number` (`payload_seq_as`).
+pub(crate) fn commit_seq_as(meta: &[u8], what: &str, number: u32) -> Result<Option<u64>> {
     #[derive(Deserialize)]
     struct Meta {
         payload: Option<String>,
@@ -3955,7 +4034,7 @@ pub(crate) fn commit_seq(meta: &[u8], what: &str) -> Result<Option<u64>> {
     }
     let m: Meta = serde_json::from_slice(meta).map_err(|e| refuse(format!("{what}: meta.json cannot be read: {e}")))?;
     match m.payload {
-        Some(p) => payload_seq(&p, what).map(Some),
+        Some(p) => payload_seq_as(&p, what, number).map(Some),
         None if m.segments.is_empty() => Ok(None),
         None => Err(refuse(format!("{what}: a Tantivy index, but not a magpie store"))),
     }
@@ -4202,6 +4281,9 @@ struct Follow {
     /// are in the store folder). A reload reads the record again: after an upgrade in place or its undo the store
     /// is in another folder, and the commit number alone does not say so (docs/DESIGN-UPGRADE.md B4, U6).
     home: Option<(PathBuf, Option<u64>)>,
+    /// When a read last asked the record for the generation (ms after `born`): `still_live`.
+    asked: AtomicU64,
+    born: Instant,
 }
 
 /// What a reader of the folder knows about the writer of a store whose two `meta.json` are not a whole commit.
@@ -4249,6 +4331,9 @@ impl<'a> WriterLook<'a> {
 
 /// How long a read-only open waits for a LIVE writer that is between its two commits (D548), in ms.
 pub(crate) const OPEN_WAIT_MS: u64 = 60_000;
+
+/// A read of a read-only store asks the record of the store for its generation at most this often.
+const GENERATION_ASK_MS: u64 = 50;
 
 pub(crate) fn read_wait() -> Duration {
     Duration::from_millis(testing::READ_WAIT_MS.load(Relaxed))
@@ -4319,7 +4404,7 @@ impl Follow {
                     match opened {
                         Ok(readers) => {
                             let snap = Arc::new(Mutex::new((readers[0].searcher(), readers[1].searcher())));
-                            return Ok(Follow { dirs, indexes: ix, readers, snap, at: Mutex::new((metas, files)), prefetch, what, home });
+                            return Ok(Follow { dirs, indexes: ix, readers, snap, at: Mutex::new((metas, files)), prefetch, what, home, asked: AtomicU64::new(0), born: Instant::now() });
                         }
                         // A merge of the writer may have deleted a file of this commit already: again.
                         Err(e) => (e, *not_opened.get_or_insert_with(Instant::now) + read_wait()),
@@ -4340,6 +4425,10 @@ impl Follow {
         let Some((root, opened)) = &self.home else { return Ok(()) };
         let now = crate::door::generation_of(root)?;
         if now != *opened {
+            // Every read from here on asks again (`still_live`), also a read right after a `refresh` that failed:
+            // with the time of the last ask kept, a read in the next `GENERATION_ASK_MS` answered the generation
+            // that is gone (seen in `a_reader_fails_loudly_when_the_generation_changes` after a fast undo).
+            self.asked.store(u64::MAX, Relaxed);
             let name = |g: &Option<u64>| g.map_or("the store folder itself".to_string(), crate::door::gen_name);
             return Err(refuse(format!(
                 "{}: the store moved to another generation: open it again (this reader opened the files in {}, and the record now names {})",
@@ -4349,6 +4438,32 @@ impl Follow {
             )));
         }
         Ok(())
+    }
+
+    /// A read of the store: the record still names the generation that this reader opened. The watch of
+    /// `meta.json` cannot tell: after an upgrade in place (or its undo) that file never changes again, and the
+    /// reader would answer the old state for ever, with no error (docs/DESIGN-UPGRADE.md, gate C, must 1). One
+    /// small read of the record, at most every `GENERATION_ASK_MS`.
+    fn still_live(&self) -> Result<()> {
+        if self.home.is_none() {
+            return Ok(());
+        }
+        let now = self.born.elapsed().as_millis() as u64;
+        let last = self.asked.load(Relaxed);
+        if last != u64::MAX && now < last + GENERATION_ASK_MS {
+            return Ok(());
+        }
+        match self.same_generation() {
+            Ok(()) => {
+                self.asked.store(now, Relaxed);
+                Ok(())
+            }
+            Err(e) => {
+                // Every read asks again until the record names this generation again (an undo).
+                self.asked.store(u64::MAX, Relaxed);
+                Err(e)
+            }
+        }
     }
 
     /// Files of `files` that `had` does not name.
@@ -4893,7 +5008,16 @@ impl Store {
         // the mark of a download that did not finish, the record, both payloads, the names in `wal/`. A store of
         // another number, or a folder with files and no record, is refused here, before anything below changes a
         // byte. (The spool was once emptied before the payloads were read: a refused store lost its spool.)
-        let look = crate::door::look(&root, false)?;
+        let look = match crate::door::look(&root, false) {
+            // An older store, and the caller asked for the upgrade at the open (`Upgrade::Auto`): the upgrade (it
+            // takes the writer lock itself), with no old copy kept, then this open again.
+            Err(Error::NeedsUpgrade { .. }) if opts.upgrade == Upgrade::Auto => {
+                drop(lock);
+                upgrade::rebuild(&root, &opts, false, false)?;
+                return Store::open_how(&root, opts, apply_log);
+            }
+            look => look?,
+        };
         let path = match look {
             crate::door::Look::Store { live } => {
                 // The mark of a damaged write log (wal.rs, docs/DESIGN-PIECES.md 3.8): looked for after the writer
@@ -4905,6 +5029,10 @@ impl Store {
                 // What an upgrade that did not finish left (B3): after the door and the two refusals above, so an
                 // open that is refused changes nothing.
                 crate::upgrade::remove_leftovers(&root, &live)?;
+                // The old files of an upgrade at an open (`Upgrade::Auto`), when a stop left them: they go now.
+                if opts.upgrade == Upgrade::Auto {
+                    upgrade::finish_auto(&root, &live)?;
+                }
                 live
             }
             // A new store: its record first, then its indexes. A stop between the two leaves a folder with the
@@ -5032,6 +5160,10 @@ impl Store {
                 Some(s) if apply_log => Some(sink_start(s.as_ref()).map_err(|e| refuse(format!("{}: the log sink cannot tell what it holds (LogSink::start), and the open is refused: {e}", path.display())))?),
                 _ => None,
             };
+            if apply_log {
+                // An undo of an upgrade that lost writes (gate C of ANU-118): a copy that holds them is refused.
+                upgrade::sink_after_undo(&root, &path, holds, opts.strict_log, true)?;
+            }
             let (wal, replay) = Wal::open(&path, span_seq, opts.durability == Durability::Disk, refs, refs && opts.durability == Durability::None, opts.strict_log, holds)?;
             let sink_from = wal.sink_from();
             let back = refs.then(|| wal.read_back());
@@ -5819,6 +5951,15 @@ impl Store {
         Ok(n)
     }
 
+    /// The first thing of every read call: a read-only store whose store folder moved to another generation (an
+    /// upgrade in place, its undo) fails, and names what to do (`Follow::still_live`). A writer: nothing.
+    pub(crate) fn still_live(&self) -> Result<()> {
+        match &self.follow {
+            Some(f) => f.still_live(),
+            None => Ok(()),
+        }
+    }
+
     /// (span index, traces index) at the same commit.
     pub(crate) fn both(&self) -> (Searcher, Searcher) {
         self.snap.lock().unwrap().clone()
@@ -6283,7 +6424,7 @@ mod tests {
             let name = entry.name();
             let is_copied = COPIED_NUMBERS.contains(&name) || COPIED_FLAGS.contains(&name);
             copied += is_copied as usize;
-            assert!(is_copied || pieces.contains(&name) || not_of_a_span.iter().any(|p| name.starts_with(p)), "the field {name:?} is not stored, and a rebuild does not copy it from its column");
+            assert!(is_copied || name == f::X_NEXT || pieces.contains(&name) || not_of_a_span.iter().any(|p| name.starts_with(p)), "the field {name:?} is not stored, and a rebuild does not copy it from its column");
         }
         assert_eq!(copied, 8, "a name of the copy list is not a field that is not stored");
     }

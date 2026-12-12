@@ -62,6 +62,8 @@ pub struct Local {
     why: Mutex<String>,
     /// The server is stopping: no more reopen.
     stopping: AtomicBool,
+    /// When the log last named the old copy of an upgrade (one line a day).
+    old_copy_said: Mutex<Option<Instant>>,
 }
 
 /// Has the volume of `dir` too little room to open a store for writing: under the reserve of `opts`, or under 1 MiB?
@@ -85,6 +87,48 @@ pub(crate) fn open_read_only(dir: &Path, opts: &Options) -> Result<Store, magpie
     })
 }
 
+/// The message of a start that a store of an older format stops: what the store is, that nothing was changed, and
+/// every way on, each as a command to copy.
+pub fn needs_upgrade(dir: &Path, e: &magpiedb::Error) -> String {
+    let (from, to) = match e {
+        magpiedb::Error::NeedsUpgrade { from, to, .. } => (*from, *to),
+        _ => (0, 0),
+    };
+    let d = dir.display();
+    format!(
+        "the server did not start: the store {d} needs an upgrade. An older release of Magpie wrote it (format version {from}); this build works with format version {to}. Nothing was changed. Do one of:\n  \
+         1. See what it takes:  magpie-server upgrade --check --dir {d}\n     \
+            Then upgrade:       magpie-server upgrade --dir {d}\n     \
+            (it keeps the old files as an old copy, so `magpie-server upgrade --undo --dir {d}` goes back). Then start the server again.\n  \
+         2. Or let the server do it at its start: add --upgrade auto (no old copy is kept: no undo).\n  \
+         3. Or start the release of Magpie that wrote the store: it still opens it."
+    )
+}
+
+/// How often the log names the old copy that an upgrade in place kept.
+const OLD_COPY_LINE: Duration = Duration::from_secs(24 * 3600);
+
+/// One log line a day while a store has the old copy of an upgrade in place (docs/DESIGN-UPGRADE.md B10): it holds
+/// text that deletes and the retention removed from the store since, and it uses disk. `said`: when the line was
+/// last written for this store. `flags`: the flags that name the store to the command.
+pub(crate) fn say_old_copy(store: &Store, what: &str, flags: &str, said: &mut Option<Instant>) {
+    if said.is_some_and(|at| at.elapsed() < OLD_COPY_LINE) {
+        return;
+    }
+    *said = Some(Instant::now());
+    if let Ok(Some((bytes, since))) = store.old_copy() {
+        let days = since.map(|ms| {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+            format!(", kept for {} days", (now - ms).max(0) / 86_400_000)
+        });
+        eprintln!(
+            "magpie-server: {what} still has the old copy of its upgrade ({} MB{}). It holds the store as it was before the upgrade, also text that was deleted or dropped since. When you are sure of the upgrade, remove it: `magpie-server upgrade --finalize {flags}` (stop the server first). A purge removes it too.",
+            bytes.div_ceil(1 << 20),
+            days.unwrap_or_default()
+        );
+    }
+}
+
 impl Local {
     /// Opens the store for writing. When that fails AND the volume has no room (`no_room`), the store is opened
     /// read-only, the log says why, and `look` tries again: a server on a full disk starts and answers queries.
@@ -98,9 +142,12 @@ impl Local {
             state: Mutex::new(State { said, next: Instant::now() + wait, wait, refused: 0 }),
             why: Mutex::new(String::new()),
             stopping: AtomicBool::new(false),
+            old_copy_said: Mutex::new(None),
         };
         let e = match Store::open(dir, opts.clone()) {
             Ok(store) => return Ok(local(store, Said::Writes, FIRST)),
+            // A store of an older format (ANU-118): the start stops, and the message is the whole instruction.
+            Err(e @ magpiedb::Error::NeedsUpgrade { .. }) => return Err(needs_upgrade(dir, &e)),
             Err(e) => e,
         };
         // Read-only only when the cause is room: the error says so, or the volume is under what an open needs.
@@ -135,6 +182,7 @@ impl Local {
             state: Mutex::new(State { said: Said::Cannot, next: Instant::now() + FIRST, wait: FIRST, refused: 0 }),
             why: Mutex::new(e.to_string()),
             stopping: AtomicBool::new(false),
+            old_copy_said: Mutex::new(None),
         };
         Ok(l)
     }
@@ -186,6 +234,9 @@ impl Local {
             return;
         }
         let mut state = self.state.lock().unwrap();
+        if let Some(s) = self.slot.read().unwrap().as_ref() {
+            say_old_copy(s, "the store", &format!("--dir {}", self.dir.display()), &mut self.old_copy_said.lock().unwrap());
+        }
         let (health, refused) = match self.slot.read().unwrap().as_ref() {
             Some(s) => (Some(s.health()), s.refused_writes()),
             None => (None, 0),

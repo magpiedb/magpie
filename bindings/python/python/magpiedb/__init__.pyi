@@ -15,7 +15,7 @@ from typing import Any, Dict, Iterator, List, Literal, Optional, Sequence, Tuple
 
 from typing_extensions import Unpack
 
-__all__ = ["Store", "MagpieError"]
+__all__ = ["Store", "MagpieError", "upgrade"]
 
 Status = Literal["unset", "ok", "error"]
 
@@ -958,6 +958,12 @@ class Options(TypedDict, total=False):
     #: and a piece that an earlier span of the same trace and hour holds is stored once. Not a part of the file
     #: format: a store opens with either value. Default False.
     pieces: bool
+    #: Not in 0.1.0, it comes with the next release. A store that an older release wrote (an older file format):
+    #: "never" (default): the open raises an error that names the upgrade (`upgrade.check`, `upgrade.run`), and
+    #: changes nothing. "auto": an open for writing upgrades the store in place first. With "auto" no old copy is
+    #: kept: there is no `upgrade.undo`, and the older release refuses the store from then on. A read-only open
+    #: never upgrades.
+    upgrade: Literal["never", "auto"]
 
 class MaskRule(TypedDict, total=False):
     """One rule: `builtin` or `pattern`. The built-in rules are narrow on purpose, and none finds names of people:
@@ -1175,3 +1181,69 @@ class Store:
         """Commits, waits for merges and releases the writer lock. Later calls raise MagpieError."""
     def __enter__(self) -> "Store": ...
     def __exit__(self, *exc: object) -> None: ...
+
+
+class UpgradeCheck(TypedDict):
+    """What `upgrade.check` says. `from` and `to`: the format number of the store and of this package. `needed`:
+    False when the store has the format of this package. `kind`: "rebuild" or "none". `needBytes`, `freeBytes`:
+    what the upgrade needs free on the volume of the store and what is free (None: the volume gives no numbers).
+    `oldCopyBytes`: the old copy of an earlier upgrade (0: none). `leftovers`: folders of an upgrade that did not
+    finish; the next `upgrade.run`, `finalize`, `undo` or open for writing removes them."""
+
+    to: int
+    needed: bool
+    kind: str
+    generation: int
+    sourceBytes: int
+    tailBytes: int
+    tailRecords: int
+    deletesByFilter: int
+    queriesChange: bool
+    needBytes: Optional[int]
+    freeBytes: Optional[int]
+    enoughRoom: bool
+    oldCopyBytes: int
+    oldCopySinceMs: Optional[int]
+    leftovers: List[str]
+
+class UpgradeReport(TypedDict):
+    """What `upgrade.run`, `upgrade.finalize` and `upgrade.undo` say (also the key `from`). `kind`: "rebuild",
+    "none" (the store had the format already), "finalize" or "undo". `deletesNotRun`: deletes of the write log that
+    were not run because the upgrade changes what a query means: send them again. `oldCopyBytes`: `run`: the bytes
+    of the old copy that is kept; `finalize`: the bytes removed; `undo`: the bytes of the new files removed.
+    `writesLost`: `undo`: the writes after the upgrade that are lost."""
+
+    to: int
+    kind: str
+    generation: int
+    spans: int
+    scores: int
+    traces: int
+    sourceBytes: int
+    tailBytes: int
+    tailRecords: int
+    deletesByFilter: int
+    deletesNotRun: int
+    walSeq: int
+    oldCopyBytes: int
+    writesLost: int
+
+class upgrade:
+    """The upgrade in place of a store that an older release wrote (an older file format). Not in 0.1.0, it comes
+    with the next release. No store may be open for writing on the folder (the calls but `check` take its writer
+    lock)."""
+
+    @staticmethod
+    def check(path: Union[str, os.PathLike[str]], **options: Unpack[Options]) -> UpgradeCheck:
+        """What an upgrade would do. It only reads: no lock, no file."""
+    @staticmethod
+    def run(path: Union[str, os.PathLike[str]], **options: Unpack[Options]) -> UpgradeReport:
+        """The upgrade. Until its last step the store is as it was (a failure changes nothing). After it the old
+        files stay in the store folder as the old copy, until `finalize`; `undo` goes back to them."""
+    @staticmethod
+    def finalize(path: Union[str, os.PathLike[str]]) -> UpgradeReport:
+        """Removes the old copy. After it there is no `undo`."""
+    @staticmethod
+    def undo(path: Union[str, os.PathLike[str]], lose_writes: bool = False) -> UpgradeReport:
+        """Goes back to the old copy. Writes after the upgrade are lost: the call raises when there is one, unless
+        `lose_writes`."""

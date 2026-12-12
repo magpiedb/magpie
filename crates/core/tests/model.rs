@@ -4365,6 +4365,59 @@ fn check_cut_needles(ctx: &str, st: &Store, m: &State, needles: &[(usize, Text, 
     }
 }
 
+thread_local! {
+    /// The case that this thread runs is a case of `model_two_builds`.
+    static TWO_BUILDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// `model_two_builds`: stores of the older build that were upgraded and checked; of those, with a tail in the write
+/// log, stopped between the two commits of a commit, with pieces; and spans with the column of the test format.
+static TWO_BUILD_COUNTS: [AtomicUsize; 6] = [const { AtomicUsize::new(0) }; 6];
+
+/// One store of a case of `model_two_builds` (`what`: "crash", the folder as a kill leaves it, or "closed").
+/// With MAGPIE_MODEL_KEEP=<folder> (the OLDER build): the store is kept there. With MAGPIE_MODEL_OLD=<folder> (the
+/// NEWER build): the store that the older build kept for this seed is upgraded in place, and it must hold a state
+/// of `states` (the reference of this run: the same case gives the same writes in both builds), the last one for a
+/// closed store or a store with a write log.
+fn two_builds(ctx: &str, seed: u64, what: &str, dir: &Path, opts: &Options, states: &[State], tids: &[String]) {
+    let name = format!("{seed}-{what}");
+    if let Some(keep) = std::env::var_os("MAGPIE_MODEL_KEEP") {
+        let to = Path::new(&keep).join(&name);
+        match what {
+            "crash" => crash_copy(dir, &to),
+            _ => copy_dir(dir, &to),
+        }
+    }
+    if let Some(old) = std::env::var_os("MAGPIE_MODEL_OLD") {
+        let from = Path::new(&old).join(&name);
+        assert!(from.is_dir(), "{ctx}: the older build kept no store at {}", from.display());
+        let copy = TempDir::new(&format!("two-{name}"));
+        copy_dir(&from, &copy.0);
+        let plain = Options { commit_interval: None, log_sink: None, ..opts.clone() };
+        let e = Store::open(&copy.0, plain.clone()).err().unwrap_or_else(|| panic!("{ctx}: the store of the older build opened with no upgrade: the two builds have one format"));
+        assert!(matches!(e, Error::NeedsUpgrade { .. }), "{ctx}: {e}");
+        // A store that the older build left in a generation next to an old store (the test layout 1) has an old
+        // copy: the upgrade is refused (one old copy at most) and changes nothing, and after a finalize it runs.
+        let report = match upgrade::run(&copy.0, &plain) {
+            Err(e) if e.to_string().contains("a store keeps one old copy at most") => {
+                upgrade::finalize(&copy.0).unwrap_or_else(|e| panic!("{ctx}: the finalize of the old copy of a store of the older build failed: {e}"));
+                TWO_BUILD_COUNTS[5].fetch_add(1, Ordering::Relaxed);
+                upgrade::run(&copy.0, &plain)
+            }
+            r => r,
+        }
+        .unwrap_or_else(|e| panic!("{ctx}: THE UPGRADE OF THE STORE OF THE OLDER BUILD FAILED: {e}"));
+        assert!(report.from < report.to && report.generation >= 2, "{ctx}: {report:?}"); // the older build left the store in its folder, or in a generation
+        let st = Store::open(&copy.0, plain).unwrap();
+        let i = verify_prefix(ctx, &st, states, tids);
+        // A store with a write log holds every accepted write, also after a kill.
+        assert!(opts.durability == Durability::None || i + 1 == states.len(), "{ctx}: the upgraded store holds the first {i} of {} writes after the last commit", states.len() - 1);
+        for (n, add) in TWO_BUILD_COUNTS.iter().zip([1, (report.tail_records > 0) as usize, report.apart.is_some() as usize, opts.pieces as usize, testing::x_next_count(&st).unwrap() as usize]) {
+            n.fetch_add(add, Ordering::Relaxed);
+        }
+        st.close().unwrap();
+    }
+}
+
 fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usize) {
     testing::BIG_TRACE_SPANS.set(big_from(seed)); // every store that this thread opens from here on
     // The read-back of pending spans (ANU-72 build step 3, change 3a-1): every store of the case, the crash copies
@@ -4474,7 +4527,10 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
                 same_documents(c, "reopened with uncommitted writes", &st, &control);
             }
             // (Two times as often in a case of `model_rebuild`: each is a replay with rebuilds.)
-            n if n == 1 || (cfg.rebuild && n == 2) => {
+            // Not in `model_two_builds`: the crash checks take random numbers by what a kill left in the log (a
+            // matter of timing), and the two builds must make the same writes from one seed. (Seen: the same seed
+            // in one build gave another list of operations in 1 run of 5.)
+            n if (n == 1 || (cfg.rebuild && n == 2)) && !TWO_BUILDS.get() => {
                 JSON_MADE[2].fetch_add(cfg.json as usize, Ordering::Relaxed);
                 crash_checks(&ctx(c, "crash"), &dir.0, &opts, &hist, &mut g, sink.as_deref())
             }
@@ -4581,7 +4637,29 @@ fn run_case(seed: u64, cfg: Cfg, n_traces: usize, commits: usize, n_queries: usi
             _ => {}
         }
     }
+    // The test of two builds (`model_two_builds`): three more writes that no commit holds, and the folder as a
+    // kill leaves it; then the closed store. The older build keeps both folders; the newer build upgrades them in
+    // place and checks them against the reference of ITS run of the same case.
+    let two = TWO_BUILDS.get();
+    if two {
+        let mut hist = vec![m.vis.clone()];
+        for _ in 0..3 {
+            let op = apply_random_op(&mut g, &st, control.as_ref(), &mut m.cur);
+            hist.extend(op.between);
+            hist.push(m.cur.clone());
+            if op.committed {
+                m.vis = m.cur.clone();
+                hist = vec![m.vis.clone()];
+            }
+        }
+        two_builds(&ctx(commits, "two builds, the folder of a kill"), seed, "crash", &dir.0, &opts, &hist, &g.tids);
+        st.commit().unwrap();
+        m.vis = m.cur.clone();
+    }
     st.close().unwrap();
+    if two {
+        two_builds(&ctx(commits, "two builds, the closed store"), seed, "closed", &dir.0, &opts, std::slice::from_ref(&m.vis), &g.tids);
+    }
     if let Some(sink) = &sink {
         sink.check(&ctx(commits, "the log sink at the end"));
     }
@@ -5201,6 +5279,39 @@ fn par(seeds: Vec<u64>, f: impl Fn(u64) + Sync) {
             });
         }
     });
+}
+
+/// TWO BUILDS (docs/DESIGN-UPGRADE.md B12, gate N; B16: "the rebuilt store answers as a store that the new build
+/// wrote from the same writes"). The same cases run in an older build and in a newer one, which has another store
+/// format (today: the build with the test feature `test-next-format`):
+///
+/// 1. the older build, with MAGPIE_MODEL_KEEP=<a new folder>: each case keeps its store there, two times: as a
+///    kill leaves it, with writes that no commit holds, and closed;
+/// 2. the newer build, with MAGPIE_MODEL_OLD=<that folder>: each case upgrades the two stores of the older build
+///    in place and checks them against its own reference, every check of the model.
+///
+/// Without one of the two variables the test does nothing and says so. The command: docs/agents/commands.md.
+#[test]
+fn model_two_builds() {
+    let (keep, old) = (std::env::var_os("MAGPIE_MODEL_KEEP"), std::env::var_os("MAGPIE_MODEL_OLD"));
+    if keep.is_none() && old.is_none() {
+        eprintln!("model_two_builds: SKIPPED: it needs two builds (MAGPIE_MODEL_KEEP in the older one, MAGPIE_MODEL_OLD in the newer one)");
+        return;
+    }
+    if let Some(keep) = &keep {
+        std::fs::create_dir_all(keep).unwrap();
+    }
+    par(seeds(9000..9024), |seed| {
+        TWO_BUILDS.set(true);
+        let cfg = Cfg { big_numbers: seed % 4 == 3, drop_pct: [0, 6, 15][seed as usize % 3], delete_pct: [0, 8][seed as usize % 2], big_traces: seed % 4 == 0, cut: seed % 3 == 1, json: seed % 5 == 0, rebuild: false, refuse_pct: 0 };
+        run_case(seed, cfg, 2 + seed as usize % 5, 5 + seed as usize % 4, 20);
+        TWO_BUILDS.set(false);
+    });
+    if old.is_some() {
+        let n = TWO_BUILD_COUNTS.each_ref().map(|n| n.load(Ordering::Relaxed));
+        eprintln!("model_two_builds: {} stores of the older build upgraded and checked; {} with a tail in the write log, {} stopped between the two commits of a commit, {} with pieces; {} spans with the column of the new format; {} had an old copy and were finalized first", n[0], n[1], n[2], n[3], n[4], n[5]);
+        assert!(std::env::var_os("MODEL_SEED").is_some() || (n[0] == 48 && n[1] >= 4 && n[3] >= 8), "too few stores of a kind: {n:?}"); // a tail: only a store with a write log whose last writes no commit of its own took (7 of 24 in the first whole run)
+    }
 }
 
 #[test]
