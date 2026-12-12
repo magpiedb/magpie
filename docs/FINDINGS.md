@@ -9630,11 +9630,23 @@ Agents send the same history again in each step, so only 27% to 35% of the text 
 
 The words of the texts are met twice, whatever the number of threads: once to count, once to make the sets. The first build met them once more for each thread, and it read the example runs of a fact one after the other.
 
-**The time is OPEN**: no timed run was made on a quiet machine. The goal is about 1 s for 2 x 1,000 runs on this Mac. The command, with the store of `set1.py` (the first time of `ms` is the cold one):
+**The time of one question** (2026-12-13, `results/anu135/times.jsonl`). A MacBook with an Apple M5 (10 CPUs, 24 GB), on AC power, with no build and no test, load 3.5 to 5.3 from the system itself. A release build of 8f0c4b8d, one process for each row, 10 answers one after the other, 5 threads (half of the CPUs, the default). The files of the store were already in the memory of the system. The answers are the ones of F149, whose counts the slow reader checked.
+
+| Store | Case | Runs read (A and B) | Text read | Median of 10 | First | Slowest |
+|---|---|---|---|---|---|---|
+| judge runs | `natural` | 477 and 1,000 | 198 MB | 0.78 s | 0.85 s | 0.85 s |
+| judge runs | `word` | 750 and 750 | 253 MB | 0.91 s | 0.91 s | 0.94 s |
+| `real-wildchat` | `word` | 1,000 and 1,000 | 37 MB | 0.16 s | 0.17 s | 0.17 s |
+| `real-swe-smith` | `word` | 1,000 and 1,000 | 365 MB | 1.57 s | 1.57 s | 1.59 s |
+| `real-swe-smith` | `length` | 1,000 and 1,000 | 369 MB | 1.93 s | 1.98 s | 1.98 s |
+| `real-swe-smith` | `word`, every run (`--max-runs 5000`) | 1,600 and 1,600 | 584 MB | 2.63 s | 2.65 s | 2.66 s |
+| `real-swe-smith` | `length`, every run | 1,581 and 1,619 | 584 MB | 3.05 s | 3.08 s | 3.12 s |
+
+The goal was about 1 s for 2 x 1,000 runs. Two of the three stores are under it. The third is not (1.6 to 1.9 s): its runs are the longest, with about 180 KB of text each. The time goes with the text that is read, not with the number of runs in the store. Not measured: a store on S3, files that are not in memory, a server with other work, a machine with fewer CPUs.
 
 ```sh
 pmset -g batt   # AC Power
-~/magpie-work-notes/slot.sh cargo build --release -p magpie-bench --example why
+cargo build --release -p magpie-bench --example why
 target/release/examples/why --store <store> --groups <groups>/natural.tsv --max-runs 1000 --times 10 --no-text
 ```
 

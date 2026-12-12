@@ -58,6 +58,7 @@ cargo test --release -p magpiedb --test fixtures --test release_0_1_0   # the re
 - What ships INSIDE a package must be right before the tag: the marks "Not in 0.1.0, it comes with the next release" in `bindings/node/README.md`, `bindings/node/index.d.ts`, `bindings/python/README.md`, `bindings/python/python/magpiedb/__init__.pyi`, `bindings/python/python/magpiedb/_types.py`, `bindings/python/python/magpiedb/__init__.py`, and the line "Version 0.1: the first release." of `crates/core/README.md`, go in the commit of the new version (the search line of step 7, on these files). npm, PyPI and crates.io show these files, and a published version never changes.
 - `node bench/readme-check.mjs` says `0 wrong`: the benchmark numbers of `README.md` and `docs-site/benchmarks.mdx` are the ones of the raw result files. What must be measured again first: `docs/RELEASE-BAR.md`, part C.
 - Release fixtures (D255): `testdata/stores/` must hold `v<SCHEMA_VERSION>-*` (`SCHEMA_VERSION` in `crates/core/src/span.rs`). If the format changed since, make them again first, by a decision in `docs/PLAN.md` (command in `crates/core/tests/fixtures.rs`). After release 1 they never change.
+- Not in `ci`, so run them on the Mac on the commit of the release: the Grafana data source against two Grafana versions (Docker runs: `integrations/grafana-datasource/e2e/run.sh`, after `npm ci` in that folder), and the upgrade from the published 0.1.0 (`scripts/upgrade-from-release.sh`; its head says which build it needs).
 - Commit, merge to `main`, wait for `ci` to pass. Then the tag:
 
 ```sh

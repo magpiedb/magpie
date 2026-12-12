@@ -134,6 +134,8 @@ println!("{}", w.summary);
 
 Of a bigger group, Magpie reads a fixed random sample, and `sample` says so. It then counts the shown facts again on all runs, where the index can do that.
 
+The time goes with the text of the runs. On a MacBook (Apple M5), 1,500 agent runs with 253 MB of text took 0.9 s, and 2,000 very long runs with 369 MB took 1.9 s.
+
 One question runs at a time and three wait. The server answers the next one with `429`. A question ends when its caller goes away.
 
 On the server, one question takes at most a quarter of the memory of the machine or the container, and never more than 960 MiB ([`--why-memory-mb`](/reference/server)). A question that needs more answers on a sample.
