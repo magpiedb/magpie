@@ -1391,7 +1391,6 @@ impl Teller<'_, '_> {
             }
             if !std::mem::replace(&mut waited[at], true) {
                 if let Some(first) = self.purer(&one, &pure, &left, at).and_then(|i| left.remove(i)) {
-                    waited[first] = true;
                     left.push_front(at);
                     left.push_front(first);
                     continue;

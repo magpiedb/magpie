@@ -1011,9 +1011,11 @@ fn groups_of_very_different_sizes() {
             }
         }
     }
-    // Two words of this prompt are in one more run of A and two more of B. The count is the one of the whole text.
-    let w = beside_of(300, "sizes", Runs::jobs(1_503, 2_000), "prompt120", (280, 85), &[(180, 85)], 1_503).3;
-    assert_eq!((w.facts[0].a.with, w.facts[0].b.with), (280, 85), "{:?}", w.facts[0]);
+    // Some words of these prompts are in one to three more runs of A, or two more of B. The count is the one of the whole text.
+    for (a, b, seed, rel) in [(300, 1_700, 1_503, (280, 85)), (600, 60, 1_500, (560, 0))] {
+        let w = beside_of(a, "sizes", Runs::jobs(seed, a + b), "prompt120", rel, &[(a * 3 / 5, b / 20)], seed).3;
+        assert_eq!((w.facts[0].a.with as usize, w.facts[0].b.with as usize), rel, "{:?}", w.facts[0]);
+    }
     println!("groups of very different sizes: {wrong} of {asked} wrong");
     // In a wide run some words are too weak to be shown alone: then one is shown together with a word of the prompt.
     assert!(wrong * 50 <= if sweep.is_some() { asked } else { 0 }, "{wrong} of {asked}");

@@ -9600,7 +9600,7 @@ The prototype that came before showed the prompt and not the defect. Its other f
 
 **Found by reading these answers, each with a test that failed first:** a fact "inside" another one with as many runs (48 runs inside 47); several limits of one measure as several facts ("more than 10,000 tokens", "more than 20,000"); a word together with a lower limit of a measure whose higher limit was the fact above it. All three are one fact now (D573).
 
-**The tests** (`crates/core/tests/why.rs`, 46; `crates/core/src/why`, 12; `crates/server/tests/why.rs`, 8; a route and tool check in `mcp.rs`, `openapi.rs` and `write_door.rs`; the shared examples in the server, Node and Python) also prove: no text of a deleted trace, of another tenant, or of a replaced span is shown, and a masked text is shown masked. 49 planted bugs, 49 caught, on the code after both reviews (`results/anu135/plant.py`, `results/anu135/planted-bugs.txt`). Not planted: "the words of a fact in a narrower field are skipped", as a second check finds the same.
+**The tests** (`crates/core/tests/why.rs`, 47; `crates/core/src/why`, 12; `crates/server/tests/why.rs`, 8; a route and tool check in `mcp.rs`, `openapi.rs` and `write_door.rs`; the shared examples in the server, Node and Python) also prove: no text of a deleted trace, of another tenant, or of a replaced span is shown, and a masked text is shown masked. 49 planted bugs, 49 caught, on the code after both reviews (`results/anu135/plant.py`, `results/anu135/planted-bugs.txt`). Not planted: "the words of a fact in a narrower field are skipped", as a second check finds the same.
 
 **Limits.**
 - The plants are clear ones (A has the thing 3.5 times as often as B, or more). How weak a difference can be and still be found was not measured for each kind. The bar is in D574.
@@ -9638,14 +9638,15 @@ pmset -g batt   # AC Power
 target/release/examples/why --store <store> --groups <groups>/natural.tsv --max-runs 1000 --times 10 --no-text
 ```
 
-## F152. "Why?" after two reviews: a release hid the differences next to it
+## F152. "Why?" after three reviews: a release hid the differences next to it
 
-Another model reviewed the branch twice before the merge. What it found and what is changed, each with a test that failed first (D584 to D588):
+Another model reviewed the branch three times before the merge. What it found and what is changed, each with a test that failed first (D573, D584 to D588):
 
 | Found | Now | Test |
 |---|---|---|
 | Group A is a new release: its tag, or its new prompt, is in every run of A. A word in 109 of 200 runs of A and 16 of 200 of B was not shown, and the answer said `nothingElse: true`. | The word is shown (109 and 16). | `a_difference_next_to_a_release_is_shown` |
 | After the first fix: of three such words only one was shown, and so it was next to a release in 181 of 200 runs, or one that 39 runs of B have too. And common words of the new prompt were facts of their own. | Each of them is shown, and no word of the prompt. | `a_release_hides_no_other_difference`, `a_release_hides_none_of_three_differences` |
+| A few runs against very many (30 and 2,000), with a new prompt in the few. The facts were words of the prompt that some of the many have by chance, and not the prompt. They could fill the answer. | The prompt is the fact, with the count of its whole text. And a difference next to it is shown alone ("an output has the word X"), not together with a word of the prompt. | `groups_of_very_different_sizes` |
 | The tag that the question asks for was the first fact of the answer. | A value that group A asks for, also by a step, is no fact. | `groups_by_filters_and_the_default_of_b` |
 | A short time limit, a slow disk, or runs of some megabytes on a small machine gave an error and no answer. | The runs that were read whole are the sample, and the answer says so. | `a_short_time_limit_gives_a_sample`, `a_small_memory_and_big_runs_give_a_sample` |
 | The client went away, and its question went on and held the only place. | It ends at once. With the fix taken out, four questions whose clients were gone held the places for 1.05 s, where one whole question takes 0.27 s (one run of the test, not a timed number). | `a_question_ends_when_the_client_goes_away` |
@@ -9660,7 +9661,16 @@ Another model reviewed the branch twice before the merge. What it found and what
 
 With labels at random and a new prompt in every run of A, 0 of 120 answers had another fact (`random_groups_with_a_release_have_one_story`); without a release, 0 of 240.
 
-**Why two fixes were needed.** The first fix asked all runs with any shown fact as one group. A fact with a few runs of B then decided about another fact that has nothing to do with it. The rule now takes each shown fact by itself (D584).
+**The measure of the sizes** (`groups_of_very_different_sizes`, `WHY_SWEEP=<seed>`). Nine pairs of sizes, from 20 runs against 500 to 2,000 against 30. A tag or a new prompt of 120 words in all runs of A, in 14 of 15, or in 14 of 15 and in 1 of 20 runs of B. One word in 60% of A and 5% of B. That is 432 cases for one seed. A case is clean when the release is a fact with its exact counts, the word is shown if it is shown with no release, and nothing else is a fact, also not the word together with a word of the prompt.
+
+| Code | Seeds | Cases | Not clean |
+|---|---|---|---|
+| before the third review | 1 | 432 | SZOLD |
+| now | 4 | 1,728 | SZNEW |
+
+What is left is nearly always one thing: in 30 runs against 2,000 the word is under the bar by itself, and it is shown together with a word of the prompt, which is true for these runs.
+
+**Why more than one fix was needed.** The first fix asked all runs with any shown fact as one group. A fact with a few runs of B then decided about another fact that has nothing to do with it. The rule now takes each shown fact by itself (D584). And the score that set the order has a limit in a small group: the runs are also compared inside one user, and 30 runs are of few users. So many sets had the same highest score, and a word went before its text (D573).
 
 **Checked again on the real data sets:** the 35 questions of F149, and 720 random splits with 0 facts (F150). On the runs that really failed, two phrases inside the first one are gone: they were near copies of it.
 
