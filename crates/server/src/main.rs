@@ -67,9 +67,10 @@ const USAGE: &str = "usage: magpie-server [--dir <store directory>] | --tenants-
                                  (default): the server does not start on it (with --tenants-dir: that tenant
                                  answers 503) and names the command `magpie-server upgrade`. auto: the server
                                  upgrades it in place at the start (with --tenants-dir: at the first request of
-                                 the tenant, one tenant at a time; it answers 503 until it is done). With auto NO
-                                 old copy is kept: there is no undo, and the older release refuses the store
-                                 from then on. Make your own copy first
+                                 the tenant, one tenant at a time). The ports are open meanwhile: requests get
+                                 503, and GET /healthz says how far it is. With --s3 the new files then go up. With
+                                 auto NO old copy is kept: there is no undo, and the older release refuses the
+                                 store from then on. Make your own copy first
   [--min-free-mb N]              the free space that every store keeps on its volume: under it, new spans and
                                  scores are refused (503 DISK_FULL) while queries, deletes, drops and the purge
                                  go on, and /healthz is 503. Default: 5% of the volume, at least 16, at most

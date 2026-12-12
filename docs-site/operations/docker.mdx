@@ -207,6 +207,7 @@ On a network that other people reach, use `--auth keys` and TLS, not the host ch
 | setting | why |
 |---|---|
 | a volume on `/data` | The store. A bind mount instead must be writable by uid 10001; else the start stops with `cannot open store /data: io: Permission denied (os error 13)`. |
+| `--upgrade auto` | From the next release: a new image upgrades a store of an older format at its start, with no old copy. Without it the container stops and its log names the commands. See [Upgrade a store](/operations/upgrade). |
 | `--allowed-host <service name>` | With no keys, the service name of the clients. |
 | a pids limit of 4,096 or more | With tenants (100 open stores by default), each open store holds threads. See [Memory and threads](/operations/errors-memory#memory-and-threads). |
 | 1 GB of memory or less | Lower the SDK's batch (`OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, for example 128) together with `--max-body-bytes` and `--max-mapped-bytes`. A body limit below the SDK's batch refuses it with `413`. See [Memory and threads](/operations/errors-memory#memory-and-threads). |

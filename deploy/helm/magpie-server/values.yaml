@@ -111,7 +111,8 @@ securityContext:
     drop:
       - ALL
 
-# The port is open once the store is open; a long write log can take minutes to replay.
+# The port is open once the store is open; a long write log can take minutes to replay. (An upgrade of a store of an
+# older release, --upgrade auto, opens the port at once: it never runs against this limit.)
 startupProbe:
   enabled: true
   periodSeconds: 5

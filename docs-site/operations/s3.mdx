@@ -85,6 +85,7 @@ A clean stop does not end the lease. To move the writer, wait up to 60 s, or sta
 | `--s3-upload-interval` | `10s` | Shorter loses less when the disk is lost and costs more requests. At most half of `--s3-lease`. |
 | `--s3-lease` | `60s` | How soon a new writer may start after the old one's machine is lost. |
 | `--s3-refresh` | `5s` | How fresh a read-only server is. At most half of the writer's `--s3-gc-grace` (30 min), or it does not start. |
+| `--upgrade` | `never` | `auto`: a new release upgrades a store of an older format, then uploads it again ([Upgrade a store](/operations/upgrade#a-store-in-a-bucket)). |
 | `--cache-mb` | `1024` | The disk a read-only server may use for its cache. |
 
 Every flag, the folder-against-bucket rules and the status fields: [S3 with the server](/reference/server-s3). Only Magpie's own cleanup may delete objects under the prefix. The design and the fault tests: [`docs/S3.md`](https://github.com/magpiedb/magpie/blob/v0.1.0/docs/S3.md).

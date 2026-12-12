@@ -143,6 +143,7 @@
               "operations/s3",
               "operations/s3-aws",
               "operations/durability-upgrades",
+              "operations/upgrade",
               "operations/disk-full",
               "operations/errors-memory"
             ]

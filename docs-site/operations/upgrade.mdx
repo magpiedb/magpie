@@ -1,0 +1,194 @@
+---
+title: "Upgrade a store"
+description: "Move a store of an older release to the format of a new one, in its folder, with a way back."
+---
+
+Look first. This command only reads, and you can run it while the old server runs:
+
+```sh
+magpie-server upgrade --check --dir traces
+```
+
+```text
+magpie-server upgrade: needs an upgrade: traces has format version 14, and this build works with 15 (a rebuild: 1 MB of files, 1 MB of write log with 2 records to apply). It needs 1025 MB free on the volume of the store, and 104658 MB are free: enough room. Now: stop the server on this store, then run `magpie-server upgrade --dir traces`. Nothing was changed.
+```
+
+<Note>
+From the next release. The next release reads the same format as 0.1.0 (14), so it has nothing to upgrade, and `--check` says "no upgrade needed". The command does its work at the first release that changes the format. It was tested with a test format (15) on stores that the code of 0.1.0 made.
+</Note>
+
+You meet an upgrade when a new server does not start on an old store. It changes nothing, and its message has the commands. You choose one of two ways:
+
+| | the command | `--upgrade auto` |
+|---|---|---|
+| who starts it | you, with the server stopped | the server, at its start |
+| the way back | yes, until you finalize | no |
+| meanwhile | the server is down | the ports are open, and every request gets `503` |
+
+## Upgrade with a way back
+
+Stop the server, then:
+
+```sh
+magpie-server upgrade --dir traces
+```
+
+```text
+magpie-server upgrade: upgraded: traces now has format version 15 (it had 14): 10 spans and 5 scores of the old files were written again and checked against them, then 2 records of the write log were applied. Now: start the server of this build. The old files are kept as the old copy (1 MB): when you are sure, free them with `magpie-server upgrade --finalize --dir traces`; to go back, run `magpie-server upgrade --undo --dir traces`. An older release of Magpie now refuses this store.
+```
+
+It writes every span and score again into a new folder inside the store folder, and checks the new files against the old ones. Then the store moves to the new folder in one step. Until that step the store is as it was, so a kill, a full disk or Ctrl-C loses nothing: run the command again.
+
+When you are sure of the new release, remove the old copy:
+
+```sh
+magpie-server upgrade --finalize --dir traces
+```
+
+To go back to the old release instead:
+
+```sh
+magpie-server upgrade --undo --dir traces
+```
+
+<AccordionGroup>
+<Accordion title="What the old copy holds, and what an undo loses">
+- The old copy uses about as much disk as the store. It also holds text that you deleted, or that the retention dropped, after the upgrade. Finalize before your retention period ends. A purge (`POST /v1/purge`) removes the old copy too.
+- The undo puts the old files back, byte for byte. Text that you deleted after the upgrade comes back: delete it again.
+- Writes that the store took after the upgrade are lost. The command counts them and refuses when there is one; `--undo --lose-writes` loses them on purpose.
+- While a store has an old copy, the server writes one log line a day that names it. A store keeps one old copy at most.
+</Accordion>
+<Accordion title="After a killed upgrade">
+It leaves a folder `gen-<number>` in the store folder, with a copy of text of the store. `--check` names it. The next `upgrade`, `--finalize`, `--undo` or start of a server of the new release removes it.
+
+Before you go back to the older release after a killed upgrade, run `magpie-server upgrade --finalize --dir traces` once with the new release, or delete that folder by hand. The older release does not know the folder, so its purge would not remove the text in it.
+</Accordion>
+<Accordion title="As root, or as another user">
+Run the command as the user of the server. As root it works too: the new files get the owner of the store (the owner of `store.json`), so the server can open them. A user who may not give files away leaves them as their own, and the server then may not be able to open the store: `chown -R` the store folder before you start it.
+</Accordion>
+<Accordion title="What the command prints">
+The first line on stderr says what happened and what to do now. The JSON on stdout has the numbers. Exit code 0: done; 1: a store failed, and the line says where it is now; 2: wrong flags. At a terminal one more line shows how far the upgrade is.
+</Accordion>
+</AccordionGroup>
+
+## Let the server do it
+
+```sh
+magpie-server --dir traces --upgrade auto
+```
+
+The ports are open at once, and the log says what runs:
+
+```text
+magpie-server: the store traces needs an upgrade: an older release of Magpie wrote it (format version 14; this build works with 15). Its upgrade starts now (--upgrade auto): 90 KB of files are read and written again, then 2 records of the write log are applied. No old copy is kept. Until it is done every request gets 503 (http://127.0.0.1:4318 and gRPC 127.0.0.1:4317), and GET /healthz says how far it is. Then the server goes on by itself. Ctrl-C stops it and leaves the store as it was.
+```
+
+Ask it how far it is:
+
+```sh
+curl localhost:4318/healthz
+```
+
+```text
+the store is being upgraded, step 2 of 5 (copying the spans and scores), 41% of it done
+```
+
+Then the server goes on by itself:
+
+```text
+magpie-server: the store is upgraded to format version 15 in 14 s: 809,982 spans and 0 scores were written again and checked against the old files, and 0 records of the write log were applied. The old files are removed.
+```
+
+- **Your apps** get `503` with `Retry-After` (gRPC `UNAVAILABLE`). An OpenTelemetry SDK or Collector sends the same spans again, but only for a time: the SDKs give up after about a minute. For a longer upgrade put a Collector with a persistent queue in front.
+- **No old copy is kept**, so there is no undo. Make your own copy of the folder first.
+- **A stop in the middle** leaves the store as it was, and the next start begins the upgrade again. After 3 starts that never came to the end, the server does not begin it a fourth time: it stays up, answers `503`, and its log names the command to run by hand.
+- **After a failed upgrade** the server stays up and says so. Run the command next to it: the server sees when the store is upgraded, and goes on.
+
+In Kubernetes and Docker a long upgrade is not stopped by the health checks: the chart's probes look at the port, and the image's health check counts an upgrade that runs as healthy.
+
+## How long it takes
+
+Measured on one AWS machine (m7gd.4xlarge: 16 CPUs, 64 GB, a local NVMe disk), with a test format and a cold disk. During this time the store takes no writes and no reads.
+
+TABLE
+
+- It needs free disk for 2 times the files of the store, 2 times its write log, and the reserve (`--min-free-mb`). It asks before it writes the first byte.
+- With 1 or 2 CPUs, for a store with `--pieces` and for tenants the work runs on one thread. Then it takes about five times as long.
+
+## A store in a bucket
+
+1. Update the writer first. Start the new server with the flags of the old one and `--upgrade auto`. (Or run `magpie-server upgrade` on its `--dir`, then start it.)
+
+2. The read-only servers of the older release go on with the old files meanwhile. The bucket does not change until the upgrade is done. Then the writer uploads the new files, once the whole store:
+
+   ```text
+   magpie-server: the upgraded store is in s3://my-bucket/traces (manifest 9, 310 MB uploaded). Now upgrade and restart the read-only servers of this bucket: a server of the older release answers from the old files for 30 min more (--s3-gc-grace), then its queries fail.
+   ```
+
+3. When you see that line, update and restart the read-only servers. A new read-only server that starts too early stops, and says `Upgrade the writer first`.
+
+An empty `--dir` works too: the server downloads the old store, upgrades it, and then takes the bucket. Without `--upgrade auto` it stops before it downloads anything.
+
+<Accordion title="Go back to the older release">
+Only with the command (it keeps the old copy), and before you finalize: run `magpie-server upgrade --undo` on the `--dir` of the writer. If the new files are not in the bucket yet, start the old server as before. If they are, the old server refuses that bucket: start it with the same `--dir` and a **new prefix** (`--s3 s3://my-bucket/traces-2`), and point the old read-only servers at the new prefix. Writes that came after the upgrade are lost, as with every undo.
+</Accordion>
+
+## Tenants
+
+```sh
+magpie-server upgrade --check --tenants-dir tenants
+```
+
+```sh
+magpie-server upgrade --tenants-dir tenants
+```
+
+The tenants are upgraded one after another, and `--tenant acme` does one. A tenant that fails does not stop the others, and the next run passes over the tenants that are done.
+
+A server with `--upgrade auto` upgrades a tenant at its first request, one tenant at a time. That tenant answers `503` until it is done, and the others work. Without the flag, a tenant that needs an upgrade answers `503` and the log has one line for it.
+
+<AccordionGroup>
+<Accordion title="Room on the disk for many tenants">
+Room is asked for each tenant right before its upgrade. `--check` also says what the volume needs when every old copy is kept (`needBytesWithOldCopies`). With too little room for all, upgrade and finalize tenant by tenant.
+</Accordion>
+<Accordion title="The limit of open stores">
+A tenant that is upgraded counts as one open store of `--max-open-tenants`, but it never takes the last place: with `--max-open-tenants 1` one more store can be open while it runs.
+</Accordion>
+</AccordionGroup>
+
+## The library
+
+<CodeGroup>
+```rust Rust
+let check = magpiedb::upgrade::check("traces", &options)?;
+let report = magpiedb::upgrade::run("traces", &options)?;
+magpiedb::upgrade::finalize("traces")?; // or undo("traces", false)
+```
+```js Node
+await upgrade.check('traces')
+await upgrade.run('traces')
+await upgrade.finalize('traces') // or upgrade.undo('traces')
+```
+```python Python
+upgrade.check("traces")
+upgrade.run("traces")
+upgrade.finalize("traces")  # or upgrade.undo("traces")
+```
+</CodeGroup>
+
+`open` refuses an older store and changes nothing, unless you give the option `upgrade` the value `auto`. A read-only open never upgrades.
+
+<Warning>
+Restart every program that holds the store open read-only over an upgrade. A program of the new release gets the error "the store moved to another generation: open it again". A program of release 0.1.0 gets no error: it goes on with the data of before the upgrade.
+</Warning>
+
+With a log sink (Rust), read ["An upgrade in place and the sink"](https://github.com/magpiedb/magpie/blob/main/docs/guide/log-sink.md) first. The design: [`docs/DESIGN-UPGRADE.md`](https://github.com/magpiedb/magpie/blob/main/docs/DESIGN-UPGRADE.md), part B.
+
+<Columns cols={2}>
+  <Card title="Durability and the store version" icon="shield" href="/operations/durability-upgrades">
+    What a write survives, and which build opens which store.
+  </Card>
+  <Card title="Backup and import" icon="box-archive" href="/operations/backup-import">
+    Make your own copy before the upgrade.
+  </Card>
+</Columns>
