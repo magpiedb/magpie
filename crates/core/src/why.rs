@@ -671,7 +671,7 @@ impl Store {
         self.why_left_out(&mut out, &bench, &[&steps, &words, &errors, &pairs], alone + pairs.unpaired, paired, cut_orders, classes_full);
 
         // The choice, and its words.
-        let mut teller = Teller { reader: &reader, runs: &runs, bench: &bench, names: &names, texts: HashMap::new(), analyzer: crate::tokenizer::analyzer(), edges: 0, unsure: 0 };
+        let mut teller = Teller { reader: &reader, runs: &runs, bench: &bench, names: &names, threads, texts: HashMap::new(), edges: 0, unsure: 0 };
         let mut in_errors = errors.sets;
         let mut in_facts = words.sets;
         in_facts.extend(pairs.sets);
@@ -1129,8 +1129,8 @@ struct Teller<'t, 'a> {
     runs: &'t [Run],
     bench: &'t Bench,
     names: &'t [String],
+    threads: usize,
     texts: HashMap<u16, Arc<Told>>,
-    analyzer: tantivy::tokenizer::TextAnalyzer,
     /// Phrases on the edge of a text that is a fact.
     edges: u64,
     /// Things inside a fact that were not asked any further (`ASKS`).
@@ -1351,17 +1351,19 @@ impl Teller<'_, '_> {
             examples.sort_by_key(|r| !self.texts.contains_key(&(*r as u16)));
             examples.truncate(EXAMPLES);
             let (mut free, mut seen) = (0, 0);
-            for &r in &examples {
-                if !self.texts.contains_key(&(r as u16)) {
-                    if *asks >= ASKS {
-                        return Ok(Edge::Unsure);
-                    }
-                    *asks += 1;
+            for some in [&examples[..examples.len().min(4)], &examples[examples.len().min(4)..]] {
+                let new = some.iter().filter(|r| !self.texts.contains_key(&(**r as u16))).count();
+                if new > 0 && *asks + new > ASKS {
+                    return Ok(Edge::Unsure);
                 }
-                let told = self.told(r as u16)?;
-                free += usize::from(ask.iter().all(|(field, len, words)| self.is_free(&told, *field, *len, mine::gram(words), c)));
-                seen += 1;
-                if seen == 4 && (free == 0 || free == seen) {
+                *asks += new;
+                self.load(some)?;
+                for &r in some {
+                    let told = self.told(r)?;
+                    free += usize::from(ask.iter().all(|(field, len, words)| self.is_free(&told, *field, *len, mine::gram(words), c)));
+                    seen += 1;
+                }
+                if free == 0 || free == seen {
                     break; // clear enough
                 }
             }
@@ -1397,32 +1399,50 @@ impl Teller<'_, '_> {
     }
 
     /// The texts of an example run.
-    fn told(&mut self, run: u16) -> Result<Arc<Told>> {
-        if let Some(t) = self.texts.get(&run) {
-            return Ok(t.clone());
+    fn told(&mut self, run: usize) -> Result<Arc<Told>> {
+        self.load(&[run])?;
+        Ok(self.texts[&(run as u16)].clone())
+    }
+
+    /// Reads the texts of example runs, all of them at once: `told` finds them.
+    fn load(&mut self, runs: &[usize]) -> Result<()> {
+        let mut runs: Vec<u16> = runs.iter().map(|r| *r as u16).collect();
+        runs.sort_unstable();
+        runs.dedup();
+        if self.texts.len() + runs.len() > 64 {
+            self.texts.retain(|r, _| runs.contains(r));
         }
-        if self.texts.len() >= 64 {
-            self.texts.clear();
+        runs.retain(|r| !self.texts.contains_key(r));
+        if runs.is_empty() {
+            return Ok(());
         }
-        let spans = self.reader.texts_of(run)?;
-        let mut texts = Vec::new();
-        for (i, s) in spans.iter().enumerate() {
-            for (field, t) in &s.texts {
-                let mut split = Split { field: *field, span: i, words: Vec::new(), at: Vec::new() };
-                read::split_at(&mut self.analyzer, t, &mut split.words, &mut split.at);
-                texts.push(split);
+        let read = self.reader.texts_of(&runs, self.threads, |analyzer, s| {
+            s.texts
+                .iter()
+                .map(|(field, t)| {
+                    let mut split = Split { field: *field, span: 0, words: Vec::new(), at: Vec::new() };
+                    read::split_at(analyzer, t, &mut split.words, &mut split.at);
+                    split
+                })
+                .collect::<Vec<_>>()
+        })?;
+        for (run, all) in runs.into_iter().zip(read) {
+            let mut told = Told { spans: Vec::with_capacity(all.len()), texts: Vec::new() };
+            for (span, (s, splits)) in all.into_iter().enumerate() {
+                told.spans.push(s);
+                told.texts.extend(splits.into_iter().map(|x| Split { span, ..x }));
             }
+            self.texts.insert(run, Arc::new(told));
         }
-        let t = Arc::new(Told { spans, texts });
-        self.texts.insert(run, t.clone());
-        Ok(t)
+        Ok(())
     }
 
     fn tell(&mut self, chosen: &[Chosen]) -> Result<Vec<WhyFact>> {
         let mut out = Vec::with_capacity(chosen.len());
-        for c in chosen {
-            let runs: Vec<usize> = ones(&c.bits).filter(|r| self.runs[*r].a).take(2).collect();
-            let first = self.told(runs[0] as u16)?;
+        let examples: Vec<Vec<usize>> = chosen.iter().map(|c| ones(&c.bits).filter(|r| self.runs[*r].a).take(2).collect()).collect();
+        self.load(&examples.concat())?;
+        for (c, runs) in chosen.iter().zip(examples) {
+            let first = self.told(runs[0])?;
             let lead = self.lead(&first, c);
             let (mut parts, mut examples) = (Vec::new(), Vec::new());
             let both = match &lead {
@@ -1436,7 +1456,7 @@ impl Teller<'_, '_> {
                 parts.push(part);
             }
             for &r in &runs {
-                let told = self.told(r as u16)?;
+                let told = self.told(r)?;
                 examples.push(WhyExample { trace_id: self.runs[r].trace_id.clone(), span_id: self.part(&told, &both[0], None).and_then(|p| p.1) });
             }
             // Other things in exactly these runs, each of another field: at most three.
@@ -1445,11 +1465,18 @@ impl Teller<'_, '_> {
                 if same_runs.len() == 3 {
                     break;
                 }
-                let Some((p, _)) = self.part(&first, w, Some(&c.phrases)) else { continue };
-                let place = |p: &WhyPart| (matches!(p.kind, WhyKind::Word | WhyKind::Phrase), p.field.clone(), p.tool.clone(), p.kind == WhyKind::Order);
                 // The result of a tool is an output too: that says nothing new.
-                let again = p.field == "output" && parts.iter().chain(&same_runs).any(|x| x.field == "toolResult") || p.field == "toolResult" && parts.iter().any(|x| x.field == "output");
-                if !again && !parts.iter().chain(&same_runs).any(|x| place(x) == place(&p)) {
+                let again = |field: &str| field == "output" && parts.iter().chain(&same_runs).any(|x| x.field == "toolResult") || field == "toolResult" && parts.iter().any(|x| x.field == "output");
+                let place = |p: &WhyPart| (matches!(p.kind, WhyKind::Word | WhyKind::Phrase), p.field.clone(), p.tool.clone(), p.kind == WhyKind::Order);
+                // A new prompt has many hundred phrases, and each look for one goes over all texts of the run.
+                if let What::Words { field, .. } = w {
+                    let (field, tool) = self.field_of(*field);
+                    if again(field) || parts.iter().chain(&same_runs).any(|x| place(x) == (true, field.into(), tool.map(str::to_string), false)) {
+                        continue;
+                    }
+                }
+                let Some((p, _)) = self.part(&first, w, Some(&c.phrases)) else { continue };
+                if !again(&p.field) && !parts.iter().chain(&same_runs).any(|x| place(x) == place(&p)) {
                     same_runs.push(p);
                 }
             }
@@ -1561,6 +1588,12 @@ impl Teller<'_, '_> {
         (from, to)
     }
 
+    /// What the answer calls a text field, and the tool when it is the result of one.
+    fn field_of(&self, field: u16) -> (&str, Option<&str>) {
+        let name = self.names[field as usize].as_str();
+        name.strip_prefix("toolResult:").map_or((if name == mine::BY_USER { "input" } else { name }, None), |t| ("toolResult", Some(t)))
+    }
+
     /// A thing in words, as an example run has it, and the span that has it. None: the run does not have it.
     fn part(&self, told: &Told, w: &What, phrases: Option<&HashSet<u64>>) -> Option<(WhyPart, Option<String>)> {
         let part = |kind, field: &str, text: String| WhyPart { kind, field: field.into(), text, by: None, tool: None, then: None, times: None, words: None, longer: None };
@@ -1585,13 +1618,12 @@ impl Teller<'_, '_> {
                 let (i, p, block) = best?;
                 let t = &told.texts[i];
                 let text = &told.spans[t.span].texts.iter().filter(|x| x.0 == t.field).nth(told.texts[..i].iter().filter(|x| x.span == t.span && x.field == t.field).count())?.1;
-                let names = self.names[*field as usize].as_str();
-                let by = (names == mine::BY_USER).then_some("user");
-                let (name, tool) = names.strip_prefix("toolResult:").map_or((if by.is_some() { "input" } else { names }, None), |t| ("toolResult", Some(t.to_string())));
+                let by = (self.names[*field as usize] == mine::BY_USER).then_some("user");
+                let (name, tool) = self.field_of(*field);
                 let block = phrases.map_or(block, |f| self.lines(t, text, block, (p, p + *len as usize), f));
                 let said: Vec<String> = (p..p + *len as usize).map(|q| text[t.at[q].1..t.at[q].2].to_lowercase()).collect();
                 let mut out = part(if *len == 1 { WhyKind::Word } else { WhyKind::Phrase }, name, said.join(" "));
-                (out.by, out.tool) = (by, tool);
+                (out.by, out.tool) = (by, tool.map(str::to_string));
                 if block.1 - block.0 > *len as usize {
                     let whole = &text[t.at[block.0].1..t.at[block.1 - 1].2];
                     let cut = whole.char_indices().nth(TEXT_CHARS).map(|c| c.0);

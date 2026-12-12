@@ -149,8 +149,21 @@ fn check(st: &Store, runs: &BTreeMap<String, bool>, w: &WhyAnswer) -> Res<Value>
     Ok(json!(facts.len()))
 }
 
+/// Runs of letters and digits; a Chinese or Japanese character is a word of its own.
 fn words(t: &str) -> Vec<String> {
-    t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+    let one = |c: char| matches!(c as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F);
+    let mut out = vec![String::new()];
+    for c in t.chars() {
+        if one(c) {
+            out.extend([c.to_string(), String::new()]);
+        } else if c.is_alphanumeric() {
+            out.last_mut().expect("a word").push(c);
+        } else if !out.last().expect("a word").is_empty() {
+            out.push(String::new());
+        }
+    }
+    out.retain(|w| !w.is_empty());
+    out.iter().map(|w| w.to_lowercase()).collect()
 }
 
 fn tool(s: &Span) -> Option<String> {

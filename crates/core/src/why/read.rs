@@ -18,6 +18,7 @@ use std::time::Instant;
 
 use tantivy::schema::{OwnedValue, Value as _};
 use tantivy::store::StoreReader;
+use tantivy::tokenizer::TextAnalyzer;
 use tantivy::{DocId, Searcher, TantivyDocument};
 
 use crate::owners::{Counts, Texts, CALL_CACHE};
@@ -342,24 +343,38 @@ impl<'a> Reader<'a> {
         texts.whole(seg, r.doc, store.get(r.doc)?)
     }
 
-    /// The spans of one run with every text that is compared: to say what a hash is, and where.
-    pub(super) fn texts_of(&self, run: u16) -> Result<Vec<SpanTexts>> {
-        let mut stores = HashMap::new();
-        let mut owners = Texts::new(self.fs, Cow::Borrowed(self.spans.segment_readers()), CALL_CACHE, self.counts.clone());
-        let mut rows: Vec<(usize, &Row)> = self.rows.iter().enumerate().filter(|(_, r)| r.run == run).collect();
-        rows.sort_by_key(|(_, r)| (r.start, r.seg, r.doc));
-        let mut out = Vec::with_capacity(rows.len());
-        for (i, r) in rows {
-            let d = self.doc(r, &mut stores, &mut owners)?;
-            let mut s = SpanTexts { span_id: text(&d, self.fs.span_id).unwrap_or_default().to_owned(), ..Default::default() };
-            let first_failed = self.first_failed[run as usize] == Some(i as u32);
-            self.visit(r, first_failed, &d, &mut |x| match x {
-                Seen::Text(field, t) => s.texts.push((field, t.to_owned())),
-                Seen::Value(field, v) => s.values.push((field.to_owned(), v.to_owned())),
-                Seen::Step(l) => s.label = Some(l.to_owned()),
-                Seen::Failed(l) => s.failed = Some(l.to_owned()),
-            });
-            out.push(s);
+    /// The spans of these runs, each run in the order of time, with every text that is compared: to say what a hash is,
+    /// and where. With each span what `and` makes of it. In parallel: the spans of one run are often far from each
+    /// other, and then each of them unpacks a block of 1 MiB.
+    pub(super) fn texts_of<T: Send>(&self, runs: &[u16], threads: usize, and: impl Fn(&mut TextAnalyzer, &SpanTexts) -> T + Sync) -> Result<Vec<Vec<(SpanTexts, T)>>> {
+        const STEP: usize = 4;
+        let rows: Vec<(usize, &Row)> = self.rows.iter().enumerate().filter(|(_, r)| runs.contains(&r.run)).collect();
+        let parts = spread(
+            threads,
+            rows.len().div_ceil(STEP),
+            || (HashMap::new(), Texts::new(self.fs, Cow::Borrowed(self.spans.segment_readers()), CALL_CACHE, self.counts.clone()), crate::tokenizer::analyzer(), Vec::new()),
+            |(stores, owners, analyzer, out), t| {
+                for &(i, r) in &rows[t * STEP..rows.len().min((t + 1) * STEP)] {
+                    let d = self.doc(r, stores, owners)?;
+                    let mut s = SpanTexts { span_id: text(&d, self.fs.span_id).unwrap_or_default().to_owned(), ..Default::default() };
+                    let first_failed = self.first_failed[r.run as usize] == Some(i as u32);
+                    self.visit(r, first_failed, &d, &mut |x| match x {
+                        Seen::Text(field, t) => s.texts.push((field, t.to_owned())),
+                        Seen::Value(field, v) => s.values.push((field.to_owned(), v.to_owned())),
+                        Seen::Step(l) => s.label = Some(l.to_owned()),
+                        Seen::Failed(l) => s.failed = Some(l.to_owned()),
+                    });
+                    let x = and(analyzer, &s);
+                    out.push((r, (s, x)));
+                }
+                Ok(())
+            },
+        )?;
+        let mut all: Vec<(&Row, (SpanTexts, T))> = parts.into_iter().flat_map(|p| p.3).collect();
+        all.sort_by_key(|(r, _)| (r.start, r.seg, r.doc));
+        let mut out: Vec<Vec<(SpanTexts, T)>> = runs.iter().map(|_| Vec::new()).collect();
+        for (r, x) in all {
+            out[runs.iter().position(|n| *n == r.run).expect("a run that was asked for")].push(x);
         }
         Ok(out)
     }
@@ -575,7 +590,7 @@ struct Worker<'r, 'a> {
     out: Found,
     stores: HashMap<u32, StoreReader>,
     owners: Texts<'a>,
-    analyzer: tantivy::tokenizer::TextAnalyzer,
+    analyzer: TextAnalyzer,
     /// The run of the row before, and what is noted for it already.
     run: Option<u16>,
     noted: HashSet<u64>,
@@ -637,7 +652,7 @@ impl<'r, 'a> Worker<'r, 'a> {
 
 /// Notes the parts of one text, and reads the words of the parts that are new.
 #[allow(clippy::too_many_arguments)]
-fn words_of(r: &Reader, out: &mut Found, noted: &mut HashSet<u64>, analyzer: &mut tantivy::tokenizer::TextAnalyzer, run: u16, field: u16, t: &str) {
+fn words_of(r: &Reader, out: &mut Found, noted: &mut HashSet<u64>, analyzer: &mut TextAnalyzer, run: u16, field: u16, t: &str) {
     out.bytes += t.len() as u64;
     cut(t, |from, to| {
         let end = reach(t, to);
@@ -659,7 +674,7 @@ fn words_of(r: &Reader, out: &mut Found, noted: &mut HashSet<u64>, analyzer: &mu
 
 /// The words of `t` as hashes: those that start before `own`, and those of the next two positions. A word too long to
 /// index leaves a 0 (no phrase goes over it). Gives the number of hashes of the own part.
-pub(super) fn split(analyzer: &mut tantivy::tokenizer::TextAnalyzer, t: &str, own: usize, out: &mut Vec<u64>) -> usize {
+pub(super) fn split(analyzer: &mut TextAnalyzer, t: &str, own: usize, out: &mut Vec<u64>) -> usize {
     let from = out.len();
     let mut ts = analyzer.token_stream(t);
     let (mut last, mut mine, mut after) = (usize::MAX, None, 0);
@@ -692,7 +707,7 @@ pub(super) fn split(analyzer: &mut tantivy::tokenizer::TextAnalyzer, t: &str, ow
 }
 
 /// `split` of a whole text, with the place of each position in `words` and its bytes in the text.
-pub(super) fn split_at(analyzer: &mut tantivy::tokenizer::TextAnalyzer, t: &str, words: &mut Vec<u64>, at: &mut Vec<(usize, usize, usize)>) {
+pub(super) fn split_at(analyzer: &mut TextAnalyzer, t: &str, words: &mut Vec<u64>, at: &mut Vec<(usize, usize, usize)>) {
     let mut ts = analyzer.token_stream(t);
     let mut last = usize::MAX;
     while ts.advance() {

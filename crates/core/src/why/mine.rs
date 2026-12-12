@@ -2,13 +2,14 @@
 //!
 //! Words and phrases are many (tens of millions in 300 MB of text) and nearly all of them are in a few runs only. So
 //! first every phrase is counted in a small table that can only count too much (`Sketch`), and a phrase that is in
-//! too few runs to ever pass is never looked at again. The rest is done in parts by hash: a part makes its sets,
-//! tests them and lets them go, so the memory is the same however many phrases there are. Which phrases are left
-//! out never depends on the labels.
+//! too few runs to ever pass is never looked at again. The rest goes into parts by hash. A part is
+//! small, so its sets are near each other in memory; when the sets of all parts do not fit the room, some parts are
+//! done after the others, so the memory is the same however many phrases there are. Which phrases are left out never
+//! depends on the labels.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
 use super::read::{fold, hash, join, spread, Chunk, Class, Found, Stop, ALT, ERROR, INPUT, OUTPUT};
@@ -240,7 +241,8 @@ struct Place {
 
 /// The parts of the texts, each with its runs.
 pub(super) struct Places {
-    buckets: Vec<(Vec<Place>, Vec<u16>)>,
+    all: Vec<Place>,
+    runs: Vec<u16>,
     /// The hash of the name of each text field.
     names: Vec<u64>,
 }
@@ -282,7 +284,12 @@ impl Places {
         .flatten()
         .collect();
         buckets.sort_by_key(|b| b.0);
-        Ok(Places { buckets: buckets.into_iter().map(|b| b.1).collect(), names: field_names(classes).iter().map(|n| hash(n.as_bytes())).collect() })
+        let (mut all, mut runs) = (Vec::with_capacity(buckets.iter().map(|b| b.1 .0.len()).sum()), Vec::with_capacity(buckets.iter().map(|b| b.1 .1.len()).sum()));
+        for (_, (places, of)) in buckets {
+            all.extend(places.into_iter().map(|p| Place { from: p.from + runs.len() as u32, ..p }));
+            runs.extend(of);
+        }
+        Ok(Places { all, runs, names: field_names(classes).iter().map(|n| hash(n.as_bytes())).collect() })
     }
 
     /// The fields that a text of `field` counts for: the result of a tool is an output too, and what a user wrote an
@@ -330,35 +337,110 @@ impl Hasher for Spread64 {
 
 type Keys = hashbrown::HashMap<u64, u32, BuildHasherDefault<Spread64>>;
 
+/// The words that one thread looks at in one go.
+const TASK_WORDS: usize = 1 << 15;
+/// About the bytes of the sets of one part: they fit the cache of a CPU.
+const PART_BYTES: usize = 1 << 20;
+
+/// A phrase that a thread met in a text.
+#[derive(Clone, Copy)]
+struct Note {
+    key: u64,
+    /// The place << 4 | it is the second field of the place << 3 | natural << 2 | the number of words.
+    place: u32,
+    at: u32,
+}
+
+impl Note {
+    fn new(key: u64, place: usize, at: usize, len: u8, natural: bool, second: bool) -> Note {
+        // Each place took 8 bytes or more of the memory of the question, so there are never 2^28.
+        assert!(place < 1 << 28, "why: more places than a note can say");
+        Note { key, place: (place as u32) << 4 | u32::from(second) << 3 | u32::from(natural) << 2 | u32::from(len), at: at as u32 }
+    }
+    fn place(&self) -> usize {
+        (self.place >> 4) as usize
+    }
+    fn second(&self) -> bool {
+        self.place >> 3 & 1 == 1
+    }
+    fn natural(&self) -> bool {
+        self.place >> 2 & 1 == 1
+    }
+    fn len(&self) -> u8 {
+        (self.place & 3) as u8
+    }
+}
+
+/// The sets of runs of one part of the phrases.
+#[derive(Default)]
+struct Sets {
+    lanes: usize,
+    keys: Keys,
+    bits: Vec<u64>,
+    whats: Vec<Phrase>,
+}
+
+impl Sets {
+    /// `about`: how many phrases it will have.
+    fn new(lanes: usize, about: usize) -> Sets {
+        Sets { lanes, keys: Keys::with_capacity_and_hasher(about, Default::default()), bits: Vec::with_capacity(about * lanes), whats: Vec::with_capacity(about) }
+    }
+
+    fn add(&mut self, note: &Note, chunk: u32, field: u16, runs: &[u16]) {
+        let i = *self.keys.entry(note.key).or_insert_with(|| {
+            self.bits.resize(self.bits.len() + self.lanes, 0);
+            self.whats.push(Phrase { field, len: note.len(), natural: note.natural(), chunk, at: note.at, hash: note.key });
+            (self.whats.len() - 1) as u32
+        }) as usize;
+        // The form that a person reads, when a text has it.
+        if note.natural() && !self.whats[i].natural {
+            (self.whats[i].natural, self.whats[i].chunk, self.whats[i].at) = (true, chunk, note.at);
+        }
+        let set = &mut self.bits[i * self.lanes..(i + 1) * self.lanes];
+        for &r in runs {
+            set[r as usize / 64] |= 1 << (r % 64);
+        }
+    }
+}
+
 /// The words and phrases of all texts: their sets of runs, tested. Gives the sets with words of an input, an output
 /// or an attribute, and apart from them those with words of an error.
 ///
 /// `room`: about the bytes that the sets of one pass may take.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn words(b: &Bench, places: &Places, classes: &[Class], chunks: &[Chunk], found: &[Found], threads: usize, room: usize, stop: &Stop) -> Result<[Mined; 2]> {
-    let each = |bucket: &(Vec<Place>, Vec<u16>), see: &mut dyn FnMut(&Place, &[u64], usize)| {
-        for p in &bucket.0 {
-            let c = chunks[p.chunk as usize];
-            see(p, &found[c.thread as usize].words[c.at as usize..(c.at + c.len) as usize], c.own as usize);
+    // The places in tasks of about as many words each: (the first place, the one after the last).
+    let mut tasks: Vec<(usize, usize)> = Vec::new();
+    let (mut from, mut words) = (0, 0);
+    for (i, p) in places.all.iter().enumerate() {
+        words += chunks[p.chunk as usize].own as usize;
+        if words >= TASK_WORDS || i + 1 == places.all.len() {
+            tasks.push((from, i + 1));
+            (from, words) = (i + 1, 0);
         }
+    }
+    let words_of = |p: &Place| {
+        let c = chunks[p.chunk as usize];
+        (&found[c.thread as usize].words[c.at as usize..(c.at + c.len) as usize], c.own as usize)
     };
     // 1. The sketch: for each phrase of each field, at least the number of its runs.
     let words: usize = found.iter().map(|f| f.words.len()).sum();
     let bits = (words * 3).next_power_of_two().trailing_zeros().clamp(12, 24);
     let sketch: Vec<AtomicU32> = (0..1usize << bits).map(|_| AtomicU32::new(0)).collect();
     let slot = |key: u64| (key >> (64 - bits)) as usize;
-    spread(threads, places.buckets.len(), || (), |_, i| {
+    spread(threads, tasks.len(), || (), |_, t| {
         if stop.now() {
             return Ok(());
         }
-        each(&places.buckets[i], &mut |p, w, own| {
+        for p in &places.all[tasks[t].0..tasks[t].1] {
             let names = places.fields(classes, p.field).map(|f| f.map(|f| places.names[f as usize]));
+            let (w, own) = words_of(p);
             grams(w, own, &mut |_, g, _, _| {
                 for name in names.into_iter().flatten() {
                     sketch[slot(join(g, name))].fetch_add(p.n, Relaxed);
                 }
             });
-        });
+        }
         Ok(())
     })?;
     let mut out = [Mined::new(b.strata.len()), Mined::new(b.strata.len())];
@@ -378,82 +460,102 @@ pub(super) fn words(b: &Bench, places: &Places, classes: &[Class], chunks: &[Chu
     let Some(least) = (1..b.n).find(|&k| at_least[k] > 0 && b.ceilings[k] >= (at_least[k] as f64 / ALPHA[1]).ln()) else {
         return Ok(out);
     };
-    // 3. The sets, in parts by hash.
+    let mut often = vec![0u64; sketch.len().div_ceil(64)];
+    for (i, n) in sketch.iter().enumerate() {
+        often[i / 64] |= u64::from(n.load(Relaxed) as usize >= least) << (i % 64);
+    }
+    drop(sketch);
+    // 3. The sets, in parts by hash. The threads go over the texts once and note each phrase that can pass in the
+    // list of its part; then each part takes its lists, so it works on a small piece of memory. This is done again
+    // when the notes have filled their room, until no text is left; and again from the first text for the next parts
+    // when the sets of all parts do not fit the room.
     let lanes = b.lanes();
     let size = (at_least[least] as usize).saturating_mul(lanes * 8 + 64);
-    let parts = (size / (room / threads).max(1) + 1).max(threads).min(512);
-    let results: Vec<Vec<(usize, [Part; 2])>> = spread(threads, parts, Vec::new, |done, part| {
-        if stop.now() {
-            return Ok(());
+    let parts = (size / PART_BYTES + 1).clamp(16, 512);
+    let for_notes = room / 4;
+    let passes = (size / (room - for_notes) + 1).min(parts);
+    // Other bits than those of the slot: a slot is in all parts.
+    let part_of = |key: u64| ((((key >> 1) & 0xFFFF) * parts as u64) >> 16) as usize;
+    let words_at = |p: &Phrase| {
+        let c = chunks[p.chunk as usize];
+        let w = &found[c.thread as usize].words[c.at as usize..(c.at + c.len) as usize];
+        // A place can have two forms of a word: the one with this hash is taken.
+        let mut words = [0; 3];
+        let mut i = p.at as usize;
+        let mut at = Vec::with_capacity(3);
+        for _ in 0..p.len {
+            let j = i + 1 + usize::from(w.get(i + 1).is_some_and(|x| x & ALT == 1));
+            at.push(&w[i..j]);
+            i = j;
         }
-        let mut keys = Keys::default();
-        let mut sets: Vec<u64> = Vec::new();
-        let mut whats: Vec<Phrase> = Vec::new();
-        for bucket in &places.buckets {
-            if stop.now() {
-                return Ok(());
+        for n in 0..1usize << p.len {
+            let mut now = [0; 3];
+            for (d, forms) in at.iter().enumerate() {
+                now[d] = forms[(n >> d & 1) % forms.len()] & !ALT;
             }
-            each(bucket, &mut |p, w, own| {
-                let fields = places.fields(classes, p.field);
-                let runs = &bucket.1[p.from as usize..(p.from + p.n) as usize];
-                grams(w, own, &mut |len, g, at, natural| {
-                    for field in fields.into_iter().flatten() {
-                        let key = join(g, places.names[field as usize]);
-                        // Other bits than those of the slot: a slot is in all parts.
-                        if (((key >> 1) & 0xFFFF) * parts as u64) >> 16 != part as u64 || sketch[slot(key)].load(Relaxed) < least as u32 {
-                            continue;
-                        }
-                        let i = *keys.entry(key).or_insert_with(|| {
-                            sets.resize(sets.len() + lanes, 0);
-                            whats.push(Phrase { field, len, natural: false, chunk: 0, at: 0, hash: key });
-                            (whats.len() - 1) as u32
-                        }) as usize;
-                        if whats[i].chunk == 0 || natural && !whats[i].natural {
-                            (whats[i].natural, whats[i].chunk, whats[i].at) = (natural, p.chunk + 1, at as u32);
-                        }
-                        let set = &mut sets[i * lanes..(i + 1) * lanes];
-                        for &r in runs {
-                            set[r as usize / 64] |= 1 << (r % 64);
-                        }
+            if join(gram(&now[..p.len as usize]), places.names[p.field as usize]) == p.hash {
+                words = now;
+                break;
+            }
+        }
+        words
+    };
+    let mut results: Vec<(usize, [Part; 2])> = Vec::with_capacity(parts);
+    'passes: for pass in 0..passes {
+        let mine = pass * parts / passes..(pass + 1) * parts / passes;
+        let sets: Vec<Mutex<Sets>> = mine.clone().map(|_| Mutex::new(Sets::new(lanes, at_least[least] as usize / parts))).collect();
+        let next = AtomicUsize::new(0);
+        while next.load(Relaxed) < tasks.len() {
+            let noted = AtomicUsize::new(0);
+            let notes: Vec<Vec<Vec<Note>>> = spread(threads, threads, || vec![Vec::new(); mine.len()], |notes, _| {
+                while noted.load(Relaxed) < for_notes && !stop.now() {
+                    let Some(&(from, to)) = tasks.get(next.fetch_add(1, Relaxed)) else { break };
+                    let mut n = 0;
+                    for (i, p) in (from..to).zip(&places.all[from..to]) {
+                        let fields = places.fields(classes, p.field).map(|f| f.map(|f| places.names[f as usize]));
+                        let (w, own) = words_of(p);
+                        grams(w, own, &mut |len, g, at, natural| {
+                            for (second, name) in fields.into_iter().enumerate() {
+                                let Some(name) = name else { continue };
+                                let key = join(g, name);
+                                let (slot, part) = (slot(key), part_of(key));
+                                if often[slot / 64] >> (slot % 64) & 1 == 1 && mine.contains(&part) {
+                                    notes[part - mine.start].push(Note::new(key, i, at, len, natural, second == 1));
+                                    n += 1;
+                                }
+                            }
+                        });
                     }
-                });
-            });
+                    noted.fetch_add(n * std::mem::size_of::<Note>(), Relaxed);
+                }
+                Ok(())
+            })?;
+            if stop.now() {
+                break 'passes;
+            }
+            spread(threads, sets.len(), || (), |_, i| {
+                let sets = &mut *sets[i].lock().unwrap();
+                for note in notes.iter().flat_map(|n| &n[i]) {
+                    let p = &places.all[note.place()];
+                    let field = places.fields(classes, p.field)[usize::from(note.second())].expect("the place has the field");
+                    sets.add(note, p.chunk, field, &places.runs[p.from as usize..(p.from + p.n) as usize]);
+                }
+                Ok(())
+            })?;
         }
-        drop(keys);
-        let words_at = |p: &Phrase| {
-            let c = chunks[p.chunk as usize - 1];
-            let w = &found[c.thread as usize].words[c.at as usize..(c.at + c.len) as usize];
-            // A place can have two forms of a word: the one with this hash is taken.
-            let mut words = [0; 3];
-            let mut i = p.at as usize;
-            let mut at = Vec::with_capacity(3);
-            for _ in 0..p.len {
-                let j = i + 1 + usize::from(w.get(i + 1).is_some_and(|x| x & ALT == 1));
-                at.push(&w[i..j]);
-                i = j;
-            }
-            for n in 0..1usize << p.len {
-                let mut now = [0; 3];
-                for (d, forms) in at.iter().enumerate() {
-                    now[d] = forms[(n >> d & 1) % forms.len()] & !ALT;
-                }
-                if join(gram(&now[..p.len as usize]), places.names[p.field as usize]) == p.hash {
-                    words = now;
-                    break;
-                }
-            }
-            words
-        };
         let share = (parts, b);
-        done.push((part, [false, true].map(|error| Part::new(share, &sets, &whats, least, error, &words_at))));
-        Ok(())
-    })?;
-    let mut results: Vec<(usize, [Part; 2])> = results.into_iter().flatten().collect();
+        let done = spread(threads, sets.len(), Vec::new, |done, i| {
+            let s = std::mem::take(&mut *sets[i].lock().unwrap());
+            done.push((mine.start + i, [false, true].map(|error| Part::new(share, &s.bits, &s.whats, least, error, &words_at))));
+            Ok(())
+        })?;
+        results.extend(done.into_iter().flatten());
+    }
     results.sort_by_key(|r| r.0);
     let stopped = results.len() < parts;
     for (i, out) in out.iter_mut().enumerate() {
         out.stopped = stopped;
-        out.passes = parts as u32;
+        out.passes = passes as u32;
         let mut all = Family::new(ALPHA[1 + i], b.n);
         results.iter().for_each(|r| all.add(&r.1[i].asked));
         let (bar, asked) = all.bar(&b.ceilings);
@@ -486,7 +588,7 @@ struct Phrase {
     field: u16,
     len: u8,
     natural: bool,
-    /// The number of a part of a text that has it, plus 1, and the place in it.
+    /// The number of a part of a text that has it, and the place in it.
     chunk: u32,
     at: u32,
     hash: u64,
@@ -807,6 +909,59 @@ mod tests {
         .collect();
         want.sort_unstable();
         assert_eq!(got, want);
+    }
+
+    /// The sets are the same when the notes fill their room many times and the sets of all parts do not fit at once.
+    #[test]
+    fn a_small_room_gives_the_same_sets() {
+        let n = 600;
+        let mut x = 5u64;
+        let mut next = move |m: u64| {
+            x = fold(x ^ 0x1234_5678_9ABC_DEF1, 0xA076_1D64_78BD_642F);
+            x % m
+        };
+        // Each run has two texts: an input, and the result of a tool (so an output too). A word goes with A.
+        let in_a: Vec<bool> = (0..n).map(|_| next(2) == 0).collect();
+        let classes = [Class::Tool("search".into())];
+        let (mut f, mut chunks) = (Found::default(), Vec::new());
+        for (run, a) in in_a.iter().enumerate() {
+            for field in [INPUT, ERROR + 1] {
+                let at = f.words.len();
+                f.words.extend((0..200).map(|_| (next(400) + 2) << 1));
+                if *a && next(3) > 0 {
+                    let i = f.words.len() - 100;
+                    f.words[i] = 5_000;
+                }
+                let len = (f.words.len() - at) as u32;
+                f.places.push((chunks.len() as u64) << 32 | u64::from(field) << 16 | run as u64);
+                chunks.push(Chunk { thread: 0, at: at as u32, own: len, len });
+            }
+        }
+        let mut found = vec![f];
+        let a = in_a.iter().filter(|a| **a).count();
+        let facts = Facts::new(n);
+        let ceilings = (0..=n).map(|k| facts.ceiling(k, a, n)).collect();
+        let bench = Bench { n, a, in_a: bits_of((0..n).filter(|r| in_a[*r]), n.div_ceil(64)), spans: vec![2; n], facts, ceilings, strata: Vec::new() };
+        let places = Places::new(&mut found, &classes, chunks.len(), n, 2).unwrap();
+        let stop = Stop { until: std::time::Instant::now() + std::time::Duration::from_secs(600), off: Default::default() };
+        let ask = |room: usize, threads: usize| {
+            let [mut out, _] = words(&bench, &places, &classes, &chunks, &found, threads, room, &stop).unwrap();
+            assert!(!out.stopped);
+            out.sets.iter_mut().for_each(|s| s.whats.sort_by_key(What::rank));
+            out.sets.sort_by(|x, y| x.bits.cmp(&y.bits));
+            let sets: Vec<_> = out.sets.into_iter().map(|s| (s.bits, s.k, s.x, s.whats)).collect();
+            (out.passes, (sets, out.asked, out.columns, out.pool.iter().map(|c| (c.bits.clone(), c.k)).collect::<Vec<_>>()))
+        };
+        let (passes, all) = ask(1 << 30, 3);
+        assert!(passes == 1 && !all.0.is_empty() && all.2 > 1_000, "{passes} {:?} {}", all.0, all.2);
+        // In the input, in the output and in the result of the tool.
+        let fields: std::collections::BTreeSet<u16> = all.0.iter().flat_map(|s| &s.3).filter_map(|w| if let What::Words { field, words: [5_000, ..], .. } = w { Some(*field) } else { None }).collect();
+        assert_eq!(fields.into_iter().collect::<Vec<_>>(), [INPUT, OUTPUT, ERROR + 1]);
+        for threads in [1, 4] {
+            let (passes, same) = ask(1 << 16, threads);
+            assert!(passes > 1);
+            assert!(same == all, "{threads} threads: another answer in a small room");
+        }
     }
 
     #[test]
