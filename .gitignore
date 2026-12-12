@@ -3,6 +3,8 @@ data/
 .data/
 target*/
 index*/
+# our copy of Tantivy has folders with such a name
+!/crates/tantivy/**/index*/
 *.log
 !testdata/stores/**/*.log
 .DS_Store
